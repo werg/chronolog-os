@@ -1,0 +1,20 @@
+[package]
+name = "chronolog-riscv-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Deterministic RV64GC/LP64D and RV32IMA-soft machine core for Linux-on-Chronolog"
+
+[lib]
+name = "chronolog_riscv_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "chronolog-riscv-wasi"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { decodeUtf8, utf8 } from '../packages/os-runtime/src/bytes.mjs'
+import { decodeP9Message, encodeP9Message, P9_ERRNO, P9_TYPE } from '../packages/virtio-9p/src/protocol.mjs'
+import { MicroNixLayerRegistry } from '../packages/virtio-9p/src/micro-nix.mjs'
+import { Virtio9pVfsBridge } from '../packages/virtio-9p/src/bridge.mjs'
+import { createOsTestSession } from './helpers.mjs'
+
+async function call9p(bridge, msg) {
+  return decodeP9Message(await bridge.handleFrame(encodeP9Message(msg)))
+}
+
+test('9P2000.L over chronolog/vfs supports coherent RW, read-only micro-Nix CAS layers (EROFS), and basedOnReads stale-read rejection', async () => {
+  const { app } = await createOsTestSession()
+  const layers = new MicroNixLayerRegistry()
+  const layer = await layers.addLayer(app.cas, {
+    name: 'busybox-rv64',
+    version: '1.36.1',
+    files: { '/bin/sh': '#!/bin/sh\necho hi\n' },
+  })
+  const bridge = new Virtio9pVfsBridge({ app, vfsTopic: 'vfs', layers })
+
+  try {
+    // 1. Negotiate 9P2000.L & attach root fid=1
+    const rver = await call9p(bridge, { type: P9_TYPE.Tversion, tag: 1, msize: 65536, version: '9P2000.L' })
+    assert.equal(rver.type, P9_TYPE.Rversion)
+    assert.equal(rver.version, '9P2000.L')
+
+    const ratt = await call9p(bridge, { type: P9_TYPE.Tattach, tag: 2, fid: 1 })
+    assert.equal(ratt.type, P9_TYPE.Rattach)
+
+    // 2. Read immutable file from declarative micro-Nix CAS layer (`/usr/bin/sh`)
+    const rw1 = await call9p(bridge, { type: P9_TYPE.Twalk, tag: 3, fid: 1, newfid: 2, wnames: ['usr', 'bin', 'sh'] })
+    assert.equal(rw1.type, P9_TYPE.Rwalk)
+    assert.equal(rw1.qids.length, 3)
+
+    const ropen = await call9p(bridge, { type: P9_TYPE.Tlopen, tag: 4, fid: 2, flags: 0 })
+    assert.equal(ropen.type, P9_TYPE.Rlopen)
+
+    const rread = await call9p(bridge, { type: P9_TYPE.Tread, tag: 5, fid: 2, offset: 0n, count: 64 })
+    assert.equal(rread.type, P9_TYPE.Rread)
+    assert.equal(decodeUtf8(rread.data), '#!/bin/sh\necho hi\n')
+
+    // Attempt to overwrite read-only micro-Nix layer MUST return EROFS!
+    const rro = await call9p(bridge, { type: P9_TYPE.Twrite, tag: 6, fid: 2, offset: 0n, data: utf8('pwn') })
+    assert.equal(rro.type, P9_TYPE.Rlerror)
+    assert.equal(rro.ecode, P9_ERRNO.EROFS)
+    await call9p(bridge, { type: P9_TYPE.Tclunk, tag: 7, fid: 2 })
+
+    // 3. Create writable directory & file in `chronolog/vfs` via 9P2000.L
+    const rmk = await call9p(bridge, { type: P9_TYPE.Tmkdir, tag: 8, dfid: 1, name: 'work', mode: 0o755 })
+    assert.equal(rmk.type, P9_TYPE.Rmkdir)
+    await call9p(bridge, { type: P9_TYPE.Twalk, tag: 9, fid: 1, newfid: 3, wnames: ['work'] })
+    const rcr = await call9p(bridge, { type: P9_TYPE.Tlcreate, tag: 10, fid: 3, name: 'note.txt', mode: 0o644 })
+    assert.equal(rcr.type, P9_TYPE.Rlcreate)
+
+    const rwr = await call9p(bridge, { type: P9_TYPE.Twrite, tag: 11, fid: 3, offset: 0n, data: utf8('hello 9p vfs') })
+    assert.equal(rwr.type, P9_TYPE.Rwrite)
+    assert.equal(rwr.count, 12)
+
+    // Read back coherently (`cache=none` -> immediate visibility + records basedOnReads!)
+    const rrd2 = await call9p(bridge, { type: P9_TYPE.Tread, tag: 12, fid: 3, offset: 0n, count: 64 })
+    assert.equal(decodeUtf8(rrd2.data), 'hello 9p vfs')
+    assert.ok(typeof bridge.basedOnReads['/work/note.txt'] === 'string')
+
+    // Concurrent external modification to `/work/note.txt` invalidates bridge's `basedOnReads` -> EIO (`vfs:stale_read`)!
+    await app.submit({ updates: [{ topic: 'vfs', input: { command: 'writeFile', arguments: { path: '/work/note.txt', text: 'EXTERNAL_RACE' } } }] })
+    await app.sync()
+    const rstale = await call9p(bridge, { type: P9_TYPE.Twrite, tag: 13, fid: 3, offset: 0n, data: utf8('stale overwrite') })
+    assert.equal(rstale.type, P9_TYPE.Rlerror)
+    assert.equal(rstale.ecode, P9_ERRNO.EIO)
+    assert.ok(layer.storePrefix.startsWith('/nix/store/'))
+  } finally {
+    await app.close()
+  }
+})

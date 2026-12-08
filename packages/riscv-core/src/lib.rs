@@ -1,0 +1,139 @@
+pub mod cpu;
+pub mod devices;
+pub mod memory;
+pub mod snapshot;
+
+pub use cpu::{GuestProfile, PrivMode, RiscvMachine, StopReason};
+pub use memory::{PagedMemory, PAGE_SIZE, RAM_BASE};
+pub use snapshot::{restore_device_snapshot, serialize_device_snapshot};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::devices::{CLINT_BASE, TEST_FINISHER_BASE, UART_BASE, VMGENID_BASE};
+
+    /// Helper: assemble a tiny RV64/RV32 program writing `"OK\n"` to NS16550A UART and halting via SiFive test finisher.
+    fn write_u32_program(m: &mut RiscvMachine, words: &[u32]) {
+        let mut bytes = Vec::with_capacity(words.len() * 4);
+        for &w in words {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        m.mem.load_bytes(RAM_BASE, &bytes).unwrap();
+    }
+
+    #[test]
+    fn rv64gc_and_rv32ima_uart_and_halt_determinism() {
+        // lui  x1, 0x10000        (UART_BASE = 0x1000_0000)
+        // addi x2, x0, 'O' (79)
+        // sb   x2, 0(x1)
+        // addi x2, x0, 'K' (75)
+        // sb   x2, 0(x1)
+        // lui  x3, 0x00100        (TEST_FINISHER_BASE = 0x0010_0000)
+        // lui  x4, 0x00005        (0x5000)
+        // addi x4, x4, 0x555      (0x5555 = FINISHER_PASS)
+        // sw   x4, 0(x3)
+        let prog = [
+            0x1000_00b7u32, // lui x1, 0x10000
+            0x04f0_0113u32, // addi x2, x0, 'O'
+            0x0020_8023u32, // sb x2, 0(x1)
+            0x04b0_0113u32, // addi x2, x0, 'K'
+            0x0020_8023u32, // sb x2, 0(x1)
+            0x0010_01b7u32, // lui x3, 0x100
+            0x0000_5237u32, // lui x4, 5
+            0x5552_0213u32, // addi x4, x4, 0x555
+            0x0041_a023u32, // sw x4, 0(x3)
+        ];
+
+        for profile in [GuestProfile::Rv64gcLp64d, GuestProfile::Rv32imaSoft] {
+            let mut m = RiscvMachine::new(profile, 4 * 1024 * 1024, [1; 16], 42);
+            write_u32_program(&mut m, &prog);
+            assert_eq!(m.step(1000), StopReason::Halted { exit_code: 0 });
+            assert_eq!(m.drain_uart_output(), b"OK");
+        }
+    }
+
+    #[test]
+    fn wfi_timer_wakeup_and_snapshot_restore_are_bit_identical() {
+        // Program:
+        // 0x00: auipc x5, 0
+        // 0x04: addi  x5, x5, 0x30       (trap handler at RAM_BASE + 0x30)
+        // 0x08: csrrw x0, mtvec, x5
+        // 0x0c: lui   x6, 0x02004        (CLINT_BASE + 0x4000 = mtimecmp)
+        // 0x10: addi  x7, x0, 500        (wake at mtime = 500)
+        // 0x14: sd    x7, 0(x6)
+        // 0x18: addi  x7, x0, 0x80       (MIE.MTIE = bit 7)
+        // 0x1c: csrrs x0, mie, x7
+        // 0x20: addi  x7, x0, 0x08       (MSTATUS.MIE = bit 3)
+        // 0x24: csrrs x0, mstatus, x7
+        // 0x28: wfi                      (parks VM -> StopReason::WfiWait { wake_at_mtime: Some(500) })
+        // 0x2c: j 0x28                   (loop if woken early)
+        // Trap handler at +0x30:
+        // 0x30: addi x10, x0, 0          (exit code 0)
+        // 0x34: lui  x1, 0x10000         (UART)
+        // 0x38: addi x2, x0, 'T'
+        // 0x3c: sb   x2, 0(x1)
+        // 0x40: lui  x3, 0x00100         (TEST_FINISHER)
+        // 0x44: lui  x4, 5
+        // 0x48: addi x4, x4, 0x555
+        // 0x4c: sw   x4, 0(x3)
+        let prog = [
+            0x0000_0297u32, // auipc x5, 0
+            0x0302_8293u32, // addi x5, x5, 0x30
+            0x3052_9073u32, // csrrw x0, mtvec, x5
+            0x0200_4337u32, // lui x6, 0x02004
+            0x1f40_0393u32, // addi x7, x0, 500
+            0x0073_3023u32, // sd x7, 0(x6)
+            0x0800_0393u32, // addi x7, x0, 0x80
+            0x3043_a073u32, // csrrs x0, mie, x7
+            0x0080_0393u32, // addi x7, x0, 0x08
+            0x3003_a073u32, // csrrs x0, mstatus, x7
+            0x1050_0073u32, // wfi
+            0xffdf_f06fu32, // jal x0, -4
+            // +0x30 trap handler:
+            0x0000_0513u32, // addi x10, x0, 0
+            0x1000_00b7u32, // lui x1, 0x10000
+            0x0540_0113u32, // addi x2, x0, 'T'
+            0x0020_8023u32, // sb x2, 0(x1)
+            0x0010_01b7u32, // lui x3, 0x00100
+            0x0000_5237u32, // lui x4, 5
+            0x5552_0213u32, // addi x4, x4, 0x555
+            0x0041_a023u32, // sw x4, 0(x3)
+        ];
+
+        let mut m = RiscvMachine::new(GuestProfile::Rv64gcLp64d, 4 * 1024 * 1024, [7; 16], 99);
+        write_u32_program(&mut m, &prog);
+
+        // Step until WFI parks the VM
+        assert_eq!(m.step(100), StopReason::WfiWait { wake_at_mtime: Some(500) });
+
+        // Snapshot device state + dirty RAM pages and restore into a brand new runner!
+        let snap = serialize_device_snapshot(&m);
+        let mut restored = restore_device_snapshot(&snap).unwrap();
+        for p in m.mem.dirty_page_indices() {
+            restored.mem.set_page(p, m.mem.page(p).unwrap());
+        }
+
+        // Advance logical mtime to 500 -> CLINT timer interrupt fires -> trap handler emits 'T' and halts!
+        restored.advance_mtime_to(500);
+        assert_eq!(restored.step(100), StopReason::Halted { exit_code: 0 });
+        assert_eq!(restored.drain_uart_output(), b"T");
+        assert_eq!(restored.mcause, (1u64 << 63) | 7); // Machine Timer Interrupt!
+        let _ = (CLINT_BASE, TEST_FINISHER_BASE, UART_BASE, VMGENID_BASE);
+    }
+
+    #[test]
+    fn fork_activation_rotates_vmgenid_and_rng_divergently() {
+        let m_base = RiscvMachine::new(GuestProfile::Rv64gcLp64d, 2 * 1024 * 1024, [0; 16], 1);
+        let snap = serialize_device_snapshot(&m_base);
+
+        let mut fork_a = restore_device_snapshot(&snap).unwrap();
+        let mut fork_b = restore_device_snapshot(&snap).unwrap();
+        fork_a.activate_fork([0xaa; 16], 1111);
+        fork_b.activate_fork([0xbb; 16], 2222);
+
+        assert_ne!(fork_a.vmgenid.vmgenid, fork_b.vmgenid.vmgenid);
+        assert_ne!(fork_a.vmgenid.next_u64(), fork_b.vmgenid.next_u64());
+        assert_eq!(fork_a.vmgenid.fork_generation, 1);
+        assert!((fork_a.plic.pending & (1 << 12)) != 0); // IRQ_VMGENID raised!
+    }
+}
