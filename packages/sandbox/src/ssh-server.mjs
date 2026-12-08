@@ -4,7 +4,7 @@
 //! - Key Exchange: `curve25519-sha256` (RFC 8731)
 //! - Host Key: `ssh-ed25519` (RFC 8709)
 //! - Cipher: `aes256-gcm@openssh.com` (RFC 5647 AEAD; 4-byte plaintext length = AAD, 16-byte GCM tag)
-//! - Auth: `publickey` (`ssh-ed25519`, verified against authorized keys / Chronolog `$admission`), plus opt-in `none` for pre-authenticated Unix/ProxyCommand transports
+//! - Auth: `publickey` (`ssh-ed25519`, `rsa-sha2-256`, `rsa-sha2-512` via RFC 8308/8332), plus opt-in `none` for pre-authenticated local/ProxyCommand transports
 //! - Channels:
 //!     - `shell` + `pty-req` + `window-change` (`SIGWINCH`) -> live Alpine PTY over `AF_VSOCK` (auto-wakes hibernated tendril!)
 //!     - `exec` -> structured `chronolog-execd` over `AF_VSOCK` (stdout/stderr/exit-status)
@@ -24,6 +24,7 @@ const MSG = Object.freeze({
   DEBUG: 4,
   SERVICE_REQUEST: 5,
   SERVICE_ACCEPT: 6,
+  EXT_INFO: 7,
   KEXINIT: 20,
   NEWKEYS: 21,
   KEX_ECDH_INIT: 30,
@@ -151,20 +152,56 @@ function incrementGcmIv(baseIv, seq) {
   return iv
 }
 
-function importEd25519FromSshBlob(blob) {
+const SUPPORTED_USERAUTH_ALGS = new Set([
+  'ssh-ed25519',
+  'rsa-sha2-512',
+  'rsa-sha2-256',
+])
+
+function mpintToBase64Url(buf) {
+  let i = 0
+  while (i < buf.length && buf[i] === 0) i++
+  return buf.subarray(i).toString('base64url')
+}
+
+function importPublicKeyFromSshBlob(blob) {
   const r = new Reader(blob)
   const alg = r.utf8()
-  if (alg !== 'ssh-ed25519') throw new Error(`UNSUPPORTED_KEY_ALG:${alg}`)
-  const raw32 = r.str()
-  if (raw32.length !== 32) throw new Error('BAD_ED25519_LEN')
-  // Ed25519 SPKI DER header (12 bytes) + 32-byte raw public key
-  const spki = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw32])
-  return crypto.createPublicKey({ key: spki, format: 'der', type: 'spki' })
+  if (alg === 'ssh-ed25519') {
+    const raw32 = r.str()
+    if (raw32.length !== 32) throw new Error('BAD_ED25519_LEN')
+    // Ed25519 SPKI DER header (12 bytes) + 32-byte raw public key
+    const spki = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw32])
+    return { keyType: 'ssh-ed25519', keyObj: crypto.createPublicKey({ key: spki, format: 'der', type: 'spki' }) }
+  }
+  if (alg === 'ssh-rsa') {
+    const e = r.str()
+    const n = r.str()
+    if (e.length === 0 || n.length === 0) throw new Error('BAD_RSA_KEY')
+    const keyObj = crypto.createPublicKey({
+      key: { kty: 'RSA', e: mpintToBase64Url(e), n: mpintToBase64Url(n) },
+      format: 'jwk',
+    })
+    return { keyType: 'ssh-rsa', keyObj }
+  }
+  throw new Error(`UNSUPPORTED_KEY_ALG:${alg}`)
+}
+
+function verifySshSignature(sigAlg, signedData, blob, rawSig) {
+  const { keyType, keyObj } = importPublicKeyFromSshBlob(blob)
+  if (sigAlg === 'ssh-ed25519' && keyType === 'ssh-ed25519') {
+    return crypto.verify(null, signedData, keyObj, rawSig)
+  }
+  if (keyType === 'ssh-rsa') {
+    if (sigAlg === 'rsa-sha2-512') return crypto.verify('sha512', signedData, keyObj, rawSig)
+    if (sigAlg === 'rsa-sha2-256') return crypto.verify('sha256', signedData, keyObj, rawSig)
+  }
+  return false
 }
 
 export function parseAuthorizedKeyLine(line) {
   const parts = String(line || '').trim().split(/\s+/)
-  if (parts.length < 2 || parts[0] !== 'ssh-ed25519') return null
+  if (parts.length < 2 || (parts[0] !== 'ssh-ed25519' && parts[0] !== 'ssh-rsa')) return null
   return Buffer.from(parts[1], 'base64')
 }
 
@@ -599,6 +636,14 @@ class SshConnection {
         return
       case MSG.KEXINIT: {
         this.clientKexInit = Buffer.from(payload)
+        try {
+          const kr = new Reader(payload)
+          kr.off = 17 // 1 byte type + 16 byte cookie
+          const kexAlgs = kr.utf8().split(',')
+          this.clientWantsExtInfo = kexAlgs.includes('ext-info-c')
+        } catch {
+          this.clientWantsExtInfo = false
+        }
         return
       }
       case MSG.KEX_ECDH_INIT: {
@@ -642,6 +687,14 @@ class SshConnection {
         ]))
         this._sendPacket(Buffer.from([MSG.NEWKEYS]))
         this.txCipher = { key: this.pendingKeys.s2cKey, baseIv: this.pendingKeys.s2cIv, startSeq: this.txSeq }
+        if (this.clientWantsExtInfo) {
+          this._sendPacket(Buffer.concat([
+            Buffer.from([MSG.EXT_INFO]),
+            u32(1),
+            sshStr('server-sig-algs'),
+            sshStr('ssh-ed25519,rsa-sha2-512,rsa-sha2-256'),
+          ]))
+        }
         return
       }
       case MSG.NEWKEYS: {
@@ -664,9 +717,9 @@ class SshConnection {
         const user = r.utf8()
         const service = r.utf8()
         const method = r.utf8()
-        if (method === 'none' && this.server.allowNoAuth) {
+        if (method === 'none' && (this.server.allowNoAuth || Boolean(this.socket.chronologActor))) {
           this.authenticated = true
-          this.username = user
+          this.username = this.socket.chronologActor || user
           this._sendPacket(Buffer.from([MSG.USERAUTH_SUCCESS]))
           return
         }
@@ -687,7 +740,7 @@ class SshConnection {
           const sr = new Reader(sigWrap)
           const sigAlg = sr.utf8()
           const rawSig = sr.str()
-          if (sigAlg !== 'ssh-ed25519') {
+          if (!SUPPORTED_USERAUTH_ALGS.has(sigAlg)) {
             this._sendPacket(Buffer.concat([Buffer.from([MSG.USERAUTH_FAILURE]), sshStr('publickey'), Buffer.from([0])]))
             return
           }
@@ -701,15 +754,14 @@ class SshConnection {
             sshStr(alg),
             sshStr(blob),
           ])
-          const pubObj = importEd25519FromSshBlob(blob)
-          if (crypto.verify(null, signedData, pubObj, rawSig)) {
+          if (verifySshSignature(sigAlg, signedData, blob, rawSig)) {
             this.authenticated = true
             this.username = user
             this._sendPacket(Buffer.from([MSG.USERAUTH_SUCCESS]))
             return
           }
         }
-        const methods = this.server.allowNoAuth ? 'publickey,none' : 'publickey'
+        const methods = (this.server.allowNoAuth || Boolean(this.socket.chronologActor)) ? 'publickey,none' : 'publickey'
         this._sendPacket(Buffer.concat([Buffer.from([MSG.USERAUTH_FAILURE]), sshStr(methods), Buffer.from([0])]))
         return
       }
@@ -962,7 +1014,7 @@ export class TendrilSshServer {
   }
 
   async isKeyAuthorized({ user, alg, blob }) {
-    if (alg !== 'ssh-ed25519') return false
+    if (!SUPPORTED_USERAUTH_ALGS.has(alg)) return false
     if (this._authorizeKey) {
       return Boolean(await this._authorizeKey({ user, alg, blob }))
     }
