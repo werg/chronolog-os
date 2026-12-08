@@ -1,10 +1,10 @@
 //! 64 KiB demand-paged sparse physical memory matching Chronolog's `MerklePageFile`.
 //!
-//! - Tracks exact dirty page indices so snapshots commit ONLY mutated 64 KiB pages.
-//! - On `wasm32-wasip1`, optionally attaches directly to Chronolog's `chronolog_pages`
-//!   (`MerklePageFile`) host imports for demand-paged reads and O(dirty pages) commits.
-
-use std::collections::{BTreeMap, BTreeSet};
+//! Optimized for high-throughput Linux execution while remaining 100% deterministic:
+//! - Flat O(1) direct-indexed `Vec<Option<Box<[u8; PAGE_SIZE]>>>` page table (zero BTreeMap lookups!)
+//! - Flat O(1) `dirty_bits` bitmap + `dirty_list` (sorted on export for deterministic Merkle commits)
+//! - Inline zero-loop fast paths for aligned/intra-page `u8`/`u16`/`u32`/`u64` loads, stores, and fetches
+//! - On `wasm32-wasip1`, attaches directly to Chronolog's `chronolog_pages` (`MerklePageFile`) host imports.
 
 pub const RAM_BASE: u64 = 0x8000_0000;
 pub const PAGE_SIZE: usize = 65_536; // 64 KiB Merkle page size
@@ -28,19 +28,32 @@ extern "C" {
 #[derive(Clone, Debug)]
 pub struct PagedMemory {
     pub ram_size: u64,
-    pages: BTreeMap<u32, Box<[u8; PAGE_SIZE]>>,
-    dirty_pages: BTreeSet<u32>,
+    pages: Vec<Option<Box<[u8; PAGE_SIZE]>>>,
+    dirty_bits: Vec<bool>,
+    dirty_list: Vec<u32>,
+    allocated_count: usize,
     /// Optional `chronolog_pages` host handle (active on `wasm32` when page-backed).
     pages_handle: Option<i32>,
 }
 
 impl PagedMemory {
     pub fn new(ram_size: u64) -> Self {
+        let num_pages = ((ram_size + (PAGE_SIZE as u64 - 1)) / (PAGE_SIZE as u64)) as usize;
         Self {
             ram_size,
-            pages: BTreeMap::new(),
-            dirty_pages: BTreeSet::new(),
+            pages: vec![None; num_pages],
+            dirty_bits: vec![false; num_pages],
+            dirty_list: Vec::new(),
+            allocated_count: 0,
             pages_handle: None,
+        }
+    }
+
+    #[inline(always)]
+    fn mark_dirty(&mut self, p_idx: usize) {
+        if !self.dirty_bits[p_idx] {
+            self.dirty_bits[p_idx] = true;
+            self.dirty_list.push(p_idx as u32);
         }
     }
 
@@ -66,9 +79,9 @@ impl PagedMemory {
         let Some(h) = self.pages_handle else {
             return Ok(None);
         };
-        let dirty: Vec<u32> = self.dirty_pages.iter().copied().collect();
+        let dirty = self.dirty_page_indices();
         for p_idx in dirty {
-            if let Some(page) = self.pages.get(&p_idx) {
+            if let Some(page) = self.pages.get(p_idx as usize).and_then(|o| o.as_deref()) {
                 let offset = (p_idx as i32)
                     .checked_mul(PAGE_SIZE as i32)
                     .ok_or("PAGE_OFFSET_OVERFLOW")?;
@@ -85,7 +98,7 @@ impl PagedMemory {
         if len != 64 {
             return Err("CHRONOLOG_PAGES_COMMIT_FAILED");
         }
-        self.dirty_pages.clear();
+        self.clear_dirty();
         let _ = unsafe { chronolog_pages_close(h) };
         self.pages_handle = None;
         Ok(Some(root_buf))
@@ -96,7 +109,7 @@ impl PagedMemory {
         Ok(None)
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn in_ram(&self, addr: u64, len: u64) -> bool {
         addr >= RAM_BASE
             && addr
@@ -105,24 +118,31 @@ impl PagedMemory {
     }
 
     /// Ensure page `p_idx` is loaded in memory (demand-fetching from `chronolog_pages` if attached).
-    fn ensure_page_loaded(&mut self, p_idx: u32) -> &mut [u8; PAGE_SIZE] {
-        if !self.pages.contains_key(&p_idx) {
-            #[allow(unused_mut)]
-            let mut buf = Box::new([0u8; PAGE_SIZE]);
-            #[cfg(target_arch = "wasm32")]
-            if let Some(h) = self.pages_handle {
-                if let Some(offset) = (p_idx as i32).checked_mul(PAGE_SIZE as i32) {
-                    let rc = unsafe {
-                        chronolog_pages_read(h, offset, buf.as_mut_ptr(), PAGE_SIZE as i32)
-                    };
-                    if rc < 0 {
-                        buf.fill(0);
-                    }
+    #[inline]
+    fn ensure_page_loaded(&mut self, p_idx: usize) -> &mut [u8; PAGE_SIZE] {
+        if self.pages[p_idx].is_none() {
+            self.allocate_page_cold(p_idx);
+        }
+        self.pages[p_idx].as_deref_mut().unwrap()
+    }
+
+    #[cold]
+    fn allocate_page_cold(&mut self, p_idx: usize) {
+        #[allow(unused_mut)]
+        let mut buf = Box::new([0u8; PAGE_SIZE]);
+        #[cfg(target_arch = "wasm32")]
+        if let Some(h) = self.pages_handle {
+            if let Some(offset) = (p_idx as i32).checked_mul(PAGE_SIZE as i32) {
+                let rc = unsafe {
+                    chronolog_pages_read(h, offset, buf.as_mut_ptr(), PAGE_SIZE as i32)
+                };
+                if rc < 0 {
+                    buf.fill(0);
                 }
             }
-            self.pages.insert(p_idx, buf);
         }
-        self.pages.get_mut(&p_idx).unwrap()
+        self.pages[p_idx] = Some(buf);
+        self.allocated_count += 1;
     }
 
     pub fn load_bytes(&mut self, addr: u64, data: &[u8]) -> Result<(), ()> {
@@ -132,12 +152,12 @@ impl PagedMemory {
         let mut off = (addr - RAM_BASE) as usize;
         let mut rem = data;
         while !rem.is_empty() {
-            let p_idx = (off >> PAGE_SHIFT) as u32;
+            let p_idx = off >> PAGE_SHIFT;
             let p_off = off & (PAGE_SIZE - 1);
             let take = (PAGE_SIZE - p_off).min(rem.len());
             let page = self.ensure_page_loaded(p_idx);
             page[p_off..p_off + take].copy_from_slice(&rem[..take]);
-            self.dirty_pages.insert(p_idx);
+            self.mark_dirty(p_idx);
             off += take;
             rem = &rem[take..];
         }
@@ -151,10 +171,10 @@ impl PagedMemory {
         let mut off = (addr - RAM_BASE) as usize;
         let mut dst = out;
         while !dst.is_empty() {
-            let p_idx = (off >> PAGE_SHIFT) as u32;
+            let p_idx = off >> PAGE_SHIFT;
             let p_off = off & (PAGE_SIZE - 1);
             let take = (PAGE_SIZE - p_off).min(dst.len());
-            if let Some(page) = self.pages.get(&p_idx) {
+            if let Some(page) = self.pages[p_idx].as_deref() {
                 dst[..take].copy_from_slice(&page[p_off..p_off + take]);
             } else if self.pages_handle.is_some() {
                 let page = self.ensure_page_loaded(p_idx);
@@ -168,80 +188,190 @@ impl PagedMemory {
         Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn read_u8(&mut self, addr: u64) -> Result<u8, ()> {
-        let mut b = [0u8; 1];
-        self.read_bytes(addr, &mut b)?;
-        Ok(b[0])
+        let rel = addr.wrapping_sub(RAM_BASE);
+        if rel >= self.ram_size {
+            return Err(());
+        }
+        let p_idx = (rel as usize) >> PAGE_SHIFT;
+        let p_off = (rel as usize) & (PAGE_SIZE - 1);
+        if let Some(page) = self.pages[p_idx].as_deref() {
+            Ok(page[p_off])
+        } else if self.pages_handle.is_some() {
+            Ok(self.ensure_page_loaded(p_idx)[p_off])
+        } else {
+            Ok(0)
+        }
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn read_u16(&mut self, addr: u64) -> Result<u16, ()> {
+        let rel = addr.wrapping_sub(RAM_BASE);
+        if rel + 2 <= self.ram_size {
+            let p_off = (rel as usize) & (PAGE_SIZE - 1);
+            if p_off <= PAGE_SIZE - 2 {
+                let p_idx = (rel as usize) >> PAGE_SHIFT;
+                if let Some(page) = self.pages[p_idx].as_deref() {
+                    return Ok(u16::from_le_bytes([page[p_off], page[p_off + 1]]));
+                } else if self.pages_handle.is_some() {
+                    let page = self.ensure_page_loaded(p_idx);
+                    return Ok(u16::from_le_bytes([page[p_off], page[p_off + 1]]));
+                } else {
+                    return Ok(0);
+                }
+            }
+        }
         let mut b = [0u8; 2];
         self.read_bytes(addr, &mut b)?;
         Ok(u16::from_le_bytes(b))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn read_u32(&mut self, addr: u64) -> Result<u32, ()> {
+        let rel = addr.wrapping_sub(RAM_BASE);
+        if rel + 4 <= self.ram_size {
+            let p_off = (rel as usize) & (PAGE_SIZE - 1);
+            if p_off <= PAGE_SIZE - 4 {
+                let p_idx = (rel as usize) >> PAGE_SHIFT;
+                if let Some(page) = self.pages[p_idx].as_deref() {
+                    return Ok(u32::from_le_bytes(page[p_off..p_off + 4].try_into().unwrap()));
+                } else if self.pages_handle.is_some() {
+                    let page = self.ensure_page_loaded(p_idx);
+                    return Ok(u32::from_le_bytes(page[p_off..p_off + 4].try_into().unwrap()));
+                } else {
+                    return Ok(0);
+                }
+            }
+        }
         let mut b = [0u8; 4];
         self.read_bytes(addr, &mut b)?;
         Ok(u32::from_le_bytes(b))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn read_u64(&mut self, addr: u64) -> Result<u64, ()> {
+        let rel = addr.wrapping_sub(RAM_BASE);
+        if rel + 8 <= self.ram_size {
+            let p_off = (rel as usize) & (PAGE_SIZE - 1);
+            if p_off <= PAGE_SIZE - 8 {
+                let p_idx = (rel as usize) >> PAGE_SHIFT;
+                if let Some(page) = self.pages[p_idx].as_deref() {
+                    return Ok(u64::from_le_bytes(page[p_off..p_off + 8].try_into().unwrap()));
+                } else if self.pages_handle.is_some() {
+                    let page = self.ensure_page_loaded(p_idx);
+                    return Ok(u64::from_le_bytes(page[p_off..p_off + 8].try_into().unwrap()));
+                } else {
+                    return Ok(0);
+                }
+            }
+        }
         let mut b = [0u8; 8];
         self.read_bytes(addr, &mut b)?;
         Ok(u64::from_le_bytes(b))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn write_u8(&mut self, addr: u64, val: u8) -> Result<(), ()> {
-        self.load_bytes(addr, &[val])
+        let rel = addr.wrapping_sub(RAM_BASE);
+        if rel >= self.ram_size {
+            return Err(());
+        }
+        let p_idx = (rel as usize) >> PAGE_SHIFT;
+        let p_off = (rel as usize) & (PAGE_SIZE - 1);
+        let page = self.ensure_page_loaded(p_idx);
+        page[p_off] = val;
+        self.mark_dirty(p_idx);
+        Ok(())
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn write_u16(&mut self, addr: u64, val: u16) -> Result<(), ()> {
+        let rel = addr.wrapping_sub(RAM_BASE);
+        if rel + 2 <= self.ram_size {
+            let p_off = (rel as usize) & (PAGE_SIZE - 1);
+            if p_off <= PAGE_SIZE - 2 {
+                let p_idx = (rel as usize) >> PAGE_SHIFT;
+                let page = self.ensure_page_loaded(p_idx);
+                page[p_off..p_off + 2].copy_from_slice(&val.to_le_bytes());
+                self.mark_dirty(p_idx);
+                return Ok(());
+            }
+        }
         self.load_bytes(addr, &val.to_le_bytes())
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn write_u32(&mut self, addr: u64, val: u32) -> Result<(), ()> {
+        let rel = addr.wrapping_sub(RAM_BASE);
+        if rel + 4 <= self.ram_size {
+            let p_off = (rel as usize) & (PAGE_SIZE - 1);
+            if p_off <= PAGE_SIZE - 4 {
+                let p_idx = (rel as usize) >> PAGE_SHIFT;
+                let page = self.ensure_page_loaded(p_idx);
+                page[p_off..p_off + 4].copy_from_slice(&val.to_le_bytes());
+                self.mark_dirty(p_idx);
+                return Ok(());
+            }
+        }
         self.load_bytes(addr, &val.to_le_bytes())
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn write_u64(&mut self, addr: u64, val: u64) -> Result<(), ()> {
+        let rel = addr.wrapping_sub(RAM_BASE);
+        if rel + 8 <= self.ram_size {
+            let p_off = (rel as usize) & (PAGE_SIZE - 1);
+            if p_off <= PAGE_SIZE - 8 {
+                let p_idx = (rel as usize) >> PAGE_SHIFT;
+                let page = self.ensure_page_loaded(p_idx);
+                page[p_off..p_off + 8].copy_from_slice(&val.to_le_bytes());
+                self.mark_dirty(p_idx);
+                return Ok(());
+            }
+        }
         self.load_bytes(addr, &val.to_le_bytes())
     }
 
     pub fn dirty_page_indices(&self) -> Vec<u32> {
-        self.dirty_pages.iter().copied().collect()
+        let mut out = self.dirty_list.clone();
+        out.sort_unstable();
+        out
     }
 
     pub fn clear_dirty(&mut self) {
-        self.dirty_pages.clear();
+        for &idx in &self.dirty_list {
+            self.dirty_bits[idx as usize] = false;
+        }
+        self.dirty_list.clear();
     }
 
     pub fn page(&self, page_index: u32) -> Option<&[u8; PAGE_SIZE]> {
-        self.pages.get(&page_index).map(|b| &**b)
+        self.pages.get(page_index as usize).and_then(|o| o.as_deref())
     }
 
     pub fn set_page(&mut self, page_index: u32, data: &[u8; PAGE_SIZE]) {
+        let idx = page_index as usize;
+        if idx >= self.pages.len() {
+            return;
+        }
+        if self.pages[idx].is_none() {
+            self.allocated_count += 1;
+        }
         let mut buf = Box::new([0u8; PAGE_SIZE]);
         buf.copy_from_slice(data);
-        self.pages.insert(page_index, buf);
+        self.pages[idx] = Some(buf);
     }
 
     pub fn allocated_page_count(&self) -> usize {
-        self.pages.len()
+        self.allocated_count
     }
 
     /// Deterministic FNV-1a + page-index commitment over all non-zero resident RAM pages.
     pub fn ram_digest(&self) -> u64 {
         let mut h: u64 = 0xcbf29ce484222325;
-        for (&idx, page) in &self.pages {
+        for (idx, slot) in self.pages.iter().enumerate() {
+            let Some(page) = slot.as_deref() else { continue; };
             if page.iter().all(|&b| b == 0) {
                 continue;
             }
