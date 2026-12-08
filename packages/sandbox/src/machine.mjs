@@ -126,6 +126,8 @@ export class TendrilMachine extends EventEmitter {
       onSpawnChild,
       onEffectSubmit,
     })
+    // a 9P request that failed host-side is the guest's EIO; report it to whoever listens
+    this.bridge.onError = (error, req) => { if (this.listenerCount('bridgeError') > 0) this.emit('bridgeError', error, req) }
     this.sshAgent = sshAgent instanceof FilteredSshAgentProxy ? sshAgent : new FilteredSshAgentProxy(sshAgent ?? {})
     this.jet = null
     this.vsock = null
@@ -512,6 +514,11 @@ export class TendrilMachine extends EventEmitter {
         // Yield to Node event loop between 2.5M-cycle slices so SSH/HTTP/TCP stay responsive!
         await new Promise(r => setImmediate(r))
       }
+    } catch (error) {
+      // The pump runs detached: a host failure (the core process died, a device threw) halts the
+      // machine visibly instead of freezing it with an unhandled rejection
+      this.lastFault = error
+      this.emit('halt', { kind: 'hostFault', message: String(error?.message ?? error) })
     } finally {
       this._pumping = false
     }

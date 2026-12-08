@@ -74,3 +74,29 @@ test('9P2000.L over chronolog/vfs supports coherent RW, read-only micro-Nix CAS 
     await app.close()
   }
 })
+
+test('a request that fails host-side answers the guest EIO and reports the cause, never throwing', async () => {
+  const { app } = await createOsTestSession()
+  let broken = false
+  const failing = new Proxy(app, {
+    get(target, key) {
+      if (key === 'readView' && broken) return async () => { throw new Error('MISSING_DEPENDENCY:cas/feed') }
+      const value = Reflect.get(target, key)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+  const bridge = new Virtio9pVfsBridge({ app: failing, vfsTopic: 'vfs', batchWrites: false })
+  const reported = []
+  bridge.onError = (error, req) => reported.push([error.message, req.type])
+  await call9p(bridge, { type: P9_TYPE.Tversion, tag: 1, msize: 65536, version: '9P2000.L' })
+  assert.equal((await call9p(bridge, { type: P9_TYPE.Tattach, tag: 2, fid: 1 })).type, P9_TYPE.Rattach)
+  // the log's state now names a node the store lacks
+  broken = true
+  const rwalk = await call9p(bridge, { type: P9_TYPE.Twalk, tag: 3, fid: 1, newfid: 2, wnames: ['hello.txt'] })
+  assert.equal(rwalk.type, P9_TYPE.Rlerror)
+  assert.equal(rwalk.tag, 3)
+  assert.equal(rwalk.ecode, P9_ERRNO.EIO)
+  assert.deepEqual(reported, [['MISSING_DEPENDENCY:cas/feed', P9_TYPE.Twalk]])
+  assert.equal(bridge.lastError.message, 'MISSING_DEPENDENCY:cas/feed')
+  await app.close?.()
+})

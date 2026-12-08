@@ -612,9 +612,22 @@ export class Virtio9pVfsBridge {
     return entry
   }
 
-  /** Handle one raw binary `9P2000.L` request frame and return the binary reply frame. */
+  /**
+   * Answer one raw binary `9P2000.L` request frame with its binary reply frame. Never throws: a failure behind the request (a log read or write that
+   * failed) is the guest's `EIO` on that request, not a dead device.
+   */
   async handleFrame(reqBytes) {
     const req = decodeP9Message(reqBytes)
+    try {
+      return await this.#handle(req)
+    } catch (error) {
+      this.lastError = error
+      this.onError?.(error, req)
+      return encodeP9Message({ type: P9_TYPE.Rlerror, tag: req.tag, ecode: P9_ERRNO.EIO })
+    }
+  }
+
+  async #handle(req) {
     const err = ecode => encodeP9Message({ type: P9_TYPE.Rlerror, tag: req.tag, ecode })
 
     switch (req.type) {
