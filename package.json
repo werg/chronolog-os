@@ -26,14 +26,14 @@
     "chronolog:check": "node scripts/chronolog-pin.mjs --check"
   },
   "dependencies": {
-    "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-gc856656e.tgz",
-    "@chronolog/crypto": "file:vendor/chronolog/chronolog-crypto-0.2.1-gc856656e.tgz",
-    "@chronolog/datalog": "file:vendor/chronolog/chronolog-datalog-0.2.1-gc856656e.tgz",
-    "@chronolog/derivations": "file:vendor/chronolog/chronolog-derivations-0.2.1-gc856656e.tgz",
-    "@chronolog/kernel": "file:vendor/chronolog/chronolog-kernel-0.2.1-gc856656e.tgz",
-    "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-gc856656e.tgz",
-    "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-gc856656e.tgz",
-    "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-gc856656e.tgz",
-    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-gc856656e.tgz"
+    "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-g64ddc1a4.tgz",
+    "@chronolog/crypto": "file:vendor/chronolog/chronolog-crypto-0.2.1-g64ddc1a4.tgz",
+    "@chronolog/datalog": "file:vendor/chronolog/chronolog-datalog-0.2.1-g64ddc1a4.tgz",
+    "@chronolog/derivations": "file:vendor/chronolog/chronolog-derivations-0.2.1-g64ddc1a4.tgz",
+    "@chronolog/kernel": "file:vendor/chronolog/chronolog-kernel-0.2.1-g64ddc1a4.tgz",
+    "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-g64ddc1a4.tgz",
+    "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-g64ddc1a4.tgz",
+    "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-g64ddc1a4.tgz",
+    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-g64ddc1a4.tgz"
   }
 }
