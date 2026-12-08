@@ -1,0 +1,292 @@
+//! Deterministic chaos harness for chronolog-os's replicated state (the `chronolog/vfs` CRDT that
+//! Linux guests mount over 9P, and the CAS that carries VM checkpoints between peers).
+//!
+//! - `ChaosNet`: one fault-injecting `LogServiceApi` per peer over a shared `LogService`: seeded
+//!   scheduling jitter (reorders concurrent requests), requests dropped before delivery, responses
+//!   lost *after* the service applied the request (forces idempotent retries), duplicated requests
+//!   and hard partitions.
+//! - `ChaosPeer`: a `LogApplicationSession` whose device store can be *crashed*: the old session is
+//!   fenced off (every further store or network call throws) and a new one reopens the same bytes,
+//!   like a killed process restarting from disk.
+//! - `vfsSnapshot` / `healAndConverge`: canonical full-tree dumps and a heal loop that syncs peers in
+//!   random order until every replica reports the same tree root with nothing pending.
+//!
+//! Every decision comes from a seeded PRNG: a failing seed is replayable with `CHAOS_SEEDS=<seed>`.
+
+import { LOG_SERVICE_METHODS, LogApplicationSession } from '@chronolog/peer-session'
+import { rangeBytes } from '../../packages/os-runtime/src/bytes.mjs'
+
+export function mulberry32(seed) {
+  let a = seed >>> 0
+  const next = () => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  next.int = n => Math.floor(next() * n)
+  next.pick = arr => arr[Math.floor(next() * arr.length)]
+  next.chance = p => next() < p
+  next.shuffle = arr => {
+    const out = arr.slice()
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(next() * (i + 1))
+      ;[out[i], out[j]] = [out[j], out[i]]
+    }
+    return out
+  }
+  return next
+}
+
+export class ChaosFault extends Error {
+  constructor(kind, method) {
+    super(`CHAOS_${kind}:${method}`)
+    this.chaos = true
+  }
+}
+
+const isChaos = err => Boolean(err?.chaos) || /CHAOS_|CRASHED_DEVICE/.test(String(err?.message ?? err))
+
+const yieldTurns = async n => {
+  for (let i = 0; i < n; i++) await new Promise(resolve => setImmediate(resolve))
+}
+
+/** Methods whose effect the service keeps (a lost response must be retried idempotently). */
+const MUTATING = new Set([
+  'submitEntry', 'submitEntries', 'submitAuthorityFact', 'selfAdmit', 'storeLockboxes', 'publishCheckpoint',
+  'putContent', 'sendSignal', 'registerSubscription', 'updateSubscriptionTags', 'reconcileUnsequenced',
+])
+
+export class ChaosNet {
+  constructor(service, rng, { dropBefore = 0.06, dropAfter = 0.04, duplicate = 0.04, maxYields = 4 } = {}) {
+    this.service = service
+    this.rng = rng
+    this.rates = { dropBefore, dropAfter, duplicate, maxYields }
+    this.enabled = true
+    this.stats = { calls: 0, droppedBefore: 0, droppedAfter: 0, duplicated: 0, partitioned: 0 }
+  }
+
+  /** A per-peer endpoint; `link.partitioned` / `link.fenced` cut it off. */
+  endpoint(name) {
+    const link = { name, partitioned: false, fenced: false }
+    const api = {}
+    for (const method of LOG_SERVICE_METHODS) {
+      if (typeof this.service[method] !== 'function') continue
+      api[method] = async (...args) => this.#call(link, method, args)
+    }
+    return { api, link }
+  }
+
+  async #call(link, method, args) {
+    this.stats.calls++
+    if (link.fenced) throw new ChaosFault('CRASHED_DEVICE', method)
+    const r = this.rng
+    const chaos = this.enabled
+    if (chaos) await yieldTurns(r.int(this.rates.maxYields + 1))
+    if (link.partitioned) {
+      this.stats.partitioned++
+      throw new ChaosFault('PARTITIONED', method)
+    }
+    if (chaos && r.chance(this.rates.dropBefore)) {
+      this.stats.droppedBefore++
+      throw new ChaosFault('DROP_REQUEST', method)
+    }
+    const invoke = () => this.service[method](...args)
+    let result = await invoke()
+    if (chaos && MUTATING.has(method) && r.chance(this.rates.duplicate)) {
+      this.stats.duplicated++
+      await yieldTurns(r.int(3))
+      result = await invoke()
+    }
+    if (chaos && r.chance(this.rates.dropAfter)) {
+      this.stats.droppedAfter++
+      throw new ChaosFault('DROP_RESPONSE', method)
+    }
+    if (link.fenced) throw new ChaosFault('CRASHED_DEVICE', method)
+    return result
+  }
+}
+
+/** A device store a crash can cut off: the dead session's calls throw, the bytes survive. */
+function fencedStore(base) {
+  const fence = { dead: false }
+  const proxy = new Proxy(base, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver)
+      if (typeof value !== 'function') return value
+      return (...args) => {
+        if (fence.dead) throw new ChaosFault('CRASHED_DEVICE', `store.${String(prop)}`)
+        return value.apply(target, args)
+      }
+    },
+  })
+  return { proxy, fence }
+}
+
+export class ChaosPeer {
+  constructor({ name, identity, genesis, net, store, syncIntervalMs = 0 }) {
+    this.name = name
+    this.syncIntervalMs = syncIntervalMs
+    this.identity = identity
+    this.genesis = genesis
+    this.net = net
+    this.baseStore = store
+    this.app = null
+    this.crashes = 0
+    this.offline = false
+  }
+
+  async open() {
+    const { proxy, fence } = fencedStore(this.baseStore)
+    const { api, link } = this.net.endpoint(this.name)
+    this.fence = fence
+    this.link = link
+    // Opening can itself hit injected faults: retry like a supervisor restarting a process.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        this.app = await LogApplicationSession.open({
+          genesis: this.genesis,
+          identity: this.identity,
+          host: api,
+          store: proxy,
+          syncIntervalMs: this.syncIntervalMs,
+        })
+        break
+      } catch (err) {
+        if (!isChaos(err) || attempt > 20) throw err
+      }
+    }
+    if (this.offline) this.app.setOnline(false)
+    return this
+  }
+
+  /** Kill -9: fence the running session off its store and network, then reopen from the bytes. */
+  async crashAndRestart() {
+    this.fence.dead = true
+    this.link.fenced = true
+    this.crashes++
+    const dead = this.app
+    this.app = null
+    void dead.close().catch(() => {})
+    await this.open()
+  }
+
+  setOffline(offline) {
+    this.offline = offline
+    this.app.setOnline(!offline)
+  }
+
+  setPartitioned(partitioned) {
+    this.link.partitioned = partitioned
+  }
+
+  async trySync() {
+    try {
+      await this.app.sync()
+      return true
+    } catch (err) {
+      if (!isChaos(err)) throw err
+      return false
+    }
+  }
+
+  async close() {
+    await this.app?.close().catch(() => {})
+  }
+}
+
+async function query(view, topic, q, args = {}) {
+  return view.query(topic, { query: q, arguments: args })
+}
+
+/** Canonical dump of a peer's whole VFS: `{ treeRoot, entries: { path: { kind, mode, text|target } } }`. */
+export async function vfsSnapshot(app, topic = 'vfs') {
+  const view = await app.readView()
+  try {
+    const treeRoot = (await query(view, topic, 'treeRoot')) ?? null
+    const entries = {}
+    const walk = async dir => {
+      const list = (await query(view, topic, 'readdir', { path: dir })) ?? []
+      for (const e of list) {
+        if (e.kind === 'dir') {
+          entries[e.path] = { kind: 'dir' }
+          await walk(e.path)
+        } else if (e.kind === 'symlink') {
+          entries[e.path] = { kind: 'symlink', target: e.target }
+        } else {
+          const rr = await query(view, topic, 'readRange', { path: e.path, offset: 0, length: Number(e.size ?? 0) })
+          entries[e.path] = {
+            kind: 'file',
+            mode: e.mode,
+            opId: e.opId,
+            text: Buffer.from(rangeBytes(rr)).toString('utf8'),
+          }
+        }
+      }
+    }
+    if (treeRoot) await walk('/')
+    return { treeRoot, entries }
+  } finally {
+    view.release()
+  }
+}
+
+/**
+ * Heal every fault and sync peers in random order until all replicas agree on the tree root with
+ * no pending operations for two consecutive rounds. Returns the converged snapshots.
+ */
+export async function healAndConverge(peers, net, rng, { topic = 'vfs', maxRounds = 40 } = {}) {
+  net.enabled = false
+  for (const p of peers) {
+    p.setPartitioned(false)
+    if (p.offline) p.setOffline(false)
+  }
+  let stableRounds = 0
+  let last = null
+  for (let round = 0; round < maxRounds; round++) {
+    for (const p of rng.shuffle(peers)) await p.trySync()
+    const roots = []
+    let pending = 0
+    for (const p of peers) {
+      const view = await p.app.readView()
+      try {
+        roots.push((await query(view, topic, 'treeRoot')) ?? null)
+      } finally {
+        view.release()
+      }
+      pending += p.app.status.pendingOperations ?? 0
+    }
+    const agreed = pending === 0 && roots.every(r => r === roots[0])
+    stableRounds = agreed && roots[0] === last ? stableRounds + 1 : agreed ? 1 : 0
+    last = roots[0]
+    if (stableRounds >= 2) {
+      return { rounds: round + 1, snapshots: await Promise.all(peers.map(p => vfsSnapshot(p.app, topic))) }
+    }
+  }
+  const detail = await Promise.all(
+    peers.map(async p => `${p.name}: root=${(await vfsSnapshot(p.app, topic)).treeRoot} status=${JSON.stringify(p.app.status)}`),
+  )
+  throw new Error(`CHAOS_NO_CONVERGENCE after ${maxRounds} rounds\n  ${detail.join('\n  ')}`)
+}
+
+/** Collect unhandled rejections during a chaos run: injected faults are expected noise, others fail. */
+export function trapStrayRejections() {
+  const stray = []
+  let injected = 0
+  const onRejection = err => {
+    if (isChaos(err)) injected++
+    else stray.push(err)
+  }
+  process.on('unhandledRejection', onRejection)
+  return {
+    get injected() {
+      return injected
+    },
+    stray,
+    dispose() {
+      process.off('unhandledRejection', onRejection)
+    },
+  }
+}
+
+export { isChaos }

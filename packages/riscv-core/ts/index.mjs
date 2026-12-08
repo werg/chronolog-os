@@ -4,7 +4,20 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bytesToHex, decodeUtf8, sha256Sync, utf8 } from '../../os-runtime/src/bytes.mjs'
 import { runWasiProcess, verifyJetEquivalence } from '@chronolog/materializer'
-import { MerklePageFile } from '@chronolog/records'
+import {
+  commitRamPages,
+  diffRamPages,
+  loadSparseRamPages,
+  RAM_PAGE_SIZE,
+} from './ram-merkle.mjs'
+
+export {
+  commitRamPages,
+  diffRamPages,
+  ingestGoldenFile,
+  loadSparseRamPages,
+  readGoldenFile,
+} from './ram-merkle.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 export const CANONICAL_WASM_PATH = resolve(__dirname, '../target/wasm32-wasip1/release/chronolog-riscv-wasi.wasm')
@@ -13,7 +26,48 @@ export const NATIVE_JET_BIN_PATH = resolve(__dirname, '../target/release/chronol
 export const GUEST_PROFILES = Object.freeze({
   'rv64gc-lp64d': 1,
   'rv32ima-soft': 2,
+  /** ARMv8.0-A + FP/AdvSIMD + LSE + CRC32, EL0/EL1, GICv2 + generic timer, PSCI (deterministic). */
+  aarch64: 3,
+  arm64: 3,
 })
+
+/** Snapshot magic -> guest profile (`CRVSNP..` = RISC-V, `CA64SNP1` = AArch64). */
+export function snapshotProfile(snapshot) {
+  if (snapshot && snapshot.byteLength >= 8 && decodeUtf8(snapshot.subarray(0, 8)) === 'CA64SNP1') return 'aarch64'
+  return 'rv64gc-lp64d'
+}
+
+/** Is `profile` an AArch64 guest? */
+export function isArm64Profile(profile) {
+  return GUEST_PROFILES[profile] === 3
+}
+
+/**
+ * Encode a BOOT_LINUX bundle `[fw_len][img_len][initrd_len][args_len][fw][img][initrd][args]`
+ * (daemon cmd 7, or the single-shot `program` with `bootBundle: true`). AArch64 needs no firmware.
+ */
+export function encodeBootBundle({ fwJump = new Uint8Array(0), kernelImage, initrd = new Uint8Array(0), bootargs }) {
+  const argsBytes = new TextEncoder().encode(bootargs)
+  const out = new Uint8Array(16 + fwJump.byteLength + kernelImage.byteLength + initrd.byteLength + argsBytes.byteLength)
+  const dv = new DataView(out.buffer)
+  dv.setUint32(0, fwJump.byteLength, true)
+  dv.setUint32(4, kernelImage.byteLength, true)
+  dv.setUint32(8, initrd.byteLength, true)
+  dv.setUint32(12, argsBytes.byteLength, true)
+  let p = 16
+  out.set(fwJump, p); p += fwJump.byteLength
+  out.set(kernelImage, p); p += kernelImage.byteLength
+  out.set(initrd, p); p += initrd.byteLength
+  out.set(argsBytes, p)
+  return out
+}
+
+/** Default kernel command lines per guest ISA. */
+export function defaultBootargs(profile = 'rv64gc-lp64d') {
+  return isArm64Profile(profile)
+    ? 'console=ttyS0 earlycon=uart8250,mmio,0x10000000 rdinit=/init swiotlb=noforce'
+    : 'console=ttyS0 earlycon=sbi rdinit=/init'
+}
 
 export function loadCanonicalRiscvWasm() {
   const bytes = new Uint8Array(readFileSync(CANONICAL_WASM_PATH))
@@ -24,7 +78,7 @@ export function loadCanonicalRiscvWasm() {
 /** Encode the canonical binary stdin frame for `chronolog-riscv-wasi`. */
 export function encodeStepRequest(req) {
   const baseProfile = GUEST_PROFILES[req.profile ?? 'rv64gc-lp64d'] ?? 1
-  const profileByte = baseProfile | (req.usePages ? 0x80 : 0)
+  const profileByte = baseProfile | (req.usePages ? 0x80 : 0) | (req.bootBundle ? 0x40 : 0)
   const maxCycles = BigInt(req.maxCycles ?? 100_000)
   const ramSize = BigInt(req.ramSize ?? 4 * 1024 * 1024)
   const vmgenid = req.vmgenid ?? new Uint8Array(16)
@@ -129,7 +183,8 @@ export async function stepRiscvMachine(req, options = {}) {
     sovereign: options.sovereign ?? false,
     maxFuel: options.maxFuel ?? 200_000_000,
     maxMemoryBytes: options.maxMemoryBytes ?? 128 * 1024 * 1024,
-    jetRegistry: usePages ? undefined : options.jetRegistry,
+    // jets reproduce cooperative usage only (see createNativeRiscvJet): bytecode-metered runs stay canonical
+    jetRegistry: usePages || (options.metering ?? 'cooperative') === 'bytecode' ? undefined : options.jetRegistry,
     auditMode: options.auditMode === true,
   })
   if (res.exitCode !== 0) {
@@ -148,6 +203,12 @@ export async function stepRiscvMachine(req, options = {}) {
 
 /**
  * Single-shot Native Rust Jet for `@chronolog/kernel`'s `JetRegistry` (stateless verification).
+ *
+ * A jet must return the canonical path's exact `JetOutcome` usage. That is reproducible for the
+ * cooperative metering interactive steps use (no `wasmOps`; `casBytes` = stdin read + stdout and
+ * stderr written, since the program reads its whole request), but not for sovereign bytecode
+ * metering, whose `wasmOps` only the instrumented WASM knows: such runs must go canonical, and the
+ * jet refuses them rather than report usage it cannot know.
  */
 export function createNativeRiscvJet(programHash) {
   if (!existsSync(NATIVE_JET_BIN_PATH)) {
@@ -155,22 +216,23 @@ export function createNativeRiscvJet(programHash) {
   }
   return {
     jetId: 'chronolog-riscv-native-jet-v1',
-    version: '0.2.0',
+    version: '0.3.0',
     programHash,
     profileId: 'wasi-proc-v1',
     invoke(wasiOptions) {
-      const stdoutBuf = execFileSync(NATIVE_JET_BIN_PATH, [], {
-        input: Buffer.from(wasiOptions.stdin ?? new Uint8Array(0)),
-        maxBuffer: 32 * 1024 * 1024,
-      })
+      if ((wasiOptions.metering ?? 'bytecode') === 'bytecode') throw new Error('NATIVE_RISCV_JET_BYTECODE_METERING')
+      const stdin = wasiOptions.stdin ?? new Uint8Array(0)
+      const stdoutBuf = execFileSync(NATIVE_JET_BIN_PATH, [], { input: Buffer.from(stdin), maxBuffer: 32 * 1024 * 1024 })
       return {
-        exitCode: 0,
-        stdout: new Uint8Array(stdoutBuf.buffer, stdoutBuf.byteOffset, stdoutBuf.byteLength),
-        stderr: new Uint8Array(0),
-        files: {},
-        committedPageRoots: {},
-        usage: { wasmOps: 0, jsTicks: 0, sqlSteps: 0, pageReads: 0, pageWrites: 0, casBytes: stdoutBuf.byteLength, bytesHashed: 0, sigVerifies: 0 },
-        viaJet: true,
+        value: {
+          exitCode: 0,
+          stdout: new Uint8Array(stdoutBuf.buffer, stdoutBuf.byteOffset, stdoutBuf.byteLength),
+          stderr: new Uint8Array(0),
+          files: {},
+          committedPageRoots: {},
+        },
+        usage: { wasmOps: 0, jsTicks: 0, sqlSteps: 0, pageReads: 0, pageWrites: 0, casBytes: stdin.byteLength + stdoutBuf.byteLength, bytesHashed: 0, sigVerifies: 0 },
+        maxCallDepth: 0,
       }
     },
   }
@@ -240,6 +302,8 @@ export class PersistentNativeRiscvJet {
   }
 
   async init({ profile = 'rv64gc-lp64d', ramSize = 64 * 1024 * 1024, vmgenid = new Uint8Array(16), rngSeed = 1n, snapshot = new Uint8Array(0) } = {}) {
+    if (snapshot.byteLength > 0) profile = snapshotProfile(snapshot)
+    this.profile = profile
     const out = new Uint8Array(37 + snapshot.byteLength)
     const dv = new DataView(out.buffer)
     out[0] = GUEST_PROFILES[profile] ?? 1
@@ -274,19 +338,8 @@ export class PersistentNativeRiscvJet {
     return this._call(6, new Uint8Array(0))
   }
 
-  async bootLinux({ fwJump, kernelImage, initrd = new Uint8Array(0), bootargs = 'console=ttyS0 earlycon=sbi rdinit=/init' }) {
-    const argsBytes = new TextEncoder().encode(bootargs)
-    const out = new Uint8Array(16 + fwJump.byteLength + kernelImage.byteLength + initrd.byteLength + argsBytes.byteLength)
-    const dv = new DataView(out.buffer)
-    dv.setUint32(0, fwJump.byteLength, true)
-    dv.setUint32(4, kernelImage.byteLength, true)
-    dv.setUint32(8, initrd.byteLength, true)
-    dv.setUint32(12, argsBytes.byteLength, true)
-    let p = 16
-    out.set(fwJump, p); p += fwJump.byteLength
-    out.set(kernelImage, p); p += kernelImage.byteLength
-    out.set(initrd, p); p += initrd.byteLength
-    out.set(argsBytes, p)
+  async bootLinux({ fwJump = new Uint8Array(0), kernelImage, initrd = new Uint8Array(0), bootargs = defaultBootargs(this.profile) }) {
+    const out = encodeBootBundle({ fwJump, kernelImage, initrd, bootargs })
     await this._call(7, out)
   }
 
@@ -341,64 +394,112 @@ export class PersistentNativeRiscvJet {
   }
 
   /**
-   * Instant restore from a verifiable Chronolog CAS snapshot (`deviceSnapRoot` + 64 KiB `MerklePageFile` `ramRoot`)
-   * without rebooting OpenSBI or Linux!
+   * Restore a CAS checkpoint (`deviceSnapRoot` + complete RAM `ramRoot`) into this daemon.
+   *
+   * With `golden = { path, ramRoot }` (a local `CGOLD01` file whose complete RAM root is known),
+   * the golden RAM is loaded natively and only `diff(golden.ramRoot, ramRoot)` is applied, so restore
+   * cost is O(pages changed since the golden). Any golden failure falls back to the exact full
+   * sparse load. Returns `{ via: 'golden' | 'full', pagesLoaded }`.
    */
-  async restoreFromCasSnapshot({ cas, deviceSnapRoot, ramRoot, ramSize = 64 * 1024 * 1024, partition = 'public' }) {
+  async restoreFromCasSnapshot({ cas, deviceSnapRoot, ramRoot, ramSize = 64 * 1024 * 1024, partition = 'public', golden = null }) {
     const snapNode = await cas.get(deviceSnapRoot, partition)
-    if (!snapNode) throw new Error(`GOLDEN_SNAP_MISSING:${deviceSnapRoot}`)
-    await this.init({ profile: 'rv64gc-lp64d', ramSize, snapshot: snapNode.bytes })
-    const pf = new MerklePageFile({
-      dbRoot: ramRoot,
-      cas,
-      partition,
-      allowedReadPartitions: partition === 'public' ? ['public'] : [partition, 'public'],
-      pageSize: 65536,
-    })
-    const totalPages = Math.ceil(pf.byteLength / 65536)
-    const buf = new Uint8Array(65536)
-    for (let p = 0; p < totalPages; p++) {
-      if (pf.readInto(p * 65536, buf)) {
-        // Only send non-zero 64 KiB pages into guest RAM (sparse zero pages stay unallocated)
-        let nonZero = false
-        for (let i = 0; i < 65536; i++) {
-          if (buf[i] !== 0) { nonZero = true; break }
-        }
-        if (nonZero) {
-          await this.loadMem(0x8000_0000n + BigInt(p) * 65536n, buf)
-        }
+    if (!snapNode) throw new Error(`MACHINE_SNAPSHOT_MISSING:${deviceSnapRoot}`)
+    if (golden?.path && golden.ramRoot && existsSync(golden.path)) {
+      try {
+        const pages = await diffRamPages(cas, golden.ramRoot, ramRoot, partition)
+        await this.loadGoldenFile(golden.path, { clearDirty: true })
+        await this._loadPages(pages)
+        await this.restoreDeviceKeepRam(snapNode.bytes)
+        await this.markClean()
+        return { via: 'golden', pagesLoaded: pages.length }
+      } catch {
+        // Golden unusable (e.g. its tree is not in this CAS): fall through to the exact full load.
       }
     }
+    await this.init({ ramSize, snapshot: snapNode.bytes })
+    const pages = await loadSparseRamPages(cas, ramRoot, partition)
+    await this._loadPages(pages)
+    // Guest RAM is now byte-identical to `ramRoot`: future checkpoints only export pages touched after this.
+    await this.markClean()
+    return { via: 'full', pagesLoaded: pages.length }
+  }
+
+  /** Write sorted `{ pageIndex, bytes | null }` pages (null = zero page), coalescing contiguous runs. */
+  async _loadPages(pages) {
+    const MAX_RUN_PAGES = 64
+    for (let i = 0; i < pages.length; ) {
+      let j = i + 1
+      while (j < pages.length && j - i < MAX_RUN_PAGES && pages[j].pageIndex === pages[j - 1].pageIndex + 1) j++
+      const addr = 0x8000_0000n + BigInt(pages[i].pageIndex) * BigInt(RAM_PAGE_SIZE)
+      if (j === i + 1 && pages[i].bytes) {
+        await this.loadMem(addr, pages[i].bytes)
+      } else {
+        const chunk = new Uint8Array((j - i) * RAM_PAGE_SIZE)
+        for (let k = i; k < j; k++) if (pages[k].bytes) chunk.set(pages[k].bytes, (k - i) * RAM_PAGE_SIZE)
+        await this.loadMem(addr, chunk)
+      }
+      i = j
+    }
+  }
+
+  /** Declare guest RAM equal to the host's committed `ramRoot` (clears dirty-page tracking). */
+  async markClean() {
+    await this._call(15, new Uint8Array(0))
+  }
+
+  /** Load a CGOLD01 golden snapshot directly from disk inside Rust (zero Node pipe transfer!). */
+  async loadGoldenFile(path, { clearDirty = true } = {}) {
+    const pathBytes = utf8(String(path))
+    const out = new Uint8Array(1 + pathBytes.byteLength)
+    out[0] = clearDirty ? 1 : 0
+    out.set(pathBytes, 1)
+    const resp = await this._call(16, out)
+    if (resp[0] !== 0) {
+      throw new Error(`LOAD_GOLDEN_FAILED:${decodeUtf8(resp.subarray(1))}`)
+    }
+    const bridgeJson = decodeUtf8(resp.subarray(1))
+    return { bridgeState: bridgeJson && bridgeJson !== 'null' ? JSON.parse(bridgeJson) : null }
+  }
+
+  /** Save a CGOLD01 golden snapshot directly to disk inside Rust (zero 131 MiB stdout transfer!). */
+  async saveGoldenFile(path, bridgeState = null) {
+    const bridgeBytes = utf8(JSON.stringify(bridgeState ?? null))
+    const pathBytes = utf8(String(path))
+    const out = new Uint8Array(4 + bridgeBytes.byteLength + pathBytes.byteLength)
+    new DataView(out.buffer).setUint32(0, bridgeBytes.byteLength, true)
+    out.set(bridgeBytes, 4)
+    out.set(pathBytes, 4 + bridgeBytes.byteLength)
+    const resp = await this._call(17, out)
+    if (resp[0] !== 0) {
+      throw new Error(`SAVE_GOLDEN_FAILED:${decodeUtf8(resp.subarray(1))}`)
+    }
+    const pageCount = new DataView(resp.buffer, resp.byteOffset, resp.byteLength).getUint32(1, true)
+    return { pageCount }
+  }
+
+  /** Restore a CRVSNP05 CPU/device snapshot onto the already-loaded PagedMemory (O(1) swap). */
+  async restoreDeviceKeepRam(snapshotBytes) {
+    await this._call(18, snapshotBytes)
   }
 
   /**
    * Step the persistent native VM; when `cas` is provided, flushes ONLY dirty 64 KiB pages into
    * `MerklePageFile` and returns the canonical `ramRoot`!
    */
-  async step({ maxCycles = 1_000_000, advanceMtime = 0n, uartInput = new Uint8Array(0), cas = null, ramRoot = null, partition = 'public' } = {}) {
+  async step({ maxCycles = 1_000_000, advanceMtime = 0n, uartInput = new Uint8Array(0), cas = null, ramRoot = null, partition = 'public', fastStep = false } = {}) {
     const exportDirty = cas !== null
     const out = new Uint8Array(21 + uartInput.byteLength)
     const dv = new DataView(out.buffer)
     dv.setBigUint64(0, BigInt(maxCycles), true)
     dv.setBigUint64(8, BigInt(advanceMtime), true)
-    out[16] = exportDirty ? 1 : 0
+    out[16] = (exportDirty ? 1 : 0) | (fastStep && !exportDirty ? 2 : 0)
     dv.setUint32(17, uartInput.byteLength, true)
     out.set(uartInput, 21)
     const resp = await this._call(3, out)
     const decoded = decodeStepResponse(resp, { parseDirtyPages: exportDirty })
     let nextRamRoot = ramRoot
     if (exportDirty && decoded.dirtyPages && decoded.dirtyPages.length > 0) {
-      const pf = new MerklePageFile({
-        dbRoot: ramRoot,
-        cas,
-        partition,
-        allowedReadPartitions: partition === 'public' ? ['public'] : [partition, 'public'],
-        pageSize: 65536,
-      })
-      for (const p of decoded.dirtyPages) {
-        pf.writeFrom(p.pageIndex * 65536, p.bytes)
-      }
-      nextRamRoot = pf.commit()
+      nextRamRoot = await commitRamPages({ cas, partition, baseRoot: ramRoot, pages: decoded.dirtyPages })
     }
     return {
       ...decoded,
@@ -417,63 +518,74 @@ export class PersistentNativeRiscvJet {
 }
 
 /**
- * Save a unified, content-addressed `chronolog-machine-checkpoint/v1` CAS node linking:
- * - `deviceSnapRoot` (`CRVSNP04`: CPU/CSRs/PMP/CLINT/PLIC/UART/VirtIO-9P-inflight/VirtIO-GPU)
- * - `ramRoot` (64 KiB `MerklePageFile` sparse guest RAM)
+ * Save a self-contained, content-addressed `chronolog-machine-checkpoint/v2` CAS node linking:
+ * - `deviceSnapRoot` (`CRVSNP05` RISC-V / `CA64SNP1` AArch64 CPU + device state)
+ * - `ramRoot` (64 KiB `MerklePageFile` of the COMPLETE guest RAM image; absent pages are zero)
  * - `bridgeState` (`Virtio9pVfsBridge`: open fids, readSet, unlinked orphans, locks, staged overlay)
  */
 export async function saveMachineCheckpoint({
   cas,
   deviceSnapBytes,
-  ramRoot = null,
+  ramRoot,
   ramSize = 64 * 1024 * 1024,
   bridge = null,
   partition = 'public',
+  baseRamRoot = null,
   metadata = null,
 }) {
+  if (!ramRoot) throw new Error('MACHINE_CHECKPOINT_RAM_ROOT_REQUIRED')
   const deviceSnapRoot = await cas.put(deviceSnapBytes, [], partition)
-  const links = [deviceSnapRoot]
-  if (ramRoot) links.push(ramRoot)
   const manifest = {
-    format: 'chronolog-machine-checkpoint/v1',
+    format: 'chronolog-machine-checkpoint/v2',
     deviceSnapRoot,
+    // Complete guest RAM image (self-contained: restorable from this CAS closure alone).
     ramRoot,
     ramSize,
+    // Optional acceleration hint: RAM root of the golden image this machine descends from.
+    ...(baseRamRoot ? { baseRamRoot } : {}),
     bridgeState: bridge ? bridge.exportState() : null,
     ...(metadata ? { metadata } : {}),
   }
-  const checkpointRoot = await cas.put(utf8(JSON.stringify(manifest)), links, partition)
+  const checkpointRoot = await cas.put(utf8(JSON.stringify(manifest)), [deviceSnapRoot, ramRoot], partition)
   return { checkpointRoot, deviceSnapRoot, ramRoot, manifest }
 }
 
-/**
- * Restore a unified `chronolog-machine-checkpoint/v1` CAS node into a `PersistentNativeRiscvJet`
- * and optional `Virtio9pVfsBridge` (preserving open file descriptors, orphans, and staged overlay!).
- */
-export async function restoreMachineCheckpoint({
-  cas,
-  checkpointRoot,
-  jet,
-  bridge = null,
-  partition = 'public',
-}) {
+/** Read and validate a machine checkpoint manifest. */
+export async function readMachineCheckpoint({ cas, checkpointRoot, partition = 'public' }) {
   const node = await cas.get(checkpointRoot, partition)
   if (!node) throw new Error(`MACHINE_CHECKPOINT_MISSING:${checkpointRoot}`)
   const manifest = JSON.parse(decodeUtf8(node.bytes))
-  if (manifest.format !== 'chronolog-machine-checkpoint/v1') {
+  if (manifest.format === 'chronolog-machine-checkpoint/v1' && manifest.baseGoldenPath) {
+    // v1 delta-over-local-file checkpoints are not self-contained: refuse instead of restoring corrupt RAM.
+    throw new Error(`MACHINE_CHECKPOINT_NOT_SELF_CONTAINED:${checkpointRoot}`)
+  }
+  if (manifest.format !== 'chronolog-machine-checkpoint/v2' && manifest.format !== 'chronolog-machine-checkpoint/v1') {
     throw new Error(`MACHINE_CHECKPOINT_BAD_FORMAT:${manifest.format}`)
   }
-  await jet.restoreFromCasSnapshot({
+  if (!manifest.ramRoot) throw new Error(`MACHINE_CHECKPOINT_RAM_ROOT_REQUIRED:${checkpointRoot}`)
+  return manifest
+}
+
+/**
+ * Restore a `chronolog-machine-checkpoint/v2` into a `PersistentNativeRiscvJet` and optional
+ * `Virtio9pVfsBridge`. `resolveGolden(manifest)` may return a local `{ path, ramRoot }` golden to
+ * accelerate the RAM load (see `restoreFromCasSnapshot`); correctness never depends on it.
+ */
+export async function restoreMachineCheckpoint({ cas, checkpointRoot, jet, bridge = null, partition = 'public', resolveGolden = null }) {
+  const manifest = await readMachineCheckpoint({ cas, checkpointRoot, partition })
+  const golden = resolveGolden ? await resolveGolden(manifest) : null
+  const restore = await jet.restoreFromCasSnapshot({
     cas,
     deviceSnapRoot: manifest.deviceSnapRoot,
     ramRoot: manifest.ramRoot,
     ramSize: manifest.ramSize ?? 64 * 1024 * 1024,
     partition,
+    golden,
   })
   if (bridge && manifest.bridgeState) {
     bridge.restoreState(manifest.bridgeState)
   }
-  return manifest
+  return { ...manifest, restore }
 }
 
 export { verifyJetEquivalence }

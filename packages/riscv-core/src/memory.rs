@@ -35,6 +35,8 @@ pub struct PagedMemory {
     digest_dirty_bits: Vec<bool>,
     digest_dirty_list: Vec<u32>,
     allocated_count: usize,
+    /// Bumped whenever dirty bits are cleared or pages are replaced, so cached TLB host pointers re-mark dirty safely.
+    pub write_epoch: u32,
     /// Optional `chronolog_pages` host handle (active on `wasm32` when page-backed).
     pages_handle: Option<i32>,
 }
@@ -73,6 +75,7 @@ impl PagedMemory {
             digest_dirty_bits: vec![false; num_pages],
             digest_dirty_list: Vec::new(),
             allocated_count: 0,
+            write_epoch: 1,
             pages_handle: None,
         }
     }
@@ -382,6 +385,46 @@ impl PagedMemory {
             self.dirty_bits[idx as usize] = false;
         }
         self.dirty_list.clear();
+        self.write_epoch = self.write_epoch.wrapping_add(1);
+    }
+
+    /// Return a direct pointer to the 4 KiB subpage containing `paddr` if resident in RAM.
+    #[inline(always)]
+    pub fn subpage_ptr_read(&self, paddr: u64) -> Option<*const u8> {
+        if paddr < RAM_BASE {
+            return None;
+        }
+        let off = (paddr - RAM_BASE) as usize;
+        if off >= self.ram_size as usize {
+            return None;
+        }
+        let p_idx = off >> PAGE_SHIFT;
+        let sub_off = (off & (PAGE_SIZE - 1)) & !0xfffusize;
+        self.pages.get(p_idx)?.as_deref().map(|p| unsafe { p.as_ptr().add(sub_off) })
+    }
+
+    /// Ensure the 64 KiB RAM page containing `paddr` is allocated and marked dirty, returning a
+    /// direct mutable pointer to its 4 KiB subpage.
+    #[inline(always)]
+    pub fn subpage_ptr_write(&mut self, paddr: u64) -> Option<*mut u8> {
+        if paddr < RAM_BASE {
+            return None;
+        }
+        let off = (paddr - RAM_BASE) as usize;
+        if off >= self.ram_size as usize {
+            return None;
+        }
+        let p_idx = off >> PAGE_SHIFT;
+        if p_idx >= self.pages.len() {
+            return None;
+        }
+        if self.pages[p_idx].is_none() {
+            self.pages[p_idx] = Some(Box::new([0u8; PAGE_SIZE]));
+            self.allocated_count += 1;
+        }
+        self.mark_dirty(p_idx);
+        let sub_off = (off & (PAGE_SIZE - 1)) & !0xfffusize;
+        self.pages[p_idx].as_deref_mut().map(|p| unsafe { p.as_mut_ptr().add(sub_off) })
     }
 
     pub fn page(&self, page_index: u32) -> Option<&[u8; PAGE_SIZE]> {
@@ -400,10 +443,35 @@ impl PagedMemory {
         buf.copy_from_slice(data);
         self.pages[idx] = Some(buf);
         self.mark_digest_dirty(idx);
+        self.write_epoch = self.write_epoch.wrapping_add(1);
     }
 
     pub fn allocated_page_count(&self) -> usize {
         self.allocated_count
+    }
+
+    /// Return sorted indices of all resident non-zero 64 KiB RAM pages.
+    pub fn non_zero_page_indices(&self) -> Vec<u32> {
+        let mut out = Vec::with_capacity(self.allocated_count);
+        for (idx, slot) in self.pages.iter().enumerate() {
+            if let Some(page) = slot.as_deref() {
+                let mut nz = false;
+                for chunk in page.chunks_exact(8) {
+                    if u64::from_le_bytes([
+                        chunk[0], chunk[1], chunk[2], chunk[3],
+                        chunk[4], chunk[5], chunk[6], chunk[7],
+                    ]) != 0
+                    {
+                        nz = true;
+                        break;
+                    }
+                }
+                if nz {
+                    out.push(idx as u32);
+                }
+            }
+        }
+        out
     }
 
     /// Incremental O(dirty pages) deterministic 64-bit commitment over all non-zero resident RAM pages.
@@ -415,6 +483,11 @@ impl PagedMemory {
                 Some(page) => hash_page_64k(page),
                 None => 0,
             };
+        }
+        if !self.digest_dirty_list.is_empty() {
+            // Cached TLB host write pointers only mark digest-dirty on fill: force a refill so writes
+            // after this digest are tracked again.
+            self.write_epoch = self.write_epoch.wrapping_add(1);
         }
         self.digest_dirty_list.clear();
         let mut h: u64 = 0xcbf29ce484222325;

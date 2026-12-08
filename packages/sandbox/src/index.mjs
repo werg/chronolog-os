@@ -1,5 +1,5 @@
 export { TendrilMachine } from './machine.mjs'
-export { openDurableOsSession } from './session.mjs'
+export { openDurableOsSession, prewarmUniqueSandboxSeed } from './session.mjs'
 export { VsockHostMux, VsockStream, VMADDR_CID_HOST, VMADDR_CID_GUEST, VSOCK_OP } from './vsock-mux.mjs'
 export { FilteredSshAgentProxy, encodeOpenSshEd25519PublicKey } from './ssh-agent-proxy.mjs'
 export { HostEgressProxy } from './host-egress-proxy.mjs'

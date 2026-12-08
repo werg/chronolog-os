@@ -8,23 +8,52 @@
 //! - Scale-to-Zero Hibernation (`hibernate()` -> CAS checkpoint -> 0 RAM/CPU -> transparent auto-`wake()`!)
 
 import { EventEmitter } from 'node:events'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import net from 'node:net'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { bytesToHex, decodeUtf8, sha256Sync, utf8 } from '../../os-runtime/src/bytes.mjs'
 import { deriveForkActivation } from '../../os-runtime/src/policy.mjs'
 import {
   PersistentNativeRiscvJet,
   restoreMachineCheckpoint,
   saveMachineCheckpoint,
+  defaultBootargs,
 } from '../../riscv-core/ts/index.mjs'
 import { Virtio9pVfsBridge } from '../../virtio-9p/src/bridge.mjs'
+import { GoldenCache } from './golden-cache.mjs'
 import { FilteredSshAgentProxy } from './ssh-agent-proxy.mjs'
 import { VsockHostMux } from './vsock-mux.mjs'
 
 const DEFAULT_LINUX_DIR = resolve(import.meta.dirname, '../../../artifacts/linux')
 const VSOCK_EXECD_PORT = 2000
+/** Guest timebase (RISC-V `timebase-frequency` / AArch64 `CNTFRQ_EL0`): one tick per retired instruction. */
+const GUEST_TIMEBASE_HZ = 10_000_000
 const VSOCK_SSH_AGENT_PORT = 2022
+
+/** Normalize a guest architecture name: `riscv64` (default) or `aarch64` (`arm64`). */
+export function normalizeArch(arch = 'riscv64') {
+  const a = String(arch).toLowerCase()
+  if (a === 'arm64' || a === 'aarch64') return 'aarch64'
+  if (a === 'riscv64' || a === 'rv64' || a === 'riscv') return 'riscv64'
+  throw new Error(`UNSUPPORTED_ARCH:${arch}`)
+}
+
+/** Boot artifacts for an architecture inside `linuxDir` (AArch64 boots at EL1 with no firmware). */
+export function linuxArtifactsFor(arch, linuxDir, initrdFile = null) {
+  const a = normalizeArch(arch)
+  return a === 'aarch64'
+    ? { arch: a, profile: 'aarch64', fwPath: null, imgPath: resolve(linuxDir, 'Image-arm64'), initrdPath: resolve(linuxDir, initrdFile ?? 'alpine-aarch64-initramfs.cpio') }
+    : { arch: a, profile: 'rv64gc-lp64d', fwPath: resolve(linuxDir, 'fw_jump.bin'), imgPath: resolve(linuxDir, 'Image'), initrdPath: resolve(linuxDir, initrdFile ?? 'alpine-riscv64-initramfs.cpio') }
+}
+
+function computeGoldenCacheKey({ arch = 'riscv64', fwPath, imgPath, initrdPath, ramSize }) {
+  const parts = [fwPath, imgPath, initrdPath].filter(Boolean).map(p => {
+    const st = statSync(p)
+    return `${p}:${st.size}:${Math.trunc(st.mtimeMs)}`
+  })
+  const fmt = arch === 'aarch64' ? 'ca64snp1' : 'crvsnp05'
+  return bytesToHex(sha256Sync(utf8(`${fmt}:${ramSize}:${parts.join('|')}`))).slice(0, 24)
+}
 
 function readLineFromStream(stream, timeoutMs = 15_000) {
   return new Promise((resolveLine, rejectLine) => {
@@ -65,7 +94,10 @@ export class TendrilMachine extends EventEmitter {
     vfsTopic = 'vfs',
     layers = null,
     linuxDir = DEFAULT_LINUX_DIR,
-    initrdFile = 'alpine-riscv64-initramfs.cpio',
+    arch = 'riscv64',
+    timeWarp = false,
+    goldenCacheDir = null,
+    initrdFile = null,
     ramSize = 256 * 1024 * 1024,
     sshAgent = null,
     now = () => Date.now(),
@@ -79,6 +111,9 @@ export class TendrilMachine extends EventEmitter {
     this.vfsTopic = vfsTopic
     this.layers = layers
     this.linuxDir = linuxDir
+    this.arch = normalizeArch(arch)
+    /** Skip idle guest time while the host awaits the guest (exec/PTY streams open): `sleep 5` returns instantly. */
+    this.timeWarp = Boolean(timeWarp)
     this.initrdFile = initrdFile
     this.ramSize = ramSize
     this.bridge = new Virtio9pVfsBridge({
@@ -106,6 +141,15 @@ export class TendrilMachine extends EventEmitter {
     this._wakeTimer = null
     this._lastStep = null
     this._lastRamRoot = null
+    /**
+     * RAM lineage. Invariant: daemon RAM == content(`_lastRamRoot`) + pages dirtied since; every
+     * `_lastRamRoot` is a COMPLETE image root. Right after a golden load, the base is the golden's
+     * root, resolved lazily (`_pendingBaseRoot`, ingested into CAS in the background).
+     */
+    this._pendingBaseRoot = null
+    /** Golden RAM root this machine descends from (restore acceleration hint only). */
+    this._baseRamRoot = null
+    this.goldenCache = new GoldenCache(goldenCacheDir ?? join(linuxDir, '.golden-cache'))
     this._bootOutput = ''
     this._execdReady = false
     this._idleHibernateTimer = null
@@ -147,8 +191,8 @@ export class TendrilMachine extends EventEmitter {
     })
   }
 
-  /** Boot Linux 6.6.75 + Alpine 3.21 (or restore from an existing Golden CAS checkpoint!). */
-  async start({ checkpointRoot = null, captureGolden = false } = {}) {
+  /** Boot Linux 6.6.75 + Alpine 3.21 (or restore instantly from CAS checkpoint or shared Golden cache!). */
+  async start({ checkpointRoot = null, captureGolden = false, useGoldenCache = true } = {}) {
     if (this.state === 'running') return { state: 'running', restored: false }
     if (this.state === 'hibernated' && this.hibernatedCheckpointRoot) {
       return this.wake()
@@ -158,34 +202,59 @@ export class TendrilMachine extends EventEmitter {
 
     if (checkpointRoot) {
       const t0 = performance.now()
-      const manifest = await restoreMachineCheckpoint({
-        cas: this.app.cas,
-        checkpointRoot,
-        jet: this.jet,
-        bridge: this.bridge,
-      })
-      this._lastRamRoot = manifest.ramRoot ?? null
+      const manifest = await this._restoreCheckpoint(checkpointRoot)
       this.state = 'running'
       this._execdReady = true
       this._triggerPump()
       this._touchActivity()
-      return { state: 'running', restored: true, elapsedMs: Math.round(performance.now() - t0) }
+      return { state: 'running', restored: true, restoredVia: manifest.restore.via, elapsedMs: Math.round(performance.now() - t0) }
     }
 
-    const fwPath = resolve(this.linuxDir, 'fw_jump.bin')
-    const imgPath = resolve(this.linuxDir, 'Image')
-    const initrdPath = resolve(this.linuxDir, this.initrdFile)
-    if (!existsSync(fwPath) || !existsSync(imgPath) || !existsSync(initrdPath)) {
-      throw new Error(`LINUX_ARTIFACTS_MISSING:${this.linuxDir}`)
+    const { profile, fwPath, imgPath, initrdPath } = linuxArtifactsFor(this.arch, this.linuxDir, this.initrdFile)
+    const missing = [fwPath, imgPath, initrdPath].filter(p => p && !existsSync(p))
+    if (missing.length > 0) {
+      const hint = this.arch === 'aarch64' ? ' (npm run build:linux:arm64 && npm run build:alpine:arm64)' : ''
+      throw new Error(`LINUX_ARTIFACTS_MISSING:${missing.join(',')}${hint}`)
+    }
+
+    const goldenKey = computeGoldenCacheKey({ arch: this.arch, fwPath, imgPath, initrdPath, ramSize: this.ramSize })
+    const goldenCachePath = this.goldenCache.pathFor(goldenKey)
+
+    if (useGoldenCache && this.goldenCache.has(goldenKey)) {
+      try {
+        const t0 = performance.now()
+        // Direct Rust-native load (~40-80 ms, zero 131 MiB Node pipe copy, zero dirty pages!)
+        const { bridgeState } = await this.jet.loadGoldenFile(goldenCachePath, { clearDirty: true })
+        if (this.bridge && bridgeState) {
+          this.bridge.restoreState(bridgeState)
+        }
+        this._adoptGoldenBase(goldenKey)
+        this.state = 'running'
+        this._execdReady = true
+        this._triggerPump()
+        this._touchActivity()
+        const elapsedMs = Math.round(performance.now() - t0)
+        return {
+          state: 'running',
+          restored: true,
+          goldenCacheHit: true,
+          elapsedMs,
+          goldenCheckpointRoot: this.goldenCheckpointRoot,
+        }
+      } catch {
+        // Cache corrupt or incompatible — fall through cleanly to cold boot
+        this.jet?.close()
+        this._initJetAndVsock()
+      }
     }
 
     const t0 = performance.now()
-    await this.jet.init({ ramSize: this.ramSize })
+    await this.jet.init({ profile, ramSize: this.ramSize })
     await this.jet.bootLinux({
-      fwJump: new Uint8Array(readFileSync(fwPath)),
+      fwJump: fwPath ? new Uint8Array(readFileSync(fwPath)) : new Uint8Array(0),
       kernelImage: new Uint8Array(readFileSync(imgPath)),
       initrd: new Uint8Array(readFileSync(initrdPath)),
-      bootargs: 'console=ttyS0 earlycon=sbi rdinit=/init',
+      bootargs: defaultBootargs(profile),
     })
 
     // Pump synchronously until Alpine reaches ready prompt and `chronolog-execd` starts
@@ -198,7 +267,7 @@ export class TendrilMachine extends EventEmitter {
           ? lastRes.stop.wakeAtMtime
           : lastRes.mtime + 50_000n
       }
-      const res = await this.jet.step({ maxCycles: 5_000_000, advanceMtime })
+      const res = await this.jet.step({ maxCycles: 10_000_000, advanceMtime, fastStep: true })
       lastRes = res
       if (res.uartOut.byteLength > 0) {
         const text = decodeUtf8(res.uartOut)
@@ -226,7 +295,7 @@ export class TendrilMachine extends EventEmitter {
           const tickMtime = res.stop.wakeAtMtime && res.stop.wakeAtMtime > res.mtime
             ? res.stop.wakeAtMtime
             : (lastRes?.mtime ?? 0n) + 100_000n
-          const r2 = await this.jet.step({ maxCycles: 5_000_000, advanceMtime: tickMtime })
+          const r2 = await this.jet.step({ maxCycles: 5_000_000, advanceMtime: tickMtime, fastStep: true })
           lastRes = r2
           if (r2.stop.kind === 'virtioMmio9p') {
             const req = await this.jet.readMmio9pRequest()
@@ -266,6 +335,19 @@ export class TendrilMachine extends EventEmitter {
     }
     this._touchActivity()
 
+    if (useGoldenCache && !existsSync(goldenCachePath)) {
+      const prev = await this._quiesce()
+      try {
+        await this.bridge.flush()
+        // Save CGOLD01 directly from Rust to disk (~30 ms, zero 131 MiB stdout copy!)
+        await this.jet.saveGoldenFile(goldenCachePath, this.bridge.exportState())
+        await this.jet.markClean()
+        this._adoptGoldenBase(goldenKey)
+      } finally {
+        this.state = prev
+        this._triggerPump()
+      }
+    }
     if (captureGolden) {
       const snap = await this.checkpoint({ label: 'golden-boot' })
       this.goldenCheckpointRoot = snap.checkpointRoot
@@ -277,6 +359,42 @@ export class TendrilMachine extends EventEmitter {
       bootMs: Math.round(performance.now() - t0),
       goldenCheckpointRoot: this.goldenCheckpointRoot,
     }
+  }
+
+  /** Daemon RAM now equals golden `key` (dirty bits clear): its complete root becomes the lineage base. */
+  _adoptGoldenBase(key) {
+    const cas = this.app.cas
+    this._lastRamRoot = null
+    this._pendingBaseRoot = this.goldenCache.ensureRamRoot({ cas, key, ramSize: this.ramSize, arch: this.arch })
+    this._pendingBaseRoot.catch(() => {}) // surfaced by the next checkpoint
+  }
+
+  async _settleBaseRoot() {
+    if (this._pendingBaseRoot) {
+      const root = await this._pendingBaseRoot
+      this._pendingBaseRoot = null
+      this._lastRamRoot = root
+      this._baseRamRoot = root
+    }
+  }
+
+  /** Restore a checkpoint (golden-accelerated when a matching local golden is in this CAS). */
+  async _restoreCheckpoint(checkpointRoot) {
+    const cas = this.app.cas
+    const manifest = await restoreMachineCheckpoint({
+      cas,
+      checkpointRoot,
+      jet: this.jet,
+      bridge: this.bridge,
+      resolveGolden: async m => {
+        const g = this.goldenCache.findByRamRoot(m.baseRamRoot, { arch: m.metadata?.arch ?? this.arch, ramSize: m.ramSize })
+        return g && (await cas.get(g.ramRoot)) ? g : null
+      },
+    })
+    this._pendingBaseRoot = null
+    this._lastRamRoot = manifest.ramRoot
+    this._baseRamRoot = manifest.baseRamRoot ?? null
+    return manifest
   }
 
   _triggerPump() {
@@ -323,15 +441,17 @@ export class TendrilMachine extends EventEmitter {
             : this._lastStep.mtime + 50_000n
         }
 
-        const res = await this.jet.step({ maxCycles: 2_500_000, advanceMtime, uartInput })
+        const res = await this.jet.step({ maxCycles: 10_000_000, advanceMtime, uartInput, fastStep: true })
         this._lastStep = res
 
         if (res.uartOut.byteLength > 0) {
           this.emit('uart', decodeUtf8(res.uartOut))
         }
-        const conOut = await this.jet.consoleDrain()
-        if (conOut.byteLength > 0) {
-          this.emit('console', conOut)
+        if (this.listenerCount('console') > 0) {
+          const conOut = await this.jet.consoleDrain()
+          if (conOut.byteLength > 0) {
+            this.emit('console', conOut)
+          }
         }
 
         if (res.stop.kind === 'virtioMmio9p') {
@@ -351,10 +471,6 @@ export class TendrilMachine extends EventEmitter {
           continue
         }
 
-        // Drain any remaining vsock TX packets emitted before WFI/cycles
-        const extraPkts = await this.jet.vsockDrainTx()
-        for (const p of extraPkts) this.vsock.handleGuestPacket(p)
-
         if (res.stop.kind === 'wfi') {
           if (this.bridge.dirtyCount > 0) {
             await this.bridge.flush()
@@ -363,9 +479,23 @@ export class TendrilMachine extends EventEmitter {
             await new Promise(r => setImmediate(r))
             continue
           }
-          // Park at 0% CPU until an external event arrives OR a timer tick wakes Linux!
+          // Park at 0% CPU until an external event arrives or the guest's next timer deadline.
+          // Guest time is virtual (10 MHz = 1 tick/instruction): pace idle time at wall-clock speed
+          // (sleep exactly to the deadline, not a fixed slice per WFI), or with `timeWarp` skip it
+          // entirely while the host is waiting on the guest (open vsock streams).
           const hasActiveStreams = this.vsock && this.vsock._streams.size > 0
-          const sleepMs = hasActiveStreams ? 5 : 250
+          if (this.timeWarp && hasActiveStreams) {
+            await new Promise(r => setImmediate(r))
+            continue
+          }
+          const wakeAt = res.stop.wakeAtMtime
+          const sleepMs = wakeAt && wakeAt > res.mtime
+            ? Math.min(Number(wakeAt - res.mtime) / (GUEST_TIMEBASE_HZ / 1000), hasActiveStreams ? 250 : 1000)
+            : (hasActiveStreams ? 5 : 1000)
+          if (sleepMs < 1) {
+            await new Promise(r => setImmediate(r))
+            continue
+          }
           this._wakeTimer = setTimeout(() => {
             this._wakeTimer = null
             if (this.state === 'running') this._triggerPump()
@@ -401,21 +531,25 @@ export class TendrilMachine extends EventEmitter {
     return prev
   }
 
-  /** Save an atomic, verifiable `chronolog-machine-checkpoint/v1` (`CRVSNP05` + 64 KiB `MerklePageFile` + 9P state). */
+  /** Save an atomic, self-contained `chronolog-machine-checkpoint/v2` (device snapshot + complete 64 KiB `MerklePageFile` RAM + 9P state). */
   async checkpoint({ label = null } = {}) {
     await this.ensureAwake()
     const prev = await this._quiesce()
     try {
       await this.bridge.flush()
-      const snapStep = await this.jet.step({ maxCycles: 1, cas: this.app.cas, ramRoot: this._lastRamRoot })
+      await this._settleBaseRoot()
+      // maxCycles 0: export device state + dirty pages without advancing the guest.
+      const snapStep = await this.jet.step({ maxCycles: 0, cas: this.app.cas, ramRoot: this._lastRamRoot })
       if (snapStep.ramRoot) this._lastRamRoot = snapStep.ramRoot
+      if (!this._lastRamRoot) throw new Error('CHECKPOINT_RAM_ROOT_UNRESOLVED')
       const saved = await saveMachineCheckpoint({
         cas: this.app.cas,
         deviceSnapBytes: snapStep.snapshot,
         ramRoot: this._lastRamRoot,
         ramSize: this.ramSize,
         bridge: this.bridge,
-        metadata: { id: this.id, label, createdAtMs: Date.now() },
+        baseRamRoot: this._baseRamRoot,
+        metadata: { id: this.id, arch: this.arch, label, createdAtMs: Date.now() },
       })
       this.checkpoints.push({ checkpointRoot: saved.checkpointRoot, label, createdAtMs: Date.now() })
       return saved
@@ -455,13 +589,7 @@ export class TendrilMachine extends EventEmitter {
     this._pendingVsockRx = []
     this._pendingUartInput = []
     this._initJetAndVsock()
-    const manifest = await restoreMachineCheckpoint({
-      cas: this.app.cas,
-      checkpointRoot: root,
-      jet: this.jet,
-      bridge: this.bridge,
-    })
-    this._lastRamRoot = manifest.ramRoot ?? null
+    await this._restoreCheckpoint(root)
     this.state = 'running'
     this._execdReady = true
     this._triggerPump()
@@ -490,6 +618,9 @@ export class TendrilMachine extends EventEmitter {
       vfsTopic: this.vfsTopic,
       layers: this.layers,
       linuxDir: this.linuxDir,
+      arch: this.arch,
+      timeWarp: this.timeWarp,
+      goldenCacheDir: this.goldenCache.dir,
       initrdFile: this.initrdFile,
       ramSize: this.ramSize,
       sshAgent: this.sshAgent,
@@ -517,13 +648,7 @@ export class TendrilMachine extends EventEmitter {
     this._pendingUartInput = []
     this._initJetAndVsock()
     const t0 = performance.now()
-    const manifest = await restoreMachineCheckpoint({
-      cas: this.app.cas,
-      checkpointRoot,
-      jet: this.jet,
-      bridge: this.bridge,
-    })
-    this._lastRamRoot = manifest.ramRoot ?? null
+    await this._restoreCheckpoint(checkpointRoot)
     this.state = 'running'
     this._execdReady = true
     this._triggerPump()

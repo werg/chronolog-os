@@ -4,19 +4,27 @@ set -euo pipefail
 # Build a full-featured upstream Alpine 3.21 riscv64 Linux initramfs with:
 #   bash, python3, git, sqlite3, jq, curl, ca-certificates, busybox, musl
 #   + /usr/local/bin/chronolog Plan 9 guest CLI (/mnt/chronolog/*)
-# Zero qemu-user emulation needed: uses Alpine's native `apk --arch riscv64 --root`.
+# Zero qemu-user emulation needed: uses Alpine's native `apk --arch "$ARCH" --root`.
 
+# Usage: build-alpine-rootfs.sh [out_dir]   (env ARCH=riscv64|aarch64, default riscv64)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-OUT_DIR="${1:-$(cd "$SCRIPT_DIR/../../artifacts/linux" && pwd)}"
+OUT_DIR="${1:-$SCRIPT_DIR/../../artifacts/linux}"
 mkdir -p "$OUT_DIR"
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+ARCH="${ARCH:-riscv64}"
+case "$ARCH" in
+  riscv64|aarch64) ;;
+  arm64) ARCH=aarch64 ;;
+  *) echo "unsupported ARCH=$ARCH (riscv64|aarch64)"; exit 2 ;;
+esac
 
-echo "[1/2] Assembling full Alpine 3.21 riscv64 rootfs (python3, git, sqlite, bash, jq, curl, chronolog-execd)..."
-docker run --rm -v "$OUT_DIR:/out" -v "$SCRIPT_DIR/src:/src:ro" alpine:3.21 sh -c '
+echo "[1/2] Assembling full Alpine 3.21 $ARCH rootfs (python3, git, sqlite, bash, jq, curl, chronolog-execd)..."
+docker run --rm -e ARCH="$ARCH" -v "$OUT_DIR:/out" -v "$SCRIPT_DIR/src:/src:ro" alpine:3.21 sh -c '
 set -euo pipefail
-ROOT=/tmp/alpine-rv64
+ROOT=/tmp/alpine-$ARCH
 mkdir -p "$ROOT/etc/apk" "$ROOT/proc" "$ROOT/sys" "$ROOT/dev" "$ROOT/tmp" "$ROOT/mnt" "$ROOT/root" "$ROOT/usr/local/bin"
 
-apk --arch riscv64 --root "$ROOT" --initdb --no-scripts --allow-untrusted \
+apk --arch "$ARCH" --root "$ROOT" --initdb --no-scripts --allow-untrusted \
   -X https://dl-cdn.alpinelinux.org/alpine/v3.21/main \
   -X https://dl-cdn.alpinelinux.org/alpine/v3.21/community \
   add alpine-baselayout busybox musl bash python3 git sqlite jq curl ca-certificates-bundle
@@ -111,7 +119,7 @@ chmod +x "$ROOT/init"
 
 cd "$ROOT"
 # Pack uncompressed cpio so guest Linux skips in-VM gunzip (~600M cycles saved -> ~5s full Alpine cold boot!)
-find . -print0 | cpio --null -ov --format=newc 2>/dev/null > /out/alpine-riscv64-initramfs.cpio
-ls -lh /out/alpine-riscv64-initramfs.cpio
+find . -print0 | cpio --null -ov --format=newc 2>/dev/null > /out/alpine-$ARCH-initramfs.cpio
+ls -lh /out/alpine-$ARCH-initramfs.cpio
 '
-echo "[2/2] Done: $OUT_DIR/alpine-riscv64-initramfs.cpio"
+echo "[2/2] Done: $OUT_DIR/alpine-$ARCH-initramfs.cpio"

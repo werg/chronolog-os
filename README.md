@@ -166,8 +166,17 @@ All numbers below are directly measured on Linux x86_64 against the current code
 ### Prerequisites
 
 - **Node.js 22+** (uses built-in `node:sqlite`, zero native C/C++ builds)
-- **Rust toolchain** with `wasm32-wasip1` target (only needed to rebuild `packages/riscv-core`)
-- Prebuilt Linux 6.6.75 kernel + Alpine 3.21 `riscv64` initramfs in `artifacts/linux/` (reproducible build scripts live in `packages/linux-image/`)
+- **Rust toolchain** via rustup with the `wasm32-wasip1` target (only needed to rebuild `packages/riscv-core`;
+  `packages/riscv-core/rust-toolchain.toml` pins it, and the npm scripts prefer `~/.cargo/bin` over a distro `cargo` without wasm std)
+- Prebuilt Linux 6.6.75 kernels + Alpine 3.21 initramfs in `artifacts/linux/` for `riscv64` and/or `aarch64`
+  (reproducible build scripts live in `packages/linux-image/`, see [Guest architectures](#guest-architectures))
+
+Chronolog itself is not a sibling checkout: the nine `@chronolog/*` packages are vendored as provenance-stamped
+tarballs in `vendor/chronolog/` (`PIN.json` records the werg/chronolog commit and sha256 of each), so `npm ci`
+works in Docker, CI and on deploy hosts with no registry credentials. `npm run chronolog:check` is the deploy gate
+(one clean source commit, hashes match, lockfile resolves inside the repo). To move the pin:
+`npm run chronolog:pin -- --from-local ../chronolog --rev <commit>` (builds from a clean worktree of that commit)
+or `npm run chronolog:pin -- --from-npm <version>`.
 
 ### 1. Build & Verify Everything
 
@@ -184,6 +193,65 @@ npm test
 # Run Native Jet vs Canonical WASM parity benchmark
 npm run bench
 ```
+
+#### Chaos testing the replicated VM state
+
+`npm run test:chaos` runs three seeded chaos suites over the state peers replicate (they also run
+in `npm test`). Each suite targets one layer:
+
+| Suite | Faults | Checked after healing |
+|---|---|---|
+| `vfs-crdt-chaos` | 3 writers; per-peer links that reorder, drop requests, lose responses *after* the service applied them, duplicate requests and partition; offline periods; kill -9 crash/restart from the device store | identical trees + late-joiner replay; each private dir equals its writer's model; conflict-fork never loses content nobody read; `strict-cas` ledger exactly-once and agreeing with every final outcome |
+| `checkpoint-transfer-chaos` | checkpoint closures over a link that drops, duplicates, reorders, bit-flips and cross-wires nodes; bit-rot in the receiver's store | partial closures refuse to restore; complete ones restore bit-identically (RAM digest + device state); incremental checkpoints ship only the delta |
+| `vm-crdt-chaos` | a booted Linux guest edits `/mnt` (9P) while 2 remote peers write, crash and partition; checkpoints and rewinds under traffic | the guest sees exactly the converged tree, byte for byte; guest reads of remote files only ever return written values; rewinds restore RAM and keep the log; a live fork sees the same `/mnt` |
+
+```bash
+CHAOS_SEEDS=1,2,3 CHAOS_STEPS=200 node --test tests/vfs-crdt-chaos.test.mjs   # soak (a failing seed replays)
+CHAOS_ARCH=riscv64 CHAOS_SEEDS=4 CHAOS_STEPS=60 node --test tests/vm-crdt-chaos.test.mjs
+CHAOS_DISABLE=crash,net node --test tests/vfs-crdt-chaos.test.mjs              # isolate a fault class
+```
+
+The shared harness is in `tests/chaos/harness.mjs`: `ChaosNet`, `ChaosPeer` with a fenced store for
+crashes, canonical `vfsSnapshot` and `healAndConverge`.
+
+### Guest architectures
+
+Two deterministic guest ISAs share one machine model (NS16550A UART, VirtIO-MMIO 9p/rng/gpu/console/vsock,
+vmgenid, 64 KiB `MerklePageFile` RAM pages, instruction-count timebase at 10 MHz) and run bit-identically
+as native Jet and canonical `wasm32-wasip1`:
+
+| `arch` | Core | Interrupts / timer | Firmware | Snapshot |
+|---|---|---|---|---|
+| `riscv64` (default) | RV64GC, Sv39, M/S/U | CLINT + PLIC | OpenSBI `fw_jump.bin` | `CRVSNP05` |
+| `aarch64` / `arm64` | ARMv8.0-A + FP/AdvSIMD + LSE + CRC32, VMSAv8-64 4K, EL0/EL1 | GICv2 + generic timer | none (boots at EL1, PSCI 1.0 over HVC) | `CA64SNP1` |
+
+```bash
+npm run build:builder-image                           # once: cross toolchains + qemu-user (Docker)
+npm run build:linux:arm64 && npm run build:alpine:arm64   # artifacts/linux/Image-arm64 + alpine-aarch64-initramfs.cpio
+npm run test:arm64                                    # bare-metal A64 unit tests + WASM/native parity + sandbox E2E
+
+# Headless boot straight from the native binary (UART on stdout, MIPS stats on stderr):
+npm run -s boot:arm64 -- --until CHRONOLOG_ALPINE_READY --input 'uname -m; python3 -V; echo DONE\n' --exit-on DONE
+npm run -s boot:riscv64 -- --until CHRONOLOG_ALPINE_READY --quiet
+CHRONOLOG_ARM64_TRACE=1 npm run -s boot:arm64 ...    # log UNDEF encodings / unhandled system registers
+
+# Lock-step differential test against qemu-aarch64 (neoverse-n1), one instruction at a time, MMU off + on:
+npm run difftest:arm64 -- --seed 7 --count 40 --len 400 [--only int,mem,branch,fp,simd] [--keep DIR] [-v]
+```
+
+The A64 core executes through a decoded-instruction cache: same-page runs go straight from the host
+code page with no per-instruction TLB, interrupt or fetch checks. FP is exact integer soft-float
+with the ARM `FPRoundBase` rules (every FPCR rounding mode, FZ, DN, tininess before rounding). It
+takes host-FPU fast paths only where their flags are provably exact. The difftest generates random
+int/mem/branch/FP/SIMD programs with random FPCR modes. It replays them against qemu one
+instruction at a time and groups any divergence by mnemonic.
+
+```js
+const vm = new TendrilMachine({ id: 'arm-box', app, arch: 'arm64' }) // same API: exec, PTY, fork, hibernate, ...
+const vm2 = new TendrilMachine({ id: 'ci', app, timeWarp: true })     // skip idle guest time while awaited (`sleep 5` is instant)
+```
+
+Benchmark any change with `node tests/sandbox-bench.mjs [riscv64|arm64] [--no-golden] [--warp]`.
 
 ### 2. Drive a Live Linux Sandbox from JavaScript
 
@@ -242,7 +310,7 @@ See **[`docs/GUIDE.md`](docs/GUIDE.md)** for full recipes covering `~/.ssh/confi
 | [`packages/virtio-9p`](packages/virtio-9p) | `9P2000.L` host bridge mapping Linux `/mnt` onto Chronolog's Prolly VFS (`chronolog/vfs`) with batched write flushing, POSIX links/renames/open-unlinked retention, Plan 9 `/chronolog` control files, and `MicroNixLayerRegistry` read-only overlays. |
 | [`packages/sandbox`](packages/sandbox) | High-level developer & agent runtime: `TendrilMachine` (`exec`, PTY, `exposePort`, `openStdioBridge`, `fork`, `rewind`, `hibernate`/`wake`), `VsockHostMux`, pure-Node `TendrilSshServer` + Zero-VM SFTP + `ProxyCommand`, `FilteredSshAgentProxy`, `HostEgressProxy`, `mountVfsDirectory`, `exportVfsGitSnapshot`, and Zero-Docker OCI + `devcontainer.json` loader. |
 | [`packages/web-desktop`](packages/web-desktop) | Browser Web Worker with IndexedDB `chronolog_pages` demand-faulting (`crossOriginIsolated: false`), ANSI terminal, WebGPU/2D VirtIO-GPU surface, 257-byte P2P `LockstepWindowSession` (`takeOver` + `forkToPrivate`), and Tendriller Page Bundle (`chronologOsPage`). |
-| [`packages/linux-image`](packages/linux-image) | Reproducible Linux 6.6.75 (`riscv64`) + 43-package Alpine 3.21 rootfs build scripts, `chronolog-execd` (`AF_VSOCK` guest daemon), and minimal ELF loader. |
+| [`packages/linux-image`](packages/linux-image) | Reproducible Linux 6.6.75 (`riscv64` + `arm64`) + 43-package Alpine 3.21 (`riscv64` / `aarch64`) rootfs build scripts, `chronolog-execd` (`AF_VSOCK` guest daemon), and minimal ELF loader. |
 | [`packages/os-runtime`](packages/os-runtime) | Pure deterministic `vmgenid` fork derivation, capability policy helpers, and canonical byte utilities. |
 
 ---
