@@ -87,7 +87,7 @@ export function decodeStepResponse(buf, { expectRamRoot = false, parseDirtyPages
     }
   }
 
-  const stopKinds = ['cycles', 'wfi', 'virtio9p', 'halted', 'fatal', 'virtioMmio9p']
+  const stopKinds = ['cycles', 'wfi', 'virtio9p', 'halted', 'fatal', 'virtioMmio9p', 'virtioMmioVsock']
   const kind = stopKinds[stopTag] ?? 'fatal'
   return {
     stop: {
@@ -96,6 +96,7 @@ export function decodeStepResponse(buf, { expectRamRoot = false, parseDirtyPages
       ...(kind === 'wfi' ? { wakeAtMtime: arg1 === 1n ? arg0 : null } : {}),
       ...(kind === 'virtio9p' ? { reqAddr: arg0, reqLen: Number(arg1) } : {}),
       ...(kind === 'virtioMmio9p' ? { reqLen: Number(arg0) } : {}),
+      ...(kind === 'virtioMmioVsock' ? { pendingTx: Number(arg0) } : {}),
       ...(kind === 'fatal' ? { cause: arg0, tval: arg1 } : {}),
     },
     mcycle,
@@ -296,6 +297,47 @@ export class PersistentNativeRiscvJet {
     const height = dv.getUint32(4, true)
     const frameSeq = dv.getBigUint64(8, true)
     return { width, height, frameSeq, bgra: resp.slice(16) }
+  }
+
+  async consoleWrite(bytes) {
+    await this._call(9, bytes)
+  }
+
+  async consoleResize(cols, rows) {
+    const out = new Uint8Array(4)
+    const dv = new DataView(out.buffer)
+    dv.setUint16(0, cols & 0xffff, true)
+    dv.setUint16(2, rows & 0xffff, true)
+    await this._call(10, out)
+  }
+
+  async consoleDrain() {
+    return this._call(11, new Uint8Array(0))
+  }
+
+  async vsockPushRx(packetBytes) {
+    await this._call(12, packetBytes)
+  }
+
+  async vsockDrainTx() {
+    const resp = await this._call(13, new Uint8Array(0))
+    const dv = new DataView(resp.buffer, resp.byteOffset, resp.byteLength)
+    const count = dv.getUint32(0, true)
+    const packets = []
+    let off = 4
+    for (let i = 0; i < count; i++) {
+      const len = dv.getUint32(off, true); off += 4
+      packets.push(resp.slice(off, off + len)); off += len
+    }
+    return packets
+  }
+
+  async activateFork(vmgenid, rngSeed) {
+    if (vmgenid.byteLength !== 16) throw new Error('VMGENID_MUST_BE_16_BYTES')
+    const out = new Uint8Array(24)
+    out.set(vmgenid, 0)
+    new DataView(out.buffer).setBigUint64(16, BigInt(rngSeed), true)
+    await this._call(14, out)
   }
 
   /**

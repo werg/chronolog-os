@@ -89,7 +89,7 @@ test('Milestone 3: batched 9P overlay, full POSIX ops, open-unlinked inodes, and
       // Write a sentinel into RAM & step 10 cycles so we get a real `CRVSNP04` snapshot + `ramRoot`
       await jet1.loadMem(0x8000_0000n, new Uint8Array([0x13, 0x00, 0x00, 0x00, 0x6f, 0x00, 0x00, 0x00])) // nop; j .
       const step1 = await jet1.step({ maxCycles: 10, cas: app.cas })
-      assert.equal(decodeUtf8(step1.snapshot.subarray(0, 8)), 'CRVSNP04')
+      assert.equal(decodeUtf8(step1.snapshot.subarray(0, 8)), 'CRVSNP05')
 
       const saved = await saveMachineCheckpoint({
         cas: app.cas,

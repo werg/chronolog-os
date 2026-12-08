@@ -255,11 +255,13 @@ pub fn build_linux_dtb(cfg: &FdtConfig<'_>) -> Vec<u8> {
     b.prop_u32("value", 0x5555);
     b.end_node();
 
-    // VirtIO-MMIO v2 devices (9p, rng, gpu)
+    // VirtIO-MMIO v2 devices (9p, rng, gpu, console, vsock)
     for (addr, irq) in [
         (0x1000_1000u64, 1u32),
         (0x1000_2000u64, 2u32),
         (0x1000_3000u64, 3u32),
+        (0x1000_6000u64, 4u32),
+        (0x1000_7000u64, 5u32),
     ] {
         b.begin_node(&format!("virtio_mmio@{addr:x}"));
         b.prop_str("compatible", "virtio,mmio");

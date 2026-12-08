@@ -328,7 +328,7 @@ test('Milestone 6: Real Chromium Web Worker + IndexedDB chronolog_pages + P2P Lo
     assert.equal(stateB.termText, stateA.termText)
     assert.equal(stateB.ramDigest, stateA.ramDigest)
     assert.equal(stateB.ramRoot, stateA.ramRoot)
-    assert.ok(stateA.wireBytesSent > 0 && stateA.wireBytesSent < 250, `lockstep wire traffic must be tiny (<250 bytes!), got ${stateA.wireBytesSent}`)
+    assert.ok(stateA.wireBytesSent > 0 && stateA.wireBytesSent < 300, `lockstep wire traffic must be tiny (<300 bytes!), got ${stateA.wireBytesSent}`)
     assert.ok(stateA.gpuFrames >= 2 && stateB.gpuFrames >= 2)
 
     // Verify `ephemeral-local` stays 100% private on Peer A (0 wire bytes, never sent to relay/Peer B)

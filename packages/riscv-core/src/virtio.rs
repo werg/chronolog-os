@@ -3,17 +3,21 @@
 //! - `VirtioMmioRng` (DeviceID 4,  MMIO `0x1000_2000`, IRQ 2, deterministic `vmgenid`/SplitMix64)
 //! - `VirtioMmioGpu` (DeviceID 16, MMIO `0x1000_3000`, IRQ 3, 2D BGRA scanout framebuffer for WebGPU)
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use crate::devices::VmGenIdAndRng;
 use crate::memory::PagedMemory;
 
 pub const VIRTIO_MMIO_9P_BASE: u64 = 0x1000_1000;
 pub const VIRTIO_MMIO_RNG_BASE: u64 = 0x1000_2000;
 pub const VIRTIO_MMIO_GPU_BASE: u64 = 0x1000_3000;
+pub const VIRTIO_MMIO_CONSOLE_BASE: u64 = 0x1000_6000;
+pub const VIRTIO_MMIO_VSOCK_BASE: u64 = 0x1000_7000;
 
 pub const IRQ_VIRTIO_MMIO_9P: u32 = 1;
 pub const IRQ_VIRTIO_MMIO_RNG: u32 = 2;
 pub const IRQ_VIRTIO_MMIO_GPU: u32 = 3;
+pub const IRQ_VIRTIO_MMIO_CONSOLE: u32 = 4;
+pub const IRQ_VIRTIO_MMIO_VSOCK: u32 = 5;
 
 const VIRTIO_MAGIC: u32 = 0x7472_6976; // "virt"
 const VIRTIO_VERSION_MODERN: u32 = 2;
@@ -513,5 +517,187 @@ impl VirtioMmioGpu {
         let mut out = vec![0u8; 24];
         out[0..4].copy_from_slice(&OK_NODATA.to_le_bytes());
         out
+    }
+}
+
+/// Standard VirtIO-Console (DeviceID 3) with bulk DMA `hvc0` I/O and `VIRTIO_CONSOLE_F_SIZE` (`SIGWINCH`!).
+#[derive(Clone, Debug)]
+pub struct VirtioMmioConsole {
+    pub transport: VirtioMmioTransport,
+    pub cols: u16,
+    pub rows: u16,
+    pub rx_buf: VecDeque<u8>,
+    pub tx_buf: Vec<u8>,
+}
+
+impl VirtioMmioConsole {
+    pub fn new(cols: u16, rows: u16) -> Self {
+        let mut cfg = vec![0u8; 4];
+        cfg[0..2].copy_from_slice(&cols.to_le_bytes());
+        cfg[2..4].copy_from_slice(&rows.to_le_bytes());
+        // Feature bit 0 = VIRTIO_CONSOLE_F_SIZE
+        Self {
+            transport: VirtioMmioTransport::new(3, 1, 2, cfg),
+            cols,
+            rows,
+            rx_buf: VecDeque::new(),
+            tx_buf: Vec::new(),
+        }
+    }
+
+    pub fn push_rx(&mut self, bytes: &[u8]) {
+        self.rx_buf.extend(bytes);
+    }
+
+    /// Update terminal geometry and raise a VirtIO config-change interrupt (`SIGWINCH` in Linux!).
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        self.cols = cols;
+        self.rows = rows;
+        if self.transport.config.len() < 4 {
+            self.transport.config.resize(4, 0);
+        }
+        self.transport.config[0..2].copy_from_slice(&cols.to_le_bytes());
+        self.transport.config[2..4].copy_from_slice(&rows.to_le_bytes());
+        self.transport.config_generation = self.transport.config_generation.wrapping_add(1);
+        self.transport.interrupt_status |= 2; // VIRTIO_MMIO_INT_CONFIG
+    }
+
+    /// Flush queued host -> guest bytes into available `receiveq` (queue 0) descriptors.
+    pub fn deliver_rx(&mut self, mem: &mut PagedMemory) -> bool {
+        let mut raised = false;
+        let Some(q) = self.transport.queues.get_mut(0) else { return false; };
+        while !self.rx_buf.is_empty() {
+            let Some(head) = q.pop_avail(mem) else { break; };
+            let Some((_r, writable)) = q.walk_chain(mem, head) else { break; };
+            let mut total = 0u32;
+            for (addr, len) in writable {
+                if self.rx_buf.is_empty() { break; }
+                let take = (len as usize).min(self.rx_buf.len());
+                let mut chunk = Vec::with_capacity(take);
+                for _ in 0..take {
+                    if let Some(b) = self.rx_buf.pop_front() {
+                        chunk.push(b);
+                    }
+                }
+                let _ = mem.load_bytes(addr, &chunk);
+                total += chunk.len() as u32;
+            }
+            q.push_used(mem, head, total);
+            raised = true;
+        }
+        if raised {
+            self.transport.interrupt_status |= 1;
+        }
+        raised
+    }
+
+    pub fn notify(&mut self, mem: &mut PagedMemory, queue_idx: u32) -> bool {
+        match queue_idx {
+            0 => self.deliver_rx(mem),
+            1 => {
+                let mut raised = false;
+                let Some(q) = self.transport.queues.get_mut(1) else { return false; };
+                while let Some(head) = q.pop_avail(mem) {
+                    let Some((readable, _w)) = q.walk_chain(mem, head) else { break; };
+                    for (addr, len) in readable {
+                        let mut chunk = vec![0u8; len as usize];
+                        if mem.read_bytes(addr, &mut chunk).is_ok() {
+                            self.tx_buf.extend_from_slice(&chunk);
+                        }
+                    }
+                    q.push_used(mem, head, 0);
+                    raised = true;
+                }
+                if raised {
+                    self.transport.interrupt_status |= 1;
+                }
+                raised
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Standard VirtIO-Vsock (DeviceID 19, Guest CID 3 <-> Host CID 2) packet transport for Linux `AF_VSOCK`.
+/// Carries raw 44-byte `virtio_vsock_hdr` + payload packets between guest `txq(1)`/`rxq(0)` and host `VsockHostMux`.
+#[derive(Clone, Debug)]
+pub struct VirtioMmioVsock {
+    pub transport: VirtioMmioTransport,
+    pub guest_cid: u64,
+    pub rx_packets: VecDeque<Vec<u8>>,
+    pub tx_packets: VecDeque<Vec<u8>>,
+}
+
+impl VirtioMmioVsock {
+    pub fn new(guest_cid: u64) -> Self {
+        let cfg = guest_cid.to_le_bytes().to_vec();
+        // 3 queues: 0=rx, 1=tx, 2=event
+        Self {
+            transport: VirtioMmioTransport::new(19, 0, 3, cfg),
+            guest_cid,
+            rx_packets: VecDeque::new(),
+            tx_packets: VecDeque::new(),
+        }
+    }
+
+    pub fn push_rx_packet(&mut self, packet: Vec<u8>) {
+        self.rx_packets.push_back(packet);
+    }
+
+    /// Deliver queued host -> guest `virtio_vsock_pkt` packets into available `rxq` (queue 0) descriptors.
+    pub fn deliver_rx(&mut self, mem: &mut PagedMemory) -> bool {
+        let mut raised = false;
+        let Some(q) = self.transport.queues.get_mut(0) else { return false; };
+        while !self.rx_packets.is_empty() {
+            let Some(head) = q.pop_avail(mem) else { break; };
+            let Some((_r, writable)) = q.walk_chain(mem, head) else { break; };
+            let pkt = self.rx_packets.pop_front().unwrap();
+            let mut off = 0usize;
+            for (addr, len) in writable {
+                if off >= pkt.len() { break; }
+                let take = (len as usize).min(pkt.len() - off);
+                let _ = mem.load_bytes(addr, &pkt[off..off + take]);
+                off += take;
+            }
+            q.push_used(mem, head, off as u32);
+            raised = true;
+        }
+        if raised {
+            self.transport.interrupt_status |= 1;
+        }
+        raised
+    }
+
+    /// Process guest notification; returns `(raised_irq, received_tx_packet)`.
+    pub fn notify(&mut self, mem: &mut PagedMemory, queue_idx: u32) -> (bool, bool) {
+        match queue_idx {
+            0 => (self.deliver_rx(mem), false),
+            1 => {
+                let mut raised = false;
+                let mut got_tx = false;
+                let Some(q) = self.transport.queues.get_mut(1) else { return (false, false); };
+                while let Some(head) = q.pop_avail(mem) {
+                    let Some((readable, _w)) = q.walk_chain(mem, head) else { break; };
+                    let mut pkt = Vec::new();
+                    for (addr, len) in readable {
+                        let mut chunk = vec![0u8; len as usize];
+                        if mem.read_bytes(addr, &mut chunk).is_ok() {
+                            pkt.extend_from_slice(&chunk);
+                        }
+                    }
+                    if !pkt.is_empty() {
+                        self.tx_packets.push_back(pkt);
+                        got_tx = true;
+                    }
+                    q.push_used(mem, head, 0);
+                    raised = true;
+                }
+                if raised {
+                    self.transport.interrupt_status |= 1;
+                }
+                (raised, got_tx)
+            }
+            _ => (false, false),
+        }
     }
 }

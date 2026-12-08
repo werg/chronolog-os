@@ -167,6 +167,10 @@ export class LockstepWindowSession {
     ramSize = 4 * 1024 * 1024,
     cols = 80,
     rows = 24,
+    actorId = 'local',
+    controllerId = null,
+    canTakeOver = null,
+    onControlChange = null,
     onUpdate = null,
   }) {
     this.windowId = windowId
@@ -181,8 +185,12 @@ export class LockstepWindowSession {
     this.ramSize = ramSize
     this.ramDigest = '0000000000000000'
     this.totalCycles = 0n
-    this.seq = 0
+    this.seq = initialSnapshot.byteLength > 0 ? 1 : 0
     this.wireBytesSent = 0
+    this.actorId = actorId
+    this.controllerId = controllerId
+    this._canTakeOver = canTakeOver
+    this._onControlChange = onControlChange
     this._onUpdate = onUpdate
     this._queue = Promise.resolve()
     this._unsub = null
@@ -190,11 +198,74 @@ export class LockstepWindowSession {
     if (this.channel && this.tier === 'ephemeral-shared' && this.mode === 'lockstep-compute') {
       this._unsub = this.channel.onFrame(frame => {
         const ev = frame.data
-        if (ev && typeof ev === 'object' && ev.kind === 'lockstep-input') {
+        if (!ev || typeof ev !== 'object') return
+        if (ev.kind === 'lockstep-handoff' && ev.windowId === this.windowId) {
+          const prev = this.controllerId
+          this.controllerId = ev.toController
+          this._onControlChange?.({ from: prev, to: this.controllerId, seq: this.seq })
+          return
+        }
+        if (ev.kind === 'lockstep-input') {
+          if (this.controllerId && ev.actorId && ev.actorId !== this.controllerId) return
           this._enqueueExecute(ev)
         }
       }, { replayBuffer: true })
     }
+  }
+
+  /**
+   * Live Multiplayer Handoff (Human <-> Agent or Human <-> Human):
+   * Transfers interactive input control in real time after checking `$admission` / `canTakeOver`.
+   */
+  async takeOver(nextControllerId = this.actorId) {
+    if (this._canTakeOver) {
+      const allowed = await this._canTakeOver(nextControllerId)
+      if (!allowed) {
+        throw Object.assign(new Error(`LOCKSTEP_TAKEOVER_DENIED:${nextControllerId}`), { code: 'LOCKSTEP_TAKEOVER_DENIED' })
+      }
+    }
+    const ev = {
+      kind: 'lockstep-handoff',
+      windowId: this.windowId,
+      fromController: this.controllerId,
+      toController: nextControllerId,
+    }
+    if (this.tier === 'ephemeral-shared' && this.channel) {
+      this.wireBytesSent += enc.encode(JSON.stringify(ev)).byteLength
+      await this.channel.send(ev)
+    } else {
+      const prev = this.controllerId
+      this.controllerId = nextControllerId
+      this._onControlChange?.({ from: prev, to: this.controllerId, seq: this.seq })
+    }
+    return { controllerId: this.controllerId, seq: this.seq }
+  }
+
+  /**
+   * Fork this live shared window into a strictly private `ephemeral-local` session at the exact
+   * current `snapshot` + `ramRoot` (zero wire bytes, diverges cleanly from the shared session!).
+   */
+  forkToPrivate({ vmClient = this.vm, windowId = `${this.windowId}-private`, onUpdate = null } = {}) {
+    const child = new LockstepWindowSession({
+      windowId,
+      tier: 'ephemeral-local',
+      mode: 'lockstep-compute',
+      vmClient,
+      channel: null,
+      program: new Uint8Array(0),
+      initialSnapshot: this.snapshot.slice(),
+      initialRamRoot: this.ramRoot,
+      ramSize: this.ramSize,
+      cols: this.terminal.cols,
+      rows: this.terminal.rows,
+      actorId: this.actorId,
+      controllerId: this.actorId,
+      onUpdate,
+    })
+    child.ramDigest = this.ramDigest
+    child.totalCycles = this.totalCycles
+    child.terminal.write(this.terminal.renderText())
+    return child
   }
 
   _enqueueExecute(ev) {
@@ -241,10 +312,17 @@ export class LockstepWindowSession {
    * - In `ephemeral-shared`: broadcasts ONLY the tiny signed input event (<100 bytes!) so every
    *   connected peer executes the exact same deterministic step in lockstep!
    */
-  async sendInput(stdin = '', { maxCycles = 500_000, advanceMtime = 0 } = {}) {
+  async sendInput(stdin = '', { maxCycles = 500_000, advanceMtime = 0, actorId = this.actorId } = {}) {
+    if (this.controllerId && actorId !== this.controllerId) {
+      throw Object.assign(
+        new Error(`LOCKSTEP_NOT_CONTROLLER:actor=${actorId},controller=${this.controllerId}`),
+        { code: 'LOCKSTEP_NOT_CONTROLLER' },
+      )
+    }
     const ev = {
       kind: 'lockstep-input',
       windowId: this.windowId,
+      actorId,
       stdin,
       maxCycles,
       advanceMtime,

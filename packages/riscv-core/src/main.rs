@@ -53,6 +53,7 @@ fn encode_step_result(machine: &mut RiscvMachine, stop: StopReason, include_dirt
         StopReason::WfiWait { wake_at_mtime } => (1, wake_at_mtime.unwrap_or(0), if wake_at_mtime.is_some() { 1 } else { 0 }),
         StopReason::Virtio9pRequest { req_addr, req_len, .. } => (2, req_addr, req_len as u64),
         StopReason::VirtioMmio9p { req_len } => (5, req_len as u64, 0),
+        StopReason::VirtioMmioVsock { pending_tx } => (6, pending_tx as u64, 0),
         StopReason::Halted { exit_code } => (3, exit_code as i64 as u64, 0),
         StopReason::FatalTrap { cause, tval, .. } => (4, cause, tval),
     };
@@ -220,6 +221,56 @@ fn run_daemon() {
                 out.extend_from_slice(&m.virtio_mmio_gpu.frame_seq.to_le_bytes());
                 out.extend_from_slice(&m.virtio_mmio_gpu.framebuffer);
                 out
+            }
+            // CONSOLE_WRITE: [bytes...]
+            9 => {
+                let m = machine.as_mut().expect("daemon not initialized");
+                m.push_console_input(payload);
+                vec![0u8]
+            }
+            // CONSOLE_RESIZE: [cols:u16][rows:u16]
+            10 => {
+                let m = machine.as_mut().expect("daemon not initialized");
+                if payload.len() >= 4 {
+                    let cols = u16::from_le_bytes([payload[0], payload[1]]);
+                    let rows = u16::from_le_bytes([payload[2], payload[3]]);
+                    m.resize_console(cols, rows);
+                }
+                vec![0u8]
+            }
+            // CONSOLE_DRAIN -> [bytes...]
+            11 => {
+                let m = machine.as_mut().expect("daemon not initialized");
+                m.drain_console_output()
+            }
+            // VSOCK_PUSH_RX: [raw_virtio_vsock_pkt...]
+            12 => {
+                let m = machine.as_mut().expect("daemon not initialized");
+                m.push_vsock_rx(payload.to_vec());
+                vec![0u8]
+            }
+            // VSOCK_DRAIN_TX -> [count:u32]([len:u32][pkt...])*
+            13 => {
+                let m = machine.as_mut().expect("daemon not initialized");
+                let pkts = m.drain_vsock_tx();
+                let mut out = Vec::new();
+                out.extend_from_slice(&(pkts.len() as u32).to_le_bytes());
+                for pkt in pkts {
+                    out.extend_from_slice(&(pkt.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&pkt);
+                }
+                out
+            }
+            // ACTIVATE_FORK: [vmgenid:16][rng_seed:u64]
+            14 => {
+                let m = machine.as_mut().expect("daemon not initialized");
+                if payload.len() >= 24 {
+                    let mut vmgenid = [0u8; 16];
+                    vmgenid.copy_from_slice(&payload[0..16]);
+                    let rng_seed = read_u64(payload, 16);
+                    m.activate_fork(vmgenid, rng_seed);
+                }
+                vec![0u8]
             }
             _ => vec![0xffu8],
         };

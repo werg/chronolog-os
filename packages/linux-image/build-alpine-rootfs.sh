@@ -6,11 +6,12 @@ set -euo pipefail
 #   + /usr/local/bin/chronolog Plan 9 guest CLI (/mnt/chronolog/*)
 # Zero qemu-user emulation needed: uses Alpine's native `apk --arch riscv64 --root`.
 
-OUT_DIR="${1:-$(cd "$(dirname "$0")/../../artifacts/linux" && pwd)}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+OUT_DIR="${1:-$(cd "$SCRIPT_DIR/../../artifacts/linux" && pwd)}"
 mkdir -p "$OUT_DIR"
 
-echo "[1/2] Assembling full Alpine 3.21 riscv64 rootfs (python3, git, sqlite, bash, jq, curl)..."
-docker run --rm -v "$OUT_DIR:/out" alpine:3.21 sh -c '
+echo "[1/2] Assembling full Alpine 3.21 riscv64 rootfs (python3, git, sqlite, bash, jq, curl, chronolog-execd)..."
+docker run --rm -v "$OUT_DIR:/out" -v "$SCRIPT_DIR/src:/src:ro" alpine:3.21 sh -c '
 set -euo pipefail
 ROOT=/tmp/alpine-rv64
 mkdir -p "$ROOT/etc/apk" "$ROOT/proc" "$ROOT/sys" "$ROOT/dev" "$ROOT/tmp" "$ROOT/mnt" "$ROOT/root" "$ROOT/usr/local/bin"
@@ -65,9 +66,13 @@ esac
 CLI_EOF
 chmod +x "$ROOT/usr/local/bin/chronolog"
 
+# Install chronolog-execd (copied cleanly from /src/chronolog-execd.py — zero shell quoting!)
+cp /src/chronolog-execd.py "$ROOT/usr/local/bin/chronolog-execd"
+chmod +x "$ROOT/usr/local/bin/chronolog-execd"
+
 # Ensure /bin/sh symlink exists (since --no-scripts skips busybox post-install trigger)
 ln -sf /bin/busybox "$ROOT/bin/sh"
-for app in mount umount mkdir rmdir ls cat cp mv rm ln chmod chown date hostname echo pwd sleep grep sed awk cut head tail wc tr sort uniq touch stat uname ps kill true false env clear id whoami; do
+for app in mount umount mkdir rmdir ls cat cp mv rm ln chmod chown date hostname echo pwd sleep grep sed awk cut head tail wc tr sort uniq touch stat uname ps kill true false env clear id whoami ifconfig ip nohup stty setsid; do
   [ -e "$ROOT/bin/$app" ] || ln -sf /bin/busybox "$ROOT/bin/$app"
 done
 
@@ -76,18 +81,27 @@ cat << "INIT_EOF" > "$ROOT/init"
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export HOME=/root
 export TERM=xterm-256color
+export SSH_AUTH_SOCK=/run/chronolog-ssh-agent.sock
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
-mkdir -p /dev/pts /tmp /mnt
+mkdir -p /dev/pts /tmp /mnt /run
 mount -t devpts devpts /dev/pts 2>/dev/null || true
 chmod 1777 /tmp
 hostname chronolog-alpine
+printf "127.0.0.1 localhost.localdomain localhost chronolog-alpine\n" > /etc/hosts
+printf "nameserver 192.0.2.1\noptions timeout:1 attempts:1\n" > /etc/resolv.conf
+# Bring up loopback 127.0.0.1 so guest HTTP/LSP/MCP servers can bind localhost cleanly
+ifconfig lo 127.0.0.1 up 2>/dev/null || true
 # Auto-mount Chronolog 9P2000.L Prolly VFS + /chronolog control plane if present
 mount -t 9p -o trans=virtio,version=9p2000.L,cache=none chronolog /mnt 2>/dev/null || true
 if [ -f /mnt/chronolog/utc ]; then
   EPOCH="$(cut -d" " -f1 /mnt/chronolog/utc)"
   date -u -s "@$EPOCH" >/dev/null 2>&1 || true
+fi
+# Start chronolog-execd (AF_VSOCK port 2000 + /run/chronolog-ssh-agent.sock proxy) in background
+if [ -x /usr/local/bin/chronolog-execd ]; then
+  /usr/local/bin/chronolog-execd >/tmp/execd.log 2>&1 &
 fi
 echo ""
 echo "CHRONOLOG_ALPINE_READY"

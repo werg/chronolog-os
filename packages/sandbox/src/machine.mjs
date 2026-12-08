@@ -1,0 +1,711 @@
+//! Event-Driven Live RV64GC Linux Controller (`TendrilMachine`):
+//! - Sub-millisecond WFI wakeup (0% CPU at idle)
+//! - Structured `exec()` & interactive `openPty()` (real `TIOCSWINSZ` `SIGWINCH`) over `AF_VSOCK` (`chronolog-execd`)
+//! - Port Exposure (`exposePort`) forwarding host `127.0.0.1:<hostPort>` -> guest `127.0.0.1:<guestPort>` over `AF_VSOCK`
+//! - Filtered `SSH_AUTH_SOCK` (`FilteredSshAgentProxy` on Host CID 2 port 2022)
+//! - MCP & LSP stdio bridges (`openStdioBridge`) over `AF_VSOCK`
+//! - Instant live `fork()` (sub-second clone with rotated `vmgenid`!) & time-travel `rewind()`
+//! - Scale-to-Zero Hibernation (`hibernate()` -> CAS checkpoint -> 0 RAM/CPU -> transparent auto-`wake()`!)
+
+import { EventEmitter } from 'node:events'
+import { existsSync, readFileSync } from 'node:fs'
+import net from 'node:net'
+import { resolve } from 'node:path'
+import { bytesToHex, decodeUtf8, sha256Sync, utf8 } from '../../os-runtime/src/bytes.mjs'
+import { deriveForkActivation } from '../../os-runtime/src/policy.mjs'
+import {
+  PersistentNativeRiscvJet,
+  restoreMachineCheckpoint,
+  saveMachineCheckpoint,
+} from '../../riscv-core/ts/index.mjs'
+import { Virtio9pVfsBridge } from '../../virtio-9p/src/bridge.mjs'
+import { FilteredSshAgentProxy } from './ssh-agent-proxy.mjs'
+import { VsockHostMux } from './vsock-mux.mjs'
+
+const DEFAULT_LINUX_DIR = resolve(import.meta.dirname, '../../../artifacts/linux')
+const VSOCK_EXECD_PORT = 2000
+const VSOCK_SSH_AGENT_PORT = 2022
+
+function readLineFromStream(stream, timeoutMs = 15_000) {
+  return new Promise((resolveLine, rejectLine) => {
+    let buf = Buffer.alloc(0)
+    const timer = setTimeout(() => {
+      cleanup()
+      rejectLine(new Error('VSOCK_LINE_TIMEOUT'))
+    }, timeoutMs)
+    timer.unref?.()
+    const onData = chunk => {
+      buf = Buffer.concat([buf, Buffer.from(chunk)])
+      const idx = buf.indexOf(0x0a)
+      if (idx !== -1) {
+        const line = buf.subarray(0, idx).toString('utf8')
+        const rest = buf.subarray(idx + 1)
+        cleanup()
+        resolveLine({ line, rest })
+      }
+    }
+    const onClose = () => {
+      cleanup()
+      rejectLine(new Error('VSOCK_STREAM_CLOSED_BEFORE_LINE'))
+    }
+    const cleanup = () => {
+      clearTimeout(timer)
+      stream.off('data', onData)
+      stream.off('close', onClose)
+    }
+    stream.on('data', onData)
+    stream.on('close', onClose)
+  })
+}
+
+export class TendrilMachine extends EventEmitter {
+  constructor({
+    id = 'tendril-vm',
+    app,
+    vfsTopic = 'vfs',
+    layers = null,
+    linuxDir = DEFAULT_LINUX_DIR,
+    initrdFile = 'alpine-riscv64-initramfs.cpio',
+    ramSize = 256 * 1024 * 1024,
+    sshAgent = null,
+    now = () => Date.now(),
+    intentId = null,
+    onSpawnChild = null,
+    onEffectSubmit = null,
+  }) {
+    super()
+    this.id = id
+    this.app = app
+    this.vfsTopic = vfsTopic
+    this.layers = layers
+    this.linuxDir = linuxDir
+    this.initrdFile = initrdFile
+    this.ramSize = ramSize
+    this.bridge = new Virtio9pVfsBridge({
+      app,
+      vfsTopic,
+      layers,
+      batchWrites: true,
+      now,
+      intentId: intentId ?? id,
+      onSpawnChild,
+      onEffectSubmit,
+    })
+    this.sshAgent = sshAgent instanceof FilteredSshAgentProxy ? sshAgent : new FilteredSshAgentProxy(sshAgent ?? {})
+    this.jet = null
+    this.vsock = null
+    this.state = 'stopped' // stopped | booting | running | hibernated | closed
+    this.hibernatedCheckpointRoot = null
+    this.goldenCheckpointRoot = null
+    this.checkpoints = []
+    this._exposedPorts = new Map() // guestPort -> { guestPort, hostPort, host, server, connections }
+    this._pumping = false
+    this._wakePending = false
+    this._pendingUartInput = []
+    this._pendingVsockRx = []
+    this._wakeTimer = null
+    this._lastStep = null
+    this._lastRamRoot = null
+    this._bootOutput = ''
+    this._execdReady = false
+    this._idleHibernateTimer = null
+    this._idleHibernateMs = 0
+  }
+
+  /** Enable automatic Scale-to-Zero hibernation after `idleMs` milliseconds of inactivity. */
+  setIdleHibernate(idleMs) {
+    this._idleHibernateMs = Math.max(0, Number(idleMs || 0))
+    this._touchActivity()
+  }
+
+  _touchActivity() {
+    if (this._idleHibernateTimer) {
+      clearTimeout(this._idleHibernateTimer)
+      this._idleHibernateTimer = null
+    }
+    if (this._idleHibernateMs > 0 && this.state === 'running') {
+      this._idleHibernateTimer = setTimeout(() => {
+        if (this.state === 'running') {
+          void this.hibernate().catch(() => {})
+        }
+      }, this._idleHibernateMs)
+      this._idleHibernateTimer.unref?.()
+    }
+  }
+
+  _initJetAndVsock() {
+    this.jet = new PersistentNativeRiscvJet()
+    this.vsock = new VsockHostMux({
+      sendToGuest: pkt => {
+        this._pendingVsockRx.push(pkt)
+        this._triggerPump()
+      },
+    })
+    // Host CID 2 port 2022 -> Policy-filtered SSH_AUTH_SOCK agent proxy
+    this.vsock.listen(VSOCK_SSH_AGENT_PORT, stream => {
+      this.sshAgent.handleStream(stream)
+    })
+  }
+
+  /** Boot Linux 6.6.75 + Alpine 3.21 (or restore from an existing Golden CAS checkpoint!). */
+  async start({ checkpointRoot = null, captureGolden = false } = {}) {
+    if (this.state === 'running') return { state: 'running', restored: false }
+    if (this.state === 'hibernated' && this.hibernatedCheckpointRoot) {
+      return this.wake()
+    }
+    this.state = 'booting'
+    this._initJetAndVsock()
+
+    if (checkpointRoot) {
+      const t0 = performance.now()
+      const manifest = await restoreMachineCheckpoint({
+        cas: this.app.cas,
+        checkpointRoot,
+        jet: this.jet,
+        bridge: this.bridge,
+      })
+      this._lastRamRoot = manifest.ramRoot ?? null
+      this.state = 'running'
+      this._execdReady = true
+      this._triggerPump()
+      this._touchActivity()
+      return { state: 'running', restored: true, elapsedMs: Math.round(performance.now() - t0) }
+    }
+
+    const fwPath = resolve(this.linuxDir, 'fw_jump.bin')
+    const imgPath = resolve(this.linuxDir, 'Image')
+    const initrdPath = resolve(this.linuxDir, this.initrdFile)
+    if (!existsSync(fwPath) || !existsSync(imgPath) || !existsSync(initrdPath)) {
+      throw new Error(`LINUX_ARTIFACTS_MISSING:${this.linuxDir}`)
+    }
+
+    const t0 = performance.now()
+    await this.jet.init({ ramSize: this.ramSize })
+    await this.jet.bootLinux({
+      fwJump: new Uint8Array(readFileSync(fwPath)),
+      kernelImage: new Uint8Array(readFileSync(imgPath)),
+      initrd: new Uint8Array(readFileSync(initrdPath)),
+      bootargs: 'console=ttyS0 earlycon=sbi rdinit=/init',
+    })
+
+    // Pump synchronously until Alpine reaches ready prompt and `chronolog-execd` starts
+    let out = ''
+    let lastRes = null
+    for (let i = 0; i < 1200; ) {
+      let advanceMtime = 0n
+      if (lastRes && lastRes.stop.kind === 'wfi') {
+        advanceMtime = lastRes.stop.wakeAtMtime && lastRes.stop.wakeAtMtime > lastRes.mtime
+          ? lastRes.stop.wakeAtMtime
+          : lastRes.mtime + 50_000n
+      }
+      const res = await this.jet.step({ maxCycles: 5_000_000, advanceMtime })
+      lastRes = res
+      if (res.uartOut.byteLength > 0) {
+        const text = decodeUtf8(res.uartOut)
+        out += text
+        this._bootOutput += text
+        this.emit('uart', text)
+      }
+      if (res.stop.kind === 'virtioMmio9p') {
+        const req = await this.jet.readMmio9pRequest()
+        const resp = await this.bridge.handleFrame(req)
+        await this.jet.complete9p(resp)
+        lastRes = null
+        continue
+      }
+      if (res.stop.kind === 'virtioMmioVsock') {
+        const pkts = await this.jet.vsockDrainTx()
+        for (const p of pkts) this.vsock.handleGuestPacket(p)
+        lastRes = null
+        continue
+      }
+      i += 1
+      if (out.includes('CHRONOLOG_ALPINE_READY') && res.stop.kind === 'wfi') {
+        // Give background chronolog-execd a couple of timer ticks to finish bind(AF_VSOCK:2000)
+        for (let k = 0; k < 20; k++) {
+          const tickMtime = res.stop.wakeAtMtime && res.stop.wakeAtMtime > res.mtime
+            ? res.stop.wakeAtMtime
+            : (lastRes?.mtime ?? 0n) + 100_000n
+          const r2 = await this.jet.step({ maxCycles: 5_000_000, advanceMtime: tickMtime })
+          lastRes = r2
+          if (r2.stop.kind === 'virtioMmio9p') {
+            const req = await this.jet.readMmio9pRequest()
+            const resp = await this.bridge.handleFrame(req)
+            await this.jet.complete9p(resp)
+          }
+          if (r2.stop.kind === 'wfi' && k >= 6) break
+        }
+        break
+      }
+    }
+
+    if (!out.includes('CHRONOLOG_ALPINE_READY')) {
+      throw new Error(`ALPINE_BOOT_FAILED:${out.slice(-400)}`)
+    }
+
+    this._lastStep = lastRes
+    this.state = 'running'
+    this._triggerPump()
+
+    // Wait for background `chronolog-execd` (AF_VSOCK port 2000) to finish binding
+    const execdDeadline = Date.now() + 15_000
+    while (Date.now() < execdDeadline) {
+      try {
+        const s = await this.vsock.connect(VSOCK_EXECD_PORT, { timeoutMs: 2000 })
+        s.write('{"op":"ping"}\n')
+        const { line } = await readLineFromStream(s, 3000)
+        s.close()
+        const ack = JSON.parse(line)
+        if (ack.ok && ack.pong) {
+          this._execdReady = true
+          break
+        }
+      } catch {
+        await new Promise(r => setTimeout(r, 80))
+      }
+    }
+    this._touchActivity()
+
+    if (captureGolden) {
+      const snap = await this.checkpoint({ label: 'golden-boot' })
+      this.goldenCheckpointRoot = snap.checkpointRoot
+    }
+
+    return {
+      state: 'running',
+      restored: false,
+      bootMs: Math.round(performance.now() - t0),
+      goldenCheckpointRoot: this.goldenCheckpointRoot,
+    }
+  }
+
+  _triggerPump() {
+    if (this.state !== 'running' || !this.jet) return
+    if (this._wakeTimer) {
+      clearTimeout(this._wakeTimer)
+      this._wakeTimer = null
+    }
+    this._wakePending = true
+    if (!this._pumping) {
+      void this._pumpLoop()
+    }
+  }
+
+  async _pumpLoop() {
+    if (this._pumping) return
+    this._pumping = true
+    try {
+      while (this.state === 'running' && this.jet) {
+        this._wakePending = false
+
+        // Deliver any queued host -> guest vsock RX packets before stepping!
+        while (this._pendingVsockRx.length > 0) {
+          const pkt = this._pendingVsockRx.shift()
+          await this.jet.vsockPushRx(pkt)
+        }
+
+        // Gather any queued UART bytes
+        let uartInput = new Uint8Array(0)
+        if (this._pendingUartInput.length > 0) {
+          const total = this._pendingUartInput.reduce((s, c) => s + c.byteLength, 0)
+          uartInput = new Uint8Array(total)
+          let off = 0
+          for (const c of this._pendingUartInput) { uartInput.set(c, off); off += c.byteLength }
+          this._pendingUartInput = []
+        }
+
+        // Advance logical mtime cleanly if we are waking from WFI with no explicit IRQ
+        let advanceMtime = 0n
+        if (this._lastStep?.stop.kind === 'wfi' && uartInput.byteLength === 0) {
+          const target = this._lastStep.stop.wakeAtMtime
+          advanceMtime = target && target > this._lastStep.mtime
+            ? target
+            : this._lastStep.mtime + 50_000n
+        }
+
+        const res = await this.jet.step({ maxCycles: 2_500_000, advanceMtime, uartInput })
+        this._lastStep = res
+
+        if (res.uartOut.byteLength > 0) {
+          this.emit('uart', decodeUtf8(res.uartOut))
+        }
+        const conOut = await this.jet.consoleDrain()
+        if (conOut.byteLength > 0) {
+          this.emit('console', conOut)
+        }
+
+        if (res.stop.kind === 'virtioMmio9p') {
+          const req = await this.jet.readMmio9pRequest()
+          const resp = await this.bridge.handleFrame(req)
+          await this.jet.complete9p(resp)
+          this._lastStep = null
+          continue
+        }
+
+        if (res.stop.kind === 'virtioMmioVsock') {
+          const pkts = await this.jet.vsockDrainTx()
+          for (const p of pkts) this.vsock.handleGuestPacket(p)
+          this._lastStep = null
+          // Yield microtask so JS handlers (SSH agent, TCP proxy, exec) can push RX replies
+          await new Promise(r => setImmediate(r))
+          continue
+        }
+
+        // Drain any remaining vsock TX packets emitted before WFI/cycles
+        const extraPkts = await this.jet.vsockDrainTx()
+        for (const p of extraPkts) this.vsock.handleGuestPacket(p)
+
+        if (res.stop.kind === 'wfi') {
+          if (this.bridge.dirtyCount > 0) {
+            await this.bridge.flush()
+          }
+          if (this._pendingVsockRx.length > 0 || this._pendingUartInput.length > 0 || this._wakePending) {
+            await new Promise(r => setImmediate(r))
+            continue
+          }
+          // Park at 0% CPU until an external event arrives OR a timer tick wakes Linux!
+          const hasActiveStreams = this.vsock && this.vsock._streams.size > 0
+          const sleepMs = hasActiveStreams ? 5 : 250
+          this._wakeTimer = setTimeout(() => {
+            this._wakeTimer = null
+            if (this.state === 'running') this._triggerPump()
+          }, sleepMs)
+          this._wakeTimer.unref?.()
+          break
+        }
+
+        if (res.stop.kind === 'halted' || res.stop.kind === 'fatal') {
+          this.emit('halt', res.stop)
+          break
+        }
+
+        // Yield to Node event loop between 2.5M-cycle slices so SSH/HTTP/TCP stay responsive!
+        await new Promise(r => setImmediate(r))
+      }
+    } finally {
+      this._pumping = false
+    }
+  }
+
+  /** Pause the pump loop cleanly so snapshots/hibernation run atomically without interleaving. */
+  async _quiesce() {
+    if (this._wakeTimer) {
+      clearTimeout(this._wakeTimer)
+      this._wakeTimer = null
+    }
+    const prev = this.state
+    this.state = 'quiescing'
+    while (this._pumping) {
+      await new Promise(r => setTimeout(r, 2))
+    }
+    return prev
+  }
+
+  /** Save an atomic, verifiable `chronolog-machine-checkpoint/v1` (`CRVSNP05` + 64 KiB `MerklePageFile` + 9P state). */
+  async checkpoint({ label = null } = {}) {
+    await this.ensureAwake()
+    const prev = await this._quiesce()
+    try {
+      await this.bridge.flush()
+      const snapStep = await this.jet.step({ maxCycles: 1, cas: this.app.cas, ramRoot: this._lastRamRoot })
+      if (snapStep.ramRoot) this._lastRamRoot = snapStep.ramRoot
+      const saved = await saveMachineCheckpoint({
+        cas: this.app.cas,
+        deviceSnapBytes: snapStep.snapshot,
+        ramRoot: this._lastRamRoot,
+        ramSize: this.ramSize,
+        bridge: this.bridge,
+        metadata: { id: this.id, label, createdAtMs: Date.now() },
+      })
+      this.checkpoints.push({ checkpointRoot: saved.checkpointRoot, label, createdAtMs: Date.now() })
+      return saved
+    } finally {
+      this.state = prev
+      this._triggerPump()
+    }
+  }
+
+  /** Scale-to-Zero Hibernation: save verified CAS checkpoint and terminate daemon (0 RAM / 0 CPU). */
+  async hibernate() {
+    if (this.state === 'hibernated') {
+      return { hibernated: true, checkpointRoot: this.hibernatedCheckpointRoot }
+    }
+    const saved = await this.checkpoint({ label: 'hibernated' })
+    await this._quiesce()
+    this.vsock?.closeAll()
+    this.jet?.close()
+    this.jet = null
+    this.vsock = null
+    this.state = 'hibernated'
+    this.hibernatedCheckpointRoot = saved.checkpointRoot
+    this.emit('hibernated', { checkpointRoot: saved.checkpointRoot })
+    return { hibernated: true, checkpointRoot: saved.checkpointRoot }
+  }
+
+  /** Instant Wake from Scale-to-Zero Hibernation (~600 ms from CAS checkpoint!). */
+  async wake() {
+    if (this.state === 'running') return { woke: false, state: 'running' }
+    if (!this.hibernatedCheckpointRoot) {
+      return this.start()
+    }
+    const t0 = performance.now()
+    const root = this.hibernatedCheckpointRoot
+    this.state = 'booting'
+    this._lastStep = null
+    this._pendingVsockRx = []
+    this._pendingUartInput = []
+    this._initJetAndVsock()
+    const manifest = await restoreMachineCheckpoint({
+      cas: this.app.cas,
+      checkpointRoot: root,
+      jet: this.jet,
+      bridge: this.bridge,
+    })
+    this._lastRamRoot = manifest.ramRoot ?? null
+    this.state = 'running'
+    this._execdReady = true
+    this._triggerPump()
+    this._touchActivity()
+    const elapsedMs = Math.round(performance.now() - t0)
+    this.emit('woke', { checkpointRoot: root, elapsedMs })
+    return { woke: true, checkpointRoot: root, elapsedMs }
+  }
+
+  async ensureAwake() {
+    if (this.state === 'hibernated') await this.wake()
+    else if (this.state === 'stopped') await this.start()
+    this._touchActivity()
+  }
+
+  /**
+   * Instant Live Fork ("Git for Running Machines"):
+   * Clones live RAM (`MerklePageFile`) + device state (`CRVSNP05`) + open 9P FDs into a sibling
+   * `TendrilMachine` with freshly rotated `vmgenid` + deterministic RNG so TLS/entropy diverge cleanly!
+   */
+  async fork({ id = `${this.id}-fork`, app = this.app, branchId = `fork-${Date.now()}` } = {}) {
+    const saved = await this.checkpoint({ label: `fork-source:${branchId}` })
+    const child = new TendrilMachine({
+      id,
+      app,
+      vfsTopic: this.vfsTopic,
+      layers: this.layers,
+      linuxDir: this.linuxDir,
+      initrdFile: this.initrdFile,
+      ramSize: this.ramSize,
+      sshAgent: this.sshAgent,
+    })
+    const t0 = performance.now()
+    await child.start({ checkpointRoot: saved.checkpointRoot })
+    const seedId = bytesToHex(sha256Sync(utf8(`${this.id}:${saved.checkpointRoot}:${branchId}`)))
+    const { vmgenid, rngSeed } = deriveForkActivation(seedId, branchId)
+    await child.jet.activateFork(vmgenid, rngSeed)
+    return {
+      machine: child,
+      checkpointRoot: saved.checkpointRoot,
+      vmgenidHex: bytesToHex(vmgenid),
+      forkMs: Math.round(performance.now() - t0),
+    }
+  }
+
+  /** Time-Travel Rewind: atomically restore BOTH guest RAM + device state + 9P VFS bridge state! */
+  async rewind(checkpointRoot) {
+    await this._quiesce()
+    this.vsock?.closeAll()
+    this.jet?.close()
+    this._lastStep = null
+    this._pendingVsockRx = []
+    this._pendingUartInput = []
+    this._initJetAndVsock()
+    const t0 = performance.now()
+    const manifest = await restoreMachineCheckpoint({
+      cas: this.app.cas,
+      checkpointRoot,
+      jet: this.jet,
+      bridge: this.bridge,
+    })
+    this._lastRamRoot = manifest.ramRoot ?? null
+    this.state = 'running'
+    this._execdReady = true
+    this._triggerPump()
+    this._touchActivity()
+    return { rewound: true, checkpointRoot, elapsedMs: Math.round(performance.now() - t0) }
+  }
+
+  /** Structured agent/CLI command execution over `AF_VSOCK` port 2000 (`chronolog-execd`). */
+  async exec({ cmd = '', argv = null, env = {}, cwd = '/mnt', stdin = null, timeoutMs = 30_000 } = {}) {
+    await this.ensureAwake()
+    const stream = await this.vsock.connect(VSOCK_EXECD_PORT, { timeoutMs })
+    const req = {
+      op: 'exec',
+      ...(argv ? { argv } : { cmd }),
+      env,
+      cwd,
+      ...(stdin !== null ? { stdinB64: Buffer.from(stdin).toString('base64') } : {}),
+      timeoutMs,
+    }
+    stream.write(`${JSON.stringify(req)}\n`)
+    try {
+      const { line } = await readLineFromStream(stream, timeoutMs + 5000)
+      const parsed = JSON.parse(line)
+      if (!parsed.ok) {
+        return { ok: false, exitCode: 1, stdout: '', stderr: parsed.error ?? 'EXEC_FAILED' }
+      }
+      if (this.bridge.dirtyCount > 0) await this.bridge.flush()
+      return {
+        ok: true,
+        exitCode: parsed.exitCode,
+        stdout: Buffer.from(parsed.stdoutB64 || '', 'base64').toString('utf8'),
+        stderr: Buffer.from(parsed.stderrB64 || '', 'base64').toString('utf8'),
+      }
+    } finally {
+      stream.close()
+    }
+  }
+
+  /** Open an interactive Linux PTY (`pty.openpty()` + `TIOCSWINSZ` `SIGWINCH`) over `AF_VSOCK`. */
+  async openPty({ argv = null, env = {}, cwd = '/mnt', cols = 96, rows = 28 } = {}) {
+    await this.ensureAwake()
+    const stream = await this.vsock.connect(VSOCK_EXECD_PORT)
+    stream.write(`${JSON.stringify({ op: 'pty', argv, env, cwd, cols, rows })}\n`)
+    const { line, rest } = await readLineFromStream(stream)
+    const ack = JSON.parse(line)
+    if (!ack.ok) {
+      stream.close()
+      throw new Error(`PTY_OPEN_FAILED:${ack.error}`)
+    }
+
+    const pty = new EventEmitter()
+    let rx = Buffer.from(rest)
+    const parseFrames = () => {
+      while (rx.length >= 5) {
+        const ftype = rx[0]
+        const flen = rx.readUInt32BE(1)
+        if (rx.length < 5 + flen) break
+        const payload = rx.subarray(5, 5 + flen)
+        rx = rx.subarray(5 + flen)
+        if (ftype === 1) pty.emit('data', payload)
+        else if (ftype === 3 && payload.length >= 4) pty.emit('exit', payload.readInt32BE(0))
+      }
+    }
+    parseFrames()
+    stream.on('data', chunk => {
+      rx = Buffer.concat([rx, Buffer.from(chunk)])
+      parseFrames()
+    })
+    stream.on('close', () => pty.emit('close'))
+
+    pty.write = data => {
+      const b = Buffer.isBuffer(data) ? data : Buffer.from(data)
+      const hdr = Buffer.allocUnsafe(5)
+      hdr[0] = 1
+      hdr.writeUInt32BE(b.length, 1)
+      stream.write(Buffer.concat([hdr, b]))
+    }
+    pty.resize = (c, r) => {
+      const frame = Buffer.allocUnsafe(9)
+      frame[0] = 2
+      frame.writeUInt32BE(4, 1)
+      frame.writeUInt16BE(c & 0xffff, 5)
+      frame.writeUInt16BE(r & 0xffff, 7)
+      stream.write(frame)
+    }
+    pty.close = () => stream.close()
+    return pty
+  }
+
+  /** Open a raw TCP tunnel into guest Linux `127.0.0.1:<guestPort>` over `AF_VSOCK`. */
+  async connectGuestPort(guestPort, { host = '127.0.0.1', timeoutMs = 10_000 } = {}) {
+    await this.ensureAwake()
+    const stream = await this.vsock.connect(VSOCK_EXECD_PORT, { timeoutMs })
+    stream.write(`${JSON.stringify({ op: 'tcp-connect', host, port: Number(guestPort) })}\n`)
+    const { line, rest } = await readLineFromStream(stream, timeoutMs)
+    const ack = JSON.parse(line)
+    if (!ack.ok) {
+      stream.close()
+      throw new Error(`GUEST_TCP_CONNECT_FAILED:${guestPort}:${ack.error}`)
+    }
+    return { stream, initialBytes: rest }
+  }
+
+  /**
+   * Expose a guest Linux port (`127.0.0.1:<guestPort>`) on the host (`127.0.0.1:<hostPort>`).
+   * Auto-wakes hibernated tendrils on the first incoming TCP/HTTP connection!
+   */
+  async exposePort(guestPort, { hostPort = 0, host = '127.0.0.1' } = {}) {
+    const gPort = Number(guestPort)
+    if (this._exposedPorts.has(gPort)) {
+      const existing = this._exposedPorts.get(gPort)
+      return { guestPort: gPort, hostPort: existing.hostPort, host: existing.host, url: `http://${existing.host}:${existing.hostPort}` }
+    }
+    const connections = new Set()
+    const server = net.createServer(async clientSock => {
+      connections.add(clientSock)
+      clientSock.on('close', () => connections.delete(clientSock))
+      try {
+        const { stream, initialBytes } = await this.connectGuestPort(gPort)
+        if (initialBytes?.length) clientSock.write(initialBytes)
+        stream.on('data', chunk => { if (!clientSock.destroyed) clientSock.write(chunk) })
+        stream.on('end', () => { if (!clientSock.destroyed) clientSock.end() })
+        stream.on('close', () => { if (!clientSock.destroyed) clientSock.destroy() })
+        clientSock.on('data', chunk => stream.write(chunk))
+        clientSock.on('end', () => stream.end())
+        clientSock.on('close', () => stream.close())
+        clientSock.on('error', () => stream.close())
+      } catch {
+        clientSock.destroy()
+      }
+    })
+    await new Promise((resolveListen, rejectListen) => {
+      server.once('error', rejectListen)
+      server.listen(hostPort, host, () => resolveListen())
+    })
+    const boundPort = server.address().port
+    const rec = { guestPort: gPort, hostPort: boundPort, host, server, connections }
+    this._exposedPorts.set(gPort, rec)
+    return { guestPort: gPort, hostPort: boundPort, host, url: `http://${host}:${boundPort}` }
+  }
+
+  listExposedPorts() {
+    return [...this._exposedPorts.values()].map(p => ({
+      guestPort: p.guestPort,
+      hostPort: p.hostPort,
+      host: p.host,
+      url: `http://${p.host}:${p.hostPort}`,
+    }))
+  }
+
+  /**
+   * Open a raw stdio bridge to an MCP server or LSP (`pyright`, `python3`, etc.) running inside Linux
+   * over `AF_VSOCK` — directly consumable by host IDEs and coding agents!
+   */
+  async openStdioBridge({ argv, env = {}, cwd = '/mnt', timeoutMs = 15_000 }) {
+    await this.ensureAwake()
+    const stream = await this.vsock.connect(VSOCK_EXECD_PORT, { timeoutMs })
+    stream.write(`${JSON.stringify({ op: 'stdio-bridge', argv, env, cwd })}\n`)
+    const { line, rest } = await readLineFromStream(stream, timeoutMs)
+    const ack = JSON.parse(line)
+    if (!ack.ok) {
+      stream.close()
+      throw new Error(`STDIO_BRIDGE_FAILED:${ack.error}`)
+    }
+    return { stream, initialBytes: rest }
+  }
+
+  async close() {
+    if (this._idleHibernateTimer) {
+      clearTimeout(this._idleHibernateTimer)
+      this._idleHibernateTimer = null
+    }
+    await this._quiesce()
+    for (const p of this._exposedPorts.values()) {
+      for (const c of p.connections) c.destroy()
+      await new Promise(r => p.server.close(r))
+    }
+    this._exposedPorts.clear()
+    this.vsock?.closeAll()
+    this.jet?.close()
+    this.jet = null
+    this.vsock = null
+    this.state = 'closed'
+  }
+}

@@ -13,9 +13,10 @@ use crate::fp::{
 };
 use crate::memory::{PagedMemory, RAM_BASE};
 use crate::virtio::{
-    VirtioMmio9p, VirtioMmioGpu, VirtioMmioRng,
-    IRQ_VIRTIO_MMIO_9P, IRQ_VIRTIO_MMIO_GPU, IRQ_VIRTIO_MMIO_RNG,
-    VIRTIO_MMIO_9P_BASE, VIRTIO_MMIO_GPU_BASE, VIRTIO_MMIO_RNG_BASE,
+    VirtioMmio9p, VirtioMmioConsole, VirtioMmioGpu, VirtioMmioRng, VirtioMmioVsock,
+    IRQ_VIRTIO_MMIO_9P, IRQ_VIRTIO_MMIO_CONSOLE, IRQ_VIRTIO_MMIO_GPU, IRQ_VIRTIO_MMIO_RNG,
+    IRQ_VIRTIO_MMIO_VSOCK, VIRTIO_MMIO_9P_BASE, VIRTIO_MMIO_CONSOLE_BASE, VIRTIO_MMIO_GPU_BASE,
+    VIRTIO_MMIO_RNG_BASE, VIRTIO_MMIO_VSOCK_BASE,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +53,8 @@ pub enum StopReason {
     Virtio9pRequest { req_addr: u64, req_len: u32, resp_addr: u64 },
     /// Linux guest submitted a standard VirtIO-MMIO v2 `virtio-9p` split-virtqueue request.
     VirtioMmio9p { req_len: u32 },
+    /// Linux guest transmitted one or more `virtio-vsock` packets for the host `VsockHostMux`.
+    VirtioMmioVsock { pending_tx: u32 },
     /// Clean poweroff via SiFive test finisher or EBREAK halt.
     Halted { exit_code: i32 },
     /// Unhandled fatal trap.
@@ -188,6 +191,8 @@ pub struct RiscvMachine {
     pub virtio_mmio_9p: VirtioMmio9p,
     pub virtio_mmio_rng: VirtioMmioRng,
     pub virtio_mmio_gpu: VirtioMmioGpu,
+    pub virtio_mmio_console: VirtioMmioConsole,
+    pub virtio_mmio_vsock: VirtioMmioVsock,
     pub vmgenid: VmGenIdAndRng,
 }
 
@@ -250,6 +255,8 @@ impl RiscvMachine {
             virtio_mmio_9p: VirtioMmio9p::new("chronolog"),
             virtio_mmio_rng: VirtioMmioRng::new(),
             virtio_mmio_gpu: VirtioMmioGpu::new(640, 480),
+            virtio_mmio_console: VirtioMmioConsole::new(96, 28),
+            virtio_mmio_vsock: VirtioMmioVsock::new(3),
             vmgenid: VmGenIdAndRng::new(vmgenid, rng_seed),
         }
     }
@@ -320,6 +327,46 @@ impl RiscvMachine {
     /// Drain UART TX bytes produced since last drain.
     pub fn drain_uart_output(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.uart.tx)
+    }
+
+    /// Push input bytes into `virtio-console` (`hvc0`) receiveq and raise IRQ 4.
+    pub fn push_console_input(&mut self, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            self.virtio_mmio_console.push_rx(bytes);
+            if self.virtio_mmio_console.deliver_rx(&mut self.mem) {
+                self.plic.raise(IRQ_VIRTIO_MMIO_CONSOLE);
+                self.irq_check_needed = true;
+            }
+            self.wfi = false;
+        }
+    }
+
+    /// Resize `virtio-console` (`hvc0`) geometry and raise config-change IRQ (`SIGWINCH`!).
+    pub fn resize_console(&mut self, cols: u16, rows: u16) {
+        self.virtio_mmio_console.resize(cols, rows);
+        self.plic.raise(IRQ_VIRTIO_MMIO_CONSOLE);
+        self.wfi = false;
+        self.irq_check_needed = true;
+    }
+
+    /// Drain `virtio-console` (`hvc0`) TX bytes produced since last drain.
+    pub fn drain_console_output(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.virtio_mmio_console.tx_buf)
+    }
+
+    /// Deliver one host -> guest `virtio-vsock` packet into `rxq` and raise IRQ 5.
+    pub fn push_vsock_rx(&mut self, packet: Vec<u8>) {
+        self.virtio_mmio_vsock.push_rx_packet(packet);
+        if self.virtio_mmio_vsock.deliver_rx(&mut self.mem) {
+            self.plic.raise(IRQ_VIRTIO_MMIO_VSOCK);
+            self.irq_check_needed = true;
+        }
+        self.wfi = false;
+    }
+
+    /// Drain all queued guest -> host `virtio-vsock` TX packets.
+    pub fn drain_vsock_tx(&mut self) -> Vec<Vec<u8>> {
+        self.virtio_mmio_vsock.tx_packets.drain(..).collect()
     }
 
     #[inline]
@@ -483,6 +530,12 @@ impl RiscvMachine {
         if paddr >= VIRTIO_MMIO_GPU_BASE && paddr < VIRTIO_MMIO_GPU_BASE + 0x1000 {
             return Ok(self.virtio_mmio_gpu.transport.read(paddr - VIRTIO_MMIO_GPU_BASE, size));
         }
+        if paddr >= VIRTIO_MMIO_CONSOLE_BASE && paddr < VIRTIO_MMIO_CONSOLE_BASE + 0x1000 {
+            return Ok(self.virtio_mmio_console.transport.read(paddr - VIRTIO_MMIO_CONSOLE_BASE, size));
+        }
+        if paddr >= VIRTIO_MMIO_VSOCK_BASE && paddr < VIRTIO_MMIO_VSOCK_BASE + 0x1000 {
+            return Ok(self.virtio_mmio_vsock.transport.read(paddr - VIRTIO_MMIO_VSOCK_BASE, size));
+        }
         if paddr >= VIRTIO_9P_BASE && paddr < VIRTIO_9P_BASE + 0x1000 {
             return Ok(self.virtio9p.read_u64(paddr - VIRTIO_9P_BASE));
         }
@@ -558,6 +611,26 @@ impl RiscvMachine {
             if let Some(qidx) = self.virtio_mmio_gpu.transport.write(paddr - VIRTIO_MMIO_GPU_BASE, val) {
                 if self.virtio_mmio_gpu.notify(&mut self.mem, qidx) {
                     self.plic.raise(IRQ_VIRTIO_MMIO_GPU);
+                }
+            }
+            return Ok(());
+        }
+        if paddr >= VIRTIO_MMIO_CONSOLE_BASE && paddr < VIRTIO_MMIO_CONSOLE_BASE + 0x1000 {
+            if let Some(qidx) = self.virtio_mmio_console.transport.write(paddr - VIRTIO_MMIO_CONSOLE_BASE, val) {
+                if self.virtio_mmio_console.notify(&mut self.mem, qidx) {
+                    self.plic.raise(IRQ_VIRTIO_MMIO_CONSOLE);
+                }
+            }
+            return Ok(());
+        }
+        if paddr >= VIRTIO_MMIO_VSOCK_BASE && paddr < VIRTIO_MMIO_VSOCK_BASE + 0x1000 {
+            if let Some(qidx) = self.virtio_mmio_vsock.transport.write(paddr - VIRTIO_MMIO_VSOCK_BASE, val) {
+                let (raised, got_tx) = self.virtio_mmio_vsock.notify(&mut self.mem, qidx);
+                if raised {
+                    self.plic.raise(IRQ_VIRTIO_MMIO_VSOCK);
+                }
+                if got_tx {
+                    self.need_stop_check = true;
                 }
             }
             return Ok(());
@@ -859,6 +932,9 @@ impl RiscvMachine {
         if let Some(ref req) = self.virtio_mmio_9p.inflight {
             return StopReason::VirtioMmio9p { req_len: req.request_bytes.len() as u32 };
         }
+        if !self.virtio_mmio_vsock.tx_packets.is_empty() {
+            return StopReason::VirtioMmioVsock { pending_tx: self.virtio_mmio_vsock.tx_packets.len() as u32 };
+        }
         if self.virtio9p.pending_request {
             return StopReason::Virtio9pRequest {
                 req_addr: self.virtio9p.req_addr,
@@ -911,6 +987,9 @@ impl RiscvMachine {
                 }
                 if let Some(ref req) = self.virtio_mmio_9p.inflight {
                     return StopReason::VirtioMmio9p { req_len: req.request_bytes.len() as u32 };
+                }
+                if !self.virtio_mmio_vsock.tx_packets.is_empty() {
+                    return StopReason::VirtioMmioVsock { pending_tx: self.virtio_mmio_vsock.tx_packets.len() as u32 };
                 }
                 if self.virtio9p.pending_request {
                     return StopReason::Virtio9pRequest {

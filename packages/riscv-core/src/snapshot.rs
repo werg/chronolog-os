@@ -8,7 +8,7 @@
 use crate::cpu::{GuestProfile, PrivMode, RiscvMachine};
 use crate::virtio::{Inflight9pRequest, VirtioGpuResource2d, VirtioMmioTransport};
 
-const SNAP_MAGIC: &[u8; 8] = b"CRVSNP04";
+const SNAP_MAGIC: &[u8; 8] = b"CRVSNP05";
 
 fn push_virtio_transport(out: &mut Vec<u8>, t: &VirtioMmioTransport) {
     push_u64(out, t.driver_features);
@@ -196,6 +196,25 @@ pub fn serialize_device_snapshot(m: &RiscvMachine) -> Vec<u8> {
         }
     }
 
+    // VirtIO-Console (`hvc0`) + VirtIO-Vsock (`AF_VSOCK`)
+    push_virtio_transport(&mut out, &m.virtio_mmio_console.transport);
+    push_u32(&mut out, m.virtio_mmio_console.cols as u32);
+    push_u32(&mut out, m.virtio_mmio_console.rows as u32);
+    let con_rx: Vec<u8> = m.virtio_mmio_console.rx_buf.iter().copied().collect();
+    push_bytes(&mut out, &con_rx);
+    push_bytes(&mut out, &m.virtio_mmio_console.tx_buf);
+
+    push_virtio_transport(&mut out, &m.virtio_mmio_vsock.transport);
+    push_u64(&mut out, m.virtio_mmio_vsock.guest_cid);
+    push_u32(&mut out, m.virtio_mmio_vsock.rx_packets.len() as u32);
+    for pkt in &m.virtio_mmio_vsock.rx_packets {
+        push_bytes(&mut out, pkt);
+    }
+    push_u32(&mut out, m.virtio_mmio_vsock.tx_packets.len() as u32);
+    for pkt in &m.virtio_mmio_vsock.tx_packets {
+        push_bytes(&mut out, pkt);
+    }
+
     // VirtIO-9P mailbox
     push_u64(&mut out, m.virtio9p.req_addr);
     push_u32(&mut out, m.virtio9p.req_len);
@@ -334,6 +353,30 @@ pub fn restore_device_snapshot(bytes: &[u8]) -> Result<RiscvMachine, &'static st
             pixels,
             backing,
         });
+    }
+
+    read_virtio_transport(&mut r, &mut m.virtio_mmio_console.transport)?;
+    m.virtio_mmio_console.cols = r.u32()? as u16;
+    m.virtio_mmio_console.rows = r.u32()? as u16;
+    if m.virtio_mmio_console.transport.config.len() >= 4 {
+        m.virtio_mmio_console.transport.config[0..2].copy_from_slice(&m.virtio_mmio_console.cols.to_le_bytes());
+        m.virtio_mmio_console.transport.config[2..4].copy_from_slice(&m.virtio_mmio_console.rows.to_le_bytes());
+    }
+    m.virtio_mmio_console.rx_buf = r.bytes()?.iter().copied().collect();
+    m.virtio_mmio_console.tx_buf = r.bytes()?.to_vec();
+
+    read_virtio_transport(&mut r, &mut m.virtio_mmio_vsock.transport)?;
+    m.virtio_mmio_vsock.guest_cid = r.u64()?;
+    m.virtio_mmio_vsock.transport.config = m.virtio_mmio_vsock.guest_cid.to_le_bytes().to_vec();
+    let n_vrx = r.u32()? as usize;
+    m.virtio_mmio_vsock.rx_packets.clear();
+    for _ in 0..n_vrx {
+        m.virtio_mmio_vsock.rx_packets.push_back(r.bytes()?.to_vec());
+    }
+    let n_vtx = r.u32()? as usize;
+    m.virtio_mmio_vsock.tx_packets.clear();
+    for _ in 0..n_vtx {
+        m.virtio_mmio_vsock.tx_packets.push_back(r.bytes()?.to_vec());
     }
 
     m.virtio9p.req_addr = r.u64()?;
