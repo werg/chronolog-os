@@ -191,7 +191,7 @@ fn run_daemon() {
                 let m = machine.as_mut().expect("daemon not initialized");
                 let kernel_addr = RAM_BASE + 0x0020_0000; // OpenSBI fw_jump standard payload address (0x8020_0000)
                 let initrd_addr = RAM_BASE + 0x0300_0000; // 48 MiB offset (well above OpenSBI's 0x8220_0000 FDT target!)
-                let dtb_addr = RAM_BASE + 0x03e0_0000;    // 62 MiB offset (safe inside 64 MiB RAM)
+                let dtb_addr = RAM_BASE + m.mem.ram_size - 0x0020_0000; // 2 MiB below top of RAM (never overlaps initrd!)
                 m.mem.load_bytes(RAM_BASE, fw).expect("load fw_jump failed");
                 m.mem.load_bytes(kernel_addr, img).expect("load kernel Image failed");
                 let initrd_range = if !initrd.is_empty() {

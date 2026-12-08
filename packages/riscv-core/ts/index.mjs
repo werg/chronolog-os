@@ -186,11 +186,14 @@ export class PersistentNativeRiscvJet {
       throw new Error(`NATIVE_RISCV_JET_MISSING:${NATIVE_JET_BIN_PATH}`)
     }
     this._proc = spawn(NATIVE_JET_BIN_PATH, ['--daemon'], { stdio: ['pipe', 'pipe', 'inherit'] })
-    this._buf = Buffer.alloc(0)
+    this._chunks = []
+    this._bufferedBytes = 0
+    this._expectedLen = -1
     this._waiters = []
     this._closed = false
     this._proc.stdout.on('data', chunk => {
-      this._buf = Buffer.concat([this._buf, chunk])
+      this._chunks.push(chunk)
+      this._bufferedBytes += chunk.length
       this._drain()
     })
     this._proc.on('exit', () => {
@@ -202,11 +205,22 @@ export class PersistentNativeRiscvJet {
   }
 
   _drain() {
-    while (this._waiters.length > 0 && this._buf.length >= 4) {
-      const len = this._buf.readUInt32LE(0)
-      if (this._buf.length < 4 + len) break
-      const frame = new Uint8Array(this._buf.subarray(4, 4 + len))
-      this._buf = this._buf.subarray(4 + len)
+    while (this._waiters.length > 0) {
+      if (this._expectedLen < 0) {
+        if (this._bufferedBytes < 4) break
+        if (this._chunks[0].length < 4) {
+          this._chunks = [Buffer.concat(this._chunks, this._bufferedBytes)]
+        }
+        this._expectedLen = this._chunks[0].readUInt32LE(0)
+      }
+      if (this._bufferedBytes < 4 + this._expectedLen) break
+      const full = this._chunks.length === 1 ? this._chunks[0] : Buffer.concat(this._chunks, this._bufferedBytes)
+      const len = this._expectedLen
+      const frame = new Uint8Array(full.subarray(4, 4 + len))
+      const rem = full.subarray(4 + len)
+      this._chunks = rem.length > 0 ? [rem] : []
+      this._bufferedBytes = rem.length
+      this._expectedLen = -1
       this._waiters.shift().resolve(frame)
     }
   }

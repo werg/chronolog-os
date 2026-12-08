@@ -107,6 +107,9 @@ export class Virtio9pVfsBridge {
   #nextSynthIno = 1_000_000n
   #nextOrphanId = 1
   #flushCount = 0
+  #committedTreeRoot = undefined
+  #committedStatCache = new Map()
+  #committedReaddirCache = new Map()
 
   constructor({
     app,
@@ -495,11 +498,50 @@ export class Virtio9pVfsBridge {
     return null
   }
 
+  #syncCommittedCacheRoot(treeRoot) {
+    if (treeRoot !== this.#committedTreeRoot) {
+      this.#committedTreeRoot = treeRoot
+      this.#committedStatCache.clear()
+      this.#committedReaddirCache.clear()
+    }
+  }
+
   async #statCommitted(path, { recordRead = true, overwriteRead = false } = {}) {
     if (!path.startsWith('/nix/')) {
       const snap = await this.#app.readView()
       try {
+        const vfsState = typeof snap.topic === 'function' ? await snap.topic(this.#vfsTopic) : undefined
+        const treeRoot = vfsState === undefined ? Symbol('unknown') : (vfsState?.treeRoot ?? null)
+        if (typeof treeRoot !== 'symbol') {
+          this.#syncCommittedCacheRoot(treeRoot)
+          if (treeRoot === null) {
+            if (path === '/') return { kind: 'dir', ino: 1, version: 1, mode: 0o755 }
+            return this.#layers?.stat(path) ?? null
+          }
+          if (this.#committedStatCache.has(path)) {
+            const cached = this.#committedStatCache.get(path)
+            if (cached !== null) {
+              if (recordRead && cached.kind === 'file' && typeof cached.pageRoot === 'string') {
+                if (overwriteRead || !this.#readSet.has(path)) this.#readSet.set(path, cached.pageRoot)
+              }
+              return cached
+            }
+            return this.#layers?.stat(path) ?? null
+          }
+          // Negative ancestor shortcut: if parent dir doesn't exist in committed VFS, child can't either!
+          let anc = parentDir(path)
+          while (anc !== '/' && anc !== path) {
+            if (this.#committedStatCache.has(anc) && this.#committedStatCache.get(anc) === null) {
+              this.#committedStatCache.set(path, null)
+              return this.#layers?.stat(path) ?? null
+            }
+            anc = parentDir(anc)
+          }
+        }
         const entry = await snap.query(this.#vfsTopic, { query: 'stat', arguments: { path } })
+        if (typeof treeRoot !== 'symbol') {
+          this.#committedStatCache.set(path, entry ?? null)
+        }
         if (entry !== null && entry !== undefined) {
           if (recordRead && entry.kind === 'file' && typeof entry.pageRoot === 'string') {
             if (overwriteRead || !this.#readSet.has(path)) {
@@ -819,11 +861,19 @@ export class Virtio9pVfsBridge {
           staged.updatedAtMs = this.#now()
           if (!(await this.#maybeAutoFlush())) return err(P9_ERRNO.EIO)
         } else if ((req.valid & 0x01) !== 0) {
-          const sub = await this.#app.submit({
-            updates: [{ topic: this.#vfsTopic, input: { command: 'chmod', arguments: { path: f.path, mode: req.mode & 0o7777 } } }],
-          })
-          await this.#app.sync()
-          if ((await sub.finalized()).outcome !== 'accepted') return err(P9_ERRNO.EIO)
+          if (this.#overlayFiles.has(f.path)) {
+            const stagedDir = this.#overlayFiles.get(f.path)
+            stagedDir.mode = req.mode & 0o7777
+            stagedDir.version += 1
+            stagedDir.updatedAtMs = this.#now()
+            if (!(await this.#maybeAutoFlush())) return err(P9_ERRNO.EIO)
+          } else {
+            const sub = await this.#app.submit({
+              updates: [{ topic: this.#vfsTopic, input: { command: 'chmod', arguments: { path: f.path, mode: req.mode & 0o7777 } } }],
+            })
+            await this.#app.sync()
+            if ((await sub.finalized()).outcome !== 'accepted') return err(P9_ERRNO.EIO)
+          }
         }
         return encodeP9Message({ type: P9_TYPE.Rsetattr, tag: req.tag })
       }
@@ -853,7 +903,23 @@ export class Virtio9pVfsBridge {
         } else {
           const snap = await this.#app.readView()
           try {
-            const committed = (await snap.query(this.#vfsTopic, { query: 'readdir', arguments: { path: f.path } })) ?? []
+            const vfsState = typeof snap.topic === 'function' ? await snap.topic(this.#vfsTopic) : undefined
+            const treeRoot = vfsState === undefined ? Symbol('unknown') : (vfsState?.treeRoot ?? null)
+            let committed = null
+            if (typeof treeRoot !== 'symbol') {
+              this.#syncCommittedCacheRoot(treeRoot)
+              if (treeRoot === null) {
+                committed = []
+              } else if (this.#committedReaddirCache.has(f.path)) {
+                committed = this.#committedReaddirCache.get(f.path)
+              }
+            }
+            if (committed === null) {
+              committed = (await snap.query(this.#vfsTopic, { query: 'readdir', arguments: { path: f.path } })) ?? []
+              if (typeof treeRoot !== 'symbol') {
+                this.#committedReaddirCache.set(f.path, committed)
+              }
+            }
             for (const c of committed) {
               if (this.#overlayDeleted.has(c.path)) continue
               const name = c.path.slice(c.path.lastIndexOf('/') + 1)

@@ -31,9 +31,34 @@ pub struct PagedMemory {
     pages: Vec<Option<Box<[u8; PAGE_SIZE]>>>,
     dirty_bits: Vec<bool>,
     dirty_list: Vec<u32>,
+    page_digests: Vec<u64>,
+    digest_dirty_bits: Vec<bool>,
+    digest_dirty_list: Vec<u32>,
     allocated_count: usize,
     /// Optional `chronolog_pages` host handle (active on `wasm32` when page-backed).
     pages_handle: Option<i32>,
+}
+
+#[inline]
+fn hash_page_64k(page: &[u8; PAGE_SIZE]) -> u64 {
+    let mut non_zero = 0u64;
+    let mut h: u64 = 0xcbf29ce484222325;
+    for chunk in page.chunks_exact(8) {
+        let w = u64::from_le_bytes([
+            chunk[0], chunk[1], chunk[2], chunk[3],
+            chunk[4], chunk[5], chunk[6], chunk[7],
+        ]);
+        non_zero |= w;
+        h ^= w;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    if non_zero == 0 {
+        0
+    } else if h == 0 {
+        1
+    } else {
+        h
+    }
 }
 
 impl PagedMemory {
@@ -44,8 +69,19 @@ impl PagedMemory {
             pages: vec![None; num_pages],
             dirty_bits: vec![false; num_pages],
             dirty_list: Vec::new(),
+            page_digests: vec![0; num_pages],
+            digest_dirty_bits: vec![false; num_pages],
+            digest_dirty_list: Vec::new(),
             allocated_count: 0,
             pages_handle: None,
+        }
+    }
+
+    #[inline(always)]
+    fn mark_digest_dirty(&mut self, p_idx: usize) {
+        if !self.digest_dirty_bits[p_idx] {
+            self.digest_dirty_bits[p_idx] = true;
+            self.digest_dirty_list.push(p_idx as u32);
         }
     }
 
@@ -55,6 +91,7 @@ impl PagedMemory {
             self.dirty_bits[p_idx] = true;
             self.dirty_list.push(p_idx as u32);
         }
+        self.mark_digest_dirty(p_idx);
     }
 
     /// Attach this RAM instance to `chronolog_pages` slot `slot_index` (`-1` for fresh empty file).
@@ -143,6 +180,7 @@ impl PagedMemory {
         }
         self.pages[p_idx] = Some(buf);
         self.allocated_count += 1;
+        self.mark_digest_dirty(p_idx);
     }
 
     pub fn load_bytes(&mut self, addr: u64, data: &[u8]) -> Result<(), ()> {
@@ -361,26 +399,33 @@ impl PagedMemory {
         let mut buf = Box::new([0u8; PAGE_SIZE]);
         buf.copy_from_slice(data);
         self.pages[idx] = Some(buf);
+        self.mark_digest_dirty(idx);
     }
 
     pub fn allocated_page_count(&self) -> usize {
         self.allocated_count
     }
 
-    /// Deterministic FNV-1a + page-index commitment over all non-zero resident RAM pages.
-    pub fn ram_digest(&self) -> u64 {
+    /// Incremental O(dirty pages) deterministic 64-bit commitment over all non-zero resident RAM pages.
+    pub fn ram_digest(&mut self) -> u64 {
+        for &p_idx in &self.digest_dirty_list {
+            let idx = p_idx as usize;
+            self.digest_dirty_bits[idx] = false;
+            self.page_digests[idx] = match self.pages[idx].as_deref() {
+                Some(page) => hash_page_64k(page),
+                None => 0,
+            };
+        }
+        self.digest_dirty_list.clear();
         let mut h: u64 = 0xcbf29ce484222325;
-        for (idx, slot) in self.pages.iter().enumerate() {
-            let Some(page) = slot.as_deref() else { continue; };
-            if page.iter().all(|&b| b == 0) {
+        for (idx, &pd) in self.page_digests.iter().enumerate() {
+            if pd == 0 {
                 continue;
             }
             h ^= idx as u64;
             h = h.wrapping_mul(0x100000001b3);
-            for &b in page.iter() {
-                h ^= b as u64;
-                h = h.wrapping_mul(0x100000001b3);
-            }
+            h ^= pd;
+            h = h.wrapping_mul(0x100000001b3);
         }
         h
     }

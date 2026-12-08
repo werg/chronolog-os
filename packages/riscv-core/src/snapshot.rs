@@ -178,7 +178,11 @@ pub fn serialize_device_snapshot(m: &RiscvMachine) -> Vec<u8> {
     push_u32(&mut out, m.virtio_mmio_gpu.height);
     push_u32(&mut out, m.virtio_mmio_gpu.scanout_resource_id);
     push_u64(&mut out, m.virtio_mmio_gpu.frame_seq);
-    push_bytes(&mut out, &m.virtio_mmio_gpu.framebuffer);
+    if m.virtio_mmio_gpu.frame_seq == 0 && m.virtio_mmio_gpu.resources.is_empty() && m.virtio_mmio_gpu.framebuffer.iter().all(|&b| b == 0) {
+        push_bytes(&mut out, &[]);
+    } else {
+        push_bytes(&mut out, &m.virtio_mmio_gpu.framebuffer);
+    }
     push_u32(&mut out, m.virtio_mmio_gpu.resources.len() as u32);
     for (&res_id, res) in &m.virtio_mmio_gpu.resources {
         push_u32(&mut out, res_id);
@@ -304,7 +308,12 @@ pub fn restore_device_snapshot(bytes: &[u8]) -> Result<RiscvMachine, &'static st
     m.virtio_mmio_gpu.height = r.u32()?;
     m.virtio_mmio_gpu.scanout_resource_id = r.u32()?;
     m.virtio_mmio_gpu.frame_seq = r.u64()?;
-    m.virtio_mmio_gpu.framebuffer = r.bytes()?.to_vec();
+    let fb = r.bytes()?;
+    m.virtio_mmio_gpu.framebuffer = if fb.is_empty() {
+        vec![0u8; (m.virtio_mmio_gpu.width as usize) * (m.virtio_mmio_gpu.height as usize) * 4]
+    } else {
+        fb.to_vec()
+    };
     let nres = r.u32()? as usize;
     m.virtio_mmio_gpu.resources.clear();
     for _ in 0..nres {
