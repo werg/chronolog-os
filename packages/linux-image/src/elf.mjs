@@ -146,3 +146,29 @@ export function buildBenchmarkLoopProgram(iterations = 50_000) {
     0x0010_01b7, 0x0000_5237, 0x5552_0213, 0x0041_a023,
   ])
 }
+
+/**
+ * Build a deterministic RV64I interactive UART echo + persistent RAM history program.
+ * Polls NS16550A UART LSR (+5 bit 0), echoes every RX byte to TX (+0), increments a 64-bit
+ * counter at `0x8001_0000` (page 1), and appends each byte into RAM so every input quantum
+ * deterministically mutates both UART output and persistent 64 KiB `MerklePageFile` state!
+ */
+export function buildUartEchoProgram() {
+  return packWords([
+    0x1000_00b7, // 0x00: lui x1, 0x10000 (UART_BASE)
+    0x0001_0417, // 0x04: auipc x8, 0x10 (0x8001_0004)
+    0xffc4_0413, // 0x08: addi x8, x8, -4 (0x8001_0000 = page 1)
+    // loop (0x0c):
+    0x0050_c103, // 0x0c: lbu x2, 5(x1)  (UART LSR)
+    0x0011_7113, // 0x10: andi x2, x2, 1 (Data Ready)
+    0xfe01_0ce3, // 0x14: beq x2, x0, -8 (spin at 0x0c until RX byte or cycle budget)
+    0x0000_c183, // 0x18: lbu x3, 0(x1)  (UART RX byte)
+    0x0030_8023, // 0x1c: sb x3, 0(x1)   (UART TX echo)
+    0x0004_3203, // 0x20: ld x4, 0(x8)   (load 64-bit counter from page 1)
+    0x0012_0213, // 0x24: addi x4, x4, 1 (counter++)
+    0x0044_3023, // 0x28: sd x4, 0(x8)   (store counter to page 1)
+    0x0044_02b3, // 0x2c: add x5, x8, x4 (0x8001_0000 + counter)
+    0x0032_83a3, // 0x30: sb x3, 7(x5)   (store echoed byte in RAM page 1)
+    0xfd9f_f06f, // 0x34: jal x0, -40    (jump to 0x0c)
+  ])
+}
