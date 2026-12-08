@@ -6,8 +6,56 @@
 //! so snapshots serialize only ~2 KiB of device/CPU state + dirty RAM page indices!
 
 use crate::cpu::{GuestProfile, PrivMode, RiscvMachine};
+use crate::virtio::VirtioMmioTransport;
 
-const SNAP_MAGIC: &[u8; 8] = b"CRVSNP02";
+const SNAP_MAGIC: &[u8; 8] = b"CRVSNP03";
+
+fn push_virtio_transport(out: &mut Vec<u8>, t: &VirtioMmioTransport) {
+    push_u64(out, t.driver_features);
+    push_u32(out, t.device_features_sel);
+    push_u32(out, t.driver_features_sel);
+    push_u32(out, t.queue_sel);
+    push_u32(out, t.interrupt_status);
+    push_u32(out, t.status);
+    push_u32(out, t.config_generation);
+    push_u32(out, t.queues.len() as u32);
+    for q in &t.queues {
+        push_u32(out, q.num);
+        push_u8(out, if q.ready { 1 } else { 0 });
+        push_u64(out, q.desc_addr);
+        push_u64(out, q.avail_addr);
+        push_u64(out, q.used_addr);
+        push_u32(out, q.last_avail_idx as u32);
+    }
+}
+
+fn read_virtio_transport(r: &mut Reader<'_>, t: &mut VirtioMmioTransport) -> Result<(), &'static str> {
+    t.driver_features = r.u64()?;
+    t.device_features_sel = r.u32()?;
+    t.driver_features_sel = r.u32()?;
+    t.queue_sel = r.u32()?;
+    t.interrupt_status = r.u32()?;
+    t.status = r.u32()?;
+    t.config_generation = r.u32()?;
+    let nq = r.u32()? as usize;
+    for i in 0..nq {
+        let num = r.u32()?;
+        let ready = r.u8()? != 0;
+        let desc_addr = r.u64()?;
+        let avail_addr = r.u64()?;
+        let used_addr = r.u64()?;
+        let last_avail_idx = r.u32()? as u16;
+        if let Some(q) = t.queues.get_mut(i) {
+            q.num = num;
+            q.ready = ready;
+            q.desc_addr = desc_addr;
+            q.avail_addr = avail_addr;
+            q.used_addr = used_addr;
+            q.last_avail_idx = last_avail_idx;
+        }
+    }
+    Ok(())
+}
 
 fn push_u8(out: &mut Vec<u8>, v: u8) { out.push(v); }
 fn push_u32(out: &mut Vec<u8>, v: u32) { out.extend_from_slice(&v.to_le_bytes()); }
@@ -105,6 +153,12 @@ pub fn serialize_device_snapshot(m: &RiscvMachine) -> Vec<u8> {
     push_u8(&mut out, m.uart.lcr);
     push_u8(&mut out, m.uart.mcr);
     push_u8(&mut out, m.uart.scr);
+    push_u8(&mut out, if m.uart.thre_ip { 1 } else { 0 });
+
+    // Standard VirtIO-MMIO v2 transports (9p, rng, gpu)
+    push_virtio_transport(&mut out, &m.virtio_mmio_9p.transport);
+    push_virtio_transport(&mut out, &m.virtio_mmio_rng.transport);
+    push_virtio_transport(&mut out, &m.virtio_mmio_gpu.transport);
 
     // VirtIO-9P mailbox
     push_u64(&mut out, m.virtio9p.req_addr);
@@ -189,6 +243,11 @@ pub fn restore_device_snapshot(bytes: &[u8]) -> Result<RiscvMachine, &'static st
     m.uart.lcr = r.u8()?;
     m.uart.mcr = r.u8()?;
     m.uart.scr = r.u8()?;
+    m.uart.thre_ip = r.u8()? != 0;
+
+    read_virtio_transport(&mut r, &mut m.virtio_mmio_9p.transport)?;
+    read_virtio_transport(&mut r, &mut m.virtio_mmio_rng.transport)?;
+    read_virtio_transport(&mut r, &mut m.virtio_mmio_gpu.transport)?;
 
     m.virtio9p.req_addr = r.u64()?;
     m.virtio9p.req_len = r.u32()?;

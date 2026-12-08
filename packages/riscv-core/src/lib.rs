@@ -1,10 +1,13 @@
 pub mod cpu;
 pub mod devices;
+pub mod fdt;
 pub mod fp;
 pub mod memory;
 pub mod snapshot;
+pub mod virtio;
 
 pub use cpu::{GuestProfile, PrivMode, RiscvMachine, StopReason};
+pub use fdt::{build_linux_dtb, FdtConfig};
 pub use memory::{PagedMemory, PAGE_SIZE, RAM_BASE};
 pub use snapshot::{restore_device_snapshot, serialize_device_snapshot};
 

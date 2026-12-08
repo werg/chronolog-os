@@ -52,6 +52,7 @@ fn encode_step_result(machine: &mut RiscvMachine, stop: StopReason, include_dirt
         StopReason::CycleBudgetExhausted => (0, 0, 0),
         StopReason::WfiWait { wake_at_mtime } => (1, wake_at_mtime.unwrap_or(0), if wake_at_mtime.is_some() { 1 } else { 0 }),
         StopReason::Virtio9pRequest { req_addr, req_len, .. } => (2, req_addr, req_len as u64),
+        StopReason::VirtioMmio9p { req_len } => (5, req_len as u64, 0),
         StopReason::Halted { exit_code } => (3, exit_code as i64 as u64, 0),
         StopReason::FatalTrap { cause, tval, .. } => (4, cause, tval),
     };
@@ -158,11 +159,67 @@ fn run_daemon() {
                 m.mem.read_bytes(addr, &mut buf).expect("daemon read_bytes failed");
                 buf
             }
-            // COMPLETE_9P
+            // COMPLETE_9P (legacy mailbox or standard VirtIO-MMIO v2)
             5 => {
                 let m = machine.as_mut().expect("daemon not initialized");
-                m.complete_virtio_9p(payload).expect("daemon complete_9p failed");
+                if m.virtio_mmio_9p.inflight.is_some() {
+                    m.complete_virtio_mmio_9p(payload).expect("daemon complete_mmio_9p failed");
+                } else {
+                    m.complete_virtio_9p(payload).expect("daemon complete_9p failed");
+                }
                 vec![0u8]
+            }
+            // READ_MMIO_9P_REQ -> returns in-flight 9P2000.L request bytes
+            6 => {
+                let m = machine.as_ref().expect("daemon not initialized");
+                m.virtio_mmio_9p
+                    .inflight
+                    .as_ref()
+                    .map_or_else(Vec::new, |r| r.request_bytes.clone())
+            }
+            // BOOT_LINUX: [fw_len:u32][img_len:u32][initrd_len:u32][bootargs_len:u32][fw][img][initrd][bootargs]
+            7 => {
+                let fw_len = read_u32(payload, 0) as usize;
+                let img_len = read_u32(payload, 4) as usize;
+                let initrd_len = read_u32(payload, 8) as usize;
+                let args_len = read_u32(payload, 12) as usize;
+                let mut p = 16;
+                let fw = &payload[p..p + fw_len]; p += fw_len;
+                let img = &payload[p..p + img_len]; p += img_len;
+                let initrd = &payload[p..p + initrd_len]; p += initrd_len;
+                let bootargs = std::str::from_utf8(&payload[p..p + args_len]).unwrap_or("console=ttyS0 earlycon=sbi rdinit=/init");
+                let m = machine.as_mut().expect("daemon not initialized");
+                let kernel_addr = RAM_BASE + 0x0020_0000; // OpenSBI fw_jump standard payload address (0x8020_0000)
+                let initrd_addr = RAM_BASE + 0x0300_0000; // 48 MiB offset (well above OpenSBI's 0x8220_0000 FDT target!)
+                let dtb_addr = RAM_BASE + 0x03e0_0000;    // 62 MiB offset (safe inside 64 MiB RAM)
+                m.mem.load_bytes(RAM_BASE, fw).expect("load fw_jump failed");
+                m.mem.load_bytes(kernel_addr, img).expect("load kernel Image failed");
+                let initrd_range = if !initrd.is_empty() {
+                    m.mem.load_bytes(initrd_addr, initrd).expect("load initrd failed");
+                    Some((initrd_addr, initrd_addr + initrd.len() as u64))
+                } else {
+                    None
+                };
+                let dtb = chronolog_riscv_core::build_linux_dtb(&chronolog_riscv_core::FdtConfig {
+                    ram_size: m.mem.ram_size,
+                    bootargs,
+                    initrd_range,
+                });
+                m.mem.load_bytes(dtb_addr, &dtb).expect("load dtb failed");
+                m.pc = RAM_BASE;
+                m.x[10] = 0;        // a0 = hartid 0
+                m.x[11] = dtb_addr; // a1 = DTB physical address
+                vec![0u8]
+            }
+            // READ_GPU_SCANOUT -> [width:u32][height:u32][frame_seq:u64][bgra_pixels...]
+            8 => {
+                let m = machine.as_ref().expect("daemon not initialized");
+                let mut out = Vec::with_capacity(16 + m.virtio_mmio_gpu.framebuffer.len());
+                out.extend_from_slice(&m.virtio_mmio_gpu.width.to_le_bytes());
+                out.extend_from_slice(&m.virtio_mmio_gpu.height.to_le_bytes());
+                out.extend_from_slice(&m.virtio_mmio_gpu.frame_seq.to_le_bytes());
+                out.extend_from_slice(&m.virtio_mmio_gpu.framebuffer);
+                out
             }
             _ => vec![0xffu8],
         };

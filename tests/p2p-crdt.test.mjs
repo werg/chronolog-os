@@ -54,7 +54,7 @@ test('two peers converge deterministically over LogService with conflict-fork VF
     assert.equal(bobProcStatus.outputRoot, procRes.outputRoot)
 
     // 4. Web Desktop anchored PTY streams and promotes cleanly
-    const desktop = mountChronologDesktop({ runtime: aliceOs, documentObj: null })
+    const desktop = await mountChronologDesktop({ runtime: aliceOs, documentObj: null, navigatorObj: null })
     await desktop.ptyChannel.send('echo hello from web desktop')
     assert.equal(desktop.ptyChannel.buffered().length, 1)
     desktop.unmount()

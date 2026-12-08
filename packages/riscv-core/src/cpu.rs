@@ -12,6 +12,11 @@ use crate::fp::{
     CANONICAL_F32_NAN, CANONICAL_F64_NAN, FFLAG_NV,
 };
 use crate::memory::{PagedMemory, RAM_BASE};
+use crate::virtio::{
+    VirtioMmio9p, VirtioMmioGpu, VirtioMmioRng,
+    IRQ_VIRTIO_MMIO_9P, IRQ_VIRTIO_MMIO_GPU, IRQ_VIRTIO_MMIO_RNG,
+    VIRTIO_MMIO_9P_BASE, VIRTIO_MMIO_GPU_BASE, VIRTIO_MMIO_RNG_BASE,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -45,6 +50,8 @@ pub enum StopReason {
     WfiWait { wake_at_mtime: Option<u64> },
     /// Guest submitted a 9P2000.L request in RAM (`req_addr..req_addr+req_len`).
     Virtio9pRequest { req_addr: u64, req_len: u32, resp_addr: u64 },
+    /// Linux guest submitted a standard VirtIO-MMIO v2 `virtio-9p` split-virtqueue request.
+    VirtioMmio9p { req_len: u32 },
     /// Clean poweroff via SiFive test finisher or EBREAK halt.
     Halted { exit_code: i32 },
     /// Unhandled fatal trap.
@@ -170,6 +177,9 @@ pub struct RiscvMachine {
     pub plic: Plic,
     pub uart: Uart16550,
     pub virtio9p: Virtio9pMailbox,
+    pub virtio_mmio_9p: VirtioMmio9p,
+    pub virtio_mmio_rng: VirtioMmioRng,
+    pub virtio_mmio_gpu: VirtioMmioGpu,
     pub vmgenid: VmGenIdAndRng,
 }
 
@@ -221,6 +231,9 @@ impl RiscvMachine {
             plic: Plic::new(),
             uart: Uart16550::new(),
             virtio9p: Virtio9pMailbox::new(),
+            virtio_mmio_9p: VirtioMmio9p::new("chronolog"),
+            virtio_mmio_rng: VirtioMmioRng::new(),
+            virtio_mmio_gpu: VirtioMmioGpu::new(640, 480),
             vmgenid: VmGenIdAndRng::new(vmgenid, rng_seed),
         }
     }
@@ -265,11 +278,22 @@ impl RiscvMachine {
         Ok(())
     }
 
+    /// Complete a pending standard VirtIO-MMIO v2 `virtio-9p` request with host reply bytes.
+    pub fn complete_virtio_mmio_9p(&mut self, resp_bytes: &[u8]) -> Result<(), ()> {
+        if self.virtio_mmio_9p.complete(&mut self.mem, resp_bytes) {
+            self.plic.raise(IRQ_VIRTIO_MMIO_9P);
+            self.wfi = false;
+            Ok(())
+        } else {
+            Err(())
+        }
+    }
+
     /// Push console stdin bytes into UART RX FIFO and raise `IRQ_UART`.
     pub fn push_uart_input(&mut self, bytes: &[u8]) {
         if !bytes.is_empty() {
             self.uart.push_input(bytes);
-            if (self.uart.ier & 1) != 0 {
+            if self.uart.irq_pending() {
                 self.plic.raise(IRQ_UART);
             }
             self.wfi = false;
@@ -418,7 +442,20 @@ impl RiscvMachine {
             return Ok(self.plic.read(paddr - PLIC_BASE) as u64);
         }
         if paddr >= UART_BASE && paddr < UART_BASE + 0x100 {
-            return Ok(self.uart.read(paddr - UART_BASE) as u64);
+            let v = self.uart.read(paddr - UART_BASE) as u64;
+            if self.uart.irq_pending() {
+                self.plic.raise(IRQ_UART);
+            }
+            return Ok(v);
+        }
+        if paddr >= VIRTIO_MMIO_9P_BASE && paddr < VIRTIO_MMIO_9P_BASE + 0x1000 {
+            return Ok(self.virtio_mmio_9p.transport.read(paddr - VIRTIO_MMIO_9P_BASE, size));
+        }
+        if paddr >= VIRTIO_MMIO_RNG_BASE && paddr < VIRTIO_MMIO_RNG_BASE + 0x1000 {
+            return Ok(self.virtio_mmio_rng.transport.read(paddr - VIRTIO_MMIO_RNG_BASE, size));
+        }
+        if paddr >= VIRTIO_MMIO_GPU_BASE && paddr < VIRTIO_MMIO_GPU_BASE + 0x1000 {
+            return Ok(self.virtio_mmio_gpu.transport.read(paddr - VIRTIO_MMIO_GPU_BASE, size));
         }
         if paddr >= VIRTIO_9P_BASE && paddr < VIRTIO_9P_BASE + 0x1000 {
             return Ok(self.virtio9p.read_u64(paddr - VIRTIO_9P_BASE));
@@ -460,6 +497,31 @@ impl RiscvMachine {
         }
         if paddr >= UART_BASE && paddr < UART_BASE + 0x100 {
             self.uart.write(paddr - UART_BASE, val as u8);
+            if self.uart.irq_pending() {
+                self.plic.raise(IRQ_UART);
+            }
+            return Ok(());
+        }
+        if paddr >= VIRTIO_MMIO_9P_BASE && paddr < VIRTIO_MMIO_9P_BASE + 0x1000 {
+            if self.virtio_mmio_9p.transport.write(paddr - VIRTIO_MMIO_9P_BASE, val).is_some() {
+                self.virtio_mmio_9p.notify(&mut self.mem);
+            }
+            return Ok(());
+        }
+        if paddr >= VIRTIO_MMIO_RNG_BASE && paddr < VIRTIO_MMIO_RNG_BASE + 0x1000 {
+            if self.virtio_mmio_rng.transport.write(paddr - VIRTIO_MMIO_RNG_BASE, val).is_some() {
+                if self.virtio_mmio_rng.notify(&mut self.mem, &mut self.vmgenid) {
+                    self.plic.raise(IRQ_VIRTIO_MMIO_RNG);
+                }
+            }
+            return Ok(());
+        }
+        if paddr >= VIRTIO_MMIO_GPU_BASE && paddr < VIRTIO_MMIO_GPU_BASE + 0x1000 {
+            if let Some(qidx) = self.virtio_mmio_gpu.transport.write(paddr - VIRTIO_MMIO_GPU_BASE, val) {
+                if self.virtio_mmio_gpu.notify(&mut self.mem, qidx) {
+                    self.plic.raise(IRQ_VIRTIO_MMIO_GPU);
+                }
+            }
             return Ok(());
         }
         if paddr >= VIRTIO_9P_BASE && paddr < VIRTIO_9P_BASE + 0x1000 {
@@ -515,8 +577,8 @@ impl RiscvMachine {
         ip
     }
 
-    fn read_csr(&self, addr: u16) -> u64 {
-        match addr {
+    fn read_csr(&self, addr: u16) -> Result<u64, ()> {
+        let v = match addr {
             CSR_FFLAGS => (self.fcsr & 0x1f) as u64,
             CSR_FRM => ((self.fcsr >> 5) & 0x7) as u64,
             CSR_FCSR => self.fcsr as u64,
@@ -557,11 +619,12 @@ impl RiscvMachine {
             CSR_TIME => self.clint.mtime,
             CSR_MINSTRET | CSR_INSTRET => self.minstret,
             CSR_MVENDORID | CSR_MARCHID | CSR_MIMPID | CSR_MHARTID | CSR_MCONFIGPTR => 0,
-            _ => 0,
-        }
+            _ => return Err(()),
+        };
+        Ok(v)
     }
 
-    fn write_csr(&mut self, addr: u16, val: u64) {
+    fn write_csr(&mut self, addr: u16, val: u64) -> Result<(), ()> {
         match addr {
             CSR_FFLAGS => self.fcsr = (self.fcsr & !0x1f) | ((val as u32) & 0x1f),
             CSR_FRM => self.fcsr = (self.fcsr & !0xe0) | (((val as u32) & 0x7) << 5),
@@ -584,9 +647,13 @@ impl RiscvMachine {
             CSR_SIP => self.mip = (self.mip & !(self.mideleg & SIP_MASK)) | (val & self.mideleg & SIP_MASK),
             CSR_STIMECMP => self.stimecmp = val,
             CSR_SATP => {
-                if self.satp != val {
-                    self.satp = val;
-                    self.flush_tlb();
+                // WARL: accept only Bare (0) and Sv39 (8) so Linux auto-detects Sv39 cleanly!
+                let mode = (val >> 60) & 0xf;
+                if mode == 0 || mode == 8 {
+                    if self.satp != val {
+                        self.satp = val;
+                        self.flush_tlb();
+                    }
                 }
             }
             CSR_MSTATUS => {
@@ -596,6 +663,7 @@ impl RiscvMachine {
                     self.flush_tlb();
                 }
             }
+            CSR_MISA => {}
             CSR_MEDELEG => self.medeleg = val,
             CSR_MIDELEG => self.mideleg = val,
             CSR_MIE => self.mie = val,
@@ -612,8 +680,9 @@ impl RiscvMachine {
             0x3b0..=0x3bf => self.pmpaddr[(addr - 0x3b0) as usize] = val,
             CSR_MCYCLE => self.mcycle = val,
             CSR_MINSTRET => self.minstret = val,
-            _ => {}
+            _ => return Err(()),
         }
+        Ok(())
     }
 
     fn take_trap(&mut self, cause: u64, tval: u64, is_interrupt: bool) {
@@ -685,6 +754,9 @@ impl RiscvMachine {
         for _ in 0..max_cycles {
             if let Some(code) = self.halted {
                 return StopReason::Halted { exit_code: code };
+            }
+            if let Some(ref req) = self.virtio_mmio_9p.inflight {
+                return StopReason::VirtioMmio9p { req_len: req.request_bytes.len() as u32 };
             }
             if self.virtio9p.pending_request {
                 return StopReason::Virtio9pRequest {
@@ -761,6 +833,9 @@ impl RiscvMachine {
 
             if let Some(code) = self.halted {
                 return StopReason::Halted { exit_code: code };
+            }
+            if let Some(ref req) = self.virtio_mmio_9p.inflight {
+                return StopReason::VirtioMmio9p { req_len: req.request_bytes.len() as u32 };
             }
             if self.virtio9p.pending_request {
                 return StopReason::Virtio9pRequest {
@@ -1138,16 +1213,16 @@ impl RiscvMachine {
                     }
                 } else {
                     let csr = ((inst >> 20) & 0xfff) as u16;
-                    let old = self.read_csr(csr);
+                    let old = self.read_csr(csr).map_err(|_| (2u64, inst as u64))?;
                     let zimm = rs1 as u64;
                     let src = self.x[rs1];
                     match funct3 {
-                        1 => { self.write_x(rd, old); self.write_csr(csr, src); } // CSRRW
-                        2 => { self.write_x(rd, old); if rs1 != 0 { self.write_csr(csr, old | src); } } // CSRRS
-                        3 => { self.write_x(rd, old); if rs1 != 0 { self.write_csr(csr, old & !src); } } // CSRRC
-                        5 => { self.write_x(rd, old); self.write_csr(csr, zimm); } // CSRRWI
-                        6 => { self.write_x(rd, old); if rs1 != 0 { self.write_csr(csr, old | zimm); } } // CSRRSI
-                        7 => { self.write_x(rd, old); if rs1 != 0 { self.write_csr(csr, old & !zimm); } } // CSRRCI
+                        1 => { self.write_csr(csr, src).map_err(|_| (2u64, inst as u64))?; self.write_x(rd, old); } // CSRRW
+                        2 => { if rs1 != 0 { self.write_csr(csr, old | src).map_err(|_| (2u64, inst as u64))?; } self.write_x(rd, old); } // CSRRS
+                        3 => { if rs1 != 0 { self.write_csr(csr, old & !src).map_err(|_| (2u64, inst as u64))?; } self.write_x(rd, old); } // CSRRC
+                        5 => { self.write_csr(csr, zimm).map_err(|_| (2u64, inst as u64))?; self.write_x(rd, old); } // CSRRWI
+                        6 => { if rs1 != 0 { self.write_csr(csr, old | zimm).map_err(|_| (2u64, inst as u64))?; } self.write_x(rd, old); } // CSRRSI
+                        7 => { if rs1 != 0 { self.write_csr(csr, old & !zimm).map_err(|_| (2u64, inst as u64))?; } self.write_x(rd, old); } // CSRRCI
                         _ => return Err((2, inst as u64)),
                     }
                     self.pc = next_pc;

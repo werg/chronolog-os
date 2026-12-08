@@ -87,14 +87,19 @@ export class Virtio9pVfsBridge {
         if (!base) return err(P9_ERRNO.ENOENT)
         let cur = base.path
         const qids = []
-        for (const name of req.wnames) {
-          const next = joinPath(cur, name)
+        for (let i = 0; i < req.wnames.length; i++) {
+          const next = joinPath(cur, req.wnames[i])
           const st = await this.#stat(next)
-          if (!st) return err(P9_ERRNO.ENOENT)
+          if (!st) {
+            if (i === 0) return err(P9_ERRNO.ENOENT)
+            break
+          }
           qids.push(qidOf(st))
           cur = next
         }
-        this.#fids.set(req.newfid, { path: cur, open: false })
+        if (qids.length === req.wnames.length) {
+          this.#fids.set(req.newfid, { path: cur, open: false })
+        }
         return encodeP9Message({ type: P9_TYPE.Rwalk, tag: req.tag, qids })
       }
 
@@ -103,6 +108,15 @@ export class Virtio9pVfsBridge {
         if (!f) return err(P9_ERRNO.ENOENT)
         const st = await this.#stat(f.path)
         if (!st) return err(P9_ERRNO.ENOENT)
+        // O_TRUNC (0o1000)
+        if ((req.flags & 0o1000) !== 0 && st.kind === 'file') {
+          if (this.#layers?.isReadOnlyPath(f.path)) return err(P9_ERRNO.EROFS)
+          const sub = await this.#app.submit({
+            updates: [{ topic: this.#vfsTopic, input: { command: 'truncate', arguments: { path: f.path, size: 0 } } }],
+          })
+          await this.#app.sync()
+          if ((await sub.finalized()).outcome !== 'accepted') return err(P9_ERRNO.EIO)
+        }
         f.open = true
         return encodeP9Message({ type: P9_TYPE.Rlopen, tag: req.tag, qid: qidOf(st), iounit: 65536 })
       }
@@ -180,15 +194,82 @@ export class Virtio9pVfsBridge {
         if (!f) return err(P9_ERRNO.ENOENT)
         const st = await this.#stat(f.path)
         if (!st) return err(P9_ERRNO.ENOENT)
+        const modeType = st.kind === 'dir' ? 0o040000 : st.kind === 'symlink' ? 0o120000 : 0o100000
         return encodeP9Message({
           type: P9_TYPE.Rgetattr,
           tag: req.tag,
           qid: qidOf(st),
-          mode: (st.kind === 'dir' ? 0o040000 : 0o100000) | (st.mode ?? (st.kind === 'dir' ? 0o755 : 0o644)),
+          mode: modeType | (st.mode ?? (st.kind === 'dir' ? 0o755 : 0o644)),
           size: BigInt(st.size ?? 0),
           mtimeSec: BigInt(Math.floor((st.updatedAtMs ?? 0) / 1000)),
         })
       }
+
+      case P9_TYPE.Tsetattr: {
+        const f = this.#fids.get(req.fid)
+        if (!f) return err(P9_ERRNO.ENOENT)
+        if (this.#layers?.isReadOnlyPath(f.path)) return err(P9_ERRNO.EROFS)
+        // P9_SETATTR_SIZE = 0x08, P9_SETATTR_MODE = 0x01
+        const updates = []
+        if ((req.valid & 0x08) !== 0) {
+          updates.push({ topic: this.#vfsTopic, input: { command: 'truncate', arguments: { path: f.path, size: Number(req.size) } } })
+        }
+        if ((req.valid & 0x01) !== 0) {
+          updates.push({ topic: this.#vfsTopic, input: { command: 'chmod', arguments: { path: f.path, mode: req.mode & 0o7777 } } })
+        }
+        if (updates.length > 0) {
+          const sub = await this.#app.submit({ updates })
+          await this.#app.sync()
+          if ((await sub.finalized()).outcome !== 'accepted') return err(P9_ERRNO.EIO)
+        }
+        return encodeP9Message({ type: P9_TYPE.Rsetattr, tag: req.tag })
+      }
+
+      case P9_TYPE.Tstatfs:
+        return encodeP9Message({ type: P9_TYPE.Rstatfs, tag: req.tag })
+
+      case P9_TYPE.Treadlink: {
+        const f = this.#fids.get(req.fid)
+        if (!f) return err(P9_ERRNO.ENOENT)
+        const st = await this.#stat(f.path)
+        if (!st || st.kind !== 'symlink') return err(P9_ERRNO.EINVAL)
+        return encodeP9Message({ type: P9_TYPE.Rreadlink, tag: req.tag, target: st.target ?? '' })
+      }
+
+      case P9_TYPE.Treaddir: {
+        const f = this.#fids.get(req.fid)
+        if (!f) return err(P9_ERRNO.ENOENT)
+        const snap = await this.#app.readView()
+        let children = []
+        try {
+          children = (await snap.query(this.#vfsTopic, { query: 'readdir', arguments: { path: f.path } })) ?? []
+        } finally {
+          snap.release()
+        }
+        const startIdx = Number(req.offset)
+        const entries = []
+        let used = 0
+        for (let i = startIdx; i < children.length; i++) {
+          const c = children[i]
+          const name = c.path.slice(c.path.lastIndexOf('/') + 1)
+          const recBytes = 13 + 8 + 1 + 2 + new TextEncoder().encode(name).byteLength
+          if (used + recBytes > req.count) break
+          entries.push({
+            qid: qidOf(c),
+            offset: BigInt(i + 1),
+            type: c.kind === 'dir' ? 4 : c.kind === 'symlink' ? 10 : 8, // DT_DIR, DT_LNK, DT_REG
+            name,
+          })
+          used += recBytes
+        }
+        return encodeP9Message({ type: P9_TYPE.Rreaddir, tag: req.tag, entries })
+      }
+
+      case P9_TYPE.Tfsync:
+        return encodeP9Message({ type: P9_TYPE.Rfsync, tag: req.tag })
+
+      case P9_TYPE.Tflush:
+        return encodeP9Message({ type: P9_TYPE.Rflush, tag: req.tag })
 
       case P9_TYPE.Tmkdir: {
         const dir = this.#fids.get(req.dfid)

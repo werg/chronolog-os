@@ -12,8 +12,8 @@ pub const TEST_FINISHER_BASE: u64 = 0x0010_0000;
 pub const CLINT_BASE: u64 = 0x0200_0000;
 pub const PLIC_BASE: u64 = 0x0c00_0000;
 pub const UART_BASE: u64 = 0x1000_0000;
-pub const VIRTIO_9P_BASE: u64 = 0x1000_2000;
 pub const VMGENID_BASE: u64 = 0x1000_4000;
+pub const VIRTIO_9P_BASE: u64 = 0x1000_5000;
 
 pub const IRQ_UART: u32 = 10;
 pub const IRQ_VIRTIO_9P: u32 = 11;
@@ -187,6 +187,7 @@ pub struct Uart16550 {
     pub lcr: u8,
     pub mcr: u8,
     pub scr: u8,
+    pub thre_ip: bool,
 }
 
 impl Uart16550 {
@@ -198,6 +199,7 @@ impl Uart16550 {
             lcr: 0,
             mcr: 0,
             scr: 0,
+            thre_ip: false,
         }
     }
 
@@ -205,15 +207,29 @@ impl Uart16550 {
         self.rx.extend(bytes);
     }
 
+    pub fn irq_pending(&self) -> bool {
+        ((self.ier & 1) != 0 && !self.rx.is_empty()) || ((self.ier & 2) != 0 && self.thre_ip)
+    }
+
     pub fn read(&mut self, offset: u64) -> u8 {
         match offset {
             0 => self.rx.pop_front().unwrap_or(0),
             1 => self.ier,
-            2 => if !self.rx.is_empty() && (self.ier & 1) != 0 { 0x04 } else { 0x01 },
+            2 => {
+                if !self.rx.is_empty() && (self.ier & 1) != 0 {
+                    0x04 // Received Data Available
+                } else if self.thre_ip && (self.ier & 2) != 0 {
+                    self.thre_ip = false;
+                    0x02 // Transmitter Holding Register Empty
+                } else {
+                    0x01 // No interrupt pending
+                }
+            }
             3 => self.lcr,
             4 => self.mcr,
             // LSR: bit 0 = data ready, bit 5 = THR empty, bit 6 = TEMT
             5 => 0x60 | if !self.rx.is_empty() { 0x01 } else { 0x00 },
+            6 => 0xb0, // MSR: DCD | DSR | CTS
             7 => self.scr,
             _ => 0,
         }
@@ -224,10 +240,14 @@ impl Uart16550 {
             0 => {
                 if (self.lcr & 0x80) == 0 {
                     self.tx.push(val);
+                    self.thre_ip = true;
                 }
             }
             1 => {
                 if (self.lcr & 0x80) == 0 {
+                    if (val & 2) != 0 {
+                        self.thre_ip = true;
+                    }
                     self.ier = val;
                 }
             }

@@ -6,15 +6,20 @@ const dec = new TextDecoder()
 
 export const P9_TYPE = Object.freeze({
   Tlerror: 6, Rlerror: 7,
+  Tstatfs: 8, Rstatfs: 9,
   Tlopen: 12, Rlopen: 13,
   Tlcreate: 14, Rlcreate: 15,
+  Treadlink: 22, Rreadlink: 23,
   Tgetattr: 24, Rgetattr: 25,
+  Tsetattr: 26, Rsetattr: 27,
   Treaddir: 40, Rreaddir: 41,
+  Tfsync: 50, Rfsync: 51,
   Tmkdir: 72, Rmkdir: 73,
   Trenameat: 74, Rrenameat: 75,
   Tunlinkat: 76, Runlinkat: 77,
   Tversion: 100, Rversion: 101,
   Tattach: 104, Rattach: 105,
+  Tflush: 108, Rflush: 109,
   Twalk: 110, Rwalk: 111,
   Tread: 116, Rread: 117,
   Twrite: 118, Rwrite: 119,
@@ -114,13 +119,40 @@ export function encodeP9Message(msg) {
       w.u64(msg.valid ?? 0x7ffn); w.qid(msg.qid); w.u32(msg.mode); w.u32(msg.uid ?? 0); w.u32(msg.gid ?? 0)
       w.u64(msg.nlink ?? 1n); w.u64(0n); w.u64(msg.size); w.u64(4096n); w.u64(BigInt(Math.ceil(Number(msg.size) / 512)))
       w.u64(msg.mtimeSec ?? 0n); w.u64(0n); w.u64(msg.mtimeSec ?? 0n); w.u64(0n); w.u64(msg.mtimeSec ?? 0n); w.u64(0n)
+      w.u64(0n); w.u64(0n); w.u64(0n); w.u64(BigInt(msg.qid.version ?? 0))
       break
+    case P9_TYPE.Rstatfs:
+      w.u32(0x01021997); w.u32(4096); w.u64(1048576n); w.u64(524288n); w.u64(524288n)
+      w.u64(65536n); w.u64(32768n); w.u64(0n); w.u32(255)
+      break
+    case P9_TYPE.Rreadlink:
+      w.str(msg.target ?? '')
+      break
+    case P9_TYPE.Rreaddir: {
+      const sub = new Writer()
+      for (const e of msg.entries ?? []) {
+        sub.qid(e.qid)
+        sub.u64(e.offset)
+        sub.u8(e.type)
+        sub.str(e.name)
+      }
+      const totalSub = sub.len
+      const bytes = new Uint8Array(totalSub)
+      let o = 0
+      for (const c of sub.chunks) { bytes.set(c, o); o += c.byteLength }
+      w.u32(bytes.byteLength)
+      w.bytes(bytes)
+      break
+    }
     case P9_TYPE.Tmkdir:
       w.u32(msg.dfid); w.str(msg.name); w.u32(msg.mode ?? 0o755); w.u32(msg.gid ?? 0); break
     case P9_TYPE.Rmkdir:
       w.qid(msg.qid); break
     case P9_TYPE.Tunlinkat:
       w.u32(msg.dfid); w.str(msg.name); w.u32(msg.flags ?? 0); break
+    case P9_TYPE.Rsetattr:
+    case P9_TYPE.Rfsync:
+    case P9_TYPE.Rflush:
     case P9_TYPE.Runlinkat:
     case P9_TYPE.Rclunk:
       break
@@ -137,7 +169,7 @@ export function encodeP9Message(msg) {
 export function decodeP9Message(buf) {
   const r = new Reader(buf)
   const size = r.u32()
-  if (size !== buf.byteLength) throw new Error(`P9_SIZE_MISMATCH:${size}!=${buf.byteLength}`)
+  if (size > buf.byteLength) throw new Error(`P9_SIZE_MISMATCH:${size}>${buf.byteLength}`)
   const type = r.u8()
   const tag = r.u16()
   switch (type) {
@@ -181,6 +213,20 @@ export function decodeP9Message(buf) {
       return { type, tag, count: r.u32() }
     case P9_TYPE.Tgetattr:
       return { type, tag, fid: r.u32(), requestMask: r.u64() }
+    case P9_TYPE.Tstatfs:
+      return { type, tag, fid: r.u32() }
+    case P9_TYPE.Treadlink:
+      return { type, tag, fid: r.u32() }
+    case P9_TYPE.Tsetattr: {
+      const fid = r.u32(), valid = r.u32(), mode = r.u32(), uid = r.u32(), gid = r.u32(), size = r.u64()
+      return { type, tag, fid, valid, mode, uid, gid, size }
+    }
+    case P9_TYPE.Treaddir:
+      return { type, tag, fid: r.u32(), offset: r.u64(), count: r.u32() }
+    case P9_TYPE.Tfsync:
+      return { type, tag, fid: r.u32(), datasync: r.u32() }
+    case P9_TYPE.Tflush:
+      return { type, tag, oldtag: r.u16() }
     case P9_TYPE.Rgetattr: {
       const valid = r.u64(), qid = r.qid(), mode = r.u32(), uid = r.u32(), gid = r.u32()
       const nlink = r.u64(); r.u64()

@@ -87,7 +87,7 @@ export function decodeStepResponse(buf, { expectRamRoot = false, parseDirtyPages
     }
   }
 
-  const stopKinds = ['cycles', 'wfi', 'virtio9p', 'halted', 'fatal']
+  const stopKinds = ['cycles', 'wfi', 'virtio9p', 'halted', 'fatal', 'virtioMmio9p']
   const kind = stopKinds[stopTag] ?? 'fatal'
   return {
     stop: {
@@ -95,6 +95,7 @@ export function decodeStepResponse(buf, { expectRamRoot = false, parseDirtyPages
       ...(kind === 'halted' ? { exitCode: Number(BigInt.asIntN(32, arg0)) } : {}),
       ...(kind === 'wfi' ? { wakeAtMtime: arg1 === 1n ? arg0 : null } : {}),
       ...(kind === 'virtio9p' ? { reqAddr: arg0, reqLen: Number(arg1) } : {}),
+      ...(kind === 'virtioMmio9p' ? { reqLen: Number(arg0) } : {}),
       ...(kind === 'fatal' ? { cause: arg0, tval: arg1 } : {}),
     },
     mcycle,
@@ -252,6 +253,66 @@ export class PersistentNativeRiscvJet {
 
   async complete9p(respBytes) {
     await this._call(5, respBytes)
+  }
+
+  async readMmio9pRequest() {
+    return this._call(6, new Uint8Array(0))
+  }
+
+  async bootLinux({ fwJump, kernelImage, initrd = new Uint8Array(0), bootargs = 'console=ttyS0 earlycon=sbi rdinit=/init' }) {
+    const argsBytes = new TextEncoder().encode(bootargs)
+    const out = new Uint8Array(16 + fwJump.byteLength + kernelImage.byteLength + initrd.byteLength + argsBytes.byteLength)
+    const dv = new DataView(out.buffer)
+    dv.setUint32(0, fwJump.byteLength, true)
+    dv.setUint32(4, kernelImage.byteLength, true)
+    dv.setUint32(8, initrd.byteLength, true)
+    dv.setUint32(12, argsBytes.byteLength, true)
+    let p = 16
+    out.set(fwJump, p); p += fwJump.byteLength
+    out.set(kernelImage, p); p += kernelImage.byteLength
+    out.set(initrd, p); p += initrd.byteLength
+    out.set(argsBytes, p)
+    await this._call(7, out)
+  }
+
+  async readGpuScanout() {
+    const resp = await this._call(8, new Uint8Array(0))
+    const dv = new DataView(resp.buffer, resp.byteOffset, resp.byteLength)
+    const width = dv.getUint32(0, true)
+    const height = dv.getUint32(4, true)
+    const frameSeq = dv.getBigUint64(8, true)
+    return { width, height, frameSeq, bgra: resp.slice(16) }
+  }
+
+  /**
+   * Instant restore from a verifiable Chronolog CAS snapshot (`deviceSnapRoot` + 64 KiB `MerklePageFile` `ramRoot`)
+   * without rebooting OpenSBI or Linux!
+   */
+  async restoreFromCasSnapshot({ cas, deviceSnapRoot, ramRoot, ramSize = 64 * 1024 * 1024, partition = 'public' }) {
+    const snapNode = await cas.get(deviceSnapRoot, partition)
+    if (!snapNode) throw new Error(`GOLDEN_SNAP_MISSING:${deviceSnapRoot}`)
+    await this.init({ profile: 'rv64gc-lp64d', ramSize, snapshot: snapNode.bytes })
+    const pf = new MerklePageFile({
+      dbRoot: ramRoot,
+      cas,
+      partition,
+      readPartition: partition === 'public' ? 'public' : 'any',
+      pageSize: 65536,
+    })
+    const totalPages = Math.ceil(pf.byteLength / 65536)
+    const buf = new Uint8Array(65536)
+    for (let p = 0; p < totalPages; p++) {
+      if (pf.readInto(p * 65536, buf)) {
+        // Only send non-zero 64 KiB pages into guest RAM (sparse zero pages stay unallocated)
+        let nonZero = false
+        for (let i = 0; i < 65536; i++) {
+          if (buf[i] !== 0) { nonZero = true; break }
+        }
+        if (nonZero) {
+          await this.loadMem(0x8000_0000n + BigInt(p) * 65536n, buf)
+        }
+      }
+    }
   }
 
   /**
