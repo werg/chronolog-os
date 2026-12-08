@@ -54,7 +54,11 @@ async function pumpUntil(jet, vfs9p, predicate, { uartInput = null, maxSteps = 2
       lastRes = null // immediately resume after completing 9P
       continue
     }
+    if (res.stop.kind === 'wfi' && vfs9p && vfs9p.dirtyCount > 0) {
+      await vfs9p.flush()
+    }
     if (predicate(out, res)) {
+      if (vfs9p && vfs9p.dirtyCount > 0) await vfs9p.flush()
       return { out, res }
     }
     if (res.stop.kind === 'halted' || res.stop.kind === 'fatal') {

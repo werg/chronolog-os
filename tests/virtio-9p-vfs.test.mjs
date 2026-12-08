@@ -18,7 +18,7 @@ test('9P2000.L over chronolog/vfs supports coherent RW, read-only micro-Nix CAS 
     version: '1.36.1',
     files: { '/bin/sh': '#!/bin/sh\necho hi\n' },
   })
-  const bridge = new Virtio9pVfsBridge({ app, vfsTopic: 'vfs', layers })
+  const bridge = new Virtio9pVfsBridge({ app, vfsTopic: 'vfs', layers, batchWrites: false, conflictPolicy: 'strict' })
 
   try {
     // 1. Negotiate 9P2000.L & attach root fid=1

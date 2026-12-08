@@ -9,11 +9,15 @@ export const P9_TYPE = Object.freeze({
   Tstatfs: 8, Rstatfs: 9,
   Tlopen: 12, Rlopen: 13,
   Tlcreate: 14, Rlcreate: 15,
+  Tsymlink: 16, Rsymlink: 17,
   Treadlink: 22, Rreadlink: 23,
   Tgetattr: 24, Rgetattr: 25,
   Tsetattr: 26, Rsetattr: 27,
   Treaddir: 40, Rreaddir: 41,
   Tfsync: 50, Rfsync: 51,
+  Tlock: 52, Rlock: 53,
+  Tgetlock: 54, Rgetlock: 55,
+  Tlink: 70, Rlink: 71,
   Tmkdir: 72, Rmkdir: 73,
   Trenameat: 74, Rrenameat: 75,
   Tunlinkat: 76, Runlinkat: 77,
@@ -125,9 +129,13 @@ export function encodeP9Message(msg) {
       w.u32(0x01021997); w.u32(4096); w.u64(1048576n); w.u64(524288n); w.u64(524288n)
       w.u64(65536n); w.u64(32768n); w.u64(0n); w.u32(255)
       break
+    case P9_TYPE.Treadlink:
+      w.u32(msg.fid); break
     case P9_TYPE.Rreadlink:
       w.str(msg.target ?? '')
       break
+    case P9_TYPE.Tfsync:
+      w.u32(msg.fid); w.u32(msg.datasync ?? 0); break
     case P9_TYPE.Rreaddir: {
       const sub = new Writer()
       for (const e of msg.entries ?? []) {
@@ -144,15 +152,33 @@ export function encodeP9Message(msg) {
       w.bytes(bytes)
       break
     }
+    case P9_TYPE.Tsymlink:
+      w.u32(msg.fid); w.str(msg.name); w.str(msg.symtgt); w.u32(msg.gid ?? 0); break
+    case P9_TYPE.Rsymlink:
+      w.qid(msg.qid); break
+    case P9_TYPE.Tlock:
+      w.u32(msg.fid); w.u8(msg.lockType ?? 1); w.u32(msg.flags ?? 0); w.u64(msg.start ?? 0n); w.u64(msg.length ?? 0n); w.u32(msg.procId ?? 0); w.str(msg.clientId ?? ''); break
+    case P9_TYPE.Rlock:
+      w.u8(msg.status ?? 0); break
+    case P9_TYPE.Tgetlock:
+      w.u32(msg.fid); w.u8(msg.lockType ?? 2); w.u64(msg.start ?? 0n); w.u64(msg.length ?? 0n); w.u32(msg.procId ?? 0); w.str(msg.clientId ?? ''); break
+    case P9_TYPE.Rgetlock:
+      w.u8(msg.lockType ?? 2); w.u64(msg.start ?? 0n); w.u64(msg.length ?? 0n); w.u32(msg.procId ?? 0); w.str(msg.clientId ?? ''); break
+    case P9_TYPE.Tlink:
+      w.u32(msg.dfid); w.u32(msg.fid); w.str(msg.name); break
     case P9_TYPE.Tmkdir:
       w.u32(msg.dfid); w.str(msg.name); w.u32(msg.mode ?? 0o755); w.u32(msg.gid ?? 0); break
     case P9_TYPE.Rmkdir:
       w.qid(msg.qid); break
+    case P9_TYPE.Trenameat:
+      w.u32(msg.olddirfid); w.str(msg.oldname); w.u32(msg.newdirfid); w.str(msg.newname); break
     case P9_TYPE.Tunlinkat:
       w.u32(msg.dfid); w.str(msg.name); w.u32(msg.flags ?? 0); break
     case P9_TYPE.Rsetattr:
     case P9_TYPE.Rfsync:
     case P9_TYPE.Rflush:
+    case P9_TYPE.Rlink:
+    case P9_TYPE.Rrenameat:
     case P9_TYPE.Runlinkat:
     case P9_TYPE.Rclunk:
       break
@@ -217,6 +243,8 @@ export function decodeP9Message(buf) {
       return { type, tag, fid: r.u32() }
     case P9_TYPE.Treadlink:
       return { type, tag, fid: r.u32() }
+    case P9_TYPE.Rreadlink:
+      return { type, tag, target: r.str() }
     case P9_TYPE.Tsetattr: {
       const fid = r.u32(), valid = r.u32(), mode = r.u32(), uid = r.u32(), gid = r.u32(), size = r.u64()
       return { type, tag, fid, valid, mode, uid, gid, size }
@@ -234,12 +262,33 @@ export function decodeP9Message(buf) {
       const mtimeSec = r.u64()
       return { type, tag, valid, qid, mode, uid, gid, nlink, size, mtimeSec }
     }
+    case P9_TYPE.Tsymlink:
+      return { type, tag, fid: r.u32(), name: r.str(), symtgt: r.str(), gid: r.u32() }
+    case P9_TYPE.Rsymlink:
+      return { type, tag, qid: r.qid() }
+    case P9_TYPE.Tlock:
+      return { type, tag, fid: r.u32(), lockType: r.u8(), flags: r.u32(), start: r.u64(), length: r.u64(), procId: r.u32(), clientId: r.str() }
+    case P9_TYPE.Rlock:
+      return { type, tag, status: r.u8() }
+    case P9_TYPE.Tgetlock:
+      return { type, tag, fid: r.u32(), lockType: r.u8(), start: r.u64(), length: r.u64(), procId: r.u32(), clientId: r.str() }
+    case P9_TYPE.Rgetlock:
+      return { type, tag, lockType: r.u8(), start: r.u64(), length: r.u64(), procId: r.u32(), clientId: r.str() }
+    case P9_TYPE.Tlink:
+      return { type, tag, dfid: r.u32(), fid: r.u32(), name: r.str() }
     case P9_TYPE.Tmkdir:
       return { type, tag, dfid: r.u32(), name: r.str(), mode: r.u32(), gid: r.u32() }
     case P9_TYPE.Rmkdir:
       return { type, tag, qid: r.qid() }
+    case P9_TYPE.Trenameat:
+      return { type, tag, olddirfid: r.u32(), oldname: r.str(), newdirfid: r.u32(), newname: r.str() }
     case P9_TYPE.Tunlinkat:
       return { type, tag, dfid: r.u32(), name: r.str(), flags: r.u32() }
+    case P9_TYPE.Rsetattr:
+    case P9_TYPE.Rfsync:
+    case P9_TYPE.Rflush:
+    case P9_TYPE.Rlink:
+    case P9_TYPE.Rrenameat:
     case P9_TYPE.Runlinkat:
     case P9_TYPE.Rclunk:
       return { type, tag }

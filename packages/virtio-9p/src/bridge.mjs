@@ -1,11 +1,46 @@
 //! Coherent `9P2000.L` bridge over Chronolog's `chronolog/vfs` + `SnapshotHandle` + `MicroNixLayerRegistry`.
 //!
-//! Enforces:
-//! - Strict `cache=none` / `qid.version` coherence (reads directly from VFS/CAS; never stale guest page cache!)
-//! - Automatic `basedOnReads` capture for every `Tread`/`Tgetattr` so promoted writes detect concurrent drift (`vfs:stale_read`)
-//! - Read-only enforcement (`EROFS`) for `/nix/store/...` declarative micro-Nix layers
+//! Features:
+//! - Staged per-quantum write-batching overlay (flushed atomically as one multi-update Chronolog
+//!   transaction on `Tfsync` / `flush()` / threshold / VM yield, avoiding per-Twrite sync overhead)
+//! - Full POSIX surface: `Trenameat`, `Tsymlink`, `Tlink`, `Tlock`/`Tgetlock`, open-unlinked inode retention
+//! - Plan 9 synthetic `/chronolog` control tree (zero custom kernel drivers):
+//!     /chronolog/utc            - explicit external UTC wall-clock (`<epochSec> <iso>\n`)
+//!     /chronolog/intent         - current `{ logId, intentId, stateRoot }`
+//!     /chronolog/effects/submit - host effect release bridge (`app.effects()` / `onEffectSubmit`)
+//!     /chronolog/secrets/sign   - host-mediated ML-DSA-65 signing proxy (keys never enter VM RAM)
+//!     /chronolog/proc/spawn     - child Chronolog topic/process spawn bridge
+//!     /chronolog/log/query      - scoped read-only topic query bridge
+//! - Complete `exportState()` / `restoreState()` for mid-open-fd `MachineCheckpoint` CAS snapshots
 
+import { signMLDSA65Sync } from '@chronolog/crypto'
+import { bytesToHex, decodeUtf8, hexToBytes, sha256Sync, utf8 } from '../../os-runtime/src/bytes.mjs'
 import { decodeP9Message, encodeP9Message, P9_ERRNO, P9_QID_TYPE, P9_TYPE } from './protocol.mjs'
+
+const SYNTH_DIRS = new Set([
+  '/chronolog',
+  '/chronolog/effects',
+  '/chronolog/secrets',
+  '/chronolog/proc',
+  '/chronolog/log',
+])
+
+const SYNTH_FILES = new Set([
+  '/chronolog/utc',
+  '/chronolog/intent',
+  '/chronolog/effects/submit',
+  '/chronolog/secrets/sign',
+  '/chronolog/proc/spawn',
+  '/chronolog/log/query',
+])
+
+const SYNTH_CHILDREN = Object.freeze({
+  '/chronolog': ['utc', 'intent', 'effects', 'secrets', 'proc', 'log'],
+  '/chronolog/effects': ['submit'],
+  '/chronolog/secrets': ['sign'],
+  '/chronolog/proc': ['spawn'],
+  '/chronolog/log': ['query'],
+})
 
 function joinPath(base, name) {
   if (name === '' || name === '.') return base
@@ -17,6 +52,12 @@ function joinPath(base, name) {
   return base === '/' ? `/${name}` : `${base}/${name}`
 }
 
+function parentDir(path) {
+  if (path === '/') return '/'
+  const idx = path.lastIndexOf('/')
+  return idx <= 0 ? '/' : path.slice(0, idx)
+}
+
 function qidOf(entry) {
   return {
     type: entry.kind === 'dir' ? P9_QID_TYPE.DIR : entry.kind === 'symlink' ? P9_QID_TYPE.SYMLINK : P9_QID_TYPE.FILE,
@@ -25,17 +66,74 @@ function qidOf(entry) {
   }
 }
 
+function synthIno(path) {
+  const h = sha256Sync(utf8(`chronolog-synth:${path}`))
+  const dv = new DataView(h.buffer, h.byteOffset, 8)
+  return 0x7000_0000_0000_0000n | (dv.getBigUint64(0, true) & 0x0fff_ffff_ffff_ffffn)
+}
+
+function isSynthPath(path) {
+  return path === '/chronolog' || path.startsWith('/chronolog/')
+}
+
+function applyRangeBytes(existing, offset, chunk) {
+  const end = offset + chunk.byteLength
+  const out = new Uint8Array(Math.max(existing.byteLength, end))
+  out.set(existing, 0)
+  out.set(chunk, offset)
+  return out
+}
+
 export class Virtio9pVfsBridge {
   #app
   #vfsTopic
   #layers
+  #batchWrites
+  #flushThresholdBytes
+  #conflictPolicy
+  #now
+  #intentId
+  #allowSecretSign
+  #secretSigner
+  #onEffectSubmit
+  #onSpawnChild
   #fids = new Map()
   #readSet = new Map()
+  #orphans = new Map()
+  #locks = new Map()
+  #overlayFiles = new Map()
+  #overlayDeleted = new Set()
+  #stagedBytes = 0
+  #nextSynthIno = 1_000_000n
+  #nextOrphanId = 1
+  #flushCount = 0
 
-  constructor({ app, vfsTopic = 'vfs', layers = null }) {
+  constructor({
+    app,
+    vfsTopic = 'vfs',
+    layers = null,
+    batchWrites = true,
+    flushThresholdBytes = 512 * 1024,
+    conflictPolicy = 'conflict-fork',
+    now = () => Date.now(),
+    intentId = null,
+    allowSecretSign = true,
+    secretSigner = null,
+    onEffectSubmit = null,
+    onSpawnChild = null,
+  }) {
     this.#app = app
     this.#vfsTopic = vfsTopic
     this.#layers = layers
+    this.#batchWrites = batchWrites
+    this.#flushThresholdBytes = flushThresholdBytes
+    this.#conflictPolicy = conflictPolicy
+    this.#now = now
+    this.#intentId = intentId
+    this.#allowSecretSign = allowSecretSign
+    this.#secretSigner = secretSigner
+    this.#onEffectSubmit = onEffectSubmit
+    this.#onSpawnChild = onSpawnChild
   }
 
   /** Recorded `{ [path]: pageRoot }` read-set from all 9P reads during this execution quantum. */
@@ -43,19 +141,370 @@ export class Virtio9pVfsBridge {
     return Object.fromEntries(this.#readSet.entries())
   }
 
+  /** Number of staged dirty paths currently buffered in the per-quantum VFS overlay. */
+  get dirtyCount() {
+    return this.#overlayFiles.size + this.#overlayDeleted.size
+  }
+
+  /** Total atomic Chronolog transactions flushed so far (useful for batching benchmarks). */
+  get flushCount() {
+    return this.#flushCount
+  }
+
   clearReadSet() {
     this.#readSet.clear()
   }
 
-  async #stat(path) {
-    // 1. Writable VFS layer takes precedence outside `/nix/store`
+  /** Export complete host-side 9P bridge state (open fids, readSet, unlinked orphans, staged overlay) for `MachineCheckpoint`. */
+  exportState() {
+    const fids = []
+    for (const [fid, rec] of this.#fids.entries()) {
+      fids.push({
+        fid,
+        path: rec.path,
+        open: Boolean(rec.open),
+        orphanId: rec.orphanId ?? null,
+        synthRespHex: rec.synthResp ? bytesToHex(rec.synthResp) : null,
+      })
+    }
+    const orphans = []
+    for (const [id, o] of this.#orphans.entries()) {
+      orphans.push({
+        id,
+        bytesHex: bytesToHex(o.bytes),
+        mode: o.mode,
+        ino: o.ino.toString(),
+        version: o.version,
+        refCount: o.refCount,
+      })
+    }
+    const overlayFiles = []
+    for (const [path, o] of this.#overlayFiles.entries()) {
+      overlayFiles.push({
+        path,
+        kind: o.kind,
+        mode: o.mode,
+        ino: o.ino.toString(),
+        version: o.version,
+        target: o.target ?? null,
+        bytesHex: o.bytes ? bytesToHex(o.bytes) : null,
+        updatedAtMs: o.updatedAtMs ?? 0,
+      })
+    }
+    return {
+      format: 'chronolog-9p-bridge-state/v1',
+      fids,
+      readSet: [...this.#readSet.entries()],
+      orphans,
+      overlayFiles,
+      overlayDeleted: [...this.#overlayDeleted],
+      locks: [...this.#locks.entries()],
+      nextSynthIno: this.#nextSynthIno.toString(),
+      nextOrphanId: this.#nextOrphanId,
+    }
+  }
+
+  /** Restore host-side 9P bridge state from a `MachineCheckpoint` (preserves open fids, orphans, and staged overlay!). */
+  restoreState(state) {
+    if (!state || state.format !== 'chronolog-9p-bridge-state/v1') {
+      throw new Error('P9_BRIDGE_BAD_SNAPSHOT_STATE')
+    }
+    this.#fids.clear()
+    for (const f of state.fids ?? []) {
+      this.#fids.set(f.fid, {
+        path: f.path,
+        open: Boolean(f.open),
+        ...(f.orphanId !== null && f.orphanId !== undefined ? { orphanId: f.orphanId } : {}),
+        ...(f.synthRespHex ? { synthResp: hexToBytes(f.synthRespHex) } : {}),
+      })
+    }
+    this.#readSet = new Map(state.readSet ?? [])
+    this.#orphans.clear()
+    for (const o of state.orphans ?? []) {
+      this.#orphans.set(o.id, {
+        bytes: hexToBytes(o.bytesHex),
+        mode: o.mode,
+        ino: BigInt(o.ino),
+        version: o.version,
+        refCount: o.refCount,
+      })
+    }
+    this.#overlayFiles.clear()
+    this.#stagedBytes = 0
+    for (const o of state.overlayFiles ?? []) {
+      const bytes = o.bytesHex !== null && o.bytesHex !== undefined ? hexToBytes(o.bytesHex) : null
+      if (bytes) this.#stagedBytes += bytes.byteLength
+      this.#overlayFiles.set(o.path, {
+        kind: o.kind,
+        mode: o.mode,
+        ino: BigInt(o.ino),
+        version: o.version,
+        ...(o.target !== null && o.target !== undefined ? { target: o.target } : {}),
+        ...(bytes !== null ? { bytes } : {}),
+        updatedAtMs: o.updatedAtMs ?? 0,
+      })
+    }
+    this.#overlayDeleted = new Set(state.overlayDeleted ?? [])
+    this.#locks = new Map(state.locks ?? [])
+    this.#nextSynthIno = BigInt(state.nextSynthIno ?? '1000000')
+    this.#nextOrphanId = Number(state.nextOrphanId ?? 1)
+  }
+
+  /** Flush all staged writes in the per-quantum VFS overlay atomically as ONE Chronolog transaction. */
+  async flush() {
+    if (this.#overlayFiles.size === 0 && this.#overlayDeleted.size === 0) {
+      return { flushed: 0, ok: true }
+    }
+
+    const updates = []
+    const attachReads = this.#conflictPolicy === 'strict' && this.#readSet.size > 0
+      ? { basedOnReads: this.basedOnReads }
+      : {}
+
+    // 1. Apply deletions first (longest paths first so child files delete before parent dirs)
+    const deletedPaths = [...this.#overlayDeleted].sort((a, b) => b.length - a.length)
+    for (const path of deletedPaths) {
+      if (this.#overlayFiles.has(path)) continue
+      const committed = await this.#statCommitted(path, { recordRead: false })
+      if (!committed) continue
+      updates.push({
+        topic: this.#vfsTopic,
+        input: { command: 'delete', arguments: { path } },
+      })
+    }
+
+    // 2. Apply directories (shortest paths first), then symlinks, then files
+    const entries = [...this.#overlayFiles.entries()]
+    const dirs = entries.filter(([, e]) => e.kind === 'dir').sort(([a], [b]) => a.length - b.length)
+    const symlinks = entries.filter(([, e]) => e.kind === 'symlink').sort(([a], [b]) => a.localeCompare(b))
+    const files = entries.filter(([, e]) => e.kind === 'file').sort(([a], [b]) => a.localeCompare(b))
+
+    for (const [path, e] of dirs) {
+      updates.push({
+        topic: this.#vfsTopic,
+        input: { command: 'mkdir', arguments: { path, mode: e.mode ?? 0o755 } },
+      })
+    }
+    for (const [path, e] of symlinks) {
+      updates.push({
+        topic: this.#vfsTopic,
+        input: { command: 'symlink', arguments: { path, target: e.target ?? '', mode: e.mode ?? 0o777 } },
+      })
+    }
+    for (const [path, e] of files) {
+      updates.push({
+        topic: this.#vfsTopic,
+        input: {
+          command: 'writeFile',
+          arguments: {
+            path,
+            bytes: Array.from(e.bytes ?? new Uint8Array(0)),
+            mode: e.mode ?? 0o644,
+            ...attachReads,
+          },
+        },
+      })
+    }
+
+    if (updates.length === 0) {
+      this.#overlayFiles.clear()
+      this.#overlayDeleted.clear()
+      this.#stagedBytes = 0
+      return { flushed: 0, ok: true }
+    }
+
+    const sub = await this.#app.submit({ updates })
+    await this.#app.sync()
+    const mat = await sub.finalized()
+    if (mat.outcome !== 'accepted') {
+      return { flushed: 0, ok: false, rejectionCode: mat.rejectionCode ?? 'vfs:flush_rejected' }
+    }
+
+    this.#flushCount += 1
+    const flushedPaths = files.map(([p]) => p)
+    this.#overlayFiles.clear()
+    this.#overlayDeleted.clear()
+    this.#stagedBytes = 0
+
+    // Refresh readSet roots for flushed files so subsequent strict reads stay coherent
+    for (const p of flushedPaths) {
+      await this.#statCommitted(p, { recordRead: true, overwriteRead: true })
+    }
+    return { flushed: updates.length, ok: true, factId: mat.opId }
+  }
+
+  async #maybeAutoFlush() {
+    if (!this.#batchWrites || this.#stagedBytes >= this.#flushThresholdBytes) {
+      const res = await this.flush()
+      if (!res.ok) return false
+    }
+    return true
+  }
+
+  #statSynth(path) {
+    if (SYNTH_DIRS.has(path)) {
+      return { kind: 'dir', ino: synthIno(path), version: 1, mode: 0o555, size: 0, updatedAtMs: this.#now(), synthetic: true }
+    }
+    if (SYNTH_FILES.has(path)) {
+      const isReadOnly = path === '/chronolog/utc' || path === '/chronolog/intent'
+      let size = 4096
+      if (path === '/chronolog/utc') {
+        size = utf8(this.#renderUtcPayload()).byteLength
+      } else if (path === '/chronolog/intent') {
+        size = utf8(this.#renderIntentPayload()).byteLength
+      }
+      return {
+        kind: 'file',
+        ino: synthIno(path),
+        version: 1,
+        mode: isReadOnly ? 0o444 : 0o666,
+        size,
+        updatedAtMs: this.#now(),
+        synthetic: true,
+      }
+    }
+    return null
+  }
+
+  #renderUtcPayload() {
+    const ms = this.#now()
+    const sec = Math.floor(ms / 1000)
+    return `${sec} ${new Date(ms).toISOString()}\n`
+  }
+
+  #renderIntentPayload() {
+    const stateRoot = this.#app.revision?.stateRoot ?? this.#app.session?.computeStateRoot?.() ?? ''
+    return `${JSON.stringify({
+      logId: this.#app.logId,
+      intentId: this.#intentId ?? `${this.#app.logId}:${stateRoot.slice(0, 16)}`,
+      stateRoot,
+    })}\n`
+  }
+
+  async #handleSynthWrite(path, data) {
+    const text = decodeUtf8(data).trim()
+    if (path === '/chronolog/secrets/sign') {
+      if (!this.#allowSecretSign) {
+        return utf8(`${JSON.stringify({ ok: false, error: 'SECRET_SIGN_FORBIDDEN' })}\n`)
+      }
+      let msgBytes
+      let purpose = 'guest-request'
+      try {
+        const parsed = JSON.parse(text)
+        if (typeof parsed.messageHex === 'string') {
+          msgBytes = hexToBytes(parsed.messageHex)
+        } else if (typeof parsed.message === 'string') {
+          msgBytes = utf8(parsed.message)
+        } else {
+          msgBytes = data
+        }
+        if (typeof parsed.purpose === 'string') purpose = parsed.purpose
+      } catch {
+        msgBytes = data
+      }
+      if (this.#secretSigner) {
+        const res = await this.#secretSigner({ message: msgBytes, purpose })
+        return utf8(`${JSON.stringify({ ok: true, ...res })}\n`)
+      }
+      const id = this.#app.identity
+      if (!id?.signingSeed || !id?.publicKeyHex) {
+        return utf8(`${JSON.stringify({ ok: false, error: 'HOST_SIGNING_IDENTITY_UNAVAILABLE' })}\n`)
+      }
+      // Domain-separate guest-mediated signatures so guests can never forge raw Chronolog protocol facts!
+      const domainPrefix = utf8(`chronolog/guest-sign/v1:${purpose}:`)
+      const framed = new Uint8Array(domainPrefix.byteLength + msgBytes.byteLength)
+      framed.set(domainPrefix, 0)
+      framed.set(msgBytes, domainPrefix.byteLength)
+      const sig = signMLDSA65Sync(id.signingSeed, framed)
+      return utf8(`${JSON.stringify({
+        ok: true,
+        algorithm: 'ml-dsa-65',
+        purpose,
+        publicKeyHex: id.publicKeyHex,
+        signatureHex: bytesToHex(sig),
+      })}\n`)
+    }
+
+    if (path === '/chronolog/effects/submit') {
+      let req
+      try {
+        req = JSON.parse(text)
+      } catch {
+        return utf8(`${JSON.stringify({ ok: false, error: 'EFFECT_INVALID_JSON' })}\n`)
+      }
+      if (this.#onEffectSubmit) {
+        const res = await this.#onEffectSubmit(req)
+        return utf8(`${JSON.stringify(res)}\n`)
+      }
+      // Flush any staged VFS files before releasing an effect so referenced files are durable
+      const flushRes = await this.flush()
+      const effectId = typeof req.effectId === 'string' && /^[0-9a-f]{64}$/u.test(req.effectId)
+        ? req.effectId
+        : bytesToHex(sha256Sync(utf8(`guest-fx:${this.#app.logId}:${text}`)))
+      const destination = String(req.destination ?? '')
+      const domain = String(req.domain ?? this.#app.genesis?.domains?.find(d => d.isDefaultDomain)?.domain ?? 'os')
+      const topic = String(req.topic ?? this.#vfsTopic)
+      const releaseFactId = req.releaseFactId ?? flushRes.factId
+      if (!releaseFactId || typeof this.#app.effects !== 'function') {
+        return utf8(`${JSON.stringify({ ok: false, error: 'EFFECT_NO_SETTLED_FACT' })}\n`)
+      }
+      const fx = this.#app.effects({ destinations: [destination] })
+      const rel = await fx.release({
+        domain,
+        topic,
+        releaseFactId,
+        effectId,
+        payload: req.payload ?? null,
+        destination,
+      })
+      return utf8(`${JSON.stringify({ ok: rel.kind === 'released', kind: rel.kind, effectId, releaseId: rel.release?.id ?? null, reason: rel.reason ?? null })}\n`)
+    }
+
+    if (path === '/chronolog/proc/spawn') {
+      let req
+      try {
+        req = JSON.parse(text)
+      } catch {
+        return utf8(`${JSON.stringify({ ok: false, error: 'SPAWN_INVALID_JSON' })}\n`)
+      }
+      if (!this.#onSpawnChild) {
+        return utf8(`${JSON.stringify({ ok: false, error: 'SPAWN_HANDLER_NOT_CONFIGURED' })}\n`)
+      }
+      const res = await this.#onSpawnChild(req)
+      return utf8(`${JSON.stringify(res)}\n`)
+    }
+
+    if (path === '/chronolog/log/query') {
+      let req
+      try {
+        req = JSON.parse(text)
+      } catch {
+        return utf8(`${JSON.stringify({ ok: false, error: 'QUERY_INVALID_JSON' })}\n`)
+      }
+      const snap = await this.#app.readView()
+      try {
+        const value = await snap.query(String(req.topic ?? this.#vfsTopic), req.query ?? null)
+        return utf8(`${JSON.stringify({ ok: true, value })}\n`)
+      } catch (e) {
+        return utf8(`${JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) })}\n`)
+      } finally {
+        snap.release()
+      }
+    }
+
+    return null
+  }
+
+  async #statCommitted(path, { recordRead = true, overwriteRead = false } = {}) {
     if (!path.startsWith('/nix/')) {
       const snap = await this.#app.readView()
       try {
         const entry = await snap.query(this.#vfsTopic, { query: 'stat', arguments: { path } })
         if (entry !== null && entry !== undefined) {
-          if (entry.kind === 'file' && typeof entry.pageRoot === 'string') {
-            this.#readSet.set(path, entry.pageRoot)
+          if (recordRead && entry.kind === 'file' && typeof entry.pageRoot === 'string') {
+            if (overwriteRead || !this.#readSet.has(path)) {
+              this.#readSet.set(path, entry.pageRoot)
+            }
           }
           return entry
         }
@@ -63,8 +512,62 @@ export class Virtio9pVfsBridge {
         snap.release()
       }
     }
-    // 2. Fallback to immutable micro-Nix CAS package layers
     return this.#layers?.stat(path) ?? null
+  }
+
+  async #stat(path) {
+    if (isSynthPath(path)) return this.#statSynth(path)
+    if (this.#overlayFiles.has(path)) {
+      const o = this.#overlayFiles.get(path)
+      return {
+        kind: o.kind,
+        ino: o.ino,
+        version: o.version,
+        mode: o.mode,
+        size: o.bytes ? o.bytes.byteLength : 0,
+        target: o.target,
+        updatedAtMs: o.updatedAtMs,
+      }
+    }
+    if (this.#overlayDeleted.has(path)) return null
+    return this.#statCommitted(path)
+  }
+
+  async #readCommittedBytes(path, { recordRead = true } = {}) {
+    const st = await this.#statCommitted(path, { recordRead })
+    if (!st || st.kind !== 'file') return null
+    if (st.readOnly === true && this.#layers) {
+      return (await this.#layers.read(this.#app.cas, path, 0, Number(st.size ?? 0))) ?? new Uint8Array(0)
+    }
+    const snap = await this.#app.readView()
+    try {
+      const res = await snap.query(this.#vfsTopic, {
+        query: 'readRange',
+        arguments: { path, offset: 0, length: Number(st.size ?? 0) },
+      })
+      if (recordRead && res?.pageRoot && !this.#readSet.has(path)) this.#readSet.set(path, res.pageRoot)
+      return Uint8Array.from(res?.bytes ?? [])
+    } finally {
+      snap.release()
+    }
+  }
+
+  async #ensureStagedFile(path) {
+    if (this.#overlayFiles.has(path)) return this.#overlayFiles.get(path)
+    const st = await this.#statCommitted(path, { recordRead: false })
+    const bytes = st && st.kind === 'file' ? ((await this.#readCommittedBytes(path, { recordRead: false })) ?? new Uint8Array(0)) : new Uint8Array(0)
+    const entry = {
+      kind: 'file',
+      ino: BigInt(st?.ino ?? this.#nextSynthIno++),
+      version: Number(st?.version ?? 1),
+      mode: st?.mode ?? 0o644,
+      bytes,
+      updatedAtMs: this.#now(),
+    }
+    this.#overlayFiles.set(path, entry)
+    this.#overlayDeleted.delete(path)
+    this.#stagedBytes += bytes.byteLength
+    return entry
   }
 
   /** Handle one raw binary `9P2000.L` request frame and return the binary reply frame. */
@@ -85,6 +588,14 @@ export class Virtio9pVfsBridge {
       case P9_TYPE.Twalk: {
         const base = this.#fids.get(req.fid)
         if (!base) return err(P9_ERRNO.ENOENT)
+        if (req.wnames.length === 0) {
+          this.#fids.set(req.newfid, { ...base, open: false })
+          if (base.orphanId !== undefined) {
+            const o = this.#orphans.get(base.orphanId)
+            if (o) o.refCount += 1
+          }
+          return encodeP9Message({ type: P9_TYPE.Rwalk, tag: req.tag, qids: [] })
+        }
         let cur = base.path
         const qids = []
         for (let i = 0; i < req.wnames.length; i++) {
@@ -106,16 +617,23 @@ export class Virtio9pVfsBridge {
       case P9_TYPE.Tlopen: {
         const f = this.#fids.get(req.fid)
         if (!f) return err(P9_ERRNO.ENOENT)
+        if (f.orphanId !== undefined) {
+          const o = this.#orphans.get(f.orphanId)
+          if (!o) return err(P9_ERRNO.ENOENT)
+          f.open = true
+          return encodeP9Message({ type: P9_TYPE.Rlopen, tag: req.tag, qid: qidOf({ kind: 'file', ino: o.ino, version: o.version }), iounit: 65536 })
+        }
         const st = await this.#stat(f.path)
         if (!st) return err(P9_ERRNO.ENOENT)
         // O_TRUNC (0o1000)
-        if ((req.flags & 0o1000) !== 0 && st.kind === 'file') {
+        if ((req.flags & 0o1000) !== 0 && st.kind === 'file' && !isSynthPath(f.path)) {
           if (this.#layers?.isReadOnlyPath(f.path)) return err(P9_ERRNO.EROFS)
-          const sub = await this.#app.submit({
-            updates: [{ topic: this.#vfsTopic, input: { command: 'truncate', arguments: { path: f.path, size: 0 } } }],
-          })
-          await this.#app.sync()
-          if ((await sub.finalized()).outcome !== 'accepted') return err(P9_ERRNO.EIO)
+          const staged = await this.#ensureStagedFile(f.path)
+          this.#stagedBytes = Math.max(0, this.#stagedBytes - staged.bytes.byteLength)
+          staged.bytes = new Uint8Array(0)
+          staged.version += 1
+          staged.updatedAtMs = this.#now()
+          if (!(await this.#maybeAutoFlush())) return err(P9_ERRNO.EIO)
         }
         f.open = true
         return encodeP9Message({ type: P9_TYPE.Rlopen, tag: req.tag, qid: qidOf(st), iounit: 65536 })
@@ -125,31 +643,66 @@ export class Virtio9pVfsBridge {
         const dir = this.#fids.get(req.fid)
         if (!dir) return err(P9_ERRNO.ENOENT)
         const target = joinPath(dir.path, req.name)
-        if (this.#layers?.isReadOnlyPath(target)) return err(P9_ERRNO.EROFS)
-        const sub = await this.#app.submit({
-          updates: [{ topic: this.#vfsTopic, input: { command: 'writeFile', arguments: { path: target, text: '', mode: req.mode } } }],
-        })
-        await this.#app.sync()
-        const mat = await sub.finalized()
-        if (mat.outcome !== 'accepted') return err(P9_ERRNO.EIO)
+        if (isSynthPath(target) || this.#layers?.isReadOnlyPath(target)) return err(P9_ERRNO.EROFS)
+        const entry = {
+          kind: 'file',
+          ino: this.#nextSynthIno++,
+          version: 1,
+          mode: (req.mode ?? 0o644) & 0o7777,
+          bytes: new Uint8Array(0),
+          updatedAtMs: this.#now(),
+        }
+        this.#overlayFiles.set(target, entry)
+        this.#overlayDeleted.delete(target)
+        if (!(await this.#maybeAutoFlush())) return err(P9_ERRNO.EIO)
         const st = await this.#stat(target)
         this.#fids.set(req.fid, { path: target, open: true })
-        return encodeP9Message({ type: P9_TYPE.Rlcreate, tag: req.tag, qid: qidOf(st), iounit: 65536 })
+        return encodeP9Message({ type: P9_TYPE.Rlcreate, tag: req.tag, qid: qidOf(st ?? entry), iounit: 65536 })
       }
 
       case P9_TYPE.Tread: {
         const f = this.#fids.get(req.fid)
         if (!f) return err(P9_ERRNO.ENOENT)
-        const st = await this.#stat(f.path)
+        const offset = Number(req.offset)
+
+        // Open-unlinked orphan file
+        if (f.orphanId !== undefined) {
+          const o = this.#orphans.get(f.orphanId)
+          if (!o) return err(P9_ERRNO.ENOENT)
+          const slice = o.bytes.subarray(Math.min(offset, o.bytes.byteLength), Math.min(offset + req.count, o.bytes.byteLength))
+          return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: slice.slice() })
+        }
+
+        // Synthetic `/chronolog/...` control files
+        if (isSynthPath(f.path)) {
+          if (SYNTH_DIRS.has(f.path)) return err(P9_ERRNO.EISDIR)
+          let payload
+          if (f.path === '/chronolog/utc') payload = utf8(this.#renderUtcPayload())
+          else if (f.path === '/chronolog/intent') payload = utf8(this.#renderIntentPayload())
+          else payload = f.synthResp ?? new Uint8Array(0)
+          const slice = payload.subarray(Math.min(offset, payload.byteLength), Math.min(offset + req.count, payload.byteLength))
+          return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: slice.slice() })
+        }
+
+        // Staged overlay file
+        if (this.#overlayFiles.has(f.path)) {
+          const o = this.#overlayFiles.get(f.path)
+          if (o.kind === 'dir') return err(P9_ERRNO.EISDIR)
+          const bytes = o.bytes ?? new Uint8Array(0)
+          const slice = bytes.subarray(Math.min(offset, bytes.byteLength), Math.min(offset + req.count, bytes.byteLength))
+          return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: slice.slice() })
+        }
+        if (this.#overlayDeleted.has(f.path)) return err(P9_ERRNO.ENOENT)
+
+        const st = await this.#statCommitted(f.path)
         if (!st) return err(P9_ERRNO.ENOENT)
         if (st.kind === 'dir') return err(P9_ERRNO.EISDIR)
         if (st.readOnly === true && this.#layers) {
-          const data = await this.#layers.read(this.#app.cas, f.path, Number(req.offset), req.count)
+          const data = await this.#layers.read(this.#app.cas, f.path, offset, req.count)
           return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: data ?? new Uint8Array(0) })
         }
         const snap = await this.#app.readView()
         try {
-          const offset = Number(req.offset)
           const avail = Math.max(0, Number(st.size ?? 0) - offset)
           const length = Math.min(req.count, avail)
           const res = await snap.query(this.#vfsTopic, {
@@ -166,41 +719,67 @@ export class Virtio9pVfsBridge {
       case P9_TYPE.Twrite: {
         const f = this.#fids.get(req.fid)
         if (!f) return err(P9_ERRNO.ENOENT)
+        const offset = Number(req.offset)
+
+        // Open-unlinked orphan file write
+        if (f.orphanId !== undefined) {
+          const o = this.#orphans.get(f.orphanId)
+          if (!o) return err(P9_ERRNO.ENOENT)
+          o.bytes = applyRangeBytes(o.bytes, offset, req.data)
+          o.version += 1
+          return encodeP9Message({ type: P9_TYPE.Rwrite, tag: req.tag, count: req.data.byteLength })
+        }
+
+        // Synthetic `/chronolog/...` RPC write
+        if (isSynthPath(f.path)) {
+          if (f.path === '/chronolog/utc' || f.path === '/chronolog/intent' || SYNTH_DIRS.has(f.path)) {
+            return err(P9_ERRNO.EROFS)
+          }
+          const resp = await this.#handleSynthWrite(f.path, req.data)
+          if (resp === null) return err(P9_ERRNO.EROFS)
+          f.synthResp = resp
+          return encodeP9Message({ type: P9_TYPE.Rwrite, tag: req.tag, count: req.data.byteLength })
+        }
+
         if (this.#layers?.isReadOnlyPath(f.path)) return err(P9_ERRNO.EROFS)
-        const sub = await this.#app.submit({
-          updates: [{
-            topic: this.#vfsTopic,
-            input: {
-              command: 'writeRange',
-              arguments: {
-                path: f.path,
-                offset: Number(req.offset),
-                bytes: Array.from(req.data),
-                ...(this.#readSet.size > 0 ? { basedOnReads: this.basedOnReads } : {}),
-              },
-            },
-          }],
-        })
-        await this.#app.sync()
-        const mat = await sub.finalized()
-        if (mat.outcome !== 'accepted') return err(P9_ERRNO.EIO)
-        // Refresh readSet to new pageRoot after our own accepted write
-        await this.#stat(f.path)
+
+        const staged = await this.#ensureStagedFile(f.path)
+        const prevLen = staged.bytes.byteLength
+        staged.bytes = applyRangeBytes(staged.bytes, offset, req.data)
+        staged.version += 1
+        staged.updatedAtMs = this.#now()
+        this.#stagedBytes += Math.max(0, staged.bytes.byteLength - prevLen) + req.data.byteLength
+
+        if (!(await this.#maybeAutoFlush())) return err(P9_ERRNO.EIO)
         return encodeP9Message({ type: P9_TYPE.Rwrite, tag: req.tag, count: req.data.byteLength })
       }
 
       case P9_TYPE.Tgetattr: {
         const f = this.#fids.get(req.fid)
         if (!f) return err(P9_ERRNO.ENOENT)
+        if (f.orphanId !== undefined) {
+          const o = this.#orphans.get(f.orphanId)
+          if (!o) return err(P9_ERRNO.ENOENT)
+          return encodeP9Message({
+            type: P9_TYPE.Rgetattr,
+            tag: req.tag,
+            qid: qidOf({ kind: 'file', ino: o.ino, version: o.version }),
+            mode: 0o100000 | (o.mode & 0o7777),
+            nlink: 0n,
+            size: BigInt(o.bytes.byteLength),
+            mtimeSec: BigInt(Math.floor(this.#now() / 1000)),
+          })
+        }
         const st = await this.#stat(f.path)
         if (!st) return err(P9_ERRNO.ENOENT)
         const modeType = st.kind === 'dir' ? 0o040000 : st.kind === 'symlink' ? 0o120000 : 0o100000
+        const size = isSynthPath(f.path) && f.synthResp ? f.synthResp.byteLength : Number(st.size ?? 0)
         return encodeP9Message({
           type: P9_TYPE.Rgetattr,
           tag: req.tag,
           qid: qidOf(st),
           mode: modeType | (st.mode ?? (st.kind === 'dir' ? 0o755 : 0o644)),
-          size: BigInt(st.size ?? 0),
+          size: BigInt(size),
           mtimeSec: BigInt(Math.floor((st.updatedAtMs ?? 0) / 1000)),
         })
       }
@@ -208,17 +787,41 @@ export class Virtio9pVfsBridge {
       case P9_TYPE.Tsetattr: {
         const f = this.#fids.get(req.fid)
         if (!f) return err(P9_ERRNO.ENOENT)
+        if (f.orphanId !== undefined) {
+          const o = this.#orphans.get(f.orphanId)
+          if (!o) return err(P9_ERRNO.ENOENT)
+          if ((req.valid & 0x08) !== 0) {
+            const sz = Number(req.size)
+            const next = new Uint8Array(sz)
+            next.set(o.bytes.subarray(0, Math.min(sz, o.bytes.byteLength)), 0)
+            o.bytes = next
+          }
+          if ((req.valid & 0x01) !== 0) o.mode = req.mode & 0o7777
+          o.version += 1
+          return encodeP9Message({ type: P9_TYPE.Rsetattr, tag: req.tag })
+        }
+        if (isSynthPath(f.path)) {
+          return encodeP9Message({ type: P9_TYPE.Rsetattr, tag: req.tag })
+        }
         if (this.#layers?.isReadOnlyPath(f.path)) return err(P9_ERRNO.EROFS)
-        // P9_SETATTR_SIZE = 0x08, P9_SETATTR_MODE = 0x01
-        const updates = []
-        if ((req.valid & 0x08) !== 0) {
-          updates.push({ topic: this.#vfsTopic, input: { command: 'truncate', arguments: { path: f.path, size: Number(req.size) } } })
-        }
-        if ((req.valid & 0x01) !== 0) {
-          updates.push({ topic: this.#vfsTopic, input: { command: 'chmod', arguments: { path: f.path, mode: req.mode & 0o7777 } } })
-        }
-        if (updates.length > 0) {
-          const sub = await this.#app.submit({ updates })
+        const st = await this.#stat(f.path)
+        if (!st) return err(P9_ERRNO.ENOENT)
+        if (st.kind === 'file') {
+          const staged = await this.#ensureStagedFile(f.path)
+          if ((req.valid & 0x08) !== 0) {
+            const sz = Number(req.size)
+            const next = new Uint8Array(sz)
+            next.set(staged.bytes.subarray(0, Math.min(sz, staged.bytes.byteLength)), 0)
+            staged.bytes = next
+          }
+          if ((req.valid & 0x01) !== 0) staged.mode = req.mode & 0o7777
+          staged.version += 1
+          staged.updatedAtMs = this.#now()
+          if (!(await this.#maybeAutoFlush())) return err(P9_ERRNO.EIO)
+        } else if ((req.valid & 0x01) !== 0) {
+          const sub = await this.#app.submit({
+            updates: [{ topic: this.#vfsTopic, input: { command: 'chmod', arguments: { path: f.path, mode: req.mode & 0o7777 } } }],
+          })
           await this.#app.sync()
           if ((await sub.finalized()).outcome !== 'accepted') return err(P9_ERRNO.EIO)
         }
@@ -239,25 +842,54 @@ export class Virtio9pVfsBridge {
       case P9_TYPE.Treaddir: {
         const f = this.#fids.get(req.fid)
         if (!f) return err(P9_ERRNO.ENOENT)
-        const snap = await this.#app.readView()
-        let children = []
-        try {
-          children = (await snap.query(this.#vfsTopic, { query: 'readdir', arguments: { path: f.path } })) ?? []
-        } finally {
-          snap.release()
+
+        const byName = new Map()
+        if (SYNTH_DIRS.has(f.path)) {
+          for (const name of SYNTH_CHILDREN[f.path] ?? []) {
+            const childPath = joinPath(f.path, name)
+            const cst = this.#statSynth(childPath)
+            if (cst) byName.set(name, { ...cst, path: childPath })
+          }
+        } else {
+          const snap = await this.#app.readView()
+          try {
+            const committed = (await snap.query(this.#vfsTopic, { query: 'readdir', arguments: { path: f.path } })) ?? []
+            for (const c of committed) {
+              if (this.#overlayDeleted.has(c.path)) continue
+              const name = c.path.slice(c.path.lastIndexOf('/') + 1)
+              byName.set(name, c)
+            }
+          } finally {
+            snap.release()
+          }
+          // Merge staged overlay children
+          for (const [p, o] of this.#overlayFiles.entries()) {
+            if (p !== '/' && parentDir(p) === f.path) {
+              const name = p.slice(p.lastIndexOf('/') + 1)
+              byName.set(name, { kind: o.kind, ino: o.ino, version: o.version, path: p })
+            }
+          }
+          // Expose synthetic `/chronolog` at root directory `/`
+          if (f.path === '/') {
+            const cst = this.#statSynth('/chronolog')
+            if (cst) byName.set('chronolog', { ...cst, path: '/chronolog' })
+          }
         }
+
+        const children = [...byName.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([name, c]) => ({ name, c }))
         const startIdx = Number(req.offset)
         const entries = []
         let used = 0
         for (let i = startIdx; i < children.length; i++) {
-          const c = children[i]
-          const name = c.path.slice(c.path.lastIndexOf('/') + 1)
-          const recBytes = 13 + 8 + 1 + 2 + new TextEncoder().encode(name).byteLength
+          const { name, c } = children[i]
+          const recBytes = 13 + 8 + 1 + 2 + utf8(name).byteLength
           if (used + recBytes > req.count) break
           entries.push({
             qid: qidOf(c),
             offset: BigInt(i + 1),
-            type: c.kind === 'dir' ? 4 : c.kind === 'symlink' ? 10 : 8, // DT_DIR, DT_LNK, DT_REG
+            type: c.kind === 'dir' ? 4 : c.kind === 'symlink' ? 10 : 8,
             name,
           })
           used += recBytes
@@ -265,42 +897,243 @@ export class Virtio9pVfsBridge {
         return encodeP9Message({ type: P9_TYPE.Rreaddir, tag: req.tag, entries })
       }
 
-      case P9_TYPE.Tfsync:
+      case P9_TYPE.Tfsync: {
+        const res = await this.flush()
+        if (!res.ok) return err(P9_ERRNO.EIO)
         return encodeP9Message({ type: P9_TYPE.Rfsync, tag: req.tag })
+      }
 
       case P9_TYPE.Tflush:
         return encodeP9Message({ type: P9_TYPE.Rflush, tag: req.tag })
+
+      case P9_TYPE.Tlock: {
+        const f = this.#fids.get(req.fid)
+        if (!f) return err(P9_ERRNO.ENOENT)
+        const key = f.orphanId !== undefined ? `orphan:${f.orphanId}` : f.path
+        // lockType: 0=RDLCK, 1=WRLCK, 2=UNLCK
+        if (req.lockType === 2) {
+          const cur = this.#locks.get(key)
+          if (cur && cur.procId === req.procId) this.#locks.delete(key)
+          return encodeP9Message({ type: P9_TYPE.Rlock, tag: req.tag, status: 0 })
+        }
+        const cur = this.#locks.get(key)
+        if (cur && cur.procId !== req.procId && (cur.lockType === 1 || req.lockType === 1)) {
+          return encodeP9Message({ type: P9_TYPE.Rlock, tag: req.tag, status: 1 }) // P9_LOCK_BLOCKED
+        }
+        this.#locks.set(key, { lockType: req.lockType, procId: req.procId, clientId: req.clientId })
+        return encodeP9Message({ type: P9_TYPE.Rlock, tag: req.tag, status: 0 }) // P9_LOCK_SUCCESS
+      }
+
+      case P9_TYPE.Tgetlock: {
+        const f = this.#fids.get(req.fid)
+        if (!f) return err(P9_ERRNO.ENOENT)
+        const key = f.orphanId !== undefined ? `orphan:${f.orphanId}` : f.path
+        const cur = this.#locks.get(key)
+        if (cur && cur.procId !== req.procId && (cur.lockType === 1 || req.lockType === 1)) {
+          return encodeP9Message({
+            type: P9_TYPE.Rgetlock,
+            tag: req.tag,
+            lockType: cur.lockType,
+            start: 0n,
+            length: 0n,
+            procId: cur.procId,
+            clientId: cur.clientId,
+          })
+        }
+        return encodeP9Message({
+          type: P9_TYPE.Rgetlock,
+          tag: req.tag,
+          lockType: 2, // F_UNLCK
+          start: req.start,
+          length: req.length,
+          procId: req.procId,
+          clientId: req.clientId,
+        })
+      }
 
       case P9_TYPE.Tmkdir: {
         const dir = this.#fids.get(req.dfid)
         if (!dir) return err(P9_ERRNO.ENOENT)
         const target = joinPath(dir.path, req.name)
-        if (this.#layers?.isReadOnlyPath(target)) return err(P9_ERRNO.EROFS)
-        const sub = await this.#app.submit({
-          updates: [{ topic: this.#vfsTopic, input: { command: 'mkdir', arguments: { path: target, mode: req.mode } } }],
-        })
-        await this.#app.sync()
-        if ((await sub.finalized()).outcome !== 'accepted') return err(P9_ERRNO.EIO)
+        if (isSynthPath(target) || this.#layers?.isReadOnlyPath(target)) return err(P9_ERRNO.EROFS)
+        const entry = {
+          kind: 'dir',
+          ino: this.#nextSynthIno++,
+          version: 1,
+          mode: (req.mode ?? 0o755) & 0o7777,
+          updatedAtMs: this.#now(),
+        }
+        this.#overlayFiles.set(target, entry)
+        this.#overlayDeleted.delete(target)
+        if (!(await this.#maybeAutoFlush())) return err(P9_ERRNO.EIO)
         const st = await this.#stat(target)
-        return encodeP9Message({ type: P9_TYPE.Rmkdir, tag: req.tag, qid: qidOf(st) })
+        return encodeP9Message({ type: P9_TYPE.Rmkdir, tag: req.tag, qid: qidOf(st ?? entry) })
+      }
+
+      case P9_TYPE.Tsymlink: {
+        const dir = this.#fids.get(req.fid)
+        if (!dir) return err(P9_ERRNO.ENOENT)
+        const target = joinPath(dir.path, req.name)
+        if (isSynthPath(target) || this.#layers?.isReadOnlyPath(target)) return err(P9_ERRNO.EROFS)
+        const entry = {
+          kind: 'symlink',
+          ino: this.#nextSynthIno++,
+          version: 1,
+          mode: 0o777,
+          target: req.symtgt,
+          updatedAtMs: this.#now(),
+        }
+        this.#overlayFiles.set(target, entry)
+        this.#overlayDeleted.delete(target)
+        if (!(await this.#maybeAutoFlush())) return err(P9_ERRNO.EIO)
+        const st = await this.#stat(target)
+        return encodeP9Message({ type: P9_TYPE.Rsymlink, tag: req.tag, qid: qidOf(st ?? entry) })
+      }
+
+      case P9_TYPE.Tlink: {
+        const dir = this.#fids.get(req.dfid)
+        const src = this.#fids.get(req.fid)
+        if (!dir || !src) return err(P9_ERRNO.ENOENT)
+        const dst = joinPath(dir.path, req.name)
+        if (isSynthPath(dst) || this.#layers?.isReadOnlyPath(dst)) return err(P9_ERRNO.EROFS)
+        let bytes
+        let mode = 0o644
+        if (src.orphanId !== undefined) {
+          const o = this.#orphans.get(src.orphanId)
+          if (!o) return err(P9_ERRNO.ENOENT)
+          bytes = o.bytes.slice()
+          mode = o.mode
+        } else if (this.#overlayFiles.has(src.path)) {
+          const o = this.#overlayFiles.get(src.path)
+          if (o.kind !== 'file') return err(P9_ERRNO.EPERM)
+          bytes = (o.bytes ?? new Uint8Array(0)).slice()
+          mode = o.mode ?? 0o644
+        } else {
+          const st = await this.#statCommitted(src.path)
+          if (!st) return err(P9_ERRNO.ENOENT)
+          if (st.kind !== 'file') return err(P9_ERRNO.EPERM)
+          bytes = (await this.#readCommittedBytes(src.path)) ?? new Uint8Array(0)
+          mode = st.mode ?? 0o644
+        }
+        this.#overlayFiles.set(dst, {
+          kind: 'file',
+          ino: this.#nextSynthIno++,
+          version: 1,
+          mode,
+          bytes,
+          updatedAtMs: this.#now(),
+        })
+        this.#overlayDeleted.delete(dst)
+        this.#stagedBytes += bytes.byteLength
+        if (!(await this.#maybeAutoFlush())) return err(P9_ERRNO.EIO)
+        return encodeP9Message({ type: P9_TYPE.Rlink, tag: req.tag })
+      }
+
+      case P9_TYPE.Trenameat: {
+        const oldDir = this.#fids.get(req.olddirfid)
+        const newDir = this.#fids.get(req.newdirfid)
+        if (!oldDir || !newDir) return err(P9_ERRNO.ENOENT)
+        const srcPath = joinPath(oldDir.path, req.oldname)
+        const dstPath = joinPath(newDir.path, req.newname)
+        if (isSynthPath(srcPath) || isSynthPath(dstPath) || this.#layers?.isReadOnlyPath(srcPath) || this.#layers?.isReadOnlyPath(dstPath)) {
+          return err(P9_ERRNO.EROFS)
+        }
+        if (srcPath === dstPath) return encodeP9Message({ type: P9_TYPE.Rrenameat, tag: req.tag })
+        const st = await this.#stat(srcPath)
+        if (!st) return err(P9_ERRNO.ENOENT)
+
+        if (st.kind === 'file') {
+          const staged = await this.#ensureStagedFile(srcPath)
+          this.#overlayFiles.set(dstPath, { ...staged, version: staged.version + 1, updatedAtMs: this.#now() })
+          this.#overlayFiles.delete(srcPath)
+          this.#overlayDeleted.add(srcPath)
+          this.#overlayDeleted.delete(dstPath)
+        } else if (st.kind === 'symlink') {
+          this.#overlayFiles.set(dstPath, {
+            kind: 'symlink',
+            ino: BigInt(st.ino ?? this.#nextSynthIno++),
+            version: Number(st.version ?? 1) + 1,
+            mode: 0o777,
+            target: st.target ?? '',
+            updatedAtMs: this.#now(),
+          })
+          this.#overlayFiles.delete(srcPath)
+          this.#overlayDeleted.add(srcPath)
+          this.#overlayDeleted.delete(dstPath)
+        } else {
+          // Directory rename: flush staged overlay first and delegate atomic rename to VFS reducer
+          const fl = await this.flush()
+          if (!fl.ok) return err(P9_ERRNO.EIO)
+          const sub = await this.#app.submit({
+            updates: [{ topic: this.#vfsTopic, input: { command: 'move', arguments: { from: srcPath, to: dstPath, overwrite: true } } }],
+          })
+          await this.#app.sync()
+          if ((await sub.finalized()).outcome !== 'accepted') return err(P9_ERRNO.EIO)
+        }
+
+        // Update any open fids pointing at `srcPath` so they track the renamed file seamlessly
+        for (const f of this.#fids.values()) {
+          if (f.orphanId === undefined && f.path === srcPath) {
+            f.path = dstPath
+          }
+        }
+        if (!(await this.#maybeAutoFlush())) return err(P9_ERRNO.EIO)
+        return encodeP9Message({ type: P9_TYPE.Rrenameat, tag: req.tag })
       }
 
       case P9_TYPE.Tunlinkat: {
         const dir = this.#fids.get(req.dfid)
         if (!dir) return err(P9_ERRNO.ENOENT)
         const target = joinPath(dir.path, req.name)
-        if (this.#layers?.isReadOnlyPath(target)) return err(P9_ERRNO.EROFS)
-        const sub = await this.#app.submit({
-          updates: [{ topic: this.#vfsTopic, input: { command: 'delete', arguments: { path: target } } }],
-        })
-        await this.#app.sync()
-        if ((await sub.finalized()).outcome !== 'accepted') return err(P9_ERRNO.EIO)
+        if (isSynthPath(target) || this.#layers?.isReadOnlyPath(target)) return err(P9_ERRNO.EROFS)
+        const st = await this.#stat(target)
+        if (!st) return err(P9_ERRNO.ENOENT)
+
+        // Open-unlinked inode retention: if any open fid still references `target`, detach into `#orphans`!
+        const referencingFids = []
+        for (const f of this.#fids.values()) {
+          if (f.orphanId === undefined && f.open && f.path === target) {
+            referencingFids.push(f)
+          }
+        }
+        if (referencingFids.length > 0 && st.kind === 'file') {
+          const bytes = this.#overlayFiles.has(target)
+            ? (this.#overlayFiles.get(target).bytes ?? new Uint8Array(0)).slice()
+            : ((await this.#readCommittedBytes(target)) ?? new Uint8Array(0))
+          const orphanId = this.#nextOrphanId++
+          this.#orphans.set(orphanId, {
+            bytes,
+            mode: st.mode ?? 0o644,
+            ino: BigInt(st.ino ?? this.#nextSynthIno++),
+            version: Number(st.version ?? 1),
+            refCount: referencingFids.length,
+          })
+          for (const f of referencingFids) {
+            f.orphanId = orphanId
+          }
+        }
+
+        this.#overlayFiles.delete(target)
+        this.#overlayDeleted.add(target)
+        if (!(await this.#maybeAutoFlush())) return err(P9_ERRNO.EIO)
         return encodeP9Message({ type: P9_TYPE.Runlinkat, tag: req.tag })
       }
 
-      case P9_TYPE.Tclunk:
+      case P9_TYPE.Tclunk: {
+        const f = this.#fids.get(req.fid)
+        if (f?.orphanId !== undefined) {
+          const o = this.#orphans.get(f.orphanId)
+          if (o) {
+            o.refCount -= 1
+            if (o.refCount <= 0) {
+              this.#orphans.delete(f.orphanId)
+              this.#locks.delete(`orphan:${f.orphanId}`)
+            }
+          }
+        }
         this.#fids.delete(req.fid)
         return encodeP9Message({ type: P9_TYPE.Rclunk, tag: req.tag })
+      }
 
       default:
         return err(P9_ERRNO.EOPNOTSUPP)

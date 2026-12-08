@@ -6,9 +6,9 @@
 //! so snapshots serialize only ~2 KiB of device/CPU state + dirty RAM page indices!
 
 use crate::cpu::{GuestProfile, PrivMode, RiscvMachine};
-use crate::virtio::VirtioMmioTransport;
+use crate::virtio::{Inflight9pRequest, VirtioGpuResource2d, VirtioMmioTransport};
 
-const SNAP_MAGIC: &[u8; 8] = b"CRVSNP03";
+const SNAP_MAGIC: &[u8; 8] = b"CRVSNP04";
 
 fn push_virtio_transport(out: &mut Vec<u8>, t: &VirtioMmioTransport) {
     push_u64(out, t.driver_features);
@@ -121,6 +121,8 @@ pub fn serialize_device_snapshot(m: &RiscvMachine) -> Vec<u8> {
     push_u64(&mut out, m.stimecmp);
     push_u64(&mut out, m.mcycle);
     push_u64(&mut out, m.minstret);
+    for &c in &m.pmpcfg { push_u64(&mut out, c); }
+    for &a in &m.pmpaddr { push_u64(&mut out, a); }
     match m.reservation {
         Some(a) => { push_u8(&mut out, 1); push_u64(&mut out, a); }
         None => { push_u8(&mut out, 0); push_u64(&mut out, 0); }
@@ -157,8 +159,38 @@ pub fn serialize_device_snapshot(m: &RiscvMachine) -> Vec<u8> {
 
     // Standard VirtIO-MMIO v2 transports (9p, rng, gpu)
     push_virtio_transport(&mut out, &m.virtio_mmio_9p.transport);
+    match &m.virtio_mmio_9p.inflight {
+        Some(req) => {
+            push_u8(&mut out, 1);
+            push_u32(&mut out, req.head as u32);
+            push_bytes(&mut out, &req.request_bytes);
+            push_u32(&mut out, req.resp_descs.len() as u32);
+            for &(addr, len) in &req.resp_descs {
+                push_u64(&mut out, addr);
+                push_u32(&mut out, len);
+            }
+        }
+        None => push_u8(&mut out, 0),
+    }
     push_virtio_transport(&mut out, &m.virtio_mmio_rng.transport);
     push_virtio_transport(&mut out, &m.virtio_mmio_gpu.transport);
+    push_u32(&mut out, m.virtio_mmio_gpu.width);
+    push_u32(&mut out, m.virtio_mmio_gpu.height);
+    push_u32(&mut out, m.virtio_mmio_gpu.scanout_resource_id);
+    push_u64(&mut out, m.virtio_mmio_gpu.frame_seq);
+    push_bytes(&mut out, &m.virtio_mmio_gpu.framebuffer);
+    push_u32(&mut out, m.virtio_mmio_gpu.resources.len() as u32);
+    for (&res_id, res) in &m.virtio_mmio_gpu.resources {
+        push_u32(&mut out, res_id);
+        push_u32(&mut out, res.width);
+        push_u32(&mut out, res.height);
+        push_bytes(&mut out, &res.pixels);
+        push_u32(&mut out, res.backing.len() as u32);
+        for &(addr, len) in &res.backing {
+            push_u64(&mut out, addr);
+            push_u32(&mut out, len);
+        }
+    }
 
     // VirtIO-9P mailbox
     push_u64(&mut out, m.virtio9p.req_addr);
@@ -217,6 +249,8 @@ pub fn restore_device_snapshot(bytes: &[u8]) -> Result<RiscvMachine, &'static st
     m.stimecmp = r.u64()?;
     m.mcycle = r.u64()?;
     m.minstret = r.u64()?;
+    for i in 0..4 { m.pmpcfg[i] = r.u64()?; }
+    for i in 0..16 { m.pmpaddr[i] = r.u64()?; }
     let has_res = r.u8()?;
     let res_val = r.u64()?;
     m.reservation = if has_res != 0 { Some(res_val) } else { None };
@@ -246,8 +280,52 @@ pub fn restore_device_snapshot(bytes: &[u8]) -> Result<RiscvMachine, &'static st
     m.uart.thre_ip = r.u8()? != 0;
 
     read_virtio_transport(&mut r, &mut m.virtio_mmio_9p.transport)?;
+    if r.u8()? != 0 {
+        let head = r.u32()? as u16;
+        let request_bytes = r.bytes()?.to_vec();
+        let nd = r.u32()? as usize;
+        let mut resp_descs = Vec::with_capacity(nd);
+        for _ in 0..nd {
+            let addr = r.u64()?;
+            let len = r.u32()?;
+            resp_descs.push((addr, len));
+        }
+        m.virtio_mmio_9p.inflight = Some(Inflight9pRequest {
+            head,
+            request_bytes,
+            resp_descs,
+        });
+    } else {
+        m.virtio_mmio_9p.inflight = None;
+    }
     read_virtio_transport(&mut r, &mut m.virtio_mmio_rng.transport)?;
     read_virtio_transport(&mut r, &mut m.virtio_mmio_gpu.transport)?;
+    m.virtio_mmio_gpu.width = r.u32()?;
+    m.virtio_mmio_gpu.height = r.u32()?;
+    m.virtio_mmio_gpu.scanout_resource_id = r.u32()?;
+    m.virtio_mmio_gpu.frame_seq = r.u64()?;
+    m.virtio_mmio_gpu.framebuffer = r.bytes()?.to_vec();
+    let nres = r.u32()? as usize;
+    m.virtio_mmio_gpu.resources.clear();
+    for _ in 0..nres {
+        let res_id = r.u32()?;
+        let width = r.u32()?;
+        let height = r.u32()?;
+        let pixels = r.bytes()?.to_vec();
+        let nb = r.u32()? as usize;
+        let mut backing = Vec::with_capacity(nb);
+        for _ in 0..nb {
+            let addr = r.u64()?;
+            let len = r.u32()?;
+            backing.push((addr, len));
+        }
+        m.virtio_mmio_gpu.resources.insert(res_id, VirtioGpuResource2d {
+            width,
+            height,
+            pixels,
+            backing,
+        });
+    }
 
     m.virtio9p.req_addr = r.u64()?;
     m.virtio9p.req_len = r.u32()?;

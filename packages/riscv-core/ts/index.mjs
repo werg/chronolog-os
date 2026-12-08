@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { bytesToHex, decodeUtf8, sha256Sync } from '../../os-runtime/src/bytes.mjs'
+import { bytesToHex, decodeUtf8, sha256Sync, utf8 } from '../../os-runtime/src/bytes.mjs'
 import { runWasiProcess, verifyJetEquivalence } from '@chronolog/materializer'
 import { MerklePageFile } from '@chronolog/records'
 
@@ -296,7 +296,7 @@ export class PersistentNativeRiscvJet {
       dbRoot: ramRoot,
       cas,
       partition,
-      readPartition: partition === 'public' ? 'public' : 'any',
+      allowedReadPartitions: partition === 'public' ? ['public'] : [partition, 'public'],
       pageSize: 65536,
     })
     const totalPages = Math.ceil(pf.byteLength / 65536)
@@ -336,7 +336,7 @@ export class PersistentNativeRiscvJet {
         dbRoot: ramRoot,
         cas,
         partition,
-        readPartition: partition === 'public' ? 'public' : 'any',
+        allowedReadPartitions: partition === 'public' ? ['public'] : [partition, 'public'],
         pageSize: 65536,
       })
       for (const p of decoded.dirtyPages) {
@@ -358,6 +358,66 @@ export class PersistentNativeRiscvJet {
       this._proc.kill()
     }
   }
+}
+
+/**
+ * Save a unified, content-addressed `chronolog-machine-checkpoint/v1` CAS node linking:
+ * - `deviceSnapRoot` (`CRVSNP04`: CPU/CSRs/PMP/CLINT/PLIC/UART/VirtIO-9P-inflight/VirtIO-GPU)
+ * - `ramRoot` (64 KiB `MerklePageFile` sparse guest RAM)
+ * - `bridgeState` (`Virtio9pVfsBridge`: open fids, readSet, unlinked orphans, locks, staged overlay)
+ */
+export async function saveMachineCheckpoint({
+  cas,
+  deviceSnapBytes,
+  ramRoot = null,
+  ramSize = 64 * 1024 * 1024,
+  bridge = null,
+  partition = 'public',
+  metadata = null,
+}) {
+  const deviceSnapRoot = await cas.put(deviceSnapBytes, [], partition)
+  const links = [deviceSnapRoot]
+  if (ramRoot) links.push(ramRoot)
+  const manifest = {
+    format: 'chronolog-machine-checkpoint/v1',
+    deviceSnapRoot,
+    ramRoot,
+    ramSize,
+    bridgeState: bridge ? bridge.exportState() : null,
+    ...(metadata ? { metadata } : {}),
+  }
+  const checkpointRoot = await cas.put(utf8(JSON.stringify(manifest)), links, partition)
+  return { checkpointRoot, deviceSnapRoot, ramRoot, manifest }
+}
+
+/**
+ * Restore a unified `chronolog-machine-checkpoint/v1` CAS node into a `PersistentNativeRiscvJet`
+ * and optional `Virtio9pVfsBridge` (preserving open file descriptors, orphans, and staged overlay!).
+ */
+export async function restoreMachineCheckpoint({
+  cas,
+  checkpointRoot,
+  jet,
+  bridge = null,
+  partition = 'public',
+}) {
+  const node = await cas.get(checkpointRoot, partition)
+  if (!node) throw new Error(`MACHINE_CHECKPOINT_MISSING:${checkpointRoot}`)
+  const manifest = JSON.parse(decodeUtf8(node.bytes))
+  if (manifest.format !== 'chronolog-machine-checkpoint/v1') {
+    throw new Error(`MACHINE_CHECKPOINT_BAD_FORMAT:${manifest.format}`)
+  }
+  await jet.restoreFromCasSnapshot({
+    cas,
+    deviceSnapRoot: manifest.deviceSnapRoot,
+    ramRoot: manifest.ramRoot,
+    ramSize: manifest.ramSize ?? 64 * 1024 * 1024,
+    partition,
+  })
+  if (bridge && manifest.bridgeState) {
+    bridge.restoreState(manifest.bridgeState)
+  }
+  return manifest
 }
 
 export { verifyJetEquivalence }

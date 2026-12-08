@@ -17,6 +17,12 @@ export function bytesToHex(b) {
   return out
 }
 
+export function hexToBytes(hex) {
+  const out = new Uint8Array(hex.length / 2)
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  return out
+}
+
 export function sha256Sync(b) {
   return new Uint8Array(createHash('sha256').update(b).digest())
 }
