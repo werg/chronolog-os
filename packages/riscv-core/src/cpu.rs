@@ -7,6 +7,10 @@ use crate::devices::{
     CLINT_BASE, IRQ_UART, IRQ_VIRTIO_9P, IRQ_VMGENID, PLIC_BASE,
     TEST_FINISHER_BASE, UART_BASE, VIRTIO_9P_BASE, VMGENID_BASE,
 };
+use crate::fp::{
+    self, canon_f32, canon_f64, is_snan_f32, is_snan_f64, resolve_rm, unbox_f32_bits,
+    CANONICAL_F32_NAN, CANONICAL_F64_NAN, FFLAG_NV,
+};
 use crate::memory::{PagedMemory, RAM_BASE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,11 +65,14 @@ const CSR_FCSR: u16 = 0x003;
 const CSR_SSTATUS: u16 = 0x100;
 const CSR_SIE: u16 = 0x104;
 const CSR_STVEC: u16 = 0x105;
+const CSR_SCOUNTEREN: u16 = 0x106;
+const CSR_SENVCFG: u16 = 0x10a;
 const CSR_SSCRATCH: u16 = 0x140;
 const CSR_SEPC: u16 = 0x141;
 const CSR_SCAUSE: u16 = 0x142;
 const CSR_STVAL: u16 = 0x143;
 const CSR_SIP: u16 = 0x144;
+const CSR_STIMECMP: u16 = 0x14d;
 const CSR_SATP: u16 = 0x180;
 const CSR_MSTATUS: u16 = 0x300;
 const CSR_MISA: u16 = 0x301;
@@ -73,6 +80,9 @@ const CSR_MEDELEG: u16 = 0x302;
 const CSR_MIDELEG: u16 = 0x303;
 const CSR_MIE: u16 = 0x304;
 const CSR_MTVEC: u16 = 0x305;
+const CSR_MCOUNTEREN: u16 = 0x306;
+const CSR_MENVCFG: u16 = 0x30a;
+const CSR_MCOUNTINHIBIT: u16 = 0x320;
 const CSR_MSCRATCH: u16 = 0x340;
 const CSR_MEPC: u16 = 0x341;
 const CSR_MCAUSE: u16 = 0x342;
@@ -83,29 +93,37 @@ const CSR_MINSTRET: u16 = 0xb02;
 const CSR_CYCLE: u16 = 0xc00;
 const CSR_TIME: u16 = 0xc01;
 const CSR_INSTRET: u16 = 0xc02;
+const CSR_MVENDORID: u16 = 0xf11;
+const CSR_MARCHID: u16 = 0xf12;
+const CSR_MIMPID: u16 = 0xf13;
 const CSR_MHARTID: u16 = 0xf14;
+const CSR_MCONFIGPTR: u16 = 0xf15;
+
+const TLB_SIZE: usize = 256;
+
+#[derive(Clone, Copy, Debug)]
+struct TlbEntry {
+    vpn: u64,
+    ppn: u64,
+    gen: u32,
+    mode: u8,
+    /// Bit 0: fetch, Bit 1: load, Bit 2: store
+    perms: u8,
+}
+
+impl Default for TlbEntry {
+    fn default() -> Self {
+        Self { vpn: 0, ppn: 0, gen: 0, mode: 0, perms: 0 }
+    }
+}
 
 const SSTATUS_MASK: u64 = 0x0000_0003_000d_e122;
 const SIP_MASK: u64 = 0x222;
-const CANONICAL_F32_NAN: u32 = 0x7fc0_0000;
-const CANONICAL_F64_NAN: u64 = 0x7ff8_0000_0000_0000;
 
 #[inline]
 fn sext(val: u64, bits: u32) -> u64 {
     let shift = 64 - bits;
     ((val << shift) as i64 >> shift) as u64
-}
-
-#[inline]
-fn canon_f64(v: f64) -> u64 {
-    if v.is_nan() { CANONICAL_F64_NAN } else { v.to_bits() }
-}
-
-#[inline]
-fn canon_f32(v: f32) -> u64 {
-    let bits = if v.is_nan() { CANONICAL_F32_NAN } else { v.to_bits() };
-    // NaN-boxing for RV64D
-    0xffff_ffff_0000_0000u64 | (bits as u64)
 }
 
 #[derive(Clone, Debug)]
@@ -132,11 +150,21 @@ pub struct RiscvMachine {
     pub scause: u64,
     pub stval: u64,
     pub satp: u64,
+    pub mcounteren: u64,
+    pub scounteren: u64,
+    pub menvcfg: u64,
+    pub senvcfg: u64,
+    pub mcountinhibit: u64,
+    pub stimecmp: u64,
+    pub pmpcfg: [u64; 4],
+    pub pmpaddr: [u64; 16],
     pub mcycle: u64,
     pub minstret: u64,
     pub reservation: Option<u64>,
     pub halted: Option<i32>,
     pub wfi: bool,
+    tlb: [TlbEntry; TLB_SIZE],
+    tlb_gen: u32,
     pub mem: PagedMemory,
     pub clint: Clint,
     pub plic: Plic,
@@ -173,11 +201,21 @@ impl RiscvMachine {
             scause: 0,
             stval: 0,
             satp: 0,
+            mcounteren: 0,
+            scounteren: 0,
+            menvcfg: 0,
+            senvcfg: 0,
+            mcountinhibit: 0,
+            stimecmp: u64::MAX,
+            pmpcfg: [0; 4],
+            pmpaddr: [0; 16],
             mcycle: 0,
             minstret: 0,
             reservation: None,
             halted: None,
             wfi: false,
+            tlb: [TlbEntry::default(); TLB_SIZE],
+            tlb_gen: 1,
             mem: PagedMemory::new(ram_size),
             clint: Clint::new(),
             plic: Plic::new(),
@@ -243,7 +281,16 @@ impl RiscvMachine {
         std::mem::take(&mut self.uart.tx)
     }
 
-    /// Translate virtual address through Sv39 3-level page table (when S/U mode and satp.MODE == 8).
+    #[inline]
+    pub fn flush_tlb(&mut self) {
+        self.tlb_gen = self.tlb_gen.wrapping_add(1);
+        if self.tlb_gen == 0 {
+            self.tlb = [TlbEntry::default(); TLB_SIZE];
+            self.tlb_gen = 1;
+        }
+    }
+
+    /// Translate virtual address through Sv39 3-level page table with 256-entry Software TLB.
     fn translate(&mut self, vaddr: u64, kind: AccessKind) -> Result<u64, (u64, u64)> {
         if self.is_rv32() {
             return Ok(vaddr & 0xffff_ffff);
@@ -265,6 +312,20 @@ impl RiscvMachine {
         if satp_mode != 8 {
             return Err((pf_cause, vaddr));
         }
+
+        // Fast-path Software TLB lookup
+        let vpn_full = vaddr >> 12;
+        let perm_bit: u8 = match kind {
+            AccessKind::Fetch => 1,
+            AccessKind::Load => 2,
+            AccessKind::Store => 4,
+        };
+        let slot = (vpn_full as usize) & (TLB_SIZE - 1);
+        let ent = self.tlb[slot];
+        if ent.gen == self.tlb_gen && ent.vpn == vpn_full && ent.mode == (eff_mode as u8) && (ent.perms & perm_bit) != 0 {
+            return Ok((ent.ppn << 12) | (vaddr & 0xfff));
+        }
+
         // Sv39 canonical check: bits 63..39 must equal bit 38
         let sign_ext = ((vaddr as i64) << 25 >> 25) as u64;
         if sign_ext != vaddr {
@@ -311,15 +372,28 @@ impl RiscvMachine {
                 // Update A/D bits deterministically
                 let need_a = (pte & 64) == 0;
                 let need_d = matches!(kind, AccessKind::Store) && (pte & 128) == 0;
+                let mut cur_pte = pte;
                 if need_a || need_d {
-                    let mut new_pte = pte | 64;
+                    cur_pte |= 64;
                     if matches!(kind, AccessKind::Store) {
-                        new_pte |= 128;
+                        cur_pte |= 128;
                     }
-                    let _ = self.mem.write_u64(pte_addr, new_pte);
+                    let _ = self.mem.write_u64(pte_addr, cur_pte);
                 }
                 let page_mask = (1u64 << (12 + level * 9)) - 1;
                 let paddr = ((ppn_all << 12) & !page_mask) | (vaddr & page_mask);
+                // Populate TLB entry (only cache store permission once D bit is set!)
+                let mut perms = 0u8;
+                if x { perms |= 1; }
+                if r || (mxr && x) { perms |= 2; }
+                if w && (cur_pte & 128) != 0 { perms |= 4; }
+                self.tlb[slot] = TlbEntry {
+                    vpn: vpn_full,
+                    ppn: paddr >> 12,
+                    gen: self.tlb_gen,
+                    mode: eff_mode as u8,
+                    perms,
+                };
                 return Ok(paddr);
             }
             a = ((pte >> 10) & 0x0000_0fff_ffff_ffff) << 12;
@@ -396,21 +470,48 @@ impl RiscvMachine {
     }
 
     fn load(&mut self, vaddr: u64, size: usize) -> Result<u64, (u64, u64)> {
-        let paddr = self.translate(vaddr, AccessKind::Load)?;
-        self.bus_read(paddr, size).map_err(|_| (5u64, vaddr))
+        if ((vaddr & 0xfff) as usize) + size <= 0x1000 {
+            let paddr = self.translate(vaddr, AccessKind::Load)?;
+            return self.bus_read(paddr, size).map_err(|_| (5u64, vaddr));
+        }
+        // Cross-4KiB-page unaligned load: translate each byte cleanly
+        let mut out = 0u64;
+        for i in 0..size {
+            let paddr = self.translate(vaddr.wrapping_add(i as u64), AccessKind::Load)?;
+            let b = self.bus_read(paddr, 1).map_err(|_| (5u64, vaddr.wrapping_add(i as u64)))?;
+            out |= (b & 0xff) << (i * 8);
+        }
+        Ok(out)
     }
 
     fn store(&mut self, vaddr: u64, size: usize, val: u64) -> Result<(), (u64, u64)> {
-        let paddr = self.translate(vaddr, AccessKind::Store)?;
-        self.bus_write(paddr, size, val).map_err(|_| (7u64, vaddr))
+        if ((vaddr & 0xfff) as usize) + size <= 0x1000 {
+            let paddr = self.translate(vaddr, AccessKind::Store)?;
+            return self.bus_write(paddr, size, val).map_err(|_| (7u64, vaddr));
+        }
+        // Cross-4KiB-page unaligned store: verify both pages before mutating to keep traps atomic
+        let mut paddrs = [0u64; 8];
+        for i in 0..size {
+            paddrs[i] = self.translate(vaddr.wrapping_add(i as u64), AccessKind::Store)?;
+        }
+        for i in 0..size {
+            let byte = (val >> (i * 8)) & 0xff;
+            self.bus_write(paddrs[i], 1, byte).map_err(|_| (7u64, vaddr.wrapping_add(i as u64)))?;
+        }
+        Ok(())
     }
 
     fn effective_mip(&self) -> u64 {
         let mut ip = self.mip;
         if self.clint.msip != 0 { ip |= 1 << 3; } else { ip &= !(1 << 3); }
         if self.clint.timer_pending() { ip |= 1 << 7; } else { ip &= !(1 << 7); }
+        // Sstc extension: when menvcfg.STCE (bit 63) is set, stimecmp drives STIP (bit 5) directly
+        if ((self.menvcfg >> 63) & 1) != 0 {
+            if self.clint.mtime >= self.stimecmp { ip |= 1 << 5; } else { ip &= !(1 << 5); }
+        }
         if self.plic.m_ext_pending() { ip |= 1 << 11; } else { ip &= !(1 << 11); }
-        if self.plic.s_ext_pending() { ip |= 1 << 9; } else { ip &= !(1 << 9); }
+        // SEIP is logical OR of software-writable mip.SEIP and PLIC supervisor external interrupt
+        if self.plic.s_ext_pending() { ip |= 1 << 9; }
         ip
     }
 
@@ -422,11 +523,14 @@ impl RiscvMachine {
             CSR_SSTATUS => self.mstatus & SSTATUS_MASK,
             CSR_SIE => self.mie & self.mideleg,
             CSR_STVEC => self.stvec,
+            CSR_SCOUNTEREN => self.scounteren,
+            CSR_SENVCFG => self.senvcfg,
             CSR_SSCRATCH => self.sscratch,
             CSR_SEPC => self.sepc,
             CSR_SCAUSE => self.scause,
             CSR_STVAL => self.stval,
             CSR_SIP => self.effective_mip() & self.mideleg,
+            CSR_STIMECMP => self.stimecmp,
             CSR_SATP => self.satp,
             CSR_MSTATUS => self.mstatus,
             CSR_MISA => match self.profile {
@@ -439,15 +543,20 @@ impl RiscvMachine {
             CSR_MIDELEG => self.mideleg,
             CSR_MIE => self.mie,
             CSR_MTVEC => self.mtvec,
+            CSR_MCOUNTEREN => self.mcounteren,
+            CSR_MENVCFG => self.menvcfg,
+            CSR_MCOUNTINHIBIT => self.mcountinhibit,
             CSR_MSCRATCH => self.mscratch,
             CSR_MEPC => self.mepc,
             CSR_MCAUSE => self.mcause,
             CSR_MTVAL => self.mtval,
             CSR_MIP => self.effective_mip(),
+            0x3a0..=0x3a3 => self.pmpcfg[(addr - 0x3a0) as usize],
+            0x3b0..=0x3bf => self.pmpaddr[(addr - 0x3b0) as usize],
             CSR_MCYCLE | CSR_CYCLE => self.mcycle,
             CSR_TIME => self.clint.mtime,
             CSR_MINSTRET | CSR_INSTRET => self.minstret,
-            CSR_MHARTID => 0,
+            CSR_MVENDORID | CSR_MARCHID | CSR_MIMPID | CSR_MHARTID | CSR_MCONFIGPTR => 0,
             _ => 0,
         }
     }
@@ -457,25 +566,50 @@ impl RiscvMachine {
             CSR_FFLAGS => self.fcsr = (self.fcsr & !0x1f) | ((val as u32) & 0x1f),
             CSR_FRM => self.fcsr = (self.fcsr & !0xe0) | (((val as u32) & 0x7) << 5),
             CSR_FCSR => self.fcsr = (val as u32) & 0xff,
-            CSR_SSTATUS => self.mstatus = (self.mstatus & !SSTATUS_MASK) | (val & SSTATUS_MASK),
+            CSR_SSTATUS => {
+                let prev = self.mstatus;
+                self.mstatus = (self.mstatus & !SSTATUS_MASK) | (val & SSTATUS_MASK);
+                if ((prev ^ self.mstatus) & ((1 << 18) | (1 << 19))) != 0 {
+                    self.flush_tlb();
+                }
+            }
             CSR_SIE => self.mie = (self.mie & !self.mideleg) | (val & self.mideleg),
             CSR_STVEC => self.stvec = val,
+            CSR_SCOUNTEREN => self.scounteren = val,
+            CSR_SENVCFG => self.senvcfg = val,
             CSR_SSCRATCH => self.sscratch = val,
             CSR_SEPC => self.sepc = val & !1,
             CSR_SCAUSE => self.scause = val,
             CSR_STVAL => self.stval = val,
             CSR_SIP => self.mip = (self.mip & !(self.mideleg & SIP_MASK)) | (val & self.mideleg & SIP_MASK),
-            CSR_SATP => self.satp = val,
-            CSR_MSTATUS => self.mstatus = val,
+            CSR_STIMECMP => self.stimecmp = val,
+            CSR_SATP => {
+                if self.satp != val {
+                    self.satp = val;
+                    self.flush_tlb();
+                }
+            }
+            CSR_MSTATUS => {
+                let prev = self.mstatus;
+                self.mstatus = val;
+                if ((prev ^ self.mstatus) & ((1 << 17) | (1 << 18) | (1 << 19))) != 0 {
+                    self.flush_tlb();
+                }
+            }
             CSR_MEDELEG => self.medeleg = val,
             CSR_MIDELEG => self.mideleg = val,
             CSR_MIE => self.mie = val,
             CSR_MTVEC => self.mtvec = val,
+            CSR_MCOUNTEREN => self.mcounteren = val,
+            CSR_MENVCFG => self.menvcfg = val,
+            CSR_MCOUNTINHIBIT => self.mcountinhibit = val,
             CSR_MSCRATCH => self.mscratch = val,
             CSR_MEPC => self.mepc = val & !1,
             CSR_MCAUSE => self.mcause = val,
             CSR_MTVAL => self.mtval = val,
             CSR_MIP => self.mip = (self.mip & !SIP_MASK) | (val & SIP_MASK),
+            0x3a0..=0x3a3 => self.pmpcfg[(addr - 0x3a0) as usize] = val,
+            0x3b0..=0x3bf => self.pmpaddr[(addr - 0x3b0) as usize] = val,
             CSR_MCYCLE => self.mcycle = val,
             CSR_MINSTRET => self.minstret = val,
             _ => {}
@@ -563,12 +697,12 @@ impl RiscvMachine {
                 continue;
             }
             if self.wfi {
-                let wake_at_mtime = if self.clint.mtimecmp != u64::MAX {
-                    Some(self.clint.mtimecmp)
+                if (self.effective_mip() & self.mie) != 0 {
+                    self.wfi = false;
                 } else {
-                    None
-                };
-                return StopReason::WfiWait { wake_at_mtime };
+                    let wake_at_mtime = self.next_timer_wake();
+                    return StopReason::WfiWait { wake_at_mtime };
+                }
             }
 
             let fetch_pc = self.pc;
@@ -636,12 +770,12 @@ impl RiscvMachine {
                 };
             }
             if self.wfi {
-                let wake_at_mtime = if self.clint.mtimecmp != u64::MAX {
-                    Some(self.clint.mtimecmp)
+                if (self.effective_mip() & self.mie) != 0 {
+                    self.wfi = false;
                 } else {
-                    None
-                };
-                return StopReason::WfiWait { wake_at_mtime };
+                    let wake_at_mtime = self.next_timer_wake();
+                    return StopReason::WfiWait { wake_at_mtime };
+                }
             }
         }
         StopReason::CycleBudgetExhausted
@@ -906,6 +1040,39 @@ impl RiscvMachine {
                 }
                 self.pc = next_pc;
             }
+            // FMADD / FMSUB / FNMSUB / FNMADD (RV64FD fused multiply-add with exact fflags)
+            0x43 | 0x47 | 0x4b | 0x4f if !self.is_rv32() => {
+                let rs3 = ((inst >> 27) & 0x1f) as usize;
+                let fmt = (inst >> 25) & 0x3;
+                let neg_prod = matches!(opcode, 0x4b | 0x4f);
+                let neg_c = matches!(opcode, 0x47 | 0x4f);
+                match fmt {
+                    0 => {
+                        let (res, flags) = fp::fma_f32(
+                            unbox_f32_bits(self.f[rs1]),
+                            unbox_f32_bits(self.f[rs2]),
+                            unbox_f32_bits(self.f[rs3]),
+                            neg_prod,
+                            neg_c,
+                        );
+                        self.f[rd] = res;
+                        self.fcsr |= flags;
+                    }
+                    1 => {
+                        let (res, flags) = fp::fma_f64(
+                            self.f[rs1],
+                            self.f[rs2],
+                            self.f[rs3],
+                            neg_prod,
+                            neg_c,
+                        );
+                        self.f[rd] = res;
+                        self.fcsr |= flags;
+                    }
+                    _ => return Err((2, inst as u64)),
+                }
+                self.pc = next_pc;
+            }
             // OP-FP (RV64FD canonical IEEE-754)
             0x53 if !self.is_rv32() => {
                 self.exec_fp(inst, rd, rs1, rs2, funct3, funct7)?;
@@ -940,6 +1107,9 @@ impl RiscvMachine {
                             self.mstatus |= 1 << 7;
                             let mpp = ((self.mstatus >> 11) & 3) as u8;
                             self.mode = PrivMode::from_u8(mpp);
+                            if self.mode != PrivMode::Machine {
+                                self.mstatus &= !(1 << 17); // Clear MPRV when leaving M-mode
+                            }
                             self.mstatus &= !(3 << 11);
                             self.pc = self.mepc;
                         }
@@ -950,6 +1120,7 @@ impl RiscvMachine {
                             self.mstatus |= 1 << 5;
                             let spp = ((self.mstatus >> 8) & 1) as u8;
                             self.mode = if spp == 1 { PrivMode::Supervisor } else { PrivMode::User };
+                            self.mstatus &= !(1 << 17); // Clear MPRV on SRET
                             self.mstatus &= !(1 << 8);
                             self.pc = self.sepc;
                         }
@@ -959,7 +1130,8 @@ impl RiscvMachine {
                             self.pc = next_pc;
                         }
                         _ if funct7 == 0x09 => {
-                            // SFENCE.VMA (no-op without TLB cache; strictly coherent!)
+                            // SFENCE.VMA: flush software TLB
+                            self.flush_tlb();
                             self.pc = next_pc;
                         }
                         _ => return Err((2, inst as u64)),
@@ -1020,53 +1192,156 @@ impl RiscvMachine {
         }
     }
 
+    fn next_timer_wake(&self) -> Option<u64> {
+        let mut wake: Option<u64> = None;
+        if self.clint.mtimecmp != u64::MAX {
+            wake = Some(self.clint.mtimecmp);
+        }
+        if ((self.menvcfg >> 63) & 1) != 0 && self.stimecmp != u64::MAX {
+            wake = Some(match wake {
+                Some(w) => w.min(self.stimecmp),
+                None => self.stimecmp,
+            });
+        }
+        wake
+    }
+
     fn exec_fp(&mut self, inst: u32, rd: usize, rs1: usize, rs2: usize, funct3: u32, funct7: u32) -> Result<(), (u64, u64)> {
-        let f1_s = f32::from_bits(self.f[rs1] as u32);
-        let f2_s = f32::from_bits(self.f[rs2] as u32);
-        let f1_d = f64::from_bits(self.f[rs1]);
-        let f2_d = f64::from_bits(self.f[rs2]);
+        let f1_s_bits = unbox_f32_bits(self.f[rs1]);
+        let f2_s_bits = unbox_f32_bits(self.f[rs2]);
+        let f1_s = f32::from_bits(f1_s_bits);
+        let f2_s = f32::from_bits(f2_s_bits);
+        let f1_d_bits = self.f[rs1];
+        let f2_d_bits = self.f[rs2];
+        let f1_d = f64::from_bits(f1_d_bits);
+        let f2_d = f64::from_bits(f2_d_bits);
+        let rm = resolve_rm(funct3, self.fcsr);
         match funct7 {
-            0x00 => self.f[rd] = canon_f32(f1_s + f2_s),
-            0x04 => self.f[rd] = canon_f32(f1_s - f2_s),
-            0x08 => self.f[rd] = canon_f32(f1_s * f2_s),
-            0x0c => self.f[rd] = canon_f32(f1_s / f2_s),
-            0x2c => self.f[rd] = canon_f32(f1_s.sqrt()),
-            0x01 => self.f[rd] = canon_f64(f1_d + f2_d),
-            0x05 => self.f[rd] = canon_f64(f1_d - f2_d),
-            0x09 => self.f[rd] = canon_f64(f1_d * f2_d),
-            0x0d => self.f[rd] = canon_f64(f1_d / f2_d),
-            0x2d => self.f[rd] = canon_f64(f1_d.sqrt()),
-            0x20 => self.f[rd] = canon_f32(f1_d as f32), // FCVT.S.D
-            0x21 => self.f[rd] = canon_f64(f1_s as f64), // FCVT.D.S
-            0x60 => {
-                // FCVT.{W,WU,L,LU}.S
-                let v = match rs2 {
-                    0 => sext((f1_s as i32) as u64, 32),
-                    1 => sext((f1_s as u32) as u64, 32),
-                    2 => (f1_s as i64) as u64,
-                    3 => f1_s as u64,
+            0x00 => { let (r, fl) = fp::fadd_f32(f1_s_bits, f2_s_bits); self.f[rd] = r; self.fcsr |= fl; }
+            0x04 => { let (r, fl) = fp::fadd_f32(f1_s_bits, f2_s_bits ^ 0x8000_0000); self.f[rd] = r; self.fcsr |= fl; }
+            0x08 => { let (r, fl) = fp::fmul_f32(f1_s_bits, f2_s_bits); self.f[rd] = r; self.fcsr |= fl; }
+            0x0c => { let (r, fl) = fp::fdiv_f32(f1_s_bits, f2_s_bits); self.f[rd] = r; self.fcsr |= fl; }
+            0x2c => { let (r, fl) = fp::fsqrt_f32(f1_s_bits); self.f[rd] = r; self.fcsr |= fl; }
+            0x01 => { let (r, fl) = fp::fadd_f64(f1_d_bits, f2_d_bits); self.f[rd] = r; self.fcsr |= fl; }
+            0x05 => { let (r, fl) = fp::fadd_f64(f1_d_bits, f2_d_bits ^ (1u64 << 63)); self.f[rd] = r; self.fcsr |= fl; }
+            0x09 => { let (r, fl) = fp::fmul_f64(f1_d_bits, f2_d_bits); self.f[rd] = r; self.fcsr |= fl; }
+            0x0d => { let (r, fl) = fp::fdiv_f64(f1_d_bits, f2_d_bits); self.f[rd] = r; self.fcsr |= fl; }
+            0x2d => { let (r, fl) = fp::fsqrt_f64(f1_d_bits); self.f[rd] = r; self.fcsr |= fl; }
+            // FSGNJ / FSGNJN / FSGNJX (.S)
+            0x10 => {
+                let sign = match funct3 {
+                    0 => f2_s_bits & 0x8000_0000,
+                    1 => (!f2_s_bits) & 0x8000_0000,
+                    2 => (f1_s_bits ^ f2_s_bits) & 0x8000_0000,
                     _ => return Err((2, inst as u64)),
                 };
+                self.f[rd] = 0xffff_ffff_0000_0000u64 | (((f1_s_bits & 0x7fff_ffff) | sign) as u64);
+            }
+            // FSGNJ / FSGNJN / FSGNJX (.D)
+            0x11 => {
+                let sign = match funct3 {
+                    0 => f2_d_bits & (1u64 << 63),
+                    1 => (!f2_d_bits) & (1u64 << 63),
+                    2 => (f1_d_bits ^ f2_d_bits) & (1u64 << 63),
+                    _ => return Err((2, inst as u64)),
+                };
+                self.f[rd] = (f1_d_bits & !(1u64 << 63)) | sign;
+            }
+            // FMIN.S / FMAX.S
+            0x14 => {
+                if is_snan_f32(f1_s_bits) || is_snan_f32(f2_s_bits) {
+                    self.fcsr |= FFLAG_NV;
+                }
+                let res = match funct3 {
+                    0 => {
+                        if f1_s.is_nan() && f2_s.is_nan() { f32::from_bits(CANONICAL_F32_NAN) }
+                        else if f1_s.is_nan() { f2_s }
+                        else if f2_s.is_nan() { f1_s }
+                        else if f1_s == 0.0 && f2_s == 0.0 {
+                            if (f1_s_bits & 0x8000_0000) != 0 { f1_s } else { f2_s }
+                        } else if f1_s < f2_s { f1_s } else { f2_s }
+                    }
+                    1 => {
+                        if f1_s.is_nan() && f2_s.is_nan() { f32::from_bits(CANONICAL_F32_NAN) }
+                        else if f1_s.is_nan() { f2_s }
+                        else if f2_s.is_nan() { f1_s }
+                        else if f1_s == 0.0 && f2_s == 0.0 {
+                            if (f1_s_bits & 0x8000_0000) == 0 { f1_s } else { f2_s }
+                        } else if f1_s > f2_s { f1_s } else { f2_s }
+                    }
+                    _ => return Err((2, inst as u64)),
+                };
+                self.f[rd] = canon_f32(res);
+            }
+            // FMIN.D / FMAX.D
+            0x15 => {
+                if is_snan_f64(f1_d_bits) || is_snan_f64(f2_d_bits) {
+                    self.fcsr |= FFLAG_NV;
+                }
+                let res = match funct3 {
+                    0 => {
+                        if f1_d.is_nan() && f2_d.is_nan() { f64::from_bits(CANONICAL_F64_NAN) }
+                        else if f1_d.is_nan() { f2_d }
+                        else if f2_d.is_nan() { f1_d }
+                        else if f1_d == 0.0 && f2_d == 0.0 {
+                            if (f1_d_bits & (1u64 << 63)) != 0 { f1_d } else { f2_d }
+                        } else if f1_d < f2_d { f1_d } else { f2_d }
+                    }
+                    1 => {
+                        if f1_d.is_nan() && f2_d.is_nan() { f64::from_bits(CANONICAL_F64_NAN) }
+                        else if f1_d.is_nan() { f2_d }
+                        else if f2_d.is_nan() { f1_d }
+                        else if f1_d == 0.0 && f2_d == 0.0 {
+                            if (f1_d_bits & (1u64 << 63)) == 0 { f1_d } else { f2_d }
+                        } else if f1_d > f2_d { f1_d } else { f2_d }
+                    }
+                    _ => return Err((2, inst as u64)),
+                };
+                self.f[rd] = canon_f64(res);
+            }
+            0x20 => {
+                if is_snan_f64(f1_d_bits) { self.fcsr |= FFLAG_NV; }
+                let s = f1_d as f32;
+                if f1_d.is_finite() && (s.is_infinite() || (s as f64) != f1_d) { self.fcsr |= fp::FFLAG_NX; }
+                self.f[rd] = canon_f32(s); // FCVT.S.D
+            }
+            0x21 => {
+                if is_snan_f32(f1_s_bits) { self.fcsr |= FFLAG_NV; }
+                self.f[rd] = canon_f64(f1_s as f64); // FCVT.D.S
+            }
+            0x60 => {
+                // FCVT.{W,WU,L,LU}.S with exact rounding mode & fflags
+                let snan = is_snan_f32(f1_s_bits);
+                let (v, fl) = match rs2 {
+                    0 => { let (r, f) = fp::fcvt_to_i32(f1_s as f64, snan, rm); (sext(r as u64, 32), f) }
+                    1 => { let (r, f) = fp::fcvt_to_u32(f1_s as f64, snan, rm); (sext(r as u64, 32), f) }
+                    2 => { let (r, f) = fp::fcvt_to_i64(f1_s as f64, snan, rm); (r as u64, f) }
+                    3 => { let (r, f) = fp::fcvt_to_u64(f1_s as f64, snan, rm); (r, f) }
+                    _ => return Err((2, inst as u64)),
+                };
+                self.fcsr |= fl;
                 self.write_x(rd, v);
             }
             0x61 => {
-                // FCVT.{W,WU,L,LU}.D
-                let v = match rs2 {
-                    0 => sext((f1_d as i32) as u64, 32),
-                    1 => sext((f1_d as u32) as u64, 32),
-                    2 => (f1_d as i64) as u64,
-                    3 => f1_d as u64,
+                // FCVT.{W,WU,L,LU}.D with exact rounding mode & fflags
+                let snan = is_snan_f64(f1_d_bits);
+                let (v, fl) = match rs2 {
+                    0 => { let (r, f) = fp::fcvt_to_i32(f1_d, snan, rm); (sext(r as u64, 32), f) }
+                    1 => { let (r, f) = fp::fcvt_to_u32(f1_d, snan, rm); (sext(r as u64, 32), f) }
+                    2 => { let (r, f) = fp::fcvt_to_i64(f1_d, snan, rm); (r as u64, f) }
+                    3 => { let (r, f) = fp::fcvt_to_u64(f1_d, snan, rm); (r, f) }
                     _ => return Err((2, inst as u64)),
                 };
+                self.fcsr |= fl;
                 self.write_x(rd, v);
             }
             0x68 => {
                 // FCVT.S.{W,WU,L,LU}
                 self.f[rd] = match rs2 {
-                    0 => canon_f32((self.x[rs1] as i32) as f32),
-                    1 => canon_f32((self.x[rs1] as u32) as f32),
-                    2 => canon_f32((self.x[rs1] as i64) as f32),
-                    3 => canon_f32(self.x[rs1] as f32),
+                    0 => { let r = (self.x[rs1] as i32) as f32; if (r as i64) != (self.x[rs1] as i32 as i64) { self.fcsr |= fp::FFLAG_NX; } canon_f32(r) }
+                    1 => { let r = (self.x[rs1] as u32) as f32; if (r as u64) != (self.x[rs1] as u32 as u64) { self.fcsr |= fp::FFLAG_NX; } canon_f32(r) }
+                    2 => { let r = (self.x[rs1] as i64) as f32; if (r as i128) != (self.x[rs1] as i64 as i128) { self.fcsr |= fp::FFLAG_NX; } canon_f32(r) }
+                    3 => { let r = self.x[rs1] as f32; if (r as u128) != (self.x[rs1] as u128) { self.fcsr |= fp::FFLAG_NX; } canon_f32(r) }
                     _ => return Err((2, inst as u64)),
                 };
             }
@@ -1075,29 +1350,49 @@ impl RiscvMachine {
                 self.f[rd] = match rs2 {
                     0 => canon_f64((self.x[rs1] as i32) as f64),
                     1 => canon_f64((self.x[rs1] as u32) as f64),
-                    2 => canon_f64((self.x[rs1] as i64) as f64),
-                    3 => canon_f64(self.x[rs1] as f64),
+                    2 => { let r = (self.x[rs1] as i64) as f64; if (r as i128) != (self.x[rs1] as i64 as i128) { self.fcsr |= fp::FFLAG_NX; } canon_f64(r) }
+                    3 => { let r = self.x[rs1] as f64; if (r as u128) != (self.x[rs1] as u128) { self.fcsr |= fp::FFLAG_NX; } canon_f64(r) }
                     _ => return Err((2, inst as u64)),
                 };
             }
             0x70 if funct3 == 0 => self.write_x(rd, sext(self.f[rs1] & 0xffff_ffff, 32)), // FMV.X.W
-            0x71 if funct3 == 0 => self.write_x(rd, self.f[rs1]), // FMV.X.D
+            0x70 if funct3 == 1 => self.write_x(rd, fclass_f32(f1_s_bits)),               // FCLASS.S
+            0x71 if funct3 == 0 => self.write_x(rd, self.f[rs1]),                        // FMV.X.D
+            0x71 if funct3 == 1 => self.write_x(rd, fclass_f64(f1_d_bits)),              // FCLASS.D
             0x78 if funct3 == 0 => self.f[rd] = 0xffff_ffff_0000_0000 | (self.x[rs1] & 0xffff_ffff), // FMV.W.X
-            0x79 if funct3 == 0 => self.f[rd] = self.x[rs1], // FMV.D.X
+            0x79 if funct3 == 0 => self.f[rd] = self.x[rs1],                             // FMV.D.X
             0x50 => {
                 let b = match funct3 {
-                    2 => f1_s == f2_s,
-                    1 => f1_s < f2_s,
-                    0 => f1_s <= f2_s,
+                    2 => {
+                        if is_snan_f32(f1_s_bits) || is_snan_f32(f2_s_bits) { self.fcsr |= FFLAG_NV; }
+                        f1_s == f2_s
+                    }
+                    1 => {
+                        if f1_s.is_nan() || f2_s.is_nan() { self.fcsr |= FFLAG_NV; }
+                        f1_s < f2_s
+                    }
+                    0 => {
+                        if f1_s.is_nan() || f2_s.is_nan() { self.fcsr |= FFLAG_NV; }
+                        f1_s <= f2_s
+                    }
                     _ => return Err((2, inst as u64)),
                 };
                 self.write_x(rd, if b { 1 } else { 0 });
             }
             0x51 => {
                 let b = match funct3 {
-                    2 => f1_d == f2_d,
-                    1 => f1_d < f2_d,
-                    0 => f1_d <= f2_d,
+                    2 => {
+                        if is_snan_f64(f1_d_bits) || is_snan_f64(f2_d_bits) { self.fcsr |= FFLAG_NV; }
+                        f1_d == f2_d
+                    }
+                    1 => {
+                        if f1_d.is_nan() || f2_d.is_nan() { self.fcsr |= FFLAG_NV; }
+                        f1_d < f2_d
+                    }
+                    0 => {
+                        if f1_d.is_nan() || f2_d.is_nan() { self.fcsr |= FFLAG_NV; }
+                        f1_d <= f2_d
+                    }
                     _ => return Err((2, inst as u64)),
                 };
                 self.write_x(rd, if b { 1 } else { 0 });
@@ -1108,13 +1403,69 @@ impl RiscvMachine {
     }
 }
 
-/// Expand standard 16-bit RV64C compressed instructions to their 32-bit RV64 equivalents.
+fn fclass_f32(bits: u32) -> u64 {
+    let sign = (bits >> 31) != 0;
+    let exp = (bits >> 23) & 0xff;
+    let frac = bits & 0x7f_ffff;
+    if exp == 0xff {
+        if frac == 0 { if sign { 1 << 0 } else { 1 << 7 } }
+        else if (frac & 0x40_0000) != 0 { 1 << 9 } // quiet NaN
+        else { 1 << 8 } // signaling NaN
+    } else if exp == 0 {
+        if frac == 0 { if sign { 1 << 3 } else { 1 << 4 } }
+        else if sign { 1 << 2 } else { 1 << 5 }
+    } else if sign { 1 << 1 } else { 1 << 6 }
+}
+
+fn fclass_f64(bits: u64) -> u64 {
+    let sign = (bits >> 63) != 0;
+    let exp = (bits >> 52) & 0x7ff;
+    let frac = bits & 0xf_ffff_ffff_ffff;
+    if exp == 0x7ff {
+        if frac == 0 { if sign { 1 << 0 } else { 1 << 7 } }
+        else if (frac & 0x8_0000_0000_0000) != 0 { 1 << 9 }
+        else { 1 << 8 }
+    } else if exp == 0 {
+        if frac == 0 { if sign { 1 << 3 } else { 1 << 4 } }
+        else if sign { 1 << 2 } else { 1 << 5 }
+    } else if sign { 1 << 1 } else { 1 << 6 }
+}
+
+/// Encode J-type 32-bit RISC-V instruction (`JAL rd, imm`).
+#[inline]
+fn encode_j(rd: u32, imm: u32) -> u32 {
+    let bit20 = (imm >> 20) & 1;
+    let bits10_1 = (imm >> 1) & 0x3ff;
+    let bit11 = (imm >> 11) & 1;
+    let bits19_12 = (imm >> 12) & 0xff;
+    (bit20 << 31) | (bits10_1 << 21) | (bit11 << 20) | (bits19_12 << 12) | (rd << 7) | 0x6f
+}
+
+/// Encode B-type 32-bit RISC-V branch (`BEQ`/`BNE` rs1, rs2, imm).
+#[inline]
+fn encode_b(funct3: u32, rs1: u32, rs2: u32, imm: u32) -> u32 {
+    let bit12 = (imm >> 12) & 1;
+    let bits10_5 = (imm >> 5) & 0x3f;
+    let bits4_1 = (imm >> 1) & 0xf;
+    let bit11 = (imm >> 11) & 1;
+    (bit12 << 31) | (bits10_5 << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | (bits4_1 << 8) | (bit11 << 7) | 0x63
+}
+
+/// Encode S-type 32-bit RISC-V store (`SW`/`SD`/`FSD`).
+#[inline]
+fn encode_s(opcode: u32, funct3: u32, rs1: u32, rs2: u32, imm: u32) -> u32 {
+    (((imm >> 5) & 0x7f) << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | ((imm & 0x1f) << 7) | opcode
+}
+
+/// Complete expansion of all 16-bit RV64C compressed instructions to 32-bit RV64 equivalents.
 fn expand_rvc(c: u16) -> Option<u32> {
     let op = c & 0x3;
     let f3 = (c >> 13) & 0x7;
     let rdp = 8 + (((c >> 2) & 0x7) as u32);
     let rs1p = 8 + (((c >> 7) & 0x7) as u32);
+    let rs2p = rdp;
     match (op, f3) {
+        // ---- Quadrant 0 ----
         // C.ADDI4SPN
         (0, 0) => {
             let imm = (((c >> 6) & 1) << 2)
@@ -1123,6 +1474,11 @@ fn expand_rvc(c: u16) -> Option<u32> {
                 | (((c >> 7) & 0xf) << 6);
             if imm == 0 { return None; }
             Some(((imm as u32) << 20) | (2 << 15) | (rdp << 7) | 0x13)
+        }
+        // C.FLD
+        (0, 1) => {
+            let imm = (((c >> 10) & 7) << 3) | (((c >> 5) & 3) << 6);
+            Some(((imm as u32) << 20) | (rs1p << 15) | (3 << 12) | (rdp << 7) | 0x07)
         }
         // C.LW
         (0, 2) => {
@@ -1134,16 +1490,23 @@ fn expand_rvc(c: u16) -> Option<u32> {
             let imm = (((c >> 10) & 7) << 3) | (((c >> 5) & 3) << 6);
             Some(((imm as u32) << 20) | (rs1p << 15) | (3 << 12) | (rdp << 7) | 0x03)
         }
+        // C.FSD
+        (0, 5) => {
+            let imm = (((c >> 10) & 7) << 3) | (((c >> 5) & 3) << 6);
+            Some(encode_s(0x27, 3, rs1p, rs2p, imm as u32))
+        }
         // C.SW
         (0, 6) => {
             let imm = (((c >> 6) & 1) << 2) | (((c >> 10) & 7) << 3) | (((c >> 5) & 1) << 6);
-            Some((((imm as u32) >> 5) << 25) | (rdp << 20) | (rs1p << 15) | (2 << 12) | (((imm as u32) & 0x1f) << 7) | 0x23)
+            Some(encode_s(0x23, 2, rs1p, rs2p, imm as u32))
         }
         // C.SD
         (0, 7) => {
             let imm = (((c >> 10) & 7) << 3) | (((c >> 5) & 3) << 6);
-            Some((((imm as u32) >> 5) << 25) | (rdp << 20) | (rs1p << 15) | (3 << 12) | (((imm as u32) & 0x1f) << 7) | 0x23)
+            Some(encode_s(0x23, 3, rs1p, rs2p, imm as u32))
         }
+
+        // ---- Quadrant 1 ----
         // C.NOP / C.ADDI
         (1, 0) => {
             let rd = ((c >> 7) & 0x1f) as u32;
@@ -1154,6 +1517,7 @@ fn expand_rvc(c: u16) -> Option<u32> {
         // C.ADDIW
         (1, 1) => {
             let rd = ((c >> 7) & 0x1f) as u32;
+            if rd == 0 { return None; }
             let imm = (((c >> 12) & 1) << 5) | ((c >> 2) & 0x1f);
             let s = (sext(imm as u64, 6) as u32) & 0xfff;
             Some((s << 20) | (rd << 15) | (rd << 7) | 0x1b)
@@ -1164,6 +1528,105 @@ fn expand_rvc(c: u16) -> Option<u32> {
             let imm = (((c >> 12) & 1) << 5) | ((c >> 2) & 0x1f);
             let s = (sext(imm as u64, 6) as u32) & 0xfff;
             Some((s << 20) | (rd << 7) | 0x13)
+        }
+        // C.ADDI16SP (rd==2) / C.LUI (rd!=0,2)
+        (1, 3) => {
+            let rd = ((c >> 7) & 0x1f) as u32;
+            if rd == 0 { return None; }
+            if rd == 2 {
+                let imm = (((c >> 6) & 1) << 4)
+                    | (((c >> 2) & 1) << 5)
+                    | (((c >> 5) & 1) << 6)
+                    | (((c >> 3) & 3) << 7)
+                    | (((c >> 12) & 1) << 9);
+                if imm == 0 { return None; }
+                let s = (sext(imm as u64, 10) as u32) & 0xfff;
+                Some((s << 20) | (2 << 15) | (2 << 7) | 0x13)
+            } else {
+                let imm = (((c >> 12) & 1) << 5) | ((c >> 2) & 0x1f);
+                if imm == 0 { return None; }
+                let s = (sext(imm as u64, 6) as u32) << 12;
+                Some((s & 0xffff_f000) | (rd << 7) | 0x37)
+            }
+        }
+        // C.SRLI / C.SRAI / C.ANDI / C.SUB / C.XOR / C.OR / C.AND / C.SUBW / C.ADDW
+        (1, 4) => {
+            let subop = (c >> 10) & 0x3;
+            let shamt = ((((c >> 12) & 1) << 5) | ((c >> 2) & 0x1f)) as u32;
+            match subop {
+                0 => Some((shamt << 20) | (rs1p << 15) | (5 << 12) | (rs1p << 7) | 0x13), // SRLI
+                1 => Some((0x20 << 25) | (shamt << 20) | (rs1p << 15) | (5 << 12) | (rs1p << 7) | 0x13), // SRAI
+                2 => {
+                    let s = (sext(shamt as u64, 6) as u32) & 0xfff;
+                    Some((s << 20) | (rs1p << 15) | (7 << 12) | (rs1p << 7) | 0x13) // ANDI
+                }
+                3 => {
+                    let bit12 = (c >> 12) & 1;
+                    let f2 = (c >> 5) & 0x3;
+                    match (bit12, f2) {
+                        (0, 0) => Some((0x20 << 25) | (rs2p << 20) | (rs1p << 15) | (0 << 12) | (rs1p << 7) | 0x33), // SUB
+                        (0, 1) => Some((rs2p << 20) | (rs1p << 15) | (4 << 12) | (rs1p << 7) | 0x33), // XOR
+                        (0, 2) => Some((rs2p << 20) | (rs1p << 15) | (6 << 12) | (rs1p << 7) | 0x33), // OR
+                        (0, 3) => Some((rs2p << 20) | (rs1p << 15) | (7 << 12) | (rs1p << 7) | 0x33), // AND
+                        (1, 0) => Some((0x20 << 25) | (rs2p << 20) | (rs1p << 15) | (0 << 12) | (rs1p << 7) | 0x3b), // SUBW
+                        (1, 1) => Some((rs2p << 20) | (rs1p << 15) | (0 << 12) | (rs1p << 7) | 0x3b), // ADDW
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
+        // C.J
+        (1, 5) => {
+            let imm = (((c >> 3) & 7) << 1)
+                | (((c >> 11) & 1) << 4)
+                | (((c >> 2) & 1) << 5)
+                | (((c >> 7) & 1) << 6)
+                | (((c >> 6) & 1) << 7)
+                | (((c >> 9) & 3) << 8)
+                | (((c >> 8) & 1) << 10)
+                | (((c >> 12) & 1) << 11);
+            let s = sext(imm as u64, 12) as u32;
+            Some(encode_j(0, s))
+        }
+        // C.BEQZ / C.BNEZ
+        (1, 6) | (1, 7) => {
+            let imm = (((c >> 3) & 3) << 1)
+                | (((c >> 10) & 3) << 3)
+                | (((c >> 2) & 1) << 5)
+                | (((c >> 5) & 3) << 6)
+                | (((c >> 12) & 1) << 8);
+            let s = sext(imm as u64, 9) as u32;
+            let bfunct3 = if f3 == 6 { 0 } else { 1 };
+            Some(encode_b(bfunct3, rs1p, 0, s))
+        }
+
+        // ---- Quadrant 2 ----
+        // C.SLLI
+        (2, 0) => {
+            let rd = ((c >> 7) & 0x1f) as u32;
+            let shamt = ((((c >> 12) & 1) << 5) | ((c >> 2) & 0x1f)) as u32;
+            Some((shamt << 20) | (rd << 15) | (1 << 12) | (rd << 7) | 0x13)
+        }
+        // C.FLDSP
+        (2, 1) => {
+            let rd = ((c >> 7) & 0x1f) as u32;
+            let imm = (((c >> 5) & 3) << 3) | (((c >> 12) & 1) << 5) | (((c >> 2) & 7) << 6);
+            Some(((imm as u32) << 20) | (2 << 15) | (3 << 12) | (rd << 7) | 0x07)
+        }
+        // C.LWSP
+        (2, 2) => {
+            let rd = ((c >> 7) & 0x1f) as u32;
+            if rd == 0 { return None; }
+            let imm = (((c >> 4) & 7) << 2) | (((c >> 12) & 1) << 5) | (((c >> 2) & 3) << 6);
+            Some(((imm as u32) << 20) | (2 << 15) | (2 << 12) | (rd << 7) | 0x03)
+        }
+        // C.LDSP
+        (2, 3) => {
+            let rd = ((c >> 7) & 0x1f) as u32;
+            if rd == 0 { return None; }
+            let imm = (((c >> 5) & 3) << 3) | (((c >> 12) & 1) << 5) | (((c >> 2) & 7) << 6);
+            Some(((imm as u32) << 20) | (2 << 15) | (3 << 12) | (rd << 7) | 0x03)
         }
         // C.MV / C.ADD / C.JR / C.JALR / C.EBREAK
         (2, 4) => {
@@ -1178,6 +1641,24 @@ fn expand_rvc(c: u16) -> Option<u32> {
                 (1, r, s) => Some((s << 20) | (r << 15) | (r << 7) | 0x33), // ADD
                 _ => None,
             }
+        }
+        // C.FSDSP
+        (2, 5) => {
+            let rs2 = ((c >> 2) & 0x1f) as u32;
+            let imm = (((c >> 10) & 7) << 3) | (((c >> 7) & 7) << 6);
+            Some(encode_s(0x27, 3, 2, rs2, imm as u32))
+        }
+        // C.SWSP
+        (2, 6) => {
+            let rs2 = ((c >> 2) & 0x1f) as u32;
+            let imm = (((c >> 9) & 0xf) << 2) | (((c >> 7) & 3) << 6);
+            Some(encode_s(0x23, 2, 2, rs2, imm as u32))
+        }
+        // C.SDSP
+        (2, 7) => {
+            let rs2 = ((c >> 2) & 0x1f) as u32;
+            let imm = (((c >> 10) & 7) << 3) | (((c >> 7) & 7) << 6);
+            Some(encode_s(0x23, 3, 2, rs2, imm as u32))
         }
         _ => None,
     }

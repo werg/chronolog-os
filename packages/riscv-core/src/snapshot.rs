@@ -7,7 +7,7 @@
 
 use crate::cpu::{GuestProfile, PrivMode, RiscvMachine};
 
-const SNAP_MAGIC: &[u8; 8] = b"CRVSNP01";
+const SNAP_MAGIC: &[u8; 8] = b"CRVSNP02";
 
 fn push_u8(out: &mut Vec<u8>, v: u8) { out.push(v); }
 fn push_u32(out: &mut Vec<u8>, v: u32) { out.extend_from_slice(&v.to_le_bytes()); }
@@ -65,6 +65,12 @@ pub fn serialize_device_snapshot(m: &RiscvMachine) -> Vec<u8> {
     push_u64(&mut out, m.scause);
     push_u64(&mut out, m.stval);
     push_u64(&mut out, m.satp);
+    push_u64(&mut out, m.mcounteren);
+    push_u64(&mut out, m.scounteren);
+    push_u64(&mut out, m.menvcfg);
+    push_u64(&mut out, m.senvcfg);
+    push_u64(&mut out, m.mcountinhibit);
+    push_u64(&mut out, m.stimecmp);
     push_u64(&mut out, m.mcycle);
     push_u64(&mut out, m.minstret);
     match m.reservation {
@@ -149,6 +155,12 @@ pub fn restore_device_snapshot(bytes: &[u8]) -> Result<RiscvMachine, &'static st
     m.scause = r.u64()?;
     m.stval = r.u64()?;
     m.satp = r.u64()?;
+    m.mcounteren = r.u64()?;
+    m.scounteren = r.u64()?;
+    m.menvcfg = r.u64()?;
+    m.senvcfg = r.u64()?;
+    m.mcountinhibit = r.u64()?;
+    m.stimecmp = r.u64()?;
     m.mcycle = r.u64()?;
     m.minstret = r.u64()?;
     let has_res = r.u8()?;

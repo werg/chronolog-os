@@ -99,6 +99,7 @@ export class ChronologOsRuntime {
       }
 
       let curSnapshot = new Uint8Array(0)
+      let curRamRoot = null
       let curProgram = program
       let advanceMtime = 0n
       let totalCycles = 0n
@@ -121,6 +122,9 @@ export class ChronologOsRuntime {
           {
             wasm: this.wasm,
             intentId: `${intentId}:${stepSeq++}`,
+            cas: this.app.cas,
+            ramRoot: curRamRoot,
+            usePages: true,
             jetRegistry: this.jetRegistry,
             auditMode,
             metering: auditMode ? 'bytecode' : 'none',
@@ -129,14 +133,15 @@ export class ChronologOsRuntime {
         )
         totalCycles += lastRes.mcycle
         curSnapshot = lastRes.snapshot
-        curProgram = new Uint8Array(0) // RAM preserved inside snapshot after initial load (note: device snap + program reload)
+        if (lastRes.ramRoot) curRamRoot = lastRes.ramRoot
+        curProgram = new Uint8Array(0) // RAM is persisted across steps via 64 KiB `chronolog_pages` (`curRamRoot`)!
         if (lastRes.uartOut.byteLength > 0) {
           uartChunks.push(lastRes.uartOut)
           await pty.send(decodeUtf8(lastRes.uartOut))
         }
 
         if (lastRes.stop.kind === 'wfi' && autoWakeTimers && lastRes.stop.wakeAtMtime !== null) {
-          const checkpointRoot = await this.app.cas.put(curSnapshot, [], 'public')
+          const checkpointRoot = await this.app.cas.put(curSnapshot, curRamRoot ? [curRamRoot] : [], 'public')
           const stepId = `wfi-${stepSeq}`
           const yieldSub = await this.app.submit({
             updates: [{
@@ -174,8 +179,7 @@ export class ChronologOsRuntime {
             throw new Error('OS_RESUME_REJECTED')
           }
 
-          // Reload program code + advance CLINT mtime to exact wake tick
-          curProgram = program
+          // Advance CLINT mtime to exact wake tick — RAM is restored demand-paged from `curRamRoot` (NO program reload!)
           advanceMtime = BigInt(wokeAt)
           continue
         }

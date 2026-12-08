@@ -12,13 +12,13 @@
     "bench": "node tests/bench.mjs"
   },
   "dependencies": {
-    "@chronolog/authority": "file:../chronolog/artifacts/authority/chronolog-authority-b23c6a81.tgz",
-    "@chronolog/datalog": "file:../chronolog/artifacts/standalone/datalog/chronolog-datalog-b23c6a81.tgz",
-    "@chronolog/derivations": "file:../chronolog/artifacts/standalone/derivations/chronolog-derivations-b23c6a81.tgz",
-    "@chronolog/kernel": "file:../chronolog/artifacts/standalone/kernel/chronolog-kernel-b23c6a81.tgz",
-    "@chronolog/materializer": "file:../chronolog/artifacts/standalone/materializer/chronolog-materializer-b23c6a81.tgz",
-    "@chronolog/peer-session": "file:../chronolog/artifacts/peer-session/chronolog-peer-session-b23c6a81.tgz",
-    "@chronolog/protocol": "file:../chronolog/artifacts/standalone/protocol/chronolog-protocol-b23c6a81.tgz",
-    "@chronolog/records": "file:../chronolog/artifacts/standalone/records/chronolog-records-b23c6a81.tgz"
+    "@chronolog/authority": "file:../chronolog/artifacts/authority/chronolog-authority-c2c4d67d.tgz",
+    "@chronolog/datalog": "file:../chronolog/artifacts/standalone/datalog/chronolog-datalog-c2c4d67d.tgz",
+    "@chronolog/derivations": "file:../chronolog/artifacts/standalone/derivations/chronolog-derivations-c2c4d67d.tgz",
+    "@chronolog/kernel": "file:../chronolog/artifacts/standalone/kernel/chronolog-kernel-c2c4d67d.tgz",
+    "@chronolog/materializer": "file:../chronolog/artifacts/standalone/materializer/chronolog-materializer-c2c4d67d.tgz",
+    "@chronolog/peer-session": "file:../chronolog/artifacts/peer-session/chronolog-peer-session-c2c4d67d.tgz",
+    "@chronolog/protocol": "file:../chronolog/artifacts/standalone/protocol/chronolog-protocol-c2c4d67d.tgz",
+    "@chronolog/records": "file:../chronolog/artifacts/standalone/records/chronolog-records-c2c4d67d.tgz"
   }
 }

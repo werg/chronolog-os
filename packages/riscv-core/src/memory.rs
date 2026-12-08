@@ -1,6 +1,8 @@
 //! 64 KiB demand-paged sparse physical memory matching Chronolog's `MerklePageFile`.
 //!
-//! Tracks exact dirty page indices so snapshots commit ONLY mutated 64 KiB pages.
+//! - Tracks exact dirty page indices so snapshots commit ONLY mutated 64 KiB pages.
+//! - On `wasm32-wasip1`, optionally attaches directly to Chronolog's `chronolog_pages`
+//!   (`MerklePageFile`) host imports for demand-paged reads and O(dirty pages) commits.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,11 +10,28 @@ pub const RAM_BASE: u64 = 0x8000_0000;
 pub const PAGE_SIZE: usize = 65_536; // 64 KiB Merkle page size
 pub const PAGE_SHIFT: u32 = 16;
 
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "chronolog_pages")]
+extern "C" {
+    #[link_name = "open"]
+    fn chronolog_pages_open(slot_index: i32, page_size: i32) -> i32;
+    #[link_name = "read"]
+    fn chronolog_pages_read(handle: i32, offset: i32, dest_ptr: *mut u8, length: i32) -> i32;
+    #[link_name = "write"]
+    fn chronolog_pages_write(handle: i32, offset: i32, src_ptr: *const u8, length: i32) -> i32;
+    #[link_name = "commit"]
+    fn chronolog_pages_commit(handle: i32, out_hash_ptr: *mut u8) -> i32;
+    #[link_name = "close"]
+    fn chronolog_pages_close(handle: i32) -> i32;
+}
+
 #[derive(Clone, Debug)]
 pub struct PagedMemory {
     pub ram_size: u64,
     pages: BTreeMap<u32, Box<[u8; PAGE_SIZE]>>,
     dirty_pages: BTreeSet<u32>,
+    /// Optional `chronolog_pages` host handle (active on `wasm32` when page-backed).
+    pages_handle: Option<i32>,
 }
 
 impl PagedMemory {
@@ -21,12 +40,89 @@ impl PagedMemory {
             ram_size,
             pages: BTreeMap::new(),
             dirty_pages: BTreeSet::new(),
+            pages_handle: None,
         }
+    }
+
+    /// Attach this RAM instance to `chronolog_pages` slot `slot_index` (`-1` for fresh empty file).
+    #[cfg(target_arch = "wasm32")]
+    pub fn attach_chronolog_pages(&mut self, slot_index: i32) -> Result<i32, &'static str> {
+        let h = unsafe { chronolog_pages_open(slot_index, PAGE_SIZE as i32) };
+        if h <= 0 {
+            return Err("CHRONOLOG_PAGES_OPEN_FAILED");
+        }
+        self.pages_handle = Some(h);
+        Ok(h)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn attach_chronolog_pages(&mut self, _slot_index: i32) -> Result<i32, &'static str> {
+        Err("CHRONOLOG_PAGES_WASM_ONLY")
+    }
+
+    /// Flush only dirty 64 KiB pages into `chronolog_pages` and return the 64-byte Merkle root hex.
+    #[cfg(target_arch = "wasm32")]
+    pub fn commit_chronolog_pages(&mut self) -> Result<Option<[u8; 64]>, &'static str> {
+        let Some(h) = self.pages_handle else {
+            return Ok(None);
+        };
+        let dirty: Vec<u32> = self.dirty_pages.iter().copied().collect();
+        for p_idx in dirty {
+            if let Some(page) = self.pages.get(&p_idx) {
+                let offset = (p_idx as i32)
+                    .checked_mul(PAGE_SIZE as i32)
+                    .ok_or("PAGE_OFFSET_OVERFLOW")?;
+                let rc = unsafe {
+                    chronolog_pages_write(h, offset, page.as_ptr(), PAGE_SIZE as i32)
+                };
+                if rc < 0 {
+                    return Err("CHRONOLOG_PAGES_WRITE_FAILED");
+                }
+            }
+        }
+        let mut root_buf = [0u8; 64];
+        let len = unsafe { chronolog_pages_commit(h, root_buf.as_mut_ptr()) };
+        if len != 64 {
+            return Err("CHRONOLOG_PAGES_COMMIT_FAILED");
+        }
+        self.dirty_pages.clear();
+        let _ = unsafe { chronolog_pages_close(h) };
+        self.pages_handle = None;
+        Ok(Some(root_buf))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn commit_chronolog_pages(&mut self) -> Result<Option<[u8; 64]>, &'static str> {
+        Ok(None)
     }
 
     #[inline]
     pub fn in_ram(&self, addr: u64, len: u64) -> bool {
-        addr >= RAM_BASE && addr.checked_add(len).map_or(false, |end| end <= RAM_BASE + self.ram_size)
+        addr >= RAM_BASE
+            && addr
+                .checked_add(len)
+                .map_or(false, |end| end <= RAM_BASE + self.ram_size)
+    }
+
+    /// Ensure page `p_idx` is loaded in memory (demand-fetching from `chronolog_pages` if attached).
+    fn ensure_page_loaded(&mut self, p_idx: u32) -> &mut [u8; PAGE_SIZE] {
+        if !self.pages.contains_key(&p_idx) {
+            #[allow(unused_mut)]
+            let mut buf = Box::new([0u8; PAGE_SIZE]);
+            #[cfg(target_arch = "wasm32")]
+            if let Some(h) = self.pages_handle {
+                if let Some(offset) = (p_idx as i32).checked_mul(PAGE_SIZE as i32) {
+                    let rc = unsafe {
+                        chronolog_pages_read(h, offset, buf.as_mut_ptr(), PAGE_SIZE as i32)
+                    };
+                    if rc < 0 {
+                        buf.fill(0);
+                    }
+                }
+            }
+            self.pages.insert(p_idx, buf);
+        }
+        self.pages.get_mut(&p_idx).unwrap()
     }
 
     pub fn load_bytes(&mut self, addr: u64, data: &[u8]) -> Result<(), ()> {
@@ -39,7 +135,7 @@ impl PagedMemory {
             let p_idx = (off >> PAGE_SHIFT) as u32;
             let p_off = off & (PAGE_SIZE - 1);
             let take = (PAGE_SIZE - p_off).min(rem.len());
-            let page = self.pages.entry(p_idx).or_insert_with(|| Box::new([0u8; PAGE_SIZE]));
+            let page = self.ensure_page_loaded(p_idx);
             page[p_off..p_off + take].copy_from_slice(&rem[..take]);
             self.dirty_pages.insert(p_idx);
             off += take;
@@ -48,7 +144,7 @@ impl PagedMemory {
         Ok(())
     }
 
-    pub fn read_bytes(&self, addr: u64, out: &mut [u8]) -> Result<(), ()> {
+    pub fn read_bytes(&mut self, addr: u64, out: &mut [u8]) -> Result<(), ()> {
         if !self.in_ram(addr, out.len() as u64) {
             return Err(());
         }
@@ -60,6 +156,9 @@ impl PagedMemory {
             let take = (PAGE_SIZE - p_off).min(dst.len());
             if let Some(page) = self.pages.get(&p_idx) {
                 dst[..take].copy_from_slice(&page[p_off..p_off + take]);
+            } else if self.pages_handle.is_some() {
+                let page = self.ensure_page_loaded(p_idx);
+                dst[..take].copy_from_slice(&page[p_off..p_off + take]);
             } else {
                 dst[..take].fill(0);
             }
@@ -70,28 +169,28 @@ impl PagedMemory {
     }
 
     #[inline]
-    pub fn read_u8(&self, addr: u64) -> Result<u8, ()> {
+    pub fn read_u8(&mut self, addr: u64) -> Result<u8, ()> {
         let mut b = [0u8; 1];
         self.read_bytes(addr, &mut b)?;
         Ok(b[0])
     }
 
     #[inline]
-    pub fn read_u16(&self, addr: u64) -> Result<u16, ()> {
+    pub fn read_u16(&mut self, addr: u64) -> Result<u16, ()> {
         let mut b = [0u8; 2];
         self.read_bytes(addr, &mut b)?;
         Ok(u16::from_le_bytes(b))
     }
 
     #[inline]
-    pub fn read_u32(&self, addr: u64) -> Result<u32, ()> {
+    pub fn read_u32(&mut self, addr: u64) -> Result<u32, ()> {
         let mut b = [0u8; 4];
         self.read_bytes(addr, &mut b)?;
         Ok(u32::from_le_bytes(b))
     }
 
     #[inline]
-    pub fn read_u64(&self, addr: u64) -> Result<u64, ()> {
+    pub fn read_u64(&mut self, addr: u64) -> Result<u64, ()> {
         let mut b = [0u8; 8];
         self.read_bytes(addr, &mut b)?;
         Ok(u64::from_le_bytes(b))
@@ -139,7 +238,7 @@ impl PagedMemory {
         self.pages.len()
     }
 
-    /// Deterministic FNV-1a + page-index commitment over all non-zero RAM pages (for cross-runner verification).
+    /// Deterministic FNV-1a + page-index commitment over all non-zero resident RAM pages.
     pub fn ram_digest(&self) -> u64 {
         let mut h: u64 = 0xcbf29ce484222325;
         for (&idx, page) in &self.pages {

@@ -1,9 +1,10 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { bytesToHex, sha256Sync } from '../../os-runtime/src/bytes.mjs'
+import { bytesToHex, decodeUtf8, sha256Sync } from '../../os-runtime/src/bytes.mjs'
 import { runWasiProcess, verifyJetEquivalence } from '@chronolog/materializer'
+import { MerklePageFile } from '@chronolog/records'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 export const CANONICAL_WASM_PATH = resolve(__dirname, '../target/wasm32-wasip1/release/chronolog-riscv-wasi.wasm')
@@ -22,7 +23,8 @@ export function loadCanonicalRiscvWasm() {
 
 /** Encode the canonical binary stdin frame for `chronolog-riscv-wasi`. */
 export function encodeStepRequest(req) {
-  const profileByte = GUEST_PROFILES[req.profile ?? 'rv64gc-lp64d'] ?? 1
+  const baseProfile = GUEST_PROFILES[req.profile ?? 'rv64gc-lp64d'] ?? 1
+  const profileByte = baseProfile | (req.usePages ? 0x80 : 0)
   const maxCycles = BigInt(req.maxCycles ?? 100_000)
   const ramSize = BigInt(req.ramSize ?? 4 * 1024 * 1024)
   const vmgenid = req.vmgenid ?? new Uint8Array(16)
@@ -53,7 +55,7 @@ export function encodeStepRequest(req) {
 }
 
 /** Decode the canonical binary stdout frame returned by `chronolog-riscv-wasi`. */
-export function decodeStepResponse(buf) {
+export function decodeStepResponse(buf, { expectRamRoot = false, parseDirtyPages = false } = {}) {
   if (buf.byteLength < 49) throw new Error(`RISCV_BAD_RESPONSE_LEN:${buf.byteLength}`)
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
   const stopTag = buf[0]
@@ -64,8 +66,26 @@ export function decodeStepResponse(buf) {
   const ramDigest = dv.getBigUint64(33, true)
   const uartLen = dv.getUint32(41, true)
   const snapLen = dv.getUint32(45, true)
-  const uartOut = buf.slice(49, 49 + uartLen)
-  const snapshot = buf.slice(49 + uartLen, 49 + uartLen + snapLen)
+  let off = 49
+  const uartOut = buf.slice(off, off + uartLen); off += uartLen
+  const snapshot = buf.slice(off, off + snapLen); off += snapLen
+
+  let ramRoot = null
+  if (expectRamRoot && buf.byteLength >= off + 64) {
+    ramRoot = decodeUtf8(buf.subarray(off, off + 64))
+    off += 64
+  }
+
+  let dirtyPages = null
+  if (parseDirtyPages && buf.byteLength >= off + 4) {
+    const count = dv.getUint32(off, true); off += 4
+    dirtyPages = []
+    for (let i = 0; i < count; i++) {
+      const pageIndex = dv.getUint32(off, true); off += 4
+      const bytes = buf.slice(off, off + 65536); off += 65536
+      dirtyPages.push({ pageIndex, bytes })
+    }
+  }
 
   const stopKinds = ['cycles', 'wfi', 'virtio9p', 'halted', 'fatal']
   const kind = stopKinds[stopTag] ?? 'fatal'
@@ -82,34 +102,42 @@ export function decodeStepResponse(buf) {
     ramDigest: ramDigest.toString(16).padStart(16, '0'),
     uartOut,
     snapshot,
+    ...(ramRoot !== null ? { ramRoot } : {}),
+    ...(dirtyPages !== null ? { dirtyPages } : {}),
   }
 }
 
 /**
  * Execute one deterministic RISC-V step through Chronolog's canonical `runWasiProcess` (`wasi-proc-v1`),
- * optionally accelerated via `jetRegistry` (with `auditMode: true` always running canonical WASM).
+ * optionally backed by persistent 64 KiB `chronolog_pages` (`cas` + `ramRoot`) and/or accelerated via
+ * `jetRegistry` (with `auditMode: true` always running canonical WASM).
  */
 export async function stepRiscvMachine(req, options = {}) {
   const { bytes: wasmBytes, hash: programHash } = options.wasm ?? loadCanonicalRiscvWasm()
-  const stdin = encodeStepRequest(req)
+  const usePages = Boolean(options.cas && options.usePages !== false)
+  const stdin = encodeStepRequest({ ...req, usePages })
   const res = await runWasiProcess({
     wasmBytes,
     programHash,
     intentId: options.intentId ?? 'riscv-step',
     authorTimestampMs: options.authorTimestampMs ?? 0,
     stdin,
+    ...(usePages ? { cas: options.cas, pageRoots: [options.ramRoot ?? null] } : {}),
     metering: options.metering ?? 'cooperative',
     sovereign: options.sovereign ?? false,
     maxFuel: options.maxFuel ?? 200_000_000,
     maxMemoryBytes: options.maxMemoryBytes ?? 128 * 1024 * 1024,
-    jetRegistry: options.jetRegistry,
+    jetRegistry: usePages ? undefined : options.jetRegistry,
     auditMode: options.auditMode === true,
   })
   if (res.exitCode !== 0) {
     throw new Error(`RISCV_WASI_EXIT:${res.exitCode}`)
   }
+  const decoded = decodeStepResponse(res.stdout, { expectRamRoot: usePages })
+  const committedRoot = decoded.ramRoot ?? res.committedPageRoots?.[1] ?? null
   return {
-    ...decodeStepResponse(res.stdout),
+    ...decoded,
+    ...(committedRoot !== null ? { ramRoot: committedRoot } : {}),
     viaJet: res.viaJet,
     usage: res.usage,
     programHash,
@@ -117,9 +145,7 @@ export async function stepRiscvMachine(req, options = {}) {
 }
 
 /**
- * Build a conforming Native Rust Jet for `@chronolog/kernel`'s `JetRegistry`.
- * Runs the exact same Rust `chronolog-riscv-core` compiled natively for near-native speed,
- * while remaining 100% differentially verifiable against canonical `wasm32-wasip1`!
+ * Single-shot Native Rust Jet for `@chronolog/kernel`'s `JetRegistry` (stateless verification).
  */
 export function createNativeRiscvJet(programHash) {
   if (!existsSync(NATIVE_JET_BIN_PATH)) {
@@ -127,7 +153,7 @@ export function createNativeRiscvJet(programHash) {
   }
   return {
     jetId: 'chronolog-riscv-native-jet-v1',
-    version: '0.1.0',
+    version: '0.2.0',
     programHash,
     profileId: 'wasi-proc-v1',
     invoke(wasiOptions) {
@@ -145,6 +171,131 @@ export function createNativeRiscvJet(programHash) {
         viaJet: true,
       }
     },
+  }
+}
+
+/**
+ * Persistent long-lived native pipe-Jet (`chronolog-riscv-wasi --daemon`).
+ * Eliminates per-step process spawn overhead for interactive Linux execution while committing
+ * exact dirty 64 KiB pages into Chronolog's `MerklePageFile` (bit-identical `ramRoot` to WASM!).
+ */
+export class PersistentNativeRiscvJet {
+  constructor() {
+    if (!existsSync(NATIVE_JET_BIN_PATH)) {
+      throw new Error(`NATIVE_RISCV_JET_MISSING:${NATIVE_JET_BIN_PATH}`)
+    }
+    this._proc = spawn(NATIVE_JET_BIN_PATH, ['--daemon'], { stdio: ['pipe', 'pipe', 'inherit'] })
+    this._buf = Buffer.alloc(0)
+    this._waiters = []
+    this._closed = false
+    this._proc.stdout.on('data', chunk => {
+      this._buf = Buffer.concat([this._buf, chunk])
+      this._drain()
+    })
+    this._proc.on('exit', () => {
+      this._closed = true
+      while (this._waiters.length > 0) {
+        this._waiters.shift().reject(new Error('RISCV_DAEMON_EXITED'))
+      }
+    })
+  }
+
+  _drain() {
+    while (this._waiters.length > 0 && this._buf.length >= 4) {
+      const len = this._buf.readUInt32LE(0)
+      if (this._buf.length < 4 + len) break
+      const frame = new Uint8Array(this._buf.subarray(4, 4 + len))
+      this._buf = this._buf.subarray(4 + len)
+      this._waiters.shift().resolve(frame)
+    }
+  }
+
+  _call(cmd, payload) {
+    if (this._closed) return Promise.reject(new Error('RISCV_DAEMON_CLOSED'))
+    const header = Buffer.alloc(5)
+    header.writeUInt32LE(1 + payload.byteLength, 0)
+    header[4] = cmd
+    this._proc.stdin.write(header)
+    if (payload.byteLength > 0) this._proc.stdin.write(Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength))
+    return new Promise((resolve, reject) => {
+      this._waiters.push({ resolve, reject })
+      this._drain()
+    })
+  }
+
+  async init({ profile = 'rv64gc-lp64d', ramSize = 64 * 1024 * 1024, vmgenid = new Uint8Array(16), rngSeed = 1n, snapshot = new Uint8Array(0) } = {}) {
+    const out = new Uint8Array(37 + snapshot.byteLength)
+    const dv = new DataView(out.buffer)
+    out[0] = GUEST_PROFILES[profile] ?? 1
+    dv.setBigUint64(1, BigInt(ramSize), true)
+    out.set(vmgenid, 9)
+    dv.setBigUint64(25, BigInt(rngSeed), true)
+    dv.setUint32(33, snapshot.byteLength, true)
+    out.set(snapshot, 37)
+    await this._call(1, out)
+  }
+
+  async loadMem(addr, data) {
+    const out = new Uint8Array(8 + data.byteLength)
+    new DataView(out.buffer).setBigUint64(0, BigInt(addr), true)
+    out.set(data, 8)
+    await this._call(2, out)
+  }
+
+  async readMem(addr, len) {
+    const out = new Uint8Array(12)
+    const dv = new DataView(out.buffer)
+    dv.setBigUint64(0, BigInt(addr), true)
+    dv.setUint32(8, len, true)
+    return this._call(4, out)
+  }
+
+  async complete9p(respBytes) {
+    await this._call(5, respBytes)
+  }
+
+  /**
+   * Step the persistent native VM; when `cas` is provided, flushes ONLY dirty 64 KiB pages into
+   * `MerklePageFile` and returns the canonical `ramRoot`!
+   */
+  async step({ maxCycles = 1_000_000, advanceMtime = 0n, uartInput = new Uint8Array(0), cas = null, ramRoot = null, partition = 'public' } = {}) {
+    const exportDirty = cas !== null
+    const out = new Uint8Array(21 + uartInput.byteLength)
+    const dv = new DataView(out.buffer)
+    dv.setBigUint64(0, BigInt(maxCycles), true)
+    dv.setBigUint64(8, BigInt(advanceMtime), true)
+    out[16] = exportDirty ? 1 : 0
+    dv.setUint32(17, uartInput.byteLength, true)
+    out.set(uartInput, 21)
+    const resp = await this._call(3, out)
+    const decoded = decodeStepResponse(resp, { parseDirtyPages: exportDirty })
+    let nextRamRoot = ramRoot
+    if (exportDirty && decoded.dirtyPages && decoded.dirtyPages.length > 0) {
+      const pf = new MerklePageFile({
+        dbRoot: ramRoot,
+        cas,
+        partition,
+        readPartition: partition === 'public' ? 'public' : 'any',
+        pageSize: 65536,
+      })
+      for (const p of decoded.dirtyPages) {
+        pf.writeFrom(p.pageIndex * 65536, p.bytes)
+      }
+      nextRamRoot = pf.commit()
+    }
+    return {
+      ...decoded,
+      ...(nextRamRoot !== null ? { ramRoot: nextRamRoot } : {}),
+      viaJet: true,
+    }
+  }
+
+  close() {
+    if (!this._closed) {
+      this._closed = true
+      this._proc.stdin.end()
+      this._proc.kill()
+    }
   }
 }
 
