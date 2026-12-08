@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 380" width="1120" height="380" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#080c12"/>
+    </linearGradient>
+  </defs>
+  <rect width="1120" height="380" rx="16" fill="url(#bg2)" stroke="#30363d" stroke-width="1.5"/>
+
+  <text x="36" y="42" fill="#f0f6fc" font-size="19" font-weight="700">Live Window Sharing: Video Streaming vs. Chronolog Lockstep Compute</text>
+  <text x="36" y="63" fill="#8b949e" font-size="12.5">Share live shells &amp; agent sessions across browsers at native resolution over bytes-per-second signed input events</text>
+
+  <!-- Left Card: Traditional Video / VNC -->
+  <g transform="translate(36, 86)">
+    <rect width="484" height="262" rx="12" fill="#161b22" stroke="#f85149" stroke-opacity="0.45" stroke-width="1.2"/>
+    <text x="20" y="30" fill="#f85149" font-size="12" font-weight="700" letter-spacing="0.7">TRADITIONAL VIDEO / VNC / WEBRTC SCREEN SHARE</text>
+
+    <rect x="20" y="50" width="150" height="84" rx="8" fill="#0d1117" stroke="#30363d"/>
+    <text x="34" y="76" fill="#f0f6fc" font-size="13" font-weight="600">Peer A (Host)</text>
+    <text x="34" y="96" fill="#8b949e" font-size="11">Runs VM + encodes</text>
+    <text x="34" y="113" fill="#8b949e" font-size="11">H.264 / VP9 pixels</text>
+
+    <line x1="176" y1="92" x2="306" y2="92" stroke="#f85149" stroke-width="6" stroke-dasharray="10,4"/>
+    <text x="192" y="76" fill="#f85149" font-size="12" font-weight="700">5 - 15 MB/s</text>
+    <text x="195" y="114" fill="#8b949e" font-size="10.5">Compressed pixels</text>
+
+    <rect x="314" y="50" width="150" height="84" rx="8" fill="#0d1117" stroke="#30363d"/>
+    <text x="328" y="76" fill="#f0f6fc" font-size="13" font-weight="600">Peer B (Viewer)</text>
+    <text x="328" y="96" fill="#8b949e" font-size="11">Passive decoder</text>
+    <text x="328" y="113" fill="#8b949e" font-size="11">Cannot fork state</text>
+
+    <text x="24" y="168" fill="#c9d1d9" font-size="12">✕  High bandwidth &amp; blurry text on slow connections</text>
+    <text x="24" y="194" fill="#c9d1d9" font-size="12">✕  Viewer trusts pixels blindly (unverifiable execution)</text>
+    <text x="24" y="220" fill="#c9d1d9" font-size="12">✕  Cannot fork a private copy or rewind execution</text>
+    <text x="24" y="246" fill="#c9d1d9" font-size="12">✕  Single-host bottleneck — dies if Peer A disconnects</text>
+  </g>
+
+  <!-- Right Card: Chronolog Lockstep Compute -->
+  <g transform="translate(544, 86)">
+    <rect width="540" height="262" rx="12" fill="#111d18" stroke="#3fb950" stroke-opacity="0.7" stroke-width="1.4"/>
+    <text x="20" y="30" fill="#3fb950" font-size="12" font-weight="700" letter-spacing="0.7">CHRONOLOG LOCKSTEP COMPUTE (EPHEMERAL-SHARED)</text>
+
+    <rect x="20" y="50" width="166" height="84" rx="8" fill="#0d1117" stroke="#3fb950" stroke-opacity="0.6"/>
+    <text x="34" y="74" fill="#f0f6fc" font-size="13" font-weight="600">Peer A (Browser)</text>
+    <text x="34" y="94" fill="#58a6ff" font-size="11">RV64GC WASM Worker</text>
+    <text x="34" y="112" fill="#3fb950" font-size="10.5">ramRoot: 8f2a...91c4</text>
+
+    <line x1="192" y1="92" x2="348" y2="92" stroke="#3fb950" stroke-width="2.5"/>
+    <rect x="208" y="66" width="124" height="44" rx="6" fill="#0d1117" stroke="#3fb950"/>
+    <text x="220" y="85" fill="#3fb950" font-size="12" font-weight="700">257 Bytes Total</text>
+    <text x="218" y="101" fill="#8b949e" font-size="10">Signed input quanta</text>
+
+    <rect x="354" y="50" width="166" height="84" rx="8" fill="#0d1117" stroke="#3fb950" stroke-opacity="0.6"/>
+    <text x="368" y="74" fill="#f0f6fc" font-size="13" font-weight="600">Peer B (Browser)</text>
+    <text x="368" y="94" fill="#58a6ff" font-size="11">RV64GC WASM Worker</text>
+    <text x="368" y="112" fill="#3fb950" font-size="10.5">ramRoot: 8f2a...91c4</text>
+
+    <text x="24" y="168" fill="#e6edf3" font-size="12">✓  &lt;1 KB/s wire traffic — razor-sharp native ANSI &amp; WebGPU on every peer</text>
+    <text x="24" y="194" fill="#e6edf3" font-size="12">✓  Bit-identical ramDigest + ramRoot verified independently on both devices</text>
+    <text x="24" y="220" fill="#e6edf3" font-size="12">✓  1-click Take Over (Agent ↔ Human) gated by Chronolog $admission</text>
+    <text x="24" y="246" fill="#e6edf3" font-size="12">✓  1-click Fork to Private (ephemeral-local, 0 wire bytes) at any instant</text>
+  </g>
+</svg>

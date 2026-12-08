@@ -1,0 +1,137 @@
+# Architecture & Protocol Reference (`chronolog-os`)
+
+This document describes the internal architecture of **Linux-on-Chronolog** (`chronolog-os`), including the deterministic RV64GC/Sv39 hardware platform, VirtIO-MMIO v2 devices, `CRVSNP05` + `MerklePageFile` snapshots, the Plan 9 `/chronolog` control plane, the `AF_VSOCK` guest daemon protocol, the pure-Node OpenSSH/SFTP host bridge, and benchmark methodology.
+
+---
+
+## 1. Design Principles
+
+1. **Zero forks of Chronolog core:** `chronolog-os` consumes only published `@chronolog/*` packages (`@chronolog/peer-session`, `@chronolog/kernel`, `@chronolog/records`, `@chronolog/authority`, `@chronolog/derivations`, `@chronolog/protocol`, `@chronolog/crypto`, `@chronolog/datalog`, `@chronolog/materializer`).
+2. **Bit-for-bit determinism across native and WASM:** The exact same Rust crate (`packages/riscv-core`) compiles to:
+   - A fast **Native Pipe-Jet** daemon (`45.7–54 MIPS`) for local CLI / server / CI execution.
+   - A **Canonical `183 KiB` `wasm32-wasip1` binary** (`chronolog-riscv-wasi.wasm`, `19.65 MIPS`) for browser Web Workers, Cloudflare Workers, and independent dispute verification.
+   Both produce **identical `ramDigest` and `ramRoot`** for any given input sequence.
+3. **Zero ambient non-determinism:** No host wall-clock leaks into `mtime`, no host CSPRNG leaks into `virtio-rng`, no async race conditions in VirtIO ring draining. Time advances strictly from executed cycles or explicit `advanceMtime` ticks; entropy comes from a deterministic SplitMix64 stream seeded by `vmgenid` (which rotates deterministically on every `fork()`).
+4. **No secrets inside guest RAM:** Long-lived signing keys, SSH agent keys, and API tokens stay strictly on the host side of the `9P` / `AF_VSOCK` / `HostEgressProxy` boundary so rewindable VM snapshots remain safe to store and replicate.
+
+---
+
+## 2. Deterministic RV64GC + Sv39 Hardware Platform
+
+`packages/riscv-core` implements a complete single-hart **RV64GC** (RV64IMAFDC + Zicsr + Zifencei) machine with full **M / S / U privilege modes**, **Sv39 3-level paged virtual memory** (with ASID-tagged software TLB), IEEE-754 double/single floating point (`src/fp.rs`), PMP CSRs, and a generated Flattened Device Tree (`src/fdt.rs`).
+
+### Physical Address & Interrupt Map
+
+| Base Address | Device | VirtIO Device ID | PLIC IRQ | Purpose |
+| :--- | :--- | :---: | :---: | :--- |
+| `0x0010_0000` | SiFive Test Finisher | — | — | Clean guest poweroff / exit code signaling |
+| `0x0200_0000` | CLINT | — | Timer / MSIP | `msip`, deterministic `mtime`, `mtimecmp`, `WFI` wakeup |
+| `0x0c00_0000` | PLIC | — | — | Deterministic priority/enable/claim/complete controller |
+| `0x1000_0000` | NS16550A UART | — | `10` | Boot console TX/RX FIFO |
+| `0x1000_1000` | VirtIO-MMIO `9p` | `9` | `1` | `9P2000.L` host filesystem (`mount -t 9p chronolog /mnt`) |
+| `0x1000_2000` | VirtIO-MMIO `rng` | `4` | `2` | Deterministic `vmgenid`-seeded SplitMix64 entropy |
+| `0x1000_3000` | VirtIO-MMIO `gpu` | `16` | `3` | 2D BGRA scanout framebuffer for browser WebGPU / 2D canvas |
+| `0x1000_4000` | `vmgenid` + RNG MMIO | — | `12` | 16-byte fork generation ID rotated on `fork()` |
+| `0x1000_5000` | Legacy 9P Mailbox | — | `11` | Direct deterministic request/response mailbox |
+| `0x1000_6000` | VirtIO-MMIO `console` | `3` | `4` | `hvc0` high-speed console + `SIGWINCH` resize events |
+| `0x1000_7000` | VirtIO-MMIO `vsock` | `19` | `5` | `AF_VSOCK` multiplexed streams (Guest CID `3` &harr; Host CID `2`) |
+| `0x8000_0000` | Main RAM | — | — | 64 KiB paged memory (`PagedMemory` + `MerklePageFile`) |
+
+### Verification Status
+
+- **Official `riscv-tests`:** `222 / 222` passing (`111 / 111` physical `rv64*-p-*` + `111 / 111` Sv39 virtual-memory `rv64*-v-*`).
+- **Real upstream kernel:** Unmodified Linux **6.6.75** (`riscv64`) booting a 43-package upstream **Alpine 3.21** rootfs (`python3` 3.12, `git` 2.47, `sqlite3` 3.48, `bash`, `jq`, `curl`).
+
+---
+
+## 3. Incremental Memory Paging (`MerklePageFile`) & `CRVSNP05` Snapshots
+
+RAM is partitioned into **64 KiB pages** (`PagedMemory` in `packages/riscv-core/src/memory.rs`) with per-page dirty bitmaps and cached per-page digests:
+
+- **O(dirty) `ram_digest()`:** Recomputes hashes only for pages modified since the last step, avoiding full-RAM scans on every quantum.
+- **Content-addressed CAS paging:** Unmodified pages share identical hashes across checkpoints, forks, and peers. Only dirty 64 KiB pages are written to Chronolog's `MerklePageFile` CAS on checkpoint/hibernation.
+- **Browser demand-faulting (`chronolog_pages`):** In `packages/web-desktop/src/wasm-worker.mjs`, the `wasm32-wasip1` binary imports `chronolog_pages` (`read_page` / `write_page`) backed by an IndexedDB cache and on-demand CAS fetcher — allowing a fresh browser Worker to resume a checkpoint while hydrating only the exact RAM pages touched (`3` pages faulted in our Chromium E2E test), with **`crossOriginIsolated: false`** (no COOP/COEP headers, no `SharedArrayBuffer`).
+
+### `CRVSNP05` Snapshot Format (`1,424 bytes` typical)
+
+`packages/riscv-core/src/snapshot.rs` serializes complete machine state into a compact binary envelope:
+
+1. **CPU registers & CSRs:** `x0–x31`, `f0–f31`, `pc`, privilege mode, `satp`, `sstatus`/`mstatus`, `sie`/`mie`, `sip`/`mip`, `stvec`/`mtvec`, `sepc`/`mepc`, `scause`/`mcause`, `stval`/`mtval`, `pmpcfg`/`pmpaddr`, `mcycle`, `minstret`, reservation set (`lr`/`sc`).
+2. **Interrupt & timer devices:** Full `Clint` (`msip`, `mtime`, `mtimecmp`), full `Plic` (`priorities`, `pending`, `enable_m/s`, `threshold_m/s`, `claimed`), `Ns16550Uart` FIFOs, and `VmGenIdAndRng` state.
+3. **VirtIO-MMIO v2 state:** Queue descriptors/indices and in-flight requests for `9p`, `rng`, `gpu` (2D resource metadata + scanout), `console`, and `vsock`.
+4. **Host 9P bridge state:** `Virtio9pVfsBridge` serializes active `#fids` (including open-unlinked inode bindings) and `#readSet` alongside the snapshot so restoring on a fresh host process preserves open `/mnt/...` file descriptors seamlessly.
+
+---
+
+## 4. VirtIO-9P Bridge & Plan 9 `/chronolog` Control Tree
+
+`packages/virtio-9p/src/bridge.mjs` implements **`9P2000.L`** directly over Chronolog's Prolly VFS (`chronolog/vfs`) plus read-only `MicroNixLayerRegistry` OCI/Nix overlays:
+
+- **Batched Write Overlay (`batchWrites: true`):** Coalesces chatty guest writes (`git commit`, `tar`, `sqlite3`, `npm`) in memory and flushes them as a single atomic Chronolog VFS transaction on `fsync`, quantum boundary, checkpoint, or `exec` completion (e.g., an entire Alpine `python3` + `sqlite3` + `jq` + `git commit` session commits in **`1` batched flush**).
+- **Full POSIX semantics:** Supports `Trenameat`, `Tsymlink`, `Tlink` (hard links), `Tunlinkat` with open-unlinked inode retention, `Tsetattr`, `Tfsync`, and negative ancestor lookup caching.
+- **Synthetic `/chronolog` Control Tree:** Intercepted cleanly inside the 9P bridge without custom Linux kernel modules:
+  - `/chronolog/utc` — explicit external UTC wall clock
+  - `/chronolog/intent` — current `{ logId, intentId, stateRoot }`
+  - `/chronolog/secrets/sign` — host-mediated ML-DSA-65 signing
+  - `/chronolog/effects/submit` — host `app.effects()` release bridge
+  - `/chronolog/proc/spawn` — child topic/process spawn bridge
+  - `/chronolog/log/query` — scoped read-only Chronolog topic query
+
+---
+
+## 5. `AF_VSOCK` Transport & `chronolog-execd` Protocol
+
+The VirtIO-Vsock device (`0x1000_7000`, IRQ `5`) pairs with `VsockHostMux` (`packages/sandbox/src/vsock-mux.mjs`) on the host (CID `2`) and `chronolog-execd` (`packages/linux-image/src/chronolog-execd.py`) inside Alpine (CID `3`):
+
+- **Port `2000` (Host &rarr; Guest `chronolog-execd`):** Line-delimited JSON header followed by binary stream framing:
+  - `exec` — runs `argv` with `cwd`/`env`, returns structured `{ exitCode, stdout, stderr }`.
+  - `pty` — allocates a real Linux PTY with `TIOCSWINSZ` resize frames (`SIGWINCH`), live binary stdin/stdout, and `SSH_AUTH_SOCK=/run/chronolog-ssh-agent.sock`.
+  - `tcp-connect` — connects to guest `127.0.0.1:<port>` and splices raw TCP bytes (backs `exposePort` and `ssh -L`).
+  - `stdio-bridge` — spawns a guest MCP/LSP server and splices raw `stdin`/`stdout`.
+- **Port `2022` (Guest &rarr; Host `FilteredSshAgentProxy`):** Relays `/run/chronolog-ssh-agent.sock` OpenSSH agent wire packets to the host for policy-filtered signing.
+
+---
+
+## 6. Pure-Node OpenSSHv2 & Zero-VM SFTP Bridge
+
+`packages/sandbox/src/ssh-server.mjs` implements the SSHv2 transport, userauth, and connection protocols directly in Node.js (zero native C++ addons):
+
+- **Algorithms:** `curve25519-sha256` key exchange, `ssh-ed25519` host & user keys, `aes256-gcm@openssh.com` authenticated encryption.
+- **Session channels:** `exec` and `shell`+`pty-req`+`window-change` dispatch directly to `TendrilMachine` (`AF_VSOCK` `chronolog-execd`), auto-waking hibernated VMs transparently.
+- **`direct-tcpip` (`ssh -L`):** Opens a `tcp-connect` stream over `AF_VSOCK` to guest `127.0.0.1:<port>`.
+- **Zero-VM SFTP v3 (`subsystem: sftp`):** Terminates directly against Chronolog's Prolly VFS (`app.readView()` / `app.submit()`) on the host — allowing instant `sftp` reads/writes even when Linux is hibernated at 0% CPU.
+- **Verified interoperability:** Tested end-to-end against stock `OpenSSH_10.2p1` (`ssh`, `ssh -o ProxyCommand`, `ssh -L`, and `sftp`).
+
+---
+
+## 7. Browser Desktop & 257-Byte P2P Lockstep Protocol
+
+`packages/web-desktop/` runs the same `chronolog-riscv-wasi.wasm` binary inside a standard browser Web Worker (`wasm-worker.mjs`):
+
+- **Step Frame Framing (`lockstep-session.mjs`):** Compact 61-byte request header (`profile`, `usePages`, `maxCycles`, `ramSize`, `vmgenid`, `rngSeed`, `advanceMtime`, `snapshot`, `program`, `uartInput`) returning a 49-byte status header + `uartOut` + incremental `CRVSNP05` snapshot + 64-hex `ramRoot`.
+- **Lockstep Ephemeral Sharing:** Peers exchange a `MachineCheckpoint` root on join, then replicate tiny signed input events (`stdin`, `resize`, `tick`, `takeover`) over Chronolog's ephemeral channel. Each peer steps the deterministic WASM VM locally and verifies matching `ramDigest` and `ramRoot`.
+- **Security & Handoff:** `takeOver()` is gated by `$admission` policy; `forkToPrivate()` clones the local worker state into an isolated `ephemeral-local` session with zero network round-trips.
+
+---
+
+## 8. Benchmark & Verification Methodology
+
+Reproduce all numbers directly from the repository root:
+
+```bash
+# 1. Native Jet vs Canonical WASM MIPS & bit-exact parity
+npm run bench
+
+# 2. Rust unit tests (MMU, VirtIO, CRVSNP05 snapshot roundtrip)
+npm run test:riscv
+
+# 3. Full E2E test suite (17 suites: Linux 6.6, Alpine 3.21, OpenSSH 10.2,
+#    Zero-VM SFTP, OCI whiteouts, local IDE mount, Playwright Chromium lockstep)
+npm test
+```
+
+Key verified measurements (Linux x86_64):
+- **ISA/MMU:** `222/222` official `riscv-tests` (`111` `-p-` + `111` Sv39 `-v-`).
+- **Throughput:** `45.7–54 MIPS` Native Pipe-Jet vs `19.65 MIPS` Canonical WASM (`183 KiB`), `ramDigestMatch: true`.
+- **Boot & Resume:** BusyBox Linux 6.6.75 cold boot `1.61–1.89 s`; Alpine 3.21 (43 pkgs) cold boot `4.25 s`; Golden CAS snapshot wake `615 ms`; live `fork()` `895 ms`; `CRVSNP05` device snapshot `1,424 B`.
+- **Multiplayer Lockstep:** `257 B` total wire traffic across 2 live headless Chromium instances (`crossOriginIsolated: false`), bit-identical `ramRoot` and ANSI output.
