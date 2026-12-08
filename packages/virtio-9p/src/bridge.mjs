@@ -14,7 +14,7 @@
 //! - Complete `exportState()` / `restoreState()` for mid-open-fd `MachineCheckpoint` CAS snapshots
 
 import { signMLDSA65Sync } from '@chronolog/crypto'
-import { bytesToHex, decodeUtf8, hexToBytes, sha256Sync, utf8 } from '../../os-runtime/src/bytes.mjs'
+import { bytesToHex, decodeUtf8, hexToBytes, rangeBytes, sha256Sync, toBase64, utf8 } from '../../os-runtime/src/bytes.mjs'
 import { decodeP9Message, encodeP9Message, P9_ERRNO, P9_QID_TYPE, P9_TYPE } from './protocol.mjs'
 
 const SYNTH_DIRS = new Set([
@@ -301,7 +301,7 @@ export class Virtio9pVfsBridge {
           command: 'writeFile',
           arguments: {
             path,
-            bytes: Array.from(e.bytes ?? new Uint8Array(0)),
+            base64: toBase64(e.bytes ?? new Uint8Array(0)),
             mode: e.mode ?? 0o644,
             ...attachReads,
           },
@@ -588,7 +588,7 @@ export class Virtio9pVfsBridge {
         arguments: { path, offset: 0, length: Number(st.size ?? 0) },
       })
       if (recordRead && res?.pageRoot && !this.#readSet.has(path)) this.#readSet.set(path, res.pageRoot)
-      return Uint8Array.from(res?.bytes ?? [])
+      return rangeBytes(res)
     } finally {
       snap.release()
     }
@@ -752,7 +752,7 @@ export class Virtio9pVfsBridge {
             arguments: { path: f.path, offset, length },
           })
           if (res?.pageRoot) this.#readSet.set(f.path, res.pageRoot)
-          return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: Uint8Array.from(res?.bytes ?? []) })
+          return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: rangeBytes(res) })
         } finally {
           snap.release()
         }

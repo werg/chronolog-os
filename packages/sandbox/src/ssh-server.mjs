@@ -13,6 +13,7 @@
 
 import crypto from 'node:crypto'
 import net from 'node:net'
+import { rangeBytes, toBase64 } from '../../os-runtime/src/bytes.mjs'
 import { encodeOpenSshEd25519PublicKey } from './ssh-agent-proxy.mjs'
 
 const SERVER_BANNER = 'SSH-2.0-ChronologOS_1.0'
@@ -288,7 +289,7 @@ class ZeroVmSftpSession {
         query: 'readRange',
         arguments: { path, offset, length: take },
       })
-      return Buffer.from(res?.bytes ?? [])
+      return Buffer.from(rangeBytes(res))
     } finally {
       snap.release()
     }
@@ -298,7 +299,7 @@ class ZeroVmSftpSession {
     const sub = await this.app.submit({
       updates: [{
         topic: this.vfsTopic,
-        input: { command: 'writeFile', arguments: { path, bytes: Array.from(bytes) } },
+        input: { command: 'writeFile', arguments: { path, base64: toBase64(bytes) } },
       }],
     })
     await this.app.sync()

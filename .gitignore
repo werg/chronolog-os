@@ -2,3 +2,4 @@ node_modules/
 packages/riscv-core/target/
 artifacts/
 *.tgz
+!vendor/chronolog/*.tgz

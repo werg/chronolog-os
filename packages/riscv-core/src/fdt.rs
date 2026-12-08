@@ -18,30 +18,30 @@ const FDT_END_NODE: u32 = 2;
 const FDT_PROP: u32 = 3;
 const FDT_END: u32 = 9;
 
-struct FdtBuilder {
+pub(crate) struct FdtBuilder {
     structs: Vec<u8>,
     strings: Vec<u8>,
 }
 
 impl FdtBuilder {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             structs: Vec::with_capacity(2048),
             strings: Vec::with_capacity(512),
         }
     }
 
-    fn pad4(v: &mut Vec<u8>) {
+    pub(crate) fn pad4(v: &mut Vec<u8>) {
         while (v.len() & 3) != 0 {
             v.push(0);
         }
     }
 
-    fn push_u32(v: &mut Vec<u8>, val: u32) {
+    pub(crate) fn push_u32(v: &mut Vec<u8>, val: u32) {
         v.extend_from_slice(&val.to_be_bytes());
     }
 
-    fn intern_string(&mut self, s: &str) -> u32 {
+    pub(crate) fn intern_string(&mut self, s: &str) -> u32 {
         let needle = [s.as_bytes(), &[0u8]].concat();
         if let Some(pos) = self.strings.windows(needle.len()).position(|w| w == needle.as_slice()) {
             return pos as u32;
@@ -51,18 +51,18 @@ impl FdtBuilder {
         off
     }
 
-    fn begin_node(&mut self, name: &str) {
+    pub(crate) fn begin_node(&mut self, name: &str) {
         Self::push_u32(&mut self.structs, FDT_BEGIN_NODE);
         self.structs.extend_from_slice(name.as_bytes());
         self.structs.push(0);
         Self::pad4(&mut self.structs);
     }
 
-    fn end_node(&mut self) {
+    pub(crate) fn end_node(&mut self) {
         Self::push_u32(&mut self.structs, FDT_END_NODE);
     }
 
-    fn prop_bytes(&mut self, name: &str, data: &[u8]) {
+    pub(crate) fn prop_bytes(&mut self, name: &str, data: &[u8]) {
         let name_off = self.intern_string(name);
         Self::push_u32(&mut self.structs, FDT_PROP);
         Self::push_u32(&mut self.structs, data.len() as u32);
@@ -71,17 +71,17 @@ impl FdtBuilder {
         Self::pad4(&mut self.structs);
     }
 
-    fn prop_empty(&mut self, name: &str) {
+    pub(crate) fn prop_empty(&mut self, name: &str) {
         self.prop_bytes(name, &[]);
     }
 
-    fn prop_str(&mut self, name: &str, val: &str) {
+    pub(crate) fn prop_str(&mut self, name: &str, val: &str) {
         let mut b = val.as_bytes().to_vec();
         b.push(0);
         self.prop_bytes(name, &b);
     }
 
-    fn prop_strlist(&mut self, name: &str, vals: &[&str]) {
+    pub(crate) fn prop_strlist(&mut self, name: &str, vals: &[&str]) {
         let mut b = Vec::new();
         for s in vals {
             b.extend_from_slice(s.as_bytes());
@@ -90,15 +90,15 @@ impl FdtBuilder {
         self.prop_bytes(name, &b);
     }
 
-    fn prop_u32(&mut self, name: &str, val: u32) {
+    pub(crate) fn prop_u32(&mut self, name: &str, val: u32) {
         self.prop_bytes(name, &val.to_be_bytes());
     }
 
-    fn prop_u64(&mut self, name: &str, val: u64) {
+    pub(crate) fn prop_u64(&mut self, name: &str, val: u64) {
         self.prop_bytes(name, &val.to_be_bytes());
     }
 
-    fn prop_u32_array(&mut self, name: &str, vals: &[u32]) {
+    pub(crate) fn prop_u32_array(&mut self, name: &str, vals: &[u32]) {
         let mut b = Vec::with_capacity(vals.len() * 4);
         for &v in vals {
             b.extend_from_slice(&v.to_be_bytes());
@@ -106,14 +106,14 @@ impl FdtBuilder {
         self.prop_bytes(name, &b);
     }
 
-    fn prop_reg64(&mut self, addr: u64, size: u64) {
+    pub(crate) fn prop_reg64(&mut self, addr: u64, size: u64) {
         let mut b = Vec::with_capacity(16);
         b.extend_from_slice(&addr.to_be_bytes());
         b.extend_from_slice(&size.to_be_bytes());
         self.prop_bytes("reg", &b);
     }
 
-    fn finish(mut self) -> Vec<u8> {
+    pub(crate) fn finish(mut self) -> Vec<u8> {
         Self::push_u32(&mut self.structs, FDT_END);
         // Header (40 bytes) + mem_rsvmap (16 zero bytes) = 56 bytes
         let off_mem_rsvmap = 40u32;

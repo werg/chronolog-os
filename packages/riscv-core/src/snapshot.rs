@@ -6,7 +6,11 @@
 //! so snapshots serialize only ~2 KiB of device/CPU state + dirty RAM page indices!
 
 use crate::cpu::{GuestProfile, PrivMode, RiscvMachine};
-use crate::virtio::{Inflight9pRequest, VirtioGpuResource2d, VirtioMmioTransport};
+use crate::devices::{Uart16550, VmGenIdAndRng};
+use crate::virtio::{
+    Inflight9pRequest, VirtioGpuResource2d, VirtioMmio9p, VirtioMmioConsole, VirtioMmioGpu, VirtioMmioRng,
+    VirtioMmioTransport, VirtioMmioVsock,
+};
 
 const SNAP_MAGIC: &[u8; 8] = b"CRVSNP05";
 
@@ -57,31 +61,31 @@ fn read_virtio_transport(r: &mut Reader<'_>, t: &mut VirtioMmioTransport) -> Res
     Ok(())
 }
 
-fn push_u8(out: &mut Vec<u8>, v: u8) { out.push(v); }
-fn push_u32(out: &mut Vec<u8>, v: u32) { out.extend_from_slice(&v.to_le_bytes()); }
-fn push_u64(out: &mut Vec<u8>, v: u64) { out.extend_from_slice(&v.to_le_bytes()); }
-fn push_bytes(out: &mut Vec<u8>, b: &[u8]) {
+pub(crate) fn push_u8(out: &mut Vec<u8>, v: u8) { out.push(v); }
+pub(crate) fn push_u32(out: &mut Vec<u8>, v: u32) { out.extend_from_slice(&v.to_le_bytes()); }
+pub(crate) fn push_u64(out: &mut Vec<u8>, v: u64) { out.extend_from_slice(&v.to_le_bytes()); }
+pub(crate) fn push_bytes(out: &mut Vec<u8>, b: &[u8]) {
     push_u32(out, b.len() as u32);
     out.extend_from_slice(b);
 }
 
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     buf: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn new(buf: &'a [u8]) -> Self { Self { buf, pos: 0 } }
-    fn take(&mut self, n: usize) -> Result<&'a [u8], &'static str> {
+    pub(crate) fn new(buf: &'a [u8]) -> Self { Self { buf, pos: 0 } }
+    pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], &'static str> {
         if self.pos + n > self.buf.len() { return Err("SNAP_TRUNCATED"); }
         let s = &self.buf[self.pos..self.pos + n];
         self.pos += n;
         Ok(s)
     }
-    fn u8(&mut self) -> Result<u8, &'static str> { Ok(self.take(1)?[0]) }
-    fn u32(&mut self) -> Result<u32, &'static str> { Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap())) }
-    fn u64(&mut self) -> Result<u64, &'static str> { Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap())) }
-    fn bytes(&mut self) -> Result<&'a [u8], &'static str> {
+    pub(crate) fn u8(&mut self) -> Result<u8, &'static str> { Ok(self.take(1)?[0]) }
+    pub(crate) fn u32(&mut self) -> Result<u32, &'static str> { Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap())) }
+    pub(crate) fn u64(&mut self) -> Result<u64, &'static str> { Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap())) }
+    pub(crate) fn bytes(&mut self) -> Result<&'a [u8], &'static str> {
         let len = self.u32()? as usize;
         self.take(len)
     }
@@ -147,73 +151,8 @@ pub fn serialize_device_snapshot(m: &RiscvMachine) -> Vec<u8> {
     push_u32(&mut out, m.plic.threshold_s);
     push_u32(&mut out, m.plic.claimed);
 
-    // UART
-    let rx_vec: Vec<u8> = m.uart.rx.iter().copied().collect();
-    push_bytes(&mut out, &rx_vec);
-    push_bytes(&mut out, &m.uart.tx);
-    push_u8(&mut out, m.uart.ier);
-    push_u8(&mut out, m.uart.lcr);
-    push_u8(&mut out, m.uart.mcr);
-    push_u8(&mut out, m.uart.scr);
-    push_u8(&mut out, if m.uart.thre_ip { 1 } else { 0 });
-
-    // Standard VirtIO-MMIO v2 transports (9p, rng, gpu)
-    push_virtio_transport(&mut out, &m.virtio_mmio_9p.transport);
-    match &m.virtio_mmio_9p.inflight {
-        Some(req) => {
-            push_u8(&mut out, 1);
-            push_u32(&mut out, req.head as u32);
-            push_bytes(&mut out, &req.request_bytes);
-            push_u32(&mut out, req.resp_descs.len() as u32);
-            for &(addr, len) in &req.resp_descs {
-                push_u64(&mut out, addr);
-                push_u32(&mut out, len);
-            }
-        }
-        None => push_u8(&mut out, 0),
-    }
-    push_virtio_transport(&mut out, &m.virtio_mmio_rng.transport);
-    push_virtio_transport(&mut out, &m.virtio_mmio_gpu.transport);
-    push_u32(&mut out, m.virtio_mmio_gpu.width);
-    push_u32(&mut out, m.virtio_mmio_gpu.height);
-    push_u32(&mut out, m.virtio_mmio_gpu.scanout_resource_id);
-    push_u64(&mut out, m.virtio_mmio_gpu.frame_seq);
-    if m.virtio_mmio_gpu.frame_seq == 0 && m.virtio_mmio_gpu.resources.is_empty() && m.virtio_mmio_gpu.framebuffer.iter().all(|&b| b == 0) {
-        push_bytes(&mut out, &[]);
-    } else {
-        push_bytes(&mut out, &m.virtio_mmio_gpu.framebuffer);
-    }
-    push_u32(&mut out, m.virtio_mmio_gpu.resources.len() as u32);
-    for (&res_id, res) in &m.virtio_mmio_gpu.resources {
-        push_u32(&mut out, res_id);
-        push_u32(&mut out, res.width);
-        push_u32(&mut out, res.height);
-        push_bytes(&mut out, &res.pixels);
-        push_u32(&mut out, res.backing.len() as u32);
-        for &(addr, len) in &res.backing {
-            push_u64(&mut out, addr);
-            push_u32(&mut out, len);
-        }
-    }
-
-    // VirtIO-Console (`hvc0`) + VirtIO-Vsock (`AF_VSOCK`)
-    push_virtio_transport(&mut out, &m.virtio_mmio_console.transport);
-    push_u32(&mut out, m.virtio_mmio_console.cols as u32);
-    push_u32(&mut out, m.virtio_mmio_console.rows as u32);
-    let con_rx: Vec<u8> = m.virtio_mmio_console.rx_buf.iter().copied().collect();
-    push_bytes(&mut out, &con_rx);
-    push_bytes(&mut out, &m.virtio_mmio_console.tx_buf);
-
-    push_virtio_transport(&mut out, &m.virtio_mmio_vsock.transport);
-    push_u64(&mut out, m.virtio_mmio_vsock.guest_cid);
-    push_u32(&mut out, m.virtio_mmio_vsock.rx_packets.len() as u32);
-    for pkt in &m.virtio_mmio_vsock.rx_packets {
-        push_bytes(&mut out, pkt);
-    }
-    push_u32(&mut out, m.virtio_mmio_vsock.tx_packets.len() as u32);
-    for pkt in &m.virtio_mmio_vsock.tx_packets {
-        push_bytes(&mut out, pkt);
-    }
+    push_uart(&mut out, &m.uart);
+    push_virtio_set(&mut out, &m.virtio_mmio_9p, &m.virtio_mmio_rng, &m.virtio_mmio_gpu, &m.virtio_mmio_console, &m.virtio_mmio_vsock);
 
     // VirtIO-9P mailbox
     push_u64(&mut out, m.virtio9p.req_addr);
@@ -223,10 +162,7 @@ pub fn serialize_device_snapshot(m: &RiscvMachine) -> Vec<u8> {
     push_u32(&mut out, m.virtio9p.status);
     push_u8(&mut out, if m.virtio9p.pending_request { 1 } else { 0 });
 
-    // VMGENID + RNG
-    out.extend_from_slice(&m.vmgenid.vmgenid);
-    push_u64(&mut out, m.vmgenid.rng_state);
-    push_u64(&mut out, m.vmgenid.fork_generation);
+    push_vmgenid(&mut out, &m.vmgenid);
 
     out
 }
@@ -294,15 +230,131 @@ pub fn restore_device_snapshot(bytes: &[u8]) -> Result<RiscvMachine, &'static st
     m.plic.threshold_s = r.u32()?;
     m.plic.claimed = r.u32()?;
 
-    m.uart.rx = r.bytes()?.iter().copied().collect();
-    m.uart.tx = r.bytes()?.to_vec();
-    m.uart.ier = r.u8()?;
-    m.uart.lcr = r.u8()?;
-    m.uart.mcr = r.u8()?;
-    m.uart.scr = r.u8()?;
-    m.uart.thre_ip = r.u8()? != 0;
+    read_uart(&mut r, &mut m.uart)?;
+    read_virtio_set(&mut r, &mut m.virtio_mmio_9p, &mut m.virtio_mmio_rng, &mut m.virtio_mmio_gpu, &mut m.virtio_mmio_console, &mut m.virtio_mmio_vsock)?;
 
-    read_virtio_transport(&mut r, &mut m.virtio_mmio_9p.transport)?;
+    m.virtio9p.req_addr = r.u64()?;
+    m.virtio9p.req_len = r.u32()?;
+    m.virtio9p.resp_addr = r.u64()?;
+    m.virtio9p.resp_len = r.u32()?;
+    m.virtio9p.status = r.u32()?;
+    m.virtio9p.pending_request = r.u8()? != 0;
+
+    read_vmgenid(&mut r, &mut m.vmgenid)?;
+
+    Ok(m)
+}
+
+pub(crate) fn push_uart(out: &mut Vec<u8>, uart: &Uart16550) {
+    // UART
+    let rx_vec: Vec<u8> = uart.rx.iter().copied().collect();
+    push_bytes(out, &rx_vec);
+    push_bytes(out, &uart.tx);
+    push_u8(out, uart.ier);
+    push_u8(out, uart.lcr);
+    push_u8(out, uart.mcr);
+    push_u8(out, uart.scr);
+    push_u8(out, if uart.thre_ip { 1 } else { 0 });
+
+}
+
+pub(crate) fn push_virtio_set(
+    out: &mut Vec<u8>,
+    p9: &VirtioMmio9p,
+    rng: &VirtioMmioRng,
+    gpu: &VirtioMmioGpu,
+    con: &VirtioMmioConsole,
+    vsock: &VirtioMmioVsock,
+) {
+    // Standard VirtIO-MMIO v2 transports (9p, rng, gpu)
+    push_virtio_transport(out, &p9.transport);
+    match &p9.inflight {
+        Some(req) => {
+            push_u8(out, 1);
+            push_u32(out, req.head as u32);
+            push_bytes(out, &req.request_bytes);
+            push_u32(out, req.resp_descs.len() as u32);
+            for &(addr, len) in &req.resp_descs {
+                push_u64(out, addr);
+                push_u32(out, len);
+            }
+        }
+        None => push_u8(out, 0),
+    }
+    push_virtio_transport(out, &rng.transport);
+    push_virtio_transport(out, &gpu.transport);
+    push_u32(out, gpu.width);
+    push_u32(out, gpu.height);
+    push_u32(out, gpu.scanout_resource_id);
+    push_u64(out, gpu.frame_seq);
+    if gpu.frame_seq == 0 && gpu.resources.is_empty() && gpu.framebuffer.iter().all(|&b| b == 0) {
+        push_bytes(out, &[]);
+    } else {
+        push_bytes(out, &gpu.framebuffer);
+    }
+    push_u32(out, gpu.resources.len() as u32);
+    for (&res_id, res) in &gpu.resources {
+        push_u32(out, res_id);
+        push_u32(out, res.width);
+        push_u32(out, res.height);
+        push_bytes(out, &res.pixels);
+        push_u32(out, res.backing.len() as u32);
+        for &(addr, len) in &res.backing {
+            push_u64(out, addr);
+            push_u32(out, len);
+        }
+    }
+
+    // VirtIO-Console (`hvc0`) + VirtIO-Vsock (`AF_VSOCK`)
+    push_virtio_transport(out, &con.transport);
+    push_u32(out, con.cols as u32);
+    push_u32(out, con.rows as u32);
+    let con_rx: Vec<u8> = con.rx_buf.iter().copied().collect();
+    push_bytes(out, &con_rx);
+    push_bytes(out, &con.tx_buf);
+
+    push_virtio_transport(out, &vsock.transport);
+    push_u64(out, vsock.guest_cid);
+    push_u32(out, vsock.rx_packets.len() as u32);
+    for pkt in &vsock.rx_packets {
+        push_bytes(out, pkt);
+    }
+    push_u32(out, vsock.tx_packets.len() as u32);
+    for pkt in &vsock.tx_packets {
+        push_bytes(out, pkt);
+    }
+
+}
+
+pub(crate) fn push_vmgenid(out: &mut Vec<u8>, vm: &VmGenIdAndRng) {
+    // VMGENID + RNG
+    out.extend_from_slice(&vm.vmgenid);
+    push_u64(out, vm.rng_state);
+    push_u64(out, vm.fork_generation);
+
+}
+
+pub(crate) fn read_uart(r: &mut Reader<'_>, uart: &mut Uart16550) -> Result<(), &'static str> {
+    uart.rx = r.bytes()?.iter().copied().collect();
+    uart.tx = r.bytes()?.to_vec();
+    uart.ier = r.u8()?;
+    uart.lcr = r.u8()?;
+    uart.mcr = r.u8()?;
+    uart.scr = r.u8()?;
+    uart.thre_ip = r.u8()? != 0;
+
+    Ok(())
+}
+
+pub(crate) fn read_virtio_set(
+    r: &mut Reader<'_>,
+    p9: &mut VirtioMmio9p,
+    rng: &mut VirtioMmioRng,
+    gpu: &mut VirtioMmioGpu,
+    con: &mut VirtioMmioConsole,
+    vsock: &mut VirtioMmioVsock,
+) -> Result<(), &'static str> {
+    read_virtio_transport(r, &mut p9.transport)?;
     if r.u8()? != 0 {
         let head = r.u32()? as u16;
         let request_bytes = r.bytes()?.to_vec();
@@ -313,28 +365,28 @@ pub fn restore_device_snapshot(bytes: &[u8]) -> Result<RiscvMachine, &'static st
             let len = r.u32()?;
             resp_descs.push((addr, len));
         }
-        m.virtio_mmio_9p.inflight = Some(Inflight9pRequest {
+        p9.inflight = Some(Inflight9pRequest {
             head,
             request_bytes,
             resp_descs,
         });
     } else {
-        m.virtio_mmio_9p.inflight = None;
+        p9.inflight = None;
     }
-    read_virtio_transport(&mut r, &mut m.virtio_mmio_rng.transport)?;
-    read_virtio_transport(&mut r, &mut m.virtio_mmio_gpu.transport)?;
-    m.virtio_mmio_gpu.width = r.u32()?;
-    m.virtio_mmio_gpu.height = r.u32()?;
-    m.virtio_mmio_gpu.scanout_resource_id = r.u32()?;
-    m.virtio_mmio_gpu.frame_seq = r.u64()?;
+    read_virtio_transport(r, &mut rng.transport)?;
+    read_virtio_transport(r, &mut gpu.transport)?;
+    gpu.width = r.u32()?;
+    gpu.height = r.u32()?;
+    gpu.scanout_resource_id = r.u32()?;
+    gpu.frame_seq = r.u64()?;
     let fb = r.bytes()?;
-    m.virtio_mmio_gpu.framebuffer = if fb.is_empty() {
-        vec![0u8; (m.virtio_mmio_gpu.width as usize) * (m.virtio_mmio_gpu.height as usize) * 4]
+    gpu.framebuffer = if fb.is_empty() {
+        vec![0u8; (gpu.width as usize) * (gpu.height as usize) * 4]
     } else {
         fb.to_vec()
     };
     let nres = r.u32()? as usize;
-    m.virtio_mmio_gpu.resources.clear();
+    gpu.resources.clear();
     for _ in 0..nres {
         let res_id = r.u32()?;
         let width = r.u32()?;
@@ -347,7 +399,7 @@ pub fn restore_device_snapshot(bytes: &[u8]) -> Result<RiscvMachine, &'static st
             let len = r.u32()?;
             backing.push((addr, len));
         }
-        m.virtio_mmio_gpu.resources.insert(res_id, VirtioGpuResource2d {
+        gpu.resources.insert(res_id, VirtioGpuResource2d {
             width,
             height,
             pixels,
@@ -355,40 +407,37 @@ pub fn restore_device_snapshot(bytes: &[u8]) -> Result<RiscvMachine, &'static st
         });
     }
 
-    read_virtio_transport(&mut r, &mut m.virtio_mmio_console.transport)?;
-    m.virtio_mmio_console.cols = r.u32()? as u16;
-    m.virtio_mmio_console.rows = r.u32()? as u16;
-    if m.virtio_mmio_console.transport.config.len() >= 4 {
-        m.virtio_mmio_console.transport.config[0..2].copy_from_slice(&m.virtio_mmio_console.cols.to_le_bytes());
-        m.virtio_mmio_console.transport.config[2..4].copy_from_slice(&m.virtio_mmio_console.rows.to_le_bytes());
+    read_virtio_transport(r, &mut con.transport)?;
+    con.cols = r.u32()? as u16;
+    con.rows = r.u32()? as u16;
+    if con.transport.config.len() >= 4 {
+        con.transport.config[0..2].copy_from_slice(&con.cols.to_le_bytes());
+        con.transport.config[2..4].copy_from_slice(&con.rows.to_le_bytes());
     }
-    m.virtio_mmio_console.rx_buf = r.bytes()?.iter().copied().collect();
-    m.virtio_mmio_console.tx_buf = r.bytes()?.to_vec();
+    con.rx_buf = r.bytes()?.iter().copied().collect();
+    con.tx_buf = r.bytes()?.to_vec();
 
-    read_virtio_transport(&mut r, &mut m.virtio_mmio_vsock.transport)?;
-    m.virtio_mmio_vsock.guest_cid = r.u64()?;
-    m.virtio_mmio_vsock.transport.config = m.virtio_mmio_vsock.guest_cid.to_le_bytes().to_vec();
+    read_virtio_transport(r, &mut vsock.transport)?;
+    vsock.guest_cid = r.u64()?;
+    vsock.transport.config = vsock.guest_cid.to_le_bytes().to_vec();
     let n_vrx = r.u32()? as usize;
-    m.virtio_mmio_vsock.rx_packets.clear();
+    vsock.rx_packets.clear();
     for _ in 0..n_vrx {
-        m.virtio_mmio_vsock.rx_packets.push_back(r.bytes()?.to_vec());
+        vsock.rx_packets.push_back(r.bytes()?.to_vec());
     }
     let n_vtx = r.u32()? as usize;
-    m.virtio_mmio_vsock.tx_packets.clear();
+    vsock.tx_packets.clear();
     for _ in 0..n_vtx {
-        m.virtio_mmio_vsock.tx_packets.push_back(r.bytes()?.to_vec());
+        vsock.tx_packets.push_back(r.bytes()?.to_vec());
     }
 
-    m.virtio9p.req_addr = r.u64()?;
-    m.virtio9p.req_len = r.u32()?;
-    m.virtio9p.resp_addr = r.u64()?;
-    m.virtio9p.resp_len = r.u32()?;
-    m.virtio9p.status = r.u32()?;
-    m.virtio9p.pending_request = r.u8()? != 0;
+    Ok(())
+}
 
-    m.vmgenid.vmgenid.copy_from_slice(r.take(16)?);
-    m.vmgenid.rng_state = r.u64()?;
-    m.vmgenid.fork_generation = r.u64()?;
+pub(crate) fn read_vmgenid(r: &mut Reader<'_>, vm: &mut VmGenIdAndRng) -> Result<(), &'static str> {
+    vm.vmgenid.copy_from_slice(r.take(16)?);
+    vm.rng_state = r.u64()?;
+    vm.fork_generation = r.u64()?;
 
-    Ok(m)
+    Ok(())
 }

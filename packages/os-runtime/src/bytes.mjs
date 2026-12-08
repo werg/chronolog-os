@@ -26,3 +26,14 @@ export function hexToBytes(hex) {
 export function sha256Sync(b) {
   return new Uint8Array(createHash('sha256').update(b).digest())
 }
+
+/** The bytes a `chronolog/vfs` `readRange` answer carries (`base64`; older programs sent `bytes`). */
+export function rangeBytes(res) {
+  if (typeof res?.base64 === 'string') return new Uint8Array(Buffer.from(res.base64, 'base64'))
+  return Uint8Array.from(res?.bytes ?? [])
+}
+
+/** File content for a `chronolog/vfs` write: base64 crosses the reducer boundary at any size. */
+export function toBase64(bytes) {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
+}

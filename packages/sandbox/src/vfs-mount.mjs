@@ -7,6 +7,7 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { exportVfsToGitTree } from '@chronolog/peer-session'
+import { rangeBytes, toBase64 } from '../../os-runtime/src/bytes.mjs'
 
 function toPosixPath(rel) {
   const norm = rel.split(sep).join('/').replace(/^\/+/, '')
@@ -68,7 +69,7 @@ export async function mountVfsDirectory({ app, vfsTopic = 'vfs', mountDir, watch
               query: 'readRange',
               arguments: { path: e.path, offset: 0, length: Number(e.size ?? 0) },
             })
-            const bytes = Buffer.from(res?.bytes ?? [])
+            const bytes = Buffer.from(rangeBytes(res))
             const key = `${bytes.length}:${res?.pageRoot ?? ''}`
             if (lastWrittenHash.get(e.path) !== key) {
               mkdirSync(dirname(localPath), { recursive: true })
@@ -117,7 +118,7 @@ export async function mountVfsDirectory({ app, vfsTopic = 'vfs', mountDir, watch
       const sub = await app.submit({
         updates: [{
           topic: vfsTopic,
-          input: { command: 'writeFile', arguments: { path: vfsPath, bytes: Array.from(bytes) } },
+          input: { command: 'writeFile', arguments: { path: vfsPath, base64: toBase64(bytes) } },
         }],
       })
       await app.sync()

@@ -1,7 +1,12 @@
+pub mod arm64;
+pub mod bb_cache;
 pub mod cpu;
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+pub mod jit;
 pub mod devices;
 pub mod fdt;
 pub mod fp;
+pub mod machine;
 pub mod memory;
 pub mod snapshot;
 pub mod virtio;
@@ -10,6 +15,7 @@ pub use cpu::{GuestProfile, PrivMode, RiscvMachine, StopReason};
 pub use fdt::{build_linux_dtb, FdtConfig};
 pub use memory::{PagedMemory, PAGE_SIZE, RAM_BASE};
 pub use snapshot::{restore_device_snapshot, serialize_device_snapshot};
+pub use arm64::{snapshot::{restore_arm64_snapshot, serialize_arm64_snapshot}, Arm64Machine};
 
 #[cfg(test)]
 mod tests {

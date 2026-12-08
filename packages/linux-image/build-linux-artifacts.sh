@@ -37,7 +37,7 @@ EOF
 fi
 
 echo "[3/3] Building minimal fast-boot RV64GC Linux 6.6 LTS Image..."
-if [ ! -f "$OUT/Image" ]; then
+if [ ! -f "$OUT/Image" ] || [ "${FORCE:-0}" = "1" ]; then
   mkdir -p /tmp/linux && cd /tmp/linux
   curl -fsSL https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.75.tar.xz | tar xJf -
   cd linux-6.6.75
@@ -56,6 +56,11 @@ CONFIG_RISCV_ISA_SVPBMT=n
 CONFIG_RISCV_SBI=y
 CONFIG_RISCV_SBI_V01=y
 CONFIG_RISCV_TIMER=y
+# Tickless idle + hrtimers: an idle guest parks in one WFI until its next real deadline instead of
+# waking the (virtual-time) host pump every jiffy; HZ=100 also cuts tick overhead while busy.
+CONFIG_NO_HZ_IDLE=y
+CONFIG_HIGH_RES_TIMERS=y
+CONFIG_HZ_100=y
 CONFIG_SIFIVE_PLIC=y
 CONFIG_SOC_VIRT=y
 CONFIG_NONPORTABLE=y

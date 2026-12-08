@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Build a minimal, fast-booting AArch64 (ARMv8.0-A + LSE) Linux 6.6 LTS `Image` for the deterministic
+# `chronolog-arm64` machine (GICv2 + ARM generic timer + PSCI/HVC + NS16550A + VirtIO-MMIO).
+#
+# Runs inside the `chronolog-linux-builder` image (see Dockerfile.builder / `npm run build:linux:arm64`).
+# Output: /out/Image-arm64
+set -euo pipefail
+
+OUT=/out
+mkdir -p "$OUT"
+KVER=6.6.75
+JOBS="${JOBS:-$(nproc)}"
+
+if [ ! -f "$OUT/Image-arm64" ] || [ "${FORCE:-0}" = "1" ]; then
+  mkdir -p /tmp/linux && cd /tmp/linux
+  if [ ! -d "linux-$KVER" ]; then
+    if [ -f "/cache/linux-$KVER.tar.xz" ]; then
+      tar xJf "/cache/linux-$KVER.tar.xz"
+    else
+      curl -fsSL "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KVER.tar.xz" | tar xJf -
+    fi
+  fi
+  cd "linux-$KVER"
+  cat << 'EOF' > /tmp/chronolog-arm64.config
+CONFIG_ARM64=y
+CONFIG_64BIT=y
+CONFIG_ARM64_4K_PAGES=y
+CONFIG_ARM64_VA_BITS_39=y
+CONFIG_ARM64_PA_BITS_48=y
+CONFIG_CPU_LITTLE_ENDIAN=y
+CONFIG_SMP=y
+CONFIG_NR_CPUS=2
+CONFIG_HOTPLUG_CPU=n
+CONFIG_NUMA=n
+CONFIG_COMPAT=n
+CONFIG_KVM=n
+CONFIG_VIRTUALIZATION=n
+CONFIG_EFI=n
+CONFIG_ACPI=n
+CONFIG_RANDOMIZE_BASE=n
+CONFIG_RELOCATABLE=n
+CONFIG_ARM64_SW_TTBR0_PAN=n
+CONFIG_ARM64_PAN=n
+CONFIG_ARM64_USE_LSE_ATOMICS=y
+CONFIG_ARM64_LSE_ATOMICS=y
+CONFIG_ARM64_RAS_EXTN=n
+CONFIG_ARM64_CNP=n
+CONFIG_ARM64_PTR_AUTH=n
+CONFIG_ARM64_PTR_AUTH_KERNEL=n
+CONFIG_ARM64_AMU_EXTN=n
+CONFIG_ARM64_TLB_RANGE=n
+CONFIG_ARM64_BTI=n
+CONFIG_ARM64_BTI_KERNEL=n
+CONFIG_ARM64_E0PD=n
+CONFIG_ARM64_MTE=n
+CONFIG_ARM64_EPAN=n
+CONFIG_ARM64_SVE=n
+CONFIG_ARM64_SME=n
+CONFIG_ARM64_PSEUDO_NMI=n
+CONFIG_ARM64_HW_AFDBM=n
+CONFIG_UNMAP_KERNEL_AT_EL0=n
+CONFIG_MITIGATE_SPECTRE_BRANCH_HISTORY=n
+CONFIG_RODATA_FULL_DEFAULT_ENABLED=n
+CONFIG_ARM_PSCI_FW=y
+CONFIG_ARM_GIC=y
+CONFIG_ARM_ARCH_TIMER=y
+# Tickless idle + hrtimers: an idle guest parks in one WFI until its next real deadline instead of
+# waking the (virtual-time) host pump every jiffy; HZ=100 also cuts tick overhead while busy.
+CONFIG_NO_HZ_IDLE=y
+CONFIG_HIGH_RES_TIMERS=y
+CONFIG_HZ_100=y
+CONFIG_HW_PERF_EVENTS=n
+CONFIG_PERF_EVENTS=n
+CONFIG_ARM_PMU=n
+CONFIG_CPU_IDLE=n
+CONFIG_CPU_FREQ=n
+CONFIG_SUSPEND=n
+CONFIG_HIBERNATION=n
+CONFIG_PM=n
+CONFIG_KERNEL_MODE_NEON=y
+CONFIG_PRINTK=y
+CONFIG_EARLY_PRINTK=y
+CONFIG_TTY=y
+CONFIG_UNIX98_PTYS=y
+CONFIG_SERIAL_EARLYCON=y
+CONFIG_SERIAL_8250=y
+CONFIG_SERIAL_8250_CONSOLE=y
+CONFIG_SERIAL_OF_PLATFORM=y
+CONFIG_SERIAL_8250_NR_UARTS=1
+CONFIG_SERIAL_8250_RUNTIME_UARTS=1
+CONFIG_VIRTIO_CONSOLE=y
+CONFIG_BINFMT_ELF=y
+CONFIG_BINFMT_SCRIPT=y
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_RD_GZIP=y
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_TMPFS=y
+CONFIG_PROC_FS=y
+CONFIG_SYSFS=y
+CONFIG_OF=y
+CONFIG_OF_EARLY_FLATTREE=y
+CONFIG_FUTEX=y
+CONFIG_EPOLL=y
+CONFIG_SIGNALFD=y
+CONFIG_TIMERFD=y
+CONFIG_EVENTFD=y
+CONFIG_SHMEM=y
+CONFIG_AIO=y
+CONFIG_ADVISE_SYSCALLS=y
+CONFIG_MULTIUSER=y
+CONFIG_SYSVIPC=y
+CONFIG_POSIX_TIMERS=y
+CONFIG_VIRTIO=y
+CONFIG_VIRTIO_MENU=y
+CONFIG_VIRTIO_MMIO=y
+CONFIG_VIRTIO_MMIO_CMDLINE_DEVICES=y
+CONFIG_HW_RANDOM=y
+CONFIG_HW_RANDOM_VIRTIO=y
+CONFIG_NET=y
+CONFIG_UNIX=y
+CONFIG_INET=y
+CONFIG_VSOCKETS=y
+CONFIG_VSOCKETS_LOOPBACK=y
+CONFIG_VIRTIO_VSOCKETS=y
+CONFIG_VIRTIO_VSOCKETS_COMMON=y
+CONFIG_NET_9P=y
+CONFIG_NET_9P_VIRTIO=y
+CONFIG_NETWORK_FILESYSTEMS=y
+CONFIG_9P_FS=y
+CONFIG_MODULES=n
+CONFIG_DEBUG_KERNEL=n
+CONFIG_DEBUG_INFO_NONE=y
+CONFIG_PRINTK_TIME=n
+CONFIG_KALLSYMS=y
+EOF
+  make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- allnoconfig >/dev/null
+  KCONFIG_ALLCONFIG=/tmp/chronolog-arm64.config make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- allnoconfig
+  # Report any requested option that Kconfig silently dropped (DX: catch typos / dependency misses early)
+  grep -E '^CONFIG_[A-Z0-9_]+=y' /tmp/chronolog-arm64.config | while read -r line; do
+    grep -qx "$line" .config || echo "NOTE: Kconfig did not keep: $line"
+  done
+  make -j"$JOBS" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image
+  cp arch/arm64/boot/Image "$OUT/Image-arm64"
+  cp System.map "$OUT/System.map-arm64" 2>/dev/null || true
+  ls -lh "$OUT/Image-arm64"
+fi
+echo "ARM64 LINUX IMAGE READY: $OUT/Image-arm64"

@@ -2,6 +2,7 @@
 //! - `GuestProfile::Rv64gcLp64d` (RV64IMACFD + Zicsr + Zifencei + M/S/U + Sv39 MMU)
 //! - `GuestProfile::Rv32imaSoft` (RV32IMA + Zicsr + M/S/U micro-profile)
 
+use crate::bb_cache::{decode_rv64_op, DecodedBlock, OpKind, BB_CACHE_SIZE, MAX_BLOCK_OPS};
 use crate::devices::{
     Clint, Plic, Uart16550, Virtio9pMailbox, VmGenIdAndRng,
     CLINT_BASE, IRQ_UART, IRQ_VIRTIO_9P, IRQ_VMGENID, PLIC_BASE,
@@ -109,21 +110,57 @@ const CSR_MIMPID: u16 = 0xf13;
 const CSR_MHARTID: u16 = 0xf14;
 const CSR_MCONFIGPTR: u16 = 0xf15;
 
-const TLB_SIZE: usize = 1024;
+pub(crate) const TLB_SIZE: usize = 1024;
+
+/// 32-byte power-of-2 fast-path TLB slot (2 entries per 64-byte cache line; shift `<< 5`, zero multiply!).
+/// One single 64-bit `tag` comparison checks `sv39_fast`, `tlb_gen`, `mode`, `perms`, `write_epoch`,
+/// `!is_exec_page`, and non-null `host_ptr` ALL AT ONCE!
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub(crate) struct FastTlbEntry {
+    pub(crate) vpn: u64,
+    pub(crate) tag: u64,
+    pub(crate) host_ptr: *mut u8,
+    pub(crate) _pad: u64,
+}
+
+impl Default for FastTlbEntry {
+    fn default() -> Self {
+        Self {
+            vpn: u64::MAX,
+            tag: 0,
+            host_ptr: core::ptr::null_mut(),
+            _pad: 0,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
-struct TlbEntry {
-    vpn: u64,
-    ppn: u64,
-    gen: u32,
-    mode: u8,
+#[repr(C)]
+pub(crate) struct TlbEntry {
+    pub(crate) vpn: u64,
+    pub(crate) ppn: u64,
+    pub(crate) gen: u32,
+    pub(crate) write_epoch: u32,
+    pub(crate) mode: u8,
     /// Bit 0: fetch, Bit 1: load, Bit 2: store
-    perms: u8,
+    pub(crate) perms: u8,
+    pub(crate) host_read_ptr: *const u8,
+    pub(crate) host_write_ptr: *mut u8,
 }
 
 impl Default for TlbEntry {
     fn default() -> Self {
-        Self { vpn: 0, ppn: 0, gen: 0, mode: 0, perms: 0 }
+        Self {
+            vpn: 0,
+            ppn: 0,
+            gen: 0,
+            write_epoch: 0,
+            mode: 0,
+            perms: 0,
+            host_read_ptr: core::ptr::null(),
+            host_write_ptr: core::ptr::null_mut(),
+        }
     }
 }
 
@@ -136,7 +173,7 @@ fn sext(val: u64, bits: u32) -> u64 {
     ((val << shift) as i64 >> shift) as u64
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct RiscvMachine {
     pub profile: GuestProfile,
     pub x: [u64; 32],
@@ -174,7 +211,15 @@ pub struct RiscvMachine {
     pub halted: Option<i32>,
     pub wfi: bool,
     tlb: Box<[TlbEntry; TLB_SIZE]>,
+    fast_tlb_read: Box<[FastTlbEntry; TLB_SIZE]>,
+    fast_tlb_write: Box<[FastTlbEntry; TLB_SIZE]>,
     tlb_gen: u32,
+    bb_cache: Box<[DecodedBlock; BB_CACHE_SIZE]>,
+    bb_gen: u32,
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    jit: Option<crate::jit::JitEngine>,
+    exec_page_bits: Vec<u64>,
+    last_mem_write_epoch: u32,
     icache_vpn: u64,
     icache_paddr_base: u64,
     icache_gen: u32,
@@ -238,7 +283,15 @@ impl RiscvMachine {
             halted: None,
             wfi: false,
             tlb: Box::new([TlbEntry::default(); TLB_SIZE]),
+            fast_tlb_read: Box::new([FastTlbEntry::default(); TLB_SIZE]),
+            fast_tlb_write: Box::new([FastTlbEntry::default(); TLB_SIZE]),
             tlb_gen: 1,
+            bb_cache: vec![DecodedBlock::default(); BB_CACHE_SIZE].into_boxed_slice().try_into().unwrap(),
+            bb_gen: 1,
+            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+            jit: None,
+            exec_page_bits: vec![0u64; (((ram_size + 4095) / 4096 + 63) / 64) as usize],
+            last_mem_write_epoch: 1,
             icache_vpn: u64::MAX,
             icache_paddr_base: 0,
             icache_gen: 0,
@@ -375,8 +428,86 @@ impl RiscvMachine {
         self.icache_gen = 0;
         if self.tlb_gen == 0 {
             self.tlb.fill(TlbEntry::default());
+            self.fast_tlb_read.fill(FastTlbEntry::default());
+            self.fast_tlb_write.fill(FastTlbEntry::default());
             self.tlb_gen = 1;
         }
+        self.invalidate_bb_cache();
+    }
+
+    #[inline(always)]
+    fn fast_read_tag(&self) -> u64 {
+        if ((self.satp >> 60) & 0xf) == 8 && self.mode != PrivMode::Machine && ((self.mstatus >> 17) & 1) == 0 {
+            ((self.tlb_gen as u64) << 8) | (self.mode as u64)
+        } else {
+            0
+        }
+    }
+
+    #[inline(always)]
+    fn fast_write_tag(&self) -> u64 {
+        if ((self.satp >> 60) & 0xf) == 8 && self.mode != PrivMode::Machine && ((self.mstatus >> 17) & 1) == 0 {
+            ((self.mem.write_epoch as u64) << 32) | ((self.tlb_gen as u64) << 8) | (self.mode as u64)
+        } else {
+            0
+        }
+    }
+
+    #[inline]
+    pub fn invalidate_bb_cache(&mut self) {
+        self.bb_gen = self.bb_gen.wrapping_add(1);
+        if self.bb_gen == 0 {
+            for b in self.bb_cache.iter_mut() {
+                b.gen = 0;
+            }
+            self.bb_gen = 1;
+        }
+        self.exec_page_bits.fill(0);
+    }
+
+    /// Full code-modification invalidation (actual store to an exec page or `FENCE.I`):
+    /// clears BOTH `bb_cache` AND persistent physical-address JIT lookups.
+    #[inline]
+    pub fn invalidate_code_and_jit(&mut self) {
+        self.invalidate_bb_cache();
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        if let Some(ref mut j) = self.jit {
+            j.invalidate_code();
+        }
+    }
+
+    #[inline(always)]
+    fn mark_exec_page(&mut self, paddr: u64) {
+        if paddr >= RAM_BASE {
+            let pfn = ((paddr - RAM_BASE) >> 12) as usize;
+            let word = pfn >> 6;
+            if word < self.exec_page_bits.len() {
+                let mask = 1u64 << (pfn & 63);
+                if (self.exec_page_bits[word] & mask) == 0 {
+                    self.exec_page_bits[word] |= mask;
+                    // Ensure no cached TLB write pointer silently bypasses SMC invalidation for this page!
+                    self.tlb_gen = self.tlb_gen.wrapping_add(1);
+                    if self.tlb_gen == 0 {
+                        self.tlb.fill(TlbEntry::default());
+                        self.fast_tlb_read.fill(FastTlbEntry::default());
+                        self.fast_tlb_write.fill(FastTlbEntry::default());
+                        self.tlb_gen = 1;
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn is_exec_page(&self, paddr: u64) -> bool {
+        if paddr >= RAM_BASE {
+            let pfn = ((paddr - RAM_BASE) >> 12) as usize;
+            let word = pfn >> 6;
+            if word < self.exec_page_bits.len() {
+                return (self.exec_page_bits[word] & (1u64 << (pfn & 63))) != 0;
+            }
+        }
+        false
     }
 
     /// Translate virtual address through Sv39 3-level page table with 256-entry Software TLB.
@@ -476,13 +607,43 @@ impl RiscvMachine {
                 if x { perms |= 1; }
                 if r || (mxr && x) { perms |= 2; }
                 if w && (cur_pte & 128) != 0 { perms |= 4; }
+                let page_paddr = paddr & !0xfff;
+                let host_read_ptr = if (perms & 2) != 0 {
+                    self.mem.subpage_ptr_read(page_paddr).unwrap_or(core::ptr::null())
+                } else {
+                    core::ptr::null()
+                };
+                let host_write_ptr = if (perms & 4) != 0 && !self.is_exec_page(page_paddr) && matches!(kind, AccessKind::Store) {
+                    self.mem.subpage_ptr_write(page_paddr).unwrap_or(core::ptr::null_mut())
+                } else {
+                    core::ptr::null_mut()
+                };
                 self.tlb[slot] = TlbEntry {
                     vpn: vpn_full,
                     ppn: paddr >> 12,
                     gen: self.tlb_gen,
+                    write_epoch: self.mem.write_epoch,
                     mode: eff_mode as u8,
                     perms,
+                    host_read_ptr,
+                    host_write_ptr,
                 };
+                if !host_read_ptr.is_null() {
+                    self.fast_tlb_read[slot] = FastTlbEntry {
+                        vpn: vpn_full,
+                        tag: ((self.tlb_gen as u64) << 8) | (eff_mode as u64),
+                        host_ptr: host_read_ptr as *mut u8,
+                        _pad: 0,
+                    };
+                }
+                if !host_write_ptr.is_null() {
+                    self.fast_tlb_write[slot] = FastTlbEntry {
+                        vpn: vpn_full,
+                        tag: ((self.mem.write_epoch as u64) << 32) | ((self.tlb_gen as u64) << 8) | (eff_mode as u64),
+                        host_ptr: host_write_ptr,
+                        _pad: 0,
+                    };
+                }
                 return Ok(paddr);
             }
             a = ((pte >> 10) & 0x0000_0fff_ffff_ffff) << 12;
@@ -548,6 +709,9 @@ impl RiscvMachine {
     #[inline(always)]
     fn bus_write(&mut self, paddr: u64, size: usize, val: u64) -> Result<(), ()> {
         if self.mem.in_ram(paddr, size as u64) {
+            if self.is_exec_page(paddr) {
+                self.invalidate_code_and_jit();
+            }
             return match size {
                 1 => self.mem.write_u8(paddr, val as u8),
                 2 => self.mem.write_u16(paddr, val as u16),
@@ -645,10 +809,47 @@ impl RiscvMachine {
         Err(())
     }
 
+    #[inline(always)]
     fn load(&mut self, vaddr: u64, size: usize) -> Result<u64, (u64, u64)> {
-        if ((vaddr & 0xfff) as usize) + size <= 0x1000 {
+        let page_off = (vaddr & 0xfff) as usize;
+        if page_off + size <= 0x1000 {
+            let rtag = self.fast_read_tag();
+            if rtag != 0 {
+                let vpn = vaddr >> 12;
+                let slot = (vpn as usize) & (TLB_SIZE - 1);
+                let ent = self.fast_tlb_read[slot];
+                if ent.vpn == vpn && ent.tag == rtag {
+                    let ptr = unsafe { (ent.host_ptr as *const u8).add(page_off) };
+                    let val = unsafe {
+                        match size {
+                            1 => *ptr as u64,
+                            2 => core::ptr::read_unaligned(ptr as *const u16).to_le() as u64,
+                            4 => core::ptr::read_unaligned(ptr as *const u32).to_le() as u64,
+                            8 => core::ptr::read_unaligned(ptr as *const u64).to_le(),
+                            _ => unreachable!(),
+                        }
+                    };
+                    return Ok(val);
+                }
+            }
             let paddr = self.translate(vaddr, AccessKind::Load)?;
-            return self.bus_read(paddr, size).map_err(|_| (5u64, vaddr));
+            let val = self.bus_read(paddr, size).map_err(|_| (5u64, vaddr))?;
+            if rtag != 0 {
+                let vpn = vaddr >> 12;
+                let slot = (vpn as usize) & (TLB_SIZE - 1);
+                if self.tlb[slot].gen == self.tlb_gen && self.tlb[slot].vpn == vpn {
+                    if let Some(p) = self.mem.subpage_ptr_read(paddr & !0xfff) {
+                        self.tlb[slot].host_read_ptr = p;
+                        self.fast_tlb_read[slot] = FastTlbEntry {
+                            vpn,
+                            tag: rtag,
+                            host_ptr: p as *mut u8,
+                            _pad: 0,
+                        };
+                    }
+                }
+            }
+            return Ok(val);
         }
         // Cross-4KiB-page unaligned load: translate each byte cleanly
         let mut out = 0u64;
@@ -660,10 +861,58 @@ impl RiscvMachine {
         Ok(out)
     }
 
+    #[inline(always)]
     fn store(&mut self, vaddr: u64, size: usize, val: u64) -> Result<(), (u64, u64)> {
-        if ((vaddr & 0xfff) as usize) + size <= 0x1000 {
+        let page_off = (vaddr & 0xfff) as usize;
+        if page_off + size <= 0x1000 {
+            let wtag = self.fast_write_tag();
+            if wtag != 0 {
+                let vpn = vaddr >> 12;
+                let slot = (vpn as usize) & (TLB_SIZE - 1);
+                let ent = self.fast_tlb_write[slot];
+                if ent.vpn == vpn && ent.tag == wtag {
+                    let ptr = unsafe { ent.host_ptr.add(page_off) };
+                    unsafe {
+                        match size {
+                            1 => *ptr = val as u8,
+                            2 => core::ptr::write_unaligned(ptr as *mut u16, (val as u16).to_le()),
+                            4 => core::ptr::write_unaligned(ptr as *mut u32, (val as u32).to_le()),
+                            8 => core::ptr::write_unaligned(ptr as *mut u64, val.to_le()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    return Ok(());
+                }
+            }
             let paddr = self.translate(vaddr, AccessKind::Store)?;
-            return self.bus_write(paddr, size, val).map_err(|_| (7u64, vaddr));
+            self.bus_write(paddr, size, val).map_err(|_| (7u64, vaddr))?;
+            if wtag != 0 {
+                let vpn = vaddr >> 12;
+                let slot = (vpn as usize) & (TLB_SIZE - 1);
+                let page_paddr = paddr & !0xfff;
+                if self.tlb[slot].gen == self.tlb_gen && self.tlb[slot].vpn == vpn && !self.is_exec_page(page_paddr) {
+                    if let Some(wp) = self.mem.subpage_ptr_write(page_paddr) {
+                        self.tlb[slot].host_write_ptr = wp;
+                        self.tlb[slot].host_read_ptr = wp as *const u8;
+                        self.tlb[slot].write_epoch = self.mem.write_epoch;
+                        let rtag = self.fast_read_tag();
+                        let new_wtag = self.fast_write_tag();
+                        self.fast_tlb_write[slot] = FastTlbEntry {
+                            vpn,
+                            tag: new_wtag,
+                            host_ptr: wp,
+                            _pad: 0,
+                        };
+                        self.fast_tlb_read[slot] = FastTlbEntry {
+                            vpn,
+                            tag: rtag,
+                            host_ptr: wp,
+                            _pad: 0,
+                        };
+                    }
+                }
+            }
+            return Ok(());
         }
         // Cross-4KiB-page unaligned store: verify both pages before mutating to keep traps atomic
         let mut paddrs = [0u64; 8];
@@ -919,11 +1168,486 @@ impl RiscvMachine {
         Ok((((hi as u32) << 16) | (half as u32), 4))
     }
 
+    /// Decode a straight-line basic block starting at `start_pc` (contained within one 4 KiB page)
+    /// into `self.bb_cache[slot]`. Returns `len` (0 if the first instruction is non-cacheable or faults).
+    fn build_decoded_block(&mut self, start_pc: u64, slot: usize) -> usize {
+        if (start_pc & 1) != 0 {
+            return 0;
+        }
+        let start_vpn = start_pc >> 12;
+        let paddr_base = match self.translate(start_pc, AccessKind::Fetch) {
+            Ok(p) => p & !0xfff,
+            Err(_) => return 0,
+        };
+        if !self.mem.in_ram(paddr_base, 0x1000) {
+            return 0;
+        }
+        self.mark_exec_page(paddr_base);
+
+        let mut ops = [crate::bb_cache::DecodedOp::default(); MAX_BLOCK_OPS];
+        let mut count = 0usize;
+        let mut cur_pc = start_pc;
+
+        while count < MAX_BLOCK_OPS {
+            if (cur_pc >> 12) != start_vpn {
+                break;
+            }
+            let page_off = cur_pc & 0xfff;
+            let paddr = paddr_base | page_off;
+            // Read instruction cleanly without crossing the 4 KiB page boundary
+            let (inst, inst_len): (u32, u8) = if page_off <= 0xffc {
+                let Ok(word) = self.mem.read_u32(paddr) else { break };
+                if (word & 3) == 3 {
+                    (word, 4)
+                } else {
+                    match expand_rvc(word as u16) {
+                        Some(exp) => (exp, 2),
+                        None => break,
+                    }
+                }
+            } else if page_off == 0xffe {
+                let Ok(half) = self.mem.read_u16(paddr) else { break };
+                if (half & 3) != 3 {
+                    match expand_rvc(half) {
+                        Some(exp) => (exp, 2),
+                        None => break,
+                    }
+                } else {
+                    // 4-byte instruction straddling page boundary: terminate block before it
+                    break;
+                }
+            } else {
+                break;
+            };
+
+            let Some(op) = decode_rv64_op(inst, inst_len) else {
+                break;
+            };
+            let is_term = op.kind.is_terminator();
+            ops[count] = op;
+            count += 1;
+            cur_pc = cur_pc.wrapping_add(inst_len as u64);
+            if is_term {
+                break;
+            }
+        }
+
+        if count == 0 {
+            return 0;
+        }
+        let start_paddr = paddr_base | (start_pc & 0xfff);
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        let cached_jit_slot = self
+            .jit
+            .as_ref()
+            .and_then(|j| j.lookup_paddr(start_pc, start_paddr, self.mode as u8))
+            .unwrap_or(0);
+        #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
+        let cached_jit_slot = 0u32;
+
+        let blk = &mut self.bb_cache[slot];
+        blk.tag_pc = start_pc;
+        blk.tag_paddr = start_paddr;
+        blk.tag_satp = self.satp;
+        blk.tag_mode = self.mode as u8;
+        blk.gen = self.bb_gen;
+        blk.len = count as u8;
+        blk.byte_len = (cur_pc - start_pc) as u16;
+        blk.exec_count = 0;
+        blk.jit_slot = cached_jit_slot;
+        blk.ops[..count].copy_from_slice(&ops[..count]);
+        count
+    }
+
+    /// Collect a connected intra-page superblock of up to `MAX_SUPERBLOCK_BLOCKS` basic blocks
+    /// starting at `entry_pc` (with physical page base `paddr_base = entry_paddr & !0xfff`).
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    fn collect_superblock(&mut self, entry_pc: u64, entry_paddr: u64) -> Vec<crate::jit::RegionBlock> {
+        use std::collections::{HashSet, VecDeque};
+        let start_vpn = entry_pc >> 12;
+        let paddr_base = entry_paddr & !0xfff;
+        if !self.mem.in_ram(paddr_base, 0x1000) {
+            return Vec::new();
+        }
+
+        let mut seen = HashSet::with_capacity(crate::jit::MAX_SUPERBLOCK_BLOCKS);
+        let mut queue = VecDeque::with_capacity(crate::jit::MAX_SUPERBLOCK_BLOCKS);
+        let mut out = Vec::with_capacity(crate::jit::MAX_SUPERBLOCK_BLOCKS);
+        seen.insert(entry_pc);
+        queue.push_back(entry_pc);
+
+        while let Some(blk_pc) = queue.pop_front() {
+            if out.len() >= crate::jit::MAX_SUPERBLOCK_BLOCKS {
+                break;
+            }
+            if (blk_pc & 1) != 0 || (blk_pc >> 12) != start_vpn {
+                continue;
+            }
+            let mut ops = Vec::with_capacity(16);
+            let mut cur_pc = blk_pc;
+            let mut succs: [Option<u64>; 2] = [None, None];
+
+            while ops.len() < MAX_BLOCK_OPS && (cur_pc >> 12) == start_vpn {
+                let page_off = cur_pc & 0xfff;
+                let paddr = paddr_base | page_off;
+                let (inst, inst_len): (u32, u8) = if page_off <= 0xffc {
+                    let Ok(word) = self.mem.read_u32(paddr) else { break };
+                    if (word & 3) == 3 {
+                        (word, 4)
+                    } else {
+                        match expand_rvc(word as u16) {
+                            Some(exp) => (exp, 2),
+                            None => break,
+                        }
+                    }
+                } else if page_off == 0xffe {
+                    let Ok(half) = self.mem.read_u16(paddr) else { break };
+                    if (half & 3) != 3 {
+                        match expand_rvc(half) {
+                            Some(exp) => (exp, 2),
+                            None => break,
+                        }
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                };
+
+                let Some(op) = decode_rv64_op(inst, inst_len) else { break };
+                if !crate::jit::is_jittable_op(op.kind) {
+                    break;
+                }
+                let is_term = op.kind.is_terminator();
+                ops.push(op);
+                if is_term {
+                    match op.kind {
+                        OpKind::Jal => {
+                            succs[0] = Some(cur_pc.wrapping_add(op.imm as i64 as u64));
+                        }
+                        OpKind::Beq | OpKind::Bne | OpKind::Blt | OpKind::Bge | OpKind::Bltu | OpKind::Bgeu => {
+                            succs[0] = Some(cur_pc.wrapping_add(op.imm as i64 as u64));
+                            succs[1] = Some(cur_pc.wrapping_add(inst_len as u64));
+                        }
+                        _ => {}
+                    }
+                    cur_pc = cur_pc.wrapping_add(inst_len as u64);
+                    break;
+                }
+                cur_pc = cur_pc.wrapping_add(inst_len as u64);
+            }
+
+            if ops.is_empty() {
+                continue;
+            }
+            let byte_len = cur_pc - blk_pc;
+            out.push(crate::jit::RegionBlock { pc: blk_pc, ops, byte_len });
+
+            for s in succs.into_iter().flatten() {
+                if (s >> 12) == start_vpn && seen.len() < crate::jit::MAX_SUPERBLOCK_BLOCKS && seen.insert(s) {
+                    queue.push_back(s);
+                }
+            }
+        }
+        out
+    }
+
+    /// Execute a cached decoded basic block at `slot` ZERO-COPY directly from `self.bb_cache`.
+    #[inline]
+    fn exec_decoded_block(&mut self, slot: usize) -> u64 {
+        let blk_ref = &mut self.bb_cache[slot];
+        let len = blk_ref.len as usize;
+        let base_pc = blk_ref.tag_pc;
+        let byte_len = blk_ref.byte_len as u64;
+        blk_ref.exec_count = blk_ref.exec_count.saturating_add(1);
+        // Safe: `self.bb_cache` is a heap-allocated `Box<[DecodedBlock; BB_CACHE_SIZE]>` whose
+        // address never moves, and `invalidate_bb_cache()` only bumps `self.bb_gen` without overwriting ops!
+        let ops_ptr = blk_ref.ops.as_ptr();
+        let start_gen = self.bb_gen;
+        let mut cur_pc = base_pc;
+
+        for i in 0..len {
+            let op = unsafe { *ops_ptr.add(i) };
+            let rd = op.rd as usize;
+            let rs1 = op.rs1 as usize;
+            let rs2 = op.rs2();
+            let imm64 = op.imm as i64 as u64;
+            let inst_len = op.inst_len();
+
+            match op.kind {
+                OpKind::Nop => {}
+                OpKind::Lui => {
+                    if rd != 0 { self.x[rd] = imm64; }
+                }
+                OpKind::Auipc => {
+                    if rd != 0 {
+                        self.x[rd] = cur_pc.wrapping_add(imm64);
+                    }
+                }
+                OpKind::Addi => {
+                    let v = self.x[rs1].wrapping_add(imm64);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Slli => {
+                    let v = self.x[rs1].wrapping_shl(op.imm as u32);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Slti => {
+                    let v = if (self.x[rs1] as i64) < (op.imm as i64) { 1 } else { 0 };
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Sltiu => {
+                    let v = if self.x[rs1] < imm64 { 1 } else { 0 };
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Xori => {
+                    let v = self.x[rs1] ^ imm64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Srli => {
+                    let v = self.x[rs1] >> (op.imm as u32);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Srai => {
+                    let v = ((self.x[rs1] as i64) >> (op.imm as u32)) as u64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Ori => {
+                    let v = self.x[rs1] | imm64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Andi => {
+                    let v = self.x[rs1] & imm64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Addiw => {
+                    let v = (self.x[rs1] as u32).wrapping_add(op.imm as u32) as i32 as i64 as u64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Slliw => {
+                    let v = (self.x[rs1] as u32).wrapping_shl(op.imm as u32) as i32 as i64 as u64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Srliw => {
+                    let v = ((self.x[rs1] as u32) >> (op.imm as u32)) as i32 as i64 as u64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Sraiw => {
+                    let v = ((self.x[rs1] as i32) >> (op.imm as u32)) as i64 as u64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Add => {
+                    let v = self.x[rs1].wrapping_add(self.x[rs2]);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Sub => {
+                    let v = self.x[rs1].wrapping_sub(self.x[rs2]);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Sll => {
+                    let v = self.x[rs1].wrapping_shl((self.x[rs2] as u32) & 0x3f);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Slt => {
+                    let v = if (self.x[rs1] as i64) < (self.x[rs2] as i64) { 1 } else { 0 };
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Sltu => {
+                    let v = if self.x[rs1] < self.x[rs2] { 1 } else { 0 };
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Xor => {
+                    let v = self.x[rs1] ^ self.x[rs2];
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Srl => {
+                    let v = self.x[rs1] >> ((self.x[rs2] as u32) & 0x3f);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Sra => {
+                    let v = ((self.x[rs1] as i64) >> ((self.x[rs2] as u32) & 0x3f)) as u64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Or => {
+                    let v = self.x[rs1] | self.x[rs2];
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::And => {
+                    let v = self.x[rs1] & self.x[rs2];
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Addw => {
+                    let v = (self.x[rs1] as u32).wrapping_add(self.x[rs2] as u32) as i32 as i64 as u64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Subw => {
+                    let v = (self.x[rs1] as u32).wrapping_sub(self.x[rs2] as u32) as i32 as i64 as u64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Sllw => {
+                    let v = (self.x[rs1] as u32).wrapping_shl((self.x[rs2] as u32) & 0x1f) as i32 as i64 as u64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Srlw => {
+                    let v = ((self.x[rs1] as u32) >> ((self.x[rs2] as u32) & 0x1f)) as i32 as i64 as u64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Sraw => {
+                    let v = ((self.x[rs1] as i32) >> ((self.x[rs2] as u32) & 0x1f)) as i64 as u64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Mul => {
+                    let v = self.x[rs1].wrapping_mul(self.x[rs2]);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Mulh => {
+                    let v = self.exec_muldiv(1, self.x[rs1], self.x[rs2], false);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Mulhsu => {
+                    let v = self.exec_muldiv(2, self.x[rs1], self.x[rs2], false);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Mulhu => {
+                    let v = self.exec_muldiv(3, self.x[rs1], self.x[rs2], false);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Div => {
+                    let v = self.exec_muldiv(4, self.x[rs1], self.x[rs2], false);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Divu => {
+                    let v = self.exec_muldiv(5, self.x[rs1], self.x[rs2], false);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Rem => {
+                    let v = self.exec_muldiv(6, self.x[rs1], self.x[rs2], false);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Remu => {
+                    let v = self.exec_muldiv(7, self.x[rs1], self.x[rs2], false);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Mulw => {
+                    let v = (self.x[rs1] as u32).wrapping_mul(self.x[rs2] as u32) as i32 as i64 as u64;
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Divw => {
+                    let v = self.exec_muldiv(4, self.x[rs1] as u32 as u64, self.x[rs2] as u32 as u64, true);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Divuw => {
+                    let v = self.exec_muldiv(5, self.x[rs1] as u32 as u64, self.x[rs2] as u32 as u64, true);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Remw => {
+                    let v = self.exec_muldiv(6, self.x[rs1] as u32 as u64, self.x[rs2] as u32 as u64, true);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Remuw => {
+                    let v = self.exec_muldiv(7, self.x[rs1] as u32 as u64, self.x[rs2] as u32 as u64, true);
+                    if rd != 0 { self.x[rd] = v; }
+                }
+                OpKind::Lb | OpKind::Lh | OpKind::Lw | OpKind::Ld | OpKind::Lbu | OpKind::Lhu | OpKind::Lwu => {
+                    let addr = self.x[rs1].wrapping_add(imm64);
+                    let res = match op.kind {
+                        OpKind::Lb => self.load(addr, 1).map(|v| (v as i8) as i64 as u64),
+                        OpKind::Lh => self.load(addr, 2).map(|v| (v as i16) as i64 as u64),
+                        OpKind::Lw => self.load(addr, 4).map(|v| (v as i32) as i64 as u64),
+                        OpKind::Ld => self.load(addr, 8),
+                        OpKind::Lbu => self.load(addr, 1).map(|v| v & 0xff),
+                        OpKind::Lhu => self.load(addr, 2).map(|v| v & 0xffff),
+                        OpKind::Lwu => self.load(addr, 4).map(|v| v & 0xffff_ffff),
+                        _ => unreachable!(),
+                    };
+                    match res {
+                        Ok(v) => {
+                            if rd != 0 { self.x[rd] = v; }
+                            if self.irq_check_needed {
+                                self.pc = cur_pc.wrapping_add(inst_len);
+                                return (i + 1) as u64;
+                            }
+                        }
+                        Err((cause, tval)) => {
+                            self.pc = cur_pc;
+                            self.take_trap(cause, tval, false);
+                            return (i + 1) as u64;
+                        }
+                    }
+                }
+                OpKind::Sb | OpKind::Sh | OpKind::Sw | OpKind::Sd => {
+                    let addr = self.x[rs1].wrapping_add(imm64);
+                    let val = self.x[rs2];
+                    let size = match op.kind {
+                        OpKind::Sb => 1,
+                        OpKind::Sh => 2,
+                        OpKind::Sw => 4,
+                        OpKind::Sd => 8,
+                        _ => unreachable!(),
+                    };
+                    match self.store(addr, size, val) {
+                        Ok(()) => {
+                            if self.need_stop_check || self.irq_check_needed || self.bb_gen != start_gen {
+                                self.pc = cur_pc.wrapping_add(inst_len);
+                                return (i + 1) as u64;
+                            }
+                        }
+                        Err((cause, tval)) => {
+                            self.pc = cur_pc;
+                            self.take_trap(cause, tval, false);
+                            return (i + 1) as u64;
+                        }
+                    }
+                }
+                OpKind::Jal => {
+                    let next_pc = cur_pc.wrapping_add(inst_len);
+                    if rd != 0 { self.x[rd] = next_pc; }
+                    self.pc = cur_pc.wrapping_add(imm64);
+                    return (i + 1) as u64;
+                }
+                OpKind::Jalr => {
+                    let next_pc = cur_pc.wrapping_add(inst_len);
+                    let target = self.x[rs1].wrapping_add(imm64) & !1;
+                    if rd != 0 { self.x[rd] = next_pc; }
+                    self.pc = target;
+                    return (i + 1) as u64;
+                }
+                OpKind::Beq | OpKind::Bne | OpKind::Blt | OpKind::Bge | OpKind::Bltu | OpKind::Bgeu => {
+                    let a = self.x[rs1];
+                    let b = self.x[rs2];
+                    let taken = match op.kind {
+                        OpKind::Beq => a == b,
+                        OpKind::Bne => a != b,
+                        OpKind::Blt => (a as i64) < (b as i64),
+                        OpKind::Bge => (a as i64) >= (b as i64),
+                        OpKind::Bltu => a < b,
+                        OpKind::Bgeu => a >= b,
+                        _ => unreachable!(),
+                    };
+                    self.pc = if taken {
+                        cur_pc.wrapping_add(imm64)
+                    } else {
+                        cur_pc.wrapping_add(inst_len)
+                    };
+                    return (i + 1) as u64;
+                }
+            }
+            cur_pc = cur_pc.wrapping_add(inst_len);
+        }
+
+        self.pc = base_pc.wrapping_add(byte_len);
+        len as u64
+    }
+
     /// Execute up to `max_cycles` deterministic instructions, returning an explicit `StopReason`.
     pub fn step(&mut self, max_cycles: u64) -> StopReason {
         self.irq_check_needed = true;
         self.need_stop_check = false;
         self.next_timer_mtime = self.clint.mtimecmp.min(self.stimecmp);
+        if self.mem.write_epoch != self.last_mem_write_epoch {
+            self.last_mem_write_epoch = self.mem.write_epoch;
+            self.invalidate_bb_cache();
+        }
 
         // Pre-loop boundary checks
         if let Some(code) = self.halted {
@@ -943,7 +1667,8 @@ impl RiscvMachine {
             };
         }
 
-        for _ in 0..max_cycles {
+        let mut remaining = max_cycles;
+        while remaining > 0 {
             if self.irq_check_needed || self.clint.mtime >= self.next_timer_mtime {
                 if self.check_interrupts() {
                     continue;
@@ -962,6 +1687,179 @@ impl RiscvMachine {
                 }
             }
 
+            // Fast Decoded Basic-Block path (RV64GC, exact cycle/timer budget check!)
+            let timer_room = self.next_timer_mtime.saturating_sub(self.clint.mtime);
+            if !self.is_rv32() && remaining >= 2 && timer_room >= 2 && !self.irq_check_needed {
+                let pc = self.pc;
+                let slot = ((pc >> 1) as usize) & (BB_CACHE_SIZE - 1);
+                let hit = {
+                    let blk = &self.bb_cache[slot];
+                    blk.gen == self.bb_gen
+                        && blk.tag_pc == pc
+                        && blk.tag_satp == self.satp
+                        && blk.tag_mode == (self.mode as u8)
+                };
+                let blk_len = if hit {
+                    self.bb_cache[slot].len as usize
+                } else {
+                    self.build_decoded_block(pc, slot)
+                };
+                if blk_len > 0 && remaining >= blk_len as u64 && timer_room >= blk_len as u64 {
+                    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+                    {
+                        let jit_slot = self.bb_cache[slot].jit_slot;
+                        let jit_fn = if jit_slot > 0 && jit_slot != u32::MAX {
+                            self.jit.as_ref().and_then(|j| j.get(jit_slot))
+                        } else if jit_slot == 0 && self.bb_cache[slot].exec_count >= crate::jit::JIT_COMPILE_THRESHOLD {
+                            let entry_pc = self.bb_cache[slot].tag_pc;
+                            let paddr = self.bb_cache[slot].tag_paddr;
+                            let mode_u8 = self.bb_cache[slot].tag_mode;
+                            let region = self.collect_superblock(entry_pc, paddr);
+                            let eng = self.jit.get_or_insert_with(crate::jit::JitEngine::new);
+                            if eng.is_enabled() && !region.is_empty() {
+                                match eng.compile_superblock(&region, paddr, mode_u8) {
+                                    Some(s) => {
+                                        self.bb_cache[slot].jit_slot = s;
+                                        eng.get(s)
+                                    }
+                                    None => {
+                                        self.bb_cache[slot].jit_slot = u32::MAX;
+                                        None
+                                    }
+                                }
+                            } else {
+                                self.bb_cache[slot].jit_slot = u32::MAX;
+                                None
+                            }
+                        } else {
+                            None
+                        };
+
+                        if let Some(mut cur_fn) = jit_fn {
+                            let mut st = crate::jit::JitState {
+                                x_ptr: self.x.as_mut_ptr(),
+                                pc: self.pc,
+                                fast_read_tlb: self.fast_tlb_read.as_ptr(),
+                                fast_write_tlb: self.fast_tlb_write.as_ptr(),
+                                read_tag: self.fast_read_tag(),
+                                write_tag: self.fast_write_tag(),
+                            };
+                            let cur_mode = self.mode as u8;
+                            let mut bailed = false;
+                            let mut total_exec = 0u64;
+                            let mut jit_budget = remaining.min(timer_room);
+                            // Tight inner JIT dispatch loop: chains consecutive JIT-compiled blocks
+                            // directly with ZERO outer-loop overhead!
+                            let track_stats = self.jit.as_ref().is_some_and(|j| j.stats_enabled);
+                            loop {
+                                let raw_ret = unsafe { cur_fn(&mut st, jit_budget) };
+                                let did_bail = (raw_ret & (1u64 << 63)) != 0;
+                                let executed = raw_ret & !(1u64 << 63);
+                                if track_stats {
+                                    if let Some(ref mut j) = self.jit {
+                                        j.stats_calls += 1;
+                                        j.stats_insns += executed;
+                                        if did_bail {
+                                            j.stats_bails += 1;
+                                        }
+                                    }
+                                }
+                                total_exec += executed;
+                                jit_budget -= executed;
+                                if did_bail {
+                                    bailed = true;
+                                    break;
+                                }
+                                // Chain directly into the next JIT-compiled block if already hot in cache!
+                                let next_slot = ((st.pc >> 1) as usize) & (BB_CACHE_SIZE - 1);
+                                let next_blk = &self.bb_cache[next_slot];
+                                if next_blk.gen == self.bb_gen
+                                    && next_blk.tag_pc == st.pc
+                                    && next_blk.tag_satp == self.satp
+                                    && next_blk.tag_mode == cur_mode
+                                    && next_blk.jit_slot > 0
+                                    && next_blk.jit_slot != u32::MAX
+                                    && jit_budget >= next_blk.len as u64
+                                {
+                                    if let Some(nf) = self.jit.as_ref().and_then(|j| j.get(next_blk.jit_slot)) {
+                                        cur_fn = nf;
+                                        continue;
+                                    }
+                                }
+                                break;
+                            }
+                            self.pc = st.pc;
+                            if total_exec > 0 {
+                                self.mcycle = self.mcycle.wrapping_add(total_exec);
+                                self.minstret = self.minstret.wrapping_add(total_exec);
+                                self.clint.mtime = self.clint.mtime.wrapping_add(total_exec);
+                                remaining -= total_exec;
+                            }
+                            if !bailed {
+                                continue;
+                            }
+                            if remaining == 0 {
+                                break;
+                            }
+                        } else {
+                            let executed = self.exec_decoded_block(slot);
+                            self.mcycle = self.mcycle.wrapping_add(executed);
+                            self.minstret = self.minstret.wrapping_add(executed);
+                            self.clint.mtime = self.clint.mtime.wrapping_add(executed);
+                            remaining -= executed;
+                            if self.need_stop_check {
+                                self.need_stop_check = false;
+                                if let Some(code) = self.halted {
+                                    return StopReason::Halted { exit_code: code };
+                                }
+                                if let Some(ref req) = self.virtio_mmio_9p.inflight {
+                                    return StopReason::VirtioMmio9p { req_len: req.request_bytes.len() as u32 };
+                                }
+                                if !self.virtio_mmio_vsock.tx_packets.is_empty() {
+                                    return StopReason::VirtioMmioVsock { pending_tx: self.virtio_mmio_vsock.tx_packets.len() as u32 };
+                                }
+                                if self.virtio9p.pending_request {
+                                    return StopReason::Virtio9pRequest {
+                                        req_addr: self.virtio9p.req_addr,
+                                        req_len: self.virtio9p.req_len,
+                                        resp_addr: self.virtio9p.resp_addr,
+                                    };
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
+                    {
+                        let executed = self.exec_decoded_block(slot);
+                        self.mcycle = self.mcycle.wrapping_add(executed);
+                        self.minstret = self.minstret.wrapping_add(executed);
+                        self.clint.mtime = self.clint.mtime.wrapping_add(executed);
+                        remaining -= executed;
+                        if self.need_stop_check {
+                            self.need_stop_check = false;
+                            if let Some(code) = self.halted {
+                                return StopReason::Halted { exit_code: code };
+                            }
+                            if let Some(ref req) = self.virtio_mmio_9p.inflight {
+                                return StopReason::VirtioMmio9p { req_len: req.request_bytes.len() as u32 };
+                            }
+                            if !self.virtio_mmio_vsock.tx_packets.is_empty() {
+                                return StopReason::VirtioMmioVsock { pending_tx: self.virtio_mmio_vsock.tx_packets.len() as u32 };
+                            }
+                            if self.virtio9p.pending_request {
+                                return StopReason::Virtio9pRequest {
+                                    req_addr: self.virtio9p.req_addr,
+                                    req_len: self.virtio9p.req_len,
+                                    resp_addr: self.virtio9p.resp_addr,
+                                };
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+
             let fetch_pc = self.pc;
             let (inst, inst_len) = match self.fetch_inst(fetch_pc) {
                 Ok(v) => v,
@@ -974,6 +1872,7 @@ impl RiscvMachine {
             self.mcycle = self.mcycle.wrapping_add(1);
             self.minstret = self.minstret.wrapping_add(1);
             self.clint.mtime = self.clint.mtime.wrapping_add(1);
+            remaining -= 1;
 
             if let Err((cause, tval)) = self.exec_inst(inst, inst_len) {
                 self.take_trap(cause, tval, false);
@@ -1193,6 +2092,9 @@ impl RiscvMachine {
             }
             // MISC-MEM (FENCE / FENCE.I)
             0x0f => {
+                if funct3 == 1 {
+                    self.invalidate_code_and_jit();
+                }
                 self.pc = next_pc;
             }
             // AMO (A extension)
