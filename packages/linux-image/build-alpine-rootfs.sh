@@ -72,11 +72,15 @@ if [ "$VARIANT" = desktop ]; then
     -X https://dl-cdn.alpinelinux.org/alpine/v3.21/main \
     -X https://dl-cdn.alpinelinux.org/alpine/v3.21/community \
     add xorg-server xf86-video-fbdev xf86-input-evdev xterm twm xeyes xclock xsetroot xhost xrdb xsel \
-      font-dejavu font-misc-misc font-cursor-misc
-  # The Xorg binary links no Mesa: drop the GL stack it drags in (libLLVM alone is 133 MB) and the
-  # modules that would load it (glamor, glx, modesetting).
+      xauth tigervnc font-dejavu font-misc-misc font-cursor-misc
+  # Neither X server renders with Mesa: drop the GL drivers they drag in (libLLVM alone is 133 MB) and
+  # the modules that would load them (glamor, glx, modesetting); Xvnc gets a stub libGL instead.
+  # Perl only serves the TigerVNC `vncserver` wrapper, unused here.
+  sh /src/desktop/make-gl-stub.sh "$ROOT"
   rm -rf "$ROOT"/usr/lib/libLLVM* "$ROOT"/usr/lib/libgallium* "$ROOT/usr/lib/gallium-pipe" "$ROOT/usr/lib/dri" \
-    "$ROOT"/usr/lib/libgbm* "$ROOT"/usr/lib/libEGL* "$ROOT"/usr/lib/libGL* "$ROOT"/usr/lib/libglapi* \
+    "$ROOT"/usr/lib/libgbm* "$ROOT"/usr/lib/libEGL* "$ROOT"/usr/lib/libglapi* \
+    "$ROOT/usr/share/perl5" "$ROOT/usr/lib/perl5" "$ROOT"/usr/bin/perl* "$ROOT/usr/bin/vncserver" \
+    "$ROOT/usr/bin/x0vncserver" "$ROOT/usr/libexec/vncserver" "$ROOT/usr/libexec/vncsession-start" \
     "$ROOT/usr/lib/xorg/modules/libglamoregl.so" "$ROOT/usr/lib/xorg/modules/extensions/libglx.so" \
     "$ROOT/usr/lib/xorg/modules/drivers/modesetting_drv.so" "$ROOT/usr/lib/xorg/modules/input/inputtest_drv.so" \
     "$ROOT/usr/share/doc" "$ROOT/usr/share/man" "$ROOT/var/cache/apk"/*
@@ -93,8 +97,8 @@ if [ "$VARIANT" = desktop ]; then
   fc-cache --sysroot "$ROOT" -f
   mkdir -p "$ROOT/etc/X11"
   cp /src/desktop/xorg.conf /src/desktop/twmrc /src/desktop/Xresources "$ROOT/etc/X11/"
-  cp /src/desktop/chronolog-desktop "$ROOT/usr/local/bin/chronolog-desktop"
-  chmod 0755 "$ROOT/usr/local/bin/chronolog-desktop"
+  cp /src/desktop/chronolog-desktop /src/desktop/chronolog-session "$ROOT/usr/local/bin/"
+  chmod 0755 "$ROOT/usr/local/bin/chronolog-desktop" "$ROOT/usr/local/bin/chronolog-session"
 fi
 
 cat << "INIT_EOF" > "$ROOT/init"

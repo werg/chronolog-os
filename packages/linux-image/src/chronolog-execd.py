@@ -334,6 +334,98 @@ def inject_input(events):
         _emit(fd, EV_SYN, SYN_REPORT, 0)
 
 
+# --- Per-user desktops: each guest user's own X display, served as RFB (VNC) -------------------------
+# A user's display is Xvnc on :<uid - 1000> (alice, uid 1001, is :1), running as that user in their
+# cgroup. X clients need the cookie in the user's ~/.Xauthority (0600), and the RFB socket lives in a
+# directory only the user (and root) can enter, so nobody else can see or drive it. The host reaches
+# it through the `desktop` op, which splices the vsock connection onto that socket. The shared
+# display :0 (`chronolog-desktop`, desktop image) is separate and unaffected.
+DESKTOPS_DIR = "/run/chronolog/desktops"
+XVNC = "/usr/bin/Xvnc"
+SESSION_SCRIPT = "/usr/local/bin/chronolog-session"
+_desktops_lock = threading.Lock()
+_desktops = {}
+
+
+def user_display(account):
+    return account.pw_uid - SHARED_GID
+
+
+def _rfb_socket(account):
+    return f"{DESKTOPS_DIR}/{account.pw_name}/rfb.sock"
+
+
+def _connectable(path):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _spawn_as(account, argv, env=None, log=None, nice=True):
+    launch, enter, _ = user_launch({"user": account.pw_name, "env": env or {}}, nice=nice)
+    out = open(log, "ab") if log else subprocess.DEVNULL
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                            preexec_fn=lambda: (enter(), os.setsid()), close_fds=True, **launch)
+    threading.Thread(target=proc.wait, daemon=True).start()  # reap it whenever it exits
+    return proc
+
+
+def ensure_desktop(account, width=1024, height=768):
+    """Start `account`'s own display and session once; returns (display number, RFB socket path)."""
+    if not os.path.exists(XVNC):
+        raise RuntimeError("NO_DESKTOP_IMAGE")
+    display = user_display(account)
+    sock = _rfb_socket(account)
+    with _desktops_lock:
+        if _connectable(sock):
+            return display, sock
+        old = _desktops.pop(account.pw_name, None)
+        if old and old.poll() is None:
+            old.kill()
+        os.makedirs(DESKTOPS_DIR, exist_ok=True)
+        os.chmod(DESKTOPS_DIR, 0o755)
+        home_dir = os.path.dirname(sock)
+        os.makedirs(home_dir, exist_ok=True)
+        os.chown(home_dir, account.pw_uid, account.pw_gid)
+        os.chmod(home_dir, 0o700)
+        for stale in (sock, f"/tmp/.X11-unix/X{display}", f"/tmp/.X{display}-lock"):
+            try:
+                os.unlink(stale)
+            except OSError:
+                pass
+        for shared in ("/tmp/.X11-unix", "/var/lib/xkb"):  # X sockets; compiled keymaps
+            os.makedirs(shared, exist_ok=True)
+            os.chmod(shared, 0o1777)
+        xauth = f"{account.pw_dir}/.Xauthority"
+        cookie = os.urandom(16).hex()
+        _spawn_as(account, ["xauth", "-q", "-f", xauth, "add", f":{display}", ".", cookie]).wait()
+        log = f"{home_dir}/xvnc.log"
+        _desktops[account.pw_name] = _spawn_as(account, [
+            XVNC, f":{display}", "-auth", xauth, "-nolisten", "tcp", "-rfbport", "-1",
+            "-rfbunixpath", sock, "-rfbunixmode", "0600", "-SecurityTypes", "None", "-AlwaysShared",
+            "-extension", "GLX",  # its libGL is a stub (make-gl-stub.sh)
+            "-CompareFB", "0",  # comparing every update with the old frame costs more guest CPU than it saves
+            "-geometry", f"{int(width)}x{int(height)}", "-depth", "24", "-desktop", account.pw_name,
+            "-fp", "/usr/share/fonts/misc,built-ins",  # bitmaps only: see xorg.conf
+        ], log=log, nice=False)  # the user's apps yield; their display server must not lag behind them
+        for _ in range(1200):
+            if _connectable(sock):
+                break
+            if _desktops[account.pw_name].poll() is not None:
+                raise RuntimeError(f"XVNC_EXITED:{open(log, errors='replace').read()[-400:]}")
+            time.sleep(0.05)
+        else:
+            raise RuntimeError("XVNC_TIMEOUT")
+        # Through a login shell, so the session has the profile (locale, PATH) an `exec` gets.
+        _spawn_as(account, ["/bin/bash", "-lc", f"exec {SESSION_SCRIPT}"], log=f"{home_dir}/session.log")
+        return display, sock
+
+
 def watch_display(timeout_s=30.0):
     deadline = time.monotonic() + timeout_s
     while not share_display() and time.monotonic() < deadline:
@@ -342,12 +434,16 @@ def watch_display(timeout_s=30.0):
         ensure_input_devices()
 
 
-def user_launch(req, default_cwd="/mnt"):
+def user_launch(req, default_cwd="/mnt", nice=True):
     """Popen keyword arguments for the request, the `preexec_fn` step that makes the child its guest
     user (None for root), and that user's passwd entry (None for root)."""
     account = ensure_account(req.get("user"))
     env = os.environ.copy()
-    if os.path.exists(X_DISPLAY_SOCKET):  # the shared desktop (`chronolog-desktop`) is up
+    own = account is not None and os.path.exists(f"/tmp/.X11-unix/X{user_display(account)}")
+    if own:  # the user's own desktop (`desktop` op) is up
+        env["DISPLAY"] = f":{user_display(account)}"
+        env["XAUTHORITY"] = f"{account.pw_dir}/.Xauthority"
+    elif os.path.exists(X_DISPLAY_SOCKET):  # the shared desktop (`chronolog-desktop`) is up
         env.setdefault("DISPLAY", ":0")
     if account is None:
         cwd = req.get("cwd") or default_cwd
@@ -368,14 +464,14 @@ def user_launch(req, default_cwd="/mnt"):
     wanted = req.get("cwd") or account.pw_dir
     groups = [account.pw_gid] + _optional_gids("video")  # looked up before the fork, not in the child
     procs = user_cgroup_procs(account.pw_name)
-    return {"env": env}, (lambda: _enter(account, groups, procs, wanted)), account
+    return {"env": env}, (lambda: _enter(account, groups, procs, wanted, nice)), account
 
 
 USER_MAX_PROCS = 128  # per uid, across all of that user's sessions (and the user's pids.max)
 USER_NICE = 5  # users yield to root, execd and the 9P/vsock plumbing
 
 
-def _enter(account, groups, cgroup_procs, wanted):
+def _enter(account, groups, cgroup_procs, wanted, nice=True):
     """`preexec_fn` step, still root: join the user's cgroup (moving a process needs write access to
     the source's and destination's common ancestor, so this is done before dropping privileges),
     become the user, cap processes, lower priority, then chdir to the requested directory (with the
@@ -389,7 +485,8 @@ def _enter(account, groups, cgroup_procs, wanted):
     os.setgid(account.pw_gid)
     os.setuid(account.pw_uid)
     resource.setrlimit(resource.RLIMIT_NPROC, (USER_MAX_PROCS, USER_MAX_PROCS))
-    os.nice(USER_NICE)
+    if nice:
+        os.nice(USER_NICE)
     for d in (wanted, account.pw_dir, "/"):
         if not d:
             continue
@@ -606,6 +703,17 @@ def handle_client(conn):
             return
         if op == "accounts":
             conn.sendall((json.dumps({"ok": True, "accounts": list_accounts()}) + "\n").encode())
+            return
+        if op == "desktop":
+            account = ensure_account(req.get("user"))
+            if account is None:
+                raise ValueError("DESKTOP_NEEDS_A_GUEST_USER")
+            display, path = ensure_desktop(account, req.get("width") or 1024, req.get("height") or 768)
+            rfb = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            rfb.connect(path)
+            conn.sendall((json.dumps({"ok": True, "user": account.pw_name, "display": display}) + "\n").encode())
+            pipe_sockets(conn, rfb)
+            rfb.close()
             return
         if op == "input":
             inject_input(req.get("events") or [])
