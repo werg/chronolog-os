@@ -51,6 +51,29 @@ def _append_line(path, line):
         f.write(line + "\n")
 
 
+def _create_account(name, gecos):
+    """Append a guest account (caller holds `_accounts_lock`); returns its passwd entry."""
+    try:
+        gid = grp.getgrnam(SHARED_GROUP).gr_gid
+    except KeyError:
+        gid = SHARED_GID
+        _append_line("/etc/group", f"{SHARED_GROUP}:x:{gid}:")
+    taken = {p.pw_uid for p in pwd.getpwall()}
+    uid = FIRST_UID
+    while uid in taken:
+        uid += 1
+    home = f"/home/{name}"
+    _append_line("/etc/passwd", f"{name}:x:{uid}:{gid}:{gecos}:{home}:/bin/bash")
+    if os.path.exists("/etc/shadow"):
+        _append_line("/etc/shadow", f"{name}:!:0:0:99999:7:::")
+    os.makedirs("/home", exist_ok=True)
+    if not os.path.isdir(home):
+        os.mkdir(home, 0o755)
+        os.chown(home, uid, gid)
+        os.chmod(home, 0o755)
+    return pwd.getpwnam(name)
+
+
 def ensure_account(name):
     """Return the passwd entry for guest user `name` (None for root), creating the account on first use."""
     if name in (None, "", "root"):
@@ -61,26 +84,115 @@ def ensure_account(name):
         try:
             return pwd.getpwnam(name)
         except KeyError:
-            pass
-        try:
-            gid = grp.getgrnam(SHARED_GROUP).gr_gid
-        except KeyError:
-            gid = SHARED_GID
-            _append_line("/etc/group", f"{SHARED_GROUP}:x:{gid}:")
-        taken = {p.pw_uid for p in pwd.getpwall()}
-        uid = FIRST_UID
-        while uid in taken:
-            uid += 1
-        home = f"/home/{name}"
-        _append_line("/etc/passwd", f"{name}:x:{uid}:{gid}:{name}:{home}:/bin/bash")
-        if os.path.exists("/etc/shadow"):
-            _append_line("/etc/shadow", f"{name}:!:0:0:99999:7:::")
-        os.makedirs("/home", exist_ok=True)
-        if not os.path.isdir(home):
-            os.mkdir(home, 0o755)
-            os.chown(home, uid, gid)
-            os.chmod(home, 0o755)
-        return pwd.getpwnam(name)
+            return _create_account(name, name)
+
+
+# A participant's account is keyed by their Chronolog principal (an account id or device key), kept
+# in the passwd GECOS field as `<display name>,chronolog=<principal>`: the mapping lives in the
+# machine, so it forks, rewinds and hibernates with the accounts it names.
+PRINCIPAL_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+PRINCIPAL_MARK = "chronolog="
+
+
+def _principal_of(entry):
+    for part in entry.pw_gecos.split(","):
+        if part.startswith(PRINCIPAL_MARK):
+            return part[len(PRINCIPAL_MARK):]
+    return None
+
+
+def list_accounts():
+    out = []
+    for p in pwd.getpwall():
+        if p.pw_uid < FIRST_UID:
+            continue
+        principal = _principal_of(p)
+        display = p.pw_gecos.split(",")[0]
+        out.append({"user": p.pw_name, "uid": p.pw_uid, "principal": principal,
+                    "displayName": display if principal and display else None})
+    return out
+
+
+def ensure_principal_account(principal, name=None, display_name=None):
+    """The account of `principal`, created on its first visit under `name` (or `name2`, `name3`... when
+    that name belongs to someone else). Returns `(passwd entry, created)`."""
+    if not isinstance(principal, str) or not PRINCIPAL_RE.match(principal):
+        raise ValueError(f"BAD_PRINCIPAL:{principal!r}")
+    base = name if isinstance(name, str) and USER_RE.match(name) and name != "root" else "guest"
+    display = re.sub(r"[:,=\n\r]", " ", str(display_name or ""))[:64].strip()
+    with _accounts_lock:
+        for p in pwd.getpwall():
+            if _principal_of(p) == principal:
+                return p, False
+        taken = {p.pw_name for p in pwd.getpwall()}
+        candidate, n = base, 1
+        while candidate in taken:
+            n += 1
+            suffix = str(n)
+            candidate = base[:32 - len(suffix)] + suffix
+        return _create_account(candidate, f"{display},{PRINCIPAL_MARK}{principal}"), True
+
+
+# --- Per-user resource limits: cgroup v2 ----------------------------------------------------------
+# Every guest user runs in /sys/fs/cgroup/chronolog-users/<user>. All users together may use 75% of
+# RAM and each one half, so no user can exhaust the machine; CPU is shared fairly between users and
+# with root (execd, the 9P/vsock plumbing); pids.max backs up RLIMIT_NPROC.
+CGROUP_ROOT = "/sys/fs/cgroup"
+USERS_CGROUP = f"{CGROUP_ROOT}/chronolog-users"
+USERS_MEMORY_SHARE = 0.75
+USER_MEMORY_SHARE = 0.5
+_cgroups = {"ready": None}
+
+
+def _write(path, value):
+    with open(path, "w") as f:
+        f.write(str(value))
+
+
+def _mem_total_bytes():
+    for line in open("/proc/meminfo"):
+        if line.startswith("MemTotal:"):
+            return int(line.split()[1]) * 1024
+    return 0
+
+
+def setup_cgroups():
+    """Mount cgroup2 and enable memory/cpu/pids for the users' subtree; False if the kernel lacks it."""
+    if _cgroups["ready"] is not None:
+        return _cgroups["ready"]
+    try:
+        if not os.path.exists(f"{CGROUP_ROOT}/cgroup.controllers"):
+            os.makedirs(CGROUP_ROOT, exist_ok=True)
+            subprocess.run(["mount", "-t", "cgroup2", "cgroup2", CGROUP_ROOT], check=True, capture_output=True)
+        wanted = [c for c in ("memory", "cpu", "pids") if c in open(f"{CGROUP_ROOT}/cgroup.controllers").read().split()]
+        for c in wanted:
+            _write(f"{CGROUP_ROOT}/cgroup.subtree_control", f"+{c}")
+        os.makedirs(USERS_CGROUP, exist_ok=True)
+        for c in wanted:
+            _write(f"{USERS_CGROUP}/cgroup.subtree_control", f"+{c}")
+        if "memory" in wanted:
+            _write(f"{USERS_CGROUP}/memory.max", int(_mem_total_bytes() * USERS_MEMORY_SHARE))
+        _cgroups["ready"] = True
+    except (OSError, subprocess.CalledProcessError):
+        _cgroups["ready"] = False
+    return _cgroups["ready"]
+
+
+def user_cgroup_procs(name):
+    """The `cgroup.procs` file a process of `name` joins (its cgroup created with limits), or None."""
+    if not setup_cgroups():
+        return None
+    path = f"{USERS_CGROUP}/{name}"
+    try:
+        if not os.path.isdir(path):
+            os.mkdir(path)
+            for knob, value in (("memory.max", int(_mem_total_bytes() * USER_MEMORY_SHARE)),
+                                ("memory.swap.max", 0), ("pids.max", USER_MAX_PROCS)):
+                if os.path.exists(f"{path}/{knob}"):
+                    _write(f"{path}/{knob}", value)
+        return f"{path}/cgroup.procs"
+    except OSError:
+        return None
 
 
 def _optional_gids(*names):
@@ -133,21 +245,26 @@ def share_display():
 # --- Input: a uinput keyboard (event0) and absolute pointer (event1), driven by the host -------------
 # They are the guest's only input devices, created in this order once the display exists, so an
 # X server (or any evdev client) can name them statically. Events come from the `input` op.
-EV_SYN, EV_KEY, EV_ABS = 0x00, 0x01, 0x03
+EV_SYN, EV_KEY, EV_REL, EV_ABS = 0x00, 0x01, 0x02, 0x03
+REL_X, REL_Y, REL_HWHEEL, REL_WHEEL = 0x00, 0x01, 0x06, 0x08
 SYN_REPORT = 0
 ABS_X, ABS_Y = 0x00, 0x01
 BTN_CODES = {"left": 0x110, "right": 0x111, "middle": 0x112}
-UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_ABSBIT = 0x40045564, 0x40045565, 0x40045567
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT, UI_SET_ABSBIT = 0x40045564, 0x40045565, 0x40045566, 0x40045567
 UI_DEV_CREATE = 0x5501
 _input_lock = threading.Lock()
 _input = {}
 
 
-def _uinput_device(name, keys, abs_max=None):
+def _uinput_device(name, keys, abs_max=None, rels=()):
     fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
     fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
     for code in keys:
         fcntl.ioctl(fd, UI_SET_KEYBIT, code)
+    if rels:
+        fcntl.ioctl(fd, UI_SET_EVBIT, EV_REL)
+        for code in rels:
+            fcntl.ioctl(fd, UI_SET_RELBIT, code)
     absmax = [0] * 64
     if abs_max is not None:
         fcntl.ioctl(fd, UI_SET_EVBIT, EV_ABS)
@@ -174,7 +291,10 @@ def ensure_input_devices():
             w, h = 640, 480
         try:
             _input["keyboard"] = _uinput_device("chronolog-keyboard", range(1, 249))
-            _input["pointer"] = _uinput_device("chronolog-pointer", BTN_CODES.values(), (w - 1, h - 1))
+            # Absolute axes with buttons but no REL_X/REL_Y read as a touchscreen to evdev, which then also
+            # drops the wheels: declaring them (never sent) makes it an absolute mouse, like a VM tablet.
+            _input["pointer"] = _uinput_device("chronolog-pointer", BTN_CODES.values(), (w - 1, h - 1),
+                                               (REL_X, REL_Y, REL_WHEEL, REL_HWHEEL))
         except OSError:
             _input.clear()
             return None
@@ -186,7 +306,8 @@ def _emit(fd, etype, code, value):
 
 
 def inject_input(events):
-    """Apply host input events: {kind:'key', code, down}, {kind:'move', x, y}, {kind:'button', button, down}."""
+    """Apply host input events: {kind:'key', code, down}, {kind:'move', x, y}, {kind:'button', button, down},
+    {kind:'wheel', dy, dx} (wheel clicks; positive dy scrolls up)."""
     devs = ensure_input_devices()
     if not devs:
         raise RuntimeError("NO_INPUT_DEVICES")
@@ -202,6 +323,12 @@ def inject_input(events):
         elif kind == "button":
             fd = devs["pointer"]
             _emit(fd, EV_KEY, BTN_CODES[ev.get("button", "left")], 1 if ev.get("down", True) else 0)
+        elif kind == "wheel":
+            fd = devs["pointer"]
+            if int(ev.get("dy") or 0):
+                _emit(fd, EV_REL, REL_WHEEL, int(ev["dy"]))
+            if int(ev.get("dx") or 0):
+                _emit(fd, EV_REL, REL_HWHEEL, int(ev["dx"]))
         else:
             raise ValueError(f"BAD_INPUT_EVENT:{kind!r}")
         _emit(fd, EV_SYN, SYN_REPORT, 0)
@@ -216,10 +343,8 @@ def watch_display(timeout_s=30.0):
 
 
 def user_launch(req, default_cwd="/mnt"):
-    """Popen keyword arguments that run the request as its guest user, plus that user's env and cwd.
-
-    Privileges drop before `preexec_fn` runs, so a non-root user's requested `cwd` is entered
-    with that user's own permissions (falling back to the home directory)."""
+    """Popen keyword arguments for the request, the `preexec_fn` step that makes the child its guest
+    user (None for root), and that user's passwd entry (None for root)."""
     account = ensure_account(req.get("user"))
     env = os.environ.copy()
     if os.path.exists(X_DISPLAY_SOCKET):  # the shared desktop (`chronolog-desktop`) is up
@@ -241,26 +366,31 @@ def user_launch(req, default_cwd="/mnt"):
     })
     env.update(req.get("env") or {})
     wanted = req.get("cwd") or account.pw_dir
-    home = account.pw_dir
-    kwargs = {
-        "env": env,
-        "user": account.pw_uid,
-        "group": account.pw_gid,
-        "extra_groups": [account.pw_gid] + _optional_gids("video"),
-    }
-    return kwargs, wanted, home
+    groups = [account.pw_gid] + _optional_gids("video")  # looked up before the fork, not in the child
+    procs = user_cgroup_procs(account.pw_name)
+    return {"env": env}, (lambda: _enter(account, groups, procs, wanted)), account
 
 
-USER_MAX_PROCS = 128  # per uid, across all of that user's sessions (no cgroups in this kernel)
+USER_MAX_PROCS = 128  # per uid, across all of that user's sessions (and the user's pids.max)
 USER_NICE = 5  # users yield to root, execd and the 9P/vsock plumbing
 
 
-def _enter(wanted, home):
-    """`preexec_fn` step (already unprivileged): cap processes, lower priority, then chdir to the
-    requested directory, else home, else /."""
+def _enter(account, groups, cgroup_procs, wanted):
+    """`preexec_fn` step, still root: join the user's cgroup (moving a process needs write access to
+    the source's and destination's common ancestor, so this is done before dropping privileges),
+    become the user, cap processes, lower priority, then chdir to the requested directory (with the
+    user's own permissions), else home, else /."""
+    if cgroup_procs:
+        try:
+            _write(cgroup_procs, os.getpid())
+        except OSError:
+            pass
+    os.setgroups(groups)
+    os.setgid(account.pw_gid)
+    os.setuid(account.pw_uid)
     resource.setrlimit(resource.RLIMIT_NPROC, (USER_MAX_PROCS, USER_MAX_PROCS))
     os.nice(USER_NICE)
-    for d in (wanted, home, "/"):
+    for d in (wanted, account.pw_dir, "/"):
         if not d:
             continue
         try:
@@ -341,8 +471,8 @@ def pipe_sockets(a, b):
 
 
 def handle_pty(conn, req):
-    launch, wanted, home = user_launch(req)
-    is_user = home is not None
+    launch, enter, account = user_launch(req)
+    is_user = account is not None
     argv = req.get("argv") or (["/bin/bash", "-l"] if is_user else ["/bin/bash", "--norc", "--noprofile"])
     cols = int(req.get("cols") or 96)
     rows = int(req.get("rows") or 28)
@@ -353,14 +483,14 @@ def handle_pty(conn, req):
     tty_name = os.ttyname(slave_fd)
     if is_user:
         # The user owns their terminal (as login(1) would arrange), so `mesg`/`write` behave.
-        os.chown(tty_name, launch["user"], launch["group"])
+        os.chown(tty_name, account.pw_uid, account.pw_gid)
         os.chmod(tty_name, 0o620)
 
     def preexec():
         os.setsid()
         fcntl.ioctl(slave_fd, termios.TIOCSCTTY, 0)
-        if is_user:
-            _enter(wanted, home)
+        if enter:
+            enter()
 
     proc = subprocess.Popen(
         argv,
@@ -450,9 +580,9 @@ def handle_client(conn):
             conn.sendall((json.dumps({"ok": True, "pong": True, "pid": os.getpid()}) + "\n").encode())
             return
         if op == "exec":
-            launch, wanted, home = user_launch(req)
-            if home is not None:
-                launch["preexec_fn"] = lambda: _enter(wanted, home)
+            launch, enter, _account = user_launch(req)
+            if enter:
+                launch["preexec_fn"] = enter
             argv = req.get("argv")
             if not argv:
                 argv = ["/bin/bash", "-lc", str(req.get("cmd") or "")]
@@ -469,6 +599,13 @@ def handle_client(conn):
             return
         if op == "pty":
             handle_pty(conn, req)
+            return
+        if op == "account":
+            entry, created = ensure_principal_account(req.get("principal"), req.get("name"), req.get("displayName"))
+            conn.sendall((json.dumps({"ok": True, "user": entry.pw_name, "uid": entry.pw_uid, "created": created}) + "\n").encode())
+            return
+        if op == "accounts":
+            conn.sendall((json.dumps({"ok": True, "accounts": list_accounts()}) + "\n").encode())
             return
         if op == "input":
             inject_input(req.get("events") or [])
@@ -488,9 +625,9 @@ def handle_client(conn):
             return
         if op == "stdio-bridge":
             argv = req.get("argv") or []
-            launch, wanted, home = user_launch(req)
-            if home is not None:
-                launch["preexec_fn"] = lambda: _enter(wanted, home)
+            launch, enter, _account = user_launch(req)
+            if enter:
+                launch["preexec_fn"] = enter
             proc = subprocess.Popen(
                 argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **launch
             )
@@ -584,6 +721,7 @@ def main():
         sys.exit(0)
     threading.Thread(target=serve_ssh_agent_proxy, daemon=True).start()
     threading.Thread(target=watch_display, daemon=True).start()
+    setup_cgroups()
     srv = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     srv.bind((VMADDR_CID_ANY, VSOCK_CONTROL_PORT))
     srv.listen(32)

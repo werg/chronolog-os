@@ -1,9 +1,9 @@
-# twm for the shared Chronolog desktop: built-in "fixed" font only, windows placed without asking.
-TitleFont "fixed"
-ResizeFont "fixed"
-MenuFont "fixed"
-IconFont "fixed"
-IconManagerFont "fixed"
+# twm for the shared Chronolog desktop: misc-fixed core fonts, windows placed without asking.
+TitleFont "-misc-fixed-bold-r-normal--13-*-*-*-*-*-iso10646-1"
+ResizeFont "-misc-fixed-medium-r-normal--13-*-*-*-*-*-iso10646-1"
+MenuFont "-misc-fixed-medium-r-normal--13-*-*-*-*-*-iso10646-1"
+IconFont "-misc-fixed-medium-r-normal--13-*-*-*-*-*-iso10646-1"
+IconManagerFont "-misc-fixed-medium-r-normal--13-*-*-*-*-*-iso10646-1"
 RandomPlacement
 NoGrabServer
 DecorateTransients

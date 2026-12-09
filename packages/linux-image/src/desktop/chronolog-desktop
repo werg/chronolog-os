@@ -8,6 +8,7 @@ mkdir -p /tmp/.X11-unix /var/lib/xkb && chmod 1777 /tmp/.X11-unix
   -logfile /tmp/Xorg.0.log vt1 &
 export DISPLAY=:0
 for i in $(seq 600); do xhost +local: >/dev/null 2>&1 && break; sleep 0.1; done
+xrdb -nocpp -merge /etc/X11/Xresources
 xsetroot -solid "#203060" -cursor_name left_ptr
 twm -f /etc/X11/twmrc &
 echo "CHRONOLOG_DESKTOP_READY"

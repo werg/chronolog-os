@@ -1,0 +1,9 @@
+! Shared Chronolog desktop defaults (loaded with `xrdb -nocpp -merge` by chronolog-desktop).
+XTerm*faceName: DejaVu Sans Mono
+XTerm*faceSize: 10
+XTerm*background: #ffffff
+XTerm*foreground: #1d1f21
+XTerm*scrollBar: false
+XTerm*saveLines: 2000
+XClock*render: true
+XClock*antialias: true
