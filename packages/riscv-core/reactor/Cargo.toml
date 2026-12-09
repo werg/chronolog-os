@@ -1,0 +1,19 @@
+[package]
+name = "chronolog-riscv-reactor"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "The canonical machine for riscv-linux-v1: the RISC-V core as a WebAssembly reactor a host steps synchronously"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+chronolog-riscv-core = { path = "..", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

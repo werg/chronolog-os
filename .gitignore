@@ -1,5 +1,6 @@
 node_modules/
 packages/riscv-core/target/
+packages/riscv-core/reactor/target/
 artifacts/
 !packages/wasm-apps/artifacts/
 !packages/wasm-apps/artifacts/chronolog-filter.wasm

@@ -14,8 +14,9 @@
 //! - The host side of exec reacts to guest packets synchronously, inside the step loop, so its
 //!   replies do not depend on how the host's event loop is scheduled.
 //! - Control files that sign, send or read the live log refuse (`NOT_IN_A_FOLD`).
-//! - A command that does not finish within `maxCycles` stops there with exit code 124; the machine
-//!   is checkpointed as it stands (deterministically: the budget is part of the command).
+//! - A command that does not finish within `maxCycles` is rejected (`{ rejected: 'out_of_fuel' }`): no
+//!   checkpoint, no drive writes, the machine stays where it was. The budget is part of the command,
+//!   so every run of it is rejected the same way; its author may retry with a larger one.
 
 import { decodeUtf8, utf8 } from '../../os-runtime/src/bytes.mjs'
 import {
@@ -149,6 +150,8 @@ export async function runMachineCommand({ app, from, drive = undefined, command,
       }
     }
 
+    if (outOfFuel) return { rejected: 'out_of_fuel', cycles: cycles.toString() }
+
     // The drive writes the command made, folded onto the view (and listed for its author to sign)
     const flushed = await bridge.flush()
     if (!flushed.ok) throw new Error(`FOLD_DRIVE_REJECTED:${flushed.rejectionCode}`)
@@ -165,8 +168,7 @@ export async function runMachineCommand({ app, from, drive = undefined, command,
 
     const final = calls.at(-1)
     let result
-    if (outOfFuel) result = { exitCode: 124, stdout: '', stderr: 'chronolog: the command ran out of its cycle budget\n', outOfFuel: true }
-    else if (final.error) result = { exitCode: 125, stdout: '', stderr: `chronolog: ${final.error.message}\n` }
+    if (final.error) result = { exitCode: 125, stdout: '', stderr: `chronolog: ${final.error.message}\n` }
     else if (!final.answer?.ok) result = { exitCode: 125, stdout: '', stderr: `chronolog: ${final.answer?.error ?? 'failed'}\n` }
     else {
       result = {
