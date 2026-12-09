@@ -9,6 +9,8 @@
 
 const NO_USAGE_METER = Object.freeze({ remaining: 1e12, charge() {} })
 
+const UNKNOWN_HEADS = Object.freeze({ topics: new Map(), authors: new Map(), known: false })
+
 export class DriveView {
   /**
    * The drive at `state` (default: the `vfs` state this device holds now). Other topics read through
@@ -90,6 +92,8 @@ export class DriveView {
         importLocalView: () => undefined,
         can: () => true,
         readTopic: t => (t === this.topic ? state : dom.states.get(t)),
+        // A view keeps no write history: every last-write lookup is unknown, never "never wrote"
+        foldHeads: () => UNKNOWN_HEADS,
       }
       try {
         const out = await this.program.reduce(state, u.input?.command ?? 'update', u.input, ctx)
