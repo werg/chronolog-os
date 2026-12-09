@@ -14,6 +14,7 @@ import { join, resolve } from 'node:path'
 import { bytesToHex, decodeUtf8, sha256Sync, utf8 } from '../../os-runtime/src/bytes.mjs'
 import { deriveForkActivation } from '../../os-runtime/src/policy.mjs'
 import {
+  NATIVE_JET_BIN_PATH,
   PersistentNativeRiscvJet,
   restoreMachineCheckpoint,
   saveMachineCheckpoint,
@@ -21,6 +22,7 @@ import {
 } from '../../riscv-core/ts/index.mjs'
 import { Virtio9pVfsBridge } from '../../virtio-9p/src/bridge.mjs'
 import { GoldenCache } from './golden-cache.mjs'
+import { bgraToRgba, encodePng, keysForText } from './screen.mjs'
 import { FilteredSshAgentProxy } from './ssh-agent-proxy.mjs'
 import { VsockHostMux } from './vsock-mux.mjs'
 
@@ -46,8 +48,12 @@ export function linuxArtifactsFor(arch, linuxDir, initrdFile = null) {
     : { arch: a, profile: 'rv64gc-lp64d', fwPath: resolve(linuxDir, 'fw_jump.bin'), imgPath: resolve(linuxDir, 'Image'), initrdPath: resolve(linuxDir, initrdFile ?? 'alpine-riscv64-initramfs.cpio') }
 }
 
+/**
+ * Golden boot images are keyed by every input of the boot: firmware, kernel, initrd, RAM size and
+ * the emulator itself (a device fix changes what the same kernel does at boot).
+ */
 function computeGoldenCacheKey({ arch = 'riscv64', fwPath, imgPath, initrdPath, ramSize }) {
-  const parts = [fwPath, imgPath, initrdPath].filter(Boolean).map(p => {
+  const parts = [fwPath, imgPath, initrdPath, NATIVE_JET_BIN_PATH].filter(Boolean).map(p => {
     const st = statSync(p)
     return `${p}:${st.size}:${Math.trunc(st.mtimeMs)}`
   })
@@ -663,15 +669,20 @@ export class TendrilMachine extends EventEmitter {
     return { rewound: true, checkpointRoot, elapsedMs: Math.round(performance.now() - t0) }
   }
 
-  /** Structured agent/CLI command execution over `AF_VSOCK` port 2000 (`chronolog-execd`). */
-  async exec({ cmd = '', argv = null, env = {}, cwd = '/mnt', stdin = null, timeoutMs = 30_000 } = {}) {
+  /**
+   * Structured agent/CLI command execution over `AF_VSOCK` port 2000 (`chronolog-execd`).
+   * `user` names the guest Linux account to run as (created on first use; `null`/`'root'` is root).
+   * Non-root users start in their home directory unless `cwd` is given and they may enter it.
+   */
+  async exec({ cmd = '', argv = null, env = {}, cwd = null, stdin = null, timeoutMs = 30_000, user = null } = {}) {
     await this.ensureAwake()
     const stream = await this.vsock.connect(VSOCK_EXECD_PORT, { timeoutMs })
     const req = {
       op: 'exec',
       ...(argv ? { argv } : { cmd }),
       env,
-      cwd,
+      ...(cwd !== null ? { cwd } : {}),
+      ...(user !== null ? { user } : {}),
       ...(stdin !== null ? { stdinB64: Buffer.from(stdin).toString('base64') } : {}),
       timeoutMs,
     }
@@ -694,11 +705,15 @@ export class TendrilMachine extends EventEmitter {
     }
   }
 
-  /** Open an interactive Linux PTY (`pty.openpty()` + `TIOCSWINSZ` `SIGWINCH`) over `AF_VSOCK`. */
-  async openPty({ argv = null, env = {}, cwd = '/mnt', cols = 96, rows = 28 } = {}) {
+  /**
+   * Open an interactive Linux PTY (`pty.openpty()` + `TIOCSWINSZ` `SIGWINCH`) over `AF_VSOCK`.
+   * `user` picks the guest account (a login shell in its home); `from` labels the session in `chronolog who`.
+   */
+  async openPty({ argv = null, env = {}, cwd = null, cols = 96, rows = 28, user = null, from = null } = {}) {
     await this.ensureAwake()
     const stream = await this.vsock.connect(VSOCK_EXECD_PORT)
-    stream.write(`${JSON.stringify({ op: 'pty', argv, env, cwd, cols, rows })}\n`)
+    const req = { op: 'pty', argv, env, cols, rows, ...(cwd !== null ? { cwd } : {}), ...(user !== null ? { user } : {}), ...(from !== null ? { from } : {}) }
+    stream.write(`${JSON.stringify(req)}\n`)
     const { line, rest } = await readLineFromStream(stream)
     const ack = JSON.parse(line)
     if (!ack.ok) {
@@ -810,10 +825,11 @@ export class TendrilMachine extends EventEmitter {
    * Open a raw stdio bridge to an MCP server or LSP (`pyright`, `python3`, etc.) running inside Linux
    * over `AF_VSOCK` — directly consumable by host IDEs and coding agents!
    */
-  async openStdioBridge({ argv, env = {}, cwd = '/mnt', timeoutMs = 15_000 }) {
+  async openStdioBridge({ argv, env = {}, cwd = null, timeoutMs = 15_000, user = null }) {
     await this.ensureAwake()
     const stream = await this.vsock.connect(VSOCK_EXECD_PORT, { timeoutMs })
-    stream.write(`${JSON.stringify({ op: 'stdio-bridge', argv, env, cwd })}\n`)
+    const req = { op: 'stdio-bridge', argv, env, ...(cwd !== null ? { cwd } : {}), ...(user !== null ? { user } : {}) }
+    stream.write(`${JSON.stringify(req)}\n`)
     const { line, rest } = await readLineFromStream(stream, timeoutMs)
     const ack = JSON.parse(line)
     if (!ack.ok) {
@@ -821,6 +837,50 @@ export class TendrilMachine extends EventEmitter {
       throw new Error(`STDIO_BRIDGE_FAILED:${ack.error}`)
     }
     return { stream, initialBytes: rest }
+  }
+
+  /**
+   * The guest display (VirtIO-GPU scanout): `{ width, height, frameSeq, rgba }`. `frameSeq` counts
+   * the guest's flushes, so `0` means nothing has drawn yet (the guest has no GPU driver, or no
+   * client opened `/dev/fb0` / `/dev/dri/card0`).
+   */
+  async readScreen() {
+    await this.ensureAwake()
+    const { width, height, frameSeq, bgra } = await this.jet.readGpuScanout()
+    return { width, height, frameSeq, rgba: bgraToRgba(bgra) }
+  }
+
+  /**
+   * Inject keyboard/pointer input into the guest (uinput devices `chronolog-keyboard` = event0 and
+   * `chronolog-pointer` = event1, absolute over the display): `{ kind: 'key', code, down }` (Linux
+   * keycodes), `{ kind: 'move', x, y }`, `{ kind: 'button', button: 'left'|'right'|'middle', down }`.
+   */
+  async sendInput(events, { timeoutMs = 15_000 } = {}) {
+    await this.ensureAwake()
+    const stream = await this.vsock.connect(VSOCK_EXECD_PORT, { timeoutMs })
+    try {
+      stream.write(`${JSON.stringify({ op: 'input', events })}\n`)
+      const { line } = await readLineFromStream(stream, timeoutMs)
+      const ack = JSON.parse(line)
+      if (!ack.ok) throw new Error(`INPUT_FAILED:${ack.error}`)
+    } finally {
+      stream.close()
+    }
+  }
+
+  /** Type `text` on the guest keyboard (US layout). */
+  async typeText(text) {
+    await this.sendInput(keysForText(text))
+  }
+
+  /** Move the pointer to (`x`, `y`) and click `button`. */
+  async click(x, y, button = 'left') {
+    await this.sendInput([{ kind: 'move', x, y }, { kind: 'button', button, down: true }, { kind: 'button', button, down: false }])
+  }
+
+  /** The guest display as PNG bytes. */
+  async screenshotPng() {
+    return encodePng(await this.readScreen())
   }
 
   async close() {

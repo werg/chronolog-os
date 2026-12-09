@@ -66,8 +66,13 @@ case "$cmd" in
     QJSON="${2:-null}"
     python3 -c "import json,sys; p=sys.argv[1]; f=open(p,\"r+b\",buffering=0); f.write(json.dumps({\"topic\":sys.argv[2],\"query\":json.loads(sys.argv[3])}).encode()); f.seek(0); sys.stdout.write(f.read().decode())" "$BASE/log/query" "$TOPIC" "$QJSON"
     ;;
+  who)
+    python3 -c "import glob,json,time
+rows=[json.load(open(p)) for p in sorted(glob.glob(\"/run/chronolog/sessions/*\"))]
+for r in rows: print(\"%-16s %-12s %s %s\" % (r[\"user\"], r[\"tty\"].replace(\"/dev/\",\"\"), time.strftime(\"%H:%M\", time.gmtime(r[\"since\"])), r.get(\"from\") or \"\"))"
+    ;;
   *)
-    echo "Usage: chronolog <utc|sync-clock|intent|sign <msg> [purpose]|effect <dest> <json>|query <topic> <json>>"
+    echo "Usage: chronolog <utc|sync-clock|intent|who|sign <msg> [purpose]|effect <dest> <json>|query <topic> <json>>"
     exit 1
     ;;
 esac
