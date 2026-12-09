@@ -1,0 +1,1159 @@
+{
+  "format": "chronolog-native-preemption-continuation-probe-result/v1",
+  "status": "passed",
+  "programManifest": {
+    "format": "chronolog-native-automatic-probe-programs/v1",
+    "recipeHash": "83d43a4d6693bfc54237176ca84344cdea5b15563b374ac9e309e092f663634b",
+    "binaryenHash": "3c003d56ad65c2695964e47931825c6a92d4c55aef628e8e8812f69bb0981d71",
+    "binaryenVersion": "123.0.0",
+    "sourceHashes": {
+      "kernel": "d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c",
+      "user": "678923e80209534dd9310bce49be07ab62f4612052f6ec5f4e2b7dd4d1d1805c",
+      "initcpio": "17f17f4507fc406e610600dfcedbeabc807dbac4db45b91a043c3a6dbc4d3c63"
+    },
+    "fixture": {
+      "name": "logical-preemption",
+      "userInitializerAddress": 1052,
+      "interruptAbi": {
+        "interruptExport": "interrupt_user",
+        "signature": "() -> ()",
+        "dispatch": "canonical single executor, active user module only",
+        "blocking": "may suspend in real Linux scheduling; returns to the same task and image",
+        "nonSyscallNumber": -1,
+        "unsupportedFirstGate": [
+          "signal callbacks",
+          "user-originated exec replacement",
+          "kernel preemption",
+          "multiple logical CPUs"
+        ],
+        "threadInfo": {
+          "runningCpu": {
+            "offset": 16,
+            "type": "i32"
+          },
+          "execCount": {
+            "offset": 32,
+            "type": "u32"
+          },
+          "inUserContext": {
+            "offset": 36,
+            "type": "u8",
+            "size": 1
+          },
+          "verifiedBy": "compile-time static assertions in the pinned patch"
+        }
+      },
+      "buildResultSha256": "b91702774e61bf50250cf677b500eae7be7fd22f8137e3b501dd4e5614590793",
+      "buildResultBase64": "ewogICJmb3JtYXQiOiAiY2hyb25vbG9nLWxpbnV4LWxvZ2ljYWwtcHJlZW1wdGlvbi1maXh0dXJlL3YxIiwKICAicmVjaXBlU2hhMjU2IjogImY5MWYyNjA1MzhmMTIwMzg3NjM3NGUwMzM1ZTFmZWVjODc2NTgxY2U2NzdjNDFlNzg3OGJmZmM3Y2RmNTI0OWEiLAogICJzb3VyY2VMb2NrU2hhMjU2IjogIjdkOTU0NjIwNDNlNDk5MGE5OTkwOTA5MzFiYjhiZTcxZWRlNDhmNjQxYzk2YmMwMDBhODA4YmZkZTVjZDcwNzIiLAogICJrZXJuZWxCdWlsZFJlc3VsdFNoYTI1NiI6ICJhNWVlYWZhZTY1NmM0YjkwYTk0NGU4YjgyNzNiYTk4YTdmYTJjYWMxZTM2MWI0ZDFmZTcyMmZjM2VkZWQ4ZDQxIiwKICAia2VybmVsQnVpbGQiOiB7CiAgICAiZm9ybWF0IjogImNocm9ub2xvZy1saW51eC13YXNtLXByZWVtcHRpb24ta2VybmVsLWJ1aWxkL3YxIiwKICAgICJzb3VyY2VQcm92ZW5hbmNlIjogewogICAgICAiY29tbWl0IjogIjllNWVlMDYwYTRiZDZmMmNjYjVkYjYwZTdhMmFlODgxMzA1ZTQwYTUiLAogICAgICAiYmFzZVRyZWUiOiAiZDg0MjQ2ZDQxYjFjY2NlZjI0YmJmMzg0MGY5NmEzYWFkODk5M2M3NyIsCiAgICAgICJwYXRjaGVkVHJlZSI6ICIwMWVjM2Q3YWJhOGUyOGU4YTcyMTZjMmVjMjY3ODZmYWFiYzRmNWU5IiwKICAgICAgInBhdGNoU2hhMjU2IjogImFiMTA1NDdmYjZhZTI4NzlkNTQwYzEwYzY0ZmJkMTUzNmJjZTg2NzA5NTJmZWMzNWE3YmE4M2NjNTU1ODc4YjIiLAogICAgICAic291cmNlTG9ja1NoYTI1NiI6ICI3ZDk1NDYyMDQzZTQ5OTBhOTk5MDkwOTMxYmI4YmU3MWVkZTQ4ZjY0MWM5NmJjMDAwYTgwOGJmZGU1Y2Q3MDcyIiwKICAgICAgImJhc2VTb3VyY2VMb2NrU2hhMjU2IjogImE5MTRiMDVlMWNkNWUwNGM2N2NiNjg4MTQ4Y2NhZjIxMjdjZTAwZDVkZjU4NGU3MTM3MDlhNWViMThlZjAzYTUiLAogICAgICAicmVjaXBlU2hhMjU2IjogImU4YzFjZjJjZGIyNTY5YmUxZmEzZDUzNGJlODc3MzU2ZGMxNDhmODliMzhjYTIwOTc3MTY3MTI3YzRiMDcxMDYiLAogICAgICAicGF0Y2hlZEZpbGVzIjogWwogICAgICAgIHsKICAgICAgICAgICJwYXRoIjogImFyY2gvd2FzbS9pbmNsdWRlL2FzbS90aHJlYWRfaW5mby5oIiwKICAgICAgICAgICJiYXNlU2hhMjU2IjogIjZmYzdhOTgwNDZjM2VjZmM5ZDgzYjBjY2ZmMjNiYjQzZDg5NzUyNzQ0YjdkNTI4Y2I3Y2I2M2I1NTI3OTIwODciLAogICAgICAgICAgInBhdGNoZWRTaGEyNTYiOiAiNDIzMjA5M2I5MDNkZjM1YjM4ZDFiN2RkNzk0MGU5NThmZThmMWUyMjI4ZjdhNjIxYjMwNzQ2Y2IzZWVjM2MwOSIKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJwYXRoIjogImFyY2gvd2FzbS9pbmNsdWRlL2FzbS91c2VyX2VudHJ5LmgiLAogICAgICAgICAgImJhc2VTaGEyNTYiOiBudWxsLAogICAgICAgICAgInBhdGNoZWRTaGEyNTYiOiAiMjAyYzRhZTUzYjVlNWE1MWNlYjliMTI5M2QyZGZkY2YzMTZhMzU3OTJiY2FlMmE3N2NjMzNkNjFkMzQ0MzA1NCIKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJwYXRoIjogImFyY2gvd2FzbS9rZXJuZWwvaXJxLmMiLAogICAgICAgICAgImJhc2VTaGEyNTYiOiAiZTZmYTMwODcwYjUzMGZmYzZjYTgyYzQyYjk4YTcxY2I2YjY5ZjhlOTIxMzhhMmRhNzUzNGJkYmFjZTcxZmE3YyIsCiAgICAgICAgICAicGF0Y2hlZFNoYTI1NiI6ICI0NWI1NGEzNWI0Njc5ZmNhMDVhMDE0MmIxYjE1Yzc5YWZjZGNmOGY1NzI5NGQ3OGM2OWQ4ODQxOGMyYWQxYTJjIgogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgInBhdGgiOiAiYXJjaC93YXNtL2tlcm5lbC9wcm9jZXNzLmMiLAogICAgICAgICAgImJhc2VTaGEyNTYiOiAiOTIzMGMwN2UwM2EwODMzYjM4NjgyNGUwYjEzM2M5OGQ5OWFhMTUzNDA5YWZmZTc0YWM4MzM2MzZiZDk4YTZjNSIsCiAgICAgICAgICAicGF0Y2hlZFNoYTI1NiI6ICIwNDMyNmZjMjkzZTdkMWI5ZGE3NGVlMWExNmM4MGRkNmY2NTI0NzBkZmMwZGYzMmI5M2Y5YjUzNDQyYTdkNTYwIgogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgInBhdGgiOiAiYXJjaC93YXNtL2tlcm5lbC9zaWduYWwuYyIsCiAgICAgICAgICAiYmFzZVNoYTI1NiI6ICI2MDNiZTYwMWEzMWI1Y2UzMjEzMmYzOWFjYWY5MzM1YThkNjg1YjE2MzExYzBkNGVmYTFiOWUwNWE0YjI5ZWQ4IiwKICAgICAgICAgICJwYXRjaGVkU2hhMjU2IjogImUyZmY5MzllYjFkNGFiZDQ3NjAyN2ViZTgxYjY4YjFkZWE4MDIwNzc5NzdmOWIyMTZkNjU5YmIzOWY2NDk4M2UiCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAicGF0aCI6ICJhcmNoL3dhc20va2VybmVsL3N5c2NhbGwuYyIsCiAgICAgICAgICAiYmFzZVNoYTI1NiI6ICJlZmIzZGQ5OTc3YTBiNGIyN2ExNDM2MTQyZGZmODNjNTU0ZDMzYjk5MjlmOWRjNDhhNjc4NDVkNmM0N2Y4NDM1IiwKICAgICAgICAgICJwYXRjaGVkU2hhMjU2IjogIjE2ZDIxZmM5MDNlZjA5M2Q3NzhiNzcxYTBhODA4NzFjMGNmZTU2MmQyNjUwODcwZmUwNmZkN2QwNWMxYjRiOGEiCiAgICAgICAgfQogICAgICBdCiAgICB9LAogICAgImFiaSI6IHsKICAgICAgImludGVycnVwdEV4cG9ydCI6ICJpbnRlcnJ1cHRfdXNlciIsCiAgICAgICJzaWduYXR1cmUiOiAiKCkgLT4gKCkiLAogICAgICAiZGlzcGF0Y2giOiAiY2Fub25pY2FsIHNpbmdsZSBleGVjdXRvciwgYWN0aXZlIHVzZXIgbW9kdWxlIG9ubHkiLAogICAgICAiYmxvY2tpbmciOiAibWF5IHN1c3BlbmQgaW4gcmVhbCBMaW51eCBzY2hlZHVsaW5nOyByZXR1cm5zIHRvIHRoZSBzYW1lIHRhc2sgYW5kIGltYWdlIiwKICAgICAgIm5vblN5c2NhbGxOdW1iZXIiOiAtMSwKICAgICAgInVuc3VwcG9ydGVkRmlyc3RHYXRlIjogWwogICAgICAgICJzaWduYWwgY2FsbGJhY2tzIiwKICAgICAgICAidXNlci1vcmlnaW5hdGVkIGV4ZWMgcmVwbGFjZW1lbnQiLAogICAgICAgICJrZXJuZWwgcHJlZW1wdGlvbiIsCiAgICAgICAgIm11bHRpcGxlIGxvZ2ljYWwgQ1BVcyIKICAgICAgXSwKICAgICAgInRocmVhZEluZm8iOiB7CiAgICAgICAgInJ1bm5pbmdDcHUiOiB7CiAgICAgICAgICAib2Zmc2V0IjogMTYsCiAgICAgICAgICAidHlwZSI6ICJpMzIiCiAgICAgICAgfSwKICAgICAgICAiZXhlY0NvdW50IjogewogICAgICAgICAgIm9mZnNldCI6IDMyLAogICAgICAgICAgInR5cGUiOiAidTMyIgogICAgICAgIH0sCiAgICAgICAgImluVXNlckNvbnRleHQiOiB7CiAgICAgICAgICAib2Zmc2V0IjogMzYsCiAgICAgICAgICAidHlwZSI6ICJ1OCIsCiAgICAgICAgICAic2l6ZSI6IDEKICAgICAgICB9LAogICAgICAgICJ2ZXJpZmllZEJ5IjogImNvbXBpbGUtdGltZSBzdGF0aWMgYXNzZXJ0aW9ucyBpbiB0aGUgcGlubmVkIHBhdGNoIgogICAgICB9CiAgICB9LAogICAgInRvb2xjaGFpbiI6IHsKICAgICAgImRlc2NyaXB0b3JTaGEyNTYiOiAiZTBlMDJkOTEwYTI3ZjU2MDBhY2QxODY1NDU4MGNkZWIzM2M1NTZjM2FjYWNlODdkNmM2NGYxYTc0MDk1MDE1NyIsCiAgICAgICJhcmNoaXZlU2hhMjU2IjogIjUyNjQwZGRlMTM1OTliZjEyN2E5NTQ5OWU2MWQ2ZDY0MDI1NjExOTQ1NmQxYWY4ODk3YWI2NzI1YmNmM2Q4OWMiLAogICAgICAiZnJlc2hBcmNoaXZlRXh0cmFjdGlvbiI6IHRydWUsCiAgICAgICJjb21waWxlclNoYTI1NiI6ICIzMDUyNmMyMjVkYWQwM2Q5ODZmYWY5MDUxZDFjMjQ4ODNiNjI2ODJjNmU3NTgxZjNlZmJmMjE4YWRiOTIyNjdlIiwKICAgICAgImxpbmtlclNoYTI1NiI6ICI5YzM0YzkyMjA4MjkxYmY3MDdhZjg5NDc2NGEwZjFkNTUxM2FmMzAxOTFlZDRiYmIzY2Y5YjExNGRiYTA2NGE0IgogICAgfSwKICAgICJob3N0Q29tcGlsZXJWZXJzaW9uIjogImdjYyAoRGViaWFuIDE0LjIuMC0xOSkgMTQuMi4wIiwKICAgICJtYWtlVmVyc2lvbiI6ICJHTlUgTWFrZSA0LjQuMSIsCiAgICAibm9ybWFsaXplZEVudmlyb25tZW50IjogewogICAgICAiU09VUkNFX0RBVEVfRVBPQ0giOiAiMCIsCiAgICAgICJLQlVJTERfQlVJTERfVElNRVNUQU1QIjogIjE5NzAtMDEtMDFUMDA6MDA6MDBaIiwKICAgICAgIktCVUlMRF9CVUlMRF9VU0VSIjogImNocm9ub2xvZyIsCiAgICAgICJLQlVJTERfQlVJTERfSE9TVCI6ICJjaHJvbm9sb2ciLAogICAgICAiS0JVSUxEX0JVSUxEX1ZFUlNJT04iOiAiMSIsCiAgICAgICJMQ19BTEwiOiAiQyIsCiAgICAgICJUWiI6ICJVVEMiCiAgICB9LAogICAgInNvdXJjZVZhbGlkYXRpb24iOiB7CiAgICAgICJleGFjdEJhc2VBbmRQYXRjaGVkVHJlZSI6IHRydWUsCiAgICAgICJub1dvcmt0cmVlQ2hhbmdlc0JleW9uZFBpbm5lZEluZGV4IjogdHJ1ZSwKICAgICAgIm5vVW50cmFja2VkT3JJZ25vcmVkRmlsZXMiOiB0cnVlLAogICAgICAiY2hlY2tlZEJlZm9yZUFuZEFmdGVyQnVpbGQiOiB0cnVlLAogICAgICAib3JpZ2luYWxDaGVja291dFVubW9kaWZpZWQiOiB0cnVlCiAgICB9LAogICAgImJ1aWxkSXNvbGF0aW9uIjogewogICAgICAiZnJlc2hTb3VyY2VEaXJlY3RvcnkiOiB0cnVlLAogICAgICAiZnJlc2hPdXRwdXREaXJlY3RvcnkiOiB0cnVlLAogICAgICAiZnJlc2hIb3N0VG9vbEV4dHJhY3Rpb24iOiB0cnVlLAogICAgICAiZGlzYWJsZWRIb3N0VG9vbHMiOiB7CiAgICAgICAgIlJVU1RDIjogImZhbHNlIiwKICAgICAgICAiQklOREdFTiI6ICJmYWxzZSIsCiAgICAgICAgIlBBSE9MRSI6ICJmYWxzZSIKICAgICAgfQogICAgfSwKICAgICJjb25maWd1cmF0aW9uIjogewogICAgICAibmFtZSI6ICJkZWZjb25maWciLAogICAgICAic2hhMjU2IjogIjMxMmUyMTVkMmU2NTc4NWE5ZTg2NjZjYmUyNzI5ZWUwOTc0Y2FjMGM5MmUxOWY2YzE2ZjYwMGRhNGFhZWUyOTAiLAogICAgICAibG9jYWxWZXJzaW9uIjogIi1jaHJvbm9sb2ctcHJlZW1wdGlvbiIsCiAgICAgICJjb250ZXh0VHJhY2tpbmdVc2VyIjogZmFsc2UsCiAgICAgICJ1c2VyQ29udGV4dFRyYWNraW5nUXVhbGlmaWVkIjogZmFsc2UKICAgIH0sCiAgICAiYnVpbGRXb3JrYXJvdW5kIjogewogICAgICAiZ2VuZXJhdGVkQ29weU9mIjogImFyY2gvd2FzbS9zY3JpcHRzL3NlY3Rpb25zLnBsIiwKICAgICAgInNoYTI1NiI6ICI0OWU0Yjg4MTJmMmEzN2I0MzgxYjhiYzYyNDBkZmVmOTlkNjIyYWIyZTNiY2JjNWZmNDVjZDU4NGZkMGRiM2YxIiwKICAgICAgInNvdXJjZU1vZGlmaWVkIjogZmFsc2UKICAgIH0sCiAgICAiY3VzdG9tU2VjdGlvbnMiOiB7CiAgICAgICIubGludXguc2VjdGlvbnMiOiB7CiAgICAgICAgInNoYTI1NiI6ICJhZWVjZGM1NDM5ZmIzZjc1MDJlNTJhMGQyZTEwMzJmMGZjYTJhYTk0Mzg0YWFiYmIxMGU2MTljY2IzMmUyN2ZhIiwKICAgICAgICAic2l6ZSI6IDY4NAogICAgICB9LAogICAgICAiLmxpbnV4LmluaXRyYW1mcyI6IHsKICAgICAgICAic2hhMjU2IjogIjA3MzVlOGNjZTVhNjAyYmEzMjJhMjY2YTYyZjJjM2ZhNjUyOWJmY2FiODE5YjNhZTg4OGQxY2VjNDY5NjZhZmUiLAogICAgICAgICJzaXplIjogNTEyCiAgICAgIH0KICAgIH0sCiAgICAiYXJ0aWZhY3QiOiB7CiAgICAgICJzaGEyNTYiOiAiZDdkMzJmZTU3YzYxNmI1MWQ1MDMxN2ViMTY1ZmQ2NGNjODY3OTU3OWUxNmIzMDc5M2E3ZGFkMWNhZDU1ZmQzYyIsCiAgICAgICJzaXplIjogNTg5NzE1NywKICAgICAgImltcG9ydHMiOiBbCiAgICAgICAgImVudi5tZW1vcnk6bWVtb3J5IiwKICAgICAgICAia2VybmVsLmJyZWFrcG9pbnQ6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwucmV0dXJuX2FkZHJlc3M6ZnVuY3Rpb24iLAogICAgICAgICJ1c2VyLmNvbXBpbGVfYmVnaW46ZnVuY3Rpb24iLAogICAgICAgICJ1c2VyLmNvbXBpbGVfd3JpdGU6ZnVuY3Rpb24iLAogICAgICAgICJ1c2VyLmNvbXBpbGVfZW5kOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci5pbnN0YW50aWF0ZTpmdW5jdGlvbiIsCiAgICAgICAgInVzZXIuY29tcGlsZV9hYm9ydDpmdW5jdGlvbiIsCiAgICAgICAgImtlcm5lbC5ib290X2NvbnNvbGVfd3JpdGU6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwuYm9vdF9jb25zb2xlX2Nsb3NlOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci5zd2l0Y2hfZW50cnk6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwuZ2V0X25vd19uc2VjOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci51bndpbmQ6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwuaGFsdF93b3JrZXI6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwuc3Bhd25fd29ya2VyOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci5jYWxsOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci53cml0ZTpmdW5jdGlvbiIsCiAgICAgICAgInVzZXIucmVhZDpmdW5jdGlvbiIsCiAgICAgICAgImJvb3QuZ2V0X2luaXRyYW1mczpmdW5jdGlvbiIsCiAgICAgICAgImJvb3QuZ2V0X2RldmljZXRyZWU6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwudGVybWluYXRlX21hY2hpbmU6ZnVuY3Rpb24iLAogICAgICAgICJ1c2VyLmNhbGxfc2lnaW5mb19oYW5kbGVyOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci5jYWxsX3NpZ25hbF9oYW5kbGVyOmZ1bmN0aW9uIiwKICAgICAgICAia2VybmVsLmdldF9zdGFja3RyYWNlOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci53cml0ZV96ZXJvZXM6ZnVuY3Rpb24iLAogICAgICAgICJ1c2VyLmZ1dGV4X2F0b21pY19jbXB4Y2hnOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci5mdXRleF9hdG9taWNfb3A6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwucnVuX29uX21haW46ZnVuY3Rpb24iLAogICAgICAgICJ2aXJ0aW8uc2V0dXA6ZnVuY3Rpb24iLAogICAgICAgICJ2aXJ0aW8ucmVzZXQ6ZnVuY3Rpb24iLAogICAgICAgICJ2aXJ0aW8uZW5hYmxlX3ZyaW5nOmZ1bmN0aW9uIiwKICAgICAgICAidmlydGlvLm5vdGlmeTpmdW5jdGlvbiIsCiAgICAgICAgInZpcnRpby5kaXNhYmxlX3ZyaW5nOmZ1bmN0aW9uIiwKICAgICAgICAidmlydGlvLnNldF9mZWF0dXJlczpmdW5jdGlvbiIKICAgICAgXSwKICAgICAgImV4cG9ydHMiOiBbCiAgICAgICAgIl9faW5kaXJlY3RfZnVuY3Rpb25fdGFibGU6dGFibGUiLAogICAgICAgICJ0cmlnZ2VyX2lycV9mb3JfY3B1OmZ1bmN0aW9uIiwKICAgICAgICAidHJpZ2dlcl9pcnE6ZnVuY3Rpb24iLAogICAgICAgICJpbnRlcnJ1cHRfdXNlcjpmdW5jdGlvbiIsCiAgICAgICAgImJvb3Q6ZnVuY3Rpb24iLAogICAgICAgICJjb3B5X3NpZ2luZm86ZnVuY3Rpb24iLAogICAgICAgICJjbGVhcl9zaWdpbmZvOmZ1bmN0aW9uIiwKICAgICAgICAic3lzY2FsbDpmdW5jdGlvbiIsCiAgICAgICAgImdldF90aHJlYWRfYXJlYTpmdW5jdGlvbiIKICAgICAgXQogICAgfSwKICAgICJxdWFsaWZpY2F0aW9ucyI6IHsKICAgICAgImtlcm5lbENvbXBpbGVkIjogdHJ1ZSwKICAgICAgInRyYW5zcGFyZW50UHJlZW1wdGlvbkV4ZWN1dGVkIjogZmFsc2UsCiAgICAgICJzaWduYWxDYWxsYmFja3MiOiBmYWxzZSwKICAgICAgImV4ZWNSZXRpcmVtZW50IjogZmFsc2UKICAgIH0KICB9LAogICJrZXJuZWwiOiB7CiAgICAic2hhMjU2IjogImQ3ZDMyZmU1N2M2MTZiNTFkNTAzMTdlYjE2NWZkNjRjYzg2Nzk1NzllMTZiMzA3OTNhN2RhZDFjYWQ1NWZkM2MiLAogICAgInNpemUiOiA1ODk3MTU3LAogICAgImV4cG9ydCI6ICJpbnRlcnJ1cHRfdXNlciIsCiAgICAic2lnbmF0dXJlIjogIigpIC0+ICgpIgogIH0sCiAgImNvbXBpbGVyU2hhMjU2IjogIjMwNTI2YzIyNWRhZDAzZDk4NmZhZjkwNTFkMWMyNDg4M2I2MjY4MmM2ZTc1ODFmM2VmYmYyMThhZGI5MjI2N2UiLAogICJsaW5rZXJTaGEyNTYiOiAiOWMzNGM5MjIwODI5MWJmNzA3YWY4OTQ3NjRhMGYxZDU1MTNhZjMwMTkxZWQ0YmJiM2NmOWIxMTRkYmEwNjRhNCIsCiAgInVzZXIiOiB7CiAgICAic2hhMjU2IjogIjY3ODkyM2U4MDIwOTUzNGRkOTMxMGJjZTQ5YmUwN2FiNjJmNDYxMjA1MmY2ZWM1ZjRlMmI3ZGQ0ZDFkMTgwNWMiLAogICAgInNpemUiOiA2NjIsCiAgICAic291cmNlU2hhMjU2IjogIjBmMjU5NDU2NWQ4MWM3NGYzYzA5ZTJkZjFlMDZkMjRkMjMwODVmYmY0MTE0NTk1ZjI3YzQ5NDA4MDUwZjJjYjMiLAogICAgInN0YXRlQWRkcmVzcyI6IDEwMjQsCiAgICAic3RhdGVXb3JkcyI6IFsKICAgICAgInBhcmVudFJlYWR5IiwKICAgICAgImNoaWxkUmVhZHkiLAogICAgICAicGFyZW50RG9uZSIsCiAgICAgICJwYXJlbnRTcGlucyIsCiAgICAgICJjaGlsZFNwaW5zIiwKICAgICAgInJlc3VsdCIsCiAgICAgICJ3YWl0U3RhdHVzIgogICAgXSwKICAgICJmbGFncyI6IFsKICAgICAgIi0tdGFyZ2V0PXdhc20zMi11bmtub3duLXVua25vd24iLAogICAgICAiLXN0ZD1jMTEiLAogICAgICAiLU8yIiwKICAgICAgIi1nMCIsCiAgICAgICItZm5vLWlkZW50IiwKICAgICAgIi1mZnJlZXN0YW5kaW5nIiwKICAgICAgIi1ub3N0ZGxpYiIsCiAgICAgICItV2FsbCIsCiAgICAgICItV2V4dHJhIiwKICAgICAgIi1XZXJyb3IiLAogICAgICAiLW1hdG9taWNzIiwKICAgICAgIi1tYnVsay1tZW1vcnkiLAogICAgICAiLVdsLC0tbm8tZW50cnkiLAogICAgICAiLVdsLC0taW1wb3J0LW1lbW9yeSIsCiAgICAgICItV2wsLS1zaGFyZWQtbWVtb3J5IiwKICAgICAgIi1XbCwtLW1heC1tZW1vcnk9MTY3NzcyMTYiLAogICAgICAiLVdsLC0tZXhwb3J0LXRhYmxlIiwKICAgICAgIi1XbCwtLXRhYmxlLWJhc2U9MyIsCiAgICAgICItV2wsLXosc3RhY2stc2l6ZT02NTUzNiIsCiAgICAgICItV2wsLS1zdHJpcC1hbGwiCiAgICBdCiAgfSwKICAiaW5pdGNwaW8iOiB7CiAgICAic2hhMjU2IjogIjE3ZjE3ZjQ1MDdmYzQwNmU2MTA2MDBkZmNlZGJlYWJjODA3ZGJhYzRkYjQ1YjkxYTA0M2MzYTZkYmM0ZDNjNjMiLAogICAgInNpemUiOiA5MDQKICB9Cn0K",
+      "provenanceSha256": "a0fee44ea44c4bc6c0f68b1e307bdbf1a5a320dce0af44891b0c94d3300282d4",
+      "build": {
+        "format": "chronolog-linux-logical-preemption-fixture/v1",
+        "recipeSha256": "f91f260538f1203876374e0335e1feec876581ce677c41e7878bffc7cdf5249a",
+        "sourceLockSha256": "7d95462043e4990a999090931bb8be71ede48f641c96bc000a808bfde5cd7072",
+        "kernelBuildResultSha256": "a5eeafae656c4b90a944e8b8273ba98a7fa2cac1e361b4d1fe722fc3eded8d41",
+        "kernelBuild": {
+          "format": "chronolog-linux-wasm-preemption-kernel-build/v1",
+          "sourceProvenance": {
+            "commit": "9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5",
+            "baseTree": "d84246d41b1cccef24bbf3840f96a3aad8993c77",
+            "patchedTree": "01ec3d7aba8e28e8a7216c2ec26786faabc4f5e9",
+            "patchSha256": "ab10547fb6ae2879d540c10c64fbd1536bce8670952fec35a7ba83cc555878b2",
+            "sourceLockSha256": "7d95462043e4990a999090931bb8be71ede48f641c96bc000a808bfde5cd7072",
+            "baseSourceLockSha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
+            "recipeSha256": "e8c1cf2cdb2569be1fa3d534be877356dc148f89b38ca20977167127c4b07106",
+            "patchedFiles": [
+              {
+                "path": "arch/wasm/include/asm/thread_info.h",
+                "baseSha256": "6fc7a98046c3ecfc9d83b0ccff23bb43d89752744b7d528cb7cb63b552792087",
+                "patchedSha256": "4232093b903df35b38d1b7dd7940e958fe8f1e2228f7a621b30746cb3eec3c09"
+              },
+              {
+                "path": "arch/wasm/include/asm/user_entry.h",
+                "baseSha256": null,
+                "patchedSha256": "202c4ae53b5e5a51ceb9b1293d2dfdcf316a35792bcae2a77cc33d61d3443054"
+              },
+              {
+                "path": "arch/wasm/kernel/irq.c",
+                "baseSha256": "e6fa30870b530ffc6ca82c42b98a71cb6b69f8e92138a2da7534bdbace71fa7c",
+                "patchedSha256": "45b54a35b4679fca05a0142b1b15c79afcdcf8f57294d78c69d88418c2ad1a2c"
+              },
+              {
+                "path": "arch/wasm/kernel/process.c",
+                "baseSha256": "9230c07e03a0833b386824e0b133c98d99aa153409affe74ac833636bd98a6c5",
+                "patchedSha256": "04326fc293e7d1b9da74ee1a16c80dd6f652470dfc0df32b93f9b53442a7d560"
+              },
+              {
+                "path": "arch/wasm/kernel/signal.c",
+                "baseSha256": "603be601a31b5ce32132f39acaf9335a8d685b16311c0d4efa1b9e05a4b29ed8",
+                "patchedSha256": "e2ff939eb1d4abd476027ebe81b68b1dea802077977f9b216d659bb39f64983e"
+              },
+              {
+                "path": "arch/wasm/kernel/syscall.c",
+                "baseSha256": "efb3dd9977a0b4b27a1436142dff83c554d33b9929f9dc48a67845d6c47f8435",
+                "patchedSha256": "16d21fc903ef093d778b771a0a80871c0cfe562d2650870fe06fd7d05c1b4b8a"
+              }
+            ]
+          },
+          "abi": {
+            "interruptExport": "interrupt_user",
+            "signature": "() -> ()",
+            "dispatch": "canonical single executor, active user module only",
+            "blocking": "may suspend in real Linux scheduling; returns to the same task and image",
+            "nonSyscallNumber": -1,
+            "unsupportedFirstGate": [
+              "signal callbacks",
+              "user-originated exec replacement",
+              "kernel preemption",
+              "multiple logical CPUs"
+            ],
+            "threadInfo": {
+              "runningCpu": {
+                "offset": 16,
+                "type": "i32"
+              },
+              "execCount": {
+                "offset": 32,
+                "type": "u32"
+              },
+              "inUserContext": {
+                "offset": 36,
+                "type": "u8",
+                "size": 1
+              },
+              "verifiedBy": "compile-time static assertions in the pinned patch"
+            }
+          },
+          "toolchain": {
+            "descriptorSha256": "e0e02d910a27f5600acd18654580cdeb33c556c3acace87d6c64f1a740950157",
+            "archiveSha256": "52640dde13599bf127a95499e61d6d640256119456d1af8897ab6725bcf3d89c",
+            "freshArchiveExtraction": true,
+            "compilerSha256": "30526c225dad03d986faf9051d1c24883b62682c6e7581f3efbf218adb92267e",
+            "linkerSha256": "9c34c92208291bf707af894764a0f1d5513af30191ed4bbb3cf9b114dba064a4"
+          },
+          "hostCompilerVersion": "gcc (Debian 14.2.0-19) 14.2.0",
+          "makeVersion": "GNU Make 4.4.1",
+          "normalizedEnvironment": {
+            "SOURCE_DATE_EPOCH": "0",
+            "KBUILD_BUILD_TIMESTAMP": "1970-01-01T00:00:00Z",
+            "KBUILD_BUILD_USER": "chronolog",
+            "KBUILD_BUILD_HOST": "chronolog",
+            "KBUILD_BUILD_VERSION": "1",
+            "LC_ALL": "C",
+            "TZ": "UTC"
+          },
+          "sourceValidation": {
+            "exactBaseAndPatchedTree": true,
+            "noWorktreeChangesBeyondPinnedIndex": true,
+            "noUntrackedOrIgnoredFiles": true,
+            "checkedBeforeAndAfterBuild": true,
+            "originalCheckoutUnmodified": true
+          },
+          "buildIsolation": {
+            "freshSourceDirectory": true,
+            "freshOutputDirectory": true,
+            "freshHostToolExtraction": true,
+            "disabledHostTools": {
+              "RUSTC": "false",
+              "BINDGEN": "false",
+              "PAHOLE": "false"
+            }
+          },
+          "configuration": {
+            "name": "defconfig",
+            "sha256": "312e215d2e65785a9e8666cbe2729ee0974cac0c92e19f6c16f600da4aaee290",
+            "localVersion": "-chronolog-preemption",
+            "contextTrackingUser": false,
+            "userContextTrackingQualified": false
+          },
+          "buildWorkaround": {
+            "generatedCopyOf": "arch/wasm/scripts/sections.pl",
+            "sha256": "49e4b8812f2a37b4381b8bc6240dfef99d622ab2e3bcbc5ff45cd584fd0db3f1",
+            "sourceModified": false
+          },
+          "customSections": {
+            ".linux.sections": {
+              "sha256": "aeecdc5439fb3f7502e52a0d2e1032f0fca2aa94384aabbb10e619ccb32e27fa",
+              "size": 684
+            },
+            ".linux.initramfs": {
+              "sha256": "0735e8cce5a602ba322a266a62f2c3fa6529bfcab819b3ae888d1cec46966afe",
+              "size": 512
+            }
+          },
+          "artifact": {
+            "sha256": "d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c",
+            "size": 5897157,
+            "imports": [
+              "env.memory:memory",
+              "kernel.breakpoint:function",
+              "kernel.return_address:function",
+              "user.compile_begin:function",
+              "user.compile_write:function",
+              "user.compile_end:function",
+              "user.instantiate:function",
+              "user.compile_abort:function",
+              "kernel.boot_console_write:function",
+              "kernel.boot_console_close:function",
+              "user.switch_entry:function",
+              "kernel.get_now_nsec:function",
+              "user.unwind:function",
+              "kernel.halt_worker:function",
+              "kernel.spawn_worker:function",
+              "user.call:function",
+              "user.write:function",
+              "user.read:function",
+              "boot.get_initramfs:function",
+              "boot.get_devicetree:function",
+              "kernel.terminate_machine:function",
+              "user.call_siginfo_handler:function",
+              "user.call_signal_handler:function",
+              "kernel.get_stacktrace:function",
+              "user.write_zeroes:function",
+              "user.futex_atomic_cmpxchg:function",
+              "user.futex_atomic_op:function",
+              "kernel.run_on_main:function",
+              "virtio.setup:function",
+              "virtio.reset:function",
+              "virtio.enable_vring:function",
+              "virtio.notify:function",
+              "virtio.disable_vring:function",
+              "virtio.set_features:function"
+            ],
+            "exports": [
+              "__indirect_function_table:table",
+              "trigger_irq_for_cpu:function",
+              "trigger_irq:function",
+              "interrupt_user:function",
+              "boot:function",
+              "copy_siginfo:function",
+              "clear_siginfo:function",
+              "syscall:function",
+              "get_thread_area:function"
+            ]
+          },
+          "qualifications": {
+            "kernelCompiled": true,
+            "transparentPreemptionExecuted": false,
+            "signalCallbacks": false,
+            "execRetirement": false
+          }
+        },
+        "kernel": {
+          "sha256": "d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c",
+          "size": 5897157,
+          "export": "interrupt_user",
+          "signature": "() -> ()"
+        },
+        "compilerSha256": "30526c225dad03d986faf9051d1c24883b62682c6e7581f3efbf218adb92267e",
+        "linkerSha256": "9c34c92208291bf707af894764a0f1d5513af30191ed4bbb3cf9b114dba064a4",
+        "user": {
+          "sha256": "678923e80209534dd9310bce49be07ab62f4612052f6ec5f4e2b7dd4d1d1805c",
+          "size": 662,
+          "sourceSha256": "0f2594565d81c74f3c09e2df1e06d24d23085fbf4114595f27c49408050f2cb3",
+          "stateAddress": 1024,
+          "stateWords": [
+            "parentReady",
+            "childReady",
+            "parentDone",
+            "parentSpins",
+            "childSpins",
+            "result",
+            "waitStatus"
+          ],
+          "flags": [
+            "--target=wasm32-unknown-unknown",
+            "-std=c11",
+            "-O2",
+            "-g0",
+            "-fno-ident",
+            "-ffreestanding",
+            "-nostdlib",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-matomics",
+            "-mbulk-memory",
+            "-Wl,--no-entry",
+            "-Wl,--import-memory",
+            "-Wl,--shared-memory",
+            "-Wl,--max-memory=16777216",
+            "-Wl,--export-table",
+            "-Wl,--table-base=3",
+            "-Wl,-z,stack-size=65536",
+            "-Wl,--strip-all"
+          ]
+        },
+        "initcpio": {
+          "sha256": "17f17f4507fc406e610600dfcedbeabc807dbac4db45b91a043c3a6dbc4d3c63",
+          "size": 904
+        }
+      },
+      "sourceFiles": [
+        {
+          "path": "experiments/linux-wasm/kernel-preemption-fixture.mjs",
+          "sha256": "f91f260538f1203876374e0335e1feec876581ce677c41e7878bffc7cdf5249a",
+          "size": 7192
+        },
+        {
+          "path": "experiments/linux-wasm/preemption-probe.c",
+          "sha256": "0f2594565d81c74f3c09e2df1e06d24d23085fbf4114595f27c49408050f2cb3",
+          "size": 2465
+        },
+        {
+          "path": "experiments/linux-wasm/preemption-source-lock.json",
+          "sha256": "7d95462043e4990a999090931bb8be71ede48f641c96bc000a808bfde5cd7072",
+          "size": 2999
+        },
+        {
+          "path": "experiments/linux-wasm/source-lock.json",
+          "sha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
+          "size": 3808
+        },
+        {
+          "path": "experiments/linux-wasm/preemption-kernel.patch",
+          "sha256": "ab10547fb6ae2879d540c10c64fbd1536bce8670952fec35a7ba83cc555878b2",
+          "size": 13061
+        },
+        {
+          "path": "experiments/linux-wasm/kernel-preemption-build.mjs",
+          "sha256": "e8c1cf2cdb2569be1fa3d534be877356dc148f89b38ca20977167127c4b07106",
+          "size": 13921
+        },
+        {
+          "path": "packages/wasm-apps/toolchain.json",
+          "sha256": "e0e02d910a27f5600acd18654580cdeb33c556c3acace87d6c64f1a740950157",
+          "size": 1003
+        },
+        {
+          "path": "experiments/linux-wasm/preemption-kernel-observed-result.json",
+          "sha256": "1e240545ada0f8e6f5bcc63a67be62516090a579d9f2806ff2e88e85e2579b1d",
+          "size": 7460
+        }
+      ],
+      "buildRecordSha256": "a5eeafae656c4b90a944e8b8273ba98a7fa2cac1e361b4d1fe722fc3eded8d41",
+      "buildRecordBase64": "ewogICJmb3JtYXQiOiAiY2hyb25vbG9nLWxpbnV4LXdhc20tcHJlZW1wdGlvbi1rZXJuZWwtYnVpbGQvdjEiLAogICJzb3VyY2VQcm92ZW5hbmNlIjogewogICAgImNvbW1pdCI6ICI5ZTVlZTA2MGE0YmQ2ZjJjY2I1ZGI2MGU3YTJhZTg4MTMwNWU0MGE1IiwKICAgICJiYXNlVHJlZSI6ICJkODQyNDZkNDFiMWNjY2VmMjRiYmYzODQwZjk2YTNhYWQ4OTkzYzc3IiwKICAgICJwYXRjaGVkVHJlZSI6ICIwMWVjM2Q3YWJhOGUyOGU4YTcyMTZjMmVjMjY3ODZmYWFiYzRmNWU5IiwKICAgICJwYXRjaFNoYTI1NiI6ICJhYjEwNTQ3ZmI2YWUyODc5ZDU0MGMxMGM2NGZiZDE1MzZiY2U4NjcwOTUyZmVjMzVhN2JhODNjYzU1NTg3OGIyIiwKICAgICJzb3VyY2VMb2NrU2hhMjU2IjogIjdkOTU0NjIwNDNlNDk5MGE5OTkwOTA5MzFiYjhiZTcxZWRlNDhmNjQxYzk2YmMwMDBhODA4YmZkZTVjZDcwNzIiLAogICAgImJhc2VTb3VyY2VMb2NrU2hhMjU2IjogImE5MTRiMDVlMWNkNWUwNGM2N2NiNjg4MTQ4Y2NhZjIxMjdjZTAwZDVkZjU4NGU3MTM3MDlhNWViMThlZjAzYTUiLAogICAgInJlY2lwZVNoYTI1NiI6ICJlOGMxY2YyY2RiMjU2OWJlMWZhM2Q1MzRiZTg3NzM1NmRjMTQ4Zjg5YjM4Y2EyMDk3NzE2NzEyN2M0YjA3MTA2IiwKICAgICJwYXRjaGVkRmlsZXMiOiBbCiAgICAgIHsKICAgICAgICAicGF0aCI6ICJhcmNoL3dhc20vaW5jbHVkZS9hc20vdGhyZWFkX2luZm8uaCIsCiAgICAgICAgImJhc2VTaGEyNTYiOiAiNmZjN2E5ODA0NmMzZWNmYzlkODNiMGNjZmYyM2JiNDNkODk3NTI3NDRiN2Q1MjhjYjdjYjYzYjU1Mjc5MjA4NyIsCiAgICAgICAgInBhdGNoZWRTaGEyNTYiOiAiNDIzMjA5M2I5MDNkZjM1YjM4ZDFiN2RkNzk0MGU5NThmZThmMWUyMjI4ZjdhNjIxYjMwNzQ2Y2IzZWVjM2MwOSIKICAgICAgfSwKICAgICAgewogICAgICAgICJwYXRoIjogImFyY2gvd2FzbS9pbmNsdWRlL2FzbS91c2VyX2VudHJ5LmgiLAogICAgICAgICJiYXNlU2hhMjU2IjogbnVsbCwKICAgICAgICAicGF0Y2hlZFNoYTI1NiI6ICIyMDJjNGFlNTNiNWU1YTUxY2ViOWIxMjkzZDJkZmRjZjMxNmEzNTc5MmJjYWUyYTc3Y2MzM2Q2MWQzNDQzMDU0IgogICAgICB9LAogICAgICB7CiAgICAgICAgInBhdGgiOiAiYXJjaC93YXNtL2tlcm5lbC9pcnEuYyIsCiAgICAgICAgImJhc2VTaGEyNTYiOiAiZTZmYTMwODcwYjUzMGZmYzZjYTgyYzQyYjk4YTcxY2I2YjY5ZjhlOTIxMzhhMmRhNzUzNGJkYmFjZTcxZmE3YyIsCiAgICAgICAgInBhdGNoZWRTaGEyNTYiOiAiNDViNTRhMzViNDY3OWZjYTA1YTAxNDJiMWIxNWM3OWFmY2RjZjhmNTcyOTRkNzhjNjlkODg0MThjMmFkMWEyYyIKICAgICAgfSwKICAgICAgewogICAgICAgICJwYXRoIjogImFyY2gvd2FzbS9rZXJuZWwvcHJvY2Vzcy5jIiwKICAgICAgICAiYmFzZVNoYTI1NiI6ICI5MjMwYzA3ZTAzYTA4MzNiMzg2ODI0ZTBiMTMzYzk4ZDk5YWExNTM0MDlhZmZlNzRhYzgzMzYzNmJkOThhNmM1IiwKICAgICAgICAicGF0Y2hlZFNoYTI1NiI6ICIwNDMyNmZjMjkzZTdkMWI5ZGE3NGVlMWExNmM4MGRkNmY2NTI0NzBkZmMwZGYzMmI5M2Y5YjUzNDQyYTdkNTYwIgogICAgICB9LAogICAgICB7CiAgICAgICAgInBhdGgiOiAiYXJjaC93YXNtL2tlcm5lbC9zaWduYWwuYyIsCiAgICAgICAgImJhc2VTaGEyNTYiOiAiNjAzYmU2MDFhMzFiNWNlMzIxMzJmMzlhY2FmOTMzNWE4ZDY4NWIxNjMxMWMwZDRlZmExYjllMDVhNGIyOWVkOCIsCiAgICAgICAgInBhdGNoZWRTaGEyNTYiOiAiZTJmZjkzOWViMWQ0YWJkNDc2MDI3ZWJlODFiNjhiMWRlYTgwMjA3Nzk3N2Y5YjIxNmQ2NTliYjM5ZjY0OTgzZSIKICAgICAgfSwKICAgICAgewogICAgICAgICJwYXRoIjogImFyY2gvd2FzbS9rZXJuZWwvc3lzY2FsbC5jIiwKICAgICAgICAiYmFzZVNoYTI1NiI6ICJlZmIzZGQ5OTc3YTBiNGIyN2ExNDM2MTQyZGZmODNjNTU0ZDMzYjk5MjlmOWRjNDhhNjc4NDVkNmM0N2Y4NDM1IiwKICAgICAgICAicGF0Y2hlZFNoYTI1NiI6ICIxNmQyMWZjOTAzZWYwOTNkNzc4Yjc3MWEwYTgwODcxYzBjZmU1NjJkMjY1MDg3MGZlMDZmZDdkMDVjMWI0YjhhIgogICAgICB9CiAgICBdCiAgfSwKICAiYWJpIjogewogICAgImludGVycnVwdEV4cG9ydCI6ICJpbnRlcnJ1cHRfdXNlciIsCiAgICAic2lnbmF0dXJlIjogIigpIC0+ICgpIiwKICAgICJkaXNwYXRjaCI6ICJjYW5vbmljYWwgc2luZ2xlIGV4ZWN1dG9yLCBhY3RpdmUgdXNlciBtb2R1bGUgb25seSIsCiAgICAiYmxvY2tpbmciOiAibWF5IHN1c3BlbmQgaW4gcmVhbCBMaW51eCBzY2hlZHVsaW5nOyByZXR1cm5zIHRvIHRoZSBzYW1lIHRhc2sgYW5kIGltYWdlIiwKICAgICJub25TeXNjYWxsTnVtYmVyIjogLTEsCiAgICAidW5zdXBwb3J0ZWRGaXJzdEdhdGUiOiBbCiAgICAgICJzaWduYWwgY2FsbGJhY2tzIiwKICAgICAgInVzZXItb3JpZ2luYXRlZCBleGVjIHJlcGxhY2VtZW50IiwKICAgICAgImtlcm5lbCBwcmVlbXB0aW9uIiwKICAgICAgIm11bHRpcGxlIGxvZ2ljYWwgQ1BVcyIKICAgIF0sCiAgICAidGhyZWFkSW5mbyI6IHsKICAgICAgInJ1bm5pbmdDcHUiOiB7CiAgICAgICAgIm9mZnNldCI6IDE2LAogICAgICAgICJ0eXBlIjogImkzMiIKICAgICAgfSwKICAgICAgImV4ZWNDb3VudCI6IHsKICAgICAgICAib2Zmc2V0IjogMzIsCiAgICAgICAgInR5cGUiOiAidTMyIgogICAgICB9LAogICAgICAiaW5Vc2VyQ29udGV4dCI6IHsKICAgICAgICAib2Zmc2V0IjogMzYsCiAgICAgICAgInR5cGUiOiAidTgiLAogICAgICAgICJzaXplIjogMQogICAgICB9LAogICAgICAidmVyaWZpZWRCeSI6ICJjb21waWxlLXRpbWUgc3RhdGljIGFzc2VydGlvbnMgaW4gdGhlIHBpbm5lZCBwYXRjaCIKICAgIH0KICB9LAogICJ0b29sY2hhaW4iOiB7CiAgICAiZGVzY3JpcHRvclNoYTI1NiI6ICJlMGUwMmQ5MTBhMjdmNTYwMGFjZDE4NjU0NTgwY2RlYjMzYzU1NmMzYWNhY2U4N2Q2YzY0ZjFhNzQwOTUwMTU3IiwKICAgICJhcmNoaXZlU2hhMjU2IjogIjUyNjQwZGRlMTM1OTliZjEyN2E5NTQ5OWU2MWQ2ZDY0MDI1NjExOTQ1NmQxYWY4ODk3YWI2NzI1YmNmM2Q4OWMiLAogICAgImZyZXNoQXJjaGl2ZUV4dHJhY3Rpb24iOiB0cnVlLAogICAgImNvbXBpbGVyU2hhMjU2IjogIjMwNTI2YzIyNWRhZDAzZDk4NmZhZjkwNTFkMWMyNDg4M2I2MjY4MmM2ZTc1ODFmM2VmYmYyMThhZGI5MjI2N2UiLAogICAgImxpbmtlclNoYTI1NiI6ICI5YzM0YzkyMjA4MjkxYmY3MDdhZjg5NDc2NGEwZjFkNTUxM2FmMzAxOTFlZDRiYmIzY2Y5YjExNGRiYTA2NGE0IgogIH0sCiAgImhvc3RDb21waWxlclZlcnNpb24iOiAiZ2NjIChEZWJpYW4gMTQuMi4wLTE5KSAxNC4yLjAiLAogICJtYWtlVmVyc2lvbiI6ICJHTlUgTWFrZSA0LjQuMSIsCiAgIm5vcm1hbGl6ZWRFbnZpcm9ubWVudCI6IHsKICAgICJTT1VSQ0VfREFURV9FUE9DSCI6ICIwIiwKICAgICJLQlVJTERfQlVJTERfVElNRVNUQU1QIjogIjE5NzAtMDEtMDFUMDA6MDA6MDBaIiwKICAgICJLQlVJTERfQlVJTERfVVNFUiI6ICJjaHJvbm9sb2ciLAogICAgIktCVUlMRF9CVUlMRF9IT1NUIjogImNocm9ub2xvZyIsCiAgICAiS0JVSUxEX0JVSUxEX1ZFUlNJT04iOiAiMSIsCiAgICAiTENfQUxMIjogIkMiLAogICAgIlRaIjogIlVUQyIKICB9LAogICJzb3VyY2VWYWxpZGF0aW9uIjogewogICAgImV4YWN0QmFzZUFuZFBhdGNoZWRUcmVlIjogdHJ1ZSwKICAgICJub1dvcmt0cmVlQ2hhbmdlc0JleW9uZFBpbm5lZEluZGV4IjogdHJ1ZSwKICAgICJub1VudHJhY2tlZE9ySWdub3JlZEZpbGVzIjogdHJ1ZSwKICAgICJjaGVja2VkQmVmb3JlQW5kQWZ0ZXJCdWlsZCI6IHRydWUsCiAgICAib3JpZ2luYWxDaGVja291dFVubW9kaWZpZWQiOiB0cnVlCiAgfSwKICAiYnVpbGRJc29sYXRpb24iOiB7CiAgICAiZnJlc2hTb3VyY2VEaXJlY3RvcnkiOiB0cnVlLAogICAgImZyZXNoT3V0cHV0RGlyZWN0b3J5IjogdHJ1ZSwKICAgICJmcmVzaEhvc3RUb29sRXh0cmFjdGlvbiI6IHRydWUsCiAgICAiZGlzYWJsZWRIb3N0VG9vbHMiOiB7CiAgICAgICJSVVNUQyI6ICJmYWxzZSIsCiAgICAgICJCSU5ER0VOIjogImZhbHNlIiwKICAgICAgIlBBSE9MRSI6ICJmYWxzZSIKICAgIH0KICB9LAogICJjb25maWd1cmF0aW9uIjogewogICAgIm5hbWUiOiAiZGVmY29uZmlnIiwKICAgICJzaGEyNTYiOiAiMzEyZTIxNWQyZTY1Nzg1YTllODY2NmNiZTI3MjllZTA5NzRjYWMwYzkyZTE5ZjZjMTZmNjAwZGE0YWFlZTI5MCIsCiAgICAibG9jYWxWZXJzaW9uIjogIi1jaHJvbm9sb2ctcHJlZW1wdGlvbiIsCiAgICAiY29udGV4dFRyYWNraW5nVXNlciI6IGZhbHNlLAogICAgInVzZXJDb250ZXh0VHJhY2tpbmdRdWFsaWZpZWQiOiBmYWxzZQogIH0sCiAgImJ1aWxkV29ya2Fyb3VuZCI6IHsKICAgICJnZW5lcmF0ZWRDb3B5T2YiOiAiYXJjaC93YXNtL3NjcmlwdHMvc2VjdGlvbnMucGwiLAogICAgInNoYTI1NiI6ICI0OWU0Yjg4MTJmMmEzN2I0MzgxYjhiYzYyNDBkZmVmOTlkNjIyYWIyZTNiY2JjNWZmNDVjZDU4NGZkMGRiM2YxIiwKICAgICJzb3VyY2VNb2RpZmllZCI6IGZhbHNlCiAgfSwKICAiY3VzdG9tU2VjdGlvbnMiOiB7CiAgICAiLmxpbnV4LnNlY3Rpb25zIjogewogICAgICAic2hhMjU2IjogImFlZWNkYzU0MzlmYjNmNzUwMmU1MmEwZDJlMTAzMmYwZmNhMmFhOTQzODRhYWJiYjEwZTYxOWNjYjMyZTI3ZmEiLAogICAgICAic2l6ZSI6IDY4NAogICAgfSwKICAgICIubGludXguaW5pdHJhbWZzIjogewogICAgICAic2hhMjU2IjogIjA3MzVlOGNjZTVhNjAyYmEzMjJhMjY2YTYyZjJjM2ZhNjUyOWJmY2FiODE5YjNhZTg4OGQxY2VjNDY5NjZhZmUiLAogICAgICAic2l6ZSI6IDUxMgogICAgfQogIH0sCiAgImFydGlmYWN0IjogewogICAgInNoYTI1NiI6ICJkN2QzMmZlNTdjNjE2YjUxZDUwMzE3ZWIxNjVmZDY0Y2M4Njc5NTc5ZTE2YjMwNzkzYTdkYWQxY2FkNTVmZDNjIiwKICAgICJzaXplIjogNTg5NzE1NywKICAgICJpbXBvcnRzIjogWwogICAgICAiZW52Lm1lbW9yeTptZW1vcnkiLAogICAgICAia2VybmVsLmJyZWFrcG9pbnQ6ZnVuY3Rpb24iLAogICAgICAia2VybmVsLnJldHVybl9hZGRyZXNzOmZ1bmN0aW9uIiwKICAgICAgInVzZXIuY29tcGlsZV9iZWdpbjpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLmNvbXBpbGVfd3JpdGU6ZnVuY3Rpb24iLAogICAgICAidXNlci5jb21waWxlX2VuZDpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLmluc3RhbnRpYXRlOmZ1bmN0aW9uIiwKICAgICAgInVzZXIuY29tcGlsZV9hYm9ydDpmdW5jdGlvbiIsCiAgICAgICJrZXJuZWwuYm9vdF9jb25zb2xlX3dyaXRlOmZ1bmN0aW9uIiwKICAgICAgImtlcm5lbC5ib290X2NvbnNvbGVfY2xvc2U6ZnVuY3Rpb24iLAogICAgICAidXNlci5zd2l0Y2hfZW50cnk6ZnVuY3Rpb24iLAogICAgICAia2VybmVsLmdldF9ub3dfbnNlYzpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLnVud2luZDpmdW5jdGlvbiIsCiAgICAgICJrZXJuZWwuaGFsdF93b3JrZXI6ZnVuY3Rpb24iLAogICAgICAia2VybmVsLnNwYXduX3dvcmtlcjpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLmNhbGw6ZnVuY3Rpb24iLAogICAgICAidXNlci53cml0ZTpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLnJlYWQ6ZnVuY3Rpb24iLAogICAgICAiYm9vdC5nZXRfaW5pdHJhbWZzOmZ1bmN0aW9uIiwKICAgICAgImJvb3QuZ2V0X2RldmljZXRyZWU6ZnVuY3Rpb24iLAogICAgICAia2VybmVsLnRlcm1pbmF0ZV9tYWNoaW5lOmZ1bmN0aW9uIiwKICAgICAgInVzZXIuY2FsbF9zaWdpbmZvX2hhbmRsZXI6ZnVuY3Rpb24iLAogICAgICAidXNlci5jYWxsX3NpZ25hbF9oYW5kbGVyOmZ1bmN0aW9uIiwKICAgICAgImtlcm5lbC5nZXRfc3RhY2t0cmFjZTpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLndyaXRlX3plcm9lczpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLmZ1dGV4X2F0b21pY19jbXB4Y2hnOmZ1bmN0aW9uIiwKICAgICAgInVzZXIuZnV0ZXhfYXRvbWljX29wOmZ1bmN0aW9uIiwKICAgICAgImtlcm5lbC5ydW5fb25fbWFpbjpmdW5jdGlvbiIsCiAgICAgICJ2aXJ0aW8uc2V0dXA6ZnVuY3Rpb24iLAogICAgICAidmlydGlvLnJlc2V0OmZ1bmN0aW9uIiwKICAgICAgInZpcnRpby5lbmFibGVfdnJpbmc6ZnVuY3Rpb24iLAogICAgICAidmlydGlvLm5vdGlmeTpmdW5jdGlvbiIsCiAgICAgICJ2aXJ0aW8uZGlzYWJsZV92cmluZzpmdW5jdGlvbiIsCiAgICAgICJ2aXJ0aW8uc2V0X2ZlYXR1cmVzOmZ1bmN0aW9uIgogICAgXSwKICAgICJleHBvcnRzIjogWwogICAgICAiX19pbmRpcmVjdF9mdW5jdGlvbl90YWJsZTp0YWJsZSIsCiAgICAgICJ0cmlnZ2VyX2lycV9mb3JfY3B1OmZ1bmN0aW9uIiwKICAgICAgInRyaWdnZXJfaXJxOmZ1bmN0aW9uIiwKICAgICAgImludGVycnVwdF91c2VyOmZ1bmN0aW9uIiwKICAgICAgImJvb3Q6ZnVuY3Rpb24iLAogICAgICAiY29weV9zaWdpbmZvOmZ1bmN0aW9uIiwKICAgICAgImNsZWFyX3NpZ2luZm86ZnVuY3Rpb24iLAogICAgICAic3lzY2FsbDpmdW5jdGlvbiIsCiAgICAgICJnZXRfdGhyZWFkX2FyZWE6ZnVuY3Rpb24iCiAgICBdCiAgfSwKICAicXVhbGlmaWNhdGlvbnMiOiB7CiAgICAia2VybmVsQ29tcGlsZWQiOiB0cnVlLAogICAgInRyYW5zcGFyZW50UHJlZW1wdGlvbkV4ZWN1dGVkIjogZmFsc2UsCiAgICAic2lnbmFsQ2FsbGJhY2tzIjogZmFsc2UsCiAgICAiZXhlY1JldGlyZW1lbnQiOiBmYWxzZQogIH0KfQo=",
+      "buildRecord": {
+        "format": "chronolog-linux-wasm-preemption-kernel-build/v1",
+        "sourceProvenance": {
+          "commit": "9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5",
+          "baseTree": "d84246d41b1cccef24bbf3840f96a3aad8993c77",
+          "patchedTree": "01ec3d7aba8e28e8a7216c2ec26786faabc4f5e9",
+          "patchSha256": "ab10547fb6ae2879d540c10c64fbd1536bce8670952fec35a7ba83cc555878b2",
+          "sourceLockSha256": "7d95462043e4990a999090931bb8be71ede48f641c96bc000a808bfde5cd7072",
+          "baseSourceLockSha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
+          "recipeSha256": "e8c1cf2cdb2569be1fa3d534be877356dc148f89b38ca20977167127c4b07106",
+          "patchedFiles": [
+            {
+              "path": "arch/wasm/include/asm/thread_info.h",
+              "baseSha256": "6fc7a98046c3ecfc9d83b0ccff23bb43d89752744b7d528cb7cb63b552792087",
+              "patchedSha256": "4232093b903df35b38d1b7dd7940e958fe8f1e2228f7a621b30746cb3eec3c09"
+            },
+            {
+              "path": "arch/wasm/include/asm/user_entry.h",
+              "baseSha256": null,
+              "patchedSha256": "202c4ae53b5e5a51ceb9b1293d2dfdcf316a35792bcae2a77cc33d61d3443054"
+            },
+            {
+              "path": "arch/wasm/kernel/irq.c",
+              "baseSha256": "e6fa30870b530ffc6ca82c42b98a71cb6b69f8e92138a2da7534bdbace71fa7c",
+              "patchedSha256": "45b54a35b4679fca05a0142b1b15c79afcdcf8f57294d78c69d88418c2ad1a2c"
+            },
+            {
+              "path": "arch/wasm/kernel/process.c",
+              "baseSha256": "9230c07e03a0833b386824e0b133c98d99aa153409affe74ac833636bd98a6c5",
+              "patchedSha256": "04326fc293e7d1b9da74ee1a16c80dd6f652470dfc0df32b93f9b53442a7d560"
+            },
+            {
+              "path": "arch/wasm/kernel/signal.c",
+              "baseSha256": "603be601a31b5ce32132f39acaf9335a8d685b16311c0d4efa1b9e05a4b29ed8",
+              "patchedSha256": "e2ff939eb1d4abd476027ebe81b68b1dea802077977f9b216d659bb39f64983e"
+            },
+            {
+              "path": "arch/wasm/kernel/syscall.c",
+              "baseSha256": "efb3dd9977a0b4b27a1436142dff83c554d33b9929f9dc48a67845d6c47f8435",
+              "patchedSha256": "16d21fc903ef093d778b771a0a80871c0cfe562d2650870fe06fd7d05c1b4b8a"
+            }
+          ]
+        },
+        "abi": {
+          "interruptExport": "interrupt_user",
+          "signature": "() -> ()",
+          "dispatch": "canonical single executor, active user module only",
+          "blocking": "may suspend in real Linux scheduling; returns to the same task and image",
+          "nonSyscallNumber": -1,
+          "unsupportedFirstGate": [
+            "signal callbacks",
+            "user-originated exec replacement",
+            "kernel preemption",
+            "multiple logical CPUs"
+          ],
+          "threadInfo": {
+            "runningCpu": {
+              "offset": 16,
+              "type": "i32"
+            },
+            "execCount": {
+              "offset": 32,
+              "type": "u32"
+            },
+            "inUserContext": {
+              "offset": 36,
+              "type": "u8",
+              "size": 1
+            },
+            "verifiedBy": "compile-time static assertions in the pinned patch"
+          }
+        },
+        "toolchain": {
+          "descriptorSha256": "e0e02d910a27f5600acd18654580cdeb33c556c3acace87d6c64f1a740950157",
+          "archiveSha256": "52640dde13599bf127a95499e61d6d640256119456d1af8897ab6725bcf3d89c",
+          "freshArchiveExtraction": true,
+          "compilerSha256": "30526c225dad03d986faf9051d1c24883b62682c6e7581f3efbf218adb92267e",
+          "linkerSha256": "9c34c92208291bf707af894764a0f1d5513af30191ed4bbb3cf9b114dba064a4"
+        },
+        "hostCompilerVersion": "gcc (Debian 14.2.0-19) 14.2.0",
+        "makeVersion": "GNU Make 4.4.1",
+        "normalizedEnvironment": {
+          "SOURCE_DATE_EPOCH": "0",
+          "KBUILD_BUILD_TIMESTAMP": "1970-01-01T00:00:00Z",
+          "KBUILD_BUILD_USER": "chronolog",
+          "KBUILD_BUILD_HOST": "chronolog",
+          "KBUILD_BUILD_VERSION": "1",
+          "LC_ALL": "C",
+          "TZ": "UTC"
+        },
+        "sourceValidation": {
+          "exactBaseAndPatchedTree": true,
+          "noWorktreeChangesBeyondPinnedIndex": true,
+          "noUntrackedOrIgnoredFiles": true,
+          "checkedBeforeAndAfterBuild": true,
+          "originalCheckoutUnmodified": true
+        },
+        "buildIsolation": {
+          "freshSourceDirectory": true,
+          "freshOutputDirectory": true,
+          "freshHostToolExtraction": true,
+          "disabledHostTools": {
+            "RUSTC": "false",
+            "BINDGEN": "false",
+            "PAHOLE": "false"
+          }
+        },
+        "configuration": {
+          "name": "defconfig",
+          "sha256": "312e215d2e65785a9e8666cbe2729ee0974cac0c92e19f6c16f600da4aaee290",
+          "localVersion": "-chronolog-preemption",
+          "contextTrackingUser": false,
+          "userContextTrackingQualified": false
+        },
+        "buildWorkaround": {
+          "generatedCopyOf": "arch/wasm/scripts/sections.pl",
+          "sha256": "49e4b8812f2a37b4381b8bc6240dfef99d622ab2e3bcbc5ff45cd584fd0db3f1",
+          "sourceModified": false
+        },
+        "customSections": {
+          ".linux.sections": {
+            "sha256": "aeecdc5439fb3f7502e52a0d2e1032f0fca2aa94384aabbb10e619ccb32e27fa",
+            "size": 684
+          },
+          ".linux.initramfs": {
+            "sha256": "0735e8cce5a602ba322a266a62f2c3fa6529bfcab819b3ae888d1cec46966afe",
+            "size": 512
+          }
+        },
+        "artifact": {
+          "sha256": "d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c",
+          "size": 5897157,
+          "imports": [
+            "env.memory:memory",
+            "kernel.breakpoint:function",
+            "kernel.return_address:function",
+            "user.compile_begin:function",
+            "user.compile_write:function",
+            "user.compile_end:function",
+            "user.instantiate:function",
+            "user.compile_abort:function",
+            "kernel.boot_console_write:function",
+            "kernel.boot_console_close:function",
+            "user.switch_entry:function",
+            "kernel.get_now_nsec:function",
+            "user.unwind:function",
+            "kernel.halt_worker:function",
+            "kernel.spawn_worker:function",
+            "user.call:function",
+            "user.write:function",
+            "user.read:function",
+            "boot.get_initramfs:function",
+            "boot.get_devicetree:function",
+            "kernel.terminate_machine:function",
+            "user.call_siginfo_handler:function",
+            "user.call_signal_handler:function",
+            "kernel.get_stacktrace:function",
+            "user.write_zeroes:function",
+            "user.futex_atomic_cmpxchg:function",
+            "user.futex_atomic_op:function",
+            "kernel.run_on_main:function",
+            "virtio.setup:function",
+            "virtio.reset:function",
+            "virtio.enable_vring:function",
+            "virtio.notify:function",
+            "virtio.disable_vring:function",
+            "virtio.set_features:function"
+          ],
+          "exports": [
+            "__indirect_function_table:table",
+            "trigger_irq_for_cpu:function",
+            "trigger_irq:function",
+            "interrupt_user:function",
+            "boot:function",
+            "copy_siginfo:function",
+            "clear_siginfo:function",
+            "syscall:function",
+            "get_thread_area:function"
+          ]
+        },
+        "qualifications": {
+          "kernelCompiled": true,
+          "transparentPreemptionExecuted": false,
+          "signalCallbacks": false,
+          "execRetirement": false
+        }
+      },
+      "buildRecordSemanticSha256": "b2dcb93434ad04827aff9cf328e4228c028c701bc6ebc2e0f3d53ec737b698f0",
+      "configurationSha256": "312e215d2e65785a9e8666cbe2729ee0974cac0c92e19f6c16f600da4aaee290"
+    },
+    "compilerSources": [
+      {
+        "path": "tools/prototypes/compile-native-wasm-continuation.ts",
+        "hash": "8602b271eede2470412a088fef57e35bb506a0ac1d07da935a5cab2206ee41ab"
+      },
+      {
+        "path": "packages/materializer/src/wasm-instrumentation.ts",
+        "hash": "bd93f6e8d5d3e303e1e5711c8e78501299fcf6729549c2e2561c5cf18f5cd025"
+      },
+      {
+        "path": "packages/canonical/src/bytes.ts",
+        "hash": "bd8f147ec60306e996107b8e3a4d4a2fa202be69f2aedaa328bf7f84216e6b2b"
+      },
+      {
+        "path": "packages/canonical/src/cbor.ts",
+        "hash": "e0b9cdaf18c6806e5f960d40856a8fe77ad1f00b81cb86da19d7fa0d1487375f"
+      },
+      {
+        "path": "packages/canonical/src/errors.ts",
+        "hash": "f0ceb062fd05a18df03d0a307feb1981d9bcf6a809a8d1ef2c29745a001f7405"
+      },
+      {
+        "path": "packages/canonical/src/hash.ts",
+        "hash": "f827076e77ddc7a3565fb79bada33c3633ec54f6aaa905a4dc42a061ba852b22"
+      },
+      {
+        "path": "packages/canonical/src/index.ts",
+        "hash": "8ec4903c3d2e7fbac7f8b5438744a17f54127748178d613934ad9063b5f399e7"
+      },
+      {
+        "path": "packages/canonical/src/json-limits.ts",
+        "hash": "d01ef3a79a9158e7a4b8745eb2427c252bb89e37a78cb2304b967c80a514d327"
+      },
+      {
+        "path": "packages/canonical/src/perf.ts",
+        "hash": "a0e5e2b918a846fabbf5996be21a656378037da9c6156a26123414341e31f198"
+      },
+      {
+        "path": "packages/canonical/src/schema.ts",
+        "hash": "61883f585b35191ff323843b7074578c6d9fe82eeb8f0ed308f101c11ca40a2a"
+      },
+      {
+        "path": "packages/canonical/src/strings.ts",
+        "hash": "a22148b928a08e525adb59beb9d02098268dbbab1a76a49933f3378474d7a859"
+      },
+      {
+        "path": "packages/canonical/src/sync-hash.ts",
+        "hash": "298c93de3dd5537753591fab79ab545004fdf242671430a19c45a76eaf16b968"
+      },
+      {
+        "path": "packages/canonical/package.json",
+        "hash": "1eb7c99ac7bc0f51bd80535abb7fc956f71c3a1c7c1abbf3efce97045676fa60"
+      },
+      {
+        "path": "package.json",
+        "hash": "ba8a5d5ba15dc42f80cc0ce906030181f66e4ddbcd7dbd4056c92e340d1d5b0a"
+      },
+      {
+        "path": "pnpm-lock.yaml",
+        "hash": "452e09bdaf225442731b09c8b1b82ddf79b8d3e6c66e748419346bbfa12c3db6"
+      },
+      {
+        "path": "tsconfig.json",
+        "hash": "6ea24a46e9b905586485922628f0c266c9b6339613d2458bd99deafc9caaa716"
+      },
+      {
+        "path": "tsconfig.base.json",
+        "hash": "3057ddd53d03fa4228ff8d92e0f966debb7d852111c69f5fef1e0f3ec25e803f"
+      }
+    ],
+    "limits": {
+      "kernel": {
+        "maxMemoryBytes": 33554432,
+        "stackMemoryBytes": 1048576,
+        "constructorFuelLimit": 2000000
+      },
+      "user": {
+        "maxMemoryBytes": 16777216,
+        "stackMemoryBytes": 262144,
+        "constructorFuelLimit": 100000
+      }
+    },
+    "programs": {
+      "kernel": {
+        "transform": "chronolog-native-continuation-experiment/v1",
+        "sourceHash": "d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c",
+        "hash": "0fc87bb913489e2c90970aac1055448658872bc06f65b12384cad53ad97cbe95",
+        "size": 30969421,
+        "maxMemoryBytes": 33554432,
+        "maxFuelDebit": 67108863,
+        "meteringSites": 116106,
+        "unpolledStartFunctionIndex": 39,
+        "constructorFuelLimit": 2000000,
+        "stackPages": 16,
+        "stackExport": "__chronolog_native_stack",
+        "pollEnabledExport": "__chronolog_native_poll_enabled",
+        "fuelImport": {
+          "module": "chronolog_native_continuation",
+          "name": "fuel"
+        },
+        "depthImport": {
+          "module": "chronolog_native_continuation",
+          "name": "depth"
+        },
+        "pollImport": {
+          "module": "chronolog_native_continuation",
+          "name": "poll"
+        },
+        "globals": [
+          "__chronolog_native_saved_0",
+          "__chronolog_native_saved_1",
+          "__chronolog_native_saved_4",
+          "__chronolog_native_saved_5",
+          "__chronolog_native_saved_6",
+          "__chronolog_native_saved_7",
+          "__chronolog_native_saved_10",
+          "__chronolog_native_saved_11"
+        ],
+        "mutable": [
+          {
+            "internal": "__stack_pointer",
+            "exported": "__chronolog_native_original_0_5f5f737461636b5f706f696e746572"
+          },
+          {
+            "internal": "__tls_base",
+            "exported": "__chronolog_native_original_1_5f5f746c735f62617365"
+          },
+          {
+            "internal": "current_cpu",
+            "exported": "__chronolog_native_original_4_63757272656e745f637075"
+          },
+          {
+            "internal": "current_task",
+            "exported": "__chronolog_native_original_5_63757272656e745f7461736b"
+          },
+          {
+            "internal": "thread_done",
+            "exported": "__chronolog_native_original_6_7468726561645f646f6e65"
+          }
+        ],
+        "normalizedHash": "5b56223c780bc3f9f627029130168888f7e1cc788ebec86b296fe1dabab94fb6",
+        "file": "kernel-auto-kernel.wasm"
+      },
+      "user": {
+        "transform": "chronolog-native-continuation-experiment/v1",
+        "sourceHash": "678923e80209534dd9310bce49be07ab62f4612052f6ec5f4e2b7dd4d1d1805c",
+        "hash": "708bb5a223027c29c157a828dd66798197b5b58e878390d9b888a11416b22dc1",
+        "size": 4876,
+        "maxMemoryBytes": 16777216,
+        "maxFuelDebit": 67108863,
+        "meteringSites": 22,
+        "unpolledStartFunctionIndex": 4,
+        "constructorFuelLimit": 100000,
+        "stackPages": 4,
+        "stackExport": "__chronolog_native_stack",
+        "pollEnabledExport": "__chronolog_native_poll_enabled",
+        "fuelImport": {
+          "module": "chronolog_native_continuation",
+          "name": "fuel"
+        },
+        "depthImport": {
+          "module": "chronolog_native_continuation",
+          "name": "depth"
+        },
+        "pollImport": {
+          "module": "chronolog_native_continuation",
+          "name": "poll"
+        },
+        "globals": [
+          "__chronolog_native_saved_0",
+          "__chronolog_native_saved_1",
+          "__chronolog_native_saved_2",
+          "__chronolog_native_saved_5",
+          "__chronolog_native_saved_6"
+        ],
+        "mutable": [
+          {
+            "internal": "global$0",
+            "exported": "__chronolog_native_original_0_676c6f62616c2430"
+          },
+          {
+            "internal": "global$1",
+            "exported": "__chronolog_native_original_1_676c6f62616c2431"
+          }
+        ],
+        "normalizedHash": "88c42d1f61e0500fa26e4af07d5d453e2adb35d2b048dfc53e99bc47870bf2a8",
+        "file": "kernel-auto-user.wasm"
+      }
+    }
+  },
+  "fixtureRecordSha256": "b91702774e61bf50250cf677b500eae7be7fd22f8137e3b501dd4e5614590793",
+  "recipeSha256": "7106d1b421149d3ac72414b7ccac459068a87a62f2250846c0d84b0934da16b2",
+  "hostAdapterSha256": "7a303bb43fcb1b828609ec83bc1a4ff22deac47816c3617754af155189ec20d7",
+  "bootRecipeSha256": "b2d5055c446576e19bd0ce36eb59660f1e7f9a081a4ff066289a93c768a20eb9",
+  "meterSha256": "c639c41da2207a7ff6132acc1fc716467e1dadd7250c305140ca61929717691f",
+  "policy": {
+    "fuelPolicy": "per-transition",
+    "maxFuel": 1000000000,
+    "taskSliceFuel": 100000,
+    "maxCounterBytes": 32,
+    "maxTasks": 128
+  },
+  "preemptionExport": "interrupt_user",
+  "userInterruptABI": {
+    "runningCpuOffset": 16,
+    "execCountOffset": 32,
+    "inUserContextOffset": 36
+  },
+  "scheduling": "Each persistent slice services a user interrupt; Linux switches tasks when its timer/scheduler requires it.",
+  "prefixSteps": 130,
+  "bootAllowance": 1000000,
+  "checkpoints": {
+    "beforeUser": {
+      "sha256": "6a88fdb80dbd2b80635d55aed405e89d0332d109f08e92edff72530818810242"
+    },
+    "pendingUserSlice": {
+      "sha256": "3f080283cc5a5280bc6adf609778f060f89df80a5988a1957cddab2475fb95f0"
+    },
+    "preemptKernelPause": {
+      "sha256": "ca6e59c1961fd50aa38dfa30ee214b49f670ef8de4806468d5680aef6dc136bb"
+    },
+    "preemptWait": {
+      "sha256": "07aa59ba5f27c68695e679516a001f9e42c9fa3001617ed99cd14a11f5a5a906"
+    },
+    "schedule0-pause17": {
+      "sha256": "3573a9cf748e90095038aca30aff8ed523c9978bdefa6b640f3dc66687c8bebf"
+    },
+    "schedule0-pause71": {
+      "sha256": "396b2b6679e124341eec50a32ca4ad39311ed28df6dfbaaaab2b12a6e8038c98"
+    },
+    "schedule1-pause17": {
+      "sha256": "055c276a22205c268fbd77547aa730f86e873c841bcebdbb2d9bf142b1acdabe"
+    },
+    "schedule1-pause71": {
+      "sha256": "d15899135ef838dbf154dc3f9d16981b217a162cff7f8cbdf6e169ba8a08e269"
+    },
+    "beforeHardFailure": {
+      "sha256": "79b7f9b699d117371a2d3bd2be64ce5fa0b26f4a272fd391ba8721d8d4b7e9dd"
+    }
+  },
+  "reference": {
+    "state": {
+      "parentReady": 1,
+      "childReady": 1,
+      "parentDone": 1,
+      "parentSpins": 0,
+      "childSpins": 13332,
+      "result": 1,
+      "waitStatus": 1792
+    },
+    "memoryId": "user:1",
+    "userTaskIds": [
+      1,
+      26
+    ],
+    "imageIds": [
+      1,
+      2
+    ],
+    "guestSha256": "d1724bbede8ee3c36b237aa845b5df3941b2166306141400e8b149aa1bd940ed",
+    "work": {
+      "format": "chronolog-continuation-work-prototype/v1",
+      "policy": {
+        "fuelPolicy": "per-transition",
+        "maxFuel": 1000000000,
+        "taskSliceFuel": 100000,
+        "maxCounterBytes": 32,
+        "maxTasks": 128
+      },
+      "transitions": "131",
+      "cumulativeFuelUsed": "5846002113",
+      "byKind": {
+        "kernel": "108710312",
+        "user": "200114",
+        "host": "32250776",
+        "restore": "5628022583",
+        "snapshot": "76818328"
+      },
+      "tasks": [
+        {
+          "id": 1,
+          "userFuelUsed": "94",
+          "sliceFuelUsed": "94",
+          "completedSlices": "0"
+        },
+        {
+          "id": 26,
+          "userFuelUsed": "200020",
+          "sliceFuelUsed": "11",
+          "completedSlices": "2"
+        }
+      ]
+    },
+    "termination": {
+      "reason": 0,
+      "taskId": 1
+    },
+    "snapshotSha256": "0eb8d6999f815aa11cb6cebb4a2a8b9ff2691d9fd9b4804e385e917973fdb8f0"
+  },
+  "referenceFrames": {
+    "entered": 2,
+    "returned": 2,
+    "byTask": [
+      {
+        "id": 1,
+        "returned": 0
+      },
+      {
+        "id": 26,
+        "returned": 2
+      }
+    ]
+  },
+  "targeted": {
+    "guestSha256": "d1724bbede8ee3c36b237aa845b5df3941b2166306141400e8b149aa1bd940ed",
+    "pendingTaskId": 26,
+    "pendingSlice": {
+      "id": 26,
+      "userFuelUsed": "100004",
+      "sliceFuelUsed": "100004",
+      "completedSlices": "0"
+    },
+    "work": {
+      "format": "chronolog-continuation-work-prototype/v1",
+      "policy": {
+        "fuelPolicy": "per-transition",
+        "maxFuel": 1000000000,
+        "taskSliceFuel": 100000,
+        "maxCounterBytes": 32,
+        "maxTasks": 128
+      },
+      "transitions": "297",
+      "cumulativeFuelUsed": "15164718215",
+      "byKind": {
+        "kernel": "108710312",
+        "user": "200114",
+        "host": "32250776",
+        "restore": "14808380634",
+        "snapshot": "215176379"
+      },
+      "tasks": [
+        {
+          "id": 1,
+          "userFuelUsed": "94",
+          "sliceFuelUsed": "94",
+          "completedSlices": "0"
+        },
+        {
+          "id": 26,
+          "userFuelUsed": "200020",
+          "sliceFuelUsed": "11",
+          "completedSlices": "2"
+        }
+      ]
+    },
+    "restoredTransitions": 2
+  },
+  "cases": [
+    {
+      "schedule": [
+        16384,
+        32768,
+        8192
+      ],
+      "paused": 147,
+      "restoredTransitions": 2,
+      "guestSha256": "d1724bbede8ee3c36b237aa845b5df3941b2166306141400e8b149aa1bd940ed",
+      "state": {
+        "parentReady": 1,
+        "childReady": 1,
+        "parentDone": 1,
+        "parentSpins": 0,
+        "childSpins": 13332,
+        "result": 1,
+        "waitStatus": 1792
+      },
+      "work": {
+        "format": "chronolog-continuation-work-prototype/v1",
+        "policy": {
+          "fuelPolicy": "per-transition",
+          "maxFuel": 1000000000,
+          "taskSliceFuel": 100000,
+          "maxCounterBytes": 32,
+          "maxTasks": 128
+        },
+        "transitions": "278",
+        "cumulativeFuelUsed": "14260654847",
+        "byKind": {
+          "kernel": "108710312",
+          "user": "200114",
+          "host": "32250776",
+          "restore": "13917748950",
+          "snapshot": "201744695"
+        },
+        "tasks": [
+          {
+            "id": 1,
+            "userFuelUsed": "94",
+            "sliceFuelUsed": "94",
+            "completedSlices": "0"
+          },
+          {
+            "id": 26,
+            "userFuelUsed": "200020",
+            "sliceFuelUsed": "11",
+            "completedSlices": "2"
+          }
+        ]
+      }
+    },
+    {
+      "schedule": [
+        32768,
+        12288
+      ],
+      "paused": 125,
+      "restoredTransitions": 2,
+      "guestSha256": "d1724bbede8ee3c36b237aa845b5df3941b2166306141400e8b149aa1bd940ed",
+      "state": {
+        "parentReady": 1,
+        "childReady": 1,
+        "parentDone": 1,
+        "parentSpins": 0,
+        "childSpins": 13332,
+        "result": 1,
+        "waitStatus": 1792
+      },
+      "work": {
+        "format": "chronolog-continuation-work-prototype/v1",
+        "policy": {
+          "fuelPolicy": "per-transition",
+          "maxFuel": 1000000000,
+          "taskSliceFuel": 100000,
+          "maxCounterBytes": 32,
+          "maxTasks": 128
+        },
+        "transitions": "256",
+        "cumulativeFuelUsed": "12999729655",
+        "byKind": {
+          "kernel": "108710312",
+          "user": "200114",
+          "host": "32250776",
+          "restore": "12675536354",
+          "snapshot": "183032099"
+        },
+        "tasks": [
+          {
+            "id": 1,
+            "userFuelUsed": "94",
+            "sliceFuelUsed": "94",
+            "completedSlices": "0"
+          },
+          {
+            "id": 26,
+            "userFuelUsed": "200020",
+            "sliceFuelUsed": "11",
+            "completedSlices": "2"
+          }
+        ]
+      }
+    }
+  ],
+  "counterfactual": {
+    "status": "paused",
+    "extraBoundedQuanta": 64,
+    "quantumFuel": 8192,
+    "minimumQuanta": 64,
+    "finiteQuantumBound": 256,
+    "referenceUserFuel": "200114",
+    "achievedUserFuel": "529298",
+    "before": {
+      "state": {
+        "parentReady": 0,
+        "childReady": 1,
+        "parentDone": 0,
+        "parentSpins": 0,
+        "childSpins": 305,
+        "result": 0,
+        "waitStatus": 0
+      },
+      "work": {
+        "format": "chronolog-continuation-work-prototype/v1",
+        "policy": {
+          "fuelPolicy": "per-transition",
+          "maxFuel": 1000000000,
+          "taskSliceFuel": 100000,
+          "maxCounterBytes": 32,
+          "maxTasks": 128
+        },
+        "transitions": "198",
+        "cumulativeFuelUsed": "9576578186",
+        "byKind": {
+          "kernel": "106728255",
+          "user": "4658",
+          "host": "32174391",
+          "restore": "9305320241",
+          "snapshot": "132350641"
+        },
+        "tasks": [
+          {
+            "id": 1,
+            "userFuelUsed": "48",
+            "sliceFuelUsed": "48",
+            "completedSlices": "0"
+          },
+          {
+            "id": 26,
+            "userFuelUsed": "4610",
+            "sliceFuelUsed": "4610",
+            "completedSlices": "0"
+          }
+        ]
+      },
+      "taskId": 26
+    },
+    "after": {
+      "state": {
+        "parentReady": 0,
+        "childReady": 1,
+        "parentDone": 0,
+        "parentSpins": 0,
+        "childSpins": 35281,
+        "result": 0,
+        "waitStatus": 0
+      },
+      "work": {
+        "format": "chronolog-continuation-work-prototype/v1",
+        "policy": {
+          "fuelPolicy": "per-transition",
+          "maxFuel": 1000000000,
+          "taskSliceFuel": 100000,
+          "maxCounterBytes": 32,
+          "maxTasks": 128
+        },
+        "transitions": "262",
+        "cumulativeFuelUsed": "13283340743",
+        "byKind": {
+          "kernel": "106728255",
+          "user": "529298",
+          "host": "32174391",
+          "restore": "12956839199",
+          "snapshot": "187069600"
+        },
+        "tasks": [
+          {
+            "id": 1,
+            "userFuelUsed": "48",
+            "sliceFuelUsed": "48",
+            "completedSlices": "0"
+          },
+          {
+            "id": 26,
+            "userFuelUsed": "529250",
+            "sliceFuelUsed": "529250",
+            "completedSlices": "0"
+          }
+        ]
+      }
+    },
+    "checkpointSha256": "19b6f9b7e763485309ba7697b8ca284313231d5802450497ad1278b5cfb5f475",
+    "noOtherUserContextProgress": true
+  },
+  "hardFailure": {
+    "policy": {
+      "fuelPolicy": "per-transition",
+      "maxFuel": 63167642,
+      "taskSliceFuel": 100000,
+      "maxCounterBytes": 32,
+      "maxTasks": 128
+    },
+    "largestSuccessfulTransitionFuel": 60159659,
+    "reserve": 3007983,
+    "acceptedSpinnerQuanta": 64,
+    "acceptedSpinnerQuantumFuel": 8192,
+    "acceptedUserFuel": "529298",
+    "acceptedGuestSha256": "132af8d7f73ca85fd5922eb477fa344c5d82ae65e6dbfc9f0faf39d47db69cb8",
+    "acceptedState": {
+      "parentReady": 0,
+      "childReady": 1,
+      "parentDone": 0,
+      "parentSpins": 0,
+      "childSpins": 35281,
+      "result": 0,
+      "waitStatus": 0
+    },
+    "predecessorSha256": "79b7f9b699d117371a2d3bd2be64ce5fa0b26f4a272fd391ba8721d8d4b7e9dd",
+    "failedQuantumFuel": 63167642,
+    "error": "AUTOMATIC_MACHINE_FUEL_EXHAUSTED:unreachable",
+    "successor": null,
+    "captureAndFurtherAdvanceRejected": true,
+    "predecessorUnchanged": true,
+    "retryFromPredecessor": {
+      "status": "paused",
+      "taskId": 26,
+      "quantumFuel": 8192,
+      "userFuelUsed": 8199,
+      "successorSha256": "40c4b3871a5ad8b62078edb078e3f756c114c47986d63a1415f29e94f8c15216"
+    }
+  },
+  "checks": {
+    "sourceBuiltPatchedLinux": true,
+    "cpuOnlyUserWaitLoops": true,
+    "kernelSelectedScheduling": true,
+    "noSyntheticYieldSyscall": true,
+    "boundedDisabledPreemptionStalls": true,
+    "sharedMemoryAliasAfterRestore": true,
+    "distinctPerContextContinuations": true,
+    "pendingSliceAtUserPoll": true,
+    "pauseInsidePreemption": true,
+    "waitNotifyInsidePreemption": true,
+    "preemptionPostludesOnce": true,
+    "exactColdSuccessors": true,
+    "scheduleIndependentGuestWork": true,
+    "persistentTaskSlice": true,
+    "missingHostFrameRejected": true,
+    "changedHostImageRejected": true,
+    "duplicateInterruptEventRejected": true,
+    "changedKernelExecCountRejected": true,
+    "changedUserContextRejected": true,
+    "sharedHardTransitionCap": true,
+    "hardFailureAfterRealProgress": true,
+    "hardFailureNoSuccessor": true,
+    "irqEntryRcuDebugQualified": false,
+    "userContextTrackingQualified": false,
+    "privateEndlessParentPrefixQualified": false,
+    "signalsQualified": false,
+    "userExecQualified": false,
+    "arbitraryThreadStacksQualified": false,
+    "acceptedDerivationProfile": false,
+    "untrustedSnapshotAdmission": false,
+    "fullHostStateCoverage": false,
+    "sharedStandardFuelInstrumentation": true,
+    "dirtyPageCheckpoints": false
+  }
+}

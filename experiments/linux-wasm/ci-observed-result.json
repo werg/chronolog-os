@@ -1,0 +1,158 @@
+{
+  "format": "chronolog-linux-wasm-ci-observation/v1",
+  "observedDate": "2026-12-09",
+  "repository": "werg/chronolog-os",
+  "run": {
+    "id": 48291903138,
+    "url": "https://github.com/werg/chronolog-os/actions/runs/48291903138",
+    "apiUrl": "https://api.github.com/repos/werg/chronolog-os/actions/runs/48291903138",
+    "attempt": 1,
+    "event": "pull_request",
+    "headSha": "b92458e92d1028551637f96d3f0c9ac7722d15fe",
+    "headUrl": "https://github.com/werg/chronolog-os/commit/b92458e92d1028551637f96d3f0c9ac7722d15fe",
+    "conclusion": "success"
+  },
+  "job": {
+    "id": 148261272966,
+    "url": "https://github.com/werg/chronolog-os/actions/runs/48291903138/job/148261272966",
+    "name": "source-build-and-bootstrap",
+    "conclusion": "success",
+    "startedAt": "2026-12-09T11:29:36Z",
+    "completedAt": "2026-12-09T11:39:57Z"
+  },
+  "runner": {
+    "operatingSystem": "Ubuntu 24.04.5 LTS",
+    "image": "ubuntu-24.04",
+    "imageVersion": "20261129.29.1",
+    "runnerVersion": "2.338.2",
+    "softwareUrl": "https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/Ubuntu2404-Readme.md",
+    "imageReleaseUrl": "https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261129.29",
+    "provisionerVersion": "20261111.635",
+    "provisionerCommit": "b8a594ea514ff44cadb5342986c68b1eac6e22ed",
+    "node": "v24.22.3",
+    "hostCompilerVersion": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "makeVersion": "GNU Make 4.3"
+  },
+  "sourceLockSha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
+  "recipes": {
+    "kernel": "2303e05ca826ca7fafdd81eb818cd7f3a6d4e497278e3645d4b3a90901ff2357",
+    "application": "2c7197104d1eb29b16f943cae627fc76b1b5001e70025f2d3952db044c56b3f8",
+    "boot": "44ad03a499f1dbf5e4a4fa43b57283bea63f6be63bffe6e7e4b1ddabdee32a3d",
+    "bootstrap": "77edafba41135f46cce144472d209e593515b565ea5572ff8ccb379c695ea961",
+    "wait": "0b3c1822092e2b83c37a4b50c41e58ac80be0b821d7afedb48e0adb3c6708093",
+    "handoff": "241fa1e62d81b8df3a1b257c2904194c4351d45409b2e82467019f6e773f9d46"
+  },
+  "sourceCleanliness": {
+    "tracked": true,
+    "untracked": true,
+    "ignored": true,
+    "checkedBeforeAndAfterBuild": true
+  },
+  "buildIsolation": {
+    "freshOutputDirectory": true,
+    "freshHostToolExtraction": true,
+    "disabledHostTools": {
+      "RUSTC": "false",
+      "BINDGEN": "false",
+      "PAHOLE": "false"
+    }
+  },
+  "observed": {
+    "kernel": {
+      "sha256": "eb32452d41c9c4389fcfdebe7dc1f8abc397e0cf8153f0f3c80c4b64d8bd77a2",
+      "size": 5894825,
+      "sourceCommit": "9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5",
+      "configurationSha256": "312e215d2e65785a9e8666cbe2729ee0974cac0c92e19f6c16f600da4aaee290",
+      "customSections": {
+        ".linux.sections": {
+          "sha256": "b90ce5c142151bbf1faa5541812b4a2ff4581b27dbbdc71aaaf1706f3f3afcc8",
+          "size": 684
+        },
+        ".linux.initramfs": {
+          "sha256": "0735e8cce5a602ba322a266a62f2c3fa6529bfcab819b3ae888d1cec46966afe",
+          "size": 512
+        }
+      }
+    },
+    "programs": {
+      "raw": {
+        "sha256": "b30bee2391245399ce384804b0b36c90a6fc44a7b0191b9baa0a13a6ffea26c6",
+        "size": 1708
+      },
+      "muslInit": {
+        "sha256": "2e4ee989dc0ac2d8f621686dc6520ca1119bd3736c53ceef9258a99ccecfa825",
+        "size": 40978
+      },
+      "muslFilter": {
+        "sha256": "27e1c403988838384481f2ed74dda1534b92e6580e458afa52504c199d7de36f",
+        "size": 9321
+      },
+      "wasiFilter": {
+        "sha256": "f3fb7aabd16f3d71a1fe361d86cd59c13daead20d339b693f0667cba50825a44",
+        "size": 11727
+      }
+    },
+    "musl": {
+      "sourceCommit": "637b0d25dafa7e4740357f25fb0b5e3949f1ed1f",
+      "staticLibrary": {
+        "sha256": "81dbcd6d5f59631152d4ee4f91df7e5ea7fed0025cca775ad30b4b276ef6bf60",
+        "size": 1195032
+      }
+    },
+    "bootstrap": {
+      "transformedSha256": "59b30c1446e9e3b6633367e4b411926bd451995997d0bfb9f5f8162d9297c91d",
+      "scheduleCount": 4
+    },
+    "wait": {
+      "transformedSha256": "2527fb7ca59c24c5b771a593ca8cd5ac9e55cfab3111c4a5108cd95630b87a8c",
+      "firstCheckpointHash": "91f01d4790357f35025571c107fc4bf58b2064395591dbaf75bb3c22576eeac7",
+      "resumedCheckpointHash": "49e4cd5ae1652dc727ef7962b6f0b3635da72e37a150956f3bfc2684f73e85b9"
+    },
+    "handoff": {
+      "transformedSha256": "2527fb7ca59c24c5b771a593ca8cd5ac9e55cfab3111c4a5108cd95630b87a8c",
+      "taskSequence": [
+        1,
+        2,
+        3,
+        1
+      ],
+      "checkpointHashes": [
+        "59c50b2df3491b2e097e147b5d5e139d25c54f1650b0d1f5c31801d52465ee93",
+        "9f4140f71f402e12c7d40e61740fbd1f0e708575504b75e9f61d5f173ccf734f",
+        "f4a8a5042fcb459343194839dd0f44682fbb562de58a30a9eb735f904f03f1d8",
+        "42188f15dd9f0bfc75359af31fc9aae1de98d84b75e9a1e080710915572870a3"
+      ]
+    }
+  },
+  "passedSteps": [
+    "Set up job",
+    "Run actions/checkout@v4",
+    "Run actions/setup-node@v4",
+    "Run npm ci --ignore-scripts",
+    "Fetch verified SDK and reproduce the WASI fixture",
+    "Build the pinned native Linux kernel",
+    "Build musl and boot native Linux applications",
+    "Restore actual kernel bootstrap in fresh instances",
+    "Restore the real kernel task at its first scheduler wait",
+    "Reproduce actual Linux task handoffs with fresh contexts",
+    "Preserve source build and execution evidence",
+    "Post Run actions/setup-node@v4",
+    "Post Run actions/checkout@v4",
+    "Complete job"
+  ],
+  "evidenceArtifact": {
+    "id": 16279732966,
+    "name": "native-linux-wasm-evidence",
+    "url": "https://github.com/werg/chronolog-os/actions/runs/48291903138/artifacts/16279732966",
+    "apiUrl": "https://api.github.com/repos/werg/chronolog-os/actions/artifacts/16279732966",
+    "digest": "sha256:13b8bccd73a7e1b27c5941344debda591e67172c16d637eeb6bfd66a5d3b51e2",
+    "size": 103901,
+    "expiresAt": "2027-03-09T11:29:33Z"
+  },
+  "limitations": [
+    "The Ubuntu runner image and host compiler/tool versions are recorded; the full base environment is not content-pinned.",
+    "This CI run verifies the fixed native kernel, two application boot profiles, and the scoped bootstrap/wait/handoff continuation fixtures. It does not establish a general deterministic Linux runtime or portable arbitrary userspace continuations.",
+    "The application boot tests use the upstream worker-based host with its live clock and randomness. Continuation tests use their declared fixture inputs; automatic instruction fuel and an accepted native-Linux derivation profile remain outside this run.",
+    "The uploaded artifact has a retention deadline; this record preserves selected values explicitly printed in the completed job logs."
+  ]
+}

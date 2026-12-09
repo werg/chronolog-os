@@ -1,0 +1,2272 @@
+{
+  "format": "chronolog-native-user-continuation-probe-result/v1",
+  "status": "passed",
+  "programManifest": {
+    "format": "chronolog-native-user-probe-programs/v1",
+    "recipeHash": "dec2ee2e583fbb20ed3c1ebf8352dd2e2d2f01c0c1e1aabbfb1972dda42cb55d",
+    "compilerHash": "3c003d56ad65c2695964e47931825c6a92d4c55aef628e8e8812f69bb0981d71",
+    "binaryenVersion": "123.0.0",
+    "sourceHashes": {
+      "kernel": "eb32452d41c9c4389fcfdebe7dc1f8abc397e0cf8153f0f3c80c4b64d8bd77a2",
+      "user": "b30bee2391245399ce384804b0b36c90a6fc44a7b0191b9baa0a13a6ffea26c6",
+      "initcpio": "f85882ad20d2d59721df09a858d060b38a05008c1e6d1928143718bad5169c06"
+    },
+    "programs": {
+      "kernel": {
+        "sourceHash": "eb32452d41c9c4389fcfdebe7dc1f8abc397e0cf8153f0f3c80c4b64d8bd77a2",
+        "hash": "334768963e7347915c80bf70e1557412617318d8ea5d96b1f114d103c85f08d1",
+        "size": 17643617,
+        "file": "kernel-user-kernel.wasm",
+        "globals": [
+          "chronolog_probe_saved_0",
+          "chronolog_probe_saved_1",
+          "chronolog_probe_saved_4",
+          "chronolog_probe_saved_5",
+          "chronolog_probe_saved_6",
+          "chronolog_probe_saved_7",
+          "chronolog_probe_saved_8"
+        ],
+        "mutable": [
+          {
+            "internal": "__stack_pointer",
+            "exported": "chronolog_probe_original_0"
+          },
+          {
+            "internal": "__tls_base",
+            "exported": "chronolog_probe_original_1"
+          },
+          {
+            "internal": "current_cpu",
+            "exported": "chronolog_probe_original_4"
+          },
+          {
+            "internal": "current_task",
+            "exported": "chronolog_probe_original_5"
+          },
+          {
+            "internal": "thread_done",
+            "exported": "chronolog_probe_original_6"
+          }
+        ],
+        "stackPages": 16
+      },
+      "user": {
+        "sourceHash": "b30bee2391245399ce384804b0b36c90a6fc44a7b0191b9baa0a13a6ffea26c6",
+        "hash": "fdc5006561c55e172e4bc94df1ec29bc5a5e5785341337c8e48a03c2e2615e96",
+        "size": 5128,
+        "file": "kernel-user-user.wasm",
+        "globals": [
+          "chronolog_probe_saved_0",
+          "chronolog_probe_saved_1",
+          "chronolog_probe_saved_2",
+          "chronolog_probe_saved_3"
+        ],
+        "mutable": [
+          {
+            "internal": "global$0",
+            "exported": "chronolog_probe_original_0"
+          },
+          {
+            "internal": "global$1",
+            "exported": "chronolog_probe_original_1"
+          }
+        ],
+        "stackPages": 4
+      }
+    }
+  },
+  "recipeSha256": "e9ad5a7693e12ba65bd4970d93fbeb910add11746ef509cab7b626cc8d22c885",
+  "hostAdapterSha256": "86c58c3a63fc80dc4ce91b7d09fbda6e0d00804168b429ff7ddfbdd51a79f80b",
+  "initcpioSha256": "f85882ad20d2d59721df09a858d060b38a05008c1e6d1928143718bad5169c06",
+  "deviceTreeSha256": "57253986d8bd2d559430ae2a4fe4476eaff72cb3f847e9bab4b3b126d3fd1638",
+  "clock": {
+    "epochNs": {
+      "bigint": "1000000000"
+    },
+    "incrementPerReadNs": {
+      "bigint": "1000000"
+    }
+  },
+  "parentTaskId": 1,
+  "childTaskId": 26,
+  "childPid": 26,
+  "waitStatus": 1792,
+  "waiting": {
+    "dispatches": 1326,
+    "hostCalls": 91234,
+    "termination": null,
+    "clockReads": {
+      "bigint": "1733"
+    },
+    "memories": [
+      {
+        "id": "kernel",
+        "bytes": 21102592,
+        "maximumPages": 65535,
+        "hash": "c41682fc75fc07d77653cd592534b12da5c2b6812ce417783c784d81d1db4ccf"
+      },
+      {
+        "id": "user:1",
+        "bytes": 131072,
+        "maximumPages": 256,
+        "hash": "d73d9e4041ee2b4c9faf05da01959f478a723273af9e9845268130a2396fef18"
+      },
+      {
+        "id": "user:2",
+        "bytes": 131072,
+        "maximumPages": 256,
+        "hash": "d73d9e4041ee2b4c9faf05da01959f478a723273af9e9845268130a2396fef18"
+      }
+    ],
+    "tasks": [
+      {
+        "id": 0,
+        "entry": {
+          "kind": "table",
+          "fn": 65,
+          "arg": 0,
+          "name": "boot"
+        },
+        "taskAddress": 403520,
+        "status": "waiting",
+        "currentTask": 403520,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1,
+          "width": 4,
+          "address": 403536,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 1,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407088,
+          "name": "swapper/0 (0)"
+        },
+        "taskAddress": 8873856,
+        "status": "waiting",
+        "currentTask": 8873856,
+        "runningCpu": -1,
+        "user": {
+          "imageId": 1,
+          "memoryId": "user:1",
+          "entry": {
+            "kind": "start"
+          }
+        },
+        "pending": {
+          "token": 1326,
+          "width": 4,
+          "address": 8873872,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [
+          {
+            "id": 1,
+            "descriptor": {
+              "kind": "user-entry",
+              "imageId": 1,
+              "entry": {
+                "kind": "start"
+              }
+            }
+          },
+          {
+            "id": 12,
+            "descriptor": {
+              "kind": "syscall",
+              "imageId": 1,
+              "args": [
+                260,
+                26,
+                66876,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          }
+        ],
+        "suspendedInstances": [
+          "kernel",
+          "user"
+        ]
+      },
+      {
+        "id": 2,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407072,
+          "name": "swapper/0 (0)"
+        },
+        "taskAddress": 8872384,
+        "status": "waiting",
+        "currentTask": 8872384,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1311,
+          "width": 4,
+          "address": 8872400,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 3,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407072,
+          "name": "pool_workqueue_ (2)"
+        },
+        "taskAddress": 8870912,
+        "status": "waiting",
+        "currentTask": 8870912,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 6,
+          "width": 4,
+          "address": 8870928,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 4,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407072,
+          "name": "kworker/R-rcu_g (2)"
+        },
+        "taskAddress": 8869440,
+        "status": "waiting",
+        "currentTask": 8869440,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 10,
+          "width": 4,
+          "address": 8869456,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 5,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407072,
+          "name": "kworker/R-sync_ (2)"
+        },
+        "taskAddress": 8867968,
+        "status": "waiting",
+        "currentTask": 8867968,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 14,
+          "width": 4,
+          "address": 8867984,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 6,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407072,
+          "name": "kworker/R-kvfre (2)"
+        },
+        "taskAddress": 8866496,
+        "status": "waiting",
+        "currentTask": 8866496,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 18,
+          "width": 4,
+          "address": 8866512,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 7,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407072,
+          "name": "kworker/R-slub_ (2)"
+        },
+        "taskAddress": 8865024,
+        "status": "waiting",
+        "currentTask": 8865024,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 22,
+          "width": 4,
+          "address": 8865040,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 8,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407088,
+          "name": "kworker/0:0 (2)"
+        },
+        "taskAddress": 8863552,
+        "status": "waiting",
+        "currentTask": 8863552,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1322,
+          "width": 4,
+          "address": 8863568,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 9,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407040,
+          "name": "kworker/0:0H (2)"
+        },
+        "taskAddress": 8862080,
+        "status": "waiting",
+        "currentTask": 8862080,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 32,
+          "width": 4,
+          "address": 8862096,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 10,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407024,
+          "name": "kworker/0:1 (2)"
+        },
+        "taskAddress": 8860608,
+        "status": "waiting",
+        "currentTask": 8860608,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 34,
+          "width": 4,
+          "address": 8860624,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 11,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407040,
+          "name": "kworker/u4:0 (2)"
+        },
+        "taskAddress": 8859136,
+        "status": "waiting",
+        "currentTask": 8859136,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1323,
+          "width": 4,
+          "address": 8859152,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 12,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407040,
+          "name": "kworker/R-mm_pe (2)"
+        },
+        "taskAddress": 8857664,
+        "status": "waiting",
+        "currentTask": 8857664,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 42,
+          "width": 4,
+          "address": 8857680,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 13,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406992,
+          "name": "ksoftirqd/0 (2)"
+        },
+        "taskAddress": 8856192,
+        "status": "waiting",
+        "currentTask": 8856192,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1324,
+          "width": 4,
+          "address": 8856208,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 14,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406976,
+          "name": "rcu_sched (2)"
+        },
+        "taskAddress": 8854720,
+        "status": "waiting",
+        "currentTask": 8854720,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1320,
+          "width": 4,
+          "address": 8854736,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 15,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406976,
+          "name": "rcu_exp_par_gp_ (2)"
+        },
+        "taskAddress": 8853248,
+        "status": "waiting",
+        "currentTask": 8853248,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 56,
+          "width": 4,
+          "address": 8853264,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 16,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406976,
+          "name": "rcu_exp_gp_kthr (2)"
+        },
+        "taskAddress": 8851776,
+        "status": "waiting",
+        "currentTask": 8851776,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 84,
+          "width": 4,
+          "address": 8851792,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 17,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406944,
+          "name": "migration/0 (2)"
+        },
+        "taskAddress": 8850304,
+        "status": "waiting",
+        "currentTask": 8850304,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 101,
+          "width": 4,
+          "address": 8850320,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 18,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406928,
+          "name": "cpuhp/0 (2)"
+        },
+        "taskAddress": 8848832,
+        "status": "waiting",
+        "currentTask": 8848832,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1303,
+          "width": 4,
+          "address": 8848848,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 19,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406784,
+          "name": "kdevtmpfs (2)"
+        },
+        "taskAddress": 8847360,
+        "status": "waiting",
+        "currentTask": 8847360,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1306,
+          "width": 4,
+          "address": 8847376,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 20,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7405712,
+          "name": "kworker/R-inet_ (2)"
+        },
+        "taskAddress": 8901824,
+        "status": "waiting",
+        "currentTask": 8901824,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 83,
+          "width": 4,
+          "address": 8901840,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 21,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7409328,
+          "name": "kworker/R-write (2)"
+        },
+        "taskAddress": 8900352,
+        "status": "waiting",
+        "currentTask": 8900352,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 91,
+          "width": 4,
+          "address": 8900368,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 22,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7409136,
+          "name": "kworker/R-kbloc (2)"
+        },
+        "taskAddress": 8898880,
+        "status": "waiting",
+        "currentTask": 8898880,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 95,
+          "width": 4,
+          "address": 8898896,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 23,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7410272,
+          "name": "kswapd0 (2)"
+        },
+        "taskAddress": 8897408,
+        "status": "waiting",
+        "currentTask": 8897408,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1325,
+          "width": 4,
+          "address": 8897424,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 24,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7410256,
+          "name": "kworker/u4:1 (2)"
+        },
+        "taskAddress": 8895936,
+        "status": "waiting",
+        "currentTask": 8895936,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1314,
+          "width": 4,
+          "address": 8895952,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 25,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407408,
+          "name": "kworker/u4:2 (2)"
+        },
+        "taskAddress": 8894464,
+        "status": "waiting",
+        "currentTask": 8894464,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1315,
+          "width": 4,
+          "address": 8894480,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 26,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7429008,
+          "name": "init (1)"
+        },
+        "taskAddress": 8892992,
+        "status": "new",
+        "currentTask": null,
+        "runningCpu": 0,
+        "user": {
+          "imageId": 2,
+          "memoryId": "user:2",
+          "entry": {
+            "kind": "start"
+          }
+        },
+        "pending": null,
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": []
+      }
+    ],
+    "traceTail": [
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 422084,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2722400000"
+        }
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 954936,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2723400000"
+        }
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 3881196,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 8894256,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "syscall-return",
+        "taskId": 1,
+        "frameId": 11,
+        "args": [
+          220,
+          3,
+          42,
+          17,
+          0,
+          0,
+          0
+        ],
+        "result": 26
+      },
+      {
+        "kind": "frame-enter",
+        "taskId": 1,
+        "frame": {
+          "id": 12,
+          "descriptor": {
+            "kind": "syscall",
+            "imageId": 1,
+            "args": [
+              260,
+              26,
+              66876,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2724400000"
+        }
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2725400000"
+        }
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 3874304,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2726400000"
+        }
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 492160,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2727400000"
+        }
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 1292840,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2728400000"
+        }
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 3881196,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2729400000"
+        }
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2730400000"
+        }
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2731400000"
+        }
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 3874304,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2732400000"
+        }
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 9126168,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 422080,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2733400000"
+        }
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 8893008,
+        "count": 1,
+        "woken": 0
+      },
+      {
+        "kind": "wait-entered",
+        "taskId": 1,
+        "token": 1326,
+        "width": 4,
+        "address": 8873872,
+        "expected": -1,
+        "timeoutNs": {
+          "bigint": "-1"
+        },
+        "deadlineNs": null,
+        "active": [
+          "kernel",
+          "user",
+          "kernel"
+        ]
+      }
+    ],
+    "consoleTail": "random: crng init done\nprintk: legacy bootconsole [earlycon0] enabled\nLinux version 7.1.5+ (chronolog@chronolog) (clang version 19.1.5-wasi-sdk (https://github.com/llvm/llvm-project ab4b5a2db582958af1ee308a790cfdb42bd24720), LLD 19.1.5 (https://github.com/llvm/llvm-project ab4b5a2db582958af1ee308a790cfdb42bd24720)) #1 SMP 1970-01-01T00:00:00Z\nHeap:\t(ptrval) -> (ptrval) = 22544\nStack:\t(ptrval) -> (ptrval) = 65536\nCore count: 1\nZone ranges:\n  Normal   [mem 0x0000000000000000-0x00000000fffeffff]\nMovable zone start for each node\nEarly memory node ranges\n  node   0: [mem 0x0000000000000000-0x00000000fffeffff]\nInitmem setup node 0 [mem 0x0000000000000000-0x00000000fffeffff]\nOn node 0, zone Normal: 1 pages in unavailable ranges\npercpu: max_distance=0x10000 too large for vmalloc space 0x0\npercpu: Embedded 1 pages/cpu s17972 r0 d47564 u65536\nKernel command line: console=hvc0 rdinit=/init panic=-1\nprintk: log buffer data + meta data: 131072 + 409600 = 540672 bytes\nDentry cache hash table entries: 524288 (order: 5, 2097152 bytes, linear)\nInode-cache hash table entries: 262144 (order: 4, 1048576 bytes, linear)\nSorting __ex_table...\nBuilt 1 zonelists, mobility grouping off.  Total pages: 65535\nmem auto-init: stack:all(zero), heap alloc:off, heap free:off\nSLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=1, Nodes=1\nrcu: Hierarchical RCU implementation.\nrcu: \tRCU restricting CPUs from NR_CPUS=64 to nr_cpu_ids=1.\nrcu: RCU calculated value of scheduler-enlistment delay is 10 jiffies.\nrcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=1\nNR_IRQS: 256\nIRQs enabled\nrcu: srcu_init: Setting srcu_struct sizes based on contention.\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns\nclocksource: wasm: mask: 0xffffffffffffffff max_cycles: 0x1cd42e4dffb, max_idle_ns: 881590591483 ns\nConsole: colour dummy device 80x25\npid_max: default: 32768 minimum: 301\nMount-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nMountpoint-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nVFS: Finished mounting rootfs on nullfs\nrcu: Hierarchical SRCU implementation.\nrcu: \tMax phase no-delay instances is 1000.\nsmp: Bringing up secondary CPUs ...\nsmp: Brought up 1 node, 1 CPU\nMemory: 4183104K/4194240K available (6784K reserved, 0K cma-reserved)\ndevtmpfs: initialized\nposixtimers hash table entries: 512 (order: 0, 6144 bytes, linear)\nfutex hash table entries: 256 (16384 bytes on 1 NUMA nodes, total 16 KiB, linear).\nNET: Registered PF_NETLINK/PF_ROUTE protocol family\npps_core: LinuxPPS API ver. 1 registered\npps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>\nPTP clock support registered\nclocksource: Switched to clocksource wasm\nNET: Registered PF_INET protocol family\nIP idents hash table entries: 65536 (order: 3, 524288 bytes, linear)\ntcp_listen_portaddr_hash hash table entries: 8192 (order: 1, 98304 bytes, linear)\nTable-perturb hash table entries: 65536 (order: 2, 262144 bytes, linear)\nTCP established hash table entries: 32768 (order: 1, 131072 bytes, linear)\nTCP bind hash table entries: 32768 (order: 4, 786432 bytes, linear)\nTCP: Hash tables configured (established 32768 bind 32768)\nUDP hash table entries: 2048 (order: 1, 114688 bytes, linear)\nNET: Registered PF_UNIX/PF_LOCAL protocol family\nUnpacking initramfs...\nworkingset: timestamp_bits=30 (anon: 26) max_order=16 bucket_order=0 (anon: 0)\nsquashfs: version 4.0 (2009/01/31) Phillip Lougher\nfuse: init (API version 7.45)\nio scheduler mq-deadline registered\nio scheduler kyber registered\nNET: Registered PF_VSOCK protocol family\nWarning: unable to open an initial console: -19\nThis architecture does not have kernel memory protection.\nRun /init as init process\n"
+  },
+  "final": {
+    "dispatches": 1330,
+    "hostCalls": 92074,
+    "termination": {
+      "reason": 0,
+      "taskId": 1
+    },
+    "clockReads": {
+      "bigint": "1792"
+    },
+    "memories": [
+      {
+        "id": "kernel",
+        "bytes": 21102592,
+        "maximumPages": 65535,
+        "hash": "3becf08b6d603dba640f4212deb5cae01299901f57c4447ac1a750dd9621c94b"
+      },
+      {
+        "id": "user:1",
+        "bytes": 131072,
+        "maximumPages": 256,
+        "hash": "244766216d72650267ed37138e384a77a2374874c7ec25219993dbd052e873fd"
+      },
+      {
+        "id": "user:2",
+        "bytes": 131072,
+        "maximumPages": 256,
+        "hash": "87c159ea54ef9f01ea46bf7fbab7f4a8d7aaa719b6a477c2d2526f658ea2916b"
+      }
+    ],
+    "tasks": [
+      {
+        "id": 0,
+        "entry": {
+          "kind": "table",
+          "fn": 65,
+          "arg": 0,
+          "name": "boot"
+        },
+        "taskAddress": 403520,
+        "status": "waiting",
+        "currentTask": 403520,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1,
+          "width": 4,
+          "address": 403536,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 1,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407088,
+          "name": "swapper/0 (0)"
+        },
+        "taskAddress": 8873856,
+        "status": "halted",
+        "currentTask": 8873856,
+        "runningCpu": 0,
+        "user": {
+          "imageId": 1,
+          "memoryId": "user:1",
+          "entry": {
+            "kind": "start"
+          }
+        },
+        "pending": null,
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": []
+      },
+      {
+        "id": 2,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407072,
+          "name": "swapper/0 (0)"
+        },
+        "taskAddress": 8872384,
+        "status": "waiting",
+        "currentTask": 8872384,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1311,
+          "width": 4,
+          "address": 8872400,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 3,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407072,
+          "name": "pool_workqueue_ (2)"
+        },
+        "taskAddress": 8870912,
+        "status": "waiting",
+        "currentTask": 8870912,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 6,
+          "width": 4,
+          "address": 8870928,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 4,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407072,
+          "name": "kworker/R-rcu_g (2)"
+        },
+        "taskAddress": 8869440,
+        "status": "waiting",
+        "currentTask": 8869440,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 10,
+          "width": 4,
+          "address": 8869456,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 5,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407072,
+          "name": "kworker/R-sync_ (2)"
+        },
+        "taskAddress": 8867968,
+        "status": "waiting",
+        "currentTask": 8867968,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 14,
+          "width": 4,
+          "address": 8867984,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 6,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407072,
+          "name": "kworker/R-kvfre (2)"
+        },
+        "taskAddress": 8866496,
+        "status": "waiting",
+        "currentTask": 8866496,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 18,
+          "width": 4,
+          "address": 8866512,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 7,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407072,
+          "name": "kworker/R-slub_ (2)"
+        },
+        "taskAddress": 8865024,
+        "status": "waiting",
+        "currentTask": 8865024,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 22,
+          "width": 4,
+          "address": 8865040,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 8,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407088,
+          "name": "kworker/0:0 (2)"
+        },
+        "taskAddress": 8863552,
+        "status": "waiting",
+        "currentTask": 8863552,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1322,
+          "width": 4,
+          "address": 8863568,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 9,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407040,
+          "name": "kworker/0:0H (2)"
+        },
+        "taskAddress": 8862080,
+        "status": "waiting",
+        "currentTask": 8862080,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 32,
+          "width": 4,
+          "address": 8862096,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 10,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407024,
+          "name": "kworker/0:1 (2)"
+        },
+        "taskAddress": 8860608,
+        "status": "waiting",
+        "currentTask": 8860608,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 34,
+          "width": 4,
+          "address": 8860624,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 11,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407040,
+          "name": "kworker/u4:0 (2)"
+        },
+        "taskAddress": 8859136,
+        "status": "waiting",
+        "currentTask": 8859136,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1323,
+          "width": 4,
+          "address": 8859152,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 12,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407040,
+          "name": "kworker/R-mm_pe (2)"
+        },
+        "taskAddress": 8857664,
+        "status": "waiting",
+        "currentTask": 8857664,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 42,
+          "width": 4,
+          "address": 8857680,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 13,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406992,
+          "name": "ksoftirqd/0 (2)"
+        },
+        "taskAddress": 8856192,
+        "status": "waiting",
+        "currentTask": 8856192,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1324,
+          "width": 4,
+          "address": 8856208,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 14,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406976,
+          "name": "rcu_sched (2)"
+        },
+        "taskAddress": 8854720,
+        "status": "waiting",
+        "currentTask": 8854720,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1328,
+          "width": 4,
+          "address": 8854736,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 15,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406976,
+          "name": "rcu_exp_par_gp_ (2)"
+        },
+        "taskAddress": 8853248,
+        "status": "waiting",
+        "currentTask": 8853248,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 56,
+          "width": 4,
+          "address": 8853264,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 16,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406976,
+          "name": "rcu_exp_gp_kthr (2)"
+        },
+        "taskAddress": 8851776,
+        "status": "waiting",
+        "currentTask": 8851776,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 84,
+          "width": 4,
+          "address": 8851792,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 17,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406944,
+          "name": "migration/0 (2)"
+        },
+        "taskAddress": 8850304,
+        "status": "waiting",
+        "currentTask": 8850304,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 101,
+          "width": 4,
+          "address": 8850320,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 18,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406928,
+          "name": "cpuhp/0 (2)"
+        },
+        "taskAddress": 8848832,
+        "status": "waiting",
+        "currentTask": 8848832,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1303,
+          "width": 4,
+          "address": 8848848,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 19,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7406784,
+          "name": "kdevtmpfs (2)"
+        },
+        "taskAddress": 8847360,
+        "status": "waiting",
+        "currentTask": 8847360,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1306,
+          "width": 4,
+          "address": 8847376,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 20,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7405712,
+          "name": "kworker/R-inet_ (2)"
+        },
+        "taskAddress": 8901824,
+        "status": "waiting",
+        "currentTask": 8901824,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 83,
+          "width": 4,
+          "address": 8901840,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 21,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7409328,
+          "name": "kworker/R-write (2)"
+        },
+        "taskAddress": 8900352,
+        "status": "waiting",
+        "currentTask": 8900352,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 91,
+          "width": 4,
+          "address": 8900368,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 22,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7409136,
+          "name": "kworker/R-kbloc (2)"
+        },
+        "taskAddress": 8898880,
+        "status": "waiting",
+        "currentTask": 8898880,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 95,
+          "width": 4,
+          "address": 8898896,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 23,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7410272,
+          "name": "kswapd0 (2)"
+        },
+        "taskAddress": 8897408,
+        "status": "waiting",
+        "currentTask": 8897408,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1325,
+          "width": 4,
+          "address": 8897424,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 24,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7410256,
+          "name": "kworker/u4:1 (2)"
+        },
+        "taskAddress": 8895936,
+        "status": "waiting",
+        "currentTask": 8895936,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1314,
+          "width": 4,
+          "address": 8895952,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 25,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7407408,
+          "name": "kworker/u4:2 (2)"
+        },
+        "taskAddress": 8894464,
+        "status": "waiting",
+        "currentTask": 8894464,
+        "runningCpu": -1,
+        "user": null,
+        "pending": {
+          "token": 1315,
+          "width": 4,
+          "address": 8894480,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": [
+          "kernel"
+        ]
+      },
+      {
+        "id": 26,
+        "entry": {
+          "kind": "table",
+          "fn": 63,
+          "arg": 7429008,
+          "name": "init (1)"
+        },
+        "taskAddress": 8892992,
+        "status": "halted",
+        "currentTask": 8892992,
+        "runningCpu": -1,
+        "user": {
+          "imageId": 2,
+          "memoryId": "user:2",
+          "entry": {
+            "kind": "callback",
+            "fn": 3,
+            "arg": 42
+          }
+        },
+        "pending": null,
+        "completion": null,
+        "frames": [],
+        "suspendedInstances": []
+      }
+    ],
+    "traceTail": [
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 7346568,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 7346568,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 7346568,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 7346568,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 7346568,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 7346568,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 7346568,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 7346568,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 7346568,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 7346568,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 7346568,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 3881196,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 8875120,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2791400000"
+        }
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 515116,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 1285088,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.boot_console_write",
+        "args": [
+          1285680,
+          55
+        ],
+        "value": null
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 1285088,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 515116,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "2792400000"
+        }
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 515116,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 1285088,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.boot_console_write",
+        "args": [
+          1285680,
+          5
+        ],
+        "value": null
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 1285088,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 515116,
+        "count": 2147483647,
+        "woken": 0
+      },
+      {
+        "kind": "machine-terminated",
+        "reason": 0,
+        "taskId": 1
+      }
+    ],
+    "consoleTail": "random: crng init done\nprintk: legacy bootconsole [earlycon0] enabled\nLinux version 7.1.5+ (chronolog@chronolog) (clang version 19.1.5-wasi-sdk (https://github.com/llvm/llvm-project ab4b5a2db582958af1ee308a790cfdb42bd24720), LLD 19.1.5 (https://github.com/llvm/llvm-project ab4b5a2db582958af1ee308a790cfdb42bd24720)) #1 SMP 1970-01-01T00:00:00Z\nHeap:\t(ptrval) -> (ptrval) = 22544\nStack:\t(ptrval) -> (ptrval) = 65536\nCore count: 1\nZone ranges:\n  Normal   [mem 0x0000000000000000-0x00000000fffeffff]\nMovable zone start for each node\nEarly memory node ranges\n  node   0: [mem 0x0000000000000000-0x00000000fffeffff]\nInitmem setup node 0 [mem 0x0000000000000000-0x00000000fffeffff]\nOn node 0, zone Normal: 1 pages in unavailable ranges\npercpu: max_distance=0x10000 too large for vmalloc space 0x0\npercpu: Embedded 1 pages/cpu s17972 r0 d47564 u65536\nKernel command line: console=hvc0 rdinit=/init panic=-1\nprintk: log buffer data + meta data: 131072 + 409600 = 540672 bytes\nDentry cache hash table entries: 524288 (order: 5, 2097152 bytes, linear)\nInode-cache hash table entries: 262144 (order: 4, 1048576 bytes, linear)\nSorting __ex_table...\nBuilt 1 zonelists, mobility grouping off.  Total pages: 65535\nmem auto-init: stack:all(zero), heap alloc:off, heap free:off\nSLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=1, Nodes=1\nrcu: Hierarchical RCU implementation.\nrcu: \tRCU restricting CPUs from NR_CPUS=64 to nr_cpu_ids=1.\nrcu: RCU calculated value of scheduler-enlistment delay is 10 jiffies.\nrcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=1\nNR_IRQS: 256\nIRQs enabled\nrcu: srcu_init: Setting srcu_struct sizes based on contention.\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns\nclocksource: wasm: mask: 0xffffffffffffffff max_cycles: 0x1cd42e4dffb, max_idle_ns: 881590591483 ns\nConsole: colour dummy device 80x25\npid_max: default: 32768 minimum: 301\nMount-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nMountpoint-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nVFS: Finished mounting rootfs on nullfs\nrcu: Hierarchical SRCU implementation.\nrcu: \tMax phase no-delay instances is 1000.\nsmp: Bringing up secondary CPUs ...\nsmp: Brought up 1 node, 1 CPU\nMemory: 4183104K/4194240K available (6784K reserved, 0K cma-reserved)\ndevtmpfs: initialized\nposixtimers hash table entries: 512 (order: 0, 6144 bytes, linear)\nfutex hash table entries: 256 (16384 bytes on 1 NUMA nodes, total 16 KiB, linear).\nNET: Registered PF_NETLINK/PF_ROUTE protocol family\npps_core: LinuxPPS API ver. 1 registered\npps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>\nPTP clock support registered\nclocksource: Switched to clocksource wasm\nNET: Registered PF_INET protocol family\nIP idents hash table entries: 65536 (order: 3, 524288 bytes, linear)\ntcp_listen_portaddr_hash hash table entries: 8192 (order: 1, 98304 bytes, linear)\nTable-perturb hash table entries: 65536 (order: 2, 262144 bytes, linear)\nTCP established hash table entries: 32768 (order: 1, 131072 bytes, linear)\nTCP bind hash table entries: 32768 (order: 4, 786432 bytes, linear)\nTCP: Hash tables configured (established 32768 bind 32768)\nUDP hash table entries: 2048 (order: 1, 114688 bytes, linear)\nNET: Registered PF_UNIX/PF_LOCAL protocol family\nUnpacking initramfs...\nworkingset: timestamp_bits=30 (anon: 26) max_order=16 bucket_order=0 (anon: 0)\nsquashfs: version 4.0 (2009/01/31) Phillip Lougher\nfuse: init (API version 7.45)\nio scheduler mq-deadline registered\nio scheduler kyber registered\nNET: Registered PF_VSOCK protocol family\nWarning: unable to open an initial console: -19\nThis architecture does not have kernel memory protection.\nRun /init as init process\nreboot: Power off not available: System halted instead\nhalt\n"
+  },
+  "checkpointHash": "6595c8fe0343c87bb8ceed17febaf5ce27a70e765dc42c6e3081fea40594fe20",
+  "finalSnapshotHash": "7553ad0850451869c363e8c8ef9c26edc9a617253b9eee1039a15fc2fb6560a3",
+  "checks": {
+    "actualNativeCUserspace": true,
+    "actualLinuxSyscalls": true,
+    "fileRoundTrip": true,
+    "explicitCallbackClone": true,
+    "separateUserMemories": true,
+    "realWait4Suspension": true,
+    "reentrantKernelUserKernel": true,
+    "resumableHostFrames": true,
+    "freshKernelAndUserInstances": true,
+    "fixedInputSnapshotsEqual": true,
+    "noPrematureOrRepeatedPostludes": true,
+    "missingHostFrameRejected": true,
+    "retainedInstanceEquivalence": true,
+    "waitAndExitStatus": true,
+    "cleanKernelTermination": true,
+    "consoleDeviceImplemented": false,
+    "arbitraryUserModules": false,
+    "signalsAndUserExecReplacement": false,
+    "automaticInstructionFuel": false,
+    "untrustedSnapshotAdmission": false,
+    "acceptedDerivationProfile": false
+  }
+}

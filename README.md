@@ -135,6 +135,31 @@ Rewindable VM snapshots are a superpower — unless your private keys live in gu
 
 ## Architecture Overview
 
+### Direct Wasm migration
+
+The OS monorepo now includes an additive path for bounded applications compiled
+directly to Wasm. It uses captured Chronolog VFS inputs, deterministic execution,
+independent replay verification, and atomic guarded output publication. Existing
+RISC-V and ARM Linux guests provide the compatibility path while applications are
+ported. This first slice is a command runtime; a direct Wasm Linux kernel and
+transparent resumable Unix processes remain tracked work.
+
+```sh
+npm ci --ignore-scripts
+npm run check:wasm-apps
+npm run test:wasm-jobs
+npm run demo:wasm-job -- --mode upper --text 'hello direct Wasm'
+```
+
+The demo builds a real log, executes the checked-in C application, publishes its
+result, closes the executing session, and verifies the result from a fresh peer.
+It needs no Linux image, Rust compiler, native emulator, or downloaded SDK.
+
+Read the [implementation plan and checklist](docs/WASM_PLAN.md),
+[logical execution and continuation design](docs/WASM_SCHEDULER.md),
+[job API](packages/wasm-jobs/README.md), and
+[reproducible C build](packages/wasm-apps/README.md).
+
 <p align="center">
   <img src="docs/images/architecture.svg" alt="Linux-on-Chronolog full stack architecture diagram" width="100%" />
 </p>
