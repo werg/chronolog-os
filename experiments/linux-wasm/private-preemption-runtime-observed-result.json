@@ -1,0 +1,13 @@
+{
+  "format": "chronolog-native-probe-local-runtime/v1",
+  "observation": "private-preemption-observed-result.json",
+  "observationSha256": "1f023caeb2d72e850b3bdf8196cbaecc1b589cdaa417c81a43f78ebf15ff0dde",
+  "compilerRevision": "4010cb80952972a1b02feabf90fd71a01c7b8d2c",
+  "preparedArtifacts": "verified-cache-hit",
+  "node": "v24.22.3",
+  "exitCode": 0,
+  "wallSeconds": 468.262,
+  "maximumChildProcessRssKiB": 1399616,
+  "measurement": "Python time.monotonic and resource.getrusage(RUSAGE_CHILDREN); RSS is a process maximum, not simultaneous aggregate RSS",
+  "performanceGuarantee": false
+}

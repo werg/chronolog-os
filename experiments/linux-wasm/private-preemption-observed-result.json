@@ -1,0 +1,5457 @@
+{
+  "format": "chronolog-linux-private-preemption-observation/v1",
+  "implementation": {
+    "kernel-private-preemption-continuation.mjs": "7098563c6b7582f92fb90d95f8f300269dd97925e4a0fd1a24a5241c8c3638a8",
+    "kernel-auto-host.mjs": "2ae8432ffdd7cec9d27d7efa9e02f167374795f44e92cbef283e53ef85f050ce",
+    "kernel-auto-config.mjs": "b2d5055c446576e19bd0ce36eb59660f1e7f9a081a4ff066289a93c768a20eb9",
+    "kernel-auto-transform.mjs": "20daf0109afed8d6616e6ad594c393751aa5883bac3d65878d14150f3044624b",
+    "compiler-provenance.mjs": "0592d17f15e71698fbedf2399c86208f308f655e37190593bd12da839ab6b87d"
+  },
+  "workMeterSha256": "c639c41da2207a7ff6132acc1fc716467e1dadd7250c305140ca61929717691f",
+  "fixtureBuildSha256": "ff4ad7d11d09db55d0fe8b1cc72dd5355c937a6b0cc3f0a5746fed2135c55359",
+  "fixtureBuild": {
+    "format": "chronolog-linux-private-preemption-fixture/v1",
+    "recipeSha256": "fd102fb603b6e38072880a2a2f80ec6ae7ae7a76156efb87bc4790ee7ceb5eaa",
+    "sourceLockSha256": "7d95462043e4990a999090931bb8be71ede48f641c96bc000a808bfde5cd7072",
+    "kernelBuildResultSha256": "a5eeafae656c4b90a944e8b8273ba98a7fa2cac1e361b4d1fe722fc3eded8d41",
+    "kernelBuild": {
+      "format": "chronolog-linux-wasm-preemption-kernel-build/v1",
+      "sourceProvenance": {
+        "commit": "9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5",
+        "baseTree": "d84246d41b1cccef24bbf3840f96a3aad8993c77",
+        "patchedTree": "01ec3d7aba8e28e8a7216c2ec26786faabc4f5e9",
+        "patchSha256": "ab10547fb6ae2879d540c10c64fbd1536bce8670952fec35a7ba83cc555878b2",
+        "sourceLockSha256": "7d95462043e4990a999090931bb8be71ede48f641c96bc000a808bfde5cd7072",
+        "baseSourceLockSha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
+        "recipeSha256": "e8c1cf2cdb2569be1fa3d534be877356dc148f89b38ca20977167127c4b07106",
+        "patchedFiles": [
+          {
+            "path": "arch/wasm/include/asm/thread_info.h",
+            "baseSha256": "6fc7a98046c3ecfc9d83b0ccff23bb43d89752744b7d528cb7cb63b552792087",
+            "patchedSha256": "4232093b903df35b38d1b7dd7940e958fe8f1e2228f7a621b30746cb3eec3c09"
+          },
+          {
+            "path": "arch/wasm/include/asm/user_entry.h",
+            "baseSha256": null,
+            "patchedSha256": "202c4ae53b5e5a51ceb9b1293d2dfdcf316a35792bcae2a77cc33d61d3443054"
+          },
+          {
+            "path": "arch/wasm/kernel/irq.c",
+            "baseSha256": "e6fa30870b530ffc6ca82c42b98a71cb6b69f8e92138a2da7534bdbace71fa7c",
+            "patchedSha256": "45b54a35b4679fca05a0142b1b15c79afcdcf8f57294d78c69d88418c2ad1a2c"
+          },
+          {
+            "path": "arch/wasm/kernel/process.c",
+            "baseSha256": "9230c07e03a0833b386824e0b133c98d99aa153409affe74ac833636bd98a6c5",
+            "patchedSha256": "04326fc293e7d1b9da74ee1a16c80dd6f652470dfc0df32b93f9b53442a7d560"
+          },
+          {
+            "path": "arch/wasm/kernel/signal.c",
+            "baseSha256": "603be601a31b5ce32132f39acaf9335a8d685b16311c0d4efa1b9e05a4b29ed8",
+            "patchedSha256": "e2ff939eb1d4abd476027ebe81b68b1dea802077977f9b216d659bb39f64983e"
+          },
+          {
+            "path": "arch/wasm/kernel/syscall.c",
+            "baseSha256": "efb3dd9977a0b4b27a1436142dff83c554d33b9929f9dc48a67845d6c47f8435",
+            "patchedSha256": "16d21fc903ef093d778b771a0a80871c0cfe562d2650870fe06fd7d05c1b4b8a"
+          }
+        ]
+      },
+      "abi": {
+        "interruptExport": "interrupt_user",
+        "signature": "() -> ()",
+        "dispatch": "canonical single executor, active user module only",
+        "blocking": "may suspend in real Linux scheduling; returns to the same task and image",
+        "nonSyscallNumber": -1,
+        "unsupportedFirstGate": [
+          "signal callbacks",
+          "user-originated exec replacement",
+          "kernel preemption",
+          "multiple logical CPUs"
+        ],
+        "threadInfo": {
+          "runningCpu": {
+            "offset": 16,
+            "type": "i32"
+          },
+          "execCount": {
+            "offset": 32,
+            "type": "u32"
+          },
+          "inUserContext": {
+            "offset": 36,
+            "type": "u8",
+            "size": 1
+          },
+          "verifiedBy": "compile-time static assertions in the pinned patch"
+        }
+      },
+      "toolchain": {
+        "descriptorSha256": "e0e02d910a27f5600acd18654580cdeb33c556c3acace87d6c64f1a740950157",
+        "archiveSha256": "52640dde13599bf127a95499e61d6d640256119456d1af8897ab6725bcf3d89c",
+        "freshArchiveExtraction": true,
+        "compilerSha256": "30526c225dad03d986faf9051d1c24883b62682c6e7581f3efbf218adb92267e",
+        "linkerSha256": "9c34c92208291bf707af894764a0f1d5513af30191ed4bbb3cf9b114dba064a4"
+      },
+      "hostCompilerVersion": "gcc (Debian 14.2.0-19) 14.2.0",
+      "makeVersion": "GNU Make 4.4.1",
+      "normalizedEnvironment": {
+        "SOURCE_DATE_EPOCH": "0",
+        "KBUILD_BUILD_TIMESTAMP": "1970-01-01T00:00:00Z",
+        "KBUILD_BUILD_USER": "chronolog",
+        "KBUILD_BUILD_HOST": "chronolog",
+        "KBUILD_BUILD_VERSION": "1",
+        "LC_ALL": "C",
+        "TZ": "UTC"
+      },
+      "sourceValidation": {
+        "exactBaseAndPatchedTree": true,
+        "noWorktreeChangesBeyondPinnedIndex": true,
+        "noUntrackedOrIgnoredFiles": true,
+        "checkedBeforeAndAfterBuild": true,
+        "originalCheckoutUnmodified": true
+      },
+      "buildIsolation": {
+        "freshSourceDirectory": true,
+        "freshOutputDirectory": true,
+        "freshHostToolExtraction": true,
+        "disabledHostTools": {
+          "RUSTC": "false",
+          "BINDGEN": "false",
+          "PAHOLE": "false"
+        }
+      },
+      "configuration": {
+        "name": "defconfig",
+        "sha256": "312e215d2e65785a9e8666cbe2729ee0974cac0c92e19f6c16f600da4aaee290",
+        "localVersion": "-chronolog-preemption",
+        "contextTrackingUser": false,
+        "userContextTrackingQualified": false
+      },
+      "buildWorkaround": {
+        "generatedCopyOf": "arch/wasm/scripts/sections.pl",
+        "sha256": "49e4b8812f2a37b4381b8bc6240dfef99d622ab2e3bcbc5ff45cd584fd0db3f1",
+        "sourceModified": false
+      },
+      "customSections": {
+        ".linux.sections": {
+          "sha256": "aeecdc5439fb3f7502e52a0d2e1032f0fca2aa94384aabbb10e619ccb32e27fa",
+          "size": 684
+        },
+        ".linux.initramfs": {
+          "sha256": "0735e8cce5a602ba322a266a62f2c3fa6529bfcab819b3ae888d1cec46966afe",
+          "size": 512
+        }
+      },
+      "artifact": {
+        "sha256": "d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c",
+        "size": 5897157,
+        "imports": [
+          "env.memory:memory",
+          "kernel.breakpoint:function",
+          "kernel.return_address:function",
+          "user.compile_begin:function",
+          "user.compile_write:function",
+          "user.compile_end:function",
+          "user.instantiate:function",
+          "user.compile_abort:function",
+          "kernel.boot_console_write:function",
+          "kernel.boot_console_close:function",
+          "user.switch_entry:function",
+          "kernel.get_now_nsec:function",
+          "user.unwind:function",
+          "kernel.halt_worker:function",
+          "kernel.spawn_worker:function",
+          "user.call:function",
+          "user.write:function",
+          "user.read:function",
+          "boot.get_initramfs:function",
+          "boot.get_devicetree:function",
+          "kernel.terminate_machine:function",
+          "user.call_siginfo_handler:function",
+          "user.call_signal_handler:function",
+          "kernel.get_stacktrace:function",
+          "user.write_zeroes:function",
+          "user.futex_atomic_cmpxchg:function",
+          "user.futex_atomic_op:function",
+          "kernel.run_on_main:function",
+          "virtio.setup:function",
+          "virtio.reset:function",
+          "virtio.enable_vring:function",
+          "virtio.notify:function",
+          "virtio.disable_vring:function",
+          "virtio.set_features:function"
+        ],
+        "exports": [
+          "__indirect_function_table:table",
+          "trigger_irq_for_cpu:function",
+          "trigger_irq:function",
+          "interrupt_user:function",
+          "boot:function",
+          "copy_siginfo:function",
+          "clear_siginfo:function",
+          "syscall:function",
+          "get_thread_area:function"
+        ]
+      },
+      "qualifications": {
+        "kernelCompiled": true,
+        "transparentPreemptionExecuted": false,
+        "signalCallbacks": false,
+        "execRetirement": false
+      }
+    },
+    "kernel": {
+      "sha256": "d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c",
+      "size": 5897157,
+      "export": "interrupt_user",
+      "signature": "() -> ()"
+    },
+    "compilerSha256": "30526c225dad03d986faf9051d1c24883b62682c6e7581f3efbf218adb92267e",
+    "linkerSha256": "9c34c92208291bf707af894764a0f1d5513af30191ed4bbb3cf9b114dba064a4",
+    "user": {
+      "sha256": "4c27862977b365de5bdeb7fb2ac136ea1ea2d6a8c1deff95c013fea3e9b37adc",
+      "size": 505,
+      "sourceSha256": "8900fab079f626fa8aca45089818ae23e340176be172b254b5612770e642aed0",
+      "stateAddress": 1024,
+      "stateWords": [
+        "parentReady",
+        "parentSpins",
+        "childStarted",
+        "childWork",
+        "childDone",
+        "clonePid"
+      ],
+      "childIterations": 65536,
+      "privateMemory": true,
+      "endlessParent": true,
+      "flags": [
+        "--target=wasm32-unknown-unknown",
+        "-std=c11",
+        "-O2",
+        "-g0",
+        "-fno-ident",
+        "-ffreestanding",
+        "-nostdlib",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-matomics",
+        "-mbulk-memory",
+        "-Wl,--no-entry",
+        "-Wl,--import-memory",
+        "-Wl,--shared-memory",
+        "-Wl,--max-memory=16777216",
+        "-Wl,--export-table",
+        "-Wl,--table-base=3",
+        "-Wl,-z,stack-size=65536",
+        "-Wl,--strip-all"
+      ]
+    },
+    "initcpio": {
+      "sha256": "f9c2332f1f38960026b56d262cd99bd509a5676b10db1f2d1c90b4f412885e21",
+      "size": 748
+    }
+  },
+  "compilerProvenance": {
+    "format": "chronolog-native-compiler-provenance/v1",
+    "repository": "https://github.com/werg/chronolog",
+    "revision": "4010cb80952972a1b02feabf90fd71a01c7b8d2c",
+    "tree": "05da72a9ebd95a083625c14721668f84e297d7ec",
+    "packageManager": "pnpm@10.12.4",
+    "dependencyInstall": "pnpm install --frozen-lockfile --ignore-scripts",
+    "binaryenVersion": "123.0.0",
+    "cleanGitStatus": true,
+    "files": {
+      "pnpm-lock.yaml": {
+        "sha256": "452e09bdaf225442731b09c8b1b82ddf79b8d3e6c66e748419346bbfa12c3db6",
+        "size": 93611
+      },
+      "tools/prototypes/compile-native-wasm-continuation.ts": {
+        "sha256": "8602b271eede2470412a088fef57e35bb506a0ac1d07da935a5cab2206ee41ab",
+        "size": 13209
+      },
+      "tools/prototypes/continuation-work.mjs": {
+        "sha256": "c639c41da2207a7ff6132acc1fc716467e1dadd7250c305140ca61929717691f",
+        "size": 9355
+      },
+      "packages/materializer/src/wasm-instrumentation.ts": {
+        "sha256": "0cf1e500539ddd8ea6b318e0d2ef6e04171cb9bf4c58fda398f0f28ee41ffd01",
+        "size": 38247
+      },
+      "node_modules/binaryen/index.js": {
+        "sha256": "3c003d56ad65c2695964e47931825c6a92d4c55aef628e8e8812f69bb0981d71",
+        "size": 10349992
+      }
+    }
+  },
+  "prepared": {
+    "format": "chronolog-native-automatic-probe-programs/v1",
+    "recipeHash": "20daf0109afed8d6616e6ad594c393751aa5883bac3d65878d14150f3044624b",
+    "binaryenHash": "3c003d56ad65c2695964e47931825c6a92d4c55aef628e8e8812f69bb0981d71",
+    "binaryenVersion": "123.0.0",
+    "sourceHashes": {
+      "kernel": "d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c",
+      "user": "4c27862977b365de5bdeb7fb2ac136ea1ea2d6a8c1deff95c013fea3e9b37adc",
+      "initcpio": "f9c2332f1f38960026b56d262cd99bd509a5676b10db1f2d1c90b4f412885e21"
+    },
+    "fixture": {
+      "name": "private-preemption",
+      "userInitializerAddress": 1048,
+      "interruptAbi": {
+        "interruptExport": "interrupt_user",
+        "signature": "() -> ()",
+        "dispatch": "canonical single executor, active user module only",
+        "blocking": "may suspend in real Linux scheduling; returns to the same task and image",
+        "nonSyscallNumber": -1,
+        "unsupportedFirstGate": [
+          "signal callbacks",
+          "user-originated exec replacement",
+          "kernel preemption",
+          "multiple logical CPUs"
+        ],
+        "threadInfo": {
+          "runningCpu": {
+            "offset": 16,
+            "type": "i32"
+          },
+          "execCount": {
+            "offset": 32,
+            "type": "u32"
+          },
+          "inUserContext": {
+            "offset": 36,
+            "type": "u8",
+            "size": 1
+          },
+          "verifiedBy": "compile-time static assertions in the pinned patch"
+        }
+      },
+      "buildResultSha256": "ff4ad7d11d09db55d0fe8b1cc72dd5355c937a6b0cc3f0a5746fed2135c55359",
+      "buildResultBase64": "ewogICJmb3JtYXQiOiAiY2hyb25vbG9nLWxpbnV4LXByaXZhdGUtcHJlZW1wdGlvbi1maXh0dXJlL3YxIiwKICAicmVjaXBlU2hhMjU2IjogImZkMTAyZmI2MDNiNmUzODA3Mjg4MGEyYTJmODBlYzZhZTdhZTdhNzYxNTZlZmI4N2JjNDc5MGVlN2NlYjVlYWEiLAogICJzb3VyY2VMb2NrU2hhMjU2IjogIjdkOTU0NjIwNDNlNDk5MGE5OTkwOTA5MzFiYjhiZTcxZWRlNDhmNjQxYzk2YmMwMDBhODA4YmZkZTVjZDcwNzIiLAogICJrZXJuZWxCdWlsZFJlc3VsdFNoYTI1NiI6ICJhNWVlYWZhZTY1NmM0YjkwYTk0NGU4YjgyNzNiYTk4YTdmYTJjYWMxZTM2MWI0ZDFmZTcyMmZjM2VkZWQ4ZDQxIiwKICAia2VybmVsQnVpbGQiOiB7CiAgICAiZm9ybWF0IjogImNocm9ub2xvZy1saW51eC13YXNtLXByZWVtcHRpb24ta2VybmVsLWJ1aWxkL3YxIiwKICAgICJzb3VyY2VQcm92ZW5hbmNlIjogewogICAgICAiY29tbWl0IjogIjllNWVlMDYwYTRiZDZmMmNjYjVkYjYwZTdhMmFlODgxMzA1ZTQwYTUiLAogICAgICAiYmFzZVRyZWUiOiAiZDg0MjQ2ZDQxYjFjY2NlZjI0YmJmMzg0MGY5NmEzYWFkODk5M2M3NyIsCiAgICAgICJwYXRjaGVkVHJlZSI6ICIwMWVjM2Q3YWJhOGUyOGU4YTcyMTZjMmVjMjY3ODZmYWFiYzRmNWU5IiwKICAgICAgInBhdGNoU2hhMjU2IjogImFiMTA1NDdmYjZhZTI4NzlkNTQwYzEwYzY0ZmJkMTUzNmJjZTg2NzA5NTJmZWMzNWE3YmE4M2NjNTU1ODc4YjIiLAogICAgICAic291cmNlTG9ja1NoYTI1NiI6ICI3ZDk1NDYyMDQzZTQ5OTBhOTk5MDkwOTMxYmI4YmU3MWVkZTQ4ZjY0MWM5NmJjMDAwYTgwOGJmZGU1Y2Q3MDcyIiwKICAgICAgImJhc2VTb3VyY2VMb2NrU2hhMjU2IjogImE5MTRiMDVlMWNkNWUwNGM2N2NiNjg4MTQ4Y2NhZjIxMjdjZTAwZDVkZjU4NGU3MTM3MDlhNWViMThlZjAzYTUiLAogICAgICAicmVjaXBlU2hhMjU2IjogImU4YzFjZjJjZGIyNTY5YmUxZmEzZDUzNGJlODc3MzU2ZGMxNDhmODliMzhjYTIwOTc3MTY3MTI3YzRiMDcxMDYiLAogICAgICAicGF0Y2hlZEZpbGVzIjogWwogICAgICAgIHsKICAgICAgICAgICJwYXRoIjogImFyY2gvd2FzbS9pbmNsdWRlL2FzbS90aHJlYWRfaW5mby5oIiwKICAgICAgICAgICJiYXNlU2hhMjU2IjogIjZmYzdhOTgwNDZjM2VjZmM5ZDgzYjBjY2ZmMjNiYjQzZDg5NzUyNzQ0YjdkNTI4Y2I3Y2I2M2I1NTI3OTIwODciLAogICAgICAgICAgInBhdGNoZWRTaGEyNTYiOiAiNDIzMjA5M2I5MDNkZjM1YjM4ZDFiN2RkNzk0MGU5NThmZThmMWUyMjI4ZjdhNjIxYjMwNzQ2Y2IzZWVjM2MwOSIKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJwYXRoIjogImFyY2gvd2FzbS9pbmNsdWRlL2FzbS91c2VyX2VudHJ5LmgiLAogICAgICAgICAgImJhc2VTaGEyNTYiOiBudWxsLAogICAgICAgICAgInBhdGNoZWRTaGEyNTYiOiAiMjAyYzRhZTUzYjVlNWE1MWNlYjliMTI5M2QyZGZkY2YzMTZhMzU3OTJiY2FlMmE3N2NjMzNkNjFkMzQ0MzA1NCIKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJwYXRoIjogImFyY2gvd2FzbS9rZXJuZWwvaXJxLmMiLAogICAgICAgICAgImJhc2VTaGEyNTYiOiAiZTZmYTMwODcwYjUzMGZmYzZjYTgyYzQyYjk4YTcxY2I2YjY5ZjhlOTIxMzhhMmRhNzUzNGJkYmFjZTcxZmE3YyIsCiAgICAgICAgICAicGF0Y2hlZFNoYTI1NiI6ICI0NWI1NGEzNWI0Njc5ZmNhMDVhMDE0MmIxYjE1Yzc5YWZjZGNmOGY1NzI5NGQ3OGM2OWQ4ODQxOGMyYWQxYTJjIgogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgInBhdGgiOiAiYXJjaC93YXNtL2tlcm5lbC9wcm9jZXNzLmMiLAogICAgICAgICAgImJhc2VTaGEyNTYiOiAiOTIzMGMwN2UwM2EwODMzYjM4NjgyNGUwYjEzM2M5OGQ5OWFhMTUzNDA5YWZmZTc0YWM4MzM2MzZiZDk4YTZjNSIsCiAgICAgICAgICAicGF0Y2hlZFNoYTI1NiI6ICIwNDMyNmZjMjkzZTdkMWI5ZGE3NGVlMWExNmM4MGRkNmY2NTI0NzBkZmMwZGYzMmI5M2Y5YjUzNDQyYTdkNTYwIgogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgInBhdGgiOiAiYXJjaC93YXNtL2tlcm5lbC9zaWduYWwuYyIsCiAgICAgICAgICAiYmFzZVNoYTI1NiI6ICI2MDNiZTYwMWEzMWI1Y2UzMjEzMmYzOWFjYWY5MzM1YThkNjg1YjE2MzExYzBkNGVmYTFiOWUwNWE0YjI5ZWQ4IiwKICAgICAgICAgICJwYXRjaGVkU2hhMjU2IjogImUyZmY5MzllYjFkNGFiZDQ3NjAyN2ViZTgxYjY4YjFkZWE4MDIwNzc5NzdmOWIyMTZkNjU5YmIzOWY2NDk4M2UiCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAicGF0aCI6ICJhcmNoL3dhc20va2VybmVsL3N5c2NhbGwuYyIsCiAgICAgICAgICAiYmFzZVNoYTI1NiI6ICJlZmIzZGQ5OTc3YTBiNGIyN2ExNDM2MTQyZGZmODNjNTU0ZDMzYjk5MjlmOWRjNDhhNjc4NDVkNmM0N2Y4NDM1IiwKICAgICAgICAgICJwYXRjaGVkU2hhMjU2IjogIjE2ZDIxZmM5MDNlZjA5M2Q3NzhiNzcxYTBhODA4NzFjMGNmZTU2MmQyNjUwODcwZmUwNmZkN2QwNWMxYjRiOGEiCiAgICAgICAgfQogICAgICBdCiAgICB9LAogICAgImFiaSI6IHsKICAgICAgImludGVycnVwdEV4cG9ydCI6ICJpbnRlcnJ1cHRfdXNlciIsCiAgICAgICJzaWduYXR1cmUiOiAiKCkgLT4gKCkiLAogICAgICAiZGlzcGF0Y2giOiAiY2Fub25pY2FsIHNpbmdsZSBleGVjdXRvciwgYWN0aXZlIHVzZXIgbW9kdWxlIG9ubHkiLAogICAgICAiYmxvY2tpbmciOiAibWF5IHN1c3BlbmQgaW4gcmVhbCBMaW51eCBzY2hlZHVsaW5nOyByZXR1cm5zIHRvIHRoZSBzYW1lIHRhc2sgYW5kIGltYWdlIiwKICAgICAgIm5vblN5c2NhbGxOdW1iZXIiOiAtMSwKICAgICAgInVuc3VwcG9ydGVkRmlyc3RHYXRlIjogWwogICAgICAgICJzaWduYWwgY2FsbGJhY2tzIiwKICAgICAgICAidXNlci1vcmlnaW5hdGVkIGV4ZWMgcmVwbGFjZW1lbnQiLAogICAgICAgICJrZXJuZWwgcHJlZW1wdGlvbiIsCiAgICAgICAgIm11bHRpcGxlIGxvZ2ljYWwgQ1BVcyIKICAgICAgXSwKICAgICAgInRocmVhZEluZm8iOiB7CiAgICAgICAgInJ1bm5pbmdDcHUiOiB7CiAgICAgICAgICAib2Zmc2V0IjogMTYsCiAgICAgICAgICAidHlwZSI6ICJpMzIiCiAgICAgICAgfSwKICAgICAgICAiZXhlY0NvdW50IjogewogICAgICAgICAgIm9mZnNldCI6IDMyLAogICAgICAgICAgInR5cGUiOiAidTMyIgogICAgICAgIH0sCiAgICAgICAgImluVXNlckNvbnRleHQiOiB7CiAgICAgICAgICAib2Zmc2V0IjogMzYsCiAgICAgICAgICAidHlwZSI6ICJ1OCIsCiAgICAgICAgICAic2l6ZSI6IDEKICAgICAgICB9LAogICAgICAgICJ2ZXJpZmllZEJ5IjogImNvbXBpbGUtdGltZSBzdGF0aWMgYXNzZXJ0aW9ucyBpbiB0aGUgcGlubmVkIHBhdGNoIgogICAgICB9CiAgICB9LAogICAgInRvb2xjaGFpbiI6IHsKICAgICAgImRlc2NyaXB0b3JTaGEyNTYiOiAiZTBlMDJkOTEwYTI3ZjU2MDBhY2QxODY1NDU4MGNkZWIzM2M1NTZjM2FjYWNlODdkNmM2NGYxYTc0MDk1MDE1NyIsCiAgICAgICJhcmNoaXZlU2hhMjU2IjogIjUyNjQwZGRlMTM1OTliZjEyN2E5NTQ5OWU2MWQ2ZDY0MDI1NjExOTQ1NmQxYWY4ODk3YWI2NzI1YmNmM2Q4OWMiLAogICAgICAiZnJlc2hBcmNoaXZlRXh0cmFjdGlvbiI6IHRydWUsCiAgICAgICJjb21waWxlclNoYTI1NiI6ICIzMDUyNmMyMjVkYWQwM2Q5ODZmYWY5MDUxZDFjMjQ4ODNiNjI2ODJjNmU3NTgxZjNlZmJmMjE4YWRiOTIyNjdlIiwKICAgICAgImxpbmtlclNoYTI1NiI6ICI5YzM0YzkyMjA4MjkxYmY3MDdhZjg5NDc2NGEwZjFkNTUxM2FmMzAxOTFlZDRiYmIzY2Y5YjExNGRiYTA2NGE0IgogICAgfSwKICAgICJob3N0Q29tcGlsZXJWZXJzaW9uIjogImdjYyAoRGViaWFuIDE0LjIuMC0xOSkgMTQuMi4wIiwKICAgICJtYWtlVmVyc2lvbiI6ICJHTlUgTWFrZSA0LjQuMSIsCiAgICAibm9ybWFsaXplZEVudmlyb25tZW50IjogewogICAgICAiU09VUkNFX0RBVEVfRVBPQ0giOiAiMCIsCiAgICAgICJLQlVJTERfQlVJTERfVElNRVNUQU1QIjogIjE5NzAtMDEtMDFUMDA6MDA6MDBaIiwKICAgICAgIktCVUlMRF9CVUlMRF9VU0VSIjogImNocm9ub2xvZyIsCiAgICAgICJLQlVJTERfQlVJTERfSE9TVCI6ICJjaHJvbm9sb2ciLAogICAgICAiS0JVSUxEX0JVSUxEX1ZFUlNJT04iOiAiMSIsCiAgICAgICJMQ19BTEwiOiAiQyIsCiAgICAgICJUWiI6ICJVVEMiCiAgICB9LAogICAgInNvdXJjZVZhbGlkYXRpb24iOiB7CiAgICAgICJleGFjdEJhc2VBbmRQYXRjaGVkVHJlZSI6IHRydWUsCiAgICAgICJub1dvcmt0cmVlQ2hhbmdlc0JleW9uZFBpbm5lZEluZGV4IjogdHJ1ZSwKICAgICAgIm5vVW50cmFja2VkT3JJZ25vcmVkRmlsZXMiOiB0cnVlLAogICAgICAiY2hlY2tlZEJlZm9yZUFuZEFmdGVyQnVpbGQiOiB0cnVlLAogICAgICAib3JpZ2luYWxDaGVja291dFVubW9kaWZpZWQiOiB0cnVlCiAgICB9LAogICAgImJ1aWxkSXNvbGF0aW9uIjogewogICAgICAiZnJlc2hTb3VyY2VEaXJlY3RvcnkiOiB0cnVlLAogICAgICAiZnJlc2hPdXRwdXREaXJlY3RvcnkiOiB0cnVlLAogICAgICAiZnJlc2hIb3N0VG9vbEV4dHJhY3Rpb24iOiB0cnVlLAogICAgICAiZGlzYWJsZWRIb3N0VG9vbHMiOiB7CiAgICAgICAgIlJVU1RDIjogImZhbHNlIiwKICAgICAgICAiQklOREdFTiI6ICJmYWxzZSIsCiAgICAgICAgIlBBSE9MRSI6ICJmYWxzZSIKICAgICAgfQogICAgfSwKICAgICJjb25maWd1cmF0aW9uIjogewogICAgICAibmFtZSI6ICJkZWZjb25maWciLAogICAgICAic2hhMjU2IjogIjMxMmUyMTVkMmU2NTc4NWE5ZTg2NjZjYmUyNzI5ZWUwOTc0Y2FjMGM5MmUxOWY2YzE2ZjYwMGRhNGFhZWUyOTAiLAogICAgICAibG9jYWxWZXJzaW9uIjogIi1jaHJvbm9sb2ctcHJlZW1wdGlvbiIsCiAgICAgICJjb250ZXh0VHJhY2tpbmdVc2VyIjogZmFsc2UsCiAgICAgICJ1c2VyQ29udGV4dFRyYWNraW5nUXVhbGlmaWVkIjogZmFsc2UKICAgIH0sCiAgICAiYnVpbGRXb3JrYXJvdW5kIjogewogICAgICAiZ2VuZXJhdGVkQ29weU9mIjogImFyY2gvd2FzbS9zY3JpcHRzL3NlY3Rpb25zLnBsIiwKICAgICAgInNoYTI1NiI6ICI0OWU0Yjg4MTJmMmEzN2I0MzgxYjhiYzYyNDBkZmVmOTlkNjIyYWIyZTNiY2JjNWZmNDVjZDU4NGZkMGRiM2YxIiwKICAgICAgInNvdXJjZU1vZGlmaWVkIjogZmFsc2UKICAgIH0sCiAgICAiY3VzdG9tU2VjdGlvbnMiOiB7CiAgICAgICIubGludXguc2VjdGlvbnMiOiB7CiAgICAgICAgInNoYTI1NiI6ICJhZWVjZGM1NDM5ZmIzZjc1MDJlNTJhMGQyZTEwMzJmMGZjYTJhYTk0Mzg0YWFiYmIxMGU2MTljY2IzMmUyN2ZhIiwKICAgICAgICAic2l6ZSI6IDY4NAogICAgICB9LAogICAgICAiLmxpbnV4LmluaXRyYW1mcyI6IHsKICAgICAgICAic2hhMjU2IjogIjA3MzVlOGNjZTVhNjAyYmEzMjJhMjY2YTYyZjJjM2ZhNjUyOWJmY2FiODE5YjNhZTg4OGQxY2VjNDY5NjZhZmUiLAogICAgICAgICJzaXplIjogNTEyCiAgICAgIH0KICAgIH0sCiAgICAiYXJ0aWZhY3QiOiB7CiAgICAgICJzaGEyNTYiOiAiZDdkMzJmZTU3YzYxNmI1MWQ1MDMxN2ViMTY1ZmQ2NGNjODY3OTU3OWUxNmIzMDc5M2E3ZGFkMWNhZDU1ZmQzYyIsCiAgICAgICJzaXplIjogNTg5NzE1NywKICAgICAgImltcG9ydHMiOiBbCiAgICAgICAgImVudi5tZW1vcnk6bWVtb3J5IiwKICAgICAgICAia2VybmVsLmJyZWFrcG9pbnQ6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwucmV0dXJuX2FkZHJlc3M6ZnVuY3Rpb24iLAogICAgICAgICJ1c2VyLmNvbXBpbGVfYmVnaW46ZnVuY3Rpb24iLAogICAgICAgICJ1c2VyLmNvbXBpbGVfd3JpdGU6ZnVuY3Rpb24iLAogICAgICAgICJ1c2VyLmNvbXBpbGVfZW5kOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci5pbnN0YW50aWF0ZTpmdW5jdGlvbiIsCiAgICAgICAgInVzZXIuY29tcGlsZV9hYm9ydDpmdW5jdGlvbiIsCiAgICAgICAgImtlcm5lbC5ib290X2NvbnNvbGVfd3JpdGU6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwuYm9vdF9jb25zb2xlX2Nsb3NlOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci5zd2l0Y2hfZW50cnk6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwuZ2V0X25vd19uc2VjOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci51bndpbmQ6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwuaGFsdF93b3JrZXI6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwuc3Bhd25fd29ya2VyOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci5jYWxsOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci53cml0ZTpmdW5jdGlvbiIsCiAgICAgICAgInVzZXIucmVhZDpmdW5jdGlvbiIsCiAgICAgICAgImJvb3QuZ2V0X2luaXRyYW1mczpmdW5jdGlvbiIsCiAgICAgICAgImJvb3QuZ2V0X2RldmljZXRyZWU6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwudGVybWluYXRlX21hY2hpbmU6ZnVuY3Rpb24iLAogICAgICAgICJ1c2VyLmNhbGxfc2lnaW5mb19oYW5kbGVyOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci5jYWxsX3NpZ25hbF9oYW5kbGVyOmZ1bmN0aW9uIiwKICAgICAgICAia2VybmVsLmdldF9zdGFja3RyYWNlOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci53cml0ZV96ZXJvZXM6ZnVuY3Rpb24iLAogICAgICAgICJ1c2VyLmZ1dGV4X2F0b21pY19jbXB4Y2hnOmZ1bmN0aW9uIiwKICAgICAgICAidXNlci5mdXRleF9hdG9taWNfb3A6ZnVuY3Rpb24iLAogICAgICAgICJrZXJuZWwucnVuX29uX21haW46ZnVuY3Rpb24iLAogICAgICAgICJ2aXJ0aW8uc2V0dXA6ZnVuY3Rpb24iLAogICAgICAgICJ2aXJ0aW8ucmVzZXQ6ZnVuY3Rpb24iLAogICAgICAgICJ2aXJ0aW8uZW5hYmxlX3ZyaW5nOmZ1bmN0aW9uIiwKICAgICAgICAidmlydGlvLm5vdGlmeTpmdW5jdGlvbiIsCiAgICAgICAgInZpcnRpby5kaXNhYmxlX3ZyaW5nOmZ1bmN0aW9uIiwKICAgICAgICAidmlydGlvLnNldF9mZWF0dXJlczpmdW5jdGlvbiIKICAgICAgXSwKICAgICAgImV4cG9ydHMiOiBbCiAgICAgICAgIl9faW5kaXJlY3RfZnVuY3Rpb25fdGFibGU6dGFibGUiLAogICAgICAgICJ0cmlnZ2VyX2lycV9mb3JfY3B1OmZ1bmN0aW9uIiwKICAgICAgICAidHJpZ2dlcl9pcnE6ZnVuY3Rpb24iLAogICAgICAgICJpbnRlcnJ1cHRfdXNlcjpmdW5jdGlvbiIsCiAgICAgICAgImJvb3Q6ZnVuY3Rpb24iLAogICAgICAgICJjb3B5X3NpZ2luZm86ZnVuY3Rpb24iLAogICAgICAgICJjbGVhcl9zaWdpbmZvOmZ1bmN0aW9uIiwKICAgICAgICAic3lzY2FsbDpmdW5jdGlvbiIsCiAgICAgICAgImdldF90aHJlYWRfYXJlYTpmdW5jdGlvbiIKICAgICAgXQogICAgfSwKICAgICJxdWFsaWZpY2F0aW9ucyI6IHsKICAgICAgImtlcm5lbENvbXBpbGVkIjogdHJ1ZSwKICAgICAgInRyYW5zcGFyZW50UHJlZW1wdGlvbkV4ZWN1dGVkIjogZmFsc2UsCiAgICAgICJzaWduYWxDYWxsYmFja3MiOiBmYWxzZSwKICAgICAgImV4ZWNSZXRpcmVtZW50IjogZmFsc2UKICAgIH0KICB9LAogICJrZXJuZWwiOiB7CiAgICAic2hhMjU2IjogImQ3ZDMyZmU1N2M2MTZiNTFkNTAzMTdlYjE2NWZkNjRjYzg2Nzk1NzllMTZiMzA3OTNhN2RhZDFjYWQ1NWZkM2MiLAogICAgInNpemUiOiA1ODk3MTU3LAogICAgImV4cG9ydCI6ICJpbnRlcnJ1cHRfdXNlciIsCiAgICAic2lnbmF0dXJlIjogIigpIC0+ICgpIgogIH0sCiAgImNvbXBpbGVyU2hhMjU2IjogIjMwNTI2YzIyNWRhZDAzZDk4NmZhZjkwNTFkMWMyNDg4M2I2MjY4MmM2ZTc1ODFmM2VmYmYyMThhZGI5MjI2N2UiLAogICJsaW5rZXJTaGEyNTYiOiAiOWMzNGM5MjIwODI5MWJmNzA3YWY4OTQ3NjRhMGYxZDU1MTNhZjMwMTkxZWQ0YmJiM2NmOWIxMTRkYmEwNjRhNCIsCiAgInVzZXIiOiB7CiAgICAic2hhMjU2IjogIjRjMjc4NjI5NzdiMzY1ZGU1YmRlYjdmYjJhYzEzNmVhMWVhMmQ2YThjMWRlZmY5NWMwMTNmZWEzZTliMzdhZGMiLAogICAgInNpemUiOiA1MDUsCiAgICAic291cmNlU2hhMjU2IjogIjg5MDBmYWIwNzlmNjI2ZmE4YWNhNDUwODk4MThhZTIzZTM0MDE3NmJlMTcyYjI1NGI1NjEyNzcwZTY0MmFlZDAiLAogICAgInN0YXRlQWRkcmVzcyI6IDEwMjQsCiAgICAic3RhdGVXb3JkcyI6IFsKICAgICAgInBhcmVudFJlYWR5IiwKICAgICAgInBhcmVudFNwaW5zIiwKICAgICAgImNoaWxkU3RhcnRlZCIsCiAgICAgICJjaGlsZFdvcmsiLAogICAgICAiY2hpbGREb25lIiwKICAgICAgImNsb25lUGlkIgogICAgXSwKICAgICJjaGlsZEl0ZXJhdGlvbnMiOiA2NTUzNiwKICAgICJwcml2YXRlTWVtb3J5IjogdHJ1ZSwKICAgICJlbmRsZXNzUGFyZW50IjogdHJ1ZSwKICAgICJmbGFncyI6IFsKICAgICAgIi0tdGFyZ2V0PXdhc20zMi11bmtub3duLXVua25vd24iLAogICAgICAiLXN0ZD1jMTEiLAogICAgICAiLU8yIiwKICAgICAgIi1nMCIsCiAgICAgICItZm5vLWlkZW50IiwKICAgICAgIi1mZnJlZXN0YW5kaW5nIiwKICAgICAgIi1ub3N0ZGxpYiIsCiAgICAgICItV2FsbCIsCiAgICAgICItV2V4dHJhIiwKICAgICAgIi1XZXJyb3IiLAogICAgICAiLW1hdG9taWNzIiwKICAgICAgIi1tYnVsay1tZW1vcnkiLAogICAgICAiLVdsLC0tbm8tZW50cnkiLAogICAgICAiLVdsLC0taW1wb3J0LW1lbW9yeSIsCiAgICAgICItV2wsLS1zaGFyZWQtbWVtb3J5IiwKICAgICAgIi1XbCwtLW1heC1tZW1vcnk9MTY3NzcyMTYiLAogICAgICAiLVdsLC0tZXhwb3J0LXRhYmxlIiwKICAgICAgIi1XbCwtLXRhYmxlLWJhc2U9MyIsCiAgICAgICItV2wsLXosc3RhY2stc2l6ZT02NTUzNiIsCiAgICAgICItV2wsLS1zdHJpcC1hbGwiCiAgICBdCiAgfSwKICAiaW5pdGNwaW8iOiB7CiAgICAic2hhMjU2IjogImY5YzIzMzJmMWYzODk2MDAyNmI1NmQyNjJjZDk5YmQ1MDlhNTY3NmIxMGRiMWYyZDFjOTBiNGY0MTI4ODVlMjEiLAogICAgInNpemUiOiA3NDgKICB9Cn0K",
+      "provenanceSha256": "37d050ac679edb2f9c53558703bf2d7a8df5ee6e336de501e0ad0fff3e839ccc",
+      "build": {
+        "format": "chronolog-linux-private-preemption-fixture/v1",
+        "recipeSha256": "fd102fb603b6e38072880a2a2f80ec6ae7ae7a76156efb87bc4790ee7ceb5eaa",
+        "sourceLockSha256": "7d95462043e4990a999090931bb8be71ede48f641c96bc000a808bfde5cd7072",
+        "kernelBuildResultSha256": "a5eeafae656c4b90a944e8b8273ba98a7fa2cac1e361b4d1fe722fc3eded8d41",
+        "kernelBuild": {
+          "format": "chronolog-linux-wasm-preemption-kernel-build/v1",
+          "sourceProvenance": {
+            "commit": "9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5",
+            "baseTree": "d84246d41b1cccef24bbf3840f96a3aad8993c77",
+            "patchedTree": "01ec3d7aba8e28e8a7216c2ec26786faabc4f5e9",
+            "patchSha256": "ab10547fb6ae2879d540c10c64fbd1536bce8670952fec35a7ba83cc555878b2",
+            "sourceLockSha256": "7d95462043e4990a999090931bb8be71ede48f641c96bc000a808bfde5cd7072",
+            "baseSourceLockSha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
+            "recipeSha256": "e8c1cf2cdb2569be1fa3d534be877356dc148f89b38ca20977167127c4b07106",
+            "patchedFiles": [
+              {
+                "path": "arch/wasm/include/asm/thread_info.h",
+                "baseSha256": "6fc7a98046c3ecfc9d83b0ccff23bb43d89752744b7d528cb7cb63b552792087",
+                "patchedSha256": "4232093b903df35b38d1b7dd7940e958fe8f1e2228f7a621b30746cb3eec3c09"
+              },
+              {
+                "path": "arch/wasm/include/asm/user_entry.h",
+                "baseSha256": null,
+                "patchedSha256": "202c4ae53b5e5a51ceb9b1293d2dfdcf316a35792bcae2a77cc33d61d3443054"
+              },
+              {
+                "path": "arch/wasm/kernel/irq.c",
+                "baseSha256": "e6fa30870b530ffc6ca82c42b98a71cb6b69f8e92138a2da7534bdbace71fa7c",
+                "patchedSha256": "45b54a35b4679fca05a0142b1b15c79afcdcf8f57294d78c69d88418c2ad1a2c"
+              },
+              {
+                "path": "arch/wasm/kernel/process.c",
+                "baseSha256": "9230c07e03a0833b386824e0b133c98d99aa153409affe74ac833636bd98a6c5",
+                "patchedSha256": "04326fc293e7d1b9da74ee1a16c80dd6f652470dfc0df32b93f9b53442a7d560"
+              },
+              {
+                "path": "arch/wasm/kernel/signal.c",
+                "baseSha256": "603be601a31b5ce32132f39acaf9335a8d685b16311c0d4efa1b9e05a4b29ed8",
+                "patchedSha256": "e2ff939eb1d4abd476027ebe81b68b1dea802077977f9b216d659bb39f64983e"
+              },
+              {
+                "path": "arch/wasm/kernel/syscall.c",
+                "baseSha256": "efb3dd9977a0b4b27a1436142dff83c554d33b9929f9dc48a67845d6c47f8435",
+                "patchedSha256": "16d21fc903ef093d778b771a0a80871c0cfe562d2650870fe06fd7d05c1b4b8a"
+              }
+            ]
+          },
+          "abi": {
+            "interruptExport": "interrupt_user",
+            "signature": "() -> ()",
+            "dispatch": "canonical single executor, active user module only",
+            "blocking": "may suspend in real Linux scheduling; returns to the same task and image",
+            "nonSyscallNumber": -1,
+            "unsupportedFirstGate": [
+              "signal callbacks",
+              "user-originated exec replacement",
+              "kernel preemption",
+              "multiple logical CPUs"
+            ],
+            "threadInfo": {
+              "runningCpu": {
+                "offset": 16,
+                "type": "i32"
+              },
+              "execCount": {
+                "offset": 32,
+                "type": "u32"
+              },
+              "inUserContext": {
+                "offset": 36,
+                "type": "u8",
+                "size": 1
+              },
+              "verifiedBy": "compile-time static assertions in the pinned patch"
+            }
+          },
+          "toolchain": {
+            "descriptorSha256": "e0e02d910a27f5600acd18654580cdeb33c556c3acace87d6c64f1a740950157",
+            "archiveSha256": "52640dde13599bf127a95499e61d6d640256119456d1af8897ab6725bcf3d89c",
+            "freshArchiveExtraction": true,
+            "compilerSha256": "30526c225dad03d986faf9051d1c24883b62682c6e7581f3efbf218adb92267e",
+            "linkerSha256": "9c34c92208291bf707af894764a0f1d5513af30191ed4bbb3cf9b114dba064a4"
+          },
+          "hostCompilerVersion": "gcc (Debian 14.2.0-19) 14.2.0",
+          "makeVersion": "GNU Make 4.4.1",
+          "normalizedEnvironment": {
+            "SOURCE_DATE_EPOCH": "0",
+            "KBUILD_BUILD_TIMESTAMP": "1970-01-01T00:00:00Z",
+            "KBUILD_BUILD_USER": "chronolog",
+            "KBUILD_BUILD_HOST": "chronolog",
+            "KBUILD_BUILD_VERSION": "1",
+            "LC_ALL": "C",
+            "TZ": "UTC"
+          },
+          "sourceValidation": {
+            "exactBaseAndPatchedTree": true,
+            "noWorktreeChangesBeyondPinnedIndex": true,
+            "noUntrackedOrIgnoredFiles": true,
+            "checkedBeforeAndAfterBuild": true,
+            "originalCheckoutUnmodified": true
+          },
+          "buildIsolation": {
+            "freshSourceDirectory": true,
+            "freshOutputDirectory": true,
+            "freshHostToolExtraction": true,
+            "disabledHostTools": {
+              "RUSTC": "false",
+              "BINDGEN": "false",
+              "PAHOLE": "false"
+            }
+          },
+          "configuration": {
+            "name": "defconfig",
+            "sha256": "312e215d2e65785a9e8666cbe2729ee0974cac0c92e19f6c16f600da4aaee290",
+            "localVersion": "-chronolog-preemption",
+            "contextTrackingUser": false,
+            "userContextTrackingQualified": false
+          },
+          "buildWorkaround": {
+            "generatedCopyOf": "arch/wasm/scripts/sections.pl",
+            "sha256": "49e4b8812f2a37b4381b8bc6240dfef99d622ab2e3bcbc5ff45cd584fd0db3f1",
+            "sourceModified": false
+          },
+          "customSections": {
+            ".linux.sections": {
+              "sha256": "aeecdc5439fb3f7502e52a0d2e1032f0fca2aa94384aabbb10e619ccb32e27fa",
+              "size": 684
+            },
+            ".linux.initramfs": {
+              "sha256": "0735e8cce5a602ba322a266a62f2c3fa6529bfcab819b3ae888d1cec46966afe",
+              "size": 512
+            }
+          },
+          "artifact": {
+            "sha256": "d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c",
+            "size": 5897157,
+            "imports": [
+              "env.memory:memory",
+              "kernel.breakpoint:function",
+              "kernel.return_address:function",
+              "user.compile_begin:function",
+              "user.compile_write:function",
+              "user.compile_end:function",
+              "user.instantiate:function",
+              "user.compile_abort:function",
+              "kernel.boot_console_write:function",
+              "kernel.boot_console_close:function",
+              "user.switch_entry:function",
+              "kernel.get_now_nsec:function",
+              "user.unwind:function",
+              "kernel.halt_worker:function",
+              "kernel.spawn_worker:function",
+              "user.call:function",
+              "user.write:function",
+              "user.read:function",
+              "boot.get_initramfs:function",
+              "boot.get_devicetree:function",
+              "kernel.terminate_machine:function",
+              "user.call_siginfo_handler:function",
+              "user.call_signal_handler:function",
+              "kernel.get_stacktrace:function",
+              "user.write_zeroes:function",
+              "user.futex_atomic_cmpxchg:function",
+              "user.futex_atomic_op:function",
+              "kernel.run_on_main:function",
+              "virtio.setup:function",
+              "virtio.reset:function",
+              "virtio.enable_vring:function",
+              "virtio.notify:function",
+              "virtio.disable_vring:function",
+              "virtio.set_features:function"
+            ],
+            "exports": [
+              "__indirect_function_table:table",
+              "trigger_irq_for_cpu:function",
+              "trigger_irq:function",
+              "interrupt_user:function",
+              "boot:function",
+              "copy_siginfo:function",
+              "clear_siginfo:function",
+              "syscall:function",
+              "get_thread_area:function"
+            ]
+          },
+          "qualifications": {
+            "kernelCompiled": true,
+            "transparentPreemptionExecuted": false,
+            "signalCallbacks": false,
+            "execRetirement": false
+          }
+        },
+        "kernel": {
+          "sha256": "d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c",
+          "size": 5897157,
+          "export": "interrupt_user",
+          "signature": "() -> ()"
+        },
+        "compilerSha256": "30526c225dad03d986faf9051d1c24883b62682c6e7581f3efbf218adb92267e",
+        "linkerSha256": "9c34c92208291bf707af894764a0f1d5513af30191ed4bbb3cf9b114dba064a4",
+        "user": {
+          "sha256": "4c27862977b365de5bdeb7fb2ac136ea1ea2d6a8c1deff95c013fea3e9b37adc",
+          "size": 505,
+          "sourceSha256": "8900fab079f626fa8aca45089818ae23e340176be172b254b5612770e642aed0",
+          "stateAddress": 1024,
+          "stateWords": [
+            "parentReady",
+            "parentSpins",
+            "childStarted",
+            "childWork",
+            "childDone",
+            "clonePid"
+          ],
+          "childIterations": 65536,
+          "privateMemory": true,
+          "endlessParent": true,
+          "flags": [
+            "--target=wasm32-unknown-unknown",
+            "-std=c11",
+            "-O2",
+            "-g0",
+            "-fno-ident",
+            "-ffreestanding",
+            "-nostdlib",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-matomics",
+            "-mbulk-memory",
+            "-Wl,--no-entry",
+            "-Wl,--import-memory",
+            "-Wl,--shared-memory",
+            "-Wl,--max-memory=16777216",
+            "-Wl,--export-table",
+            "-Wl,--table-base=3",
+            "-Wl,-z,stack-size=65536",
+            "-Wl,--strip-all"
+          ]
+        },
+        "initcpio": {
+          "sha256": "f9c2332f1f38960026b56d262cd99bd509a5676b10db1f2d1c90b4f412885e21",
+          "size": 748
+        }
+      },
+      "sourceFiles": [
+        {
+          "path": "experiments/linux-wasm/kernel-private-preemption-fixture.mjs",
+          "sha256": "fd102fb603b6e38072880a2a2f80ec6ae7ae7a76156efb87bc4790ee7ceb5eaa",
+          "size": 7610
+        },
+        {
+          "path": "experiments/linux-wasm/private-preemption-probe.c",
+          "sha256": "8900fab079f626fa8aca45089818ae23e340176be172b254b5612770e642aed0",
+          "size": 1576
+        },
+        {
+          "path": "experiments/linux-wasm/preemption-source-lock.json",
+          "sha256": "7d95462043e4990a999090931bb8be71ede48f641c96bc000a808bfde5cd7072",
+          "size": 2999
+        },
+        {
+          "path": "experiments/linux-wasm/source-lock.json",
+          "sha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
+          "size": 3808
+        },
+        {
+          "path": "experiments/linux-wasm/preemption-kernel.patch",
+          "sha256": "ab10547fb6ae2879d540c10c64fbd1536bce8670952fec35a7ba83cc555878b2",
+          "size": 13061
+        },
+        {
+          "path": "experiments/linux-wasm/kernel-preemption-build.mjs",
+          "sha256": "e8c1cf2cdb2569be1fa3d534be877356dc148f89b38ca20977167127c4b07106",
+          "size": 13921
+        },
+        {
+          "path": "packages/wasm-apps/toolchain.json",
+          "sha256": "e0e02d910a27f5600acd18654580cdeb33c556c3acace87d6c64f1a740950157",
+          "size": 1003
+        },
+        {
+          "path": "experiments/linux-wasm/preemption-kernel-observed-result.json",
+          "sha256": "1e240545ada0f8e6f5bcc63a67be62516090a579d9f2806ff2e88e85e2579b1d",
+          "size": 7460
+        }
+      ],
+      "buildRecordSha256": "a5eeafae656c4b90a944e8b8273ba98a7fa2cac1e361b4d1fe722fc3eded8d41",
+      "buildRecordBase64": "ewogICJmb3JtYXQiOiAiY2hyb25vbG9nLWxpbnV4LXdhc20tcHJlZW1wdGlvbi1rZXJuZWwtYnVpbGQvdjEiLAogICJzb3VyY2VQcm92ZW5hbmNlIjogewogICAgImNvbW1pdCI6ICI5ZTVlZTA2MGE0YmQ2ZjJjY2I1ZGI2MGU3YTJhZTg4MTMwNWU0MGE1IiwKICAgICJiYXNlVHJlZSI6ICJkODQyNDZkNDFiMWNjY2VmMjRiYmYzODQwZjk2YTNhYWQ4OTkzYzc3IiwKICAgICJwYXRjaGVkVHJlZSI6ICIwMWVjM2Q3YWJhOGUyOGU4YTcyMTZjMmVjMjY3ODZmYWFiYzRmNWU5IiwKICAgICJwYXRjaFNoYTI1NiI6ICJhYjEwNTQ3ZmI2YWUyODc5ZDU0MGMxMGM2NGZiZDE1MzZiY2U4NjcwOTUyZmVjMzVhN2JhODNjYzU1NTg3OGIyIiwKICAgICJzb3VyY2VMb2NrU2hhMjU2IjogIjdkOTU0NjIwNDNlNDk5MGE5OTkwOTA5MzFiYjhiZTcxZWRlNDhmNjQxYzk2YmMwMDBhODA4YmZkZTVjZDcwNzIiLAogICAgImJhc2VTb3VyY2VMb2NrU2hhMjU2IjogImE5MTRiMDVlMWNkNWUwNGM2N2NiNjg4MTQ4Y2NhZjIxMjdjZTAwZDVkZjU4NGU3MTM3MDlhNWViMThlZjAzYTUiLAogICAgInJlY2lwZVNoYTI1NiI6ICJlOGMxY2YyY2RiMjU2OWJlMWZhM2Q1MzRiZTg3NzM1NmRjMTQ4Zjg5YjM4Y2EyMDk3NzE2NzEyN2M0YjA3MTA2IiwKICAgICJwYXRjaGVkRmlsZXMiOiBbCiAgICAgIHsKICAgICAgICAicGF0aCI6ICJhcmNoL3dhc20vaW5jbHVkZS9hc20vdGhyZWFkX2luZm8uaCIsCiAgICAgICAgImJhc2VTaGEyNTYiOiAiNmZjN2E5ODA0NmMzZWNmYzlkODNiMGNjZmYyM2JiNDNkODk3NTI3NDRiN2Q1MjhjYjdjYjYzYjU1Mjc5MjA4NyIsCiAgICAgICAgInBhdGNoZWRTaGEyNTYiOiAiNDIzMjA5M2I5MDNkZjM1YjM4ZDFiN2RkNzk0MGU5NThmZThmMWUyMjI4ZjdhNjIxYjMwNzQ2Y2IzZWVjM2MwOSIKICAgICAgfSwKICAgICAgewogICAgICAgICJwYXRoIjogImFyY2gvd2FzbS9pbmNsdWRlL2FzbS91c2VyX2VudHJ5LmgiLAogICAgICAgICJiYXNlU2hhMjU2IjogbnVsbCwKICAgICAgICAicGF0Y2hlZFNoYTI1NiI6ICIyMDJjNGFlNTNiNWU1YTUxY2ViOWIxMjkzZDJkZmRjZjMxNmEzNTc5MmJjYWUyYTc3Y2MzM2Q2MWQzNDQzMDU0IgogICAgICB9LAogICAgICB7CiAgICAgICAgInBhdGgiOiAiYXJjaC93YXNtL2tlcm5lbC9pcnEuYyIsCiAgICAgICAgImJhc2VTaGEyNTYiOiAiZTZmYTMwODcwYjUzMGZmYzZjYTgyYzQyYjk4YTcxY2I2YjY5ZjhlOTIxMzhhMmRhNzUzNGJkYmFjZTcxZmE3YyIsCiAgICAgICAgInBhdGNoZWRTaGEyNTYiOiAiNDViNTRhMzViNDY3OWZjYTA1YTAxNDJiMWIxNWM3OWFmY2RjZjhmNTcyOTRkNzhjNjlkODg0MThjMmFkMWEyYyIKICAgICAgfSwKICAgICAgewogICAgICAgICJwYXRoIjogImFyY2gvd2FzbS9rZXJuZWwvcHJvY2Vzcy5jIiwKICAgICAgICAiYmFzZVNoYTI1NiI6ICI5MjMwYzA3ZTAzYTA4MzNiMzg2ODI0ZTBiMTMzYzk4ZDk5YWExNTM0MDlhZmZlNzRhYzgzMzYzNmJkOThhNmM1IiwKICAgICAgICAicGF0Y2hlZFNoYTI1NiI6ICIwNDMyNmZjMjkzZTdkMWI5ZGE3NGVlMWExNmM4MGRkNmY2NTI0NzBkZmMwZGYzMmI5M2Y5YjUzNDQyYTdkNTYwIgogICAgICB9LAogICAgICB7CiAgICAgICAgInBhdGgiOiAiYXJjaC93YXNtL2tlcm5lbC9zaWduYWwuYyIsCiAgICAgICAgImJhc2VTaGEyNTYiOiAiNjAzYmU2MDFhMzFiNWNlMzIxMzJmMzlhY2FmOTMzNWE4ZDY4NWIxNjMxMWMwZDRlZmExYjllMDVhNGIyOWVkOCIsCiAgICAgICAgInBhdGNoZWRTaGEyNTYiOiAiZTJmZjkzOWViMWQ0YWJkNDc2MDI3ZWJlODFiNjhiMWRlYTgwMjA3Nzk3N2Y5YjIxNmQ2NTliYjM5ZjY0OTgzZSIKICAgICAgfSwKICAgICAgewogICAgICAgICJwYXRoIjogImFyY2gvd2FzbS9rZXJuZWwvc3lzY2FsbC5jIiwKICAgICAgICAiYmFzZVNoYTI1NiI6ICJlZmIzZGQ5OTc3YTBiNGIyN2ExNDM2MTQyZGZmODNjNTU0ZDMzYjk5MjlmOWRjNDhhNjc4NDVkNmM0N2Y4NDM1IiwKICAgICAgICAicGF0Y2hlZFNoYTI1NiI6ICIxNmQyMWZjOTAzZWYwOTNkNzc4Yjc3MWEwYTgwODcxYzBjZmU1NjJkMjY1MDg3MGZlMDZmZDdkMDVjMWI0YjhhIgogICAgICB9CiAgICBdCiAgfSwKICAiYWJpIjogewogICAgImludGVycnVwdEV4cG9ydCI6ICJpbnRlcnJ1cHRfdXNlciIsCiAgICAic2lnbmF0dXJlIjogIigpIC0+ICgpIiwKICAgICJkaXNwYXRjaCI6ICJjYW5vbmljYWwgc2luZ2xlIGV4ZWN1dG9yLCBhY3RpdmUgdXNlciBtb2R1bGUgb25seSIsCiAgICAiYmxvY2tpbmciOiAibWF5IHN1c3BlbmQgaW4gcmVhbCBMaW51eCBzY2hlZHVsaW5nOyByZXR1cm5zIHRvIHRoZSBzYW1lIHRhc2sgYW5kIGltYWdlIiwKICAgICJub25TeXNjYWxsTnVtYmVyIjogLTEsCiAgICAidW5zdXBwb3J0ZWRGaXJzdEdhdGUiOiBbCiAgICAgICJzaWduYWwgY2FsbGJhY2tzIiwKICAgICAgInVzZXItb3JpZ2luYXRlZCBleGVjIHJlcGxhY2VtZW50IiwKICAgICAgImtlcm5lbCBwcmVlbXB0aW9uIiwKICAgICAgIm11bHRpcGxlIGxvZ2ljYWwgQ1BVcyIKICAgIF0sCiAgICAidGhyZWFkSW5mbyI6IHsKICAgICAgInJ1bm5pbmdDcHUiOiB7CiAgICAgICAgIm9mZnNldCI6IDE2LAogICAgICAgICJ0eXBlIjogImkzMiIKICAgICAgfSwKICAgICAgImV4ZWNDb3VudCI6IHsKICAgICAgICAib2Zmc2V0IjogMzIsCiAgICAgICAgInR5cGUiOiAidTMyIgogICAgICB9LAogICAgICAiaW5Vc2VyQ29udGV4dCI6IHsKICAgICAgICAib2Zmc2V0IjogMzYsCiAgICAgICAgInR5cGUiOiAidTgiLAogICAgICAgICJzaXplIjogMQogICAgICB9LAogICAgICAidmVyaWZpZWRCeSI6ICJjb21waWxlLXRpbWUgc3RhdGljIGFzc2VydGlvbnMgaW4gdGhlIHBpbm5lZCBwYXRjaCIKICAgIH0KICB9LAogICJ0b29sY2hhaW4iOiB7CiAgICAiZGVzY3JpcHRvclNoYTI1NiI6ICJlMGUwMmQ5MTBhMjdmNTYwMGFjZDE4NjU0NTgwY2RlYjMzYzU1NmMzYWNhY2U4N2Q2YzY0ZjFhNzQwOTUwMTU3IiwKICAgICJhcmNoaXZlU2hhMjU2IjogIjUyNjQwZGRlMTM1OTliZjEyN2E5NTQ5OWU2MWQ2ZDY0MDI1NjExOTQ1NmQxYWY4ODk3YWI2NzI1YmNmM2Q4OWMiLAogICAgImZyZXNoQXJjaGl2ZUV4dHJhY3Rpb24iOiB0cnVlLAogICAgImNvbXBpbGVyU2hhMjU2IjogIjMwNTI2YzIyNWRhZDAzZDk4NmZhZjkwNTFkMWMyNDg4M2I2MjY4MmM2ZTc1ODFmM2VmYmYyMThhZGI5MjI2N2UiLAogICAgImxpbmtlclNoYTI1NiI6ICI5YzM0YzkyMjA4MjkxYmY3MDdhZjg5NDc2NGEwZjFkNTUxM2FmMzAxOTFlZDRiYmIzY2Y5YjExNGRiYTA2NGE0IgogIH0sCiAgImhvc3RDb21waWxlclZlcnNpb24iOiAiZ2NjIChEZWJpYW4gMTQuMi4wLTE5KSAxNC4yLjAiLAogICJtYWtlVmVyc2lvbiI6ICJHTlUgTWFrZSA0LjQuMSIsCiAgIm5vcm1hbGl6ZWRFbnZpcm9ubWVudCI6IHsKICAgICJTT1VSQ0VfREFURV9FUE9DSCI6ICIwIiwKICAgICJLQlVJTERfQlVJTERfVElNRVNUQU1QIjogIjE5NzAtMDEtMDFUMDA6MDA6MDBaIiwKICAgICJLQlVJTERfQlVJTERfVVNFUiI6ICJjaHJvbm9sb2ciLAogICAgIktCVUlMRF9CVUlMRF9IT1NUIjogImNocm9ub2xvZyIsCiAgICAiS0JVSUxEX0JVSUxEX1ZFUlNJT04iOiAiMSIsCiAgICAiTENfQUxMIjogIkMiLAogICAgIlRaIjogIlVUQyIKICB9LAogICJzb3VyY2VWYWxpZGF0aW9uIjogewogICAgImV4YWN0QmFzZUFuZFBhdGNoZWRUcmVlIjogdHJ1ZSwKICAgICJub1dvcmt0cmVlQ2hhbmdlc0JleW9uZFBpbm5lZEluZGV4IjogdHJ1ZSwKICAgICJub1VudHJhY2tlZE9ySWdub3JlZEZpbGVzIjogdHJ1ZSwKICAgICJjaGVja2VkQmVmb3JlQW5kQWZ0ZXJCdWlsZCI6IHRydWUsCiAgICAib3JpZ2luYWxDaGVja291dFVubW9kaWZpZWQiOiB0cnVlCiAgfSwKICAiYnVpbGRJc29sYXRpb24iOiB7CiAgICAiZnJlc2hTb3VyY2VEaXJlY3RvcnkiOiB0cnVlLAogICAgImZyZXNoT3V0cHV0RGlyZWN0b3J5IjogdHJ1ZSwKICAgICJmcmVzaEhvc3RUb29sRXh0cmFjdGlvbiI6IHRydWUsCiAgICAiZGlzYWJsZWRIb3N0VG9vbHMiOiB7CiAgICAgICJSVVNUQyI6ICJmYWxzZSIsCiAgICAgICJCSU5ER0VOIjogImZhbHNlIiwKICAgICAgIlBBSE9MRSI6ICJmYWxzZSIKICAgIH0KICB9LAogICJjb25maWd1cmF0aW9uIjogewogICAgIm5hbWUiOiAiZGVmY29uZmlnIiwKICAgICJzaGEyNTYiOiAiMzEyZTIxNWQyZTY1Nzg1YTllODY2NmNiZTI3MjllZTA5NzRjYWMwYzkyZTE5ZjZjMTZmNjAwZGE0YWFlZTI5MCIsCiAgICAibG9jYWxWZXJzaW9uIjogIi1jaHJvbm9sb2ctcHJlZW1wdGlvbiIsCiAgICAiY29udGV4dFRyYWNraW5nVXNlciI6IGZhbHNlLAogICAgInVzZXJDb250ZXh0VHJhY2tpbmdRdWFsaWZpZWQiOiBmYWxzZQogIH0sCiAgImJ1aWxkV29ya2Fyb3VuZCI6IHsKICAgICJnZW5lcmF0ZWRDb3B5T2YiOiAiYXJjaC93YXNtL3NjcmlwdHMvc2VjdGlvbnMucGwiLAogICAgInNoYTI1NiI6ICI0OWU0Yjg4MTJmMmEzN2I0MzgxYjhiYzYyNDBkZmVmOTlkNjIyYWIyZTNiY2JjNWZmNDVjZDU4NGZkMGRiM2YxIiwKICAgICJzb3VyY2VNb2RpZmllZCI6IGZhbHNlCiAgfSwKICAiY3VzdG9tU2VjdGlvbnMiOiB7CiAgICAiLmxpbnV4LnNlY3Rpb25zIjogewogICAgICAic2hhMjU2IjogImFlZWNkYzU0MzlmYjNmNzUwMmU1MmEwZDJlMTAzMmYwZmNhMmFhOTQzODRhYWJiYjEwZTYxOWNjYjMyZTI3ZmEiLAogICAgICAic2l6ZSI6IDY4NAogICAgfSwKICAgICIubGludXguaW5pdHJhbWZzIjogewogICAgICAic2hhMjU2IjogIjA3MzVlOGNjZTVhNjAyYmEzMjJhMjY2YTYyZjJjM2ZhNjUyOWJmY2FiODE5YjNhZTg4OGQxY2VjNDY5NjZhZmUiLAogICAgICAic2l6ZSI6IDUxMgogICAgfQogIH0sCiAgImFydGlmYWN0IjogewogICAgInNoYTI1NiI6ICJkN2QzMmZlNTdjNjE2YjUxZDUwMzE3ZWIxNjVmZDY0Y2M4Njc5NTc5ZTE2YjMwNzkzYTdkYWQxY2FkNTVmZDNjIiwKICAgICJzaXplIjogNTg5NzE1NywKICAgICJpbXBvcnRzIjogWwogICAgICAiZW52Lm1lbW9yeTptZW1vcnkiLAogICAgICAia2VybmVsLmJyZWFrcG9pbnQ6ZnVuY3Rpb24iLAogICAgICAia2VybmVsLnJldHVybl9hZGRyZXNzOmZ1bmN0aW9uIiwKICAgICAgInVzZXIuY29tcGlsZV9iZWdpbjpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLmNvbXBpbGVfd3JpdGU6ZnVuY3Rpb24iLAogICAgICAidXNlci5jb21waWxlX2VuZDpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLmluc3RhbnRpYXRlOmZ1bmN0aW9uIiwKICAgICAgInVzZXIuY29tcGlsZV9hYm9ydDpmdW5jdGlvbiIsCiAgICAgICJrZXJuZWwuYm9vdF9jb25zb2xlX3dyaXRlOmZ1bmN0aW9uIiwKICAgICAgImtlcm5lbC5ib290X2NvbnNvbGVfY2xvc2U6ZnVuY3Rpb24iLAogICAgICAidXNlci5zd2l0Y2hfZW50cnk6ZnVuY3Rpb24iLAogICAgICAia2VybmVsLmdldF9ub3dfbnNlYzpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLnVud2luZDpmdW5jdGlvbiIsCiAgICAgICJrZXJuZWwuaGFsdF93b3JrZXI6ZnVuY3Rpb24iLAogICAgICAia2VybmVsLnNwYXduX3dvcmtlcjpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLmNhbGw6ZnVuY3Rpb24iLAogICAgICAidXNlci53cml0ZTpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLnJlYWQ6ZnVuY3Rpb24iLAogICAgICAiYm9vdC5nZXRfaW5pdHJhbWZzOmZ1bmN0aW9uIiwKICAgICAgImJvb3QuZ2V0X2RldmljZXRyZWU6ZnVuY3Rpb24iLAogICAgICAia2VybmVsLnRlcm1pbmF0ZV9tYWNoaW5lOmZ1bmN0aW9uIiwKICAgICAgInVzZXIuY2FsbF9zaWdpbmZvX2hhbmRsZXI6ZnVuY3Rpb24iLAogICAgICAidXNlci5jYWxsX3NpZ25hbF9oYW5kbGVyOmZ1bmN0aW9uIiwKICAgICAgImtlcm5lbC5nZXRfc3RhY2t0cmFjZTpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLndyaXRlX3plcm9lczpmdW5jdGlvbiIsCiAgICAgICJ1c2VyLmZ1dGV4X2F0b21pY19jbXB4Y2hnOmZ1bmN0aW9uIiwKICAgICAgInVzZXIuZnV0ZXhfYXRvbWljX29wOmZ1bmN0aW9uIiwKICAgICAgImtlcm5lbC5ydW5fb25fbWFpbjpmdW5jdGlvbiIsCiAgICAgICJ2aXJ0aW8uc2V0dXA6ZnVuY3Rpb24iLAogICAgICAidmlydGlvLnJlc2V0OmZ1bmN0aW9uIiwKICAgICAgInZpcnRpby5lbmFibGVfdnJpbmc6ZnVuY3Rpb24iLAogICAgICAidmlydGlvLm5vdGlmeTpmdW5jdGlvbiIsCiAgICAgICJ2aXJ0aW8uZGlzYWJsZV92cmluZzpmdW5jdGlvbiIsCiAgICAgICJ2aXJ0aW8uc2V0X2ZlYXR1cmVzOmZ1bmN0aW9uIgogICAgXSwKICAgICJleHBvcnRzIjogWwogICAgICAiX19pbmRpcmVjdF9mdW5jdGlvbl90YWJsZTp0YWJsZSIsCiAgICAgICJ0cmlnZ2VyX2lycV9mb3JfY3B1OmZ1bmN0aW9uIiwKICAgICAgInRyaWdnZXJfaXJxOmZ1bmN0aW9uIiwKICAgICAgImludGVycnVwdF91c2VyOmZ1bmN0aW9uIiwKICAgICAgImJvb3Q6ZnVuY3Rpb24iLAogICAgICAiY29weV9zaWdpbmZvOmZ1bmN0aW9uIiwKICAgICAgImNsZWFyX3NpZ2luZm86ZnVuY3Rpb24iLAogICAgICAic3lzY2FsbDpmdW5jdGlvbiIsCiAgICAgICJnZXRfdGhyZWFkX2FyZWE6ZnVuY3Rpb24iCiAgICBdCiAgfSwKICAicXVhbGlmaWNhdGlvbnMiOiB7CiAgICAia2VybmVsQ29tcGlsZWQiOiB0cnVlLAogICAgInRyYW5zcGFyZW50UHJlZW1wdGlvbkV4ZWN1dGVkIjogZmFsc2UsCiAgICAic2lnbmFsQ2FsbGJhY2tzIjogZmFsc2UsCiAgICAiZXhlY1JldGlyZW1lbnQiOiBmYWxzZQogIH0KfQo=",
+      "buildRecord": {
+        "format": "chronolog-linux-wasm-preemption-kernel-build/v1",
+        "sourceProvenance": {
+          "commit": "9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5",
+          "baseTree": "d84246d41b1cccef24bbf3840f96a3aad8993c77",
+          "patchedTree": "01ec3d7aba8e28e8a7216c2ec26786faabc4f5e9",
+          "patchSha256": "ab10547fb6ae2879d540c10c64fbd1536bce8670952fec35a7ba83cc555878b2",
+          "sourceLockSha256": "7d95462043e4990a999090931bb8be71ede48f641c96bc000a808bfde5cd7072",
+          "baseSourceLockSha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
+          "recipeSha256": "e8c1cf2cdb2569be1fa3d534be877356dc148f89b38ca20977167127c4b07106",
+          "patchedFiles": [
+            {
+              "path": "arch/wasm/include/asm/thread_info.h",
+              "baseSha256": "6fc7a98046c3ecfc9d83b0ccff23bb43d89752744b7d528cb7cb63b552792087",
+              "patchedSha256": "4232093b903df35b38d1b7dd7940e958fe8f1e2228f7a621b30746cb3eec3c09"
+            },
+            {
+              "path": "arch/wasm/include/asm/user_entry.h",
+              "baseSha256": null,
+              "patchedSha256": "202c4ae53b5e5a51ceb9b1293d2dfdcf316a35792bcae2a77cc33d61d3443054"
+            },
+            {
+              "path": "arch/wasm/kernel/irq.c",
+              "baseSha256": "e6fa30870b530ffc6ca82c42b98a71cb6b69f8e92138a2da7534bdbace71fa7c",
+              "patchedSha256": "45b54a35b4679fca05a0142b1b15c79afcdcf8f57294d78c69d88418c2ad1a2c"
+            },
+            {
+              "path": "arch/wasm/kernel/process.c",
+              "baseSha256": "9230c07e03a0833b386824e0b133c98d99aa153409affe74ac833636bd98a6c5",
+              "patchedSha256": "04326fc293e7d1b9da74ee1a16c80dd6f652470dfc0df32b93f9b53442a7d560"
+            },
+            {
+              "path": "arch/wasm/kernel/signal.c",
+              "baseSha256": "603be601a31b5ce32132f39acaf9335a8d685b16311c0d4efa1b9e05a4b29ed8",
+              "patchedSha256": "e2ff939eb1d4abd476027ebe81b68b1dea802077977f9b216d659bb39f64983e"
+            },
+            {
+              "path": "arch/wasm/kernel/syscall.c",
+              "baseSha256": "efb3dd9977a0b4b27a1436142dff83c554d33b9929f9dc48a67845d6c47f8435",
+              "patchedSha256": "16d21fc903ef093d778b771a0a80871c0cfe562d2650870fe06fd7d05c1b4b8a"
+            }
+          ]
+        },
+        "abi": {
+          "interruptExport": "interrupt_user",
+          "signature": "() -> ()",
+          "dispatch": "canonical single executor, active user module only",
+          "blocking": "may suspend in real Linux scheduling; returns to the same task and image",
+          "nonSyscallNumber": -1,
+          "unsupportedFirstGate": [
+            "signal callbacks",
+            "user-originated exec replacement",
+            "kernel preemption",
+            "multiple logical CPUs"
+          ],
+          "threadInfo": {
+            "runningCpu": {
+              "offset": 16,
+              "type": "i32"
+            },
+            "execCount": {
+              "offset": 32,
+              "type": "u32"
+            },
+            "inUserContext": {
+              "offset": 36,
+              "type": "u8",
+              "size": 1
+            },
+            "verifiedBy": "compile-time static assertions in the pinned patch"
+          }
+        },
+        "toolchain": {
+          "descriptorSha256": "e0e02d910a27f5600acd18654580cdeb33c556c3acace87d6c64f1a740950157",
+          "archiveSha256": "52640dde13599bf127a95499e61d6d640256119456d1af8897ab6725bcf3d89c",
+          "freshArchiveExtraction": true,
+          "compilerSha256": "30526c225dad03d986faf9051d1c24883b62682c6e7581f3efbf218adb92267e",
+          "linkerSha256": "9c34c92208291bf707af894764a0f1d5513af30191ed4bbb3cf9b114dba064a4"
+        },
+        "hostCompilerVersion": "gcc (Debian 14.2.0-19) 14.2.0",
+        "makeVersion": "GNU Make 4.4.1",
+        "normalizedEnvironment": {
+          "SOURCE_DATE_EPOCH": "0",
+          "KBUILD_BUILD_TIMESTAMP": "1970-01-01T00:00:00Z",
+          "KBUILD_BUILD_USER": "chronolog",
+          "KBUILD_BUILD_HOST": "chronolog",
+          "KBUILD_BUILD_VERSION": "1",
+          "LC_ALL": "C",
+          "TZ": "UTC"
+        },
+        "sourceValidation": {
+          "exactBaseAndPatchedTree": true,
+          "noWorktreeChangesBeyondPinnedIndex": true,
+          "noUntrackedOrIgnoredFiles": true,
+          "checkedBeforeAndAfterBuild": true,
+          "originalCheckoutUnmodified": true
+        },
+        "buildIsolation": {
+          "freshSourceDirectory": true,
+          "freshOutputDirectory": true,
+          "freshHostToolExtraction": true,
+          "disabledHostTools": {
+            "RUSTC": "false",
+            "BINDGEN": "false",
+            "PAHOLE": "false"
+          }
+        },
+        "configuration": {
+          "name": "defconfig",
+          "sha256": "312e215d2e65785a9e8666cbe2729ee0974cac0c92e19f6c16f600da4aaee290",
+          "localVersion": "-chronolog-preemption",
+          "contextTrackingUser": false,
+          "userContextTrackingQualified": false
+        },
+        "buildWorkaround": {
+          "generatedCopyOf": "arch/wasm/scripts/sections.pl",
+          "sha256": "49e4b8812f2a37b4381b8bc6240dfef99d622ab2e3bcbc5ff45cd584fd0db3f1",
+          "sourceModified": false
+        },
+        "customSections": {
+          ".linux.sections": {
+            "sha256": "aeecdc5439fb3f7502e52a0d2e1032f0fca2aa94384aabbb10e619ccb32e27fa",
+            "size": 684
+          },
+          ".linux.initramfs": {
+            "sha256": "0735e8cce5a602ba322a266a62f2c3fa6529bfcab819b3ae888d1cec46966afe",
+            "size": 512
+          }
+        },
+        "artifact": {
+          "sha256": "d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c",
+          "size": 5897157,
+          "imports": [
+            "env.memory:memory",
+            "kernel.breakpoint:function",
+            "kernel.return_address:function",
+            "user.compile_begin:function",
+            "user.compile_write:function",
+            "user.compile_end:function",
+            "user.instantiate:function",
+            "user.compile_abort:function",
+            "kernel.boot_console_write:function",
+            "kernel.boot_console_close:function",
+            "user.switch_entry:function",
+            "kernel.get_now_nsec:function",
+            "user.unwind:function",
+            "kernel.halt_worker:function",
+            "kernel.spawn_worker:function",
+            "user.call:function",
+            "user.write:function",
+            "user.read:function",
+            "boot.get_initramfs:function",
+            "boot.get_devicetree:function",
+            "kernel.terminate_machine:function",
+            "user.call_siginfo_handler:function",
+            "user.call_signal_handler:function",
+            "kernel.get_stacktrace:function",
+            "user.write_zeroes:function",
+            "user.futex_atomic_cmpxchg:function",
+            "user.futex_atomic_op:function",
+            "kernel.run_on_main:function",
+            "virtio.setup:function",
+            "virtio.reset:function",
+            "virtio.enable_vring:function",
+            "virtio.notify:function",
+            "virtio.disable_vring:function",
+            "virtio.set_features:function"
+          ],
+          "exports": [
+            "__indirect_function_table:table",
+            "trigger_irq_for_cpu:function",
+            "trigger_irq:function",
+            "interrupt_user:function",
+            "boot:function",
+            "copy_siginfo:function",
+            "clear_siginfo:function",
+            "syscall:function",
+            "get_thread_area:function"
+          ]
+        },
+        "qualifications": {
+          "kernelCompiled": true,
+          "transparentPreemptionExecuted": false,
+          "signalCallbacks": false,
+          "execRetirement": false
+        }
+      },
+      "buildRecordSemanticSha256": "b2dcb93434ad04827aff9cf328e4228c028c701bc6ebc2e0f3d53ec737b698f0",
+      "configurationSha256": "312e215d2e65785a9e8666cbe2729ee0974cac0c92e19f6c16f600da4aaee290"
+    },
+    "compilerSources": [
+      {
+        "path": "tools/prototypes/compile-native-wasm-continuation.ts",
+        "hash": "8602b271eede2470412a088fef57e35bb506a0ac1d07da935a5cab2206ee41ab"
+      },
+      {
+        "path": "packages/materializer/src/wasm-instrumentation.ts",
+        "hash": "0cf1e500539ddd8ea6b318e0d2ef6e04171cb9bf4c58fda398f0f28ee41ffd01"
+      },
+      {
+        "path": "packages/canonical/src/bytes.ts",
+        "hash": "bd8f147ec60306e996107b8e3a4d4a2fa202be69f2aedaa328bf7f84216e6b2b"
+      },
+      {
+        "path": "packages/canonical/src/cbor.ts",
+        "hash": "e0b9cdaf18c6806e5f960d40856a8fe77ad1f00b81cb86da19d7fa0d1487375f"
+      },
+      {
+        "path": "packages/canonical/src/errors.ts",
+        "hash": "f0ceb062fd05a18df03d0a307feb1981d9bcf6a809a8d1ef2c29745a001f7405"
+      },
+      {
+        "path": "packages/canonical/src/hash.ts",
+        "hash": "f827076e77ddc7a3565fb79bada33c3633ec54f6aaa905a4dc42a061ba852b22"
+      },
+      {
+        "path": "packages/canonical/src/index.ts",
+        "hash": "8ec4903c3d2e7fbac7f8b5438744a17f54127748178d613934ad9063b5f399e7"
+      },
+      {
+        "path": "packages/canonical/src/json-limits.ts",
+        "hash": "d01ef3a79a9158e7a4b8745eb2427c252bb89e37a78cb2304b967c80a514d327"
+      },
+      {
+        "path": "packages/canonical/src/perf.ts",
+        "hash": "a0e5e2b918a846fabbf5996be21a656378037da9c6156a26123414341e31f198"
+      },
+      {
+        "path": "packages/canonical/src/schema.ts",
+        "hash": "61883f585b35191ff323843b7074578c6d9fe82eeb8f0ed308f101c11ca40a2a"
+      },
+      {
+        "path": "packages/canonical/src/strings.ts",
+        "hash": "a22148b928a08e525adb59beb9d02098268dbbab1a76a49933f3378474d7a859"
+      },
+      {
+        "path": "packages/canonical/src/sync-hash.ts",
+        "hash": "298c93de3dd5537753591fab79ab545004fdf242671430a19c45a76eaf16b968"
+      },
+      {
+        "path": "packages/canonical/package.json",
+        "hash": "3bc65252d4550054467b43dcab649d7ef8818b4b179d2cc3a7ec7a4c365423e7"
+      },
+      {
+        "path": "package.json",
+        "hash": "6eb84709dd3e830057a06ce17fea14920795e5b956066d974b50ec1838902083"
+      },
+      {
+        "path": "pnpm-lock.yaml",
+        "hash": "452e09bdaf225442731b09c8b1b82ddf79b8d3e6c66e748419346bbfa12c3db6"
+      },
+      {
+        "path": "tsconfig.json",
+        "hash": "6ea24a46e9b905586485922628f0c266c9b6339613d2458bd99deafc9caaa716"
+      },
+      {
+        "path": "tsconfig.base.json",
+        "hash": "1471f99b962ec4b734ee436b7e024cd9909c133a47db4b0ed45986fafe7c9e08"
+      }
+    ],
+    "limits": {
+      "kernel": {
+        "maxMemoryBytes": 33554432,
+        "stackMemoryBytes": 1048576,
+        "constructorFuelLimit": 2000000
+      },
+      "user": {
+        "maxMemoryBytes": 16777216,
+        "stackMemoryBytes": 262144,
+        "constructorFuelLimit": 100000
+      }
+    },
+    "programs": {
+      "kernel": {
+        "transform": "chronolog-native-continuation-experiment/v1",
+        "sourceHash": "d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c",
+        "hash": "54940a4ac3a7f4116d413da827c9740edf5ab10f4b73e9baa5162348e9375e52",
+        "size": 30969523,
+        "maxMemoryBytes": 33554432,
+        "maxFuelDebit": 67108863,
+        "meteringSites": 116106,
+        "unpolledStartFunctionIndex": 39,
+        "constructorFuelLimit": 2000000,
+        "stackPages": 16,
+        "stackExport": "__chronolog_native_stack",
+        "pollEnabledExport": "__chronolog_native_poll_enabled",
+        "fuelImport": {
+          "module": "chronolog_native_continuation",
+          "name": "fuel"
+        },
+        "depthImport": {
+          "module": "chronolog_native_continuation",
+          "name": "depth"
+        },
+        "pollImport": {
+          "module": "chronolog_native_continuation",
+          "name": "poll"
+        },
+        "globals": [
+          "__chronolog_native_saved_0",
+          "__chronolog_native_saved_1",
+          "__chronolog_native_saved_4",
+          "__chronolog_native_saved_5",
+          "__chronolog_native_saved_6",
+          "__chronolog_native_saved_7",
+          "__chronolog_native_saved_8",
+          "__chronolog_native_saved_11",
+          "__chronolog_native_saved_12"
+        ],
+        "mutable": [
+          {
+            "internal": "__stack_pointer",
+            "exported": "__chronolog_native_original_0_5f5f737461636b5f706f696e746572"
+          },
+          {
+            "internal": "__tls_base",
+            "exported": "__chronolog_native_original_1_5f5f746c735f62617365"
+          },
+          {
+            "internal": "current_cpu",
+            "exported": "__chronolog_native_original_4_63757272656e745f637075"
+          },
+          {
+            "internal": "current_task",
+            "exported": "__chronolog_native_original_5_63757272656e745f7461736b"
+          },
+          {
+            "internal": "thread_done",
+            "exported": "__chronolog_native_original_6_7468726561645f646f6e65"
+          }
+        ],
+        "normalizedHash": "5b56223c780bc3f9f627029130168888f7e1cc788ebec86b296fe1dabab94fb6",
+        "file": "kernel-auto-kernel.wasm"
+      },
+      "user": {
+        "transform": "chronolog-native-continuation-experiment/v1",
+        "sourceHash": "4c27862977b365de5bdeb7fb2ac136ea1ea2d6a8c1deff95c013fea3e9b37adc",
+        "hash": "d03bca92df91cad8549605eea54c5e2b8954eedadf15cf7cc5c98b35d796be78",
+        "size": 3445,
+        "maxMemoryBytes": 16777216,
+        "maxFuelDebit": 67108863,
+        "meteringSites": 14,
+        "unpolledStartFunctionIndex": 4,
+        "constructorFuelLimit": 100000,
+        "stackPages": 4,
+        "stackExport": "__chronolog_native_stack",
+        "pollEnabledExport": "__chronolog_native_poll_enabled",
+        "fuelImport": {
+          "module": "chronolog_native_continuation",
+          "name": "fuel"
+        },
+        "depthImport": {
+          "module": "chronolog_native_continuation",
+          "name": "depth"
+        },
+        "pollImport": {
+          "module": "chronolog_native_continuation",
+          "name": "poll"
+        },
+        "globals": [
+          "__chronolog_native_saved_0",
+          "__chronolog_native_saved_1",
+          "__chronolog_native_saved_2",
+          "__chronolog_native_saved_3",
+          "__chronolog_native_saved_6",
+          "__chronolog_native_saved_7"
+        ],
+        "mutable": [
+          {
+            "internal": "global$0",
+            "exported": "__chronolog_native_original_0_676c6f62616c2430"
+          },
+          {
+            "internal": "global$1",
+            "exported": "__chronolog_native_original_1_676c6f62616c2431"
+          }
+        ],
+        "normalizedHash": "06d6141908e6f746d3a4bc4da6ed990e2219c10929659d72dc827bbffe215ae3",
+        "file": "kernel-auto-user.wasm"
+      }
+    }
+  },
+  "policy": {
+    "fuelPolicy": "per-transition",
+    "maxFuel": 1000000000,
+    "taskSliceFuel": 100000,
+    "maxCounterBytes": 32,
+    "maxTasks": 128
+  },
+  "userWorkFrontiers": [
+    100000,
+    200000,
+    300000,
+    500000,
+    800000,
+    1200000,
+    1800000,
+    2400000,
+    3200000,
+    4000000,
+    5000000
+  ],
+  "prefixSteps": 130,
+  "reference": {
+    "cuts": [
+      {
+        "frontier": {
+          "index": 0,
+          "targetUserFuel": 100000,
+          "userFuel": {
+            "bigint": "100025"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "waiting",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 0
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "suspended",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 13324,
+            "childDone": 0,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "dde6367eaf1216979261a4e0f8fc6acc0d616991842bca59ea61eda2c327dfbc",
+        "snapshotSha256": "86e0538ad06d8530f4d2743908ce5fbdc3b45951a6c7a5a052abf3f4cc744550",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "131",
+          "cumulativeFuelUsed": "5844153606",
+          "byKind": {
+            "kernel": "106739604",
+            "user": "100025",
+            "host": "32436154",
+            "restore": "5628022683",
+            "snapshot": "76855140"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "44",
+              "sliceFuelUsed": "44",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "99981",
+              "sliceFuelUsed": "99981",
+              "completedSlices": "0"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 26,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 0,
+          "returned": 0,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 0,
+              "returned": 0
+            }
+          ]
+        },
+        "exits": [],
+        "halted": []
+      },
+      {
+        "frontier": {
+          "index": 1,
+          "targetUserFuel": 200000,
+          "userFuel": {
+            "bigint": "200015"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "waiting",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 0
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "suspended",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 26656,
+            "childDone": 0,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "cecd2698601cdcaa1a93272dd6837642820c8508d0d07943b022c8e2687b17ca",
+        "snapshotSha256": "c6901451853653db2171bb80cd0d3933c50418ccf71b9074503c66e0929a71fd",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "132",
+          "cumulativeFuelUsed": "5903807108",
+          "byKind": {
+            "kernel": "108328304",
+            "user": "200015",
+            "host": "32481879",
+            "restore": "5685079724",
+            "snapshot": "77717186"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "44",
+              "sliceFuelUsed": "44",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "199971",
+              "sliceFuelUsed": "99960",
+              "completedSlices": "1"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 26,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 1,
+          "returned": 1,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 1,
+              "returned": 1
+            }
+          ]
+        },
+        "exits": [],
+        "halted": []
+      },
+      {
+        "frontier": {
+          "index": 2,
+          "targetUserFuel": 300000,
+          "userFuel": {
+            "bigint": "300003"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 12490,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "waiting",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 26664,
+            "childDone": 0,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "922386012ce6c148252c469dcdd5b222f615a9cf57e56bede8a11fb2956f3520",
+        "snapshotSha256": "f7118f3f15235016c74e3e04b88d0e4815f6adf5edac39f8e5be78b4fa0c8acd",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "133",
+          "cumulativeFuelUsed": "5961865171",
+          "byKind": {
+            "kernel": "108361441",
+            "user": "300003",
+            "host": "32482656",
+            "restore": "5742141770",
+            "snapshot": "78579301"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "99972",
+              "sliceFuelUsed": "99972",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "200031",
+              "sliceFuelUsed": "100020",
+              "completedSlices": "1"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 2,
+          "returned": 1,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 2,
+              "returned": 1
+            }
+          ]
+        },
+        "exits": [],
+        "halted": []
+      },
+      {
+        "frontier": {
+          "index": 3,
+          "targetUserFuel": 500000,
+          "userFuel": {
+            "bigint": "500003"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 37490,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "waiting",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 26664,
+            "childDone": 0,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "d9a0e2bb86f548fabe9429f4ba4837046608de4e342aaa6da1db04c9f2c1627d",
+        "snapshotSha256": "ce3f47bfb83032e74458090f418dd540518d82daa2a46f6503528e9e9af7fcb9",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "134",
+          "cumulativeFuelUsed": "6019992659",
+          "byKind": {
+            "kernel": "108364549",
+            "user": "500003",
+            "host": "32482784",
+            "restore": "5799203885",
+            "snapshot": "79441438"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "299972",
+              "sliceFuelUsed": "99968",
+              "completedSlices": "2"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "200031",
+              "sliceFuelUsed": "100020",
+              "completedSlices": "1"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 4,
+          "returned": 3,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 2,
+              "returned": 2
+            },
+            {
+              "id": 26,
+              "entered": 2,
+              "returned": 1
+            }
+          ]
+        },
+        "exits": [],
+        "halted": []
+      },
+      {
+        "frontier": {
+          "index": 4,
+          "targetUserFuel": 800000,
+          "userFuel": {
+            "bigint": "800015"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "waiting",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 49994,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "suspended",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 53328,
+            "childDone": 0,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "36cc2be30ee26878035a5a49adecb97e73559cdea2e312d36582b2103512119b",
+        "snapshotSha256": "50f24f17e1adfccf3fd68efc4510bc1614d21da24fa0c76ba209f729ff2e1440",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "135",
+          "cumulativeFuelUsed": "6078291467",
+          "byKind": {
+            "kernel": "108437293",
+            "user": "800015",
+            "host": "32484407",
+            "restore": "5856266022",
+            "snapshot": "80303730"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "400004",
+              "sliceFuelUsed": "100000",
+              "completedSlices": "3"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "400011",
+              "sliceFuelUsed": "99960",
+              "completedSlices": "3"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 26,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 7,
+          "returned": 6,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 4,
+              "returned": 3
+            },
+            {
+              "id": 26,
+              "entered": 3,
+              "returned": 3
+            }
+          ]
+        },
+        "exits": [],
+        "halted": []
+      },
+      {
+        "frontier": {
+          "index": 5,
+          "targetUserFuel": 1200000,
+          "userFuel": {
+            "bigint": "1200006"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 88550,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "27a1d86bc0084a45715a870902e5932e743e04d59caed765c17f2d037618f6f2",
+        "snapshotSha256": "72c28e3e0a9ec86fcbea9f6a5a109eaa0802d81f0c4ab89bd7499d3d8b245378",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "136",
+          "cumulativeFuelUsed": "6136774628",
+          "byKind": {
+            "kernel": "108611380",
+            "user": "1200006",
+            "host": "32489051",
+            "restore": "5913328314",
+            "snapshot": "81145877"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "708452",
+              "sliceFuelUsed": "8448",
+              "completedSlices": "7"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "91483",
+              "completedSlices": "4"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 11,
+          "returned": 11,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 7,
+              "returned": 7
+            },
+            {
+              "id": 26,
+              "entered": 4,
+              "returned": 4
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      },
+      {
+        "frontier": {
+          "index": 6,
+          "targetUserFuel": 1800000,
+          "userFuel": {
+            "bigint": "1800006"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 163550,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "5d86b78a7aaa6e480ab4e5fc8b1578fddabeb95aa40792b8e3c433574495f9ff",
+        "snapshotSha256": "0e923e24bcd77144a510b877386e8954b75e9b66d28843c0449f29a16707931f",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "137",
+          "cumulativeFuelUsed": "6193210497",
+          "byKind": {
+            "kernel": "108661402",
+            "user": "1800006",
+            "host": "32490464",
+            "restore": "5968270461",
+            "snapshot": "81988164"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "1308452",
+              "sliceFuelUsed": "8448",
+              "completedSlices": "13"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "91483",
+              "completedSlices": "4"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 17,
+          "returned": 17,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 13,
+              "returned": 13
+            },
+            {
+              "id": 26,
+              "entered": 4,
+              "returned": 4
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      },
+      {
+        "frontier": {
+          "index": 7,
+          "targetUserFuel": 2400000,
+          "userFuel": {
+            "bigint": "2400006"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 238550,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "876c11b87ce339b9a8c9e556ba1e5ab406949c14eb079453cf7ecf3893e46285",
+        "snapshotSha256": "2fd5503e385d4437c4e429386aa56ba81229734ae3753fba11f780cf9cf43162",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "138",
+          "cumulativeFuelUsed": "6249646646",
+          "byKind": {
+            "kernel": "108711424",
+            "user": "2400006",
+            "host": "32491877",
+            "restore": "6023212748",
+            "snapshot": "82830591"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "1908452",
+              "sliceFuelUsed": "8448",
+              "completedSlices": "19"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "91483",
+              "completedSlices": "4"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 23,
+          "returned": 23,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 19,
+              "returned": 19
+            },
+            {
+              "id": 26,
+              "entered": 4,
+              "returned": 4
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      },
+      {
+        "frontier": {
+          "index": 8,
+          "targetUserFuel": 3200000,
+          "userFuel": {
+            "bigint": "3200006"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 338550,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "8615e254cf8d2110cef5cb2cbebb5a351a11ef8d5e82de1fff0678765ad4c3d7",
+        "snapshotSha256": "fee842191c1fa6870ee4dfa6aa1bdaae52c51e5cce48b0438737014cf97a02e9",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "139",
+          "cumulativeFuelUsed": "6306300267",
+          "byKind": {
+            "kernel": "108778120",
+            "user": "3200006",
+            "host": "32493761",
+            "restore": "6078155175",
+            "snapshot": "83673205"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "2708452",
+              "sliceFuelUsed": "8448",
+              "completedSlices": "27"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "91483",
+              "completedSlices": "4"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 31,
+          "returned": 31,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 27,
+              "returned": 27
+            },
+            {
+              "id": 26,
+              "entered": 4,
+              "returned": 4
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      },
+      {
+        "frontier": {
+          "index": 9,
+          "targetUserFuel": 4000000,
+          "userFuel": {
+            "bigint": "4000006"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 438550,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "c2b89989ddfbbdea4ae21dee4b560e0a214e626aa4410a3afe3fbbe984d434a2",
+        "snapshotSha256": "4aeb4b09a044d079bdcc1fae6ae0b56c70e1d86b4822c8e994229a807099e3c0",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "140",
+          "cumulativeFuelUsed": "6362960764",
+          "byKind": {
+            "kernel": "108851149",
+            "user": "4000006",
+            "host": "32495806",
+            "restore": "6133097789",
+            "snapshot": "84516014"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "3508452",
+              "sliceFuelUsed": "8448",
+              "completedSlices": "35"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "91483",
+              "completedSlices": "4"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 39,
+          "returned": 39,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 35,
+              "returned": 35
+            },
+            {
+              "id": 26,
+              "entered": 4,
+              "returned": 4
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      },
+      {
+        "frontier": {
+          "index": 10,
+          "targetUserFuel": 5000000,
+          "userFuel": {
+            "bigint": "5000006"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 563550,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "229f7b31549859300a954b9db67a4806161f682d6f73515fd1a2b98282f1d5f0",
+        "snapshotSha256": "53dc122daf1a7e03ad0f0581bfe5544514f8027f1ebbe742e15807e44b93df04",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "141",
+          "cumulativeFuelUsed": "6419832341",
+          "byKind": {
+            "kernel": "108934519",
+            "user": "5000006",
+            "host": "32498161",
+            "restore": "6188040598",
+            "snapshot": "85359057"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "4508452",
+              "sliceFuelUsed": "8448",
+              "completedSlices": "45"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "91483",
+              "completedSlices": "4"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 49,
+          "returned": 49,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 45,
+              "returned": 45
+            },
+            {
+              "id": 26,
+              "entered": 4,
+              "returned": 4
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      }
+    ],
+    "pauses": 11,
+    "schedule": [
+      900000000
+    ]
+  },
+  "sequence": {
+    "before": 2,
+    "completed": 5,
+    "after": 6,
+    "beforeUserFuel": {
+      "bigint": "300003"
+    },
+    "completedUserFuel": {
+      "bigint": "1200006"
+    },
+    "afterUserFuel": {
+      "bigint": "1800006"
+    },
+    "childWorkBefore": 26664,
+    "parentSpinsAtChildExit": 88550,
+    "parentSpinsAfter": 163550
+  },
+  "schedules": [
+    {
+      "cuts": [
+        {
+          "frontier": {
+            "index": 0,
+            "targetUserFuel": 100000,
+            "userFuel": {
+              "bigint": "100025"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "waiting",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "suspended",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 13324,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "dde6367eaf1216979261a4e0f8fc6acc0d616991842bca59ea61eda2c327dfbc",
+          "snapshotSha256": "c0d2b4ce61e929cef6fe400ead57a9aaee7aa15f4b16bccce8bcef65e1f6e8b7",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "142",
+            "cumulativeFuelUsed": "6461204370",
+            "byKind": {
+              "kernel": "106739604",
+              "user": "100025",
+              "host": "32436154",
+              "restore": "6235898065",
+              "snapshot": "86030522"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "44",
+                "sliceFuelUsed": "44",
+                "completedSlices": "0"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "99981",
+                "sliceFuelUsed": "99981",
+                "completedSlices": "0"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 26,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 0,
+            "returned": 0,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 0,
+                "returned": 0
+              },
+              {
+                "id": 26,
+                "entered": 0,
+                "returned": 0
+              }
+            ]
+          },
+          "exits": [],
+          "halted": []
+        },
+        {
+          "frontier": {
+            "index": 1,
+            "targetUserFuel": 200000,
+            "userFuel": {
+              "bigint": "200015"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "waiting",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "suspended",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 26656,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "cecd2698601cdcaa1a93272dd6837642820c8508d0d07943b022c8e2687b17ca",
+          "snapshotSha256": "697ee29030fa269df7e2a241e3853a61922a796f11db73f056a2febe02d2336c",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "166",
+            "cumulativeFuelUsed": "7852998944",
+            "byKind": {
+              "kernel": "108328304",
+              "user": "200015",
+              "host": "32481879",
+              "restore": "7605325642",
+              "snapshot": "106663104"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "44",
+                "sliceFuelUsed": "44",
+                "completedSlices": "0"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "199971",
+                "sliceFuelUsed": "99960",
+                "completedSlices": "1"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 26,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 1,
+            "returned": 1,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 0,
+                "returned": 0
+              },
+              {
+                "id": 26,
+                "entered": 1,
+                "returned": 1
+              }
+            ]
+          },
+          "exits": [],
+          "halted": []
+        },
+        {
+          "frontier": {
+            "index": 2,
+            "targetUserFuel": 300000,
+            "userFuel": {
+              "bigint": "300003"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 12490,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "waiting",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 26664,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "922386012ce6c148252c469dcdd5b222f615a9cf57e56bede8a11fb2956f3520",
+          "snapshotSha256": "d43d5fdbbf1dc0d74c6019fa62a7798bafb09559323bc42f497096909969d4b3",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "169",
+            "cumulativeFuelUsed": "8026905463",
+            "byKind": {
+              "kernel": "108361441",
+              "user": "300003",
+              "host": "32482656",
+              "restore": "7776511916",
+              "snapshot": "109249447"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "99972",
+                "sliceFuelUsed": "99972",
+                "completedSlices": "0"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "200031",
+                "sliceFuelUsed": "100020",
+                "completedSlices": "1"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 2,
+            "returned": 1,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 0,
+                "returned": 0
+              },
+              {
+                "id": 26,
+                "entered": 2,
+                "returned": 1
+              }
+            ]
+          },
+          "exits": [],
+          "halted": []
+        },
+        {
+          "frontier": {
+            "index": 3,
+            "targetUserFuel": 500000,
+            "userFuel": {
+              "bigint": "500003"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 37490,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "waiting",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 26664,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "d9a0e2bb86f548fabe9429f4ba4837046608de4e342aaa6da1db04c9f2c1627d",
+          "snapshotSha256": "f8e1bc14d277daa0ec9e7857458add8e6672ce6529d30379360555af698f4b2c",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "172",
+            "cumulativeFuelUsed": "8200881451",
+            "byKind": {
+              "kernel": "108364549",
+              "user": "500003",
+              "host": "32482784",
+              "restore": "7947698281",
+              "snapshot": "111835834"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "299972",
+                "sliceFuelUsed": "99968",
+                "completedSlices": "2"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "200031",
+                "sliceFuelUsed": "100020",
+                "completedSlices": "1"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 4,
+            "returned": 3,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 2,
+                "returned": 2
+              },
+              {
+                "id": 26,
+                "entered": 2,
+                "returned": 1
+              }
+            ]
+          },
+          "exits": [],
+          "halted": []
+        },
+        {
+          "frontier": {
+            "index": 4,
+            "targetUserFuel": 800000,
+            "userFuel": {
+              "bigint": "800015"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "waiting",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 49994,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "suspended",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 53328,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "36cc2be30ee26878035a5a49adecb97e73559cdea2e312d36582b2103512119b",
+          "snapshotSha256": "f38a2bd5a8484bb6e4877172644d301a4f215379ff156fda21c45caa0753fa93",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "178",
+            "cumulativeFuelUsed": "8548802645",
+            "byKind": {
+              "kernel": "108437293",
+              "user": "800015",
+              "host": "32484407",
+              "restore": "8290071611",
+              "snapshot": "117009319"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "400004",
+                "sliceFuelUsed": "100000",
+                "completedSlices": "3"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "400011",
+                "sliceFuelUsed": "99960",
+                "completedSlices": "3"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 26,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 7,
+            "returned": 6,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 4,
+                "returned": 3
+              },
+              {
+                "id": 26,
+                "entered": 3,
+                "returned": 3
+              }
+            ]
+          },
+          "exits": [],
+          "halted": []
+        },
+        {
+          "frontier": {
+            "index": 5,
+            "targetUserFuel": 1200000,
+            "userFuel": {
+              "bigint": "1200006"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 88550,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "halted",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 65536,
+              "childDone": 1,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "27a1d86bc0084a45715a870902e5932e743e04d59caed765c17f2d037618f6f2",
+          "snapshotSha256": "cffba60da8256bf63d4041a7c022927d6bf30e027cc062711a5d6e1137acf470",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "187",
+            "cumulativeFuelUsed": "9059980626",
+            "byKind": {
+              "kernel": "108611380",
+              "user": "1200006",
+              "host": "32489051",
+              "restore": "8793031313",
+              "snapshot": "124648876"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "708452",
+                "sliceFuelUsed": "8448",
+                "completedSlices": "7"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "491554",
+                "sliceFuelUsed": "91483",
+                "completedSlices": "4"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 11,
+            "returned": 11,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 7,
+                "returned": 7
+              },
+              {
+                "id": 26,
+                "entered": 4,
+                "returned": 4
+              }
+            ]
+          },
+          "exits": [
+            {
+              "taskId": 26,
+              "status": 7
+            }
+          ],
+          "halted": [
+            26
+          ]
+        },
+        {
+          "frontier": {
+            "index": 6,
+            "targetUserFuel": 1800000,
+            "userFuel": {
+              "bigint": "1800006"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 163550,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "halted",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 65536,
+              "childDone": 1,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "5d86b78a7aaa6e480ab4e5fc8b1578fddabeb95aa40792b8e3c433574495f9ff",
+          "snapshotSha256": "7ffb57969b7b2208ed8487e4a0c4936dea357edfbf350db566ee28de3191890e",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "196",
+            "cumulativeFuelUsed": "9562691851",
+            "byKind": {
+              "kernel": "108661402",
+              "user": "1800006",
+              "host": "32490464",
+              "restore": "9287511138",
+              "snapshot": "132228841"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "1308452",
+                "sliceFuelUsed": "8448",
+                "completedSlices": "13"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "491554",
+                "sliceFuelUsed": "91483",
+                "completedSlices": "4"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 17,
+            "returned": 17,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 13,
+                "returned": 13
+              },
+              {
+                "id": 26,
+                "entered": 4,
+                "returned": 4
+              }
+            ]
+          },
+          "exits": [
+            {
+              "taskId": 26,
+              "status": 7
+            }
+          ],
+          "halted": [
+            26
+          ]
+        },
+        {
+          "frontier": {
+            "index": 7,
+            "targetUserFuel": 2400000,
+            "userFuel": {
+              "bigint": "2400006"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 238550,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "halted",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 65536,
+              "childDone": 1,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "876c11b87ce339b9a8c9e556ba1e5ab406949c14eb079453cf7ecf3893e46285",
+          "snapshotSha256": "df72dcb9afce14f61fbfc89107556f3536481dfe9db6c004f265a58df882f3ca",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "205",
+            "cumulativeFuelUsed": "10065405598",
+            "byKind": {
+              "kernel": "108711424",
+              "user": "2400006",
+              "host": "32491877",
+              "restore": "9781992224",
+              "snapshot": "139810067"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "1908452",
+                "sliceFuelUsed": "8448",
+                "completedSlices": "19"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "491554",
+                "sliceFuelUsed": "91483",
+                "completedSlices": "4"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 23,
+            "returned": 23,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 19,
+                "returned": 19
+              },
+              {
+                "id": 26,
+                "entered": 4,
+                "returned": 4
+              }
+            ]
+          },
+          "exits": [
+            {
+              "taskId": 26,
+              "status": 7
+            }
+          ],
+          "halted": [
+            26
+          ]
+        },
+        {
+          "frontier": {
+            "index": 8,
+            "targetUserFuel": 3200000,
+            "userFuel": {
+              "bigint": "3200006"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 338550,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "halted",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 65536,
+              "childDone": 1,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "8615e254cf8d2110cef5cb2cbebb5a351a11ef8d5e82de1fff0678765ad4c3d7",
+          "snapshotSha256": "33d0ab8be2f4a434b0cf7f4d5b8eee5f7161e9f1d84feead561b690edc4eab2b",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "217",
+            "cumulativeFuelUsed": "10735694579",
+            "byKind": {
+              "kernel": "108778120",
+              "user": "3200006",
+              "host": "32493761",
+              "restore": "10441302331",
+              "snapshot": "149920361"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "2708452",
+                "sliceFuelUsed": "8448",
+                "completedSlices": "27"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "491554",
+                "sliceFuelUsed": "91483",
+                "completedSlices": "4"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 31,
+            "returned": 31,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 27,
+                "returned": 27
+              },
+              {
+                "id": 26,
+                "entered": 4,
+                "returned": 4
+              }
+            ]
+          },
+          "exits": [
+            {
+              "taskId": 26,
+              "status": 7
+            }
+          ],
+          "halted": [
+            26
+          ]
+        },
+        {
+          "frontier": {
+            "index": 9,
+            "targetUserFuel": 4000000,
+            "userFuel": {
+              "bigint": "4000006"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 438550,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "halted",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 65536,
+              "childDone": 1,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "c2b89989ddfbbdea4ae21dee4b560e0a214e626aa4410a3afe3fbbe984d434a2",
+          "snapshotSha256": "949052eb40232f1403d9bc75382c1d980361c6ce32af49027ddb1293698c358f",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "229",
+            "cumulativeFuelUsed": "11405994670",
+            "byKind": {
+              "kernel": "108851149",
+              "user": "4000006",
+              "host": "32495806",
+              "restore": "11100614742",
+              "snapshot": "160032967"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "3508452",
+                "sliceFuelUsed": "8448",
+                "completedSlices": "35"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "491554",
+                "sliceFuelUsed": "91483",
+                "completedSlices": "4"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 39,
+            "returned": 39,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 35,
+                "returned": 35
+              },
+              {
+                "id": 26,
+                "entered": 4,
+                "returned": 4
+              }
+            ]
+          },
+          "exits": [
+            {
+              "taskId": 26,
+              "status": 7
+            }
+          ],
+          "halted": [
+            26
+          ]
+        },
+        {
+          "frontier": {
+            "index": 10,
+            "targetUserFuel": 5000000,
+            "userFuel": {
+              "bigint": "5000006"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 563550,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "halted",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 65536,
+              "childDone": 1,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "229f7b31549859300a954b9db67a4806161f682d6f73515fd1a2b98282f1d5f0",
+          "snapshotSha256": "5a2df914af80c46a7f0610cffdf4be12d286dfba3fc41b49eda79deef1d4f6b6",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "244",
+            "cumulativeFuelUsed": "12243868135",
+            "byKind": {
+              "kernel": "108934519",
+              "user": "5000006",
+              "host": "32498161",
+              "restore": "11924758495",
+              "snapshot": "172676954"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "4508452",
+                "sliceFuelUsed": "8448",
+                "completedSlices": "45"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "491554",
+                "sliceFuelUsed": "91483",
+                "completedSlices": "4"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 49,
+            "returned": 49,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 45,
+                "returned": 45
+              },
+              {
+                "id": 26,
+                "entered": 4,
+                "returned": 4
+              }
+            ]
+          },
+          "exits": [
+            {
+              "taskId": 26,
+              "status": 7
+            }
+          ],
+          "halted": [
+            26
+          ]
+        }
+      ],
+      "pauses": 114,
+      "schedule": [
+        65536,
+        32768,
+        131072
+      ]
+    },
+    {
+      "cuts": [
+        {
+          "frontier": {
+            "index": 0,
+            "targetUserFuel": 100000,
+            "userFuel": {
+              "bigint": "100025"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "waiting",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "suspended",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 13324,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "dde6367eaf1216979261a4e0f8fc6acc0d616991842bca59ea61eda2c327dfbc",
+          "snapshotSha256": "285fb4c9791f8d8e08a466541deece0a6ed38766c714ae79b70fb0daa0cfd7dc",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "143",
+            "cumulativeFuelUsed": "6516979866",
+            "byKind": {
+              "kernel": "106739604",
+              "user": "100025",
+              "host": "32436154",
+              "restore": "6290835813",
+              "snapshot": "86868270"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "44",
+                "sliceFuelUsed": "44",
+                "completedSlices": "0"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "99981",
+                "sliceFuelUsed": "99981",
+                "completedSlices": "0"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 26,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 0,
+            "returned": 0,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 0,
+                "returned": 0
+              },
+              {
+                "id": 26,
+                "entered": 0,
+                "returned": 0
+              }
+            ]
+          },
+          "exits": [],
+          "halted": []
+        },
+        {
+          "frontier": {
+            "index": 1,
+            "targetUserFuel": 200000,
+            "userFuel": {
+              "bigint": "200015"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "waiting",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "suspended",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 26656,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "cecd2698601cdcaa1a93272dd6837642820c8508d0d07943b022c8e2687b17ca",
+          "snapshotSha256": "26a962c578bdd39b7c2ae240736763a1bf0dff802cb0b7589b9ea737e5bd624b",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "167",
+            "cumulativeFuelUsed": "7908771066",
+            "byKind": {
+              "kernel": "108328304",
+              "user": "200015",
+              "host": "32481879",
+              "restore": "7660261703",
+              "snapshot": "107499165"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "44",
+                "sliceFuelUsed": "44",
+                "completedSlices": "0"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "199971",
+                "sliceFuelUsed": "99960",
+                "completedSlices": "1"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 26,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 1,
+            "returned": 1,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 0,
+                "returned": 0
+              },
+              {
+                "id": 26,
+                "entered": 1,
+                "returned": 1
+              }
+            ]
+          },
+          "exits": [],
+          "halted": []
+        },
+        {
+          "frontier": {
+            "index": 2,
+            "targetUserFuel": 300000,
+            "userFuel": {
+              "bigint": "300003"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 12490,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "waiting",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 26664,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "922386012ce6c148252c469dcdd5b222f615a9cf57e56bede8a11fb2956f3520",
+          "snapshotSha256": "3923b2291c3472c28831bcd40a20837c27a17d2c483c85fed685a86636eed12e",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "169",
+            "cumulativeFuelUsed": "8024753357",
+            "byKind": {
+              "kernel": "108361441",
+              "user": "300003",
+              "host": "32482656",
+              "restore": "7774385863",
+              "snapshot": "109223394"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "99972",
+                "sliceFuelUsed": "99972",
+                "completedSlices": "0"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "200031",
+                "sliceFuelUsed": "100020",
+                "completedSlices": "1"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 2,
+            "returned": 1,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 0,
+                "returned": 0
+              },
+              {
+                "id": 26,
+                "entered": 2,
+                "returned": 1
+              }
+            ]
+          },
+          "exits": [],
+          "halted": []
+        },
+        {
+          "frontier": {
+            "index": 3,
+            "targetUserFuel": 500000,
+            "userFuel": {
+              "bigint": "500003"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 37490,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "waiting",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 26664,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "d9a0e2bb86f548fabe9429f4ba4837046608de4e342aaa6da1db04c9f2c1627d",
+          "snapshotSha256": "3db783bf2b6db46c4f8382af3a739d1aa0437227eb3e2bb73325063369ae3878",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "173",
+            "cumulativeFuelUsed": "8256653639",
+            "byKind": {
+              "kernel": "108364549",
+              "user": "500003",
+              "host": "32482784",
+              "restore": "8002634375",
+              "snapshot": "112671928"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "299972",
+                "sliceFuelUsed": "99968",
+                "completedSlices": "2"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "200031",
+                "sliceFuelUsed": "100020",
+                "completedSlices": "1"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 4,
+            "returned": 3,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 2,
+                "returned": 2
+              },
+              {
+                "id": 26,
+                "entered": 2,
+                "returned": 1
+              }
+            ]
+          },
+          "exits": [],
+          "halted": []
+        },
+        {
+          "frontier": {
+            "index": 4,
+            "targetUserFuel": 800000,
+            "userFuel": {
+              "bigint": "800015"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "waiting",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 49994,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "suspended",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 53328,
+              "childDone": 0,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "36cc2be30ee26878035a5a49adecb97e73559cdea2e312d36582b2103512119b",
+          "snapshotSha256": "c69871b32fde984d0ee2f248d14da6ea652e7f9486dc70a77f470f006db7760c",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "179",
+            "cumulativeFuelUsed": "8604574913",
+            "byKind": {
+              "kernel": "108437293",
+              "user": "800015",
+              "host": "32484407",
+              "restore": "8345007745",
+              "snapshot": "117845453"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "400004",
+                "sliceFuelUsed": "100000",
+                "completedSlices": "3"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "400011",
+                "sliceFuelUsed": "99960",
+                "completedSlices": "3"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 26,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 7,
+            "returned": 6,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 4,
+                "returned": 3
+              },
+              {
+                "id": 26,
+                "entered": 3,
+                "returned": 3
+              }
+            ]
+          },
+          "exits": [],
+          "halted": []
+        },
+        {
+          "frontier": {
+            "index": 5,
+            "targetUserFuel": 1200000,
+            "userFuel": {
+              "bigint": "1200006"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 88550,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "halted",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 65536,
+              "childDone": 1,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "27a1d86bc0084a45715a870902e5932e743e04d59caed765c17f2d037618f6f2",
+          "snapshotSha256": "9b6ba1e1dc01d247a37043d8a3317496f8487b7407ab798c02a2f1290e1863a2",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "187",
+            "cumulativeFuelUsed": "9059968706",
+            "byKind": {
+              "kernel": "108611380",
+              "user": "1200006",
+              "host": "32489051",
+              "restore": "8793025353",
+              "snapshot": "124642916"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "708452",
+                "sliceFuelUsed": "8448",
+                "completedSlices": "7"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "491554",
+                "sliceFuelUsed": "91483",
+                "completedSlices": "4"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 11,
+            "returned": 11,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 7,
+                "returned": 7
+              },
+              {
+                "id": 26,
+                "entered": 4,
+                "returned": 4
+              }
+            ]
+          },
+          "exits": [
+            {
+              "taskId": 26,
+              "status": 7
+            }
+          ],
+          "halted": [
+            26
+          ]
+        },
+        {
+          "frontier": {
+            "index": 6,
+            "targetUserFuel": 1800000,
+            "userFuel": {
+              "bigint": "1800006"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 163550,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "halted",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 65536,
+              "childDone": 1,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "5d86b78a7aaa6e480ab4e5fc8b1578fddabeb95aa40792b8e3c433574495f9ff",
+          "snapshotSha256": "2ccaa4304d99a81ede44bbca3b1773b76fa1677d1bf98c6117e1cc18c1a5a1ba",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "197",
+            "cumulativeFuelUsed": "9618464485",
+            "byKind": {
+              "kernel": "108661402",
+              "user": "1800006",
+              "host": "32490464",
+              "restore": "9342447455",
+              "snapshot": "133065158"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "1308452",
+                "sliceFuelUsed": "8448",
+                "completedSlices": "13"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "491554",
+                "sliceFuelUsed": "91483",
+                "completedSlices": "4"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 17,
+            "returned": 17,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 13,
+                "returned": 13
+              },
+              {
+                "id": 26,
+                "entered": 4,
+                "returned": 4
+              }
+            ]
+          },
+          "exits": [
+            {
+              "taskId": 26,
+              "status": 7
+            }
+          ],
+          "halted": [
+            26
+          ]
+        },
+        {
+          "frontier": {
+            "index": 7,
+            "targetUserFuel": 2400000,
+            "userFuel": {
+              "bigint": "2400006"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 238550,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "halted",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 65536,
+              "childDone": 1,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "876c11b87ce339b9a8c9e556ba1e5ab406949c14eb079453cf7ecf3893e46285",
+          "snapshotSha256": "b6faa9fe267c814d6c06812dc48dca61eed7c2b71dba6176391458783f43fac5",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "207",
+            "cumulativeFuelUsed": "10176963066",
+            "byKind": {
+              "kernel": "108711424",
+              "user": "2400006",
+              "host": "32491877",
+              "restore": "9891870958",
+              "snapshot": "141488801"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "1908452",
+                "sliceFuelUsed": "8448",
+                "completedSlices": "19"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "491554",
+                "sliceFuelUsed": "91483",
+                "completedSlices": "4"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 23,
+            "returned": 23,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 19,
+                "returned": 19
+              },
+              {
+                "id": 26,
+                "entered": 4,
+                "returned": 4
+              }
+            ]
+          },
+          "exits": [
+            {
+              "taskId": 26,
+              "status": 7
+            }
+          ],
+          "halted": [
+            26
+          ]
+        },
+        {
+          "frontier": {
+            "index": 8,
+            "targetUserFuel": 3200000,
+            "userFuel": {
+              "bigint": "3200006"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 338550,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "halted",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 65536,
+              "childDone": 1,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "8615e254cf8d2110cef5cb2cbebb5a351a11ef8d5e82de1fff0678765ad4c3d7",
+          "snapshotSha256": "7eb05427566b19c53d3ccb4ad19dd3c235c47af00af4cf8a0183cd47464fda97",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "219",
+            "cumulativeFuelUsed": "10847251981",
+            "byKind": {
+              "kernel": "108778120",
+              "user": "3200006",
+              "host": "32493761",
+              "restore": "10551181032",
+              "snapshot": "151599062"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "2708452",
+                "sliceFuelUsed": "8448",
+                "completedSlices": "27"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "491554",
+                "sliceFuelUsed": "91483",
+                "completedSlices": "4"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 31,
+            "returned": 31,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 27,
+                "returned": 27
+              },
+              {
+                "id": 26,
+                "entered": 4,
+                "returned": 4
+              }
+            ]
+          },
+          "exits": [
+            {
+              "taskId": 26,
+              "status": 7
+            }
+          ],
+          "halted": [
+            26
+          ]
+        },
+        {
+          "frontier": {
+            "index": 9,
+            "targetUserFuel": 4000000,
+            "userFuel": {
+              "bigint": "4000006"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 438550,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "halted",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 65536,
+              "childDone": 1,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "c2b89989ddfbbdea4ae21dee4b560e0a214e626aa4410a3afe3fbbe984d434a2",
+          "snapshotSha256": "b9593e87af72c775352bc306c4187090fd6b7ed8d9464334a904f08005e78fdf",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "231",
+            "cumulativeFuelUsed": "11517552058",
+            "byKind": {
+              "kernel": "108851149",
+              "user": "4000006",
+              "host": "32495806",
+              "restore": "11210493436",
+              "snapshot": "161711661"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "3508452",
+                "sliceFuelUsed": "8448",
+                "completedSlices": "35"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "491554",
+                "sliceFuelUsed": "91483",
+                "completedSlices": "4"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 39,
+            "returned": 39,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 35,
+                "returned": 35
+              },
+              {
+                "id": 26,
+                "entered": 4,
+                "returned": 4
+              }
+            ]
+          },
+          "exits": [
+            {
+              "taskId": 26,
+              "status": 7
+            }
+          ],
+          "halted": [
+            26
+          ]
+        },
+        {
+          "frontier": {
+            "index": 10,
+            "targetUserFuel": 5000000,
+            "userFuel": {
+              "bigint": "5000006"
+            }
+          },
+          "parent": {
+            "id": 1,
+            "memoryId": "user:1",
+            "imageId": 1,
+            "status": "suspended",
+            "state": {
+              "parentReady": 1,
+              "parentSpins": 563550,
+              "childStarted": 0,
+              "childWork": 0,
+              "childDone": 0,
+              "clonePid": 26
+            }
+          },
+          "child": {
+            "id": 26,
+            "memoryId": "user:2",
+            "imageId": 2,
+            "status": "halted",
+            "state": {
+              "parentReady": 0,
+              "parentSpins": 0,
+              "childStarted": 1,
+              "childWork": 65536,
+              "childDone": 1,
+              "clonePid": 0
+            }
+          },
+          "guestSha256": "229f7b31549859300a954b9db67a4806161f682d6f73515fd1a2b98282f1d5f0",
+          "snapshotSha256": "f081ff4b6a0f2f27ad4232601744be93164af0e99d831c902ad00c778bf28f98",
+          "work": {
+            "format": "chronolog-continuation-work-prototype/v1",
+            "policy": {
+              "fuelPolicy": "per-transition",
+              "maxFuel": 1000000000,
+              "taskSliceFuel": 100000,
+              "maxCounterBytes": 32,
+              "maxTasks": 128
+            },
+            "transitions": "247",
+            "cumulativeFuelUsed": "12411211469",
+            "byKind": {
+              "kernel": "108934519",
+              "user": "5000006",
+              "host": "32498161",
+              "restore": "12089580162",
+              "snapshot": "175198621"
+            },
+            "tasks": [
+              {
+                "id": 1,
+                "userFuelUsed": "4508452",
+                "sliceFuelUsed": "8448",
+                "completedSlices": "45"
+              },
+              {
+                "id": 26,
+                "userFuelUsed": "491554",
+                "sliceFuelUsed": "91483",
+                "completedSlices": "4"
+              }
+            ]
+          },
+          "activeInvocation": {
+            "taskId": 1,
+            "kind": "task"
+          },
+          "interrupts": {
+            "entered": 49,
+            "returned": 49,
+            "byTask": [
+              {
+                "id": 1,
+                "entered": 45,
+                "returned": 45
+              },
+              {
+                "id": 26,
+                "entered": 4,
+                "returned": 4
+              }
+            ]
+          },
+          "exits": [
+            {
+              "taskId": 26,
+              "status": 7
+            }
+          ],
+          "halted": [
+            26
+          ]
+        }
+      ],
+      "pauses": 117,
+      "schedule": [
+        98304,
+        49152
+      ]
+    }
+  ],
+  "counterfactual": {
+    "cuts": [
+      {
+        "frontier": {
+          "index": 0,
+          "targetUserFuel": 100000,
+          "userFuel": {
+            "bigint": "100025"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "waiting",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 0
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "suspended",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 13324,
+            "childDone": 0,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "dde6367eaf1216979261a4e0f8fc6acc0d616991842bca59ea61eda2c327dfbc",
+        "snapshotSha256": "87194653cd5d3b69ee6c7673367275295f5c90a34a071f2c2660328a7ab61ba5",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "142",
+          "cumulativeFuelUsed": "6461204370",
+          "byKind": {
+            "kernel": "106739604",
+            "user": "100025",
+            "host": "32436154",
+            "restore": "6235898065",
+            "snapshot": "86030522"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "44",
+              "sliceFuelUsed": "44",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "99981",
+              "sliceFuelUsed": "99981",
+              "completedSlices": "0"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 26,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 0,
+          "returned": 0,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 0,
+              "returned": 0
+            }
+          ]
+        },
+        "exits": [],
+        "halted": []
+      },
+      {
+        "frontier": {
+          "index": 1,
+          "targetUserFuel": 200000,
+          "userFuel": {
+            "bigint": "200015"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "waiting",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 0
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "suspended",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 26656,
+            "childDone": 0,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "c85ca17cf21732dc076d55d0eea60d9eb94c44167945f71b07ef87661b7ef1e1",
+        "snapshotSha256": "7cc62b9ebe083854c8465a930e477ac6f5582fc82228c991539655cd8da447e0",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "145",
+          "cumulativeFuelUsed": "6635046598",
+          "byKind": {
+            "kernel": "106739604",
+            "user": "200015",
+            "host": "32436154",
+            "restore": "6407069184",
+            "snapshot": "88601641"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "44",
+              "sliceFuelUsed": "44",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "199971",
+              "sliceFuelUsed": "199971",
+              "completedSlices": "0"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 26,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 0,
+          "returned": 0,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 0,
+              "returned": 0
+            }
+          ]
+        },
+        "exits": [],
+        "halted": []
+      },
+      {
+        "frontier": {
+          "index": 2,
+          "targetUserFuel": 300000,
+          "userFuel": {
+            "bigint": "300005"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "waiting",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 0
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "suspended",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 39988,
+            "childDone": 0,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "8a98b381cb4205a2d2bdbd3be50377b09a83a86af90941ad085ac5799d1e446f",
+        "snapshotSha256": "ee1e5a7fd6ef212b003c7e260ff1e5b64948778eb1840ffbe2fde548d34e173e",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "148",
+          "cumulativeFuelUsed": "6808888826",
+          "byKind": {
+            "kernel": "106739604",
+            "user": "300005",
+            "host": "32436154",
+            "restore": "6578240303",
+            "snapshot": "91172760"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "44",
+              "sliceFuelUsed": "44",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "299961",
+              "sliceFuelUsed": "299961",
+              "completedSlices": "0"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 26,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 0,
+          "returned": 0,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 0,
+              "returned": 0
+            }
+          ]
+        },
+        "exits": [],
+        "halted": []
+      },
+      {
+        "frontier": {
+          "index": 3,
+          "targetUserFuel": 500000,
+          "userFuel": {
+            "bigint": "500006"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 1050,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "aaed3029d011d60f1978bb133162322600f9ed3d320903335f461c46fe30cda6",
+        "snapshotSha256": "fd4d194ab73eafa00d6dc09ee5a98737da9a6fabed3c453effe44f7b03fe8207",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "173",
+          "cumulativeFuelUsed": "8215903814",
+          "byKind": {
+            "kernel": "108390820",
+            "user": "500006",
+            "host": "32483925",
+            "restore": "7962305989",
+            "snapshot": "112223074"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "8452",
+              "sliceFuelUsed": "8452",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "491554",
+              "completedSlices": "0"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 0,
+          "returned": 0,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 0,
+              "returned": 0
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      },
+      {
+        "frontier": {
+          "index": 4,
+          "targetUserFuel": 800000,
+          "userFuel": {
+            "bigint": "800006"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 38550,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "feb5e234c6b62e29bbf0d4637b51670a379418da3fb4751d11b9b60d5375926d",
+        "snapshotSha256": "ca77f8223b3d5076894152368048cf385d9a60cbca597bd96ebfa0ca5d33f68f",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "178",
+          "cumulativeFuelUsed": "8495120488",
+          "byKind": {
+            "kernel": "108390820",
+            "user": "800006",
+            "host": "32483925",
+            "restore": "8237014326",
+            "snapshot": "116431411"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "308452",
+              "sliceFuelUsed": "308452",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "491554",
+              "completedSlices": "0"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 0,
+          "returned": 0,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 0,
+              "returned": 0
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      },
+      {
+        "frontier": {
+          "index": 5,
+          "targetUserFuel": 1200000,
+          "userFuel": {
+            "bigint": "1200006"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 88550,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "dc89f455838abc5a56deebddf616019b87dfa3b162da6b354a585f23bedca055",
+        "snapshotSha256": "61cad7bf9bb71f12237b0c4232ddea82baaa1900447ac62ba27d4cf6794a96d7",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "184",
+          "cumulativeFuelUsed": "8830220496",
+          "byKind": {
+            "kernel": "108390820",
+            "user": "1200006",
+            "host": "32483925",
+            "restore": "8566664330",
+            "snapshot": "121481415"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "708452",
+              "sliceFuelUsed": "708452",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "491554",
+              "completedSlices": "0"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 0,
+          "returned": 0,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 0,
+              "returned": 0
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      },
+      {
+        "frontier": {
+          "index": 6,
+          "targetUserFuel": 1800000,
+          "userFuel": {
+            "bigint": "1800006"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 163550,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "a065dce470a25b6a29770c65c5a4bed1407b62410681b7d9f69a76d68107cfd8",
+        "snapshotSha256": "43feefadf4a6462883c6f8146fdba03f5b1fc513ab54c555c2f6c80c1ee64dd5",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "193",
+          "cumulativeFuelUsed": "9332870514",
+          "byKind": {
+            "kernel": "108390820",
+            "user": "1800006",
+            "host": "32483925",
+            "restore": "9061139339",
+            "snapshot": "129056424"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "1308452",
+              "sliceFuelUsed": "1308452",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "491554",
+              "completedSlices": "0"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 0,
+          "returned": 0,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 0,
+              "returned": 0
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      },
+      {
+        "frontier": {
+          "index": 7,
+          "targetUserFuel": 2400000,
+          "userFuel": {
+            "bigint": "2400006"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 238550,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "492dd90b97f90f66ff806e71a91b305f0ed8e51686f74f982e1425bcc80fd2d3",
+        "snapshotSha256": "b3c16e103d48745a872e3ce3b6dcbe5d6c08627b109e0cfac003e075dbb3b02e",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "202",
+          "cumulativeFuelUsed": "9835520536",
+          "byKind": {
+            "kernel": "108390820",
+            "user": "2400006",
+            "host": "32483925",
+            "restore": "9555614350",
+            "snapshot": "136631435"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "1908452",
+              "sliceFuelUsed": "1908452",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "491554",
+              "completedSlices": "0"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 0,
+          "returned": 0,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 0,
+              "returned": 0
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      },
+      {
+        "frontier": {
+          "index": 8,
+          "targetUserFuel": 3200000,
+          "userFuel": {
+            "bigint": "3200006"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 338550,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "c954099895ff6115e5129f24c462810a80851e30269fec96c5bd7a2c2f59e617",
+        "snapshotSha256": "ad4b73704bba0c1080ff7ed91902379ef8c17fd27efbec078d9bf7e488f263f5",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "214",
+          "cumulativeFuelUsed": "10505720566",
+          "byKind": {
+            "kernel": "108390820",
+            "user": "3200006",
+            "host": "32483925",
+            "restore": "10214914365",
+            "snapshot": "146731450"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "2708452",
+              "sliceFuelUsed": "2708452",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "491554",
+              "completedSlices": "0"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 0,
+          "returned": 0,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 0,
+              "returned": 0
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      },
+      {
+        "frontier": {
+          "index": 9,
+          "targetUserFuel": 4000000,
+          "userFuel": {
+            "bigint": "4000006"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 438550,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "369b7cc4491d89fbc97f43a250f3a509f5dd2d81c49dc9d4b8f4bab6a556557a",
+        "snapshotSha256": "951f471e0038dbc5b0604abbb0b73437bfc3a25b2b59254a47a6600dd55e2779",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "226",
+          "cumulativeFuelUsed": "11175920596",
+          "byKind": {
+            "kernel": "108390820",
+            "user": "4000006",
+            "host": "32483925",
+            "restore": "10874214380",
+            "snapshot": "156831465"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "3508452",
+              "sliceFuelUsed": "3508452",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "491554",
+              "completedSlices": "0"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 0,
+          "returned": 0,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 0,
+              "returned": 0
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      },
+      {
+        "frontier": {
+          "index": 10,
+          "targetUserFuel": 5008198,
+          "userFuel": {
+            "bigint": "5008198"
+          }
+        },
+        "parent": {
+          "id": 1,
+          "memoryId": "user:1",
+          "imageId": 1,
+          "status": "suspended",
+          "state": {
+            "parentReady": 1,
+            "parentSpins": 564574,
+            "childStarted": 0,
+            "childWork": 0,
+            "childDone": 0,
+            "clonePid": 26
+          }
+        },
+        "child": {
+          "id": 26,
+          "memoryId": "user:2",
+          "imageId": 2,
+          "status": "halted",
+          "state": {
+            "parentReady": 0,
+            "parentSpins": 0,
+            "childStarted": 1,
+            "childWork": 65536,
+            "childDone": 1,
+            "clonePid": 0
+          }
+        },
+        "guestSha256": "eeb39415ae18ed44771322a82a2702ae57b3b51a350246ffbdb1ef4e69889c0c",
+        "snapshotSha256": "2fbaa52740e1b878e6f804252b6ab80edd88903fb8cc54a1448a7f22c3897b9c",
+        "work": {
+          "format": "chronolog-continuation-work-prototype/v1",
+          "policy": {
+            "fuelPolicy": "per-transition",
+            "maxFuel": 1000000000,
+            "taskSliceFuel": 100000,
+            "maxCounterBytes": 32,
+            "maxTasks": 128
+          },
+          "transitions": "240",
+          "cumulativeFuelUsed": "11957895494",
+          "byKind": {
+            "kernel": "108390820",
+            "user": "5008198",
+            "host": "32483925",
+            "restore": "11643397733",
+            "snapshot": "168614818"
+          },
+          "tasks": [
+            {
+              "id": 1,
+              "userFuelUsed": "4516644",
+              "sliceFuelUsed": "4516644",
+              "completedSlices": "0"
+            },
+            {
+              "id": 26,
+              "userFuelUsed": "491554",
+              "sliceFuelUsed": "491554",
+              "completedSlices": "0"
+            }
+          ]
+        },
+        "activeInvocation": {
+          "taskId": 1,
+          "kind": "task"
+        },
+        "interrupts": {
+          "entered": 0,
+          "returned": 0,
+          "byTask": [
+            {
+              "id": 1,
+              "entered": 0,
+              "returned": 0
+            },
+            {
+              "id": 26,
+              "entered": 0,
+              "returned": 0
+            }
+          ]
+        },
+        "exits": [
+          {
+            "taskId": 26,
+            "status": 7
+          }
+        ],
+        "halted": [
+          26
+        ]
+      }
+    ],
+    "pauses": 110,
+    "schedule": [
+      65536,
+      32768,
+      131072
+    ]
+  },
+  "restoredTransitions": 7,
+  "seeds": {
+    "beforeUser": {
+      "sha256": "90527d40ad66236c09748f2eff5a2cfe23ba7d3003784d2628719cb276cbb859"
+    },
+    "finalFrontier": {
+      "sha256": "53dc122daf1a7e03ad0f0581bfe5544514f8027f1ebbe742e15807e44b93df04"
+    },
+    "schedule0-step17": {
+      "sha256": "7cff47226bcee7e44793caedebe99924043c980b58e0808c9382861f67945c52"
+    },
+    "schedule0-step71": {
+      "sha256": "8f5d6784994818a740667e638dd1bf4f8122d39afcbeb6f80553b302251f28a6"
+    },
+    "schedule1-step17": {
+      "sha256": "604eb20aa363394f560c8c009097132dead82bf3a068488d84bea65e4db070f8"
+    },
+    "schedule1-step71": {
+      "sha256": "9b9c0a6107f400cf81622f1d62fbc7440c96bc00edb6e764e00fe8c3af47e8b3"
+    },
+    "pendingUserSlice": {
+      "sha256": "9cefb62e72b0646174bc4251281ac7f855947b1eed1d03414786510c6a0e188d"
+    },
+    "preemptKernelPause": {
+      "sha256": "d15c2f184e03cacd42865d9628cfcd2501eeef7bdd168f46aada6360921a7c20"
+    },
+    "preemptWait": {
+      "sha256": "a433f66e4c3afe703f47d192d20fdf8959b31f3d81bd1ba7cba96f8fe3d273b6"
+    },
+    "beforeHardFailure": {
+      "sha256": "37ece536c421ddfbb5d64ab681f28a79b8e6ac1567e2d88a984813d62a11d3ec"
+    }
+  },
+  "hardFailure": {
+    "hardCap": 62636178,
+    "largestObservedTransitionFuel": 59653502,
+    "status": "failed",
+    "error": "AUTOMATIC_MACHINE_FUEL_EXHAUSTED:unreachable",
+    "successor": null,
+    "preservedPredecessorColdRetry": true
+  },
+  "qualification": {
+    "privateMemoryEndlessParentFinitePrefix": true,
+    "parentProgressBeforeChildExit": true,
+    "childExit7WhileParentRemainsRunnable": true,
+    "parentProgressAfterChildExit": true,
+    "sameSemanticCutsAcrossCheckpointSchedules": true,
+    "restoredPrivateInterruptAndSchedulerWait": true,
+    "changedFrameImageEventRejected": true,
+    "changedObservationPolicyRejected": true,
+    "untrustedStateAdmission": false,
+    "generalProcessFairness": false,
+    "userContextTrackingDebug": false,
+    "signalsAndReplacementExec": false,
+    "productionClockMapping": false,
+    "acceptedNativeReducerProfile": false,
+    "dirtyPageSnapshots": false,
+    "generalDistributionCompatibility": false
+  }
+}

@@ -364,14 +364,68 @@ against the successful reference's 200,114 and stayed stalled. The separate
 successfully retried its predecessor. Source and prepared-module hashes, complete
 build records, runtime policies and each qualification flag are included.
 
-These are finite, source-audited experiments. The shared-memory handshake does
-not close the stronger private-memory endless-parent finite-prefix test in
-[WASM_PREEMPTION.md](../../docs/WASM_PREEMPTION.md), forced context tracking,
+These are finite, source-audited experiments. The shared-memory handshake by
+itself does not establish the stronger private-memory endless-parent sequence;
+the following gate covers that finite case. Forced context tracking,
 signals, replacement exec, general pthread/TLS stacks or received-state admission.
 The clock advances deterministically on kernel clock reads; production clock and
 input-admission semantics remain P3 work. Full images and bounded diagnostic
 traces remain P4 work. The [runtime contract](../../docs/WASM_NATIVE_QUANTA.md)
 separates these limits from the future accepted derivation/adoption boundary.
+
+## Observe private-process progress while the parent never returns
+
+The separate [private-process gate](../../docs/WASM_PRIVATE_PREEMPTION.md) runs
+an ordinary C endless parent and a finite callback-cloned child with private
+memory. Both loops contain no syscall or explicit yield; the child records its
+completed CPU work and exits through Linux with status 7.
+
+This fixture binds a finite sequence of cumulative original user-work cuts.
+Whole-machine checkpoint frequency cannot choose those cuts. The gate requires
+the parent to advance before child completion, the child to exit while the parent
+remains runnable, and the parent to advance again afterward. It compares each
+complete guest prefix across different checkpoint schedules, restores exact full
+successors at user/IRQ/scheduler boundaries, and runs an interruption-disabled
+control with at least the successful reference's user-work bound.
+
+Use the reviewed kernel built above and a separate output directory. This new
+gate uses the clean upstream compiler commit
+`4010cb80952972a1b02feabf90fd71a01c7b8d2c`, including the subsequent memory-growth
+host-fault check. The original gates retain their earlier exact compiler pin;
+their prepared byte identities are not interchangeable.
+
+```sh
+node experiments/linux-wasm/kernel-private-preemption-fixture.mjs \
+  --work ../linux-wasm-private-preemption \
+  --kernel-work ../linux-wasm-preemption-spike \
+  --base-work /absolute/path/outside/chronolog-os/linux-wasm-spike \
+  --sdk /absolute/path/to/wasi-sdk-25.0-x86_64-linux
+node experiments/linux-wasm/compiler-provenance.mjs \
+  --root /absolute/path/to/current-chronolog \
+  --expected-rev 4010cb80952972a1b02feabf90fd71a01c7b8d2c \
+  --output ../linux-wasm-private-preemption/kernel-auto-compiler-provenance-result.json \
+  --mode record
+node experiments/linux-wasm/kernel-private-preemption-continuation.mjs \
+  --work ../linux-wasm-private-preemption \
+  --binaryen /absolute/path/to/current-chronolog/node_modules/binaryen/index.js \
+  --compiler /absolute/path/to/current-chronolog/tools/prototypes/compile-native-wasm-continuation.ts \
+  --chronolog /absolute/path/to/current-chronolog
+```
+
+The fixture's full images remain generated artifacts, and the result identifies
+all source/compiler inputs. Received-state admission, forced context tracking,
+signals, replacement exec and a production native reducer profile remain
+separate qualification gates.
+
+The [passed observation](private-preemption-observed-result.json) records 49 real
+Linux interruption entries and completed returns, seven exact cold successors,
+and the same 11 semantic cuts under schedules with 11, 114 and 117 machine
+pauses. The parent advances while its child is incomplete; the child exits via
+Linux `exit(7)`; the parent then continues its call-free loop. Without interruption,
+the child finishes before the parent's loop starts: final counters alone would
+give a false positive, while the ordered predicate correctly fails. A real
+62,636,178-unit hard-cap exhaustion publishes no successor, and the preserved
+predecessor resumes in a fresh executor.
 
 ## Artifact and source boundary
 
@@ -425,8 +479,13 @@ architecture document.
 | `automatic-observed-result.json` | Automatic stops, budget-independent guest state, persisted user work and hard-failure observations. |
 | `compiler-provenance.mjs` | Record/check the clean exact upstream compiler checkout and consumed CI inputs. |
 | `preemption-probe.c` | Ordinary shared-memory parent/child CPU wait loops with a Linux exit/wait handshake. |
+| `private-preemption-probe.c` | An endless parent and finite child with private memory and no calls in their CPU loops. |
 | `kernel-preemption-fixture.mjs` | Reproduce the pinned C application and initramfs against the reviewed kernel build. |
+| `kernel-private-preemption-fixture.mjs` | Build and pin the separate private-memory fixture without overwriting the shared-memory lane. |
 | `kernel-preemption-continuation.mjs` | Persistent logical slices, nested interruption restoration, alternate machine schedules and a dispatch-disabled control. |
+| `kernel-private-preemption-continuation.mjs` | Fixed semantic user-work cuts, private-process progress, interruption-disabled control and exact cold successors. |
+| `private-preemption-observed-result.json` | Passed private-process ordering, all canonical cuts, cold successor identities and negative controls. |
+| `private-preemption-runtime-observed-result.json` | Bound local cached-runtime measurement; no production throughput claim. |
 | `preemption-observed-result.json` | Passed CPU-loop scheduling/restoration, budget-matched stalling and genuine hard-exhaustion evidence with explicit qualification limits. |
 | `ci-observed-result.json` | Independent source-build and first-three-restoration-gate CI reproduction. |
 | `automatic-ci-observed-result.json` | Exact revision, job/artifact identity and full automatic-observation reproduction on a fresh CI host. |

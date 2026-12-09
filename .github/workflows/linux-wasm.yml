@@ -24,6 +24,8 @@ jobs:
     env:
       # Experimental source compiler; production vendor packages keep their own pin.
       CHRONOLOG_NATIVE_COMPILER_REV: 10049dc2fda6d65320704ec5a0d404fa96f80014
+      # The private-process gate also qualifies the current memory-grow fault check.
+      CHRONOLOG_PRIVATE_NATIVE_COMPILER_REV: 4010cb80952972a1b02feabf90fd71a01c7b8d2c
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -110,6 +112,46 @@ jobs:
           --binaryen "$PWD/.native-compiler/node_modules/binaryen/index.js"
           --compiler "$PWD/.native-compiler/tools/prototypes/compile-native-wasm-continuation.ts"
           --chronolog "$PWD/.native-compiler"
+      - name: Check out the exact current compiler for private-process qualification
+        uses: actions/checkout@v4
+        with:
+          repository: werg/chronolog
+          ref: ${{ env.CHRONOLOG_PRIVATE_NATIVE_COMPILER_REV }}
+          path: .private-native-compiler
+          persist-credentials: false
+      - name: Install the private-process compiler's frozen dependency set
+        working-directory: .private-native-compiler
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build the private-memory endless-parent fixture
+        run: >-
+          node experiments/linux-wasm/kernel-private-preemption-fixture.mjs
+          --work "$RUNNER_TEMP/linux-wasm-private-preemption"
+          --kernel-work "$RUNNER_TEMP/linux-wasm-preemption"
+          --base-work "$RUNNER_TEMP/linux-wasm-spike"
+          --sdk "$RUNNER_TEMP/wasm-toolchain/wasi-sdk-25.0-x86_64-linux"
+      - name: Record the private-process compiler's clean provenance
+        id: private_compiler_provenance
+        run: >-
+          node experiments/linux-wasm/compiler-provenance.mjs
+          --root "$PWD/.private-native-compiler"
+          --expected-rev "$CHRONOLOG_PRIVATE_NATIVE_COMPILER_REV"
+          --output "$RUNNER_TEMP/linux-wasm-private-preemption/kernel-auto-compiler-provenance-result.json"
+          --mode record
+      - name: Preserve private-process progress across semantic cuts and cold executors
+        run: >-
+          node experiments/linux-wasm/kernel-private-preemption-continuation.mjs
+          --work "$RUNNER_TEMP/linux-wasm-private-preemption"
+          --binaryen "$PWD/.private-native-compiler/node_modules/binaryen/index.js"
+          --compiler "$PWD/.private-native-compiler/tools/prototypes/compile-native-wasm-continuation.ts"
+          --chronolog "$PWD/.private-native-compiler"
+      - name: Verify the private-process compiler stayed unchanged
+        if: always() && steps.private_compiler_provenance.outcome == 'success'
+        run: >-
+          node experiments/linux-wasm/compiler-provenance.mjs
+          --root "$PWD/.private-native-compiler"
+          --expected-rev "$CHRONOLOG_PRIVATE_NATIVE_COMPILER_REV"
+          --output "$RUNNER_TEMP/linux-wasm-private-preemption/kernel-auto-compiler-provenance-result.json"
+          --mode check
       - name: Verify the compiler checkout and consumed inputs stayed unchanged
         if: always() && steps.compiler_provenance.outcome == 'success'
         run: >-
@@ -130,3 +172,5 @@ jobs:
             ${{ runner.temp }}/linux-wasm-spike/*.log
             ${{ runner.temp }}/linux-wasm-preemption/*-result.json
             ${{ runner.temp }}/linux-wasm-preemption/*.log
+            ${{ runner.temp }}/linux-wasm-private-preemption/*-result.json
+            ${{ runner.temp }}/linux-wasm-private-preemption/*.log

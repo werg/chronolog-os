@@ -23,6 +23,16 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
   const workPolicy = execution ? clone(execution.policy) : null
   const preemptExport = execution?.preemptExport ?? null
   const userInterruptABI = execution?.userInterruptABI ? clone(execution.userInterruptABI) : null
+  // An audited finite-prefix fixture may name semantic user-work frontiers.
+  // These are part of the machine identity, independent of the executor's
+  // checkpoint allowance. They observe the first paid user poll at or beyond
+  // each frontier without delivering a guest event or advancing guest time.
+  const userWorkFrontiers = execution?.userWorkFrontiers === undefined ? null : clone(execution.userWorkFrontiers)
+  if (userWorkFrontiers !== null) {
+    assert.ok(Array.isArray(userWorkFrontiers) && userWorkFrontiers.length > 0 && userWorkFrontiers.length <= 64)
+    assert.ok(userWorkFrontiers.every((value, index) => Number.isSafeInteger(value) && value > 0 &&
+      (index === 0 || value > userWorkFrontiers[index - 1])), 'User-work frontiers must increase within the bounded inventory')
+  }
   const userInitializerAddress = boot.userInitializerAddress ?? 1412
   assert.equal(programs.kernel.maxMemoryBytes, boot.maximumPages * page)
   assert.equal(programs.user.maxMemoryBytes, 256 * page)
@@ -53,7 +63,9 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     maximumImageBytes, maximumControlBytes, maxHostCalls, maxTasks, guestSliceFuel: boot.guestSliceFuel,
     userInitializerAddress,
     execution: execution ? { implementationSha256: execution.implementationSha256,
-      policy: workPolicy, preemptExport, userInterruptABI, overheadSchedule: 'chronolog-native-image-work/v1' } : null,
+      policy: workPolicy, preemptExport, userInterruptABI,
+      ...(userWorkFrontiers === null ? {} : { userWorkFrontiers }),
+      overheadSchedule: 'chronolog-native-image-work/v1' } : null,
   }))
   const snapshot = snapshotText === undefined ? undefined : parseUserProbe(snapshotText)
   if (snapshot) { assert.equal(snapshot.format, format); assert.equal(snapshot.binding, binding, 'AUTOMATIC_MACHINE_SNAPSHOT_BINDING') }
@@ -63,6 +75,7 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     trace: [], console: [], termination: null,
     activeInvocation: { taskId: -1, kind: 'boot' },
     instructionFuel: 0n, hostFuel: 0n, userWork: {},
+    ...(userWorkFrontiers === null ? {} : { frontiers: { next: 0, userFuel: 0n } }),
     ...(boot.bootTaskAddress == null ? { bootstrapTaskAddress: null } : {}),
   }
   const meter = execution ? execution.createMeter(workPolicy, snapshot?.work) : null
@@ -128,6 +141,7 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
       state.fuel += debit
       state.slices = state.fuel / BigInt(boot.guestSliceFuel)
       state.remainder = state.fuel % BigInt(boot.guestSliceFuel)
+      if (userWorkFrontiers !== null) host.frontiers.userFuel += debit
     }
   }
   const bytesIn = (memory, pointer, length) => {
@@ -220,10 +234,17 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     } else if (!resumePreemption) {
       settleInstructions(task, name)
       if (restoring || normalizing) return
-      const shouldYield = meter ? meter.shouldYield() : fuel.value <= transition.threshold
+      let frontier = null
+      if (name === 'user' && userWorkFrontiers !== null && host.frontiers.next < userWorkFrontiers.length &&
+          host.frontiers.userFuel >= BigInt(userWorkFrontiers[host.frontiers.next])) {
+        const index = host.frontiers.next++
+        frontier = { index, targetUserFuel: userWorkFrontiers[index], userFuel: host.frontiers.userFuel }
+      }
+      const shouldYield = frontier !== null || (meter ? meter.shouldYield() : fuel.value <= transition.threshold)
       if (shouldYield) {
         const ownerIds = tasks.filter(other => other.status !== 'halted' && word(other.taskAddress + 16) === 0).map(other => other.id)
-        beginUnwind(task, { kind: 'automatic', module: name, active: [...task.active], ownerIds })
+        beginUnwind(task, { kind: 'automatic', module: name, active: [...task.active], ownerIds,
+          ...(frontier === null ? {} : { frontier }) })
         return
       }
     }
@@ -559,6 +580,14 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
   }
   restoring = false
 
+  if (userWorkFrontiers !== null) {
+    assert.ok(host.frontiers && Number.isSafeInteger(host.frontiers.next) && host.frontiers.next >= 0 &&
+      host.frontiers.next <= userWorkFrontiers.length, 'Invalid semantic frontier inventory')
+    assert.equal(host.frontiers.userFuel, Object.values(host.userWork).reduce((sum, state) => sum + state.fuel, 0n),
+      'Semantic frontier accounting changed during restoration')
+    if (host.frontiers.next > 0) assert.ok(host.frontiers.userFuel >= BigInt(userWorkFrontiers[host.frontiers.next - 1]))
+  }
+
   if (meter && snapshot) {
     const work = meter.snapshot()
     assert.equal(BigInt(work.transitions), BigInt(machineStats.transitions), 'Transition accounting changed during restoration')
@@ -754,7 +783,8 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
         machineStats.lastTransition = { maxFuel, quantumFuel, fuelUsed }
         transition = null
         return { status: host.termination === null ? 'suspended' : 'terminated', fuelUsed, stopped,
-          termination: clone(host.termination), ...(meter ? { usage: lastUsage } : {}) }
+          termination: clone(host.termination), ...(meter ? { usage: lastUsage } : {}),
+          ...(stopped?.frontier ? { frontier: clone(stopped.frontier) } : {}) }
       } catch (error) {
         poison = error instanceof Error ? error.message : String(error)
         if (fuel.value < 0n) poison = `AUTOMATIC_MACHINE_FUEL_EXHAUSTED:${poison}`
