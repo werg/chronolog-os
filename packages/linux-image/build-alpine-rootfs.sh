@@ -89,6 +89,10 @@ if [ "$VARIANT" = desktop ]; then
   # triggers, and without a cache every Xft client (xclock, xterm -fa) spends minutes indexing fonts.
   find "$ROOT/usr/share/fonts/dejavu" -name "*.ttf" ! -name DejaVuSans.ttf ! -name DejaVuSans-Bold.ttf \
     ! -name "DejaVuSansMono*.ttf" -delete
+  # The CJK bitmaps are what xterm finds when it probes for a double-width font for misc-fixed, and
+  # loading one (thousands of glyphs) stalls the X server for minutes on the emulated CPU.
+  rm -f "$ROOT"/usr/share/fonts/misc/12x13ja.pcf.gz "$ROOT"/usr/share/fonts/misc/18x18ja.pcf.gz \
+    "$ROOT"/usr/share/fonts/misc/18x18ko.pcf.gz "$ROOT"/usr/share/fonts/misc/k14.pcf.gz
   apk add --no-cache fontconfig mkfontscale >/dev/null
   for d in "$ROOT"/usr/share/fonts/*/; do mkfontscale "$d"; mkfontdir "$d"; done
   # A cache entry is valid only while its directory mtime matches to the nanosecond, and newc cpio
