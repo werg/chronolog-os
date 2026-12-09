@@ -10,10 +10,19 @@
 //!     /chronolog/effects/submit - host effect release bridge (`app.effects()` / `onEffectSubmit`)
 //!     /chronolog/secrets/sign   - host-mediated ML-DSA-65 signing proxy (keys never enter VM RAM)
 //!     /chronolog/proc/spawn     - child Chronolog topic/process spawn bridge
-//!     /chronolog/log/query      - scoped read-only topic query bridge
+//!     /chronolog/log/query      - read-only query of any topic in this log
+//!     /chronolog/db/query       - one read-only SQL statement against a `chronolog/sql` topic
+//!     /chronolog/db/exec        - an atomic, signed SQL transaction (dry-run first, so a bad
+//!                                 statement never becomes an operation)
+//!     /chronolog/db/sql         - either, chosen by the statement (the `chronolog sql` shell); with
+//!                                 `format` it answers text: a status line, then rendered rows
+//!   Request files are RPCs per open file: write a JSON request (any number of writes), then read
+//!   the answer, which starts wherever the first read starts (offset 0 after a seek, or right after
+//!   the request for a shell's `exec 3<>file`). A request written and closed unread still runs.
 //! - Complete `exportState()` / `restoreState()` for mid-open-fd `MachineCheckpoint` CAS snapshots
 
 import { signMLDSA65Sync } from '@chronolog/crypto'
+import { DEFAULT_SQL_TOPIC, isSqlTopic, renderRows, ROW_FORMATS, sqlExec, sqlQuery, sqlRun } from '../../os-runtime/src/db.mjs'
 import { bytesToHex, decodeUtf8, hexToBytes, rangeBytes, sha256Sync, toBase64, utf8 } from '../../os-runtime/src/bytes.mjs'
 import { decodeP9Message, encodeP9Message, P9_ERRNO, P9_QID_TYPE, P9_TYPE } from './protocol.mjs'
 
@@ -23,6 +32,7 @@ const SYNTH_DIRS = new Set([
   '/chronolog/secrets',
   '/chronolog/proc',
   '/chronolog/log',
+  '/chronolog/db',
 ])
 
 const SYNTH_FILES = new Set([
@@ -32,15 +42,35 @@ const SYNTH_FILES = new Set([
   '/chronolog/secrets/sign',
   '/chronolog/proc/spawn',
   '/chronolog/log/query',
+  '/chronolog/db/query',
+  '/chronolog/db/exec',
+  '/chronolog/db/sql',
 ])
 
 const SYNTH_CHILDREN = Object.freeze({
-  '/chronolog': ['utc', 'intent', 'effects', 'secrets', 'proc', 'log'],
+  '/chronolog': ['utc', 'intent', 'effects', 'secrets', 'proc', 'log', 'db'],
   '/chronolog/effects': ['submit'],
   '/chronolog/secrets': ['sign'],
   '/chronolog/proc': ['spawn'],
   '/chronolog/log': ['query'],
+  '/chronolog/db': ['query', 'exec', 'sql'],
 })
+
+const DB_ACCESS = new Set(['readwrite', 'readonly', 'off'])
+
+/** One JSON line: BigInts become numbers when exact (else strings), bytes become hex. */
+function jsonReply(value) {
+  const text = JSON.stringify(value, (_k, v) => {
+    if (typeof v === 'bigint') return Number.isSafeInteger(Number(v)) ? Number(v) : v.toString()
+    if (v instanceof Uint8Array) return bytesToHex(v)
+    return v
+  })
+  return utf8(`${text}\n`)
+}
+
+function errorReply(code, error) {
+  return jsonReply({ ok: false, code, error })
+}
 
 function joinPath(base, name) {
   if (name === '' || name === '.') return base
@@ -97,6 +127,8 @@ export class Virtio9pVfsBridge {
   #secretSigner
   #onEffectSubmit
   #onSpawnChild
+  #dbTopic
+  #dbAccess
   #fids = new Map()
   #readSet = new Map()
   #orphans = new Map()
@@ -124,6 +156,7 @@ export class Virtio9pVfsBridge {
     secretSigner = null,
     onEffectSubmit = null,
     onSpawnChild = null,
+    db = {},
   }) {
     this.#app = app
     this.#vfsTopic = vfsTopic
@@ -137,6 +170,10 @@ export class Virtio9pVfsBridge {
     this.#secretSigner = secretSigner
     this.#onEffectSubmit = onEffectSubmit
     this.#onSpawnChild = onSpawnChild
+    this.#dbTopic = db.topic ?? DEFAULT_SQL_TOPIC
+    this.#dbAccess = db.access ?? 'readwrite'
+    if (!DB_ACCESS.has(this.#dbAccess)) throw new Error(`P9_BRIDGE_BAD_DB_ACCESS:${this.#dbAccess}`)
+    if (!isSqlTopic(this.#dbTopic)) throw new Error(`P9_BRIDGE_BAD_DB_TOPIC:${this.#dbTopic}`)
   }
 
   /** Recorded `{ [path]: pageRoot }` read-set from all 9P reads during this execution quantum. */
@@ -168,6 +205,8 @@ export class Virtio9pVfsBridge {
         open: Boolean(rec.open),
         orphanId: rec.orphanId ?? null,
         synthRespHex: rec.synthResp ? bytesToHex(rec.synthResp) : null,
+        synthReqHex: rec.synthReq ? bytesToHex(rec.synthReq) : null,
+        synthRespBase: rec.synthRespBase ?? 0,
       })
     }
     const orphans = []
@@ -219,6 +258,8 @@ export class Virtio9pVfsBridge {
         open: Boolean(f.open),
         ...(f.orphanId !== null && f.orphanId !== undefined ? { orphanId: f.orphanId } : {}),
         ...(f.synthRespHex ? { synthResp: hexToBytes(f.synthRespHex) } : {}),
+        ...(f.synthReqHex ? { synthReq: hexToBytes(f.synthReqHex) } : {}),
+        ...(f.synthRespBase ? { synthRespBase: f.synthRespBase } : {}),
       })
     }
     this.#readSet = new Map(state.readSet ?? [])
@@ -384,12 +425,11 @@ export class Virtio9pVfsBridge {
     })}\n`
   }
 
-  async #handleSynthWrite(path, data) {
+  /** Run one control-file request (the JSON a guest wrote to it) and return the answer bytes. */
+  async #answerSynthRequest(path, data) {
     const text = decodeUtf8(data).trim()
     if (path === '/chronolog/secrets/sign') {
-      if (!this.#allowSecretSign) {
-        return utf8(`${JSON.stringify({ ok: false, error: 'SECRET_SIGN_FORBIDDEN' })}\n`)
-      }
+      if (!this.#allowSecretSign) return errorReply('SECRET_SIGN_FORBIDDEN', 'signing is turned off for this machine')
       let msgBytes
       let purpose = 'guest-request'
       try {
@@ -407,11 +447,11 @@ export class Virtio9pVfsBridge {
       }
       if (this.#secretSigner) {
         const res = await this.#secretSigner({ message: msgBytes, purpose })
-        return utf8(`${JSON.stringify({ ok: true, ...res })}\n`)
+        return jsonReply({ ok: true, ...res })
       }
       const id = this.#app.identity
       if (!id?.signingSeed || !id?.publicKeyHex) {
-        return utf8(`${JSON.stringify({ ok: false, error: 'HOST_SIGNING_IDENTITY_UNAVAILABLE' })}\n`)
+        return errorReply('HOST_SIGNING_IDENTITY_UNAVAILABLE', 'the host has no signing identity')
       }
       // Domain-separate guest-mediated signatures so guests can never forge raw Chronolog protocol facts!
       const domainPrefix = utf8(`chronolog/guest-sign/v1:${purpose}:`)
@@ -419,26 +459,27 @@ export class Virtio9pVfsBridge {
       framed.set(domainPrefix, 0)
       framed.set(msgBytes, domainPrefix.byteLength)
       const sig = signMLDSA65Sync(id.signingSeed, framed)
-      return utf8(`${JSON.stringify({
+      return jsonReply({
         ok: true,
         algorithm: 'ml-dsa-65',
         purpose,
         publicKeyHex: id.publicKeyHex,
         signatureHex: bytesToHex(sig),
-      })}\n`)
+      })
+    }
+
+    let req
+    try {
+      req = JSON.parse(text)
+    } catch {
+      return errorReply('INVALID_JSON', `${path} takes one JSON object`)
+    }
+    if (req === null || typeof req !== 'object' || Array.isArray(req)) {
+      return errorReply('INVALID_JSON', `${path} takes one JSON object`)
     }
 
     if (path === '/chronolog/effects/submit') {
-      let req
-      try {
-        req = JSON.parse(text)
-      } catch {
-        return utf8(`${JSON.stringify({ ok: false, error: 'EFFECT_INVALID_JSON' })}\n`)
-      }
-      if (this.#onEffectSubmit) {
-        const res = await this.#onEffectSubmit(req)
-        return utf8(`${JSON.stringify(res)}\n`)
-      }
+      if (this.#onEffectSubmit) return jsonReply(await this.#onEffectSubmit(req))
       // Flush any staged VFS files before releasing an effect so referenced files are durable
       const flushRes = await this.flush()
       const effectId = typeof req.effectId === 'string' && /^[0-9a-f]{64}$/u.test(req.effectId)
@@ -449,7 +490,7 @@ export class Virtio9pVfsBridge {
       const topic = String(req.topic ?? this.#vfsTopic)
       const releaseFactId = req.releaseFactId ?? flushRes.factId
       if (!releaseFactId || typeof this.#app.effects !== 'function') {
-        return utf8(`${JSON.stringify({ ok: false, error: 'EFFECT_NO_SETTLED_FACT' })}\n`)
+        return errorReply('EFFECT_NO_SETTLED_FACT', 'no settled write to release the effect from')
       }
       const fx = this.#app.effects({ destinations: [destination] })
       const rel = await fx.release({
@@ -460,42 +501,83 @@ export class Virtio9pVfsBridge {
         payload: req.payload ?? null,
         destination,
       })
-      return utf8(`${JSON.stringify({ ok: rel.kind === 'released', kind: rel.kind, effectId, releaseId: rel.release?.id ?? null, reason: rel.reason ?? null })}\n`)
+      return jsonReply({ ok: rel.kind === 'released', kind: rel.kind, effectId, releaseId: rel.release?.id ?? null, reason: rel.reason ?? null })
     }
 
     if (path === '/chronolog/proc/spawn') {
-      let req
-      try {
-        req = JSON.parse(text)
-      } catch {
-        return utf8(`${JSON.stringify({ ok: false, error: 'SPAWN_INVALID_JSON' })}\n`)
-      }
-      if (!this.#onSpawnChild) {
-        return utf8(`${JSON.stringify({ ok: false, error: 'SPAWN_HANDLER_NOT_CONFIGURED' })}\n`)
-      }
-      const res = await this.#onSpawnChild(req)
-      return utf8(`${JSON.stringify(res)}\n`)
+      if (!this.#onSpawnChild) return errorReply('SPAWN_HANDLER_NOT_CONFIGURED', 'this machine cannot spawn children')
+      return jsonReply(await this.#onSpawnChild(req))
     }
 
+    // Reads below see the guest's own writes: staged files go to the log first.
     if (path === '/chronolog/log/query') {
-      let req
+      await this.#flushForRead()
       try {
-        req = JSON.parse(text)
-      } catch {
-        return utf8(`${JSON.stringify({ ok: false, error: 'QUERY_INVALID_JSON' })}\n`)
-      }
-      const snap = await this.#app.readView()
-      try {
-        const value = await snap.query(String(req.topic ?? this.#vfsTopic), req.query ?? null)
-        return utf8(`${JSON.stringify({ ok: true, value })}\n`)
+        const value = await this.#app.query(String(req.topic ?? this.#vfsTopic), req.query ?? null)
+        return jsonReply({ ok: true, value })
       } catch (e) {
-        return utf8(`${JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) })}\n`)
-      } finally {
-        snap.release()
+        const message = e instanceof Error ? e.message : String(e)
+        return errorReply(message.includes('UNKNOWN_TOPIC') ? 'UNKNOWN_TOPIC' : 'QUERY_FAILED', message)
       }
     }
+
+    if (path.startsWith('/chronolog/db/')) return this.#answerSql(path, req)
 
     return null
+  }
+
+  async #answerSql(path, req) {
+    const text = path === '/chronolog/db/sql' && typeof req.format === 'string'
+    const fail = (code, error) => (text ? utf8(`error ${code}\n${error}\n`) : errorReply(code, error))
+    if (text && !ROW_FORMATS.includes(req.format)) return fail('sql:invalid', `unknown format ${req.format} (${ROW_FORMATS.join(', ')})`)
+    if (this.#dbAccess === 'off') return fail('db:off', 'SQL is turned off for this machine')
+    const topic = req.db === undefined || req.db === null ? this.#dbTopic : `db/${req.db}`
+    if (!isSqlTopic(topic)) return fail('db:no_database', `${req.db} is not a database name`)
+    const write = { topic, statements: req.statements, sql: req.sql, params: req.params, preconditions: req.preconditions, postconditions: req.postconditions, dryRun: req.dryRun === true }
+    await this.#flushForRead()
+    try {
+      if (path === '/chronolog/db/query') return jsonReply({ ok: true, ...(await sqlQuery(this.#app, { topic, sql: req.sql, params: req.params ?? [] })) })
+      if (path === '/chronolog/db/sql' && req.statements === undefined) {
+        // A read-only machine still answers reads here.
+        let res
+        if (this.#dbAccess === 'readwrite') {
+          res = await sqlRun(this.#app, { topic, sql: req.sql, params: req.params ?? [], dryRun: write.dryRun })
+        } else {
+          try {
+            res = { kind: 'rows', ...(await sqlQuery(this.#app, { topic, sql: req.sql, params: req.params ?? [] })) }
+          } catch (e) {
+            if (e?.code === 'sql:not_read_only') return fail('db:read_only', 'SQL is read-only for this machine')
+            throw e
+          }
+        }
+        if (!text) return jsonReply({ ok: true, ...res })
+        if (res.kind === 'rows') return utf8(`ok rows=${res.rows.length}\n${renderRows(res.columns, res.rows, req.format)}`)
+        return utf8(`ok op=${res.opId ?? 'dry-run'} dbRoot=${res.dbRoot ?? ''}\n`)
+      }
+      if (path !== '/chronolog/db/exec' && path !== '/chronolog/db/sql') return null
+      if (this.#dbAccess !== 'readwrite') return fail('db:read_only', 'SQL is read-only for this machine')
+      const res = await sqlExec(this.#app, write)
+      return text ? utf8(`ok op=${res.opId ?? 'dry-run'} dbRoot=${res.dbRoot ?? ''}\n`) : jsonReply({ ok: true, ...res })
+    } catch (e) {
+      if (e?.name === 'SqlError') return fail(e.code, e.message)
+      throw e
+    }
+  }
+
+  /** Flush staged writes before a read of the log; a rejected flush is the read's failure. */
+  async #flushForRead() {
+    if (this.dirtyCount === 0) return
+    const res = await this.flush()
+    if (!res.ok) throw new Error(`P9_FLUSH_REJECTED:${res.rejectionCode ?? 'unknown'}`)
+  }
+
+  /** Answer the request pending on a control-file fid, once: its answer stays readable on the fid. */
+  async #settleSynthRequest(f, readOffset = 0) {
+    if (!f.synthReq) return
+    const request = f.synthReq
+    delete f.synthReq
+    f.synthRespBase = readOffset
+    f.synthResp = (await this.#answerSynthRequest(f.path, request)) ?? errorReply('EROFS', `${f.path} takes no requests`)
   }
 
   #syncCommittedCacheRoot(treeRoot) {
@@ -734,8 +816,13 @@ export class Virtio9pVfsBridge {
           let payload
           if (f.path === '/chronolog/utc') payload = utf8(this.#renderUtcPayload())
           else if (f.path === '/chronolog/intent') payload = utf8(this.#renderIntentPayload())
-          else payload = f.synthResp ?? new Uint8Array(0)
-          const slice = payload.subarray(Math.min(offset, payload.byteLength), Math.min(offset + req.count, payload.byteLength))
+          else {
+            await this.#settleSynthRequest(f, offset)
+            payload = f.synthResp ?? new Uint8Array(0)
+          }
+          // The answer starts where its first read started (see the header).
+          const at = Math.max(0, offset - (f.synthRespBase ?? 0))
+          const slice = payload.subarray(Math.min(at, payload.byteLength), Math.min(at + req.count, payload.byteLength))
           return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: slice.slice() })
         }
 
@@ -790,9 +877,13 @@ export class Virtio9pVfsBridge {
           if (f.path === '/chronolog/utc' || f.path === '/chronolog/intent' || SYNTH_DIRS.has(f.path)) {
             return err(P9_ERRNO.EROFS)
           }
-          const resp = await this.#handleSynthWrite(f.path, req.data)
-          if (resp === null) return err(P9_ERRNO.EROFS)
-          f.synthResp = resp
+          // A write at offset 0 starts a new request; later offsets continue it (the kernel splits
+          // a large write into msize chunks). It runs at the next read of this fid, or at clunk.
+          if (offset === 0) {
+            delete f.synthResp
+            delete f.synthRespBase
+          }
+          f.synthReq = applyRangeBytes(offset === 0 ? new Uint8Array(0) : (f.synthReq ?? new Uint8Array(0)), offset, req.data)
           return encodeP9Message({ type: P9_TYPE.Rwrite, tag: req.tag, count: req.data.byteLength })
         }
 
@@ -1200,6 +1291,15 @@ export class Virtio9pVfsBridge {
 
       case P9_TYPE.Tclunk: {
         const f = this.#fids.get(req.fid)
+        // A request written and closed unread still runs (`echo '{...}' > /mnt/chronolog/effects/submit`).
+        if (f?.synthReq) {
+          try {
+            await this.#settleSynthRequest(f)
+          } catch (error) {
+            this.lastError = error
+            this.onError?.(error, req)
+          }
+        }
         if (f?.orphanId !== undefined) {
           const o = this.#orphans.get(f.orphanId)
           if (o) {

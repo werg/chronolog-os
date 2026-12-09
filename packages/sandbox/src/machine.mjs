@@ -110,11 +110,14 @@ export class TendrilMachine extends EventEmitter {
     intentId = null,
     onSpawnChild = null,
     onEffectSubmit = null,
+    db = {},
   }) {
     super()
     this.id = id
     this.app = app
     this.vfsTopic = vfsTopic
+    /** The guest's SQL database: `{ topic = 'db', access = 'readwrite' | 'readonly' | 'off' }`. */
+    this.db = db
     this.layers = layers
     this.linuxDir = linuxDir
     this.arch = normalizeArch(arch)
@@ -131,6 +134,7 @@ export class TendrilMachine extends EventEmitter {
       intentId: intentId ?? id,
       onSpawnChild,
       onEffectSubmit,
+      db,
     })
     // a 9P request that failed host-side is the guest's EIO; report it to whoever listens
     this.bridge.onError = (error, req) => { if (this.listenerCount('bridgeError') > 0) this.emit('bridgeError', error, req) }
@@ -637,6 +641,7 @@ export class TendrilMachine extends EventEmitter {
       initrdFile: this.initrdFile,
       ramSize: this.ramSize,
       sshAgent: this.sshAgent,
+      db: this.db,
     })
     const t0 = performance.now()
     await child.start({ checkpointRoot: saved.checkpointRoot })

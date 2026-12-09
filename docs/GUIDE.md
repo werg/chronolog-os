@@ -15,6 +15,7 @@ This guide walks through every major developer, AI-agent, and multiplayer workfl
 7. [Zero-Secret Security Model (Signing, `SSH_AUTH_SOCK`, Egress Proxy)](#7-zero-secret-security-model-signing-ssh_auth_sock-egress-proxy)
 8. [Scale-to-Zero Hibernation & Auto-Wake](#8-scale-to-zero-hibernation--auto-wake)
 9. [Multiplayer Live Handoff (`LockstepWindowSession`)](#9-multiplayer-live-handoff-lockstepwindowsession)
+10. [A Replicated SQL Database Inside Linux (`chronolog sql`)](#10-a-replicated-sql-database-inside-linux-chronolog-sql)
 
 ---
 
@@ -242,14 +243,19 @@ Inside Linux, `/mnt/chronolog` exposes synthetic host-enforced control files ove
 - **`/chronolog/secrets/sign`** (write/read RPC) — Requests a host ML-DSA-65 signature over a payload, enforced by `$admission`. The private key never enters guest RAM.
 - **`/chronolog/effects/submit`** (write/read RPC) — Releases a host-audited effect through `app.effects()`.
 - **`/chronolog/proc/spawn`** (write/read RPC) — Requests spawning a child Chronolog topic/process.
-- **`/chronolog/log/query`** (write/read RPC) — Runs a scoped read-only query against permitted Chronolog topics.
+- **`/chronolog/log/query`** (write/read RPC) — Runs a read-only query against any topic of the machine's log (`{ "topic": "vfs", "query": … }`). Staged file writes are flushed first, so the guest reads its own writes.
+- **`/chronolog/db/query`**, **`/chronolog/db/exec`**, **`/chronolog/db/sql`** (write/read RPC) — The log's SQL database; see [section 10](#10-a-replicated-sql-database-inside-linux-chronolog-sql).
 
-Inside the Alpine image, the preinstalled `chronolog` CLI wraps these paths ergonomically:
+Each RPC file is a conversation per open file: write one JSON request (the kernel may split it into several 9P writes), then read the answer, which starts wherever your first read starts — offset 0 after a seek, or right after the request for a shell's `exec 3<>file`. A request that is written and closed unread still runs. Errors answer `{ "ok": false, "code": …, "error": … }`.
+
+Inside the Alpine image, the preinstalled `chronolog` command (bash + `jq`) and `chronolog` Python module wrap these paths:
 
 ```bash
 # Inside Linux guest:
 chronolog utc
 chronolog sign "release-v1.0.0"
+chronolog query vfs '{"query":"stat","arguments":{"path":"/"}}'
+chronolog who
 ```
 
 ### B. Filtered `SSH_AUTH_SOCK` Over `AF_VSOCK`
@@ -323,3 +329,71 @@ const privateCopy = session.forkToPrivate({ actor: 'did:chronolog:alice' })
 ```
 
 In Tendriller, the prepackaged page bundle (`chronologOsPage` in `packages/web-desktop/src/tendriller-page.mjs`) wires this together with the IndexedDB-backed Web Worker (`wasm-worker.mjs`), ANSI terminal, WebGPU/2D scanout canvas, Prolly VFS sidebar, and live Git tree SHA-1 inspector — running cleanly with `crossOriginIsolated: false` (no COOP/COEP headers required).
+
+---
+
+## 10. A Replicated SQL Database Inside Linux (`chronolog sql`)
+
+Every sandbox log carries a `db` topic next to `vfs`: SQLite (Chronolog's `chronolog/sql` module, Merkle-paged `chronolog-db`) where **each committed transaction is a signed Chronolog operation**. Inside Linux it is one command away, and because it lives in the log it is versioned, replicated to peers, forked with `fork()` and rewound with `rewind()` together with the machine.
+
+### From the shell
+
+```bash
+chronolog sql 'CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, done INT DEFAULT 0)'
+chronolog sql 'INSERT INTO tasks (id, title) VALUES (?, ?)' t1 'boot linux'
+chronolog sql 'SELECT id, title, done FROM tasks WHERE done = ?' 0
+# id  title       done
+# --  ----------  ----
+# t1  boot linux     0
+
+chronolog sql --json 'SELECT * FROM tasks' | jq -r '.[].title'   # also --jsonl --csv --tsv --line
+chronolog sql < migration.sql        # a script on stdin commits as ONE transaction
+chronolog sql -n 'DELETE FROM tasks' # --dry-run: check a write without committing it
+chronolog sql .tables                # and .schema [TABLE]
+chronolog sql                        # interactive shell: statements end with ';', .help, history
+```
+
+- Reads (`SELECT`, `WITH`, `VALUES`, `EXPLAIN`) print rows; anything else commits. `?` placeholders take the arguments after the SQL; numbers are sent as numbers (except ones with leading zeros such as `007`).
+- A write that would fail (a constraint, a missing table, a syntax error) is **dry-run first**, so it exits 1 with SQLite's message and code (`Error: UNIQUE constraint failed: tasks.id [sql:constraint_unique]`) and leaves nothing in the log.
+- `-d NAME` uses another database of the log, `db/NAME`, when the log binds one.
+
+### From Python
+
+`import chronolog` works for every user, with no dependencies:
+
+```python
+import chronolog
+
+chronolog.execute("INSERT INTO tasks (id, title) VALUES (?, ?)", "t2", "write python")
+for task in chronolog.sql("SELECT id, title FROM tasks WHERE done = ?", 0):   # rows as dicts
+    print(task["id"], task["title"])
+open_count = chronolog.sql_value("SELECT COUNT(*) FROM tasks")
+task = chronolog.sql_one("SELECT * FROM tasks WHERE id = ?", "t1")             # dict or None
+
+# Several statements, one signed operation, guarded against concurrent changes:
+with chronolog.transaction() as tx:
+    tx.require("SELECT done = 0 FROM tasks WHERE id = ?", "t1", code="already_done")  # checked first
+    tx.execute("UPDATE tasks SET done = 1 WHERE id = ?", "t1")
+    tx.execute("INSERT INTO events (task, what) VALUES (?, 'done')", "t1")
+    tx.ensure("SELECT COUNT(*) <= 100 FROM tasks WHERE done = 0", code="too_many_open")  # checked after
+
+try:
+    chronolog.execute("INSERT INTO tasks (id, title) VALUES ('t1', 'dup')")
+except chronolog.ChronologError as e:
+    print(e.code, e.message)   # sql:constraint_unique UNIQUE constraint failed: tasks.id
+```
+
+Guards (`require` / `ensure`) run inside the transaction on every replica, so a write based on a state another peer changed in the meantime is rejected everywhere with your `code`, not applied twice.
+
+### From the host
+
+The same database is available to host code, and both sides see each other's writes immediately:
+
+```js
+import { sqlExec, sqlQuery, sqlRun } from './packages/os-runtime/src/db.mjs'
+
+await sqlExec(app, { statements: [{ sql: 'INSERT INTO tasks (id, title) VALUES (?, ?)', params: ['h1', 'from the host'] }] })
+const { columns, rows } = await sqlQuery(app, { sql: 'SELECT * FROM tasks' })
+```
+
+`TendrilMachine` (and the 9P bridge) take `db: { topic: 'db', access: 'readwrite' | 'readonly' | 'off' }` to limit what the guest may do. Writes are signed by the sandbox's identity whichever guest user makes them. Sandboxes created before SQL topics existed get their `db` topic bound the next time `openDurableOsSession` opens them.

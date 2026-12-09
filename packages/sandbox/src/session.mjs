@@ -2,7 +2,8 @@
 //!
 //! Backs a standalone sandbox with persistent Node 22 built-in `node:sqlite` (`NativeBytesStore`),
 //! reusing its saved `genesis` and ML-DSA-65 identity across `stop` / `start` restarts so
-//! `/mnt` files (Prolly `chronolog/vfs`) and `CRVSNP05` / `MerklePageFile` checkpoints survive!
+//! `/mnt` files (Prolly `chronolog/vfs`), the `db` SQL database (`chronolog/sql`) and `CRVSNP05` /
+//! `MerklePageFile` checkpoints survive!
 //!
 //! Supports an optional 1-slot pre-warmed **unique** seed pool (`seedPoolDir`) so brand-new
 //! sandboxes claim a fresh, unused unique `logId` + ML-DSA-65 identity via atomic `renameSync`
@@ -10,7 +11,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { QuickJsSandbox, STANDARD_MODULE_SOURCES } from '@chronolog/materializer'
+import { QuickJsSandbox, STANDARD_MODULE_IMPORTS } from '@chronolog/materializer'
 import {
   createLog,
   createLogIdentity,
@@ -21,6 +22,10 @@ import {
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { NativeBytesStore } from '@chronolog/records/native'
 import { bytesToHex, sha256Sync, utf8 } from '../../os-runtime/src/bytes.mjs'
+import { bindOsTopics, ensureSqlTopic, getSqliteDriver, isSqlTopic } from '../../os-runtime/src/db.mjs'
+
+/** Topics a new sandbox log binds: its file system and its SQL database. */
+export const DEFAULT_OS_TOPICS = Object.freeze(['vfs', 'db'])
 
 function serializeIdentity(id) {
   return {
@@ -48,12 +53,10 @@ function deserializeIdentity(raw) {
 let cachedModulesFingerprint = null
 function stdModulesFingerprint(topics) {
   if (!cachedModulesFingerprint) {
-    const joined = [
-      STANDARD_MODULE_SOURCES['chronolog/schema'],
-      STANDARD_MODULE_SOURCES['chronolog/reducer'],
-      STANDARD_MODULE_SOURCES['chronolog/vfs'],
-      STANDARD_MODULE_SOURCES['chronolog/proc'],
-    ].join('\0')
+    const joined = Object.entries(STANDARD_MODULE_IMPORTS)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([spec, ref]) => `${spec}=${ref}`)
+      .join('\0')
     cachedModulesFingerprint = bytesToHex(sha256Sync(utf8(joined))).slice(0, 16)
   }
   return `${cachedModulesFingerprint}-${topics.join('_').replace(/[^a-zA-Z0-9_-]/g, '')}`
@@ -78,21 +81,8 @@ async function initializeFreshStore({ hostStore, appStore, stateFile, accountId,
   })
 
   const setupCas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const sandbox = new QuickJsSandbox()
+  const sandbox = new QuickJsSandbox({ sqliteDriver: await getSqliteDriver() })
   try {
-    const schemaRef = `cas:sha256-${await setupCas.put(utf8(STANDARD_MODULE_SOURCES['chronolog/schema']), [], 'public')}`
-    const reducerRef = `cas:sha256-${await setupCas.put(utf8(STANDARD_MODULE_SOURCES['chronolog/reducer']), [], 'public')}`
-    const vfsRef = `cas:sha256-${await setupCas.put(utf8(STANDARD_MODULE_SOURCES['chronolog/vfs']), [], 'public')}`
-    const needsProc = topics.some(t => t.startsWith('proc/'))
-    const procRef = needsProc
-      ? `cas:sha256-${await setupCas.put(utf8(STANDARD_MODULE_SOURCES['chronolog/proc']), [], 'public')}`
-      : null
-    const sharedImports = {
-      'chronolog/schema': schemaRef,
-      'chronolog/reducer': reducerRef,
-      'chronolog/vfs': vfsRef,
-      ...(procRef ? { 'chronolog/proc': procRef } : {}),
-    }
     const setup = new LogSession({
       logId: genesis.logId,
       identity,
@@ -101,11 +91,7 @@ async function initializeFreshStore({ hostStore, appStore, stateFile, accountId,
       modules: { cas: setupCas, sandbox },
     })
     await setup.bootFromHost()
-    for (const topic of topics) {
-      const modRef = topic.startsWith('proc/') ? procRef : vfsRef
-      const r = await setup.bindTopic({ domain: 'os', topic, module: modRef, imports: sharedImports })
-      if (!r.ok) throw new Error(`BIND_FAILED:${topic}`)
-    }
+    await bindOsTopics(setup, setupCas, topics)
   } finally {
     sandbox.dispose()
   }
@@ -134,6 +120,7 @@ async function initializeFreshStore({ hostStore, appStore, stateFile, accountId,
     host,
     store: appStore,
     syncIntervalMs: 0,
+    sqliteDriver: await getSqliteDriver(),
   })
   await app.sync()
   return { app, host, identity, genesis }
@@ -143,7 +130,7 @@ async function initializeFreshStore({ hostStore, appStore, stateFile, accountId,
  * Pre-warm one unused unique sandbox SQLite seed inside `seedPoolDir` so the next brand-new
  * sandbox can claim it atomically via `renameSync` in ~200 ms with its own fresh `logId` + keys!
  */
-export async function prewarmUniqueSandboxSeed({ seedPoolDir, topics = ['vfs'] }) {
+export async function prewarmUniqueSandboxSeed({ seedPoolDir, topics = DEFAULT_OS_TOPICS }) {
   const key = stdModulesFingerprint(topics)
   const bucketDir = join(seedPoolDir, key)
   const readyDir = join(bucketDir, 'ready')
@@ -178,13 +165,13 @@ export async function prewarmUniqueSandboxSeed({ seedPoolDir, topics = ['vfs'] }
 }
 
 /**
- * Open or create a durable (or optional in-memory) Chronolog OS session with `vfs` bound.
+ * Open or create a durable (or optional in-memory) Chronolog OS session with `vfs` and `db` bound.
  *
  * @param {object} [opts]
  * @param {string|null} [opts.dataDir] Directory for durable `host.sqlite`, `app.sqlite`, and `session.json`
  * @param {boolean} [opts.inMemory] Force ephemeral in-memory storage (for fast tests)
  * @param {string} [opts.accountId] Default account id for newly generated ML-DSA-65 identity
- * @param {string[]} [opts.topics] Topics to bind (default `['vfs']`)
+ * @param {string[]} [opts.topics] Topics to bind (default `['vfs', 'db']`: `vfs`, `proc/<pid>`, `db`, `db/<name>`)
  * @param {string|null} [opts.seedPoolDir] Optional 1-slot unique seed pool directory (defaults to `<dataDir>/../.seed-pool`)
  * @param {boolean} [opts.useSeedPool] Claim from & replenish the unique seed pool (default `true` when persistent)
  */
@@ -192,7 +179,7 @@ export async function openDurableOsSession({
   dataDir = null,
   inMemory = false,
   accountId = 'sandbox-local',
-  topics = ['vfs'],
+  topics = DEFAULT_OS_TOPICS,
   seedPoolDir = null,
   useSeedPool = true,
 } = {}) {
@@ -256,8 +243,11 @@ export async function openDurableOsSession({
       host,
       store: appStore,
       syncIntervalMs: 0,
+      sqliteDriver: await getSqliteDriver(),
     })
     await app.sync()
+    // Logs made before SQL topics existed get theirs on first open (the owner may bind topics).
+    for (const topic of topics.filter(isSqlTopic)) await ensureSqlTopic(app, topic)
   }
 
   const close = async () => {
