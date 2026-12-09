@@ -73,7 +73,7 @@ RAM is partitioned into **64 KiB pages** (`PagedMemory` in `packages/riscv-core/
   - `/chronolog/utc` — explicit external UTC wall clock
   - `/chronolog/intent` — current `{ logId, intentId, stateRoot }`
   - `/chronolog/secrets/sign` — host-mediated ML-DSA-65 signing
-  - `/chronolog/effects/submit` — host `app.effects()` release bridge
+  - `/chronolog/effects/submit` — records an effect intention on the `fx` topic and releases it as a member holding the effects capability, through the sealed `effects` program (`bindGuestEffects`, destinations fixed at bind)
   - `/chronolog/proc/spawn` — child topic/process spawn bridge
   - `/chronolog/log/query` — read-only query of any topic in the machine's log (flushes staged writes first)
   - `/chronolog/db/query`, `/chronolog/db/exec`, `/chronolog/db/sql` — the log's `db` SQL topic (`chronolog/sql`): one read-only statement; an atomic transaction with optional pre/postconditions, simulated first so a failing write never becomes an operation; or either by statement kind, with `format` answering a status line plus rendered rows for the guest's `chronolog sql` (a static musl binary from `packages/linux-image/chronolog-cli`, ~90 ms a read)

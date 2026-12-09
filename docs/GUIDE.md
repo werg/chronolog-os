@@ -241,14 +241,14 @@ Inside Linux, `/mnt/chronolog` exposes synthetic host-enforced control files ove
 - **`/chronolog/utc`** (read-only) — Trusted external UTC wall clock (`<epochSec> <iso>\n`) for TLS cert validation and `date`.
 - **`/chronolog/intent`** (read-only) — Current `{ logId, intentId, stateRoot }`.
 - **`/chronolog/secrets/sign`** (write/read RPC) — Requests a host ML-DSA-65 signature over a payload, enforced by `$admission`. The private key never enters guest RAM.
-- **`/chronolog/effects/submit`** (write/read RPC) — Releases a host-audited effect through `app.effects()`.
+- **`/chronolog/effects/submit`** (write/read RPC) — Asks for an outside effect: `{ "destination": …, "payload": …, "requestId"?: … }`. The `fx` topic records the intention, and the device running the machine releases it, as a member holding the effects capability (`administrator` by default), through Chronolog's sealed `effects` program once it is final, answering `{ ok, kind: "released", effectId, releaseId }`. Destinations are fixed when effects are bound (`bindGuestEffects(app, { destinations })` in `packages/os-runtime/src/effects.mjs`); any other is refused (`fx:release_refused`). The same request (same `requestId`, or same bytes) is one effect, released once. A machine without bound effects answers `EFFECTS_NOT_BOUND`.
 - **`/chronolog/proc/spawn`** (write/read RPC) — Requests spawning a child Chronolog topic/process.
 - **`/chronolog/log/query`** (write/read RPC) — Runs a read-only query against any topic of the machine's log (`{ "topic": "vfs", "query": … }`). Staged file writes are flushed first, so the guest reads its own writes.
 - **`/chronolog/db/query`**, **`/chronolog/db/exec`**, **`/chronolog/db/sql`** (write/read RPC) — The log's SQL database; see [section 10](#10-a-replicated-sql-database-inside-linux-chronolog-sql).
 
 Each RPC file is a conversation per open file: write one JSON request (the kernel may split it into several 9P writes), then read the answer, which starts wherever your first read starts — offset 0 after a seek, or right after the request for a shell's `exec 3<>file`. A request that is written and closed unread still runs. Errors answer `{ "ok": false, "code": …, "error": … }`.
 
-Inside the Alpine image, the preinstalled `chronolog` command (bash + `jq`) and `chronolog` Python module wrap these paths:
+Inside the Alpine image, the preinstalled `chronolog` command (a static binary, ~90 ms a call even emulated) and `chronolog` Python module wrap these paths:
 
 ```bash
 # Inside Linux guest:
@@ -356,6 +356,8 @@ chronolog sql                        # interactive shell: statements end with ';
 - Reads (`SELECT`, `WITH`, `VALUES`, `EXPLAIN`) print rows; anything else commits. `?` placeholders take the arguments after the SQL; numbers are sent as numbers (except ones with leading zeros such as `007`).
 - A write that would fail (a constraint, a missing table, a syntax error) is **dry-run first**, so it exits 1 with SQLite's message and code (`Error: UNIQUE constraint failed: tasks.id [sql:constraint_unique]`) and leaves nothing in the log.
 - `-d NAME` uses another database of the log, `db/NAME`, when the log binds one.
+- SQL can read the rest of the log: `chronolog_topic('vfs')` is a topic's state as JSON, `chronolog_topic_query('vfs', '{"query":"stat","arguments":{"path":"/"}}')` runs a topic's query inside a write (in a read-only `SELECT` it currently answers the topic's state, ignoring the query: a Chronolog bug), and the `chronolog_topics` table lists every topic (`topic`, `last_op_id`, `state_json`). Inside a write they read the log as of that operation, on every replica.
+- A read costs about 90 ms from a guest shell and a write about 200 ms (half of it the host signing and settling the operation), so a loop of single-row writes is better as one script on stdin: one transaction, one operation.
 
 ### From Python
 

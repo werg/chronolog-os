@@ -3,6 +3,8 @@ import { createWasiProcessRunner, evaluateDerivation, readWasiProcessResultNode 
 import { computeIntentId } from '@chronolog/kernel'
 import { decodeTreeNode, encodeTreeNode, putBlobDag, putDerivationNode, readBlobDag } from '@chronolog/records'
 import pin from '../../../vendor/chronolog/PIN.json' with { type: 'json' }
+import { bytesToHex, sha256Sync, utf8 } from '../../os-runtime/src/bytes.mjs'
+import { GuestEffectError, submitGuestEffect } from '../../os-runtime/src/effects.mjs'
 
 const enc = new TextEncoder()
 const dec = new TextDecoder('utf-8', { fatal: true })
@@ -568,15 +570,19 @@ async function findReceiptCommand(app, domain, invocation, updates, stat) {
   }
 }
 
-/** Release only a settled receipt publication to a destination explicitly allowed by the host. */
+/**
+ * Release only a settled receipt publication to a destination explicitly allowed by the host.
+ * The effect is recorded on the log's `fx` topic and released through its sealed `effects`
+ * program (`bindGuestEffects`), so the destination must also be one bound there. One receipt and
+ * destination is one effect: a retried adoption or release names the same one.
+ */
 export async function releaseWasmJobEffect({ app, publication, destination, allowedDestinations = [] }) {
   if (!Array.isArray(allowedDestinations) || !allowedDestinations.includes(destination)) return { kind: 'unsupported', reason: 'destination-not-allowed' }
   const receiptRef = publication.receiptRef
-  const destinations = [...allowedDestinations]
-  return withReceiptHold(app.cas, receiptRef, () => releaseHeldWasmJobEffect(app, receiptRef, destination, destinations))
+  return withReceiptHold(app.cas, receiptRef, () => releaseHeldWasmJobEffect(app, receiptRef, destination))
 }
 
-async function releaseHeldWasmJobEffect(app, receiptRef, destination, allowedDestinations) {
+async function releaseHeldWasmJobEffect(app, receiptRef, destination) {
   const { receipt, invocation } = await verifyWasmJob({ app, receiptRef })
   if (receipt.result.exitCode !== 0 || invocation.publication.logId !== app.logId) return { kind: 'unsupported', reason: 'job-not-publishable' }
   const p = invocation.publication
@@ -588,8 +594,13 @@ async function releaseHeldWasmJobEffect(app, receiptRef, destination, allowedDes
   const updates = await publicationUpdates(app.cas, invocation, receipt, receiptRef)
   const command = await findReceiptCommand(app, domain, invocation, updates, stat)
   if (!command) return { kind: 'pending', reason: 'receipt-operation-not-settled' }
-  // Select the receipt command part explicitly. A multi-update job also has artifact writes.
-  return app.effects({ destinations: [...allowedDestinations] }).release({
-    domain, topic: p.vfsTopic, releaseFactId: command.factId, part: command.part, destination,
-  })
+  // The effect carries the receipt write itself and the settled fact that adopted it.
+  const payload = { ...updates[command.part].input, adoptedFactId: command.factId }
+  const operationId = `wasm-job:${hashOf(receiptRef)}:${bytesToHex(sha256Sync(utf8(destination))).slice(0, 16)}`
+  try {
+    return (await submitGuestEffect(app, { operationId, destination, payload })).result
+  } catch (e) {
+    if (e instanceof GuestEffectError) return { kind: 'unsupported', reason: e.code }
+    throw e
+  }
 }

@@ -65,7 +65,7 @@ try {
   const verified = await verifyWasmJob({ app, receiptRef: executed.receiptRef })
   const publication = await adoptWasmJob({ app, receiptRef: executed.receiptRef })
 
-  // Optional: release the accepted receipt command under HOST policy.
+  // Optional: release the accepted receipt under HOST policy (effects bound with this destination).
   // This produces a release, not a network request from inside the computation.
   const release = await releaseWasmJobEffect({
     app, publication,
@@ -177,8 +177,12 @@ publication policy.
 ### Effects
 
 `releaseWasmJobEffect` requires an adopted, independently verified receipt and an
-explicit host allowlist. It resolves the matching signed command part through
-Chronolog's normal settled release API. It does not dispatch. Use the existing
+explicit host allowlist. It records the receipt write, and the settled fact that adopted it, as an
+intention on the log's `fx` topic, requests its release, and returns the release once it is in the
+log's final prefix (Chronolog's sealed `effects` program). The log must have effects bound with that
+destination (`bindGuestEffects(app, { destinations })` from `packages/os-runtime/src/effects.mjs`),
+and the caller must hold the release capability. One receipt and destination is one effect, however
+often it is adopted or released. It does not dispatch. Use the existing
 durable effect supervisor and a cooperating sink for delivery and retry behavior.
 The closure remains held through verification and construction of the release;
 the temporary hold ends when that operation completes.
