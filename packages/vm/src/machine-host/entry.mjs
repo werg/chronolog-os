@@ -5,8 +5,9 @@
 //! emulator) and `chronolog:crypto`, and reads and writes the drive through `chronolog/vfs` itself.
 //!
 //! - `derive({ inputs, context, emulator })`: run `inputs.command` on `inputs.machine` against the
-//!   drive `context`: `{ output, reads }`. The output is the machine after it, the command's result
-//!   and the drive commands it made, or `{ rejected }`; `reads` is what it read of the drive.
+//!   drive `context`: `{ output, reads }`. The output is the command's result and the drive commands
+//!   it made, and the machine after it unless `inputs.keep` is false (a run whose machine nobody
+//!   continues), or `{ rejected }`; `reads` is what it read of the drive.
 //! - `query(context, { query: 'valid', reads })`: whether a drive state agrees with everything a run
 //!   read, so the run's output is what running it against that state gives.
 
@@ -27,10 +28,10 @@ export function runMachine({ inputs, context, emulator }) {
     const drive = new Drive({ vfs: vfsComponent, state: context, digest, author: inputs.author, timeMs: inputs.timeMs, opId: inputs.opId })
     const out = runCommand({ machine: m, drive, device: from.device ?? null, command: inputs.command, timeMs: inputs.timeMs, maxCycles: inputs.maxCycles })
     if (out.rejected !== undefined) return { output: { rejected: out.rejected, cycles: out.cycles }, reads: drive.readSet() }
-    const roots = m.checkpoint()
+    const roots = inputs.keep === false ? null : m.checkpoint()
     return {
       output: {
-        machine: { format: MACHINE_STATE_FORMAT, snapshot: roots.snapshot, ramRoot: roots.ramRoot, ramSize: from.ramSize, profile: from.profile ?? 1, device: out.device },
+        ...(roots === null ? {} : { machine: { format: MACHINE_STATE_FORMAT, snapshot: roots.snapshot, ramRoot: roots.ramRoot, ramSize: from.ramSize, profile: from.profile ?? 1, device: out.device } }),
         result: out.result,
         commands: drive.commands,
         cycles: out.cycles,
