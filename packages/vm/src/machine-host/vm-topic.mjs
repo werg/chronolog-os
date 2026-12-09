@@ -6,10 +6,20 @@
 //!
 //! Commands:
 //! - `init { machine }`: the machine to start from (a `chronolog-machine/v1` state).
-//! - `run { command, maxCycles? }`: one command (`{ cmd | argv, stdin?, cwd?, env?, account? }`).
+//! - `run { command, maxCycles? }`: one command (`{ cmd | argv, stdin?, cwd?, env?, name? }`),
+//!   run as the signer's own Linux account: its principal is the fact's author (`guestPrincipal`,
+//!   as desktops name it), never what the command says, so no member can act as another. `name`
+//!   only suggests the account's login name when it is first created.
 //!   A command past its cycle budget is rejected and changes nothing.
 
 import { derive } from 'chronolog:derive'
+import { sha256 } from 'chronolog:crypto'
+
+/** The principal a guest account records for an id (packages/sandbox `guestPrincipal`). */
+export function guestPrincipal(id) {
+  const text = String(id)
+  return /^[A-Za-z0-9_.-]{1,128}$/u.test(text) ? text : `sha256-${sha256(text)}`
+}
 
 export const VM_TOPIC_FORMAT = 'chronolog-vm/v1'
 const DEFAULT_MAX_CYCLES = 20_000_000_000
@@ -33,10 +43,12 @@ export default {
       const fn = descriptorOf(ctx)
       if (fn === null) return { ok: false, code: 'vm:no_descriptor' }
       if (!input.command || typeof input.command !== 'object') return { ok: false, code: 'vm:invalid_command' }
+      const { account: _ignored, name, ...rest } = input.command
+      const command = { ...rest, account: { principal: guestPrincipal(tx.author), ...(typeof name === 'string' ? { name } : {}) } }
       const maxCycles = Number.isSafeInteger(input.maxCycles) && input.maxCycles > 0 ? Math.min(input.maxCycles, DEFAULT_MAX_CYCLES) : DEFAULT_MAX_CYCLES
       const out = derive({
         fn,
-        inputs: { machine: state.machine, command: input.command, timeMs: tx.authorTimestampMs, author: tx.author, opId: tx.opId, maxCycles },
+        inputs: { machine: state.machine, command, timeMs: tx.authorTimestampMs, author: tx.author, opId: tx.opId, maxCycles },
         context: ctx.topic(state.drive),
       })
       if (out.rejected !== undefined) return { ok: false, code: `vm:${out.rejected}` }
