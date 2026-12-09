@@ -21,3 +21,4 @@ export {
   pullOciImage,
 } from './oci.mjs'
 export { attachDesktopsToChannel, connectDesktop, KEYSYM, openDesktopOverChannel, RfbClient } from './rfb.mjs'
+export { serveDesktopsOverHttp } from './desktop-http.mjs'

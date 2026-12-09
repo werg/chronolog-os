@@ -39,7 +39,9 @@
     "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-g7db03218.tgz",
     "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-g7db03218.tgz",
     "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-g7db03218.tgz",
-    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-g7db03218.tgz"
+    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-g7db03218.tgz",
+    "@novnc/novnc": "^1.7.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "binaryen": "123.0.0"
