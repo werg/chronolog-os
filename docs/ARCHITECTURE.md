@@ -114,6 +114,15 @@ The VirtIO-Vsock device (`0x1000_7000`, IRQ `5`) pairs with `VsockHostMux` (`pac
 - **Lockstep Ephemeral Sharing:** Peers exchange a `MachineCheckpoint` root on join, then replicate tiny signed input events (`stdin`, `resize`, `tick`, `takeover`) over Chronolog's ephemeral channel. Each peer steps the deterministic WASM VM locally and verifies matching `ramDigest` and `ramRoot`.
 - **Security & Handoff:** `takeOver()` is gated by `$admission` policy; `forkToPrivate()` clones the local worker state into an isolated `ephemeral-local` session with zero network round-trips.
 
+### Machine Tapes: Shared and Live Machines with Devices (`packages/vm`)
+
+Lockstep replicates input events, which suffices for a machine whose only device is the console. A machine with live devices (the 9P drive, `AF_VSOCK` exec) gets answers from the host that a peer cannot recompute, so `packages/vm` replicates the **tape**: every call that changes the core, in order (`step` with its cycle budget and mtime advance, 9P replies, vsock packets, console bytes, fork activation), each with a check of the core's answer (stop kind, `mcycle`, RAM digest). Replaying a tape from the same checkpoint on any core reaches the same RAM and device state; a tape that was tampered with diverges at the first changed call. Tapes start and end exactly at checkpoints (the recorder switches at the checkpoint's export call, while the machine is paused).
+
+- **Shared machines** (`vm/<name>` topic): the head checkpoint is on the log; each request's run advances it with its tape, and any member can replay and `attest` a transition.
+- **Live machines** (`vm-live/<session>` signals): the host streams tape segments and checkpoints; followers replay them as they arrive, holding a replica they can read the screen and console of.
+
+See [GUIDE §11](GUIDE.md#11-machines-the-log-shares-shared-live-and-local-packagesvm).
+
 ---
 
 ## 8. Benchmark & Verification Methodology

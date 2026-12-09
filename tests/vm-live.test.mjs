@@ -19,7 +19,7 @@ async function until(check, what, timeoutMs = 60_000) {
   }
 }
 
-test('a live machine: followers replay it bit for bit, run commands on it, take it over by handoff and after a crash', { skip: !HAS_ALPINE, timeout: 900_000 }, async () => {
+test('a live machine: replicas replay it bit for bit, run commands on it, take it over by handoff and after a crash', { skip: !HAS_ALPINE, timeout: 900_000 }, async () => {
   const { app: alice, host: service, identity, genesis } = await createOsTestSession()
   const bobId = createLogIdentity({ accountId: 'bob' })
   await admitPrincipal(service, genesis.logId, { admitter: identity, principalHex: bobId.publicKeyHex, role: 'writer' })
@@ -30,7 +30,7 @@ test('a live machine: followers replay it bit for bit, run commands on it, take 
   let aliceFollows = null
   try {
     host = await hostLiveMachine(alice, { session: 'pair', ...options })
-    bobFollows = await joinLiveMachine(bob, { session: 'pair', takeoverOptions: { checkpointEveryMs: 0 }, machineOptions: { timeWarp: true } })
+    bobFollows = await joinLiveMachine(bob, { session: 'pair', replay: true, takeoverOptions: { checkpointEveryMs: 0 }, machineOptions: { timeWarp: true } })
     assert.equal(bobFollows.current.host, alice.publicKeyHex)
 
     // Bob runs a command on Alice's machine, as his own account; it writes his home and the drive
@@ -53,14 +53,16 @@ test('a live machine: followers replay it bit for bit, run commands on it, take 
     await until(() => bobFollows.hosted, 'bob to host')
     const r3 = await bobFollows.exec({ cmd: 'cat ~/f; cat /mnt/live.txt' })
     assert.equal(r3.stdout, 'hi\nlive\n')
+    // Alice only takes part: she runs nothing until she takes over
     aliceFollows = await joinLiveMachine(alice, { session: 'pair', takeoverOptions: { checkpointEveryMs: 0 }, machineOptions: { timeWarp: true } })
     assert.equal(aliceFollows.current.epoch, 2)
     assert.equal(aliceFollows.current.host, bob.publicKeyHex)
     const r4 = await aliceFollows.exec({ cmd: 'whoami; echo from-alice > ~/g; ls /home | sort | tr "\\n" " "' })
     assert.equal(r4.exitCode, 0, r4.stderr)
     assert.match(r4.stdout, new RegExp(bobUser))
-    await bobFollows.hosted.checkpoint()
-    await aliceFollows.caughtUp({ checkpoints: 1 })
+    const saved = await bobFollows.hosted.checkpoint()
+    await until(() => aliceFollows.lastCheckpoint?.roots.checkpointRoot === saved.roots.checkpointRoot, 'alice to hear of the checkpoint')
+    assert.equal(aliceFollows.jet, null, 'no replica without replay')
 
     // Crash: Bob's device goes away without a word; Alice continues from the last checkpoint
     const lost = bobFollows.hosted
