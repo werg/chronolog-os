@@ -52,7 +52,9 @@ export class ReactorMachine {
       },
       read(_h, offset, ptr, len) {
         self.usage.pageReads += Math.ceil(len / PAGE_SIZE)
-        return file.readInto(offset >>> 0, self._mem().subarray(ptr, ptr + len)) ? len : -1
+        // RAM past the end of the image is zero (`readInto` zero-fills; a missing node throws)
+        file.readInto(offset >>> 0, self._mem().subarray(ptr, ptr + len))
+        return len
       },
       write(_h, offset, ptr, len) {
         self.usage.pageWrites += Math.ceil(len / PAGE_SIZE)
