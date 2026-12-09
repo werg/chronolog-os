@@ -274,9 +274,10 @@ omitting the saved syscall frame fails. The
 [userspace observation record](../experiments/linux-wasm/user-continuation-observed-result.json)
 also verifies Linux VFS operations and private parent/child memory.
 
-Automatic suspension inside real kernel/user code, complete preemption/fuel
-semantics, signals/exec, and the accepted Chronolog execution profile remain
-open gates. The port's original atomic waits retain worker stacks. `cpus: 1`
+The automatic experiment below now suspends the selected real kernel/user code.
+Transparent guest preemption, complete signal/exec and resource semantics, and the
+accepted Chronolog execution profile remain open gates. The port's original atomic
+waits retain worker stacks. `cpus: 1`
 does not remove those stacks, shared kernel state, clocks, or asynchronous
 device activity.
 
@@ -404,7 +405,12 @@ child execution during the earlier clone syscall is insufficient evidence.
 Disabling guest interrupt dispatch while retaining automatic machine suspension
 must fail the same predicate. A debug configuration with effective user context
 tracking is part of qualification, because the current configuration can mask
-incorrect user/kernel transitions. This design is proposed, not implemented.
+incorrect user/kernel transitions. A separately pinned
+[kernel entry patch now builds](../experiments/linux-wasm/preemption-kernel-observed-result.json)
+and exports `interrupt_user`, with source/tree/tool provenance and reviewed entry
+ordering. Its current configuration has user context tracking disabled. Runtime
+preemption, the finite-prefix test, signals/exec and debug qualification remain
+open; the source-build result does not close those execution gates.
 
 ### Paging and snapshots
 
@@ -560,6 +566,12 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   remainders. Reject cap exhaustion without a successor, changed constructor
   policy and a copied initializer that would block. This does not claim exec or
   transparent guest preemption support.
+- [x] Reproduce the entire automatic observation on a fresh Ubuntu runner,
+  including prepared modules and selected fresh-instance snapshot hashes; retain
+  [the exact CI revision and evidence](../experiments/linux-wasm/automatic-ci-observed-result.json).
+- [x] Build a separately pinned, reviewed kernel user-interrupt entry candidate
+  with explicit user/kernel boundaries and source/artifact provenance. This is
+  a source-build prerequisite; transparent preemption and debug execution remain open.
 
 ### P2 — direct Linux kernel and process ABI — active
 
@@ -584,8 +596,8 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   child creation/exit and `wait4`, replacing clone-copy worker transport with a
   coherent direct copy. Signals, replacement exec and shared clone remain open.
 - [x] Reproduce the exact source-built kernel on a fresh Ubuntu CI host, boot
-  both native application profiles, and pass bootstrap/wait/task-handoff
-  restoration there; retain build records and logs.
+  both native application profiles, and pass all five continuation gates through
+  automatic kernel/user restoration; retain build records and logs.
 - [x] Choose one canonical shared-kernel machine chain with per-process logical
   counters; keep native Linux and existing WASI executable identities distinct.
 

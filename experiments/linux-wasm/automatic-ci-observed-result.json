@@ -1,0 +1,90 @@
+{
+  "format": "chronolog-native-automatic-ci-observation/v1",
+  "status": "passed",
+  "repository": "werg/chronolog-os",
+  "revision": "6b304084b81c5546efee156bd95f3f6e6bb64a53",
+  "workflow": "Native Linux Wasm source and continuation probes",
+  "run": {
+    "id": 48307128771,
+    "url": "https://github.com/werg/chronolog-os/actions/runs/48307128771",
+    "jobId": 148314351366,
+    "conclusion": "success"
+  },
+  "runner": {
+    "os": "Ubuntu 24.04.5 LTS",
+    "image": "ubuntu-24.04",
+    "imageVersion": "20261129.29.1",
+    "contentPinnedBaseImage": false
+  },
+  "compiler": {
+    "repository": "werg/chronolog",
+    "revision": "d6f7aa95b58aac78616818e68c0e44e203a193cc",
+    "tree": "fed5a9c216301d552832a3b5667376fea3acd272",
+    "packageManager": "pnpm@10.12.4",
+    "dependencyInstall": "pnpm install --frozen-lockfile --ignore-scripts",
+    "binaryenVersion": "123.0.0",
+    "cleanSourceAndInputsCheckedBeforeAndAfter": true
+  },
+  "observation": {
+    "path": "experiments/linux-wasm/automatic-observed-result.json",
+    "sha256": "898fe2bb48d550a7dd2b336e8ff46c8492cb284262bfac89a778661a9387e245",
+    "entireObservationReconstructedFromJobLogMatches": true,
+    "guestProjectionHash": "815c9bd689a0c639ada58bc2aaed5a5fa5277a981a812e077ca7da25a3c829b0",
+    "referenceSnapshotHash": "0d84eb1a132bbf661f4429c68b447e8174860369eea6078cf454ae93e66b47b1",
+    "programs": {
+      "kernel": {
+        "sha256": "5017304c84862832fe3333e2522e22cd0d7c1088bda01bebe1bc3e1433fffb05",
+        "bytes": 30955686
+      },
+      "user": {
+        "sha256": "cdd48f7c4f633124480ead1c0f84697313a4cd0b713f6a6917a45a87f2b894c3",
+        "bytes": 8688
+      }
+    },
+    "selectedFreshRestoreCuts": [
+      {
+        "kind": "ownership-transfer-window",
+        "checkpointHash": "94c594322de3411461ebe5e3e5278faa73f0e93e128195c6bd1900911c65959b",
+        "finalSnapshotHash": "d119179870968dbb038d0d994a2c74f6512f06c77d8ce466f0c6b8ab990dad76"
+      },
+      {
+        "kind": "user-code",
+        "checkpointHash": "a8840708143a7183d2bf76796904a390e2e1b6a43fe3ee3f301e3c3236acaf9a",
+        "finalSnapshotHash": "da29cf19555dceee1af65c4e5d05c26ebdca79ff77d64a68bd2c7c8a3b408d28"
+      },
+      {
+        "kind": "kernel-user-kernel-reentry",
+        "checkpointHash": "c7544220edec4ddeec7c93cd50ff6803e9526210bfa34769e8e542d293338fe8",
+        "finalSnapshotHash": "4366d1f7f9ec64d0bc1e4bf5cc9f6cb0b6dfb612cb6cdf9e96fe9bc16c6f08f3"
+      },
+      {
+        "kind": "post-child-retirement",
+        "checkpointHash": "de02b3b6c9cd577d9224358bdafb3d6bd0af67b5e6eb1379ed0a8c24cefa48d1",
+        "finalSnapshotHash": "af88c6e2e843a4b20c847c930dc26e636e4285047fbb87a8462e2e0e624a0b9e"
+      }
+    ],
+    "revision": "6b304084b81c5546efee156bd95f3f6e6bb64a53",
+    "url": "https://github.com/werg/chronolog-os/blob/6b304084b81c5546efee156bd95f3f6e6bb64a53/experiments/linux-wasm/automatic-observed-result.json"
+  },
+  "checks": {
+    "sourceBuiltKernel": true,
+    "nativeRawAndMuslBoots": true,
+    "bootstrapRestore": true,
+    "schedulerWaitRestore": true,
+    "taskHandoffRestore": true,
+    "nativeUserWait4Restore": true,
+    "automaticKernelUserRestore": true,
+    "entireAutomaticObservationMatchesLocal": true,
+    "transparentGuestPreemption": false,
+    "untrustedSnapshotAdmission": false,
+    "acceptedLinuxDerivationProfile": false
+  },
+  "evidenceArtifact": {
+    "id": 16286077744,
+    "name": "native-linux-wasm-evidence",
+    "url": "https://api.github.com/repos/werg/chronolog-os/actions/artifacts/16286077744",
+    "digest": "sha256:fcb89483464ebee2a10c8fe746b1f122e15939f71f1d1d9edff473bcda42045f",
+    "bytes": 125153,
+    "expiresAt": "2027-03-09T12:57:57Z"
+  }
+}
