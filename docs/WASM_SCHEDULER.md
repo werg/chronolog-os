@@ -1,9 +1,12 @@
 # Deterministic scheduling for long-lived Wasm processes
 
-**Status: design for the stage after bounded Wasm jobs.** The current application
+**Status: architecture gates under investigation after bounded Wasm jobs.** The current application
 lane runs a module to completion under deterministic limits. It does not preserve
-an arbitrary Wasm call stack across quanta. This document specifies the next
-execution model; names and record shapes below are proposed interfaces.
+an arbitrary Wasm call stack across quanta. This document specifies the intended
+execution model; names and record shapes below are proposed interfaces. Work is
+ordered by difficulty and uncertainty in [WASM_PLAN.md](WASM_PLAN.md): portable
+ordinary-code suspension and the kernel/userspace ABI must be resolved before
+finishing the easier explicit-state service and supervisor layers.
 
 ## Accepted execution model
 
@@ -142,9 +145,11 @@ continuation. A resumed process must work on a fresh host with only its pinned
 code, inputs, and authorized CAS closure, without the original instance, JIT
 cache, sockets, or JavaScript closures.
 
-There are two practical stages:
+There are two candidate entry models. Their descriptions are not an execution
+priority: the arbitrary-code continuation gate is investigated first because it
+constrains the intended OS architecture.
 
-### Cooperative durable services first
+### Explicit-state durable services
 
 Define a service ABI whose entry point accepts explicit persisted state and a
 bounded set of events, performs work, and returns new state plus a status. It
@@ -164,7 +169,7 @@ This changes the application's service entry point. It does not make an
 unmodified POSIX daemon with arbitrary blocking calls, signals, threads, and
 `fork()` compatible by itself. That work belongs to the subsequent process ABI.
 
-### Resumable arbitrary code later
+### Portable suspension of ordinary code — highest-priority gate
 
 General preemption requires a compiler transformation or runtime that makes
 continuations explicit. Possible approaches include transformed control flow
