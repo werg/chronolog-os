@@ -75,7 +75,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
       format: MACHINE_DESCRIPTOR_FORMAT, profile: MACHINE_PROFILE, emulator: `cas:sha256-${emulator}`, builtin: MACHINE_BUILTIN_ID,
       host: { module: hostPkg.ref, imports: stdPackages }, maxRamBytes: 1 << 30, maxFuel: 1_000_000_000,
     })
-    const vmPkg = await putPackageDag(cas, { name: 'chronolog-os/vm-topic', version: '1.0.0', runtime: 'esm-quickjs', files: { 'index.mjs': readFileSync(resolve(HOST_DIR, 'vm-topic.mjs'), 'utf8') }, exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive'] }, 'public')
+    const vmPkg = await putPackageDag(cas, { name: 'chronolog-os/vm-topic', version: '1.0.0', runtime: 'esm-quickjs', files: { 'index.mjs': readFileSync(resolve(HOST_DIR, 'vm-topic.mjs'), 'utf8') }, exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto'] }, 'public')
 
     // The log: a drive and a machine in one domain
     const { host } = await createOsTestSession()
@@ -104,7 +104,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     await submitter.s.syncWithHost()
 
     const run = (s, cmd) => s.authorCommand({
-      domain: 'os', topic: 'vm/dev', command: 'run', input: { command: { cmd, account: { principal: 'alice', name: 'alice' } } },
+      domain: 'os', topic: 'vm/dev', command: 'run', input: { command: { cmd, name: 'alice', account: { principal: 'mallory' } } },
       more: [{ topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'vm/dev' } } }],
       attest: true,
     })
@@ -122,6 +122,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     assert.equal(first.fact.parts.filter(p => p.kind === 'assertion' && p.relation === 'claim').length, 1, 'the fact carries its claim')
     assert.equal(submitter.counter.runs, 1)
     assert.equal((await vm(submitter.s)).last.result.stdout, 'first\n')
+    assert.equal((await vm(submitter.s)).last.result.user, 'alice', 'the signer\'s account, whatever principal the command named')
     assert.equal(await file(submitter.s, '/made.txt'), 'made\n')
     await submitter.s.syncWithHost()
 
