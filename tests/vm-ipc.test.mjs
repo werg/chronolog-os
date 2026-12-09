@@ -1,10 +1,14 @@
 //! IPC from inside machines, through the 9P control tree: queues and live channels between members.
 
 import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import test from 'node:test'
 import { admitPrincipal, createLogIdentity } from '@chronolog/peer-session'
 import { Virtio9pVfsBridge } from '../packages/virtio-9p/src/bridge.mjs'
-import { queuePush, queueTake } from '../packages/vm/src/ipc.mjs'
+import { TendrilMachine } from '../packages/sandbox/src/machine.mjs'
+import { ChannelInbox, queuePush, queueTake } from '../packages/vm/src/ipc.mjs'
+import { createSharedMachine, sharedMachineRunner } from '../packages/vm/src/shared.mjs'
 import { guest9p } from './guest-9p.mjs'
 import { createOsTestSession } from './helpers.mjs'
 
@@ -86,3 +90,69 @@ test('channels: live messages between machines of different members, buffered un
     await alice.close()
   }
 })
+
+const LINUX_DIR = resolve(import.meta.dirname, '../artifacts/linux')
+const HAS_ALPINE = ['fw_jump.bin', 'Image', 'alpine-riscv64-initramfs.cpio'].every(f => existsSync(resolve(LINUX_DIR, f)))
+const CLI = resolve(import.meta.dirname, '../packages/linux-image/chronolog-cli/target/riscv64gc-unknown-linux-musl/release/chronolog')
+
+test('from a shell inside Linux: chronolog queue, send/recv and vm talk to other members and to a shared machine', { skip: !HAS_ALPINE || !existsSync(CLI), timeout: 900_000 }, async () => {
+  const { alice, bob } = await twoMembers()
+  const vm = new TendrilMachine({ id: 'ipc-guest', app: alice, timeWarp: true })
+  try {
+    await vm.start()
+    // the command as built from this checkout (the image may carry an older one)
+    const bin = readFileSync(CLI)
+    for (let off = 0; off < bin.byteLength; off += 256 * 1024) {
+      const part = await vm.exec({ cmd: 'cat >> /tmp/chronolog && chmod +x /tmp/chronolog', stdin: bin.subarray(off, off + 256 * 1024) })
+      assert.equal(part.exitCode, 0, part.stderr)
+    }
+    const sh = async cmd => {
+      const r = await vm.exec({ cmd: `export PATH=/tmp:$PATH; ${cmd}`, timeoutMs: 300_000 })
+      assert.equal(r.exitCode, 0, `${cmd}: ${r.stderr}`)
+      return r.stdout
+    }
+
+    // A queue between the guest and another member
+    await sh(`chronolog queue push work '{"file":"a.txt"}' && chronolog queue push work '"b"'`)
+    await bob.sync()
+    assert.deepEqual((await queueTake(bob, 'work')).data, { file: 'a.txt' })
+    await sh('chronolog queue push work 3')
+    const taken = JSON.parse(await sh('chronolog queue take work'))
+    assert.equal(taken.data, 'b')
+
+    // A live channel both ways
+    const inbox = new ChannelInbox(bob)
+    inbox.listen('ops')
+    await sh('chronolog recv ops') // listen from inside too
+    await new Promise(r => setTimeout(r, 300))
+    await sh(`chronolog send ops '{"from":"guest"}'`)
+    await until(() => inbox.channels.get('ops').messages.length > 0, 'bob hears the guest')
+    assert.deepEqual(inbox.read('ops').messages[0].data, { from: 'guest' })
+    await inbox.send('ops', 'from bob')
+    let heard = ''
+    for (let i = 0; i < 100 && !heard.includes('from bob'); i++) heard += await sh('chronolog recv ops')
+    assert.match(heard, /"data":"from bob"/)
+    inbox.close()
+
+    // A shared machine, from a shell in this one
+    const base = await vm.checkpoint({ label: 'tools-base' })
+    await createSharedMachine(alice, { name: 'tools', base, arch: 'riscv64', ramSize: vm.ramSize })
+    const out = await sh('chronolog vm tools sh -c "echo shared-says-hi; uname -m"')
+    assert.equal(out, 'shared-says-hi\nriscv64\n')
+    const failed = await vm.exec({ cmd: 'export PATH=/tmp:$PATH; chronolog vm tools sh -c "exit 7"', timeoutMs: 300_000 })
+    assert.equal(failed.exitCode, 7)
+  } finally {
+    await sharedMachineRunner(alice, 'tools').close()
+    await vm.close()
+    await bob.close()
+    await alice.close()
+  }
+})
+
+async function until(check, what, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise(r => setTimeout(r, 50))
+  }
+}
