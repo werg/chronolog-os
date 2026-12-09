@@ -724,8 +724,8 @@ class SshConnection {
           const guest = await this.server.resolveGuestUser({ login: user, actor: this.socket.chronologActor || null })
           if (guest !== null) {
             this.authenticated = true
-            this.username = this.socket.chronologActor || user
-            this.guestUser = guest
+            this.username = guest.label ?? this.socket.chronologActor ?? user
+            this.guestUser = guest.user
             this._sendPacket(Buffer.from([MSG.USERAUTH_SUCCESS]))
             return
           }
@@ -765,8 +765,8 @@ class SshConnection {
             const guest = await this.server.resolveGuestUser({ login: user, actor: null, keyBlob: blob })
             if (guest !== null) {
               this.authenticated = true
-              this.username = user
-              this.guestUser = guest
+              this.username = guest.label ?? user
+              this.guestUser = guest.user
               this._sendPacket(Buffer.from([MSG.USERAUTH_SUCCESS]))
               return
             }
@@ -1014,6 +1014,52 @@ export function defaultGuestUser({ login, actor }) {
   return actor ? 'root' : login
 }
 
+/**
+ * A guest account name from the name a participant chose on the page: lowercase ASCII letters,
+ * digits and dashes, at most 24 characters, else `anon-<first 4 hex of their key>`.
+ */
+export function guestAccountName(displayName, actor = '') {
+  const slug = String(displayName ?? '')
+    .normalize('NFKD').replace(/[\u0300-\u036f]/gu, '')
+    .toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^[^a-z]+|-+$/gu, '').slice(0, 24).replace(/-+$/u, '')
+  if (slug && GUEST_USER_RE.test(slug) && slug !== 'root') return slug
+  const tag = String(actor).replace(/[^0-9a-f]/giu, '').slice(0, 4).toLowerCase()
+  return tag ? `anon-${tag}` : 'anon'
+}
+
+/** Who a page participant is, from a Chronolog session's member list: `{ accountId, displayName }` or null. */
+export function describeMemberFromApp(app) {
+  return async actor => {
+    const members = typeof app?.members === 'function' ? await app.members() : []
+    const m = (members ?? []).find(x => x.principalHex === actor)
+    return m ? { accountId: m.accountId ?? null, displayName: m.displayName ?? null } : null
+  }
+}
+
+/**
+ * Login policy for a machine its page's participants share. Key logins run as the account they name
+ * (`defaultGuestUser`). A participant arriving over page signals runs as root only when `isOwner`
+ * says so (the machine's host, the page's administrators); everyone else gets their own guest
+ * account, keyed by their Chronolog account id when the page knows one (one account across a
+ * person's devices), else by their device key, and named after the name they chose on the page
+ * (`describe(actor)` -> `{ accountId, displayName }`). The principal is stored with the account in
+ * the guest (`machine.listGuestAccounts()`), and `chronolog who` shows the participant's name.
+ */
+export function participantGuestUser({ machine, isOwner = async () => false, describe = async () => null }) {
+  return async ({ login, actor, keyBlob }) => {
+    if (!actor) return defaultGuestUser({ login, actor, keyBlob })
+    if (await isOwner(actor)) return { user: 'root', label: 'owner' }
+    const who = (await describe(actor)) ?? {}
+    const principal = who.accountId ?? actor
+    const { user } = await machine.ensureGuestAccount({
+      principal,
+      name: guestAccountName(who.displayName, actor),
+      displayName: who.displayName ?? null,
+    })
+    return { user, label: who.displayName || user }
+  }
+}
+
 export class TendrilSshServer {
   constructor({
     machine,
@@ -1043,13 +1089,16 @@ export class TendrilSshServer {
   }
 
   /**
-   * The guest Linux account an authenticated login runs as, or `null` to refuse it.
-   * Anything but `'root'` or a valid account name (`GUEST_USER_RE`) refuses too.
+   * The guest Linux account an authenticated login runs as, `{ user, label }` (`label` names the
+   * session in `chronolog who`), or `null` to refuse it. The `guestUser` policy returns a user name
+   * or `{ user, label }`; anything but `'root'` or a valid account name (`GUEST_USER_RE`) refuses.
    */
   async resolveGuestUser({ login, actor = null, keyBlob = null }) {
-    const guest = await this._guestUser({ login, actor, keyBlob })
-    if (guest === 'root') return 'root'
-    return typeof guest === 'string' && GUEST_USER_RE.test(guest) ? guest : null
+    const answer = await this._guestUser({ login, actor, keyBlob })
+    const user = typeof answer === 'string' ? answer : answer?.user
+    const label = typeof answer === 'object' && answer && typeof answer.label === 'string' ? answer.label.slice(0, 64) : null
+    if (user === 'root' || (typeof user === 'string' && GUEST_USER_RE.test(user))) return { user, label }
+    return null
   }
 
   async isKeyAuthorized({ user, alg, blob }) {

@@ -858,19 +858,58 @@ export class TendrilMachine extends EventEmitter {
   /**
    * Inject keyboard/pointer input into the guest (uinput devices `chronolog-keyboard` = event0 and
    * `chronolog-pointer` = event1, absolute over the display): `{ kind: 'key', code, down }` (Linux
-   * keycodes), `{ kind: 'move', x, y }`, `{ kind: 'button', button: 'left'|'right'|'middle', down }`.
+   * keycodes), `{ kind: 'move', x, y }`, `{ kind: 'button', button: 'left'|'right'|'middle', down }`,
+   * `{ kind: 'wheel', dy, dx }` (wheel clicks, positive dy scrolls up).
    */
   async sendInput(events, { timeoutMs = 15_000 } = {}) {
+    await this._execdRequest({ op: 'input', events }, { timeoutMs, failure: 'INPUT_FAILED' })
+  }
+
+  /** One request/answer exchange with `chronolog-execd`; throws `<failure>:<error>` on `ok: false`. */
+  async _execdRequest(req, { timeoutMs = 15_000, failure = 'EXECD_FAILED' } = {}) {
     await this.ensureAwake()
     const stream = await this.vsock.connect(VSOCK_EXECD_PORT, { timeoutMs })
     try {
-      stream.write(`${JSON.stringify({ op: 'input', events })}\n`)
+      stream.write(`${JSON.stringify(req)}\n`)
       const { line } = await readLineFromStream(stream, timeoutMs)
       const ack = JSON.parse(line)
-      if (!ack.ok) throw new Error(`INPUT_FAILED:${ack.error}`)
+      if (!ack.ok) throw new Error(`${failure}:${ack.error}`)
+      return ack
     } finally {
       stream.close()
     }
+  }
+
+  /**
+   * The guest account of a Chronolog `principal` (an account id or device key), created on its first
+   * visit under `name` (`name2`, `name3`... when another principal holds `name`). The principal is
+   * kept with the account inside the machine (passwd GECOS), so it forks and rewinds with it.
+   * Returns `{ user, uid, created }`.
+   */
+  async ensureGuestAccount({ principal, name = null, displayName = null }) {
+    const { user, uid, created } = await this._execdRequest(
+      { op: 'account', principal, ...(name ? { name } : {}), ...(displayName ? { displayName } : {}) },
+      { failure: 'ACCOUNT_FAILED' },
+    )
+    return { user, uid, created }
+  }
+
+  /** Guest accounts (uid >= 1001): `[{ user, uid, principal, displayName }]`, principal null for named logins. */
+  async listGuestAccounts() {
+    return (await this._execdRequest({ op: 'accounts' }, { failure: 'ACCOUNTS_FAILED' })).accounts
+  }
+
+  /** Put `text` on the shared desktop's clipboard (needs the desktop image's X display). */
+  async setClipboard(text) {
+    const res = await this.exec({ cmd: 'DISPLAY=:0 xsel --clipboard --input >/dev/null 2>&1', stdin: Buffer.from(String(text)) })
+    if (res.exitCode !== 0) throw new Error(`CLIPBOARD_FAILED:${res.stderr || res.exitCode}`)
+  }
+
+  /** The shared desktop's clipboard text ('' when empty). */
+  async getClipboard() {
+    const res = await this.exec({ cmd: 'DISPLAY=:0 xsel --clipboard --output' })
+    if (res.exitCode !== 0) throw new Error(`CLIPBOARD_FAILED:${res.stderr || res.exitCode}`)
+    return res.stdout
   }
 
   /** Type `text` on the guest keyboard (US layout). */

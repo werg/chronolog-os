@@ -71,7 +71,8 @@ if [ "$VARIANT" = desktop ]; then
   apk --arch "$ARCH" --root "$ROOT" --no-scripts --allow-untrusted \
     -X https://dl-cdn.alpinelinux.org/alpine/v3.21/main \
     -X https://dl-cdn.alpinelinux.org/alpine/v3.21/community \
-    add xorg-server xf86-video-fbdev xf86-input-evdev xterm twm xeyes xclock xsetroot xhost
+    add xorg-server xf86-video-fbdev xf86-input-evdev xterm twm xeyes xclock xsetroot xhost xrdb xsel \
+      font-dejavu font-misc-misc font-cursor-misc
   # The Xorg binary links no Mesa: drop the GL stack it drags in (libLLVM alone is 133 MB) and the
   # modules that would load it (glamor, glx, modesetting).
   rm -rf "$ROOT"/usr/lib/libLLVM* "$ROOT"/usr/lib/libgallium* "$ROOT/usr/lib/gallium-pipe" "$ROOT/usr/lib/dri" \
@@ -79,8 +80,19 @@ if [ "$VARIANT" = desktop ]; then
     "$ROOT/usr/lib/xorg/modules/libglamoregl.so" "$ROOT/usr/lib/xorg/modules/extensions/libglx.so" \
     "$ROOT/usr/lib/xorg/modules/drivers/modesetting_drv.so" "$ROOT/usr/lib/xorg/modules/input/inputtest_drv.so" \
     "$ROOT/usr/share/doc" "$ROOT/usr/share/man" "$ROOT/var/cache/apk"/*
+  # Font indexes are text and the fontconfig cache is the same little-endian 64-bit format on every
+  # target, so the tools of this (host-arch) container write them: --no-scripts skipped the package
+  # triggers, and without a cache every Xft client (xclock, xterm -fa) spends minutes indexing fonts.
+  find "$ROOT/usr/share/fonts/dejavu" -name "*.ttf" ! -name DejaVuSans.ttf ! -name DejaVuSans-Bold.ttf \
+    ! -name "DejaVuSansMono*.ttf" -delete
+  apk add --no-cache fontconfig mkfontscale >/dev/null
+  for d in "$ROOT"/usr/share/fonts/*/; do mkfontscale "$d"; mkfontdir "$d"; done
+  # A cache entry is valid only while its directory mtime matches to the nanosecond, and newc cpio
+  # keeps whole seconds: pin the font tree to a whole-second time first.
+  find "$ROOT/usr/share/fonts" -exec touch -h -d "2000-01-01 00:00:00" {} +
+  fc-cache --sysroot "$ROOT" -f
   mkdir -p "$ROOT/etc/X11"
-  cp /src/desktop/xorg.conf /src/desktop/twmrc "$ROOT/etc/X11/"
+  cp /src/desktop/xorg.conf /src/desktop/twmrc /src/desktop/Xresources "$ROOT/etc/X11/"
   cp /src/desktop/chronolog-desktop "$ROOT/usr/local/bin/chronolog-desktop"
   chmod 0755 "$ROOT/usr/local/bin/chronolog-desktop"
 fi

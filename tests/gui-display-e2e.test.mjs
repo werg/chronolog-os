@@ -85,8 +85,12 @@ test('GUI display + input: a guest user paints /dev/fb0, the host reads the scan
     await vm.typeText('Hi\n')
     await vm.click(123, 45)
     const log = await waitLog('DONE')
-    assert.match(log, /key 42 1\nkey 35 1\nkey 35 0\nkey 42 0\nkey 23 1\nkey 23 0\nkey 28 1\nkey 28 0/, log)
-    assert.match(log, /abs 0 123\nabs 1 45\nkey 272 1\nkey 272 0/, log)
+    // Each device keeps its own order; the reader may interleave the two devices either way.
+    const lines = log.split('\n')
+    const keyboard = lines.filter(l => /^key (\d+)/.test(l) && Number(l.split(' ')[1]) < 0x100).join('\n')
+    const pointer = lines.filter(l => l.startsWith('abs') || (/^key (\d+)/.test(l) && Number(l.split(' ')[1]) >= 0x100)).join('\n')
+    assert.equal(keyboard, 'key 42 1\nkey 35 1\nkey 35 0\nkey 42 0\nkey 23 1\nkey 23 0\nkey 28 1\nkey 28 0', log)
+    assert.equal(pointer, 'abs 0 123\nabs 1 45\nkey 272 1\nkey 272 0', log)
 
     const png = await vm.screenshotPng()
     assert.deepEqual([...png.subarray(1, 4)], [...Buffer.from('PNG')])
