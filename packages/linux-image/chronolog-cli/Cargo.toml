@@ -1,0 +1,20 @@
+[package]
+name = "chronolog-cli"
+version = "0.1.0"
+edition = "2021"
+description = "The guest `chronolog` command: a static binary over the /mnt/chronolog control files"
+publish = false
+
+[[bin]]
+name = "chronolog"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
