@@ -1,15 +1,46 @@
 # Transparent logical preemption: next native Linux gate
 
-**Status: proposed, not implemented or passed.** The automatic native-continuation experiment
-establishes bounded execution and portable suspension of the selected kernel and C
-application. It does not yet make Linux preempt a user process that never calls the kernel.
-This note specifies that next experiment; it does not change the frozen automatic-continuation
-scripts or their evidence.
+**Status: kernel source candidate built; runtime preemption remains unimplemented and
+unqualified.** The automatic native-continuation experiment establishes bounded execution
+and portable suspension of the selected kernel and C application. It does not yet make Linux
+preempt a user process that never calls the kernel. The separate source patch below compiles
+and exports `interrupt_user`; its runtime integration and acceptance tests remain open. The
+frozen automatic-continuation scripts and their evidence are unchanged.
+
+## Completed source/build prerequisite
+
+The [source lock](../experiments/linux-wasm/preemption-source-lock.json),
+[kernel patch](../experiments/linux-wasm/preemption-kernel.patch),
+[build recipe](../experiments/linux-wasm/kernel-preemption-build.mjs) and
+[observed build record](../experiments/linux-wasm/preemption-kernel-observed-result.json)
+identify a separate experimental kernel. The recipe verifies the base and patched Git trees,
+rejects extra tracked/untracked/ignored source changes, and uses fresh source, SDK extraction
+and output directories. It validates the generated module and embedded section inputs before
+publishing the build result. Pinned compiler/generator identities and observed GCC/Make
+versions are recorded; a completely pinned base host environment and independent
+reproduction of this patched kernel remain open.
+
+| Identity | Observed value |
+| --- | --- |
+| Base Linux commit | `9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5` |
+| Patched source tree | `01ec3d7aba8e28e8a7216c2ec26786faabc4f5e9` |
+| Patch SHA-256 | `ab10547fb6ae2879d540c10c64fbd1536bce8670952fec35a7ba83cc555878b2` |
+| Kernel SHA-256 | `d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c` |
+| Kernel size | 5,897,157 bytes |
+| Effective user context tracking | Disabled; dedicated debug qualification pending |
+
+Source review resolved two entry-ordering issues before compilation: the RCU fallback now
+runs with IRQs disabled, and the incoming syscall number/restart state are installed before
+generic trace/audit entry. Compile-time assertions bind the host-visible task layout. These
+checks establish source/build properties, not executed scheduling or signal correctness.
+The patch and added kernel source carry the [Linux license notice](../experiments/linux-wasm/preemption-kernel-NOTICE.md).
 
 ## The missing boundary
 
-All kernel references below identify Tombl/Linux commit
+All upstream kernel references below identify the unpatched Tombl/Linux commit
 `9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5`, the source used by the existing probe.
+Descriptions of missing source behavior refer to that base; the separate candidate addresses
+the entry paths, while their runtime qualification remains pending.
 
 In [the Wasm IRQ implementation][irq], `trigger_irq*` only queues pending bits.
 `wasm_timer_check()` explicitly describes delivery as cooperative: a task that does not
@@ -25,20 +56,20 @@ an application `sched_yield()`.
 
 ## Minimal source interface
 
-Add one task-instance export, provisionally `interrupt_user(void)`. Only the canonical
+The candidate adds one task-instance export, `interrupt_user(void)`. Only the canonical
 executor may call it, from a live user-module instrumentation poll for the task and executable
 generation currently running on the logical CPU. An arbitrary kernel poll must not use this
 entry. Host execution can still stop inside kernel code without asking Linux to switch tasks
 at that point.
 
-| Source area | Proposed change |
+| Source area | Candidate change; execution still requires qualification |
 | --- | --- |
 | `arch/wasm/kernel/irq.c` | Add the user-only entry; factor pending-bit draining so a user interrupt uses its actual saved context instead of the dummy kernel context. |
 | `arch/wasm/kernel/process.c` | Establish initial and callback-clone user entry explicitly; handle an entry returning to the kernel with the matching transition. |
 | `arch/wasm/kernel/syscall.c` | Make the saved-register meaning and return-to-user contract consistent with the new entry. Preserve syscall-specific exit work. |
 | `arch/wasm/kernel/signal.c` | Distinguish an interrupted syscall from ordinary user execution before deciding syscall restart; preserve nested register frames. |
 | Architecture entry helpers | Centralize the user/kernel boundary discipline and assertions; do not infer execution mode from stale syscall fields. |
-| Probe host adapter | Add a resumable poll-dispatch frame, a deterministic guest-slice policy, and executable-generation checks. |
+| Probe host adapter — still open | Add a resumable poll-dispatch frame, a deterministic guest-slice policy, and executable-generation checks. |
 
 The intended user-interrupt sequence is:
 
@@ -58,7 +89,7 @@ The intended user-interrupt sequence is:
    register context and finish the architecture's return-to-user discipline.
    An exec or task exit must retire the old continuation instead of returning.
 
-This is a design sequence, not drop-in C. In particular, the existing
+The sequence describes the candidate's intended contract, not an execution result. In particular, the base
 `arch_local_irq_restore(ENABLED)` drains pending IRQs. Reenabling after the generic exit must
 not accidentally run a kernel-mode dummy handler while context tracking already says USER.
 Define a final flag-restoration operation and drain ordering appropriate to the single
@@ -77,8 +108,8 @@ executing; the kernel must maintain its own entry state.
 
 | Boundary | Required behavior |
 | --- | --- |
-| Initial exec → `_start` | Process pending return-to-user work, establish USER context, then invoke the executable. Current `task_entry_inner()` calls `wasm_user_call()` directly. |
-| Callback clone → child entry | Establish the same contract; current `copy_thread()` zeroes child registers. A copied memory is not an initialized entry context. |
+| Initial exec → `_start` | Process pending return-to-user work, establish USER context, then invoke the executable. Unpatched `task_entry_inner()` calls `wasm_user_call()` directly. |
+| Callback clone → child entry | Establish the same contract; unpatched `copy_thread()` zeroes child registers. A copied memory is not an initialized entry context. |
 | User → syscall → user | Pair generic entry with syscall exit work exactly once. Nested calls must not erase the enclosing interruption's saved registers. |
 | User poll → IRQ → user | Use the non-syscall context and IRQ exit path; never manufacture a syscall or restart the previous one. |
 | Kernel → signal callback → kernel | Pair the explicit transitions around the callback, including nested syscalls and interrupts. Preserve masks and active siginfo state. |
@@ -142,7 +173,20 @@ successor.
 
 ## Completion gates and remaining signal/exec work
 
-The pinned build does not enable user context tracking. Wasm also does not select
+The remaining work is ordered by uncertainty, with completed prerequisites last:
+
+- [ ] Implement and execute resumable user-poll → IRQ → scheduler integration,
+  including the call-free parent/child progress test and its dispatch-disabled control.
+- [ ] Match fixed logical-event prefixes across machine budgets and fresh restores;
+  reject lost frames, duplicate delivery, changed image generations and failed successors.
+- [ ] Qualify effective user-context tracking and IRQ/RCU entry checks in a separate
+  debug build; then cover signal reentry and complete exec/exit retirement.
+- [ ] Reproduce the patched kernel independently and qualify the complete runtime cost/profile.
+- [x] Pin and independently review the kernel entry patch and its complete source tree.
+- [x] Build the separate kernel with the pinned SDK; verify its export, source cleanliness,
+  artifact identity and custom sections. Preserve the earlier automatic experiment unchanged.
+
+The observed candidate build does not enable user context tracking. Wasm also does not select
 `HAVE_CONTEXT_TRACKING_USER`; adding `CONFIG_CONTEXT_TRACKING_USER_FORCE=y` to a fragment
 alone does not establish support. After implementing the boundaries, qualify a dedicated debug
 configuration with the architecture capability and [forced user tracking][tracking], plus

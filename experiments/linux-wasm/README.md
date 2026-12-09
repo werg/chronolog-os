@@ -266,8 +266,44 @@ bootstrap's exact kernel hash check also detects a changed source-build result;
 the [recorded successful CI run](ci-observed-result.json) reproduced the kernel,
 both application builds and the first three continuation gates on a fresh host.
 The [subsequent native-user run](https://github.com/werg/chronolog-os/actions/runs/48294711455)
-also passed the fourth restoration gate. The automatic gate's local record is
-separate; its new CI execution is tracked in the PR.
+also passed the fourth restoration gate. The
+[automatic CI record](automatic-ci-observed-result.json) identifies the successful
+[all-five-gate run](https://github.com/werg/chronolog-os/actions/runs/48307128771).
+Its complete 115,586-byte automatic observation, reconstructed from the job log,
+matches the local record exactly, including prepared modules and selected fresh
+snapshot hashes. This proves the recorded experiment's reproduction, not guest
+preemption or admission of arbitrary received modules/checkpoints.
+
+## Build the separate user-interrupt kernel candidate
+
+The next hard gate is [transparent logical preemption](../../docs/WASM_PREEMPTION.md).
+The separate [kernel patch](preemption-kernel.patch) adds the `interrupt_user`
+entry and explicit user/kernel boundary discipline. Its
+[source lock](preemption-source-lock.json) binds the exact base commit, patch,
+per-file hashes and complete patched tree. The recipe validates a fresh source
+tree and extracts the SDK from the same verified SDK25 archive used above:
+
+```sh
+node experiments/linux-wasm/kernel-preemption-build.mjs \
+  --work ../linux-wasm-preemption-spike \
+  --sdk-archive /absolute/path/to/wasi-sdk-25.0-x86_64-linux.tar.gz
+```
+
+An optional `--source DIR` supplies a clean checkout of the exact base commit.
+`--prepare-only` validates and materializes the pinned source without compilation;
+`--jobs N` controls build parallelism. Generated source, tools, output and logs stay
+outside this repository. No existing source checkout is patched in place.
+
+The [observed build](preemption-kernel-observed-result.json) produced a
+5,897,157-byte kernel with SHA-256
+`d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c`.
+The module exports `interrupt_user`; source cleanliness and embedded section
+inputs were checked before publication. **Runtime preemption has not been
+executed or qualified.** The observed configuration has user context tracking
+disabled. The resumable host integration, parent-spins/child-progresses test,
+dispatch-disabled negative control, forced-tracking debug build and signal/exec
+tests remain open. This candidate is separate from the frozen kernel, automatic
+runtime and successful CI evidence above.
 
 ## Artifact and source boundary
 
@@ -289,7 +325,9 @@ is distributed in *WASI SDK*, these programs use Linux musl and `linux.*`
 imports. SDK distribution, Wasm code generation, libc, and execution ABI are
 distinct choices.
 
-No third-party source or generated binary is vendored here. The kernel retains
+The kernel patch and verbatim Linux license files are the vendored kernel source
+material; see [the patch notice](preemption-kernel-NOTICE.md). Generated binaries
+and complete third-party source checkouts stay outside Git. The kernel retains
 its upstream Linux licensing; the upstream host, musl, and compiler runtime keep
 their respective source notices. Redistribution of a generated image requires
 the corresponding source/license and reproducibility work described in the
@@ -318,6 +356,11 @@ architecture document.
 | `automatic-observed-result.json` | Automatic stops, budget-independent guest state, persisted user work and hard-failure observations. |
 | `compiler-provenance.mjs` | Record/check the clean exact upstream compiler checkout and consumed CI inputs. |
 | `ci-observed-result.json` | Independent source-build and first-three-restoration-gate CI reproduction. |
+| `automatic-ci-observed-result.json` | Exact revision, job/artifact identity and full automatic-observation reproduction on a fresh CI host. |
+| `preemption-source-lock.json`, `preemption-kernel.patch` | Separately pinned user-interrupt source candidate; runtime qualification remains open. |
+| `kernel-preemption-build.mjs` | Fresh source/SDK/output build with exact patched-tree and artifact validation. |
+| `preemption-kernel-observed-result.json` | Build and opcode inventory evidence, explicitly without executed preemption. |
+| `preemption-kernel-NOTICE.md`, `licenses/` | Kernel patch licensing and verbatim upstream license texts. |
 
 The boot host intentionally uses the upstream worker runtime. Its live clock,
 randomness, native worker stacks, and asynchronous device completion are why the
