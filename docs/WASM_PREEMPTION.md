@@ -1,7 +1,7 @@
 # Transparent logical preemption: native Linux qualification
 
-**Status: the source-built shared-memory CPU-loop gate passed; general entry/debug,
-private endless-parent and signal/exec qualification remain open.** The baseline automatic-continuation experiment
+**Status: the source-built shared-memory and private endless-parent gates passed;
+general entry/debug and signal/exec qualification remain open.** The baseline automatic-continuation experiment
 establishes bounded execution and portable suspension of the selected kernel and C
 application. The separate source patch compiles and exports `interrupt_user`. The shared
 adapter now drives this entry from persistent logical task slices and preserves its nested
@@ -79,6 +79,14 @@ records the passed gate and exact consumed source/compiler identities:
 | Disabled entry | 529,298 user units, exceeding the successful reference's 200,114; the parent-ready/result fields remained zero. |
 | Aggregate hard failure | A separately bound 63,167,642-unit cap supported valid boot/spinning, then failed without a successor. Capture/advance rejected the failed candidate; the saved predecessor resumed successfully. |
 | Corruption controls | Missing frame, changed host image, repeated event, changed kernel exec generation and cleared USER-context byte all rejected. |
+
+The subsequent [private-process gate](WASM_PRIVATE_PREEMPTION.md) closes the
+stronger finite-prefix case below. Its parent advances while its private child
+is incomplete, the child exits through Linux, and the parent advances afterward.
+It observes the same 11 semantic user-work cuts under three machine schedules,
+with seven exact cold successors and 49 completed Linux interruption returns.
+The interruption-disabled control fails the complete ordering predicate despite
+receiving more user work. See the [generated observation](../experiments/linux-wasm/private-preemption-observed-result.json).
 
 Different machine schedules legitimately have different image-work totals and
 checkpoint roots. The exact-successor claim uses the same predecessor and allowance;
@@ -193,7 +201,8 @@ stack in the same instance.
 
 ## Discriminating finite-prefix fixture
 
-Use the existing raw C Linux ABI and private-memory callback clone. The parent clones one
+The [private C fixture](../experiments/linux-wasm/private-preemption-probe.c) uses
+the raw Linux ABI and private-memory callback clone. The parent clones one
 child, checks the result, then enters an endless unsigned-integer loop that updates a volatile
 counter. After entering that loop it makes **no calls**. The child performs a finite CPU
 workload spanning several logical guest slices, stores an observable completion marker, and
@@ -224,9 +233,9 @@ successor.
 
 The remaining work is ordered by uncertainty, with completed prerequisites last:
 
-- [ ] Extend the implemented resumable user-poll → IRQ → scheduler integration to
+- [x] Extend the implemented resumable user-poll → IRQ → scheduler integration to
   the private-memory endless-parent finite-prefix test and its dispatch-disabled control.
-- [ ] Match that stronger fixture's fixed logical-event prefixes across machine
+- [x] Match that stronger fixture's fixed logical-event prefixes across machine
   budgets and fresh restores, preserving private memory and continued parent progress.
 - [ ] Qualify effective user-context tracking and IRQ/RCU entry checks in a separate
   debug build; then cover signal reentry and complete exec/exit retirement.

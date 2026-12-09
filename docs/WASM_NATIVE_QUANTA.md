@@ -201,10 +201,11 @@ unbounded production service in this form. Dirty-page publication, bounded CAS
 hydration and serialization, image lifecycle/garbage collection and received
 snapshot validation remain separate gates.
 
-The shared-memory finite handshake is distinct from the stronger private-memory
-endless-parent finite-prefix experiment in [WASM_PREEMPTION.md](WASM_PREEMPTION.md).
-It establishes a scheduling dependency between call-free loops, not arbitrary
-process fairness or progress of every runnable process. The effective kernel
+The additional [private-memory finite-prefix gate](WASM_PRIVATE_PREEMPTION.md)
+now demonstrates parent progress before child completion, the child's real Linux
+exit and subsequent progress by the endless parent, at identical semantic cuts
+across machine budgets and exact cold successors. This establishes that finite
+sequence, not arbitrary process fairness or progress of every runnable process. The effective kernel
 configuration still has user context tracking disabled. A build with actual
 architecture support and forced USER tracking plus applicable IRQ/RCU/entry
 checks remains necessary; source-level boundary repairs alone do not qualify it.
