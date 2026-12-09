@@ -88,7 +88,7 @@ export class ChronologOsRuntime {
           topic: procTopic,
           input: {
             command: 'spawn',
-            arguments: { pid, profileId: profile, programRef: `cas:sha256-${this.wasm.hash}`, branchId, label },
+            arguments: { pid, profileId: profile, programRef: await this.programRef(), branchId, label },
           },
         }],
       })
@@ -201,7 +201,7 @@ export class ChronologOsRuntime {
       const drv = {
         format: 'chronolog-drv/v2',
         profile: 'wasi-proc-v1',
-        fn: `cas:sha256-${this.wasm.hash}`,
+        fn: await this.programRef(),
         inputs: [{ name: 'program', ref: bytesToHex(sha256Sync(program)) }],
         params: { profile, branchId, maxCycles },
         limits: { maxMemoryBytes: 128 * 1024 * 1024, maxFuel: 200_000_000 },
@@ -240,6 +240,15 @@ export class ChronologOsRuntime {
       pty.close()
       snap.release()
     }
+  }
+
+  /**
+   * The canonical machine as content (`cas:sha256-`): the program a process record names. Put in the
+   * log's store once, so a write naming it declares content the session publishes with it.
+   */
+  programRef() {
+    this._programRef ??= this.app.cas.put(this.wasm.bytes, [], 'public').then(h => `cas:sha256-${h}`)
+    return this._programRef
   }
 
   close() {
