@@ -37,6 +37,7 @@ VMADDR_CID_ANY = 0xFFFFFFFF
 VSOCK_CONTROL_PORT = 2000
 VSOCK_SSH_AGENT_PORT = 2022
 SSH_AGENT_SOCK = "/run/chronolog-ssh-agent.sock"
+X_DISPLAY_SOCKET = "/tmp/.X11-unix/X0"
 SESSIONS_DIR = "/run/chronolog/sessions"
 USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 SHARED_GROUP = "chronolog"
@@ -221,6 +222,8 @@ def user_launch(req, default_cwd="/mnt"):
     with that user's own permissions (falling back to the home directory)."""
     account = ensure_account(req.get("user"))
     env = os.environ.copy()
+    if os.path.exists(X_DISPLAY_SOCKET):  # the shared desktop (`chronolog-desktop`) is up
+        env.setdefault("DISPLAY", ":0")
     if account is None:
         cwd = req.get("cwd") or default_cwd
         if not os.path.isdir(cwd):
@@ -295,14 +298,23 @@ def recv_exact(sock, n):
 
 
 def recv_line(sock):
+    """One request line, leaving whatever follows it (PTY frames, bridged bytes) in the socket.
+
+    Peeks for the newline instead of reading a byte per syscall: a request carrying a large
+    `stdinB64` is megabytes long."""
     buf = bytearray()
     while True:
-        ch = sock.recv(1)
-        if not ch:
+        peek = sock.recv(65536, socket.MSG_PEEK)
+        if not peek:
             return None
-        if ch == b"\n":
+        nl = peek.find(b"\n")
+        chunk = recv_exact(sock, len(peek) if nl < 0 else nl + 1)
+        if chunk is None:
+            return None
+        if nl >= 0:
+            buf.extend(chunk[:-1])
             return bytes(buf)
-        buf.extend(ch)
+        buf.extend(chunk)
 
 
 def pipe_sockets(a, b):
