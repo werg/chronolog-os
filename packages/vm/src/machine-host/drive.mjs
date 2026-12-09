@@ -1,21 +1,17 @@
 //! The drive as a machine command sees it: the `vfs` topic at the state the command started from,
 //! read and written through the topic's own component (`chronolog/vfs`), in the same sandbox.
 //!
-//! Every read the command makes of the drive as it found it is recorded (the read set): for each
-//! path, a digest of the entry the guest could observe (null for a path it found missing), and for
-//! each directory it listed, a digest of the listing. A command's run is a function of its machine,
-//! its command and these values (the guest sees the drive only through this layer), so a result
-//! stays valid against any drive state that agrees on them. Reads of what the command itself wrote
-//! are not inputs and are not recorded; a write whose outcome depends on the drive as found (a
-//! rename or delete of a directory, a chmod) records what it depends on when it is applied.
+//! A claim describes inputs from the ORIGINAL drive, even when it reads after its own writes.
+//! Mutations record the entries/subtrees they depend on; later reads record the original entry or
+//! listing, never an intermediate value a validating replica has not produced. A metadata change
+//! to a directory does not hide reads of its children. The inode allocator is an input only when
+//! the guest observes an inode this run allocated. Unrelated paths remain independent.
 
 import { utf8Encode } from './bytes.mjs'
 
-/**
- * What the guest can observe of an entry through 9P (kind, identity, version, mode, size, content,
- * link target, mtime): the digest covers only these, so a change no guest could see (who wrote it,
- * by which operation) leaves a result valid.
- */
+export const DRIVE_READS_FORMAT = 'chronolog-machine-drive-reads/v2'
+
+/** What the guest can observe of an entry through 9P. Invisible metadata is not a read input. */
 function observable(entry) {
   return JSON.stringify([entry.kind ?? null, entry.ino ?? null, entry.version ?? null, entry.mode ?? null, entry.size ?? null, entry.pageRoot ?? null, entry.target ?? null, Math.floor(Number(entry.updatedAtMs ?? 0) / 1000)])
 }
@@ -25,10 +21,18 @@ function listingKey(entries) {
   return JSON.stringify(names)
 }
 
-/** `/a/b` and everything below it. */
-function within(path, prefix) {
-  return path === prefix || (prefix === '/' ? true : path.startsWith(prefix + '/'))
+// The pinned VFS accepts repeated separators and relative paths, but no dot segments.
+function normalizedPath(raw) {
+  if (typeof raw !== 'string') return null
+  const parts = raw.split('/').filter(Boolean)
+  if (parts.some(p => p === '.' || p === '..' || p.length > 255)) return null
+  return '/' + parts.join('/')
 }
+const parentPath = path => path === '/' ? null : path.slice(0, path.lastIndexOf('/')) || '/'
+const inodeCounter = state => Number.isSafeInteger(state?.nextIno) && state.nextIno > 1 ? state.nextIno : 2
+const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key)
+const entryDigest = (entry, digest, project) => entry === null || entry === undefined ? null : digest(project(entry))
+const PATH_WRITES = new Set(['mkdir', 'writeFile', 'writeRange', 'append', 'truncate', 'symlink', 'chmod'])
 
 export class Drive {
   /**
@@ -39,70 +43,97 @@ export class Drive {
   constructor({ vfs, state, digest, author, timeMs, opId }) {
     this.vfs = vfs
     this.state = state
+    this.initialState = state ?? null
     this.digest = digest
     this.author = author
     this.timeMs = timeMs
     this.opId = opId
-    this.commands = [] // the vfs commands the command produced, in order
-    this.reads = {} // path -> entry digest | null
-    this.listings = {} // dir path -> listing digest
-    this.touched = [] // paths (and subtrees) the command's own writes changed
+    this.commands = []
+    this.reads = Object.create(null) // path -> original observable entry digest | null
+    this.listings = Object.create(null) // path -> original directory listing digest
+    this.writes = Object.create(null) // path -> original complete mutation input digest | null
+    this.nextIno = null // original allocator, only if an allocated inode was observed
+    this.context = null // fail closed for VFS extensions whose footprint is not known here
   }
 
-  #mine(path) {
-    for (const t of this.touched) if (within(path, t)) return true
-    return false
+  #query(req, state = this.state) {
+    return this.vfs.query(state, req)
   }
 
-  #query(req) {
-    return this.vfs.query(this.state, req)
+  #recordEntry(path, target, project) {
+    if (has(target, path)) return
+    target[path] = entryDigest(this.#query({ query: 'stat', path }, this.initialState), this.digest, project)
   }
 
-  #recordEntry(path, entry) {
-    if (this.#mine(path) || Object.prototype.hasOwnProperty.call(this.reads, path)) return
-    this.reads[path] = entry === null || entry === undefined ? null : this.digest(observable(entry))
+  #observeInode(entry) {
+    // VFS inodes are monotonically allocated. An unrelated create may change the next inode even
+    // though none of the files this command read changed. Bind that counter only if it became
+    // visible after a flush (the 9P overlay's synthetic inodes never come through this method).
+    const ino = Number(entry?.ino)
+    if (Number.isSafeInteger(ino) && ino >= inodeCounter(this.initialState) && ino < inodeCounter(this.state)) {
+      this.nextIno = inodeCounter(this.initialState)
+    }
   }
 
-  /** The committed entry at `path` (null when absent). */
+  /** The current entry at `path` (null when absent), with its original input recorded. */
   stat(path) {
     const entry = this.#query({ query: 'stat', path }) ?? null
-    this.#recordEntry(path, entry)
+    const key = normalizedPath(path)
+    if (key !== null) this.#recordEntry(key, this.reads, observable)
+    this.#observeInode(entry)
     return entry
   }
 
-  /** The committed children of `path`. */
+  /** The current children, checked against the ORIGINAL listing when validating a claim. */
   readdir(path) {
     const entries = this.#query({ query: 'readdir', path }) ?? []
-    if (!this.#mine(path) && !Object.prototype.hasOwnProperty.call(this.listings, path)) {
-      this.listings[path] = this.digest(listingKey(entries))
+    const key = normalizedPath(path ?? '/')
+    if (key !== null && !has(this.listings, key)) {
+      this.listings[key] = this.digest(listingKey(this.#query({ query: 'readdir', path: key }, this.initialState) ?? []))
     }
+    for (const entry of entries) this.#observeInode(entry)
     return entries
   }
 
-  /** `length` bytes of the committed file at `path` from `offset` (base64 crosses the component). */
+  /** `length` bytes of the current file at `path` from `offset` (base64 crosses the component). */
   read(path, offset, length) {
     this.stat(path) // the entry names the content (pageRoot): its digest covers what is read
     const res = this.#query({ query: 'readRange', path, offset, length })
     return res && typeof res.base64 === 'string' ? res.base64 : ''
   }
 
-  /** Every entry under `path` (recorded: a write that moves or deletes a subtree depends on all of it). */
-  #recordSubtree(path) {
-    const st = this.stat(path)
-    if (st === null || st.kind !== 'dir') return
-    for (const child of this.readdir(path)) this.#recordSubtree(child.path)
+  #recordWrite(path) {
+    if (path === null) return
+    // VFS writes can depend on metadata 9P does not expose (concurrency, page size, opId guards).
+    // Retaining the whole entry's digest keeps those dependencies without invalidating pure reads
+    // for invisible metadata changes. Ancestors cover implicit parent creation and its failures.
+    for (let p = path; p !== null; p = parentPath(p)) this.#recordEntry(p, this.writes, JSON.stringify)
   }
 
-  /**
-   * Apply one vfs command (`{ command, arguments }`) to the drive, as the command's own write.
-   * Returns null, or the vfs rejection code.
-   */
+  #recordSubtree(path) {
+    if (path === null) return
+    this.#recordWrite(path)
+    const st = this.#query({ query: 'stat', path }, this.initialState)
+    if (st === null || st === undefined || st.kind !== 'dir') return
+    const entries = this.#query({ query: 'readdir', path }, this.initialState) ?? []
+    if (!has(this.listings, path)) this.listings[path] = this.digest(listingKey(entries))
+    for (const child of entries) this.#recordSubtree(child.path)
+  }
+
+  /** Apply one vfs command; return null on success, otherwise its rejection code. */
   apply(cmd) {
     const args = cmd.arguments ?? {}
-    // What the write's outcome depends on, as found
-    if (cmd.command === 'move') { this.#recordSubtree(args.from); this.stat(args.to) }
-    else if (cmd.command === 'delete') this.#recordSubtree(args.path)
-    else if (cmd.command === 'chmod') this.stat(args.path)
+    if (cmd.command === 'move') {
+      this.#recordSubtree(normalizedPath(args.from))
+      // Destination emptiness affects whether the move succeeds, even when its own metadata is
+      // unchanged. Checking the destination entry alone misses a concurrent child creation.
+      this.#recordSubtree(normalizedPath(args.to))
+    } else if (cmd.command === 'delete') this.#recordSubtree(normalizedPath(args.path))
+    else if (PATH_WRITES.has(cmd.command)) this.#recordWrite(normalizedPath(args.path))
+    else this.context = this.digest(JSON.stringify(this.initialState ?? null))
+    if (args.basedOnReads && typeof args.basedOnReads === 'object') {
+      for (const path of Object.keys(args.basedOnReads)) this.#recordWrite(normalizedPath(path))
+    }
     const tx = {
       author: this.author,
       authorTimestampMs: this.timeMs,
@@ -114,29 +145,32 @@ export class Drive {
     if (!out || out.ok !== true) return (out && out.code) || 'vfs:rejected'
     this.state = out.state
     this.commands.push(cmd)
-    for (const p of [args.path, args.from, args.to]) if (typeof p === 'string') this.touched.push(p)
     return null
   }
 
-  /** What the run read of the drive as found: its validity condition. */
+  /** The original inputs sufficient to reproduce every observation and mutation outcome. */
   readSet() {
-    return { entries: this.reads, listings: this.listings }
+    return { format: DRIVE_READS_FORMAT, entries: { ...this.reads }, listings: { ...this.listings },
+      writes: { ...this.writes }, nextIno: this.nextIno, context: this.context }
   }
 }
 
-/**
- * Whether a drive state agrees with a run's read set: every entry and listing the run observed is as
- * it observed it. Then the run, replayed against this state, would see exactly what it saw.
- */
+const isMap = v => !!v && typeof v === 'object' && !Array.isArray(v)
+const isDigest = v => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v)
+
+/** Check the original inputs without replaying writes or mutating CAS in a read-only query. */
 export function readsHold(vfs, state, reads, digest) {
-  if (!reads || typeof reads !== 'object' || !reads.entries || !reads.listings) return false
-  for (const path of Object.keys(reads.entries)) {
-    const entry = vfs.query(state, { query: 'stat', path }) ?? null
-    const got = entry === null ? null : digest(observable(entry))
-    if (got !== reads.entries[path]) return false
+  if (!isMap(reads) || reads.format !== DRIVE_READS_FORMAT || !isMap(reads.entries) || !isMap(reads.listings) || !isMap(reads.writes)) return false
+  if (reads.context !== null && (!isDigest(reads.context) || digest(JSON.stringify(state ?? null)) !== reads.context)) return false
+  if (reads.nextIno !== null && (!Number.isSafeInteger(reads.nextIno) || reads.nextIno <= 1 || inodeCounter(state) !== reads.nextIno)) return false
+  for (const [entries, project] of [[reads.entries, observable], [reads.writes, JSON.stringify]]) {
+    for (const path of Object.keys(entries)) {
+      if (entries[path] !== null && !isDigest(entries[path])) return false
+      if (entryDigest(vfs.query(state, { query: 'stat', path }), digest, project) !== entries[path]) return false
+    }
   }
   for (const path of Object.keys(reads.listings)) {
-    if (digest(listingKey(vfs.query(state, { query: 'readdir', path }) ?? [])) !== reads.listings[path]) return false
+    if (!isDigest(reads.listings[path]) || digest(listingKey(vfs.query(state, { query: 'readdir', path }) ?? [])) !== reads.listings[path]) return false
   }
   return true
 }
