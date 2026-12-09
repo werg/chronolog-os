@@ -40,5 +40,8 @@
     "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-geae67d8f.tgz",
     "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-geae67d8f.tgz",
     "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-geae67d8f.tgz"
+  },
+  "devDependencies": {
+    "binaryen": "123.0.0"
   }
 }

@@ -1,9 +1,12 @@
 # Deterministic scheduling for long-lived Wasm processes
 
 **Status: architecture gates under investigation after bounded Wasm jobs.** The current application
-lane runs a module to completion under deterministic limits. It does not preserve
-an arbitrary Wasm call stack across quanta. This document specifies the intended
-execution model; names and record shapes below are proposed interfaces. Work is
+lane runs a module to completion under deterministic limits. Isolated upstream
+experiments now demonstrate portable suspension for a declared Wasm subset and
+a fixed reentrant cross-module fixture; the selected native Linux ABI also has
+executed boot probes. Neither experiment is an integrated Linux continuation
+profile. This document specifies the intended execution model; names and record
+shapes below are proposed interfaces. Work is
 ordered by difficulty and uncertainty in [WASM_PLAN.md](WASM_PLAN.md): portable
 ordinary-code suspension and the kernel/userspace ABI must be resolved before
 finishing the easier explicit-state service and supervisor layers.
@@ -15,9 +18,12 @@ bounded amount of work. Its metronome consists of **logical units of execution
 per process**. A quantum is not a wall-clock interval, a browser animation frame,
 or a host timer callback.
 
-The starting design is **one bounded pure derivation per process quantum**. A
-quantum need not be a new log fact. It advances a derived process sequence and
-returns a continuation, outputs, and effect intentions, stored in the CAS.
+The selected Linux candidate shares VFS, runqueues, locks, descriptors, and task
+records in kernel memory. Its starting design is therefore **one bounded pure
+derivation per machine transition**, advancing a selected task's logical work
+inside one canonical machine-state chain. The state includes per-process
+quantum counters and portable user/kernel continuations. A quantum need not be
+a new log fact. It returns the next state, outputs, and effect intentions in CAS.
 When the next inputs and scheduling decision follow from pinned rules and the
 existing input cut, another executor can derive the same successor directly.
 
@@ -28,10 +34,14 @@ Publishing an execution claim is optional provenance; the claim does not replace
 independent verification. There is no mandatory fact or ephemeral message for
 each quantum, and no mandatory traffic for idle intervals.
 
-For example, process A can derive quanta 17, 18, and 19 while process B derives
-quanta 4 and 5. Their instruction counts and host execution times need not match.
-Shared resources and messages introduce explicit dependencies between them;
-their local sequence numbers alone do not define a global causal order.
+For example, successive machine transitions may advance process A's quantum 17,
+process B's quantum 4, then process A's quantum 18. Their work allowances and host
+execution times need not match. The predecessor machine root orders shared
+kernel observations; the local process counters alone do not. Independent pure
+user computation may later use parallel chains, but it must name the shared
+state it observes and serialize any adopted changes. The
+[kernel experiment](WASM_KERNEL_SPIKE.md) explains why independent process roots
+would otherwise omit real Linux state dependencies.
 
 No human or application client has to submit a fresh request after every quantum.
 An admitted process definition and its verified runnable continuation provide
@@ -42,8 +52,12 @@ runnable without any new input fact. An active execution host is still necessary
 to perform it. When every host is offline, execution pauses; a returning host
 can resume without the original client.
 
-A view must request a finite prefix, such as the state at quantum 120 for a named
-input cut. It must not evaluate an unbounded process to completion. A local
+A view must request a finite machine frontier, such as machine step 120 for a
+named input cut, then project the desired process from that state. Asking for
+process P's quantum 120 alone does not bound evaluation: P might remain waiting
+while another process runs indefinitely. A process-targeted search also needs
+`maxTransitions` and a pending/terminal answer when it cannot reach that frontier.
+A view must not evaluate an unbounded process to completion. A local
 "latest computed" pointer can help discovery, but is a cache hint rather than
 authority for a claimed state. Prefixes derived from the same seed, inputs, and
 profile must agree wherever they overlap.
@@ -73,13 +87,15 @@ JavaScript API:
 
 ```text
 step(
-  programHash, executionProfile, schedulerProfile,
-  processId, incarnation, branchId, quantumNumber,
-  predecessorRoot, continuationRoot, inputCut,
+  programClosureRoot, executionProfile, schedulerProfile,
+  machineId, incarnation, branchId, machineStep,
+  selectedTaskId, taskQuantumNumber,
+  predecessorMachineRoot, inputCut,
   logicalTime, workBudget
 ) -> {
-  continuationRoot,
-  status: runnable | waiting | exited | failed,
+  machineRoot,
+  machineStatus: runnable | waiting | halted | failed,
+  selectedTaskStatus: runnable | waiting | exited | failed,
   waitSet, nextDeadline,
   outputRoot, effectIntentions, usage
 }
@@ -91,10 +107,14 @@ an instruction cost or a safe-point placement can change where execution yields
 and which messages it observes. Such changes require a new profile or an
 explicit migration; they cannot be invisible host upgrades.
 
+A selected task waiting or exiting does not imply that the machine waits or
+halts. Machine runnability is derived from all task, wake, and device state;
+task lifecycle changes are recorded inside the resulting machine root.
+
 Each verifiable quantum must:
 
-1. Name the exact preceding process state and the next sequence number. The
-   same inputs and predecessor must derive the same successor.
+1. Name the exact preceding machine state, selected task, and next machine/task
+   sequence numbers. The same inputs and predecessor must derive the same successor.
 2. Name its immutable input cut, including messages, file roots, timer inputs,
    and any shared-state observations. Host discovery order is absent.
 3. Execute within the pinned work and memory limits. Budget accounting covers
@@ -193,6 +213,62 @@ explicitly serializable partial-operation protocol; a half-performed host effect
 cannot be hidden in a suspended JavaScript call. This is future runtime and
 upstream integration work, not implemented behavior of `wasi-proc-v1`.
 
+There is a separate choice of **budget scope**. A bounded command can retain a
+finite lifetime fuel allowance across every resume. An indefinitely running
+process needs an explicitly authorized per-transition cap and a cumulative work
+counter, with every transition still finite. Bind that policy in the original
+program/admission descriptor and every continuation; changing modes on resume
+must fail. Replenishing one transition's budget cannot reset call depth, erase
+work already consumed, bypass an optional lifetime quota, or create authorization
+for effect release. A host should derive the next allowed budget from the pinned
+policy rather than solicit a new client instruction each time.
+
+The [upstream experiments](https://github.com/werg/chronolog/blob/codex/wasi-process-derivations/docs/WASM_CONTINUATIONS.md)
+separate automatic safe-point insertion from reentrant cross-module unwinding.
+The latter preserves completed buffered host operations and a deterministic
+entropy cursor across restoration. The tests do not establish that arbitrary
+imports, Linux worker scheduling, or concurrent memory access are supported.
+
+**Suspending a machine is distinct from scheduling another Linux task.** A soft
+yield in a tight user loop lets the execution host stop, serialize, and later
+resume that loop. Guest-task fairness additionally requires a safe deterministic
+entry into Linux's scheduling/preemption machinery. The selected port currently
+uses `ARCH_NO_PREEMPT` and checks user timer deadlines on syscall entry. It is
+not safe to resume an arbitrary parked worker merely because its process has
+the next external quantum number. The integration must preserve kernel CPU
+ownership, lock/interrupt state, and the full active user/kernel stack while
+introducing a defined logical preemption path.
+
+Keep the **machine checkpoint allowance** separate from the **guest scheduling
+allowance**. A machine checkpoint stops the entire executor and first resumes
+that exact active invocation, including its lock and IRQ context. It does not
+reset the selected process's remaining logical slice or authorize another task
+to enter. A scheduling request becomes pending at a genuine user execution
+boundary and enters the kernel, which may choose another task or the same task.
+That pending request and its completion phase must survive checkpoints. Otherwise
+changing verifier chunk sizes would change the guest's schedule.
+
+The hard transition budget aggregates work across all kernel/user instances and
+host calls. Task switches, new instances, clone and exec cannot refresh it.
+Renewal applies to the next authorized finite machine transition; per-task slices
+remain in machine state until the pinned guest scheduling policy replenishes them.
+
+The active host invocation can temporarily differ from the kernel's new CPU
+owner. `__switch_to` transfers `running_cpu` and notifies the incoming task before
+the outgoing invocation reaches its parked wait. A checkpoint in that interval
+must resume the outgoing continuation and finish the handoff protocol. Merely
+scanning for a task with CPU 0 would run the recipient too early. The state must
+retain the active invocation and transition phase as well as CPU ownership.
+
+Calling `SYS_sched_yield` from an injected user safepoint is a useful next
+experiment, but adds an observable syscall and scheduler yield accounting. It
+does not guarantee a handoff or provide transparent timer preemption. A clean
+architecture-specific preemption entry can use normal user IRQ/return processing
+without inventing an application syscall. Signal handlers are also user execution
+contexts, even with kernel frames below them; they cannot be excluded from logical
+preemption merely because a kernel frame is active. Rewind must not repeat the
+scheduling request, timer handling, or signal cleanup.
+
 Saving and restoring a continuation must preserve observable execution, not
 just produce the same final output on a small example. Test yields inside
 nested calls, loops, error paths, file operations, and message handling before
@@ -209,15 +285,20 @@ Waiting processes become runnable when a derived condition or admitted event
 satisfies their stored wait condition. Exited, cancelled, or failed processes
 require an explicit lifecycle action before running again.
 
-Start with a pinned, bounded round-robin policy over eligible processes. Define
-the work budget, insertion order, tie-breaker, and queue position after yielding.
-Specify how a newly runnable process enters the queue and how priorities, if
-introduced, change its share. Fairness is a property of the selection policy
-plus bounded quanta, subject to admitted load and available execution capacity;
-it is not guaranteed by assigning every process a sequence number.
+Start with one canonical executor and one logical Linux CPU. The host dispatcher
+must honor the kernel's CPU ownership and explicit wait/wake state; Linux's
+runqueue remains part of the replicated machine. Define stable identities and
+ordering for ready host tasks, device completions, and timeout observations.
+Add a pinned logical preemption entry so CPU-bound user code cannot starve the
+other guest processes. A round-robin policy is appropriate for independent
+explicit-state services; it is not permission to bypass Linux's scheduler.
+Fairness depends on this selection/preemption policy plus bounded quanta,
+subject to admitted load and available execution capacity.
 
-Independent process candidates may be computed concurrently. Shared-state
-adoption must still respect input dependencies and resource conflicts. If the
+Independent process candidates may eventually be computed concurrently when
+their declared state dependencies permit it. The initial Linux machine chain
+serializes shared kernel transitions. Shared-state adoption must respect input
+dependencies and resource conflicts. If the
 scheduler chooses among competing processes using anything not derivable from
 the fixed inputs and verified prior state, record that choice as an admitted
 input. Host completion order, worker
@@ -348,24 +429,29 @@ one fact per quantum.
 
 ## Implementation stages and acceptance gates
 
-The bounded job lane is the base case: one complete invocation, with its source,
-module, inputs, limits, and outputs pinned. Extend it in stages that each have a
-useful execution contract.
+The bounded job lane remains the completed base case. The execution queue below
+follows the hardest unresolved gates in [WASM_PLAN.md](WASM_PLAN.md), not the
+ease of implementing a cooperative service. The detailed checked work lives in
+that plan so this table does not create a second conflicting checklist.
 
 | Stage | Deliverable | Gate before proceeding |
 | --- | --- | --- |
-| Cooperative services and continuation derivations | Explicit service state, bounded event handler, `runnable`/`waiting`/terminal results, and a verifiable CAS continuation chain built on the existing derivation interface. | Finite-prefix views agree; a service advances without new facts and resumes identically in a fresh executor. Fuel failure cannot expose partial state. |
-| Durable supervisor | Reconstructible runnable queue, deterministic selection, wake admission, cancellation, and competing-worker fences for adoption. | Restart without the submitting client; duplicate computation agrees and delayed stale results cannot double-apply shared changes or strand runnable work. |
-| Portable resumable runtime | Defined safe points and serialization of execution frames plus process state. | Yield/restore inside arbitrary supported control flow, with identical continuations across supported engines and architectures. |
-| Broader process ABI | The file, message, blocking-call, signal, and eventual thread/process semantics needed by selected daemons. | Port representative applications and test their required semantics explicitly; do not infer POSIX compatibility from Wasm compilation. |
+| P1/P2: Portable runtime and native Linux ABI | Ordinary-code safe points, complete state, bounded fuel policy, and a source-built kernel/libc/loader with explicit task suspension. | Real kernel/user continuation restoration, including waits and reentry; exact supported state and unsupported features; engine equivalence. |
+| P3/P4: Shared-state/effect protocol and snapshots | Canonical machine transitions, input observations, adoption/release fencing, and complete snapshots before incremental optimization. | Stale/competing generations fail; failed or retried work cannot leak effects; changed-page restoration matches full snapshots. |
+| P5: Verified finite prefixes and durable supervisor | Independently verified ancestry, bounded machine-frontier views, durable work discovery, and kernel-respecting wait/wake dispatch. | Progress without the submitting client or per-quantum facts; bounded pending views; restart and competing-executor recovery. |
+| P6/P7: Mixed applications and distribution | Selected compatibility bridge, reusable package patches, image construction, and actual daemon/process semantics. | Real mixed pipelines and package/service conformance under the established runtime, beyond successful compilation. |
+| Optional explicit-state services | Simpler bounded handler ABI using the same verification/adoption rules where an application chooses it. | Useful service behavior and failure atomicity; this does not discharge the ordinary-code or Linux continuation gates. |
 
 The scheduler's tests should cover these concrete properties:
 
 - [ ] Same pinned inputs produce identical continuation roots, outputs, status,
   and usage across supported Node/browser executors, with different host speeds.
 - [ ] A continuously runnable process advances over many quanta without new
-  client requests or facts; a finite-prefix query terminates at the requested
-  quantum and agrees with the same prefix of a longer verified computation.
+  client requests or facts; a finite-prefix query terminates at its bounded
+  machine frontier and agrees with the same prefix of a longer computation.
+- [ ] A view targeting a permanently waiting process returns pending within its
+  traversal bound while another process continues; one task's exit cannot halt
+  a machine with other runnable tasks.
 - [ ] A second process and a newly woken process receive their policy-defined
   shares.
 - [ ] An executor restart discovers runnable work from durable state. Loss of

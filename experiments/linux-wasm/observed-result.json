@@ -1,0 +1,308 @@
+{
+  "format": "chronolog-linux-wasm-observation/v1",
+  "observedDate": "2026-12-09",
+  "node": "v24.22.3",
+  "sourceLockSha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
+  "recipes": {
+    "application": "2c7197104d1eb29b16f943cae627fc76b1b5001e70025f2d3952db044c56b3f8",
+    "boot": "44ad03a499f1dbf5e4a4fa43b57283bea63f6be63bffe6e7e4b1ddabdee32a3d",
+    "kernel": "2303e05ca826ca7fafdd81eb818cd7f3a6d4e497278e3645d4b3a90901ff2357"
+  },
+  "compilerSha256": "30526c225dad03d986faf9051d1c24883b62682c6e7581f3efbf218adb92267e",
+  "runtimeSource": {
+    "url": "https://github.com/tombl/distro.git",
+    "commit": "77a4594f5f712d4ed71d99d1d8dea1eb78edb03b"
+  },
+  "kernelBuild": {
+    "format": "chronolog-linux-wasm-kernel-build/v1",
+    "source": {
+      "url": "https://github.com/tombl/linux.git",
+      "commit": "9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5",
+      "selection": "distro/linux/package.nix",
+      "version": "7.1.5"
+    },
+    "sourceLockSha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
+    "recipeSha256": "2303e05ca826ca7fafdd81eb818cd7f3a6d4e497278e3645d4b3a90901ff2357",
+    "compilerSha256": "30526c225dad03d986faf9051d1c24883b62682c6e7581f3efbf218adb92267e",
+    "linkerSha256": "9c34c92208291bf707af894764a0f1d5513af30191ed4bbb3cf9b114dba064a4",
+    "hostCompilerVersion": "gcc (Debian 14.2.0-19) 14.2.0",
+    "makeVersion": "GNU Make 4.4.1",
+    "normalizedEnvironment": {
+      "SOURCE_DATE_EPOCH": "0",
+      "KBUILD_BUILD_TIMESTAMP": "1970-01-01T00:00:00Z",
+      "KBUILD_BUILD_USER": "chronolog",
+      "KBUILD_BUILD_HOST": "chronolog",
+      "KBUILD_BUILD_VERSION": "1",
+      "LC_ALL": "C",
+      "TZ": "UTC"
+    },
+    "sourceCleanliness": {
+      "tracked": true,
+      "untracked": true,
+      "ignored": true,
+      "checkedBeforeAndAfterBuild": true
+    },
+    "buildIsolation": {
+      "freshOutputDirectory": true,
+      "freshHostToolExtraction": true,
+      "disabledHostTools": {
+        "RUSTC": "false",
+        "BINDGEN": "false",
+        "PAHOLE": "false"
+      }
+    },
+    "target": "vmlinux.wasm",
+    "configuration": {
+      "name": "defconfig",
+      "sha256": "312e215d2e65785a9e8666cbe2729ee0974cac0c92e19f6c16f600da4aaee290"
+    },
+    "buildWorkaround": {
+      "generatedCopyOf": "arch/wasm/scripts/sections.pl",
+      "sha256": "49e4b8812f2a37b4381b8bc6240dfef99d622ab2e3bcbc5ff45cd584fd0db3f1",
+      "sourceModified": false
+    },
+    "customSections": {
+      ".linux.sections": {
+        "sha256": "b90ce5c142151bbf1faa5541812b4a2ff4581b27dbbdc71aaaf1706f3f3afcc8",
+        "size": 684
+      },
+      ".linux.initramfs": {
+        "sha256": "0735e8cce5a602ba322a266a62f2c3fa6529bfcab819b3ae888d1cec46966afe",
+        "size": 512
+      }
+    },
+    "artifact": {
+      "sha256": "eb32452d41c9c4389fcfdebe7dc1f8abc397e0cf8153f0f3c80c4b64d8bd77a2",
+      "size": 5894825,
+      "imports": [
+        "env.memory:memory",
+        "kernel.breakpoint:function",
+        "kernel.return_address:function",
+        "user.compile_begin:function",
+        "user.compile_write:function",
+        "user.compile_end:function",
+        "user.instantiate:function",
+        "user.compile_abort:function",
+        "kernel.boot_console_write:function",
+        "kernel.boot_console_close:function",
+        "user.switch_entry:function",
+        "kernel.get_now_nsec:function",
+        "kernel.halt_worker:function",
+        "kernel.spawn_worker:function",
+        "user.call:function",
+        "user.write:function",
+        "user.read:function",
+        "boot.get_initramfs:function",
+        "boot.get_devicetree:function",
+        "kernel.terminate_machine:function",
+        "user.call_siginfo_handler:function",
+        "user.call_signal_handler:function",
+        "kernel.get_stacktrace:function",
+        "user.unwind:function",
+        "user.write_zeroes:function",
+        "user.futex_atomic_cmpxchg:function",
+        "user.futex_atomic_op:function",
+        "kernel.run_on_main:function",
+        "virtio.setup:function",
+        "virtio.reset:function",
+        "virtio.enable_vring:function",
+        "virtio.notify:function",
+        "virtio.disable_vring:function",
+        "virtio.set_features:function"
+      ]
+    }
+  },
+  "programs": {
+    "raw": {
+      "sha256": "b30bee2391245399ce384804b0b36c90a6fc44a7b0191b9baa0a13a6ffea26c6",
+      "size": 1708,
+      "sourceSha256": "79aba1f96276f92ffdf19c2dae6a328a8b03110ceb024fd550f08e95ce1fa2ce",
+      "imports": [
+        {
+          "module": "env",
+          "name": "memory",
+          "kind": "memory"
+        },
+        {
+          "module": "linux",
+          "name": "syscall",
+          "kind": "function"
+        }
+      ]
+    },
+    "muslInit": {
+      "sha256": "2e4ee989dc0ac2d8f621686dc6520ca1119bd3736c53ceef9258a99ccecfa825",
+      "size": 40978,
+      "sourceSha256": "6081bec7273382928b4286c11a5209740abc37bccd0ddb1ae45ffa37374c8f19",
+      "imports": [
+        "env.memory:memory",
+        "linux.syscall:function",
+        "linux.get_thread_area:function",
+        "linux.copy_siginfo:function"
+      ]
+    },
+    "muslFilter": {
+      "sha256": "27e1c403988838384481f2ed74dda1534b92e6580e458afa52504c199d7de36f",
+      "size": 9321,
+      "sourceSha256": "585ddf7966ececc9ffb29c669af8ff46230fb62855a91086a000240f63af4531",
+      "imports": [
+        "env.memory:memory",
+        "linux.syscall:function",
+        "linux.get_thread_area:function"
+      ]
+    },
+    "rejectedWasiFilter": {
+      "sha256": "f3fb7aabd16f3d71a1fe361d86cd59c13daead20d339b693f0667cba50825a44",
+      "size": 11727,
+      "imports": [
+        "wasi_snapshot_preview1.args_get:function",
+        "wasi_snapshot_preview1.args_sizes_get:function",
+        "wasi_snapshot_preview1.fd_read:function",
+        "wasi_snapshot_preview1.fd_write:function",
+        "wasi_snapshot_preview1.proc_exit:function"
+      ]
+    }
+  },
+  "muslBuild": {
+    "source": {
+      "url": "https://github.com/tombl/musl.git",
+      "commit": "637b0d25dafa7e4740357f25fb0b5e3949f1ed1f",
+      "selection": "distro/musl/package.nix"
+    },
+    "staticLibrary": {
+      "sha256": "81dbcd6d5f59631152d4ee4f91df7e5ea7fed0025cca775ad30b4b276ef6bf60",
+      "size": 1195032
+    },
+    "recipe": {
+      "freshOutputDirectory": true,
+      "targets": [
+        "lib/libc.a",
+        "lib/crt1.o"
+      ],
+      "cflags": "--target=wasm32 -matomics -mbulk-memory -g0 -fno-ident",
+      "applicationFlags": [
+        "--target=wasm32-unknown-unknown",
+        "-std=c11",
+        "-O2",
+        "-g0",
+        "-fno-ident",
+        "-nostdlib",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-matomics",
+        "-mbulk-memory",
+        "-Wl,--no-entry",
+        "-Wl,--import-memory",
+        "-Wl,--shared-memory",
+        "-Wl,--max-memory=16777216",
+        "-Wl,--export-table",
+        "-Wl,--table-base=3",
+        "-Wl,-z,stack-size=65536",
+        "-Wl,--strip-all",
+        "-D__linux__",
+        "-D__unix__",
+        "-mllvm",
+        "-wasm-enable-sjlj",
+        "-isystem",
+        "$MUSL_SYSROOT/include",
+        "-Wl,--export=_start"
+      ]
+    }
+  },
+  "rawProgramFlags": [
+    "--target=wasm32-unknown-unknown",
+    "-std=c11",
+    "-O2",
+    "-g0",
+    "-fno-ident",
+    "-ffreestanding",
+    "-nostdlib",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-matomics",
+    "-mbulk-memory",
+    "-Wl,--no-entry",
+    "-Wl,--import-memory",
+    "-Wl,--shared-memory",
+    "-Wl,--max-memory=16777216",
+    "-Wl,--export-table",
+    "-Wl,--table-base=3",
+    "-Wl,-z,stack-size=65536",
+    "-Wl,--strip-all"
+  ],
+  "boots": [
+    {
+      "kernelOrigin": "upstream-published-artifact",
+      "sha256": "4dcfb469134b9cc2e1bca32997992e572cd00125ab11f49f0c87336b13a9097b",
+      "size": 6201461,
+      "completedProfiles": [
+        "raw",
+        "musl"
+      ],
+      "sourceCorrespondence": "Not reproduced or cryptographically attested by this spike. Runtime ABI and embedded kernel version match the selected source pins."
+    },
+    {
+      "kernelOrigin": "local-source-build",
+      "sha256": "eb32452d41c9c4389fcfdebe7dc1f8abc397e0cf8153f0f3c80c4b64d8bd77a2",
+      "size": 5894825,
+      "completedProfiles": [
+        "raw",
+        "musl"
+      ],
+      "sourceBuildRecordSha256": "a06b733dd6c8872c3541e8db0404323456958ef27ff3376075297f4efe9c4838"
+    }
+  ],
+  "checks": {
+    "raw": {
+      "boot": true,
+      "directLinuxSyscalls": true,
+      "fileRoundTrip": true,
+      "explicitCallbackClone": true,
+      "waitAndExitStatus": true,
+      "isolatedProcessMemory": true,
+      "cleanPoweroff": true,
+      "portableContinuation": false,
+      "deterministicExecution": false,
+      "wasiAbiRejected": true
+    },
+    "musl": {
+      "boot": true,
+      "muslStartup": true,
+      "stdioAndAllocation": true,
+      "posixSpawnAndWaitpid": true,
+      "unchangedFilterSource": true,
+      "linuxFileRedirection": true,
+      "cleanPoweroff": true,
+      "portableContinuation": false,
+      "deterministicExecution": false
+    }
+  },
+  "comparison": {
+    "sdk25GnuLinkerScriptArgument": {
+      "accepted": false,
+      "diagnostic": "wasm-ld: error: unknown argument: -T",
+      "scope": "Joel kernel linker-script invocation; not used by the successful Tom kernel build."
+    }
+  },
+  "limitations": [
+    "The upstream host retains native worker stacks and reads its live clock and randomness.",
+    "These tests do not establish deterministic execution, portable task continuations, or a full Linux conformance result.",
+    "The local kernel recipe has not been reproduced on a second clean host; its base host compiler and tools are recorded, not fully vendored.",
+    "The published reference kernel is separately content-pinned; its source-to-binary correspondence is not attested by these tests."
+  ],
+  "sourceCleanliness": {
+    "tracked": true,
+    "untracked": true,
+    "ignored": true,
+    "checkedBeforeAndAfterBuild": true
+  },
+  "provenanceNegativeChecks": {
+    "kernelUntrackedSourceRejected": true,
+    "kernelIgnoredObjectRejected": true,
+    "applicationUntrackedSourceRejected": true,
+    "applicationIgnoredObjectRejected": true,
+    "staleKernelRecipeRejected": true
+  }
+}
