@@ -1,0 +1,20 @@
+name: Direct Wasm jobs
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  deterministic-jobs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run chronolog:check
+      - run: npm run check:wasm-apps
+      - run: npm run test:wasm-jobs
+      - run: npm run demo:wasm-job -- --mode count --text 'hello direct Wasm'

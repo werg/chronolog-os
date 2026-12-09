@@ -8,6 +8,11 @@
   "scripts": {
     "build:riscv": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --manifest-path packages/riscv-core/Cargo.toml && PATH=$HOME/.cargo/bin:$PATH cargo build --release --target wasm32-wasip1 --manifest-path packages/riscv-core/Cargo.toml",
     "build:core": "npm run build:riscv",
+    "build:wasm-apps": "node scripts/build-wasm-apps.mjs",
+    "check:wasm-apps": "node scripts/build-wasm-apps.mjs --check",
+    "test:wasm-apps": "node --test packages/wasm-apps/tests/*.test.mjs",
+    "test:wasm-jobs": "node --test tests/wasm-jobs-*.test.mjs packages/wasm-apps/tests/*.test.mjs",
+    "demo:wasm-job": "node scripts/wasm-job-demo.mjs",
     "build:builder-image": "docker build -t chronolog-linux-builder -f packages/linux-image/Dockerfile.builder packages/linux-image",
     "build:linux:riscv64": "docker run --rm -e JOBS -v $PWD/artifacts/linux:/out -v $PWD/packages/linux-image:/scripts:ro chronolog-linux-builder bash /scripts/build-linux-artifacts.sh",
     "build:linux:arm64": "docker run --rm -e JOBS -v $PWD/artifacts/linux:/out -v $PWD/packages/linux-image:/scripts:ro chronolog-linux-builder bash /scripts/build-linux-arm64.sh",
@@ -26,14 +31,14 @@
     "chronolog:check": "node scripts/chronolog-pin.mjs --check"
   },
   "dependencies": {
-    "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-g032d1dd0.tgz",
-    "@chronolog/crypto": "file:vendor/chronolog/chronolog-crypto-0.2.1-g032d1dd0.tgz",
-    "@chronolog/datalog": "file:vendor/chronolog/chronolog-datalog-0.2.1-g032d1dd0.tgz",
-    "@chronolog/derivations": "file:vendor/chronolog/chronolog-derivations-0.2.1-g032d1dd0.tgz",
-    "@chronolog/kernel": "file:vendor/chronolog/chronolog-kernel-0.2.1-g032d1dd0.tgz",
-    "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-g032d1dd0.tgz",
-    "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-g032d1dd0.tgz",
-    "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-g032d1dd0.tgz",
-    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-g032d1dd0.tgz"
+    "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-geae67d8f.tgz",
+    "@chronolog/crypto": "file:vendor/chronolog/chronolog-crypto-0.2.1-geae67d8f.tgz",
+    "@chronolog/datalog": "file:vendor/chronolog/chronolog-datalog-0.2.1-geae67d8f.tgz",
+    "@chronolog/derivations": "file:vendor/chronolog/chronolog-derivations-0.2.1-geae67d8f.tgz",
+    "@chronolog/kernel": "file:vendor/chronolog/chronolog-kernel-0.2.1-geae67d8f.tgz",
+    "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-geae67d8f.tgz",
+    "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-geae67d8f.tgz",
+    "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-geae67d8f.tgz",
+    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-geae67d8f.tgz"
   }
 }
