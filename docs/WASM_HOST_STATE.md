@@ -4,9 +4,9 @@ This document defines the **remaining host-adapter contract** for the selected
 native Linux/Wasm port. It is a source audit and implementation checklist, not a
 claim that the complete contract is implemented. The successful kernel and musl
 boot probes are described in [WASM_KERNEL_SPIKE.md](WASM_KERNEL_SPIKE.md).
-The bootstrap, atomic-wait and four-task-handoff experiments isolate earlier
-boundaries; they do not establish portable continuation of a userspace process with signals,
-exec, cloning, and devices.
+The bootstrap, atomic-wait, four-task-handoff and native C `wait4` experiments
+isolate earlier boundaries; they do not establish the full signal, replacement
+exec, shared-clone and device contracts.
 
 The audited sources are Tom Stokes's distro/runtime at
 `77a4594f5f712d4ed71d99d1d8dea1eb78edb03b` and its Linux source pin
@@ -338,9 +338,12 @@ implementation, which saves interrupted registers and masks, temporarily
 installs `active_siginfo`, and restores them on return.
 ([signal handling][kernel-signal], [thread state][kernel-thread])
 
-Passing these gates would justify expanding the accepted native-Linux execution
-profile. The source-built boot, bootstrap-continuation probe, and first atomic
-wait remain useful narrower evidence while this host-state work is incomplete.
+The native C `wait4` experiment now covers reentry, private callback clone,
+explicit resumable host frames, and exactly-once syscall postludes for its pinned
+image. It also rejects a checkpoint with an omitted frame. The broader cases
+above remain required before expanding the accepted native-Linux execution
+profile; the fixture's hashes and internally generated snapshots do not provide
+untrusted-module admission or computational ancestry.
 
 [worker]: https://github.com/tombl/distro/blob/77a4594f5f712d4ed71d99d1d8dea1eb78edb03b/packages/kernel/src/worker.ts
 [wasm]: https://github.com/tombl/distro/blob/77a4594f5f712d4ed71d99d1d8dea1eb78edb03b/packages/kernel/src/wasm.ts

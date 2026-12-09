@@ -249,8 +249,12 @@ The native programs link Linux musl and `linux.*` imports. A normalized local
 kernel rebuild reproduced the same bytes. This tested subset required no kernel
 or compiler patch; the build recipe handles one out-of-tree helper-path issue.
 The [recorded evidence](../experiments/linux-wasm/observed-result.json) binds
-source, tool, recipe, configuration, module and artifact identities. A second
-clean-host reproduction and the complete distribution remain open gates.
+source, tool, recipe, configuration, module and artifact identities. A fresh
+Ubuntu CI runner reproduced the exact audited kernel bytes, booted both native
+application profiles, and passed the bootstrap/wait/task-handoff probes in
+[run 48291903138](https://github.com/werg/chronolog-os/actions/runs/48291903138).
+Pinning the complete base build environment and the complete distribution remain
+open gates.
 
 A separate actual-kernel bootstrap experiment restores complete memory,
 globals, control state, and completed host results into fresh instances and
@@ -262,13 +266,19 @@ and reblocks; retained-instance and fresh-restored state agree. A further probe
 then executes four real task dispatches in Linux's selected order, including a
 kernel notification that wakes an already parked task. Restoring one shared
 memory and all four started private contexts reproduces every transition.
-Userspace continuation, complete preemption/fuel semantics, and the accepted
-Chronolog execution profile remain open gates.
+The next gate now boots the pinned raw C `/init` under one executor and suspends
+its real `wait4` through kernel → user → kernel reentry. Fresh kernel/user
+instances, memories, globals, control stacks and resumable host frames reproduce
+the retained-instance result after child exit. Clone and wait return once;
+omitting the saved syscall frame fails. The
+[userspace observation record](../experiments/linux-wasm/user-continuation-observed-result.json)
+also verifies Linux VFS operations and private parent/child memory.
 
-The next decisive test is a real Linux blocking syscall and task switch whose
-complete user/kernel continuation survives destruction of every live instance.
-The port's present atomic waits retain worker stacks. `cpus: 1` does not remove
-those stacks, shared kernel state, clocks, or asynchronous device activity.
+Automatic suspension inside real kernel/user code, complete preemption/fuel
+semantics, signals/exec, and the accepted Chronolog execution profile remain
+open gates. The port's original atomic waits retain worker stacks. `cpus: 1`
+does not remove those stacks, shared kernel state, clocks, or asynchronous
+device activity.
 
 [Unkernel](https://github.com/pithings/unkernel#how-it-works) compiles its Linux
 kernel to Wasm while running unmodified AArch64 userspace through `kwemu` (with
@@ -494,6 +504,10 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
 - [x] Extend that result to four real Linux task dispatches and a kernel-issued
   wake of a parked task, with all started instances restored over one shared
   memory. Reject dispatch without CPU ownership or the required notification.
+- [x] Restore actual native C userspace suspended in Linux `wait4`, including
+  kernel → user → kernel reentry, private-copy callback clone, separate memories
+  and explicit resumable host frames. Match the complete fresh-instance result;
+  reject a missing frame and premature/repeated syscall-return postludes.
 
 ### P2 — direct Linux kernel and process ABI — active
 
@@ -506,14 +520,20 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
 - [ ] Boot the source-built kernel and an actual Wasm BusyBox shell **through
   Chronolog's verified transition path**, then demonstrate preemption/restoration
   in CPU-bound kernel and user code. The external worker-host boot is a prerequisite.
-- [ ] Reproduce the selected build on a second clean host and pin the complete
-  base build environment, beyond content-pinned compiler/generator downloads.
+- [ ] Pin the complete base build environment, beyond content-pinned
+  compiler/generator downloads and successful second-host reproduction.
 - [x] Compare fixed candidate source families and select Tom's separate-memory
   Linux/musl/loader ABI for the next gate; document compatibility tradeoffs.
 - [x] Build the selected kernel, static musl and startup objects from pinned
   source with SDK25; record source/configuration/tool/custom-section provenance.
 - [x] Boot that kernel with native C syscall/VFS/clone/wait probes and a normal
   musl program using `posix_spawn` to run the existing filter source unchanged.
+- [x] Run the pinned raw C `/init` on one executor through real VFS operations,
+  child creation/exit and `wait4`, replacing clone-copy worker transport with a
+  coherent direct copy. Signals, replacement exec and shared clone remain open.
+- [x] Reproduce the exact source-built kernel on a fresh Ubuntu CI host, boot
+  both native application profiles, and pass bootstrap/wait/task-handoff
+  restoration there; retain build records and logs.
 - [x] Choose one canonical shared-kernel machine chain with per-process logical
   counters; keep native Linux and existing WASI executable identities distinct.
 

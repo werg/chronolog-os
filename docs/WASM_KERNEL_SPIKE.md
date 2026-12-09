@@ -87,9 +87,15 @@ Both embedded custom sections are byte-checked against their generated inputs.
 compiler/linker hashes, default configuration hash, helper hash, section hashes,
 artifact hash, and host tool versions in `kernel-result.json`. The boot probe's
 `--built-kernel` path checks that record and boots those exact bytes. This
-establishes local source-to-artifact provenance. Reproduction on a second clean
-host, a fully pinned base build environment, broader kernel configurations, and
-the upstream distro package test matrix remain separate gates.
+establishes local source-to-artifact provenance. A fresh Ubuntu 24.04 CI runner
+subsequently reproduced the exact audited kernel hash and passed both native
+application boots plus bootstrap, wait and task-handoff restoration in
+[run 48291903138](https://github.com/werg/chronolog-os/actions/runs/48291903138).
+The [CI observation record](../experiments/linux-wasm/ci-observed-result.json)
+binds its runner image, tools, job/head identities, matching hashes and retained
+evidence artifact.
+A fully pinned base build environment, broader kernel configurations, and the
+upstream distro package test matrix remain separate gates.
 
 The initial reference kernel was downloaded from a content-addressed-looking
 public asset URL and additionally pinned by SHA-256:
@@ -289,25 +295,47 @@ executes four real task dispatches, including a kernel notification followed by
 resumption of the parked task's captured switch stack. Every transition agrees
 after rebuilding all started private instances over a fresh shared memory.
 Dispatch without Linux CPU ownership, or without the notification needed to
-complete a parked wait, is rejected. This narrows the scheduler uncertainty;
-userspace, general timers, preemption, and verified profile admission remain open.
+complete a parked wait, is rejected.
+
+The [native-user gate](../experiments/linux-wasm/README.md#restore-a-native-c-process-inside-a-linux-syscall)
+now boots the existing raw C `/init` with one executor and reaches an actual
+blocking `wait4` through kernel → user → kernel reentry. It serializes explicit
+host frames as well as all instance memories, globals and control stacks, then
+reconstructs every instance. Linux schedules the callback child, collects its
+exit status 7, and terminates with the same complete state as the retained
+instances. The test verifies the VFS file round-trip and distinct parent/child
+memories. Clone and wait return exactly once, no postlude executes during soft
+unwind, and an omitted saved syscall frame fails restoration.
+
+This executes the pinned native C image and initial loader path, with coherent
+direct clone copying in place of worker transport. The console device is absent;
+return values and memory assertions provide the evidence. It does not establish
+arbitrary image admission, signals, replacement exec, shared clone, user futexes,
+or general devices/timers. Automatic whole-kernel/user fuel and an accepted
+verified execution profile remain open. The
+[observation record](../experiments/linux-wasm/user-continuation-observed-result.json)
+binds the compiler, source images, transformed programs, host adapter, fixture
+clock, boot identity and resulting snapshots.
 
 ## Next decisive gates
 
-- Suspend a real blocking syscall after its pre-wait state changes, discard all
-  live instances, restore the complete user/kernel continuation chain, deliver
-  one explicit wake input, and match uninterrupted execution.
-- Bound a tight user loop and a kernel loop with pinned logical-work metering;
-  preserve successful soft yields separately from hard resource failures.
+- Combine the demonstrated real-syscall continuation with automatic logical-work
+  metering in kernel and user code. Preserve successful soft yields separately
+  from hard resource failures, with one transition cap across every instance
+  and host operation.
+- Keep per-process scheduling slices persistent across machine checkpoints.
+  Pause inside ownership transfer and resume the outgoing active invocation
+  before dispatching its recipient. Changing only machine pause budgets must
+  preserve guest scheduling, clock observations and final guest state.
 - Replace worker-based scheduling with a deterministic one-executor policy,
   including idle, wake, cancellation, exit, signals, and remote-memory requests.
 - Replay the same accepted input stream with fixed and varied host scheduling,
   on a fresh peer, and compare complete machine roots and declared outputs.
   Varying the *logical* scheduler policy is a different experiment and need not
   produce an identical input-observation order.
-- Reproduce the successful pinned-source kernel recipe on a clean second host,
-  pin the remaining base host environment, and verify the source/configuration/
-  artifact manifest before publishing a distribution image.
+- Extend the successful second-host reproduction to the native-user and
+  automatic-metering gates, pin the remaining base host environment, and verify
+  the source/configuration/artifact manifest before publishing a distribution image.
 - Only then import a small existing package closure and run its integration
   tests under the new continuation/runtime boundary. ABI compatibility and
   scheduler compatibility are separate gates.

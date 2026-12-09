@@ -55,6 +55,11 @@ jobs:
         run: >-
           node experiments/linux-wasm/kernel-handoff-continuation.mjs
           --work "$RUNNER_TEMP/linux-wasm-spike"
+      - name: Restore native C userspace inside a real Linux wait4
+        run: >-
+          node experiments/linux-wasm/kernel-user-continuation.mjs
+          --work "$RUNNER_TEMP/linux-wasm-spike"
+          --binaryen "$PWD/node_modules/binaryen/index.js"
       - name: Preserve source build and execution evidence
         if: always()
         uses: actions/upload-artifact@v4
