@@ -153,6 +153,7 @@ export class Virtio9pVfsBridge {
   #onEffectSubmit
   #onSpawnChild
   #inbox = null
+  #liveControls = true
   #dbTopic
   #dbAccess
   #fids = new Map()
@@ -183,6 +184,7 @@ export class Virtio9pVfsBridge {
     onEffectSubmit = null,
     onSpawnChild = null,
     db = {},
+    liveControls = true,
   }) {
     this.#app = app
     this.#vfsTopic = vfsTopic
@@ -196,6 +198,7 @@ export class Virtio9pVfsBridge {
     this.#secretSigner = secretSigner
     this.#onEffectSubmit = onEffectSubmit
     this.#onSpawnChild = onSpawnChild
+    this.#liveControls = liveControls
     this.#dbTopic = db.topic ?? DEFAULT_SQL_TOPIC
     this.#dbAccess = db.access ?? 'readwrite'
     if (!DB_ACCESS.has(this.#dbAccess)) throw new Error(`P9_BRIDGE_BAD_DB_ACCESS:${this.#dbAccess}`)
@@ -454,6 +457,11 @@ export class Virtio9pVfsBridge {
   /** Run one control-file request (the JSON a guest wrote to it) and return the answer bytes. */
   async #answerSynthRequest(path, data) {
     const text = decodeUtf8(data).trim()
+    // A machine run as a fold (deterministic, replayed by every follower) answers only from the
+    // state it folds against: nothing that signs, sends, or reads the live log
+    if (!this.#liveControls && path !== '/chronolog/log/query') {
+      return errorReply('NOT_IN_A_FOLD', `${path} reaches outside the machine; a folded machine reads the drive and the log as of its command`)
+    }
     if (path === '/chronolog/secrets/sign') {
       if (!this.#allowSecretSign) return errorReply('SECRET_SIGN_FORBIDDEN', 'signing is turned off for this machine')
       let msgBytes
