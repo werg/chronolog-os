@@ -164,7 +164,8 @@ test('Real RV64GC Linux 6.6.75 + OpenSBI + BusyBox boots, mounts live Prolly chr
     const shellRes = await pumpUntil(
       jet,
       runtime.vfs9p,
-      out => out.includes('__CHRONOLOG_E2E_DONE__'),
+      // The tty echoes the typed script, so match the marker only as its own output line.
+      out => /(?:^|[\r\n])__CHRONOLOG_E2E_DONE__[\r\n]/.test(out),
       { uartInput: script, maxSteps: 180 },
     )
 

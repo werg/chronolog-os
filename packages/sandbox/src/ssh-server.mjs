@@ -513,6 +513,8 @@ class SshConnection {
     this.pendingKeys = null
     this.authenticated = false
     this.username = null
+    /** Guest Linux account this connection's sessions run as (`server.guestUser`), set at auth. */
+    this.guestUser = null
     this.channels = new Map() // localId -> channelObj
     this.nextChannelId = 1
     this.queue = Promise.resolve()
@@ -719,10 +721,14 @@ class SshConnection {
         const service = r.utf8()
         const method = r.utf8()
         if (method === 'none' && (this.server.allowNoAuth || Boolean(this.socket.chronologActor))) {
-          this.authenticated = true
-          this.username = this.socket.chronologActor || user
-          this._sendPacket(Buffer.from([MSG.USERAUTH_SUCCESS]))
-          return
+          const guest = await this.server.resolveGuestUser({ login: user, actor: this.socket.chronologActor || null })
+          if (guest !== null) {
+            this.authenticated = true
+            this.username = this.socket.chronologActor || user
+            this.guestUser = guest
+            this._sendPacket(Buffer.from([MSG.USERAUTH_SUCCESS]))
+            return
+          }
         }
         if (method === 'publickey') {
           const hasSig = r.bool()
@@ -756,10 +762,14 @@ class SshConnection {
             sshStr(blob),
           ])
           if (verifySshSignature(sigAlg, signedData, blob, rawSig)) {
-            this.authenticated = true
-            this.username = user
-            this._sendPacket(Buffer.from([MSG.USERAUTH_SUCCESS]))
-            return
+            const guest = await this.server.resolveGuestUser({ login: user, actor: null, keyBlob: blob })
+            if (guest !== null) {
+              this.authenticated = true
+              this.username = user
+              this.guestUser = guest
+              this._sendPacket(Buffer.from([MSG.USERAUTH_SUCCESS]))
+              return
+            }
           }
         }
         const methods = (this.server.allowNoAuth || Boolean(this.socket.chronologActor)) ? 'publickey,none' : 'publickey'
@@ -860,7 +870,9 @@ class SshConnection {
         }
         if (reqType === 'shell') {
           if (wantReply) this._sendPacket(Buffer.concat([Buffer.from([MSG.CHANNEL_SUCCESS]), u32(ch.remoteId)]))
-          const pty = await this.server.machine.openPty({ cols: ch.cols, rows: ch.rows, env: ch.env })
+          const pty = await this.server.machine.openPty({
+            cols: ch.cols, rows: ch.rows, env: ch.env, user: this.guestUser, from: this.username,
+          })
           ch.pty = pty
           pty.on('data', d => this._sendChannelData(ch, d))
           pty.on('exit', code => {
@@ -874,7 +886,7 @@ class SshConnection {
         if (reqType === 'exec') {
           const cmd = r.utf8()
           if (wantReply) this._sendPacket(Buffer.concat([Buffer.from([MSG.CHANNEL_SUCCESS]), u32(ch.remoteId)]))
-          const res = await this.server.machine.exec({ cmd, env: ch.env })
+          const res = await this.server.machine.exec({ cmd, env: ch.env, user: this.guestUser })
           if (res.stdout) this._sendChannelData(ch, Buffer.from(res.stdout, 'utf8'))
           if (res.stderr) this._sendChannelExtData(ch, 1, Buffer.from(res.stderr, 'utf8'))
           this._sendExitStatus(ch, res.exitCode ?? 0)
@@ -884,7 +896,8 @@ class SshConnection {
         }
         if (reqType === 'subsystem') {
           const name = r.utf8()
-          if (name === 'sftp') {
+          // Zero-VM SFTP bypasses Linux permissions (it serves the VFS directly), so only root gets it.
+          if (name === 'sftp' && this.guestUser === 'root') {
             if (wantReply) this._sendPacket(Buffer.concat([Buffer.from([MSG.CHANNEL_SUCCESS]), u32(ch.remoteId)]))
             // ZERO-VM SFTP directly over Chronolog Prolly VFS (works even while Linux is hibernated!)
             ch.sftp = new ZeroVmSftpSession({
@@ -988,6 +1001,19 @@ class SshConnection {
   }
 }
 
+/** Guest account names execd accepts (it creates them on first use). */
+export const GUEST_USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/
+
+/**
+ * Default login -> guest account policy. A key login runs as the account it names
+ * (`ssh alice@box.tendril` is Linux user `alice`; any authorized key may name any account, root
+ * included, so pass `authorizeKey`/`guestUser` to pin keys to accounts). A session that arrives
+ * over page signals (`actor`) runs as root, since the page already admitted it as a writer.
+ */
+export function defaultGuestUser({ login, actor }) {
+  return actor ? 'root' : login
+}
+
 export class TendrilSshServer {
   constructor({
     machine,
@@ -997,6 +1023,7 @@ export class TendrilSshServer {
     authorizedKeys = [],
     authorizeKey = null,
     allowNoAuth = false,
+    guestUser = defaultGuestUser,
   }) {
     this.machine = machine
     this.app = app
@@ -1008,10 +1035,21 @@ export class TendrilSshServer {
     ).filter(Boolean)
     this._authorizeKey = authorizeKey
     this.allowNoAuth = allowNoAuth
+    this._guestUser = guestUser
     this._server = null
     this._conns = new Set()
     this.port = 0
     this.host = '127.0.0.1'
+  }
+
+  /**
+   * The guest Linux account an authenticated login runs as, or `null` to refuse it.
+   * Anything but `'root'` or a valid account name (`GUEST_USER_RE`) refuses too.
+   */
+  async resolveGuestUser({ login, actor = null, keyBlob = null }) {
+    const guest = await this._guestUser({ login, actor, keyBlob })
+    if (guest === 'root') return 'root'
+    return typeof guest === 'string' && GUEST_USER_RE.test(guest) ? guest : null
   }
 
   async isKeyAuthorized({ user, alg, blob }) {

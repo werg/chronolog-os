@@ -3,7 +3,7 @@ export { openDurableOsSession, prewarmUniqueSandboxSeed } from './session.mjs'
 export { VsockHostMux, VsockStream, VMADDR_CID_HOST, VMADDR_CID_GUEST, VSOCK_OP } from './vsock-mux.mjs'
 export { FilteredSshAgentProxy, encodeOpenSshEd25519PublicKey } from './ssh-agent-proxy.mjs'
 export { HostEgressProxy } from './host-egress-proxy.mjs'
-export { TendrilSshServer, formatOpenSshPublicKey, parseAuthorizedKeyLine } from './ssh-server.mjs'
+export { defaultGuestUser, GUEST_USER_RE, TendrilSshServer, formatOpenSshPublicKey, parseAuthorizedKeyLine } from './ssh-server.mjs'
 export {
   attachSshServerToEphemeralChannel,
   bridgeStdioToSocket,
@@ -11,6 +11,7 @@ export {
   createLogSignalsSshChannel,
 } from './ssh-proxy.mjs'
 export { exportVfsGitSnapshot, mountVfsDirectory } from './vfs-mount.mjs'
+export { bgraToRgba, encodePng, keysForText } from './screen.mjs'
 export {
   importOciTarLayers,
   loadDevContainerConfig,
