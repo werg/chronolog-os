@@ -240,13 +240,16 @@ export class LiveMachineHost {
 }
 
 /**
- * Follow a live machine: hold a replica that replays the host's tape, send requests to the host,
- * and take over or accept a handoff. `machine()` is the replica core (read its screen with
- * `readGpuScanout`); `onConsole(bytes)` sees the machine's console output as the replica reaches it.
+ * Take part in a live machine: send requests to the host, and take over or accept a handoff. Only
+ * the host runs the machine. With `replay: true` this device also holds a replica that replays the
+ * host's tape (to watch or check it): `jet` is the replica core (read its screen with
+ * `readGpuScanout`), `onConsole(bytes)` sees console output as the replica reaches it, and each
+ * checkpoint is compared on arrival (`verified`, `diverged`).
  */
 export class LiveMachineFollower {
-  constructor({ app, session, onConsole = null, onHost = null, machineOptions = {}, takeoverOptions = {} }) {
+  constructor({ app, session, replay = false, onConsole = null, onHost = null, machineOptions = {}, takeoverOptions = {} }) {
     this.app = app
+    this.replay = replay
     this.session = session
     this.topic = liveMachineTopic(session)
     this.onConsole = onConsole
@@ -290,13 +293,14 @@ export class LiveMachineFollower {
   async _onSignal(msg, from) {
     if (msg.session !== undefined && msg.session !== this.session) return
     if (msg.t === 'host') return this._onHost(msg)
-    if (msg.t === 'seg' && this.current && msg.epoch === this.current.epoch && msg.host === this.current.host) {
+    if (msg.t === 'seg' && this.replay && this.current && msg.epoch === this.current.epoch && msg.host === this.current.host) {
       if (msg.seq >= this._nextSeq) this._segs.set(msg.seq, msg)
       this._drain()
       return
     }
     if (msg.t === 'checkpoint' && this.current && msg.epoch === this.current.epoch) {
-      this.lastCheckpoint = { at: msg.at, roots: msg.roots }
+      this.lastCheckpoint = { at: msg.at, seq: msg.seq, roots: msg.roots }
+      if (!this.replay) return
       this._checkpoints.push(this.lastCheckpoint)
       this._drain()
       return
@@ -321,7 +325,8 @@ export class LiveMachineFollower {
 
   async _onHost(msg) {
     if (this.current && !newer(msg, this.current)) {
-      if (msg.epoch === this.current.epoch && msg.host === this.current.host && msg.nextSeq > this._nextSeq && this._segs.size === 0) {
+      if (msg.epoch === this.current.epoch && msg.host === this.current.host) this.lastCheckpoint = msg.checkpoint ?? this.lastCheckpoint
+      if (this.replay && msg.epoch === this.current.epoch && msg.host === this.current.host && msg.nextSeq > this._nextSeq && this._segs.size === 0) {
         // a segment went missing: ask for it again
         await this.app.signals.send(this.topic, { t: 'resend', seq: this._nextSeq }, { to: msg.host }).catch(() => {})
       }
@@ -335,6 +340,7 @@ export class LiveMachineFollower {
     this.lastCheckpoint = msg.checkpoint
     this.onHost?.(this.current)
     for (const w of this._hostWaiters.splice(0)) w()
+    if (!this.replay) return
     // Start (again) from the host's latest checkpoint, and ask for the segments after it
     this._applying = this._applying.then(() => this._restore(msg.checkpoint)).catch(e => { this.diverged = e })
     await this._applying
@@ -396,6 +402,7 @@ export class LiveMachineFollower {
 
   /** Wait until the replica has replayed at least `position` entries (or verified `checkpoints`). */
   async caughtUp({ position = null, checkpoints = null, timeoutMs = 60_000 } = {}) {
+    if (!this.replay) throw new Error('VM_LIVE_NOT_REPLAYING: join with replay: true to hold a replica')
     const deadline = Date.now() + timeoutMs
     for (;;) {
       await this._applying
