@@ -103,6 +103,19 @@ function synthIno(path) {
   return 0x7000_0000_0000_0000n | (dv.getBigUint64(0, true) & 0x0fff_ffff_ffff_ffffn)
 }
 
+/**
+ * The mode a guest sees for a drive entry. The drive keeps no Unix owners (everything reports uid
+ * 0) and who may write is the log's writer policy, so every account of every machine may read and
+ * write every file: write (and search) bits are granted to all; the stored mode keeps the
+ * executable bits and `chmod` still records them. Read-only layers and synthetic files keep theirs.
+ */
+function guestMode(kind, mode, writable) {
+  if (!writable) return mode
+  if (kind === 'dir') return mode | 0o777
+  if (kind === 'symlink') return mode
+  return mode | 0o666
+}
+
 function isSynthPath(path) {
   return path === '/chronolog' || path.startsWith('/chronolog/')
 }
@@ -915,7 +928,7 @@ export class Virtio9pVfsBridge {
             type: P9_TYPE.Rgetattr,
             tag: req.tag,
             qid: qidOf({ kind: 'file', ino: o.ino, version: o.version }),
-            mode: 0o100000 | (o.mode & 0o7777),
+            mode: 0o100000 | guestMode('file', o.mode & 0o7777, true),
             nlink: 0n,
             size: BigInt(o.bytes.byteLength),
             mtimeSec: BigInt(Math.floor(this.#now() / 1000)),
@@ -929,7 +942,7 @@ export class Virtio9pVfsBridge {
           type: P9_TYPE.Rgetattr,
           tag: req.tag,
           qid: qidOf(st),
-          mode: modeType | (st.mode ?? (st.kind === 'dir' ? 0o755 : 0o644)),
+          mode: modeType | guestMode(st.kind, st.mode ?? (st.kind === 'dir' ? 0o755 : 0o644), !isSynthPath(f.path) && !this.#layers?.isReadOnlyPath(f.path)),
           size: BigInt(size),
           mtimeSec: BigInt(Math.floor((st.updatedAtMs ?? 0) / 1000)),
         })
