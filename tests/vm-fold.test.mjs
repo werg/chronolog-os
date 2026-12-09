@@ -74,6 +74,14 @@ test('a machine command is a pure function: same inputs, same machine, output an
     // A different time is a different input
     const later = await runMachineCommand({ app, from: base.checkpointRoot, drive: drive0, command, timeMs: T + 60_000 })
     assert.equal(later.result.exitCode, 0)
+    // Out of budget: rejected, the same way every time, with no checkpoint and no drive writes
+    const tight = { app, from: base.checkpointRoot, drive: drive0, command, timeMs: T, maxCycles: 2_000_000n }
+    const r1 = await runMachineCommand(tight)
+    const r2 = await runMachineCommand(tight)
+    assert.equal(r1.rejected, 'out_of_fuel')
+    assert.deepEqual(r2, r1)
+    assert.equal(r1.to, undefined)
+
     console.log(`# one command: ${elapsed} ms, ${one.cycles} cycles, ${one.writes.length} drive writes`)
   } finally {
     await app.close()
