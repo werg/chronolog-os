@@ -1,0 +1,174 @@
+# Transparent logical preemption: next native Linux gate
+
+**Status: proposed, not implemented or passed.** The automatic native-continuation experiment
+establishes bounded execution and portable suspension of the selected kernel and C
+application. It does not yet make Linux preempt a user process that never calls the kernel.
+This note specifies that next experiment; it does not change the frozen automatic-continuation
+scripts or their evidence.
+
+## The missing boundary
+
+All kernel references below identify Tombl/Linux commit
+`9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5`, the source used by the existing probe.
+
+In [the Wasm IRQ implementation][irq], `trigger_irq*` only queues pending bits.
+`wasm_timer_check()` explicitly describes delivery as cooperative: a task that does not
+reenter the kernel cannot be preempted. `run_irq()` supplies a static, zeroed `pt_regs`, so
+`user_mode(get_irq_regs())` is false. This affects both [tick accounting][tick] and [RCU's
+recognition of user execution][rcu].
+
+The architecture selects `ARCH_NO_PREEMPT`; the observed configuration uses `PREEMPT_NONE`,
+`HZ=100`, and `NO_HZ_IDLE`. That does not prevent scheduling on return to userspace: the
+generic [exit-to-user work loop][entry] calls `schedule()` when the task has a rescheduling
+flag. The missing operation is a correct user interrupt entry and exit around that work, not
+an application `sched_yield()`.
+
+## Minimal source interface
+
+Add one task-instance export, provisionally `interrupt_user(void)`. Only the canonical
+executor may call it, from a live user-module instrumentation poll for the task and executable
+generation currently running on the logical CPU. An arbitrary kernel poll must not use this
+entry. Host execution can still stop inside kernel code without asking Linux to switch tasks
+at that point.
+
+| Source area | Proposed change |
+| --- | --- |
+| `arch/wasm/kernel/irq.c` | Add the user-only entry; factor pending-bit draining so a user interrupt uses its actual saved context instead of the dummy kernel context. |
+| `arch/wasm/kernel/process.c` | Establish initial and callback-clone user entry explicitly; handle an entry returning to the kernel with the matching transition. |
+| `arch/wasm/kernel/syscall.c` | Make the saved-register meaning and return-to-user contract consistent with the new entry. Preserve syscall-specific exit work. |
+| `arch/wasm/kernel/signal.c` | Distinguish an interrupted syscall from ordinary user execution before deciding syscall restart; preserve nested register frames. |
+| Architecture entry helpers | Centralize the user/kernel boundary discipline and assertions; do not infer execution mode from stale syscall fields. |
+| Probe host adapter | Add a resumable poll-dispatch frame, a deterministic guest-slice policy, and executable-generation checks. |
+
+The intended user-interrupt sequence is:
+
+1. Validate task identity, logical CPU ownership, user execution origin, and image
+   generation. Save the task's previous `pt_regs` and `exec_count`.
+2. Install a non-syscall user context: `user_mode=1`, an explicit invalid syscall
+   number/cause, no return value that could be interpreted as `-ERESTART*`, and
+   `restart_syscall_nr=-1`. Define the sentinel contract in one place.
+3. Disable simulated IRQs and call `irqentry_enter_from_user_mode()`. Deliver due
+   timer/pending interrupts with the real user register context, `set_irq_regs()`,
+   and the `irq_enter_rcu()` / `irq_exit_rcu()` discipline after entry established
+   RCU state. Preserve the previous IRQ-register pointer.
+4. Call `irqentry_exit_to_user_mode()`. Its TIF loop may schedule another task,
+   deliver a signal, or terminate this task. A scheduler wait can suspend the
+   complete kernel → user → kernel call chain.
+5. On a genuine return to the same executable generation, restore the enclosing
+   register context and finish the architecture's return-to-user discipline.
+   An exec or task exit must retire the old continuation instead of returning.
+
+This is a design sequence, not drop-in C. In particular, the existing
+`arch_local_irq_restore(ENABLED)` drains pending IRQs. Reenabling after the generic exit must
+not accidentally run a kernel-mode dummy handler while context tracking already says USER.
+Define a final flag-restoration operation and drain ordering appropriate to the single
+executor. Consume an expired timer deadline once; injecting an IRQ early or retaining the same
+expired deadline can change semantics.
+
+Use the explicit user-only [generic IRQ entry helpers][irqentry]. The generic kernel-mode exit
+path can inspect `regs_irqs_disabled()`, whose Wasm implementation currently calls `BUG()` in
+[ptrace.h][ptrace]. Kernel preemption is a separate gate.
+
+## User mode is a boundary contract
+
+`pt_regs.user_mode` describes the saved origin of an interruption. It should not also serve as
+the host's current execution-mode flag. The host knows which module and resumable frame it is
+executing; the kernel must maintain its own entry state.
+
+| Boundary | Required behavior |
+| --- | --- |
+| Initial exec → `_start` | Process pending return-to-user work, establish USER context, then invoke the executable. Current `task_entry_inner()` calls `wasm_user_call()` directly. |
+| Callback clone → child entry | Establish the same contract; current `copy_thread()` zeroes child registers. A copied memory is not an initialized entry context. |
+| User → syscall → user | Pair generic entry with syscall exit work exactly once. Nested calls must not erase the enclosing interruption's saved registers. |
+| User poll → IRQ → user | Use the non-syscall context and IRQ exit path; never manufacture a syscall or restart the previous one. |
+| Kernel → signal callback → kernel | Pair the explicit transitions around the callback, including nested syscalls and interrupts. Preserve masks and active siginfo state. |
+| Exec or exit | Retire old-image frames and private control state; prevent all postludes that would resume the old image. |
+
+These requirements follow from the current [process entry][process], [syscall
+wrapper][syscall], and [synchronous signal callback][signal] code. The syscall wrapper already
+checks `exec_count` and requests an unwind after exec. Its source also documents leaked
+enclosing kernel shadow-stack frames when exec occurs in a signal handler. A complete
+replacement must retire those frames too.
+
+## Deterministic slices and resumable dispatch
+
+A guest slice is a pinned number of logical user-work units, independently of the host's soft
+execution budget. Persist each process's work counter, next slice, and the canonical interrupt
+event/phase. Choose and bind a virtual-clock mapping and timer-deadline policy. Changing host
+checkpoint frequency must not change guest interrupts, virtual time, scheduling choices, or
+application results. No application yield call, external client tick, or fact per logical
+slice is required: these transitions derive from the prior state and fixed execution policy.
+
+The poll import needs a resumable frame containing at least task ID, image generation, event
+ID/cause, dispatch phase, and any deferred postlude. During rewind it must recreate the nested
+IRQ invocation until reaching the actual saved wait or automatic-stop leaf. The current
+automatic adapter assumes a rewound poll is that leaf and immediately completes it; that
+assumption is insufficient when a poll itself enters an IRQ handler that later blocks.
+
+Charge the original user block and event creation once. Do not redeliver the interrupt or
+repeat postludes during Asyncify unwind/rewind. Preserve `activeInvocation` independently of
+the task that now owns the CPU: `__switch_to` transfers ownership before the outgoing
+invocation reaches its wait. Never start an unrelated kernel export over an unrewound saved
+stack in the same instance.
+
+## Discriminating finite-prefix fixture
+
+Use the existing raw C Linux ABI and private-memory callback clone. The parent clones one
+child, checks the result, then enters an endless unsigned-integer loop that updates a volatile
+counter. After entering that loop it makes **no calls**. The child performs a finite CPU
+workload spanning several logical guest slices, stores an observable completion marker, and
+invokes `exit(7)`. Neither loop contains an application yield, sleep, syscall, or explicit
+polling function. Compiler-inserted instrumentation provides the interruption points.
+
+The gate must establish this sequence at a deterministic finite prefix:
+
+1. The parent's loop counter has advanced while the child is still incomplete.
+2. The child makes further progress and exits through Linux while the parent
+   remains in its call-free loop.
+3. The parent subsequently advances again; its private data remains distinct.
+4. A continuation captured inside IRQ → `__switch_to` restores into fresh
+   instances and produces the same subsequent state as retained instances.
+
+The first condition prevents a false positive: clone's syscall-exit scheduling could run a
+short child to completion before the parent starts spinning, even without transparent
+preemption. Disable user IRQ dispatch while retaining automatic host suspension as a negative
+control; the complete predicate must then fail within the same bounded experiment.
+
+Compare a fixed logical-event prefix and phase across several host budget schedules, not a
+fixed number of host transitions. Compare guest memories, task/image identities, clock state,
+instruction accounting, interrupt ordering, and resumable frames. Also reject a missing
+dispatch frame, changed image generation, duplicate event, and hard-cap failure publishing a
+successor.
+
+## Completion gates and remaining signal/exec work
+
+The pinned build does not enable user context tracking. Wasm also does not select
+`HAVE_CONTEXT_TRACKING_USER`; adding `CONFIG_CONTEXT_TRACKING_USER_FORCE=y` to a fragment
+alone does not establish support. After implementing the boundaries, qualify a dedicated debug
+configuration with the architecture capability and [forced user tracking][tracking], plus
+applicable RCU/entry checks. Confirm the effective configuration. Lockdep-dependent checks
+require their architecture prerequisites; do not claim they ran when Kconfig removed them.
+
+That build must expose incorrect USER/KERNEL transitions, IRQ nesting or flag restoration, RCU
+quiescent-state handling, user tick accounting, and scheduling with an invalid context.
+Passing only the current configuration leaves these assumptions untested. Keep the new debug
+artifact and provenance distinct from the frozen kernel used by earlier evidence.
+
+The first CPU-loop gate does not close signal or exec semantics. Next tests must cover a timer
+signal during a call-free loop; a handler making nested syscalls; interrupting that handler;
+default termination; and exec from a handler with complete old-generation retirement. The
+current automatic fixture explicitly rejects user-originated exec replacement and lacks signal
+callback imports. Alternate signal stacks, usable saved PC/SP, ptrace, and general
+ucontext/rseq support remain outside this proposal; the pinned architecture cannot silently
+inherit those guarantees from successful callback delivery.
+
+[irq]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/arch/wasm/kernel/irq.c
+[tick]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/kernel/time/tick-common.c
+[rcu]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/kernel/rcu/tree.c
+[entry]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/kernel/entry/common.c
+[irqentry]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/include/linux/irq-entry-common.h
+[ptrace]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/arch/wasm/include/uapi/asm/ptrace.h
+[process]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/arch/wasm/kernel/process.c
+[syscall]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/arch/wasm/kernel/syscall.c
+[signal]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/arch/wasm/kernel/signal.c
+[tracking]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/kernel/time/Kconfig
