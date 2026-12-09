@@ -2,8 +2,10 @@
 //!
 //! 1. Single-shot canonical WASI protocol (stdin -> stdout, strictly deterministic):
 //!    - Input header (61 bytes):
-//!      [0]: profile_flags (low 6 bits: 1=rv64gc-lp64d, 2=rv32ima-soft, 3=aarch64; bit 7 (0x80): attach chronolog_pages slot 0;
-//!           bit 6 (0x40): `program` is a BOOT_LINUX bundle, see daemon cmd 7)
+//!      [0]: profile_flags (low 5 bits: 1=rv64gc-lp64d, 2=rv32ima-soft, 3=aarch64; bit 7 (0x80): attach chronolog_pages slot 0;
+//!           bit 6 (0x40): `program` is a BOOT_LINUX bundle, see daemon cmd 7;
+//!           bit 5 (0x20): detached, no host bridge: 9P requests get `Rlerror(ENOSYS)` and vsock TX is
+//!           dropped inside the step, so a peer with no VFS (a browser) still runs to its cycle budget)
 //!      [1..9]: max_cycles (u64 LE)
 //!      [9..17]: ram_size (u64 LE)
 //!      [17..33]: vmgenid (16 bytes)
@@ -425,7 +427,8 @@ fn main() {
     }
     let profile_flags = input[0];
     let use_pages = (profile_flags & 0x80) != 0;
-    let profile = profile_flags & 0x3f;
+    let detached = (profile_flags & 0x20) != 0;
+    let profile = profile_flags & 0x1f;
     let max_cycles = read_u64(&input, 1);
     let ram_size = read_u64(&input, 9);
     let mut vmgenid = [0u8; 16];
@@ -464,7 +467,28 @@ fn main() {
         machine.push_uart_input(uart_in);
     }
 
-    let stop = machine.step(max_cycles);
+    let start = machine.cycles();
+    let mut stop = machine.step(max_cycles);
+    if detached {
+        loop {
+            match stop {
+                StopReason::VirtioMmio9p { .. } => {
+                    let req = machine.virtio_mmio_9p().inflight.as_ref().map(|r| r.request_bytes.clone()).unwrap_or_default();
+                    let _ = machine.complete_9p(&rlerror_for(&req));
+                }
+                StopReason::VirtioMmioVsock { .. } => {
+                    let _ = machine.drain_vsock_tx();
+                }
+                _ => break,
+            }
+            let used = machine.cycles() - start;
+            if used >= max_cycles {
+                stop = StopReason::CycleBudgetExhausted;
+                break;
+            }
+            stop = machine.step(max_cycles - used);
+        }
+    }
     let mut out = encode_step_result(&mut machine, stop, false, false);
     if use_pages {
         if let Some(root_hex) = machine.mem_mut().commit_chronolog_pages().expect("chronolog_pages commit failed") {
@@ -492,7 +516,6 @@ fn boot_bundle(m: &mut AnyMachine, payload: &[u8]) -> Result<(), &'static str> {
 }
 
 /// Minimal 9P2000.L `Rlerror(ENOSYS)` reply for the request tag (headless boot has no VFS bridge).
-#[cfg(not(target_arch = "wasm32"))]
 fn rlerror_for(req: &[u8]) -> Vec<u8> {
     let tag = if req.len() >= 7 { [req[5], req[6]] } else { [0xff, 0xff] };
     let mut out = Vec::with_capacity(11);

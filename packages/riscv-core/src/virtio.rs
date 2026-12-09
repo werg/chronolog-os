@@ -179,6 +179,9 @@ impl VirtioMmioTransport {
             0x044 => self.queues.get(self.queue_sel as usize).map_or(0, |q| if q.ready { 1 } else { 0 }),
             0x060 => self.interrupt_status,
             0x070 => self.status,
+            // SHMLenLow/High + SHMBaseLow/High: no shared memory regions. Linux reads a length of
+            // all ones as "absent"; 0 would be a zero-length region at 0 that virtio-gpu cannot reserve.
+            0x0b0 | 0x0b4 | 0x0b8 | 0x0bc => u32::MAX,
             0x0fc => self.config_generation,
             _ => 0,
         };
