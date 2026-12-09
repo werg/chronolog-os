@@ -135,9 +135,13 @@ executor's signature do not establish computation correctness. Follow Chronolog'
 The bounded command adapter already connects the process runner to the generic
 derivation evaluator. The OS wrapper reconstructs a standard descriptor from its
 captured invocation and independently checks the standard result and projected
-receipt. A resumable profile must extend that model to a quantum descriptor and
-independently validate its complete predecessor chain. It must not treat a
-downloaded continuation as verified merely because its hash matches a claim.
+receipt. A resumable profile must extend that model to a quantum descriptor,
+bind its accepted seed and trust policy, and independently validate the needed
+tail from that seed. Page-log readers retain their default owner/admin-trusted
+checkpoint policy: full genesis replay is opt-in or the fallback when no
+acceptable checkpoint exists. Verifying a conditional tail does not prove the
+seed's earlier history. A downloaded continuation is not verified merely because
+its hash matches a claim.
 Define finite-prefix evaluation, verified memoization, missing dependencies, and
 invalidated input cuts before exposing a long-lived process as a view. Registering
 the existing command runner does not implement these continuation semantics.
@@ -260,11 +264,16 @@ must resume the outgoing continuation and finish the handoff protocol. Merely
 scanning for a task with CPU 0 would run the recipient too early. The state must
 retain the active invocation and transition phase as well as CPU ownership.
 
-Calling `SYS_sched_yield` from an injected user safepoint is a useful next
-experiment, but adds an observable syscall and scheduler yield accounting. It
-does not guarantee a handoff or provide transparent timer preemption. A clean
-architecture-specific preemption entry can use normal user IRQ/return processing
-without inventing an application syscall. Signal handlers are also user execution
+The [native quantum experiment](WASM_NATIVE_QUANTA.md) adds an explicit
+architecture-specific `interrupt_user()` entry using normal user IRQ/return
+processing. Its resumable host frame carries the scheduling request
+through machine pauses and kernel waits; the completed return acknowledges the
+persistent task slice. Due timer work and Linux's scheduler determine whether an
+entry switches tasks; an interrupt opportunity is not a guaranteed switch.
+A synthetic `SYS_sched_yield` would add observable syscall
+and yield accounting and would not establish transparent preemption. The
+CPU-only shared-memory fixture distinguishes machine suspension from actual
+guest-task progress. Signal handlers are also user execution
 contexts, even with kernel frames below them; they cannot be excluded from logical
 preemption merely because a kernel frame is active. Rewind must not repeat the
 scheduling request, timer handling, or signal cleanup.

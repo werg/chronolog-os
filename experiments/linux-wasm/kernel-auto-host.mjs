@@ -15,13 +15,29 @@ const maximumImageBytes = 64 * 1024 * 1024
 const maximumControlBytes = 160 * 1024 * 1024
 const maxHostCalls = 200_000
 const maxTasks = 128
-const format = 'chronolog-native-automatic-machine-probe/v1'
+const automaticFormat = 'chronolog-native-automatic-machine-probe/v1'
 const adapterSha256 = hash(readFileSync(new URL(import.meta.url)))
 
-export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
+export function createAutomaticUserMachine({ programs, boot, execution }, snapshotText) {
+  const format = execution ? 'chronolog-native-scheduled-machine-probe/v1' : automaticFormat
+  const workPolicy = execution ? clone(execution.policy) : null
+  const preemptExport = execution?.preemptExport ?? null
+  const userInterruptABI = execution?.userInterruptABI ? clone(execution.userInterruptABI) : null
+  const userInitializerAddress = boot.userInitializerAddress ?? 1412
   assert.equal(programs.kernel.maxMemoryBytes, boot.maximumPages * page)
   assert.equal(programs.user.maxMemoryBytes, 256 * page)
   assert.ok(Number.isSafeInteger(boot.guestSliceFuel) && boot.guestSliceFuel > 0)
+  assert.ok(Number.isSafeInteger(userInitializerAddress) && userInitializerAddress >= 0 && userInitializerAddress % 4 === 0)
+  if (execution) {
+    assert.match(execution.implementationSha256, /^[0-9a-f]{64}$/)
+    assert.equal(workPolicy.taskSliceFuel, boot.guestSliceFuel)
+    assert.ok(preemptExport === null || typeof preemptExport === 'string')
+    if (preemptExport !== null) {
+      assert.equal(preemptExport, 'interrupt_user', 'Only the audited user-interrupt entry is supported')
+      assert.deepEqual(userInterruptABI, { runningCpuOffset: 16, execCountOffset: 32, inUserContextOffset: 36 },
+        'The user-interrupt task layout must match the pinned kernel static assertions')
+    }
+  }
   const programSpec = code => ({ hash: code.hash, sourceHash: code.sourceHash,
     transform: code.transform, maxMemoryBytes: code.maxMemoryBytes, maxFuelDebit: code.maxFuelDebit,
     constructorFuelLimit: code.constructorFuelLimit, stackPages: code.stackPages, stackExport: code.stackExport,
@@ -35,6 +51,9 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
     maximumPages: boot.maximumPages, bootTaskAddress: boot.bootTaskAddress,
     clock: boot.clock, userMinimumPages: 2, userMaximumPages: 256,
     maximumImageBytes, maximumControlBytes, maxHostCalls, maxTasks, guestSliceFuel: boot.guestSliceFuel,
+    userInitializerAddress,
+    execution: execution ? { implementationSha256: execution.implementationSha256,
+      policy: workPolicy, preemptExport, userInterruptABI, overheadSchedule: 'chronolog-native-image-work/v1' } : null,
   }))
   const snapshot = snapshotText === undefined ? undefined : parseUserProbe(snapshotText)
   if (snapshot) { assert.equal(snapshot.format, format); assert.equal(snapshot.binding, binding, 'AUTOMATIC_MACHINE_SNAPSHOT_BINDING') }
@@ -44,7 +63,10 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
     trace: [], console: [], termination: null,
     activeInvocation: { taskId: -1, kind: 'boot' },
     instructionFuel: 0n, hostFuel: 0n, userWork: {},
+    ...(boot.bootTaskAddress == null ? { bootstrapTaskAddress: null } : {}),
   }
+  const meter = execution ? execution.createMeter(workPolicy, snapshot?.work) : null
+  let lastUsage = snapshot?.lastUsage ?? null
   const fuel = new WebAssembly.Global({ value: 'i64', mutable: true }, 0n)
   let transition = null
   let poison = null
@@ -85,7 +107,10 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
     const cost = BigInt(amount)
     fuel.value -= cost
     lastRemaining = fuel.value
-    if (!restoring) host.hostFuel += cost
+    if (!restoring) {
+      host.hostFuel += cost
+      meter?.debit({ kind: 'host', units: amount })
+    }
     if (fuel.value < 0n) throw new Error(`AUTOMATIC_MACHINE_FUEL_EXHAUSTED:host:${label}`)
   }
   const settleInstructions = (task, name) => {
@@ -94,6 +119,10 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
     assert.ok(debit >= 0n, 'Guest execution replenished the shared ledger')
     lastRemaining = fuel.value
     host.instructionFuel += debit
+    if (meter) {
+      assert.ok(debit <= BigInt(Number.MAX_SAFE_INTEGER))
+      meter.debit({ kind: name, units: Number(debit), taskId: task.id })
+    }
     if (name === 'user') {
       const state = host.userWork[task.id] ??= { fuel: 0n, slices: 0n, remainder: 0n }
       state.fuel += debit
@@ -128,6 +157,7 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
   function newTask(id, entry, taskAddress, user) {
     return { id, entry, taskAddress, status: 'new', pending: null, completion: null, frames: [], suspendedInstances: [],
       user, staging: null, pendingImage: null, kernelState: null, userState: null,
+      ...(execution ? { preemption: null } : {}),
       kernel: undefined, userInstance: undefined, depthGlobal: new WebAssembly.Global({ value: 'i32', mutable: true }, 0),
       active: [], frameCursor: 0, yielding: false }
   }
@@ -165,20 +195,64 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
   function stopRewind(task) {
     for (const name of new Set(task.active)) instanceFor(task, name).exports.asyncify_stop_rewind()
   }
+  function userInterruptBoundary(task) {
+    assert.ok(task.user, 'Only a live user context can request scheduling')
+    assert.equal(word(task.taskAddress + userInterruptABI.runningCpuOffset), 0,
+      'User scheduling entry requires Linux CPU ownership')
+    assert.equal(task.kernel.exports[currentTaskExport].value >>> 0, task.taskAddress)
+    const context = bytesIn(kernelMemory, task.taskAddress + userInterruptABI.inUserContextOffset, 1)
+    assert.ok(context && context[0] === 1, 'User scheduling entry requires the kernel USER context')
+    return word(task.taskAddress + userInterruptABI.execCountOffset) >>> 0
+  }
   function poll(task, name) {
-    // Replayed instrumentation is skipped by Asyncify. The resumed poll is
-    // already charged by the previous transition, so its completion is free.
-    if (!normalizing && instanceFor(task, name)?.exports.asyncify_get_state() === 2) {
+    const rewinding = !normalizing && instanceFor(task, name)?.exports.asyncify_get_state() === 2
+    const resumePreemption = rewinding && name === 'user' &&
+      task.frames[task.frameCursor]?.descriptor.kind === 'preemption'
+    // A user poll can itself own a suspended kernel invocation. Recreate that
+    // frame first; only the actual saved automatic leaf completes rewind.
+    if (rewinding && !resumePreemption) {
       assert.equal(task.pending?.kind, 'automatic')
-      assert.equal(task.pending.module, name)
+      assert.equal(task.pending.module, name, 'Missing resumable host frame or changed automatic leaf module')
+      assert.deepEqual(task.pending.active, task.active, 'Automatic leaf changed its active module chain')
       task.pending = null
       stopRewind(task)
-      return
+      // Asyncify already skipped this leaf's original, previously paid debit.
+    } else if (!resumePreemption) {
+      settleInstructions(task, name)
+      if (restoring || normalizing) return
+      const shouldYield = meter ? meter.shouldYield() : fuel.value <= transition.threshold
+      if (shouldYield) {
+        const ownerIds = tasks.filter(other => other.status !== 'halted' && word(other.taskAddress + 16) === 0).map(other => other.id)
+        beginUnwind(task, { kind: 'automatic', module: name, active: [...task.active], ownerIds })
+        return
+      }
     }
-    settleInstructions(task, name)
-    if (restoring || normalizing || fuel.value > transition.threshold) return
-    const ownerIds = tasks.filter(other => other.status !== 'halted' && word(other.taskAddress + 16) === 0).map(other => other.id)
-    beginUnwind(task, { kind: 'automatic', module: name, active: [...task.active], ownerIds })
+    if (name !== 'user' || preemptExport === null) return
+    const taskWork = meter.task(task.id)
+    if (!resumePreemption && !taskWork.preemptionRequested) return
+    assert.ok(task.user, 'Only a live user context can request scheduling')
+    if (!resumePreemption) {
+      assert.equal(task.preemption, null, 'Nested user interruption is not qualified by this fixture')
+      const execCount = userInterruptBoundary(task)
+      task.preemption = { eventId: taskWork.completedSlices + 1n,
+        imageId: task.user.imageId, execCount, userFuel: taskWork.userFuelUsed }
+    }
+    const event = task.preemption
+    assert.ok(event && taskWork.preemptionRequested, 'Missing pending scheduling event')
+    assert.equal(event.eventId, taskWork.completedSlices + 1n, 'Scheduling event was already acknowledged')
+    assert.equal(event.imageId, task.user.imageId, 'Scheduling event changed executable generation')
+    assert.equal(event.execCount, word(task.taskAddress + userInterruptABI.execCountOffset) >>> 0,
+      'Scheduling event changed kernel executable generation')
+    assert.equal(event.userFuel, taskWork.userFuelUsed, 'User work advanced while its scheduling entry was suspended')
+    const entry = task.kernel.exports[preemptExport]
+    assert.equal(typeof entry, 'function', 'Pinned user scheduling entry is missing')
+    const descriptor = { kind: 'preemption', taskId: task.id, ...event, phase: 'kernel' }
+    withFrame(task, descriptor, () => enter(task, 'kernel', () => entry()), (_result, frame) => {
+      assert.equal(userInterruptBoundary(task), event.execCount, 'User-interrupt return changed executable generation')
+      meter.acknowledgeTaskSlice(task.id)
+      task.preemption = null
+      trace({ kind: 'preemption-return', taskId: task.id, frameId: frame.id, eventId: event.eventId })
+    })
   }
   function ledgerImports(task, name) {
     const code = codeFor(name)
@@ -255,7 +329,7 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
         wait32: (offset, pointer, expected, timeout) => {
           assert.ok(normalizing && !task.userInstance, 'User initializer wait escaped construction')
           const at = (offset >>> 0) + (pointer >>> 0)
-          assert.equal(at, 1412); assert.equal(expected, 1); assert.equal(timeout, -1n)
+          assert.equal(at, userInitializerAddress); assert.equal(expected, 1); assert.equal(timeout, -1n)
           settleInstructions(task, 'user'); chargeHost(16, 'user-constructor-wait')
           assert.notEqual(Atomics.load(new Int32Array(memory.buffer, at, 1), 0), expected,
             'AUTOMATIC_USER_CONSTRUCTOR_WOULD_BLOCK')
@@ -264,7 +338,7 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
         notify: (offset, pointer, count) => {
           assert.ok(normalizing && !task.userInstance, 'User initializer notify escaped construction')
           const at = (offset >>> 0) + (pointer >>> 0)
-          assert.equal(at, 1412); assert.equal(count >>> 0, 0xffffffff)
+          assert.equal(at, userInitializerAddress); assert.equal(count >>> 0, 0xffffffff)
           assert.equal(Atomics.load(new Int32Array(memory.buffer, at, 1), 0), 2)
           settleInstructions(task, 'user'); chargeHost(16, 'user-constructor-notify')
           return 0
@@ -330,7 +404,19 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
       const [a, b, c, d, e] = args
       switch (name) {
         case 'boot.get_devicetree': assert.equal(task.id, -1); return a === 0 && b === 0 ? boot.deviceTree.length : copy(boot.deviceTree, a, b)
-        case 'boot.get_initramfs': assert.equal(task.id, -1); return copy(boot.initramfs, a, b)
+        case 'boot.get_initramfs': {
+          assert.equal(task.id, -1)
+          if (boot.bootTaskAddress == null) {
+            // The pinned boot entry installs init_task here and later clears
+            // current_task before spawn_worker. Preserve this address across
+            // that interval instead of guessing a variant's linker layout.
+            const address = task.kernel.exports[currentTaskExport].value >>> 0
+            assert.ok(address > 0 && address % 4 === 0 && bytesIn(kernelMemory, address, 20))
+            if (host.bootstrapTaskAddress !== null) assert.equal(address, host.bootstrapTaskAddress)
+            host.bootstrapTaskAddress = address
+          }
+          return copy(boot.initramfs, a, b)
+        }
         case 'kernel.get_now_nsec': host.clockReads++; return clockNow()
         case 'kernel.return_address': return 0
         case 'kernel.boot_console_write': {
@@ -349,7 +435,8 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
             user = { imageId: host.nextImage++, memoryId: e === 1 ? task.user.memoryId : allocateUser(task.user.memoryId), entry: { kind: 'start' } }
           }
           const id = tasks.length
-          const taskAddress = task.id === -1 ? boot.bootTaskAddress : word(b) >>> 0
+          const taskAddress = task.id === -1 ? (boot.bootTaskAddress ?? host.bootstrapTaskAddress) : word(b) >>> 0
+          assert.ok(Number.isInteger(taskAddress) && taskAddress > 0)
           const entry = { kind: 'table', fn: a, arg: b, name: new TextDecoder().decode(bytes) }
           tasks.push(newTask(id, entry, taskAddress, user))
           return 0
@@ -472,11 +559,44 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
   }
   restoring = false
 
+  if (meter && snapshot) {
+    const work = meter.snapshot()
+    assert.equal(BigInt(work.transitions), BigInt(machineStats.transitions), 'Transition accounting changed during restoration')
+    assert.equal(BigInt(work.byKind.kernel) + BigInt(work.byKind.user), host.instructionFuel)
+    assert.equal(BigInt(work.byKind.host), host.hostFuel)
+    for (const [id, state] of Object.entries(host.userWork)) assert.equal(meter.task(Number(id)).userFuelUsed, state.fuel)
+  }
+
+  function imageWork() {
+    let bytes = 0, normalization = 0
+    for (const { memory } of memories.values()) bytes += memory.buffer.byteLength
+    for (const task of [main, ...tasks]) {
+      for (const name of ['kernel', 'user']) {
+        if (!instanceFor(task, name)) continue
+        bytes += codeFor(name).stackPages * page
+        normalization += codeFor(name).constructorFuelLimit
+      }
+      bytes += task.staging?.length ?? 0
+    }
+    bytes += Buffer.byteLength(stringifyUserProbe({ host,
+      tasks: [main, ...tasks].map(task => ({ frames: task.frames, pending: task.pending, preemption: task.preemption })) }))
+    assert.ok(bytes <= 256 * 1024 * 1024, 'Declared machine image work bound exceeded')
+    return { image: Math.ceil(bytes / 64), normalization }
+  }
+  function chargeOverhead(kind, units) {
+    assert.equal(fuel.value, lastRemaining, 'Unsettled guest work before image accounting')
+    meter.debit({ kind, units })
+    fuel.value -= BigInt(units)
+    lastRemaining = fuel.value
+    assert.ok(fuel.value >= 0n, 'Image work exhausted the shared hard cap')
+  }
+
   const taskRecord = task => ({
     id: task.id, entry: task.entry, taskAddress: task.taskAddress, status: task.status,
     depth: task.depthGlobal.value,
     pending: task.pending, completion: task.completion, frames: task.frames, suspendedInstances: task.suspendedInstances,
     user: task.user, pendingImage: task.pendingImage,
+    ...(execution ? { preemption: task.preemption } : {}),
     staging: task.staging === null ? null : Buffer.from(task.staging).toString('base64'),
     kernelState: task.kernel && task.status !== 'halted' ? readInstance(task.kernel, 'kernel') : null,
     userState: task.userInstance && task.status !== 'halted' ? readInstance(task.userInstance, 'user') : null,
@@ -496,12 +616,14 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
         bytes: Buffer.from(new Uint8Array(record.memory.buffer)).toString('base64') }
     })
     return stringifyUserProbe({ format, binding, programs: { kernel: programs.kernel.hash, user: programs.user.hash },
-      memories: images, host, machineStats, main: taskRecord(main), tasks: tasks.map(taskRecord) })
+      memories: images, host, machineStats, main: taskRecord(main), tasks: tasks.map(taskRecord),
+      ...(meter ? { work: meter.snapshot(), lastUsage } : {}) })
   }
   const summary = () => clone({
     dispatches: host.dispatches, hostCalls: host.hostCalls, termination: host.termination, clockReads: host.clockReads,
     instructionFuel: host.instructionFuel, hostFuel: host.hostFuel, userWork: host.userWork,
     activeInvocation: host.activeInvocation, machineStats,
+    ...(meter ? { work: meter.snapshot(), lastUsage } : {}),
     liveControlBytes: liveControlBytes(),
     memories: [...memories].map(([id, record]) => ({ id, bytes: record.memory.buffer.byteLength, maximumPages: record.maximumPages,
       hash: hash(new Uint8Array(record.memory.buffer)) })),
@@ -509,6 +631,7 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
       currentTask: task.kernel ? task.kernel.exports[currentTaskExport].value : null, runningCpu: word(task.taskAddress + 16),
       depth: task.depthGlobal.value,
       user: task.user, pending: task.pending, completion: task.completion, frames: task.frames,
+      ...(execution ? { preemption: task.preemption } : {}),
       suspendedInstances: task.suspendedInstances })),
     traceTail: host.trace.slice(-30), consoleTail: host.console.filter(text => text !== 'closed')
       .map(text => Buffer.from(text, 'base64').toString('utf8')).join('').slice(-6000),
@@ -517,7 +640,12 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
     task.frames.some(frame => frame.descriptor.kind === 'syscall' && frame.descriptor.args[0] === 260))
 
   return {
-    snapshot: capture,
+    snapshot() {
+      try { return capture() } catch (error) {
+        poison = error instanceof Error ? error.message : String(error)
+        throw error
+      }
+    },
     summary,
     target: () => target()?.id,
     trace: () => clone(host.trace),
@@ -539,11 +667,22 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
       assert.ok(Number.isSafeInteger(maxFuel) && maxFuel > 0 && maxFuel <= Number.MAX_SAFE_INTEGER)
       assert.ok(Number.isSafeInteger(quantumFuel) && quantumFuel > 0 && quantumFuel <= maxFuel)
       assert.ok(machineStats.transitions < 10_000, 'Automatic transition limit exceeded')
-      fuel.value = BigInt(maxFuel); lastRemaining = fuel.value
-      transition = { threshold: fuel.value - BigInt(quantumFuel), maxFuel, quantumFuel }
+      if (meter) assert.equal(maxFuel, workPolicy.maxFuel, 'Transition hard cap changed from its pinned policy')
+      fuel.value = meter && workPolicy.fuelPolicy === 'lifetime'
+        ? BigInt(maxFuel) - BigInt(meter.snapshot().cumulativeFuelUsed) : BigInt(maxFuel)
+      lastRemaining = fuel.value
+      transition = { threshold: fuel.value - BigInt(quantumFuel), maxFuel, quantumFuel, initialFuel: fuel.value }
       machineStats.transitions++
       let stopped = null
       try {
+        if (meter) {
+          meter.beginTransition({ quantumFuel })
+          const work = imageWork()
+          // Warm and cold executors pay the same declared image and bounded
+          // constructor-normalization allowance. This overhead cannot create
+          // an empty soft quantum or alter a process's scheduling slice.
+          chargeOverhead('restore', work.image + work.normalization)
+        }
         while (host.termination === null && stopped === null) {
           let task
           const continuing = host.activeInvocation !== null
@@ -597,16 +736,25 @@ export function createAutomaticUserMachine({ programs, boot }, snapshotText) {
             task.status = 'halted'; task.frames = []; task.suspendedInstances = []; task.pending = null; task.completion = null
             task.kernel = undefined; task.userInstance = undefined
             task.depthGlobal.value = 0
+            if (execution) task.preemption = null
             host.activeInvocation = null
           }
           assert.deepEqual(task.active, [])
         }
+        if (meter) {
+          chargeOverhead('snapshot', imageWork().image)
+          lastUsage = meter.finishTransition()
+          const accounted = meter.snapshot()
+          assert.equal(BigInt(accounted.byKind.kernel) + BigInt(accounted.byKind.user), host.instructionFuel)
+          assert.equal(BigInt(accounted.byKind.host), host.hostFuel)
+        }
         assert.ok(fuel.value >= 0n, 'Successful transition exhausted its hard cap')
-        const fuelUsed = Number(BigInt(maxFuel) - fuel.value)
+        const fuelUsed = Number(transition.initialFuel - fuel.value)
+        if (meter) assert.equal(fuelUsed, lastUsage.fuelUsed, 'Shared Wasm and persisted work ledgers diverged')
         machineStats.lastTransition = { maxFuel, quantumFuel, fuelUsed }
         transition = null
         return { status: host.termination === null ? 'suspended' : 'terminated', fuelUsed, stopped,
-          termination: clone(host.termination) }
+          termination: clone(host.termination), ...(meter ? { usage: lastUsage } : {}) }
       } catch (error) {
         poison = error instanceof Error ? error.message : String(error)
         if (fuel.value < 0n) poison = `AUTOMATIC_MACHINE_FUEL_EXHAUSTED:${poison}`
