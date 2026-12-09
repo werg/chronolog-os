@@ -141,6 +141,8 @@ function applyRangeBytes(existing, offset, chunk) {
 
 export class Virtio9pVfsBridge {
   #app
+  /** Shared-machine commands this device started for its guest, by request id, until read. */
+  #vmRuns = new Map()
   #vfsTopic
   #layers
   #batchWrites
@@ -585,31 +587,37 @@ export class Virtio9pVfsBridge {
   }
 
   /**
-   * Shared machines (`vm/<name>`, `packages/vm/src/shared.mjs`): `request` queues a command and
-   * returns at once (this device runs it in the background unless another runner takes it);
-   * `result` answers `{ status: 'waiting' | 'done', ... }`. A machine asking itself waits forever.
+   * Shared machines (`vm/<name>`, `packages/vm/src/machines.mjs`): `request` starts a command on
+   * one, as this device's member, and returns its id at once; `result` answers
+   * `{ status: 'waiting' }` until it settled, then `{ status: 'done', exitCode, stdout, stderr }`.
    */
   async #answerVm(path, req) {
-    const shared = await import('../../vm/src/shared.mjs')
+    const machines = await import('../../vm/src/machines.mjs')
     const name = String(req.name ?? '')
     try {
       if (path === '/chronolog/vm/request') {
-        const { operationId } = await shared.requestSharedExec(this.#app, {
+        const operationId = `vm.${globalThis.crypto.randomUUID()}`
+        const run = machines.runOnMachine(this.#app, {
           name,
+          operationId,
           ...(Array.isArray(req.argv) ? { argv: req.argv.map(String) } : { cmd: String(req.cmd ?? '') }),
           ...(typeof req.stdin === 'string' ? { stdin: req.stdin } : {}),
           ...(typeof req.cwd === 'string' ? { cwd: req.cwd } : {}),
           ...(req.env && typeof req.env === 'object' ? { env: req.env } : {}),
           ...(Number.isSafeInteger(req.timeoutMs) ? { timeoutMs: req.timeoutMs } : {}),
-        })
-        if (req.run !== false) void shared.sharedMachineRunner(this.#app, name).runPending().catch(() => {})
+        }).catch(e => ({ operationId, result: null, code: e instanceof Error ? e.message : String(e) }))
+        this.#vmRuns.set(operationId, run)
         return jsonReply({ ok: true, name, operationId })
       }
       if (path === '/chronolog/vm/result') {
-        const found = await this.#app.query(shared.sharedMachineTopic(name), { query: 'find', arguments: { operationId: String(req.operationId ?? '') } })
-        if (!found) return errorReply('VM_REQUEST_UNKNOWN', `no request ${req.operationId} on vm/${name}`)
-        if (found.status !== 'done') return jsonReply({ ok: true, status: found.status, seq: found.seq })
-        return jsonReply({ ok: true, status: 'done', ...(await shared.readSharedResult(this.#app, found)) })
+        const operationId = String(req.operationId ?? '')
+        const run = this.#vmRuns.get(operationId)
+        if (run === undefined) return errorReply('VM_REQUEST_UNKNOWN', `no request ${operationId} on vm/${name}`)
+        const done = await Promise.race([run, new Promise(r => setTimeout(r, 0, null))])
+        if (done === null) return jsonReply({ ok: true, status: 'waiting' })
+        this.#vmRuns.delete(operationId)
+        if (done.result === null) return errorReply('VM_REJECTED', done.code ?? 'rejected')
+        return jsonReply({ ok: true, status: 'done', ...done.result })
       }
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)

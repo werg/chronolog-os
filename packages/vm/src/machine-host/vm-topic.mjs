@@ -18,10 +18,12 @@
 //! Commands:
 //! - `init { machine, drive? }`: the image every command starts from (a `chronolog-machine/v1` state).
 //! - `run { command, session?, requires?: { step }, maxCycles? }`: one command
-//!   (`{ cmd | argv, stdin?, cwd?, env?, name? }`), run as the signer's own Linux account: its
-//!   principal is the fact's author (`guestPrincipal`, as desktops name it), never what the command
-//!   says, so no member can act as another. `name` only suggests the account's login name when it
-//!   is first created. A command past its cycle budget is rejected and changes nothing.
+//!   (`{ cmd | argv, stdin? (base64), cwd?, env?, timeoutMs?, name? }`; nothing else), run as the
+//!   signer's own Linux account: its principal is the fact's author (`guestPrincipal`, as desktops
+//!   name it), so no member can act as another. `name` only suggests the account's login name when
+//!   it is first created. A command past its cycle budget is rejected and changes nothing. The last
+//!   `RESULTS_KEPT` results stay readable by the request's id (`query { query: 'result', operationId }`:
+//!   the fact's `commandId`).
 //! - `promote { session }`: the session's machine becomes the image (say, after installing packages).
 //! - `image { machine }`: replace the image.
 //! - `end { session }`: drop a session.
@@ -38,6 +40,28 @@ export function guestPrincipal(id) {
 export const VM_TOPIC_FORMAT = 'chronolog-vm/v2'
 const DEFAULT_MAX_CYCLES = 20_000_000_000
 const SESSION_RE = /^[A-Za-z0-9_.-]{1,64}$/u
+export const RESULTS_KEPT = 32
+
+const COMMAND_FIELDS = new Set(['cmd', 'argv', 'stdin', 'cwd', 'env', 'timeoutMs', 'name'])
+const isStringMap = v => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(x => typeof x === 'string')
+
+/** The command as the machine runs it: only the fields a member may choose, as the signer's account. */
+function commandOf(c, author) {
+  if (!c || typeof c !== 'object' || Object.keys(c).some(k => !COMMAND_FIELDS.has(k))) return null
+  const argv = Array.isArray(c.argv) && c.argv.length > 0 && c.argv.every(a => typeof a === 'string') ? c.argv : null
+  if (argv === null && typeof c.cmd !== 'string') return null
+  for (const [k, ok] of [['stdin', typeof c.stdin === 'string'], ['cwd', typeof c.cwd === 'string'], ['env', isStringMap(c.env)], ['timeoutMs', Number.isSafeInteger(c.timeoutMs) && c.timeoutMs > 0], ['name', typeof c.name === 'string']]) {
+    if (c[k] !== undefined && !ok) return null
+  }
+  return {
+    ...(argv !== null ? { argv } : { cmd: c.cmd }),
+    ...(c.stdin !== undefined ? { stdin: c.stdin } : {}),
+    ...(c.cwd !== undefined ? { cwd: c.cwd } : {}),
+    ...(c.env !== undefined ? { env: c.env } : {}),
+    ...(c.timeoutMs !== undefined ? { timeoutMs: c.timeoutMs } : {}),
+    account: { principal: guestPrincipal(author), ...(c.name !== undefined ? { name: c.name } : {}) },
+  }
+}
 
 function descriptorOf(ctx) {
   const list = ctx.config && ctx.config.derive && ctx.config.derive.descriptors
@@ -49,7 +73,8 @@ const isMachine = m => !!m && typeof m === 'object' && m.format === 'chronolog-m
 function run(state, input, tx, ctx) {
   const fn = descriptorOf(ctx)
   if (fn === null) return { ok: false, code: 'vm:no_descriptor' }
-  if (!input.command || typeof input.command !== 'object') return { ok: false, code: 'vm:invalid_command' }
+  const command = commandOf(input.command, tx.author)
+  if (command === null) return { ok: false, code: 'vm:invalid_command' }
   const session = input.session ?? null
   if (session !== null && !(typeof session === 'string' && SESSION_RE.test(session))) return { ok: false, code: 'vm:invalid_session' }
   const current = session === null ? null : (state.sessions[session] ?? null)
@@ -58,8 +83,6 @@ function run(state, input, tx, ctx) {
     if (session === null) return { ok: false, code: 'vm:invalid_requires' }
     if (requires.step !== (current?.step ?? 0)) return { ok: false, code: 'vm:precondition_failed' }
   }
-  const { account: _ignored, name, ...rest } = input.command
-  const command = { ...rest, account: { principal: guestPrincipal(tx.author), ...(typeof name === 'string' ? { name } : {}) } }
   const maxCycles = Number.isSafeInteger(input.maxCycles) && input.maxCycles > 0 ? Math.min(input.maxCycles, DEFAULT_MAX_CYCLES) : DEFAULT_MAX_CYCLES
   const out = derive({
     fn,
@@ -74,7 +97,7 @@ function run(state, input, tx, ctx) {
       ...state,
       sessions,
       commands: state.commands + 1,
-      last: { opId: tx.opId, session, result: out.result, cycles: out.cycles },
+      results: [...state.results, { operationId: tx.operationId, session, result: out.result, cycles: out.cycles }].slice(-RESULTS_KEPT),
       driveOutput: { opId: tx.opId, commands: out.commands },
     },
   }
@@ -87,7 +110,7 @@ export default {
     if (action === 'init') {
       if (state !== null && state !== undefined) return { ok: false, code: 'vm:already_initialized' }
       if (!isMachine(input.machine)) return { ok: false, code: 'vm:invalid_machine' }
-      return { ok: true, state: { format: VM_TOPIC_FORMAT, drive: typeof input.drive === 'string' ? input.drive : 'vfs', image: input.machine, sessions: {}, commands: 0, last: null, driveOutput: null } }
+      return { ok: true, state: { format: VM_TOPIC_FORMAT, drive: typeof input.drive === 'string' ? input.drive : 'vfs', image: input.machine, sessions: {}, commands: 0, results: [], driveOutput: null } }
     }
     if (state === null || state === undefined) return { ok: false, code: 'vm:not_initialized' }
     if (action === 'run') return run(state, input, tx, ctx)
@@ -103,7 +126,8 @@ export default {
     }
     return { ok: false, code: 'vm:unknown_command' }
   },
-  query(state) {
+  query(state, q) {
+    if (q && q.query === 'result') return state?.results.find(r => r.operationId === q.operationId) ?? null
     return state ?? null
   },
 }

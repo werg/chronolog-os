@@ -191,37 +191,3 @@ export function withPreloaded(cas, nodes) {
   })
 }
 
-/**
- * The reactor behind the native jet's interface (`PersistentNativeRiscvJet`), so code written for the
- * jet (`restoreMachineCheckpoint`, `runMachineCommand`) runs the canonical machine unchanged.
- */
-export class ReactorJet {
-  constructor({ module = null } = {}) {
-    this.module = module
-    this.machine = null
-  }
-
-  async restoreFromCasSnapshot({ cas, deviceSnapRoot, ramRoot, ramSize = 64 * 1024 * 1024, partition = 'public' }) {
-    const { getCasBlob } = await import('./index.mjs')
-    const snapshot = await getCasBlob(cas, deviceSnapRoot, partition)
-    if (!snapshot) throw new Error(`MACHINE_SNAPSHOT_MISSING:${deviceSnapRoot}`)
-    const nodes = await preloadRamTree(cas, ramRoot, partition)
-    this.machine = new ReactorMachine({ cas: withPreloaded(cas, nodes), ramRoot, snapshot, ramSize, partition, module: this.module })
-    return { via: 'reactor', pagesLoaded: nodes.size }
-  }
-
-  /** As the jet: `maxCycles: 0` with `cas` exports the machine (device snapshot and RAM root). */
-  async step({ maxCycles = 1_000_000, advanceMtime = 0n, cas = null } = {}) {
-    if (BigInt(maxCycles) === 0n && cas) {
-      const snapshot = this.machine.snapshot()
-      return { stop: { kind: 'cycles' }, snapshot, ramRoot: this.machine.commit(), mcycle: this.machine.x.cm_cycles(), mtime: this.machine.x.cm_mtime() }
-    }
-    return this.machine.step({ maxCycles, advanceMtime })
-  }
-
-  async readMmio9pRequest() { return this.machine.read9pRequest() }
-  async complete9p(resp) { this.machine.complete9p(resp) }
-  async vsockPushRx(pkt) { this.machine.vsockPushRx(pkt) }
-  async vsockDrainTx() { return this.machine.vsockDrainTx() }
-  close() { this.machine = null }
-}
