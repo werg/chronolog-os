@@ -23,6 +23,7 @@
 
 import { signMLDSA65Sync } from '@chronolog/crypto'
 import { DEFAULT_SQL_TOPIC, isSqlTopic, renderRows, ROW_FORMATS, sqlExec, sqlQuery, sqlRun } from '../../os-runtime/src/db.mjs'
+import { GuestEffectError, guestEffectsBound, submitGuestEffect } from '../../os-runtime/src/effects.mjs'
 import { bytesToHex, decodeUtf8, hexToBytes, rangeBytes, sha256Sync, toBase64, utf8 } from '../../os-runtime/src/bytes.mjs'
 import { decodeP9Message, encodeP9Message, P9_ERRNO, P9_QID_TYPE, P9_TYPE } from './protocol.mjs'
 
@@ -480,28 +481,25 @@ export class Virtio9pVfsBridge {
 
     if (path === '/chronolog/effects/submit') {
       if (this.#onEffectSubmit) return jsonReply(await this.#onEffectSubmit(req))
-      // Flush any staged VFS files before releasing an effect so referenced files are durable
-      const flushRes = await this.flush()
-      const effectId = typeof req.effectId === 'string' && /^[0-9a-f]{64}$/u.test(req.effectId)
-        ? req.effectId
-        : bytesToHex(sha256Sync(utf8(`guest-fx:${this.#app.logId}:${text}`)))
-      const destination = String(req.destination ?? '')
-      const domain = String(req.domain ?? this.#app.genesis?.domains?.find(d => d.isDefaultDomain)?.domain ?? 'os')
-      const topic = String(req.topic ?? this.#vfsTopic)
-      const releaseFactId = req.releaseFactId ?? flushRes.factId
-      if (!releaseFactId || typeof this.#app.effects !== 'function') {
-        return errorReply('EFFECT_NO_SETTLED_FACT', 'no settled write to release the effect from')
+      // Staged files go to the log first, so an effect that names one refers to durable bytes
+      await this.flush()
+      if (!(await guestEffectsBound(this.#app))) {
+        return errorReply('EFFECTS_NOT_BOUND', 'this machine has no effects: bind them with bindGuestEffects(app, { destinations })')
       }
-      const fx = this.#app.effects({ destinations: [destination] })
-      const rel = await fx.release({
-        domain,
-        topic,
-        releaseFactId,
-        effectId,
-        payload: req.payload ?? null,
-        destination,
-      })
-      return jsonReply({ ok: rel.kind === 'released', kind: rel.kind, effectId, releaseId: rel.release?.id ?? null, reason: rel.reason ?? null })
+      const destination = String(req.destination ?? '')
+      if (!destination) return errorReply('EFFECT_INVALID', 'an effect needs a destination')
+      // The request's name: the guest's own `requestId`, else the request's bytes (a retried
+      // write of the same request is the same effect, released once)
+      const operationId = typeof req.requestId === 'string' && /^[A-Za-z0-9_.:#-]{1,100}$/u.test(req.requestId)
+        ? `guest-fx:${req.requestId}`
+        : `guest-fx:${bytesToHex(sha256Sync(utf8(text)))}`
+      try {
+        const { effectId, result } = await submitGuestEffect(this.#app, { operationId, destination, payload: req.payload ?? null })
+        return jsonReply({ ok: result.kind === 'released', kind: result.kind, effectId, releaseId: result.release?.id ?? null, reason: result.reason ?? null })
+      } catch (e) {
+        if (e instanceof GuestEffectError) return errorReply(e.code, e.message)
+        throw e
+      }
     }
 
     if (path === '/chronolog/proc/spawn') {

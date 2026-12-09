@@ -13,6 +13,7 @@ import {
 } from '../packages/wasm-jobs/src/index.mjs'
 import { decodeUtf8, rangeBytes, utf8 } from '../packages/os-runtime/src/bytes.mjs'
 import { createOsTestSession } from './helpers.mjs'
+import { bindGuestEffects } from '../packages/os-runtime/src/effects.mjs'
 
 const apps = new URL('../packages/wasm-apps/', import.meta.url)
 const manifest = JSON.parse(readFileSync(new URL('manifest.json', apps), 'utf8'))
@@ -33,6 +34,8 @@ async function submitVfs(app, ...updates) {
 
 async function setupJobSession() {
   const session = await createOsTestSession()
+  // The effect destinations these tests release to, fixed in the sealed effects program
+  await bindGuestEffects(session.app, { destinations: ['test:copied-receipt', 'test:fresh-peer-artifacts', 'test:gc-interleaving', 'test:wasm-job-artifacts'] })
   await submitVfs(session.app,
     vfsUpdate('mkdir', { path: '/work' }),
     vfsUpdate('mkdir', { path: '/jobs' }),
@@ -165,7 +168,7 @@ test('a real C job publishes one atomic result and a fresh peer reexecutes its c
     const destination = 'test:fresh-peer-artifacts'
     const released = await releaseWasmJobEffect({ app: reopened, publication: freshAdopted, destination, allowedDestinations: [destination] })
     assert.equal(released.kind, 'released')
-    assert.equal(released.release.record.releaseOpId, adopted.materialized.opId)
+    assert.equal(released.release.record.payload.adoptedFactId, adopted.materialized.opId)
     assert.equal(released.release.record.payload.arguments.path, '/jobs/result.json')
   } finally {
     await reopened?.close()
@@ -544,7 +547,7 @@ test('only an allowed settled receipt releases an effect, and delivery retries k
     assert.equal(denied.kind, 'unsupported')
     const released = await releaseWasmJobEffect({ app, publication, destination, allowedDestinations: [destination] })
     assert.equal(released.kind, 'released')
-    assert.equal(released.release.settlement.kind, 'log-statement')
+    assert.equal(released.release.settlement.kind, 'log-final')
     assert.equal(released.release.record.payload.command, 'writeFile')
     assert.equal(released.release.record.payload.arguments.path, '/jobs/result.json')
     assert.equal(released.release.record.payload.arguments.ref, receiptRef)

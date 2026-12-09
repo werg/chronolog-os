@@ -10,6 +10,7 @@ import {
   saveMachineCheckpoint,
 } from '../packages/riscv-core/ts/index.mjs'
 import { createOsTestSession } from './helpers.mjs'
+import { bindGuestEffects } from '../packages/os-runtime/src/effects.mjs'
 
 async function call9p(bridge, msg) {
   return decodeP9Message(await bridge.handleFrame(encodeP9Message(msg)))
@@ -127,6 +128,7 @@ test('Milestone 3: batched 9P overlay, full POSIX ops, open-unlinked inodes, and
 
 test('Milestone 3: Plan 9 /chronolog synthetic control tree (utc, intent, ML-DSA-65 secrets/sign proxy, effects/submit, log/query, proc/spawn)', async () => {
   const { app } = await createOsTestSession()
+  await bindGuestEffects(app, { destinations: ['webhook://deploy'] })
   const spawned = []
   const bridge = new Virtio9pVfsBridge({
     app,
@@ -184,9 +186,20 @@ test('Milestone 3: Plan 9 /chronolog synthetic control tree (utc, intent, ML-DSA
       data: utf8(JSON.stringify({ destination: 'webhook://deploy', payload: { file: '/artifact.txt' } })),
     })
     const fxResp = JSON.parse(decodeUtf8((await call9p(bridge, { type: P9_TYPE.Tread, tag: 19, fid: 7, offset: 0n, count: 1024 })).data))
-    assert.equal(fxResp.ok, true)
+    assert.equal(fxResp.ok, true, JSON.stringify(fxResp))
     assert.equal(fxResp.kind, 'released')
     assert.ok(typeof fxResp.releaseId === 'string' && fxResp.releaseId.length === 64)
+    const released = await app.effects().release(fxResp.effectId)
+    assert.equal(released.kind, 'released')
+    assert.deepEqual(released.release.record.payload, { file: '/artifact.txt' })
+    assert.equal(released.release.record.destination, 'webhook://deploy')
+
+    // An effect to a destination the owner did not bind is refused by the sealed program
+    await call9p(bridge, { type: P9_TYPE.Twalk, tag: 40, fid: 1, newfid: 9, wnames: ['chronolog', 'effects', 'submit'] })
+    await call9p(bridge, { type: P9_TYPE.Twrite, tag: 41, fid: 9, offset: 0n, data: utf8(JSON.stringify({ destination: 'webhook://elsewhere', payload: 1 })) })
+    const refused = JSON.parse(decodeUtf8((await call9p(bridge, { type: P9_TYPE.Tread, tag: 42, fid: 9, offset: 0n, count: 1024 })).data))
+    assert.equal(refused.ok, false, JSON.stringify(refused))
+    assert.equal(refused.code, 'fx:release_refused')
 
     // 6. `/chronolog/log/query`
     await call9p(bridge, { type: P9_TYPE.Twalk, tag: 20, fid: 1, newfid: 8, wnames: ['chronolog', 'log', 'query'] })
