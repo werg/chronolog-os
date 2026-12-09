@@ -161,11 +161,49 @@ This proves actual kernel task handoff, including a previously parked context.
 It still does not run userspace, define general timer/input scheduling, insert
 automatic instruction fuel, or admit untrusted snapshots as verified computation.
 
+## Restore a native C process inside a Linux syscall
+
+```sh
+node experiments/linux-wasm/kernel-user-continuation.mjs \
+  --work /absolute/path/outside/chronolog-os/linux-wasm-spike \
+  --binaryen /absolute/path/to/chronolog-os/node_modules/binaryen/index.js
+```
+
+This gate boots the existing raw C `/init` under a single executor. The program
+uses real Linux VFS calls, creates a child with the port's explicit callback
+clone ABI, and waits for its exit. The parent's `wait4` suspends through the
+reentrant kernel → user → kernel chain. Its checkpoint includes all kernel and
+user memories, mutable globals, private control stacks, memory identities and
+resumable host frames. Private clone memory is copied coherently before the
+child becomes runnable, without a worker acknowledgment protocol.
+
+At task dispatch 1,326 the parent is waiting; at 1,330 the child has exited with
+status 7, the parent has collected it, and Linux powers off. The pinned kernel's
+256 legacy PTY pairs account for much of the earlier synchronous devtmpfs work;
+the boot search has an explicit 2,048-transition bound. Repeated input produces
+identical checkpoint bytes, and reconstructing every live instance produces
+the same complete final snapshot as continuing retained instances. Clone and
+wait return exactly once, no syscall postlude runs during soft unwind, and a
+missing saved syscall frame is rejected. See the
+[userspace observations](user-continuation-observed-result.json).
+
+This fixture has no console device; syscall return values and memory assertions
+establish its result. Initial image loading and private callback clone are
+supported, while arbitrary images, replacement exec, signals, user futexes,
+device adapters and remote-memory requests remain outside the admitted subset.
+It uses explicit fixture clocks and atomic-wait suspension, without automatic
+instruction fuel or untrusted snapshot admission. The next gate adds automatic
+whole-machine pauses with one budget across kernel, user and host work, while
+preserving a separate per-task scheduling slice.
+
 The [source and continuation CI lane](../../.github/workflows/linux-wasm.yml)
-runs the source build, both native application boots and all three continuation probes
+runs the source build, both native application boots and all four continuation probes
 on a fresh Ubuntu runner. It retains build records and logs as evidence. The
 bootstrap's exact kernel hash check also detects a changed source-build result;
-passing this lane is required before claiming second-host reproduction.
+the [recorded successful CI run](ci-observed-result.json) reproduced the kernel,
+both application builds and the first three continuation gates on a fresh host.
+The native-user gate was added after that run and has its separate local
+observation record.
 
 ## Artifact and source boundary
 
