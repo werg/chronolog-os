@@ -34,6 +34,8 @@ const SYNTH_DIRS = new Set([
   '/chronolog/proc',
   '/chronolog/log',
   '/chronolog/db',
+  '/chronolog/ipc',
+  '/chronolog/vm',
 ])
 
 const SYNTH_FILES = new Set([
@@ -46,15 +48,24 @@ const SYNTH_FILES = new Set([
   '/chronolog/db/query',
   '/chronolog/db/exec',
   '/chronolog/db/sql',
+  '/chronolog/ipc/push',
+  '/chronolog/ipc/take',
+  '/chronolog/ipc/done',
+  '/chronolog/ipc/send',
+  '/chronolog/ipc/recv',
+  '/chronolog/vm/request',
+  '/chronolog/vm/result',
 ])
 
 const SYNTH_CHILDREN = Object.freeze({
-  '/chronolog': ['utc', 'intent', 'effects', 'secrets', 'proc', 'log', 'db'],
+  '/chronolog': ['utc', 'intent', 'effects', 'secrets', 'proc', 'log', 'db', 'ipc', 'vm'],
   '/chronolog/effects': ['submit'],
   '/chronolog/secrets': ['sign'],
   '/chronolog/proc': ['spawn'],
   '/chronolog/log': ['query'],
   '/chronolog/db': ['query', 'exec', 'sql'],
+  '/chronolog/ipc': ['push', 'take', 'done', 'send', 'recv'],
+  '/chronolog/vm': ['request', 'result'],
 })
 
 const DB_ACCESS = new Set(['readwrite', 'readonly', 'off'])
@@ -141,6 +152,7 @@ export class Virtio9pVfsBridge {
   #secretSigner
   #onEffectSubmit
   #onSpawnChild
+  #inbox = null
   #dbTopic
   #dbAccess
   #fids = new Map()
@@ -533,7 +545,68 @@ export class Virtio9pVfsBridge {
     }
 
     if (path.startsWith('/chronolog/db/')) return this.#answerSql(path, req)
+    if (path.startsWith('/chronolog/ipc/')) return this.#answerIpc(path, req)
+    if (path.startsWith('/chronolog/vm/')) return this.#answerVm(path, req)
 
+    return null
+  }
+
+  /** Queues (`queue/<name>` topics) and live channels (`ipc/<name>` signals); see `packages/vm/src/ipc.mjs`. */
+  async #answerIpc(path, req) {
+    const ipc = await import('../../vm/src/ipc.mjs')
+    try {
+      if (path === '/chronolog/ipc/push') return jsonReply(await ipc.queuePush(this.#app, String(req.queue ?? ''), req.data ?? null))
+      if (path === '/chronolog/ipc/take') {
+        const item = await ipc.queueTake(this.#app, String(req.queue ?? ''), {
+          ...(Number.isSafeInteger(req.leaseMs) ? { leaseMs: req.leaseMs } : {}),
+          ...(typeof req.requestId === 'string' && /^[A-Za-z0-9_.:#-]{1,100}$/u.test(req.requestId) ? { operationId: `guest-take:${req.requestId}` } : {}),
+        })
+        return jsonReply({ ok: true, item })
+      }
+      if (path === '/chronolog/ipc/done') return jsonReply(await ipc.queueDone(this.#app, String(req.queue ?? ''), Number(req.seq)))
+      this.#inbox ??= new ipc.ChannelInbox(this.#app)
+      if (path === '/chronolog/ipc/send') {
+        return jsonReply(await this.#inbox.send(String(req.channel ?? ''), req.data ?? null, { to: typeof req.to === 'string' ? req.to : null }))
+      }
+      if (path === '/chronolog/ipc/recv') return jsonReply({ ok: true, ...this.#inbox.read(String(req.channel ?? ''), { max: Number(req.max) || 100 }) })
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      return errorReply(message.split(':')[0] || 'IPC_FAILED', message)
+    }
+    return null
+  }
+
+  /**
+   * Shared machines (`vm/<name>`, `packages/vm/src/shared.mjs`): `request` queues a command and
+   * returns at once (this device runs it in the background unless another runner takes it);
+   * `result` answers `{ status: 'waiting' | 'done', ... }`. A machine asking itself waits forever.
+   */
+  async #answerVm(path, req) {
+    const shared = await import('../../vm/src/shared.mjs')
+    const name = String(req.name ?? '')
+    try {
+      if (path === '/chronolog/vm/request') {
+        const { operationId } = await shared.requestSharedExec(this.#app, {
+          name,
+          ...(Array.isArray(req.argv) ? { argv: req.argv.map(String) } : { cmd: String(req.cmd ?? '') }),
+          ...(typeof req.stdin === 'string' ? { stdin: req.stdin } : {}),
+          ...(typeof req.cwd === 'string' ? { cwd: req.cwd } : {}),
+          ...(req.env && typeof req.env === 'object' ? { env: req.env } : {}),
+          ...(Number.isSafeInteger(req.timeoutMs) ? { timeoutMs: req.timeoutMs } : {}),
+        })
+        if (req.run !== false) void shared.sharedMachineRunner(this.#app, name).runPending().catch(() => {})
+        return jsonReply({ ok: true, name, operationId })
+      }
+      if (path === '/chronolog/vm/result') {
+        const found = await this.#app.query(shared.sharedMachineTopic(name), { query: 'find', arguments: { operationId: String(req.operationId ?? '') } })
+        if (!found) return errorReply('VM_REQUEST_UNKNOWN', `no request ${req.operationId} on vm/${name}`)
+        if (found.status !== 'done') return jsonReply({ ok: true, status: found.status, seq: found.seq })
+        return jsonReply({ ok: true, status: 'done', ...(await shared.readSharedResult(this.#app, found)) })
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      return errorReply(message.split(':')[0] || 'VM_FAILED', message)
+    }
     return null
   }
 
