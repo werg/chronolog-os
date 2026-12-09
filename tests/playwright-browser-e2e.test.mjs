@@ -18,11 +18,14 @@ import { createRequire } from 'node:module'
 import { buildUartEchoProgram } from '../packages/linux-image/src/elf.mjs'
 
 const ROOT_DIR = resolve(import.meta.dirname, '..')
+// Override with CHRONOLOG_PLAYWRIGHT_ENTRY=/path/to/playwright/index.js.
+// Otherwise look in this repo's node_modules, then in sibling checkouts.
 const PLAYWRIGHT_CANDIDATES = [
+  process.env.CHRONOLOG_PLAYWRIGHT_ENTRY,
   resolve(ROOT_DIR, 'node_modules/playwright/index.js'),
-  '/home/werg/chronolog/node_modules/.pnpm/playwright@1.65.0/node_modules/playwright/index.js',
-  '/home/werg/tendriller/node_modules/playwright/index.js',
-]
+  resolve(ROOT_DIR, '../chronolog/node_modules/playwright/index.js'),
+  resolve(ROOT_DIR, '../tendriller/node_modules/playwright/index.js'),
+].filter(Boolean)
 const PLAYWRIGHT_ENTRY = PLAYWRIGHT_CANDIDATES.find(p => existsSync(p)) ?? null
 const HAS_PLAYWRIGHT = PLAYWRIGHT_ENTRY !== null
 
