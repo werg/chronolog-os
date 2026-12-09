@@ -123,6 +123,15 @@ Lockstep replicates input events, which suffices for a machine whose only device
 
 See [GUIDE §11](GUIDE.md#11-machines-the-log-shares-shared-live-and-local-packagesvm).
 
+### Shared Machines as Reducers (`chronolog:derive`, `packages/vm/src/machine-host`)
+
+A shared machine is a durable reducer every follower folds: the `vm/<name>` topic holds its checkpoint (a `chronolog-machine/v1` state: device snapshot and RAM page roots, 9P fids/orphans/locks, the next vsock port) and sleeps as that state. It wakes only for a command. Its `run` asks `chronolog:derive` for the command's output: the binding's descriptor (`chronolog-machine-descriptor/v1`: the canonical emulator reactor, the device-host package, RAM and fuel ceilings) run on `(machine, command, time, author, opId)` against the drive as the fold finds it. The same fact's `vfs` part (`applyFrom`) applies the drive writes the command made; machine and drive share a domain, so the fact is atomic.
+
+- **The device host** (`machine-host/`) is synchronous sandbox code: the 9P server over a `Drive`, the `chronolog-execd` conversation, and the pump. Idle time skips to the guest's next timer; the run ends at the first quiet moment after the answer. A command past its cycle budget is rejected and changes nothing.
+- **Operation and attestation in one fact.** `authorCommand({ attest: true })` folds the write once before signing, runs its derivations, and signs an execution claim for each (the output's CAS root) into the fact itself. Claims are evidence, so the operation's identity does not change.
+- **Trust or recompute.** A replica with `trust` takes an output that enough trusted signers claimed, provided the descriptor's `valid` query accepts it for the drive as the replica has it. Otherwise, and always under `execute`, it runs the command. An honest claim gives the output execution would, so replicas with different policies agree. The guest is charged the same either way.
+- **What a claim depends on.** The claim key covers the machine checkpoint, the command and its time, not the drive. The output carries its read set: a digest of what the guest could observe of each entry it looked at (kind, inode, version, mode, size, content root, link target, mtime seconds; null for a missing path) and of each listing it read. Reads of its own writes are excluded; a move, delete or chmod records the subtree it depends on. A concurrent write the command did not observe leaves the claim valid. One it did observe, or another command on the same machine ordered first (a different checkpoint, so a different derivation), makes every replica run it against the state as ordered.
+
 ---
 
 ## 8. Benchmark & Verification Methodology

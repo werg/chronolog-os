@@ -11,6 +11,20 @@
 
 import { utf8Encode } from './bytes.mjs'
 
+/**
+ * What the guest can observe of an entry through 9P (kind, identity, version, mode, size, content,
+ * link target, mtime): the digest covers only these, so a change no guest could see (who wrote it,
+ * by which operation) leaves a result valid.
+ */
+function observable(entry) {
+  return JSON.stringify([entry.kind ?? null, entry.ino ?? null, entry.version ?? null, entry.mode ?? null, entry.size ?? null, entry.pageRoot ?? null, entry.target ?? null, Math.floor(Number(entry.updatedAtMs ?? 0) / 1000)])
+}
+
+function listingKey(entries) {
+  const names = entries.map(e => [e.path.slice(e.path.lastIndexOf('/') + 1), e.kind, e.ino, e.version]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+  return JSON.stringify(names)
+}
+
 /** `/a/b` and everything below it. */
 function within(path, prefix) {
   return path === prefix || (prefix === '/' ? true : path.startsWith(prefix + '/'))
@@ -46,7 +60,7 @@ export class Drive {
 
   #recordEntry(path, entry) {
     if (this.#mine(path) || Object.prototype.hasOwnProperty.call(this.reads, path)) return
-    this.reads[path] = entry === null || entry === undefined ? null : this.digest(JSON.stringify(entry))
+    this.reads[path] = entry === null || entry === undefined ? null : this.digest(observable(entry))
   }
 
   /** The committed entry at `path` (null when absent). */
@@ -60,8 +74,7 @@ export class Drive {
   readdir(path) {
     const entries = this.#query({ query: 'readdir', path }) ?? []
     if (!this.#mine(path) && !Object.prototype.hasOwnProperty.call(this.listings, path)) {
-      const names = entries.map(e => [e.path.slice(e.path.lastIndexOf('/') + 1), e.kind, e.ino, e.version]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
-      this.listings[path] = this.digest(JSON.stringify(names))
+      this.listings[path] = this.digest(listingKey(entries))
     }
     return entries
   }
@@ -109,6 +122,23 @@ export class Drive {
   readSet() {
     return { entries: this.reads, listings: this.listings }
   }
+}
+
+/**
+ * Whether a drive state agrees with a run's read set: every entry and listing the run observed is as
+ * it observed it. Then the run, replayed against this state, would see exactly what it saw.
+ */
+export function readsHold(vfs, state, reads, digest) {
+  if (!reads || typeof reads !== 'object' || !reads.entries || !reads.listings) return false
+  for (const path of Object.keys(reads.entries)) {
+    const entry = vfs.query(state, { query: 'stat', path }) ?? null
+    const got = entry === null ? null : digest(observable(entry))
+    if (got !== reads.entries[path]) return false
+  }
+  for (const path of Object.keys(reads.listings)) {
+    if (digest(listingKey(vfs.query(state, { query: 'readdir', path }) ?? [])) !== reads.listings[path]) return false
+  }
+  return true
 }
 
 /** A digest function over strings for code outside the sandbox (tests); the sandbox uses `chronolog:crypto`. */
