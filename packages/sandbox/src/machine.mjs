@@ -52,13 +52,14 @@ export function linuxArtifactsFor(arch, linuxDir, initrdFile = null) {
  * Golden boot images are keyed by every input of the boot: firmware, kernel, initrd, RAM size and
  * the emulator itself (a device fix changes what the same kernel does at boot).
  */
-function computeGoldenCacheKey({ arch = 'riscv64', fwPath, imgPath, initrdPath, ramSize }) {
+function computeGoldenCacheKey({ arch = 'riscv64', fwPath, imgPath, initrdPath, ramSize, display = true }) {
   const parts = [fwPath, imgPath, initrdPath, NATIVE_JET_BIN_PATH].filter(Boolean).map(p => {
     const st = statSync(p)
     return `${p}:${st.size}:${Math.trunc(st.mtimeMs)}`
   })
   const fmt = arch === 'aarch64' ? 'ca64snp1' : 'crvsnp06'
-  return bytesToHex(sha256Sync(utf8(`${fmt}:${ramSize}:${parts.join('|')}`))).slice(0, 24)
+  // A headless boot is another boot (no framebuffer in its devices): its golden never mixes with a display one
+  return bytesToHex(sha256Sync(utf8(`${fmt}:${ramSize}:${parts.join('|')}${display ? '' : ':headless'}`))).slice(0, 24)
 }
 
 function readLineFromStream(stream, timeoutMs = 15_000) {
@@ -111,6 +112,7 @@ export class TendrilMachine extends EventEmitter {
     onSpawnChild = null,
     onEffectSubmit = null,
     db = {},
+    display = true,
   }) {
     super()
     this.id = id
@@ -125,6 +127,12 @@ export class TendrilMachine extends EventEmitter {
     this.timeWarp = Boolean(timeWarp)
     this.initrdFile = initrdFile
     this.ramSize = ramSize
+    /**
+     * Whether the guest gets a display. Headless (`false`) boots with `virtio_gpu.modeset=0`: the
+     * virtio-gpu probe bails, fbcon never allocates a scanout, and checkpoints carry no framebuffer
+     * pixels (about 6 MiB of device state otherwise). Desktops over RFB (Xvnc) need no scanout.
+     */
+    this.display = display !== false
     this.bridge = new Virtio9pVfsBridge({
       app,
       vfsTopic,
@@ -229,7 +237,7 @@ export class TendrilMachine extends EventEmitter {
       throw new Error(`LINUX_ARTIFACTS_MISSING:${missing.join(',')}${hint}`)
     }
 
-    const goldenKey = computeGoldenCacheKey({ arch: this.arch, fwPath, imgPath, initrdPath, ramSize: this.ramSize })
+    const goldenKey = computeGoldenCacheKey({ arch: this.arch, fwPath, imgPath, initrdPath, ramSize: this.ramSize, display: this.display })
     const goldenCachePath = this.goldenCache.pathFor(goldenKey)
 
     if (useGoldenCache && this.goldenCache.has(goldenKey)) {
@@ -266,7 +274,7 @@ export class TendrilMachine extends EventEmitter {
       fwJump: fwPath ? new Uint8Array(readFileSync(fwPath)) : new Uint8Array(0),
       kernelImage: new Uint8Array(readFileSync(imgPath)),
       initrd: new Uint8Array(readFileSync(initrdPath)),
-      bootargs: defaultBootargs(profile),
+      bootargs: this.display ? defaultBootargs(profile) : `${defaultBootargs(profile)} virtio_gpu.modeset=0`,
     })
 
     // Pump synchronously until Alpine reaches ready prompt and `chronolog-execd` starts
@@ -642,6 +650,7 @@ export class TendrilMachine extends EventEmitter {
       ramSize: this.ramSize,
       sshAgent: this.sshAgent,
       db: this.db,
+      display: this.display,
     })
     const t0 = performance.now()
     await child.start({ checkpointRoot: saved.checkpointRoot })
