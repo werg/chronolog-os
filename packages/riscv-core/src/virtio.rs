@@ -621,6 +621,18 @@ impl VirtioMmioConsole {
     }
 }
 
+/// `virtio_vsock_hdr`: src_cid u64, dst_cid u64, src_port, dst_port, len u32 @24, type u16, op u16 @30, ...
+const VSOCK_HDR_LEN: usize = 44;
+const VSOCK_OP_RW: u16 = 5;
+
+fn vsock_op(pkt: &[u8]) -> Option<u16> {
+    pkt.get(30..32).map(|b| u16::from_le_bytes([b[0], b[1]]))
+}
+
+fn set_vsock_len(pkt: &mut [u8], len: u32) {
+    pkt[24..28].copy_from_slice(&len.to_le_bytes());
+}
+
 /// Standard VirtIO-Vsock (DeviceID 19, Guest CID 3 <-> Host CID 2) packet transport for Linux `AF_VSOCK`.
 /// Carries raw 44-byte `virtio_vsock_hdr` + payload packets between guest `txq(1)`/`rxq(0)` and host `VsockHostMux`.
 #[derive(Clone, Debug)]
@@ -643,6 +655,7 @@ impl VirtioMmioVsock {
         }
     }
 
+    /// Queue a host -> guest `virtio_vsock_hdr` + payload packet; RW payloads may be any size.
     pub fn push_rx_packet(&mut self, packet: Vec<u8>) {
         self.rx_packets.push_back(packet);
     }
@@ -654,7 +667,20 @@ impl VirtioMmioVsock {
         while !self.rx_packets.is_empty() {
             let Some(head) = q.pop_avail(mem) else { break; };
             let Some((_r, writable)) = q.walk_chain(mem, head) else { break; };
-            let pkt = self.rx_packets.pop_front().unwrap();
+            let mut pkt = self.rx_packets.pop_front().unwrap();
+            // Linux posts 4 KiB rx buffers; a larger RW packet would arrive truncated under a header
+            // claiming its full length, which the guest drops (wedging the stream). Split it instead.
+            let capacity: usize = writable.iter().map(|&(_, len)| len as usize).sum();
+            if pkt.len() > capacity && capacity > VSOCK_HDR_LEN && vsock_op(&pkt) == Some(VSOCK_OP_RW) {
+                let take = capacity - VSOCK_HDR_LEN;
+                let mut rest = pkt[..VSOCK_HDR_LEN].to_vec();
+                rest.extend_from_slice(&pkt[VSOCK_HDR_LEN + take..]);
+                let rest_len = (rest.len() - VSOCK_HDR_LEN) as u32;
+                set_vsock_len(&mut rest, rest_len);
+                pkt.truncate(VSOCK_HDR_LEN + take);
+                set_vsock_len(&mut pkt, take as u32);
+                self.rx_packets.push_front(rest);
+            }
             let mut off = 0usize;
             for (addr, len) in writable {
                 if off >= pkt.len() { break; }
