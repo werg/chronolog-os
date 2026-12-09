@@ -114,15 +114,6 @@ The VirtIO-Vsock device (`0x1000_7000`, IRQ `5`) pairs with `VsockHostMux` (`pac
 - **Lockstep Ephemeral Sharing:** Peers exchange a `MachineCheckpoint` root on join, then replicate tiny signed input events (`stdin`, `resize`, `tick`, `takeover`) over Chronolog's ephemeral channel. Each peer steps the deterministic WASM VM locally and verifies matching `ramDigest` and `ramRoot`.
 - **Security & Handoff:** `takeOver()` is gated by `$admission` policy; `forkToPrivate()` clones the local worker state into an isolated `ephemeral-local` session with zero network round-trips.
 
-### Machine Tapes: Shared and Live Machines with Devices (`packages/vm`)
-
-Lockstep replicates input events, which suffices for a machine whose only device is the console. A machine with live devices (the 9P drive, `AF_VSOCK` exec) gets answers from the host that a peer cannot recompute, so `packages/vm` replicates the **tape**: every call that changes the core, in order (`step` with its cycle budget and mtime advance, 9P replies, vsock packets, console bytes, fork activation), each with a check of the core's answer (stop kind, `mcycle`, RAM digest). Replaying a tape from the same checkpoint on any core reaches the same RAM and device state; a tape that was tampered with diverges at the first changed call. Tapes start and end exactly at checkpoints (the recorder switches at the checkpoint's export call, while the machine is paused).
-
-- **Shared machines** (`vm/<name>` topic): the head checkpoint is on the log; each request's run advances it with its tape, and any member can replay and `attest` a transition.
-- **Live machines** (`vm-live/<session>` signals): the host streams tape segments and checkpoints; followers replay them as they arrive, holding a replica they can read the screen and console of.
-
-See [GUIDE §11](GUIDE.md#11-machines-the-log-shares-shared-live-and-local-packagesvm).
-
 ### Shared Machines as Reducers (`chronolog:derive`, `packages/vm/src/machine-host`)
 
 A shared machine is a durable reducer every follower folds. The `vm/<name>` topic holds the machine's image and any sessions, each a checkpoint (a `chronolog-machine/v1` state: device snapshot and RAM page roots, 9P fids/orphans/locks, the next vsock port), and sleeps as that state. It wakes only for a command. Its `run` asks `chronolog:derive` for the command's output: the binding's descriptor (`chronolog-machine-descriptor/v1`: the canonical emulator reactor, the device-host package, RAM and fuel ceilings) run on `(machine, command, time, author, opId)` against the drive as the fold finds it. The same fact's `vfs` part (`applyFrom`) applies the drive writes the command made; machine and drive share a domain, so the fact is atomic.

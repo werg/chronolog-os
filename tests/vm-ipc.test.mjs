@@ -8,7 +8,7 @@ import { admitPrincipal, createLogIdentity } from '@chronolog/peer-session'
 import { Virtio9pVfsBridge } from '../packages/virtio-9p/src/bridge.mjs'
 import { TendrilMachine } from '../packages/sandbox/src/machine.mjs'
 import { ChannelInbox, queuePush, queueTake } from '../packages/vm/src/ipc.mjs'
-import { createSharedMachine, sharedMachineRunner } from '../packages/vm/src/shared.mjs'
+import { createMachine } from '../packages/vm/src/machines.mjs'
 import { guest9p } from './guest-9p.mjs'
 import { createOsTestSession } from './helpers.mjs'
 
@@ -136,13 +136,12 @@ test('from a shell inside Linux: chronolog queue, send/recv and vm talk to other
 
     // A shared machine, from a shell in this one
     const base = await vm.checkpoint({ label: 'tools-base' })
-    await createSharedMachine(alice, { name: 'tools', base, arch: 'riscv64', ramSize: vm.ramSize })
+    await createMachine(alice, { name: 'tools', checkpointRoot: base.checkpointRoot })
     const out = await sh('chronolog vm tools sh -c "echo shared-says-hi; uname -m"')
     assert.equal(out, 'shared-says-hi\nriscv64\n')
     const failed = await vm.exec({ cmd: 'export PATH=/tmp:$PATH; chronolog vm tools sh -c "exit 7"', timeoutMs: 300_000 })
     assert.equal(failed.exitCode, 7)
   } finally {
-    await sharedMachineRunner(alice, 'tools').close()
     await vm.close()
     await bob.close()
     await alice.close()

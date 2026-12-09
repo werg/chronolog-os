@@ -16,7 +16,7 @@ This guide walks through every major developer, AI-agent, and multiplayer workfl
 8. [Scale-to-Zero Hibernation & Auto-Wake](#8-scale-to-zero-hibernation--auto-wake)
 9. [Multiplayer Live Handoff (`LockstepWindowSession`)](#9-multiplayer-live-handoff-lockstepwindowsession)
 10. [A Replicated SQL Database Inside Linux (`chronolog sql`)](#10-a-replicated-sql-database-inside-linux-chronolog-sql)
-11. [Machines the Log Shares: Shared, Live and Local (`packages/vm`)](#11-machines-the-log-shares-shared-live-and-local-packagesvm)
+11. [Machines the Log Shares: Shared and Local (`packages/vm`)](#11-machines-the-log-shares-shared-and-local-packagesvm)
 
 ---
 
@@ -246,7 +246,7 @@ Inside Linux, `/mnt/chronolog` exposes synthetic host-enforced control files ove
 - **`/chronolog/proc/spawn`** (write/read RPC) — Requests spawning a child Chronolog topic/process.
 - **`/chronolog/log/query`** (write/read RPC) — Runs a read-only query against any topic of the machine's log (`{ "topic": "vfs", "query": … }`). Staged file writes are flushed first, so the guest reads its own writes.
 - **`/chronolog/db/query`**, **`/chronolog/db/exec`**, **`/chronolog/db/sql`** (write/read RPC) — The log's SQL database; see [section 10](#10-a-replicated-sql-database-inside-linux-chronolog-sql).
-- **`/chronolog/ipc/push`**, **`take`**, **`done`** (write/read RPC) — The log's queues (`{ "queue": "work", "data": … }`); see [section 11](#11-machines-the-log-shares-shared-live-and-local-packagesvm).
+- **`/chronolog/ipc/push`**, **`take`**, **`done`** (write/read RPC) — The log's queues (`{ "queue": "work", "data": … }`); see [section 11](#11-machines-the-log-shares-shared-and-local-packagesvm).
 - **`/chronolog/ipc/send`**, **`/chronolog/ipc/recv`** (write/read RPC) — Live channels (`{ "channel": "ops", "data": …, "to"?: deviceKey }`); `recv` answers what arrived since the last `recv` and never waits.
 - **`/chronolog/vm/request`**, **`/chronolog/vm/result`** (write/read RPC) — Ask a shared machine to run a command (`{ "name": "build", "argv": [...] }` → `{ operationId }`), then poll for `{ status: "done", exitCode, stdout, stderr }`.
 
@@ -409,47 +409,30 @@ const { columns, rows } = await sqlQuery(app, { sql: 'SELECT * FROM tasks' })
 
 ---
 
-## 11. Machines the Log Shares: Shared, Live and Local (`packages/vm`)
+## 11. Machines the Log Shares: Shared and Local (`packages/vm`)
 
-Every machine of a log mounts the same drive (the `vfs` topic at `/mnt`), the same SQL database, the same queues and channels, and gives each member their own account (named after them, keyed by their account id, so one account across their devices). What differs is who runs the machine and who sees it run:
+Every machine of a log mounts the same drive (the `vfs` topic at `/mnt`), the same SQL database, the same queues and channels, and gives each member their own account (named after them, keyed by their account id, so one account across their devices). What differs is where the machine lives:
 
-| | Shared machine | Live machine | Local machine |
-|---|---|---|---|
-| Where it lives | `vm/<name>` topic: its head checkpoint is on the log | Streamed while someone hosts it; nothing on the log | One device |
-| Runs | Only while it serves a request; any member's device runs it | Continuously, on its host | Whenever its device runs it |
-| Who uses it | Every member, one request at a time, in order | Everyone present, at once | Its device's user (others via SSH/desktops) |
-| Owner | None: any member continues it from the head | The current host; any member can take over | The device |
-| Checked by | Anyone, by replaying a transition's tape | Every follower, as it runs | Nobody |
-
-All three rest on **tapes** (`packages/vm/src/tape.mjs`). The emulator is deterministic, so a machine's run is a pure function of its starting checkpoint and the calls made on its core: step budgets and time advances, console bytes, 9P replies, vsock packets. `TapedMachine` records exactly those calls, with a check of each answer (stop reason, cycle counter, RAM digest); `replayTape` applies them to another core and stops at the first call whose answer differs; `verifyTransition` restores a checkpoint into a fresh core, replays, and compares RAM and devices.
+| | Shared machine | Local machine |
+|---|---|---|
+| Where it lives | `vm/<name>` topic: its image and sessions are on the log | One device |
+| Runs | Only for a command; every replica folds it | Whenever its device runs it |
+| Who uses it | Every member, as their own account, in log order | Its device's user (others via SSH/desktops) |
+| Checked by | Anyone who runs a command instead of taking its attestation | Nobody |
 
 ### Shared machines
 
 ```js
-import { createSharedMachine, execShared, verifySharedTransition } from './packages/vm/src/shared.mjs'
+import { createMachine, runOnMachine } from './packages/vm/src/machines.mjs'
 
-const base = await machine.checkpoint()                  // any booted machine's checkpoint
-await createSharedMachine(app, { name: 'build', base, arch: 'riscv64', ramSize: machine.ramSize })
+const base = await machine.checkpoint()                                   // any booted machine's checkpoint
+await createMachine(app, { name: 'build', checkpointRoot: base.checkpointRoot })
 
-const r = await execShared(app, { name: 'build', cmd: 'make test' })   // { exitCode, stdout, stderr, seq, runner, tape }
-await verifySharedTransition(otherApp, { name: 'build', seq: r.seq })  // replay it; records an `attest`
+const r = await runOnMachine(app, { name: 'build', cmd: 'grep -r TODO /mnt/src' })   // { operationId, result: { exitCode, stdout, stderr, user } }
+await runOnMachine(app, { name: 'build', cmd: 'make -j4', session: 'ci' })           // continues the session's memory
 ```
 
-A request is signed by the requester and waits in order. A runner claims the next request (the sequencer settles the claim, so no two devices run the same one), restores the head, runs the request as the requester's account with the tape recording, and advances the head with the tape and the reply; an advance must start from the current head. `execShared` makes the requester's own device the runner unless another device holds the request, so the machine runs only while it is asked something and keeps no device busy. The runner keeps the machine warm for a few seconds, so consecutive requests skip the restore. Inside any machine: `chronolog vm build make test`.
-
-### Live machines
-
-```js
-import { hostLiveMachine, joinLiveMachine } from './packages/vm/src/live.mjs'
-
-const host = await hostLiveMachine(app, { session: 'pairing' })        // boots, streams on vm-live/pairing
-const me = await joinLiveMachine(otherApp, { session: 'pairing' })     // restores, replays as it runs
-await me.exec({ cmd: 'npm run dev' })                                  // runs on the host, as me
-await host.handoff(otherApp.publicKeyHex)                              // the machine moves; followers follow
-await me.takeOver()                                                    // when the host is gone: from its last checkpoint
-```
-
-The host streams its tape in numbered segments (live signals; large ones through the content store) and a checkpoint now and then (`checkpointEveryMs`, default 30 s). A follower holds a replica that is the same machine bit for bit: it can read the screen (`me.jet.readGpuScanout`) and console (`onConsole`) without the host sending pixels, and it compares every checkpoint on arrival (`me.verified`; a mismatch sets `me.diverged`). Each host has an epoch and everyone follows the highest `(epoch, host)`. A takeover loses what the host did after its last checkpoint.
+A shared machine is a durable reducer. A command is one fact: the `run` operation, the drive writes it made, and the submitter's attestation of the run. Every replica folds the command. A replica that trusts the submitter takes the attested output while the files the run read are unchanged. Otherwise it runs the command itself against the state as ordered, so a stale attestation costs a recomputation and never fails the command. By default a command runs on the machine's image, not on what earlier commands left in memory, so commands that read different files never conflict. A command that continues a computation names a `session`. A device's derive policy (`LogApplicationSession.open({ derive })`) says whom it believes. It is `execute`, `trust` or `claims-only`; with `attest: true` it also publishes attestations of what it runs for others. Inside any machine: `chronolog vm build make test`. See [ARCHITECTURE](ARCHITECTURE.md#shared-machines-as-reducers-chronologderive-packagesvmsrcmachine-host).
 
 ### Queues and channels
 

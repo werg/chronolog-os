@@ -5,42 +5,18 @@
 //! runs it against the drive as it is; one the command did not read leaves the claim valid.
 
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
-import {
-  MACHINE_BUILTIN_ID, MACHINE_DESCRIPTOR_FORMAT, MACHINE_PROFILE, putMachineDescriptor,
-  QuickJsSandbox, seedStandardModules, seedStandardPackages,
-} from '@chronolog/materializer'
+import { QuickJsSandbox, seedStandardModules } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogSession } from '@chronolog/peer-session'
-import { MerklePageFile, putPackageDag } from '@chronolog/records'
-import { getCasBlob, readMachineCheckpoint } from '../packages/riscv-core/ts/index.mjs'
-import { REACTOR_WASM_PATH } from '../packages/riscv-core/ts/reactor.mjs'
 import { TendrilMachine } from '../packages/sandbox/src/machine.mjs'
-import { fromBridgeState } from '../packages/vm/src/machine-host/server.mjs'
+import { installMachineHost, machineFromCheckpoint } from '../packages/vm/src/machines.mjs'
 import { createOsTestSession } from './helpers.mjs'
 
 const LINUX_DIR = resolve(import.meta.dirname, '../artifacts/linux')
 const HAS_ALPINE = ['fw_jump.bin', 'Image', 'alpine-riscv64-initramfs.cpio'].every(f => existsSync(resolve(LINUX_DIR, f)))
-const HOST_DIR = resolve(import.meta.dirname, '../packages/vm/src/machine-host')
 const b64 = s => Buffer.from(s).toString('base64')
-const missing = h => { throw new Error(`missing ${h}`) }
-
-async function machineState(cas, checkpointRoot) {
-  const manifest = await readMachineCheckpoint({ cas, checkpointRoot })
-  const snap = await getCasBlob(cas, manifest.deviceSnapRoot)
-  const f = new MerklePageFile({ dbRoot: null, cas, partition: 'public', pageSize: 65536, onMissingCas: missing })
-  f.writeFrom(0, snap)
-  return {
-    format: 'chronolog-machine/v1',
-    snapshot: `cas:sha256-${f.commit()}`,
-    ramRoot: `cas:sha256-${manifest.ramRoot}`,
-    ramSize: manifest.ramSize,
-    profile: 1,
-    device: { ninep: fromBridgeState(manifest.bridgeState, h => Buffer.from(h, 'hex').toString('base64')), nextPort: 40_000 },
-  }
-}
-
 /** A sandbox that counts the machine runs (`derive`) made through it. */
 function countingSandbox(sandbox) {
   const counter = { runs: 0 }
@@ -64,32 +40,22 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     await boot.start()
     const base = await boot.checkpoint({ label: 'base' })
     await boot.close()
-    const machine = await machineState(cas, base.checkpointRoot)
-
-    // The descriptor: the canonical emulator and the device host
-    const emulator = await cas.put(new Uint8Array(readFileSync(REACTOR_WASM_PATH)), [], 'public')
-    const stdPackages = await seedStandardPackages(cas)
-    const hostFiles = Object.fromEntries(readdirSync(HOST_DIR).filter(n => n.endsWith('.mjs') && n !== 'vm-topic.mjs').map(n => [n, readFileSync(resolve(HOST_DIR, n), 'utf8')]))
-    const hostPkg = await putPackageDag(cas, { name: 'chronolog/machine-host', version: '1.0.0', runtime: 'esm-quickjs', files: hostFiles, exports: { '.': 'entry.mjs' }, builtins: ['chronolog:machine', 'chronolog:crypto'] }, 'public')
-    const descriptor = await putMachineDescriptor(cas, {
-      format: MACHINE_DESCRIPTOR_FORMAT, profile: MACHINE_PROFILE, emulator: `cas:sha256-${emulator}`, builtin: MACHINE_BUILTIN_ID,
-      host: { module: hostPkg.ref, imports: stdPackages }, maxRamBytes: 1 << 30, maxFuel: 1_000_000_000,
-    })
-    const vmPkg = await putPackageDag(cas, { name: 'chronolog-os/vm-topic', version: '1.0.0', runtime: 'esm-quickjs', files: { 'index.mjs': readFileSync(resolve(HOST_DIR, 'vm-topic.mjs'), 'utf8') }, exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto'] }, 'public')
+    const machine = await machineFromCheckpoint(cas, base.checkpointRoot)
+    const { descriptor, module: vmModule } = await installMachineHost(cas)
 
     // The log: a drive and a machine in one domain
     const { host } = await createOsTestSession()
     const alice = createLogIdentity({ accountId: 'alice' })
     const genesis = await createLog(host, { creator: alice, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'vm/dev'], order: 'arrival' }] })
-    const session = async (identity, policy) => {
+    const session = async (identity, policy, attest = false) => {
       const { sandbox: sb, counter } = countingSandbox(sandbox)
-      const s = new LogSession({ logId: genesis.logId, identity, host, domains: genesis.domains, modules: { cas, sandbox: sb, derive: { policy } } })
+      const s = new LogSession({ logId: genesis.logId, identity, host, domains: genesis.domains, modules: { cas, sandbox: sb, derive: { policy, attest } } })
       await s.bootFromHost()
       return { s, counter }
     }
     const submitter = await session(alice, { mode: 'execute' })
     const std = await seedStandardModules(cas)
-    for (const [topic, module, imports, config] of [['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true }], ['vm/dev', vmPkg.ref, std, { derive: { descriptors: [descriptor] } }]]) {
+    for (const [topic, module, imports, config] of [['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true }], ['vm/dev', vmModule, std, { derive: { descriptors: [descriptor] } }]]) {
       const r = await submitter.s.bindTopic({ domain: 'os', topic, module, imports, config })
       assert.equal(r.ok, true, `bind ${topic}: ${r.code}`)
     }
@@ -104,7 +70,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     await submitter.s.syncWithHost()
 
     const run = (s, cmd, extra = {}) => s.authorCommand({
-      domain: 'os', topic: 'vm/dev', command: 'run', input: { command: { cmd, name: 'alice', account: { principal: 'mallory' } }, ...extra },
+      domain: 'os', topic: 'vm/dev', command: 'run', input: { command: { cmd, name: 'alice' }, ...extra },
       more: [{ topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'vm/dev' } } }],
       attest: true,
     })
@@ -121,8 +87,11 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     assert.deepEqual(first.provisionalOutcomes.map(o => o.status), ['accepted', 'accepted'], JSON.stringify(first.provisionalOutcomes))
     assert.equal(first.fact.parts.filter(p => p.kind === 'assertion' && p.relation === 'claim').length, 1, 'the fact carries its claim')
     assert.equal(submitter.counter.runs, 1)
-    assert.equal((await vm(submitter.s)).last.result.stdout, 'first\n')
-    assert.equal((await vm(submitter.s)).last.result.user, 'alice', 'the signer\'s account, whatever principal the command named')
+    assert.equal((await vm(submitter.s)).results.at(-1).result.stdout, 'first\n')
+    assert.equal((await vm(submitter.s)).results.at(-1).result.user, 'alice', 'the signer\'s account')
+    // A command names no account (or anything else it may not choose): it runs as its signer
+    const impostor = await submitter.s.authorCommand({ domain: 'os', topic: 'vm/dev', command: 'run', input: { command: { cmd: 'id', account: { principal: 'mallory' } } } })
+    assert.match(JSON.stringify(impostor.provisionalOutcome), /vm:invalid_command/u)
     assert.equal(await file(submitter.s, '/made.txt'), 'made\n')
     await submitter.s.syncWithHost()
 
@@ -144,8 +113,8 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     await submitter.s.syncWithHost()
     await truster.s.syncWithHost()
     assert.equal(truster.counter.runs, 0, 'a write it did not read leaves the claim valid')
-    assert.equal((await vm(truster.s)).last.opId, (await vm(submitter.s)).last.opId)
-    assert.equal((await vm(truster.s)).last.result.stdout, 'first\n')
+    assert.equal((await vm(truster.s)).results.at(-1).operationId, (await vm(submitter.s)).results.at(-1).operationId)
+    assert.equal((await vm(truster.s)).results.at(-1).result.stdout, 'first\n')
     void second
 
     // 4. A concurrent write of the file it read, ordered first: the claim is stale, and everyone runs it
@@ -160,7 +129,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     assert.equal(truster.counter.runs, 1, 'a stale claim is recomputed')
     for (const r of [submitter, truster, executor]) {
       const state = await vm(r.s)
-      assert.equal(state.last.result.stdout, 'second\n', 'the command saw the drive as ordered')
+      assert.equal(state.results.at(-1).result.stdout, 'second\n', 'the command saw the drive as ordered')
     }
     assert.deepEqual(await vm(truster.s), await vm(executor.s))
     assert.deepEqual(await vm(submitter.s), await vm(executor.s))
@@ -177,7 +146,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     await executor.s.syncWithHost()
     assert.equal(truster.counter.runs - runsBefore, 1, 'the first claim holds; the second is recomputed')
     for (const r of [submitter, truster, executor]) {
-      assert.equal((await vm(r.s)).last.result.stdout, 'one\ntwo\n')
+      assert.equal((await vm(r.s)).results.at(-1).result.stdout, 'one\ntwo\n')
       assert.equal(await file(r.s, '/log.txt'), 'one\ntwo\n')
     }
     assert.deepEqual(await vm(truster.s), await vm(executor.s))
@@ -203,9 +172,9 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     const k1 = await run(submitter.s, 'echo kept > /tmp/s.txt', { session: 'work' })
     assert.equal(k1.provisionalOutcomes[0].status, 'accepted', JSON.stringify(k1.provisionalOutcomes))
     await run(submitter.s, 'cat /tmp/s.txt', { session: 'work', requires: { step: 1 } })
-    assert.equal((await vm(submitter.s)).last.result.stdout, 'kept\n')
+    assert.equal((await vm(submitter.s)).results.at(-1).result.stdout, 'kept\n')
     await run(submitter.s, 'cat /tmp/s.txt 2>/dev/null || echo absent')
-    assert.equal((await vm(submitter.s)).last.result.stdout, 'absent\n', 'a run on the image starts from the image')
+    assert.equal((await vm(submitter.s)).results.at(-1).result.stdout, 'absent\n', 'a run on the image starts from the image')
     const late = await run(submitter.s, 'true', { session: 'work', requires: { step: 1 } })
     assert.equal(late.provisionalOutcomes[0].status, 'rejected')
     assert.match(JSON.stringify(late.provisionalOutcomes[0]), /vm:precondition_failed/u)
@@ -214,6 +183,36 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     await executor.s.syncWithHost()
     assert.equal((await vm(executor.s)).sessions.work.step, 2)
     assert.deepEqual(await vm(truster.s), await vm(executor.s))
+
+    // 8. A replica that runs nothing (claims-only, trusting an attester): a stale claim makes it
+    //    wait, not decide; the attester's sync publishes the claim for the command as ordered
+    const erin = createLogIdentity({ accountId: 'erin' })
+    // An attestation is a fact of the log: its signer writes here
+    assert.equal((await submitter.s.submitAuthority([{ relation: 'admit', principalHex: Buffer.from(erin.publicKey).toString('hex'), role: 'writer', accountId: 'erin' }])).ok, true)
+    await submitter.s.syncWithHost()
+    const attester = await session(erin, { mode: 'execute' }, true)
+    await attester.s.syncWithHost() // what it ran for others while catching up, attested
+    const reader = await session(createLogIdentity({ accountId: 'dave' }), { mode: 'claims-only', trustedSigners: new Set([Buffer.from(alice.publicKey).toString('hex'), Buffer.from(erin.publicKey).toString('hex')]), threshold: 1 })
+    assert.equal(reader.counter.runs, 0, 'a claims-only replica never runs a machine')
+    assert.deepEqual(await vm(reader.s), await vm(executor.s), 'every earlier command was attested')
+    await other.s.syncWithHost()
+    await write(other.s, '/input.txt', 'third\n')
+    await other.s.syncWithHost()
+    await run(submitter.s, 'cat /mnt/input.txt') // authored before it sees the write: its claim is stale
+    await submitter.s.syncWithHost()
+    await reader.s.syncWithHost()
+    const waiting = reader.s.interruptedFolds.get('os')
+    assert.ok(waiting, 'the reader waits for an attestation')
+    assert.match(waiting.message, /DERIVATION_AWAITING_ATTESTATION/u)
+    const before = attester.counter.runs
+    await attester.s.syncWithHost() // runs it, attests, and sends the claim
+    assert.equal(attester.counter.runs - before, 1)
+    await reader.s.syncWithHost()
+    assert.equal(reader.s.interruptedFolds.has('os'), false, 'the attestation let it go on')
+    assert.equal(reader.counter.runs, 0)
+    assert.equal((await vm(reader.s)).results.at(-1).result.stdout, 'third\n')
+    await executor.s.syncWithHost()
+    assert.deepEqual(await vm(reader.s), await vm(executor.s))
   } finally {
     sandbox.dispose()
     await app.close()

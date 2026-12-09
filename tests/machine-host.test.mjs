@@ -1,12 +1,14 @@
 //! The machine host (the device side of a folded machine command) run directly on the canonical
 //! machine, outside the sandbox: 9P server, exec conversation and pump against a real Linux guest.
+//! Its whole conversation with the canonical machine, replayed on the native jet, gets the same
+//! answer to every call: the pinned reactor is conformant with the jet.
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
-import { getCasBlob, readMachineCheckpoint } from '../packages/riscv-core/ts/index.mjs'
+import { getCasBlob, PersistentNativeRiscvJet, readMachineCheckpoint, restoreMachineCheckpoint } from '../packages/riscv-core/ts/index.mjs'
 import { preloadRamTree, ReactorMachine, withPreloaded } from '../packages/riscv-core/ts/reactor.mjs'
 import { TendrilMachine } from '../packages/sandbox/src/machine.mjs'
 import { base64Decode, base64Encode } from '../packages/vm/src/machine-host/bytes.mjs'
@@ -53,6 +55,37 @@ function memoryVfs() {
 }
 
 const sha256 = b => createHash('sha256').update(b).digest('hex')
+const hex = b => Buffer.from(b ?? new Uint8Array(0)).toString('hex')
+const stepView = r => ({ kind: r.stop.kind, cycles: Number(r.mcycle), mtime: Number(r.mtime), ...(r.stop.kind === 'wfi' ? { wakeAtMtime: r.stop.wakeAtMtime === null ? null : Number(r.stop.wakeAtMtime) } : {}) })
+
+/** The machine with every call and its answer recorded, in order. */
+function recording(machine) {
+  const trace = []
+  const rec = (op, f) => arg => { const out = f(arg); trace.push({ op, arg, out }); return out }
+  return {
+    trace,
+    machine: {
+      ...machine,
+      step: (maxCycles, advance) => { const out = machine.step(maxCycles, advance); trace.push({ op: 'step', arg: [maxCycles, advance], out }); return out },
+      read9p: rec('read9p', () => machine.read9p()),
+      complete9p: rec('complete9p', b => machine.complete9p(b)),
+      vsockPush: rec('vsockPush', b => machine.vsockPush(b)),
+      vsockDrain: rec('vsockDrain', () => machine.vsockDrain()),
+    },
+  }
+}
+
+/** Replay a recorded conversation on the native jet; the first answer that differs fails. */
+async function replayOnJet(jet, trace) {
+  for (const [i, { op, arg, out }] of trace.entries()) {
+    const at = `call ${i} (${op})`
+    if (op === 'step') assert.deepEqual(stepView(await jet.step({ maxCycles: arg[0], advanceMtime: BigInt(arg[1]) })), out, at)
+    else if (op === 'read9p') assert.equal(hex(await jet.readMmio9pRequest()), hex(out), at)
+    else if (op === 'complete9p') await jet.complete9p(arg)
+    else if (op === 'vsockPush') await jet.vsockPushRx(arg)
+    else if (op === 'vsockDrain') assert.equal(hex(await jet.vsockDrainTx()), hex(out), at)
+  }
+}
 
 async function openMachine(app, checkpointRoot) {
   const manifest = await readMachineCheckpoint({ cas: app.cas, checkpointRoot })
@@ -60,10 +93,7 @@ async function openMachine(app, checkpointRoot) {
   const nodes = await preloadRamTree(app.cas, manifest.ramRoot)
   const m = new ReactorMachine({ cas: withPreloaded(app.cas, nodes), ramRoot: manifest.ramRoot, snapshot, ramSize: manifest.ramSize })
   const adapter = {
-    step(maxCycles, advance) {
-      const r = m.step({ maxCycles, advanceMtime: BigInt(advance) })
-      return { kind: r.stop.kind, cycles: Number(r.mcycle), mtime: Number(r.mtime), ...(r.stop.kind === 'wfi' ? { wakeAtMtime: r.stop.wakeAtMtime === null ? null : Number(r.stop.wakeAtMtime) } : {}) }
-    },
+    step: (maxCycles, advance) => stepView(m.step({ maxCycles, advanceMtime: BigInt(advance) })),
     read9p: () => m.read9pRequest(),
     complete9p: b => m.complete9p(b),
     vsockPush: b => m.vsockPushRx(b),
@@ -86,8 +116,13 @@ test('machine host: a command against a drive value, run twice from one checkpoi
     const drive0 = { entries: { '/input.txt': { kind: 'file', ino: 5, version: 1, path: '/input.txt', mode: 0o644, updatedAtMs: 1, base64: Buffer.from('from the drive\n').toString('base64'), size: 15 } }, nextIno: 10 }
     const command = { cmd: 'set -e; whoami; cat /mnt/input.txt; mkdir -p /mnt/out; echo made > /mnt/out/made.txt; ls /mnt; cat /mnt/chronolog/utc', account: { principal: 'carol', name: 'carol' } }
     const runs = []
+    let trace = null
     for (let i = 0; i < 2; i++) {
-      const { machine, device } = await openMachine(app, base.checkpointRoot)
+      const opened = await openMachine(app, base.checkpointRoot)
+      const device = opened.device
+      const recorded = i === 0 ? recording(opened.machine) : null
+      const machine = recorded?.machine ?? opened.machine
+      trace ??= recorded?.trace
       const drive = new Drive({ vfs: memoryVfs(), state: drive0, digest: s => sha256(s), author: 'a'.repeat(64), timeMs: T, opId: 'b'.repeat(64) })
       const t = Date.now()
       const out = runCommand({ machine, drive, device, command, timeMs: T, maxCycles: 20_000_000_000 })
@@ -108,6 +143,21 @@ test('machine host: a command against a drive value, run twice from one checkpoi
     assert.deepEqual(b.reads, a.reads)
     assert.equal(b.snap, a.snap)
     assert.equal(b.ram, a.ram)
+
+    // The same conversation on the native jet
+    const jet = new PersistentNativeRiscvJet()
+    try {
+      await restoreMachineCheckpoint({ cas: app.cas, checkpointRoot: base.checkpointRoot, jet })
+      const t = Date.now()
+      await replayOnJet(jet, trace)
+      console.log(`# native jet replay of ${trace.length} calls: ${Date.now() - t} ms`)
+      const manifest = await readMachineCheckpoint({ cas: app.cas, checkpointRoot: base.checkpointRoot })
+      const end = await jet.step({ maxCycles: 0, cas: app.cas, ramRoot: manifest.ramRoot })
+      assert.equal(sha256(end.snapshot), a.snap, 'the same device state')
+      assert.equal(String(end.ramRoot), a.ram, 'the same RAM')
+    } finally {
+      jet.close()
+    }
   } finally {
     await app.close()
   }
