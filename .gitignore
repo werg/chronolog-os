@@ -1,5 +1,7 @@
 node_modules/
 packages/riscv-core/target/
 artifacts/
+!packages/wasm-apps/artifacts/
+!packages/wasm-apps/artifacts/chronolog-filter.wasm
 *.tgz
 !vendor/chronolog/*.tgz
