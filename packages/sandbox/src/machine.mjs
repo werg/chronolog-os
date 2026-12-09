@@ -57,7 +57,7 @@ function computeGoldenCacheKey({ arch = 'riscv64', fwPath, imgPath, initrdPath, 
     const st = statSync(p)
     return `${p}:${st.size}:${Math.trunc(st.mtimeMs)}`
   })
-  const fmt = arch === 'aarch64' ? 'ca64snp1' : 'crvsnp05'
+  const fmt = arch === 'aarch64' ? 'ca64snp1' : 'crvsnp06'
   return bytesToHex(sha256Sync(utf8(`${fmt}:${ramSize}:${parts.join('|')}`))).slice(0, 24)
 }
 
