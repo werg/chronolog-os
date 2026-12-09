@@ -418,10 +418,10 @@ impl PagedMemory {
         if p_idx >= self.pages.len() {
             return None;
         }
-        if self.pages[p_idx].is_none() {
-            self.pages[p_idx] = Some(Box::new([0u8; PAGE_SIZE]));
-            self.allocated_count += 1;
-        }
+        // Demand-load like every other write path: with `chronolog_pages` attached (canonical WASM
+        // resuming from a `ramRoot`), a non-resident page holds committed data, not zeros. Zero-filling
+        // here wiped the whole 64 KiB page on the first fast-path store after a stateless resume.
+        self.ensure_page_loaded(p_idx);
         self.mark_dirty(p_idx);
         let sub_off = (off & (PAGE_SIZE - 1)) & !0xfffusize;
         self.pages[p_idx].as_deref_mut().map(|p| unsafe { p.as_mut_ptr().add(sub_off) })

@@ -78,7 +78,9 @@ export function loadCanonicalRiscvWasm() {
 /** Encode the canonical binary stdin frame for `chronolog-riscv-wasi`. */
 export function encodeStepRequest(req) {
   const baseProfile = GUEST_PROFILES[req.profile ?? 'rv64gc-lp64d'] ?? 1
-  const profileByte = baseProfile | (req.usePages ? 0x80 : 0) | (req.bootBundle ? 0x40 : 0)
+  // `detached`: no host bridge (a browser peer). The step answers 9P with Rlerror(ENOSYS) and drops
+  // vsock TX itself, so the guest runs to its budget with an empty /mnt instead of stopping each time.
+  const profileByte = baseProfile | (req.usePages ? 0x80 : 0) | (req.bootBundle ? 0x40 : 0) | (req.detached ? 0x20 : 0)
   const maxCycles = BigInt(req.maxCycles ?? 100_000)
   const ramSize = BigInt(req.ramSize ?? 4 * 1024 * 1024)
   const vmgenid = req.vmgenid ?? new Uint8Array(16)
@@ -164,6 +166,49 @@ export function decodeStepResponse(buf, { expectRamRoot = false, parseDirtyPages
 }
 
 /**
+ * Run a paged step, demand-loading the RAM nodes it faults on. Page reads inside the WASM are
+ * synchronous, so they see only what the CAS holds in memory; nodes already written out to its
+ * store (or never fetched by this peer) fault with `WASI_PAGES_MISSING_CAS`. The step is
+ * deterministic, so it restarts after loading the node and its read-ahead. Reads are retained
+ * for the whole step, and `warmPages` (the previous step's `pageReads`) are loaded up front:
+ * consecutive steps mostly touch the same pages, so only new ones cost a restart.
+ */
+async function runWithPageFaults(cas, run, warmPages) {
+  const release = cas.retainReads?.() ?? (() => {})
+  const reads = new Set()
+  const recording = new Proxy(cas, {
+    get(target, prop) {
+      if (prop === 'getSync') {
+        return (hash, partition) => {
+          const node = target.getSync(hash, partition)
+          if (node !== null) reads.add(hash)
+          return node
+        }
+      }
+      const v = Reflect.get(target, prop, target)
+      return typeof v === 'function' ? v.bind(target) : v
+    },
+  })
+  try {
+    if (warmPages && typeof cas.ensureLoaded === 'function') {
+      await Promise.all([...warmPages].map(h => cas.ensureLoaded(h, 'any', { prefetch: false })))
+    }
+    for (let faults = 0; ; faults++) {
+      try {
+        const res = await run(recording)
+        return { res, pageReads: [...reads] }
+      } catch (err) {
+        const hash = /^WASI_PAGES_MISSING_CAS:([0-9a-f]{64})$/u.exec(err?.message ?? '')?.[1]
+        if (!hash || typeof cas.ensureLoaded !== 'function' || faults >= 100_000) throw err
+        if (!(await cas.ensureLoaded(hash))) throw new Error(`RISCV_RAM_NODE_MISSING:${hash}`, { cause: err })
+      }
+    }
+  } finally {
+    release()
+  }
+}
+
+/**
  * Execute one deterministic RISC-V step through Chronolog's canonical `runWasiProcess` (`wasi-proc-v1`),
  * optionally backed by persistent 64 KiB `chronolog_pages` (`cas` + `ramRoot`) and/or accelerated via
  * `jetRegistry` (with `auditMode: true` always running canonical WASM).
@@ -172,13 +217,13 @@ export async function stepRiscvMachine(req, options = {}) {
   const { bytes: wasmBytes, hash: programHash } = options.wasm ?? loadCanonicalRiscvWasm()
   const usePages = Boolean(options.cas && options.usePages !== false)
   const stdin = encodeStepRequest({ ...req, usePages })
-  const res = await runWasiProcess({
+  const run = cas => runWasiProcess({
     wasmBytes,
     programHash,
     intentId: options.intentId ?? 'riscv-step',
     authorTimestampMs: options.authorTimestampMs ?? 0,
     stdin,
-    ...(usePages ? { cas: options.cas, pageRoots: [options.ramRoot ?? null] } : {}),
+    ...(usePages ? { cas, pageRoots: [options.ramRoot ?? null] } : {}),
     metering: options.metering ?? 'cooperative',
     sovereign: options.sovereign ?? false,
     maxFuel: options.maxFuel ?? 200_000_000,
@@ -187,6 +232,9 @@ export async function stepRiscvMachine(req, options = {}) {
     jetRegistry: usePages || (options.metering ?? 'cooperative') === 'bytecode' ? undefined : options.jetRegistry,
     auditMode: options.auditMode === true,
   })
+  const { res, pageReads = null } = usePages
+    ? await runWithPageFaults(options.cas, run, options.warmPages)
+    : { res: await run(undefined) }
   if (res.exitCode !== 0) {
     throw new Error(`RISCV_WASI_EXIT:${res.exitCode}`)
   }
@@ -198,6 +246,8 @@ export async function stepRiscvMachine(req, options = {}) {
     viaJet: res.viaJet,
     usage: res.usage,
     programHash,
+    // RAM nodes this step read: pass as the next step's `warmPages`.
+    ...(pageReads !== null ? { pageReads } : {}),
   }
 }
 
