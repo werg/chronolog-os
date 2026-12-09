@@ -103,8 +103,8 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     assert.equal(init.provisionalOutcome?.status, 'accepted', JSON.stringify(init.provisionalOutcome))
     await submitter.s.syncWithHost()
 
-    const run = (s, cmd) => s.authorCommand({
-      domain: 'os', topic: 'vm/dev', command: 'run', input: { command: { cmd, name: 'alice', account: { principal: 'mallory' } } },
+    const run = (s, cmd, extra = {}) => s.authorCommand({
+      domain: 'os', topic: 'vm/dev', command: 'run', input: { command: { cmd, name: 'alice', account: { principal: 'mallory' } }, ...extra },
       more: [{ topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'vm/dev' } } }],
       attest: true,
     })
@@ -165,8 +165,8 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     assert.deepEqual(await vm(truster.s), await vm(executor.s))
     assert.deepEqual(await vm(submitter.s), await vm(executor.s))
 
-    // 5. Two commands on the same machine, attested concurrently by two devices: the one ordered
-    //    second ran on a machine that is no longer there, so its claim names another derivation
+    // 5. Two commands attested concurrently by two devices, both appending to one file: the one
+    //    ordered second read a log.txt that is no longer there, so it is run again
     await other.s.syncWithHost()
     const runsBefore = truster.counter.runs
     await run(other.s, 'echo one >> /mnt/log.txt; cat /mnt/log.txt')
@@ -180,6 +180,39 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
       assert.equal((await vm(r.s)).last.result.stdout, 'one\ntwo\n')
       assert.equal(await file(r.s, '/log.txt'), 'one\ntwo\n')
     }
+    assert.deepEqual(await vm(truster.s), await vm(executor.s))
+
+    // 6. Two concurrent commands that read different files: neither depends on the other, so both
+    //    claims hold (a command runs on the image, not on what the one before it left in memory)
+    await other.s.syncWithHost()
+    await write(other.s, '/a.txt', 'alpha\n')
+    await other.s.syncWithHost()
+    await submitter.s.syncWithHost()
+    const runs6 = truster.counter.runs
+    await run(other.s, 'grep -c alpha /mnt/a.txt')
+    await other.s.syncWithHost()
+    await run(submitter.s, 'grep -c first /mnt/made.txt /mnt/input.txt; true') // concurrent: has not seen the grep above
+    await submitter.s.syncWithHost()
+    await truster.s.syncWithHost()
+    await executor.s.syncWithHost()
+    assert.equal(truster.counter.runs - runs6, 0, 'independent commands keep their claims')
+    assert.deepEqual(await vm(truster.s), await vm(executor.s))
+
+    // 7. A session continues a computation in memory; the image never sees it, and `requires.step`
+    //    is a precondition its author states
+    const k1 = await run(submitter.s, 'echo kept > /tmp/s.txt', { session: 'work' })
+    assert.equal(k1.provisionalOutcomes[0].status, 'accepted', JSON.stringify(k1.provisionalOutcomes))
+    await run(submitter.s, 'cat /tmp/s.txt', { session: 'work', requires: { step: 1 } })
+    assert.equal((await vm(submitter.s)).last.result.stdout, 'kept\n')
+    await run(submitter.s, 'cat /tmp/s.txt 2>/dev/null || echo absent')
+    assert.equal((await vm(submitter.s)).last.result.stdout, 'absent\n', 'a run on the image starts from the image')
+    const late = await run(submitter.s, 'true', { session: 'work', requires: { step: 1 } })
+    assert.equal(late.provisionalOutcomes[0].status, 'rejected')
+    assert.match(JSON.stringify(late.provisionalOutcomes[0]), /vm:precondition_failed/u)
+    await submitter.s.syncWithHost()
+    await truster.s.syncWithHost()
+    await executor.s.syncWithHost()
+    assert.equal((await vm(executor.s)).sessions.work.step, 2)
     assert.deepEqual(await vm(truster.s), await vm(executor.s))
   } finally {
     sandbox.dispose()
