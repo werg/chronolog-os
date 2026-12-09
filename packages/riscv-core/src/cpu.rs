@@ -1864,6 +1864,11 @@ impl RiscvMachine {
             let (inst, inst_len) = match self.fetch_inst(fetch_pc) {
                 Ok(v) => v,
                 Err((cause, tval)) => {
+                    // A fetch fault costs a cycle: a guest whose trap vector itself faults must still
+                    // run down its budget instead of spinning the host forever
+                    self.mcycle = self.mcycle.wrapping_add(1);
+                    self.clint.mtime = self.clint.mtime.wrapping_add(1);
+                    remaining -= 1;
                     self.take_trap(cause, tval, false);
                     continue;
                 }
