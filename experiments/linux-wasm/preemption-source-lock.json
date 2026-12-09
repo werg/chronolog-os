@@ -1,0 +1,82 @@
+{
+  "format": "chronolog-linux-wasm-preemption-source/v1",
+  "status": "experimental-not-qualified-for-general-use",
+  "baseSourceLock": "source-lock.json",
+  "baseSourceLockSha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
+  "kernel": {
+    "url": "https://github.com/tombl/linux.git",
+    "commit": "9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5",
+    "baseTree": "d84246d41b1cccef24bbf3840f96a3aad8993c77",
+    "patchedTree": "01ec3d7aba8e28e8a7216c2ec26786faabc4f5e9"
+  },
+  "patch": {
+    "file": "preemption-kernel.patch",
+    "sha256": "ab10547fb6ae2879d540c10c64fbd1536bce8670952fec35a7ba83cc555878b2",
+    "files": [
+      {
+        "path": "arch/wasm/include/asm/thread_info.h",
+        "baseSha256": "6fc7a98046c3ecfc9d83b0ccff23bb43d89752744b7d528cb7cb63b552792087",
+        "patchedSha256": "4232093b903df35b38d1b7dd7940e958fe8f1e2228f7a621b30746cb3eec3c09"
+      },
+      {
+        "path": "arch/wasm/include/asm/user_entry.h",
+        "baseSha256": null,
+        "patchedSha256": "202c4ae53b5e5a51ceb9b1293d2dfdcf316a35792bcae2a77cc33d61d3443054"
+      },
+      {
+        "path": "arch/wasm/kernel/irq.c",
+        "baseSha256": "e6fa30870b530ffc6ca82c42b98a71cb6b69f8e92138a2da7534bdbace71fa7c",
+        "patchedSha256": "45b54a35b4679fca05a0142b1b15c79afcdcf8f57294d78c69d88418c2ad1a2c"
+      },
+      {
+        "path": "arch/wasm/kernel/process.c",
+        "baseSha256": "9230c07e03a0833b386824e0b133c98d99aa153409affe74ac833636bd98a6c5",
+        "patchedSha256": "04326fc293e7d1b9da74ee1a16c80dd6f652470dfc0df32b93f9b53442a7d560"
+      },
+      {
+        "path": "arch/wasm/kernel/signal.c",
+        "baseSha256": "603be601a31b5ce32132f39acaf9335a8d685b16311c0d4efa1b9e05a4b29ed8",
+        "patchedSha256": "e2ff939eb1d4abd476027ebe81b68b1dea802077977f9b216d659bb39f64983e"
+      },
+      {
+        "path": "arch/wasm/kernel/syscall.c",
+        "baseSha256": "efb3dd9977a0b4b27a1436142dff83c554d33b9929f9dc48a67845d6c47f8435",
+        "patchedSha256": "16d21fc903ef093d778b771a0a80871c0cfe562d2650870fe06fd7d05c1b4b8a"
+      }
+    ]
+  },
+  "abi": {
+    "interruptExport": "interrupt_user",
+    "signature": "() -> ()",
+    "dispatch": "canonical single executor, active user module only",
+    "blocking": "may suspend in real Linux scheduling; returns to the same task and image",
+    "nonSyscallNumber": -1,
+    "unsupportedFirstGate": [
+      "signal callbacks",
+      "user-originated exec replacement",
+      "kernel preemption",
+      "multiple logical CPUs"
+    ],
+    "threadInfo": {
+      "runningCpu": {
+        "offset": 16,
+        "type": "i32"
+      },
+      "execCount": {
+        "offset": 32,
+        "type": "u32"
+      },
+      "inUserContext": {
+        "offset": 36,
+        "type": "u8",
+        "size": 1
+      },
+      "verifiedBy": "compile-time static assertions in the pinned patch"
+    }
+  },
+  "configuration": {
+    "base": "defconfig",
+    "userContextTrackingQualified": false,
+    "localVersion": "-chronolog-preemption"
+  }
+}

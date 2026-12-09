@@ -1,0 +1,113 @@
+{
+  "format": "chronolog-linux-wait-continuation-probe-result/v1",
+  "status": "passed",
+  "kernelSha256": "eb32452d41c9c4389fcfdebe7dc1f8abc397e0cf8153f0f3c80c4b64d8bd77a2",
+  "binaryenVersion": "123.0.0",
+  "transformedSha256": "2527fb7ca59c24c5b771a593ca8cd5ac9e55cfab3111c4a5108cd95630b87a8c",
+  "recipeSha256": "0b3c1822092e2b83c37a4b50c41e58ac80be0b821d7afedb48e0adb3c6708093",
+  "deviceTreeSha256": "b259d4a781cd23c4ad3ed6f959ab043594479d322189e82e20b6c48c5bb673e2",
+  "atomicSites": {
+    "wait32": 26,
+    "wait64": 2,
+    "notify": 2331
+  },
+  "clock": {
+    "epochNs": {
+      "bigint": "1000000000"
+    },
+    "incrementPerReadNs": {
+      "bigint": "1000000"
+    }
+  },
+  "maxHostCalls": 100000,
+  "maxImageBytes": 67108864,
+  "completionInput": {
+    "kind": "notification",
+    "token": 1
+  },
+  "memoryBytes": 9306112,
+  "stackBytes": 1048576,
+  "firstWait": {
+    "token": 1,
+    "width": 4,
+    "address": 403536,
+    "expected": -1,
+    "timeoutNs": {
+      "bigint": "-1"
+    },
+    "deadlineNs": null
+  },
+  "nextWait": {
+    "token": 2,
+    "width": 4,
+    "address": 403536,
+    "expected": -1,
+    "timeoutNs": {
+      "bigint": "-1"
+    },
+    "deadlineNs": null
+  },
+  "originalGlobalsAtWait": [
+    [
+      "__stack_pointer",
+      1484560
+    ],
+    [
+      "__tls_base",
+      0
+    ],
+    [
+      "current_cpu",
+      0
+    ],
+    [
+      "current_task",
+      403520
+    ],
+    [
+      "thread_done",
+      0
+    ]
+  ],
+  "queuedWorkers": [
+    {
+      "fn": 65,
+      "arg": 0,
+      "name": "boot",
+      "userMemory": 0
+    },
+    {
+      "fn": 63,
+      "arg": 7341552,
+      "name": "swapper/0 (0)",
+      "userMemory": 0
+    },
+    {
+      "fn": 63,
+      "arg": 7341536,
+      "name": "swapper/0 (0)",
+      "userMemory": 0
+    }
+  ],
+  "console": "random: crng init done\nprintk: legacy bootconsole [earlycon0] enabled\nLinux version 7.1.5+ (chronolog@chronolog) (clang version 19.1.5-wasi-sdk (https://github.com/llvm/llvm-project ab4b5a2db582958af1ee308a790cfdb42bd24720), LLD 19.1.5 (https://github.com/llvm/llvm-project ab4b5a2db582958af1ee308a790cfdb42bd24720)) #1 SMP 1970-01-01T00:00:00Z\nHeap:\t(ptrval) -> (ptrval) = 22544\nStack:\t(ptrval) -> (ptrval) = 65536\nCore count: 1\nZone ranges:\n  Normal   [mem 0x0000000000000000-0x00000000fffeffff]\nMovable zone start for each node\nEarly memory node ranges\n  node   0: [mem 0x0000000000000000-0x00000000fffeffff]\nInitmem setup node 0 [mem 0x0000000000000000-0x00000000fffeffff]\nOn node 0, zone Normal: 1 pages in unavailable ranges\npercpu: max_distance=0x10000 too large for vmalloc space 0x0\npercpu: Embedded 1 pages/cpu s17972 r0 d47564 u65536\nKernel command line: console=hvc0\nprintk: log buffer data + meta data: 131072 + 409600 = 540672 bytes\nDentry cache hash table entries: 524288 (order: 5, 2097152 bytes, linear)\nInode-cache hash table entries: 262144 (order: 4, 1048576 bytes, linear)\nSorting __ex_table...\nBuilt 1 zonelists, mobility grouping off.  Total pages: 65535\nmem auto-init: stack:all(zero), heap alloc:off, heap free:off\nSLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=1, Nodes=1\nrcu: Hierarchical RCU implementation.\nrcu: \tRCU restricting CPUs from NR_CPUS=64 to nr_cpu_ids=1.\nrcu: RCU calculated value of scheduler-enlistment delay is 10 jiffies.\nrcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=1\nNR_IRQS: 256\nIRQs enabled\nrcu: srcu_init: Setting srcu_struct sizes based on contention.\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns\nclocksource: wasm: mask: 0xffffffffffffffff max_cycles: 0x1cd42e4dffb, max_idle_ns: 881590591483 ns\nConsole: colour dummy device 80x25\npid_max: default: 32768 minimum: 301\nMount-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nMountpoint-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nVFS: Finished mounting rootfs on nullfs\n",
+  "firstCheckpointHash": "91f01d4790357f35025571c107fc4bf58b2064395591dbaf75bb3c22576eeac7",
+  "resumedCheckpointHash": "49e4cd5ae1652dc727ef7962b6f0b3635da72e37a150956f3bfc2684f73e85b9",
+  "checks": {
+    "actualInitialKernelTask": true,
+    "atomicWaitSuspension": true,
+    "waitLoweredBaselineEquivalence": true,
+    "explicitWaitCompletion": true,
+    "freshMemoryAndInstanceRestore": true,
+    "fixedInputSnapshotsEqual": true,
+    "wrongWaitTokenRejected": true,
+    "missingWaitStateRejected": true,
+    "indefiniteTimeoutRejected": true,
+    "nativeAtomicWaitOracle": false,
+    "otherQueuedTasksExecuted": false,
+    "actualLinuxTaskSwitchCompletion": false,
+    "generalTimeoutScheduling": false,
+    "automaticInstructionFuel": false,
+    "untrustedSnapshotAdmission": false,
+    "acceptedDerivationProfile": false
+  }
+}
