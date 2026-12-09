@@ -192,18 +192,82 @@ establish its result. Initial image loading and private callback clone are
 supported, while arbitrary images, replacement exec, signals, user futexes,
 device adapters and remote-memory requests remain outside the admitted subset.
 It uses explicit fixture clocks and atomic-wait suspension, without automatic
-instruction fuel or untrusted snapshot admission. The next gate adds automatic
-whole-machine pauses with one budget across kernel, user and host work, while
-preserving a separate per-task scheduling slice.
+instruction fuel or untrusted snapshot admission. The following gate adds
+automatic whole-machine pauses with one budget across kernel, user and host
+work, while preserving separate per-task work counters.
+
+## Restore automatic fuel stops in kernel and user code
+
+Use the native compiler from a clean `werg/chronolog` checkout at
+`d6f7aa95b58aac78616818e68c0e44e203a193cc`, with its declared
+`pnpm@10.12.4` dependencies installed using
+`pnpm install --frozen-lockfile --ignore-scripts`.
+Pass that checkout's own Binaryen copy so the normalizer and
+compiler consume the same pinned implementation:
+
+```sh
+node experiments/linux-wasm/kernel-auto-continuation.mjs \
+  --work /absolute/path/outside/chronolog-os/linux-wasm-spike \
+  --binaryen /absolute/path/to/chronolog/node_modules/binaryen/index.js \
+  --compiler /absolute/path/to/chronolog/tools/prototypes/compile-native-wasm-continuation.ts
+```
+
+The upstream compiler reuses Chronolog's bytecode meter and automatically polls
+the source-built kernel and raw C program before applying Binaryen 123 Asyncify.
+Kernel and user initializer wait/notify operations are lowered against their own
+memories. A constructor whose start-only reachability is proved can omit soft
+polls, while its original hard fuel/depth charges and imports remain. The pinned
+local cleanup passes let the 30,955,686-byte prepared kernel fit both Binaryen's
+compilation memory and the engine's local-variable limits.
+
+The [automatic observation record](automatic-observed-result.json) binds the
+source images, complete owned compiler helpers, package/lock/configuration
+inputs, transformed modules, runtime policy, host adapter and result. The
+reference execution completes all 1,330 Linux task dispatches and the VFS,
+private clone and `wait4` assertions using 141,785,826 fuel: 109,262,862 from
+normalized guest instructions and 32,522,964 from semantic host operations.
+
+| Check | Observed behavior |
+| --- | --- |
+| Machine pause budgets | A fixed 500,000-unit allowance gives 243 automatic stops; alternating 1,000,003 / 333,331 / 777,779 gives 182. Guest state, clock/syscall observations and cumulative work agree. |
+| Automatic restore points | Real user code, kernel → user → kernel reentry, the outgoing-task/incoming-owner window, and a point after child retirement all resume in fresh instances. |
+| Complete state | Retained and reconstructed instances give identical complete snapshots for the same continuation schedule. Across different pause schedules, the guest projection excludes private Asyncify residue and machine-pause counters. |
+| Per-task work | Parent: 1,920 user units, 30 slices and no remainder. Child: 431 units, 6 slices and remainder 47. Original user constructors are included; reconstruction is excluded. |
+| Negative controls | Missing active invocation/host frame, changed constructor bound, a blocking copied initializer, and hard-cap exhaustion across reentry/clone reject. A failed attempt cannot serialize a successor. |
+
+All kernel/user instances share one imported hard fuel ledger; each task shares
+a depth ledger across reentry. A new constructor spends the remaining hard
+budget, with its own ceiling. Reconstructing an existing checkpoint gets bounded
+normalization credit and restores the saved semantic counters. Retired instances
+release control capacity identically in retained and reconstructed machines.
+Fixed limits are 32 MiB for kernel memory, 16 MiB per distinct user memory,
+64 MiB total guest reservation and 160 MiB aggregate private control memory.
+
+The 64-unit user slices are diagnostic counters. **This fixture does not inject
+guest preemption or establish scheduler fairness.** Semantic fuel covers the
+normalized guest code before Asyncify and declared host work. Compiler work,
+unwind/rewind, private buffer clearing, reconstruction, hashing and serialization
+have separate fixture bounds and still need full production cost qualification.
+The test gives offline preparation a 900-second watchdog and execution a separate
+300-second watchdog; these host test limits do not enter guest time or state.
+
+The source-pinned image and internally generated snapshots are trusted test
+inputs. General signal/exec state, arbitrary received modules/checkpoints and an
+accepted Linux derivation profile remain outside this gate.
 
 The [source and continuation CI lane](../../.github/workflows/linux-wasm.yml)
-runs the source build, both native application boots and all four continuation probes
-on a fresh Ubuntu runner. It retains build records and logs as evidence. The
+runs the source build, both native application boots and all five continuation
+probes on a fresh Ubuntu runner. The automatic lane checks out the exact upstream
+compiler commit, installs its frozen dependency set and uses
+`compiler-provenance.mjs` to record and recheck clean source and consumed input
+hashes. The production OS vendor pin is separate. CI retains build records and
+logs as evidence. The
 bootstrap's exact kernel hash check also detects a changed source-build result;
 the [recorded successful CI run](ci-observed-result.json) reproduced the kernel,
 both application builds and the first three continuation gates on a fresh host.
-The native-user gate was added after that run and has its separate local
-observation record.
+The [subsequent native-user run](https://github.com/werg/chronolog-os/actions/runs/48294711455)
+also passed the fourth restoration gate. The automatic gate's local record is
+separate; its new CI execution is tracked in the PR.
 
 ## Artifact and source boundary
 
@@ -217,8 +281,8 @@ The separate source recipe produces a 5,894,825-byte kernel from the selected
 commit with unmodified SDK25 and records all generated inputs and its own
 artifact hash. Both application probes passed against it. Its different hash
 is expected: it uses a different compiler and build configuration metadata from
-the published reference. A second-host clean reproduction and a fully pinned
-base host environment remain future checks.
+the published reference. A second-host clean reproduction passed on the recorded
+Ubuntu CI runner. A fully content-pinned base host environment remains open.
 
 The locally rebuilt musl comes from its exact Git commit. Although the compiler
 is distributed in *WASI SDK*, these programs use Linux musl and `linux.*`
@@ -248,6 +312,12 @@ architecture document.
 | `wait-observed-result.json` | Wait completion/reblocking observations and exact state equivalence checks. |
 | `kernel-handoff-continuation.mjs` | Real kernel task selection, notification and resumed parked continuations across fresh contexts. |
 | `handoff-observed-result.json` | Four executed handoffs, complete machine-state comparison and rejected invalid dispatches. |
+| `kernel-user-{transform,host,continuation}.mjs` | Pinned native C image and actual Linux `wait4` with resumable host frames and private clone. |
+| `user-continuation-observed-result.json` | Native user/syscall restoration observations and negative controls. |
+| `kernel-auto-{transform,host,continuation}.mjs` | Automatic native kernel/user metering, one shared hard cap and exact reconstruction at instruction safe points. |
+| `automatic-observed-result.json` | Automatic stops, budget-independent guest state, persisted user work and hard-failure observations. |
+| `compiler-provenance.mjs` | Record/check the clean exact upstream compiler checkout and consumed CI inputs. |
+| `ci-observed-result.json` | Independent source-build and first-three-restoration-gate CI reproduction. |
 
 The boot host intentionally uses the upstream worker runtime. Its live clock,
 randomness, native worker stacks, and asynchronous device completion are why the

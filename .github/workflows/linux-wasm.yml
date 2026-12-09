@@ -20,7 +20,10 @@ permissions:
 jobs:
   source-build-and-bootstrap:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      # Experimental source compiler; production vendor packages keep their own pin.
+      CHRONOLOG_NATIVE_COMPILER_REV: d6f7aa95b58aac78616818e68c0e44e203a193cc
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -60,6 +63,42 @@ jobs:
           node experiments/linux-wasm/kernel-user-continuation.mjs
           --work "$RUNNER_TEMP/linux-wasm-spike"
           --binaryen "$PWD/node_modules/binaryen/index.js"
+      - name: Check out the exact upstream native continuation compiler
+        uses: actions/checkout@v4
+        with:
+          repository: werg/chronolog
+          ref: ${{ env.CHRONOLOG_NATIVE_COMPILER_REV }}
+          path: .native-compiler
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.4
+          run_install: false
+      - name: Install the compiler's frozen dependency set
+        working-directory: .native-compiler
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Record clean upstream compiler provenance
+        id: compiler_provenance
+        run: >-
+          node experiments/linux-wasm/compiler-provenance.mjs
+          --root "$PWD/.native-compiler"
+          --expected-rev "$CHRONOLOG_NATIVE_COMPILER_REV"
+          --output "$RUNNER_TEMP/linux-wasm-spike/kernel-auto-compiler-provenance-result.json"
+          --mode record
+      - name: Restore automatic fuel stops in the real kernel and native user code
+        run: >-
+          node experiments/linux-wasm/kernel-auto-continuation.mjs
+          --work "$RUNNER_TEMP/linux-wasm-spike"
+          --binaryen "$PWD/.native-compiler/node_modules/binaryen/index.js"
+          --compiler "$PWD/.native-compiler/tools/prototypes/compile-native-wasm-continuation.ts"
+      - name: Verify the compiler checkout and consumed inputs stayed unchanged
+        if: always() && steps.compiler_provenance.outcome == 'success'
+        run: >-
+          node experiments/linux-wasm/compiler-provenance.mjs
+          --root "$PWD/.native-compiler"
+          --expected-rev "$CHRONOLOG_NATIVE_COMPILER_REV"
+          --output "$RUNNER_TEMP/linux-wasm-spike/kernel-auto-compiler-provenance-result.json"
+          --mode check
       - name: Preserve source build and execution evidence
         if: always()
         uses: actions/upload-artifact@v4

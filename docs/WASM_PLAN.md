@@ -336,13 +336,42 @@ Investigate ordinary-code suspension first. The isolated upstream
 use pinned Binaryen Asyncify with private secondary stack memory. The automatic
 subset probe inserts safe points into ordinary loops/calls; the independent
 cross-module probe preserves a reentrant kernel-to-user-to-kernel chain and
-completed host operations across fresh instances. These are complementary
-experiments, not a Linux-ready runtime or a new accepted derivation profile.
-The automatic subset deliberately rejects unsupported shared-memory/import,
-mutable-table, and passive-segment state; the cross-module fixture does not yet
-insert its safe points automatically. Combining those properties on the actual
-kernel is the remaining hard gate. Explicit-state services may use a simpler
-entry model later, but do not substitute for this ordinary-code requirement.
+completed host operations across fresh instances. The original numeric subset
+deliberately rejects shared-memory/import, mutable-table and passive-segment
+state; a separate internal native compiler now handles the audited Linux fixture.
+It reuses the canonical bytecode meter, lowers waits/notifications explicitly,
+and supports the kernel's deterministic integer SIMD. Its start-only constructor
+proof retains hard fuel/depth charges while omitting impossible soft polls.
+
+The [automatic native gate](../experiments/linux-wasm/README.md#restore-automatic-fuel-stops-in-kernel-and-user-code)
+now combines those mechanisms on the source-built kernel and real C `/init`.
+One reference run consumes 141,785,826 semantic fuel units across 1,330 Linux
+task dispatches. Fixed and varied pause budgets produce 243 and 182 automatic
+stops while preserving guest memory/globals, syscall and clock observations,
+host frames and cumulative work. Targeted fresh-instance restores cover ordinary
+user execution, kernel → user → kernel reentry, and a switch where the outgoing
+invocation is still active after another task acquires CPU ownership. For an
+identical continuation schedule the complete snapshots match; across different
+pause schedules, comparison excludes private Asyncify residue and machine-pause
+counters, and compares the full guest projection.
+
+The experiment shares one hard fuel ledger across all modules/tasks and semantic
+host operations, with a separate per-task depth ledger. Original construction
+spends the remaining transition budget; reconstruction uses bounded normalization
+credit and restores the semantic counters. Per-task user instruction totals,
+64-unit slice counts and remainders survive machine checkpoints. Those counters
+are diagnostic accounting: this fixture does not inject guest preemption.
+The exact shared-memory, user-memory and control capacities are fixed before
+allocation. Hard failure poisons the attempt and exposes no serializable
+successor. Fuel counts normalized guest bytecode before Asyncify plus declared
+semantic host costs; transformation, unwind/rewind, reconstruction, hashing and
+serialization still need complete production cost qualification.
+
+These are source-pinned experiments with internally produced snapshots, not an
+accepted Linux derivation profile or received-input admission API. Transparent
+logical preemption, complete signal/exec state and full engine qualification
+remain hard gates. Explicit-state services may use a simpler entry model later,
+but do not substitute for this ordinary-code requirement.
 
 Keep hard fuel exhaustion atomic. Add a separate quantum allowance with successful
 `yielded`, `waiting` and `exited` results. A yield commits a complete next state,
@@ -365,6 +394,17 @@ during Linux's ownership-transfer sequence resumes the saved active invocation
 before dispatching its recipient. An injected `sched_yield` can test the path,
 but its syscall/accounting behavior is not transparent timer preemption; the
 production architecture needs a defined user entry, including from signal handlers.
+
+The [next preemption gate](WASM_PREEMPTION.md) specifies that entry against the
+selected kernel source. It must distinguish ordinary user interruption from
+saved syscall state, preserve IRQ/RCU and image-generation lifetimes, and make
+poll-triggered kernel reentry resumable. Its finite-prefix test requires a child
+to progress after the parent has already entered a call-free infinite loop;
+child execution during the earlier clone syscall is insufficient evidence.
+Disabling guest interrupt dispatch while retaining automatic machine suspension
+must fail the same predicate. A debug configuration with effective user context
+tracking is part of qualification, because the current configuration can mask
+incorrect user/kernel transitions. This design is proposed, not implemented.
 
 ### Paging and snapshots
 
@@ -456,7 +496,7 @@ recorded explicitly. Checked items below describe observed implemented behavior.
 
 | Priority | Work | Difficulty | Main uncertainty | Completion evidence |
 | --- | --- | --- | --- | --- |
-| P1 | Portable suspension and the Fuel/continuation contract | Very high | Hidden Wasm execution state and deterministic resumption inside ordinary code | Automatic yields in tight loops and nested calls, restored on fresh instances with complete state and correct host effects |
+| P1 | Portable suspension and the Fuel/continuation contract | Very high | Hidden Wasm execution state and deterministic resumption inside ordinary code | Automatic yields, fresh-instance restoration, transparent logical preemption and complete state/host-effect accounting |
 | P2 | Direct Linux kernel/userspace architecture and ABI | Very high | Which real kernel/libc/loader/runtime combination fits P1 and Chronolog's effect boundary | Pinned source builds, executed ABI probes, a selected memory/syscall model, and a reproducible direct-Wasm kernel plus real userspace boot |
 | P3 | Shared observations, process concurrency and irreversible effects | Very high | Exactly which choices must be admitted, and how forks/cancellation invalidate work | Executable protocol/model tests covering stale input cuts, competing adopters, late facts, fork generations and delivery recovery |
 | P4 | Memory snapshots, dirty tracking and demand faults | High | Capturing direct Wasm stores and retrying/resuming without duplicated effects | Complete-state restore first, then changed-page equivalence and deterministic fault recovery with measured costs |
@@ -469,12 +509,13 @@ recorded explicitly. Checked items below describe observed implemented behavior.
 
 Remaining work stays ahead of completed experiments, in descending uncertainty:
 
-- [ ] Combine automatic safe points with **real Linux task/syscall suspension**,
-  cross-module reentry, shared kernel memory, atomic wait/wake, and safe logical
-  preemption of a user loop. A portable bootstrap alone does not close this gate.
-- [ ] Preserve the active invocation through ownership-transfer windows; separate
-  machine pause budgets from persistent guest scheduling slices, with one hard
-  transition cap shared across kernel/user instances, clone, exec and host work.
+- [ ] Implement **transparent logical preemption of ordinary user code** through
+  a defined kernel user-interrupt entry, including correct IRQ/context tracking,
+  non-syscall register state and signal-handler reentry. A CPU-bound loop must
+  yield to another runnable process without an application syscall or tick fact.
+- [ ] Connect persistent per-process slices and pending preemption requests to
+  that entry; preserve guest scheduling across machine pauses, nested signals and
+  image replacement. Keep one hard transition cap through clone and exec.
 - [ ] Complete the selected kernel/user state inventory: live frames/operands,
   all memories/globals, tables, segment/drop state, runtime metadata, pending
   compilation/exec/signal state, and host resources. Reject any unsupported state.
@@ -508,6 +549,17 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   kernel → user → kernel reentry, private-copy callback clone, separate memories
   and explicit resumable host frames. Match the complete fresh-instance result;
   reject a missing frame and premature/repeated syscall-return postludes.
+- [x] Combine automatic instruction safe points with actual Linux task/syscall
+  suspension, shared kernel memory, explicit atomic wait/wake and real native C
+  userspace. Fixed and varied machine pause schedules preserve the guest result.
+- [x] Restore automatically suspended user code, same-kernel syscall reentry and
+  the outgoing-invocation/incoming-owner handoff window in fresh instances.
+  Reject omitted invocation/frame state; preserve retired-instance capacity.
+- [x] Share the hard semantic fuel cap across kernel/user contexts, host work,
+  original constructors and private clone; preserve per-task user work and slice
+  remainders. Reject cap exhaustion without a successor, changed constructor
+  policy and a copied initializer that would block. This does not claim exec or
+  transparent guest preemption support.
 
 ### P2 — direct Linux kernel and process ABI — active
 

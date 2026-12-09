@@ -275,9 +275,9 @@ restoration. Its boundary is before the first worker starts. The actual kernel's
 known constructor normalizes all passive segments before these snapshots; this
 does not generalize to arbitrary segment/drop state.
 
-Kernel task switching, automatic fuel checks across the complete call graph,
-compiler SjLj exception handling, signals, and task lifetime still need dedicated
-integration gates. In particular, temporary unwinding must not trigger the host
+Transparent user preemption, compiler SjLj exception handling, signals and image
+replacement still need dedicated integration gates. In particular, temporary
+unwinding must not trigger the host
 signal/exec wrappers' normal-return cleanup or discard an active user image.
 The [host-state contract](WASM_HOST_STATE.md) distinguishes semantic obligations
 from worker transport that one canonical executor can remove.
@@ -311,30 +311,53 @@ This executes the pinned native C image and initial loader path, with coherent
 direct clone copying in place of worker transport. The console device is absent;
 return values and memory assertions provide the evidence. It does not establish
 arbitrary image admission, signals, replacement exec, shared clone, user futexes,
-or general devices/timers. Automatic whole-kernel/user fuel and an accepted
-verified execution profile remain open. The
+or general devices/timers. The following automatic gate extends this result; an
+accepted verified execution profile remains open. The
 [observation record](../experiments/linux-wasm/user-continuation-observed-result.json)
 binds the compiler, source images, transformed programs, host adapter, fixture
 clock, boot identity and resulting snapshots.
 
+The [automatic fuel gate](../experiments/linux-wasm/README.md#restore-automatic-fuel-stops-in-kernel-and-user-code)
+now interrupts both the actual source-built kernel and raw C program at injected
+instruction safe points. The pinned upstream compiler shares one hard fuel
+ledger across instances and semantic host work, and one depth ledger per task.
+Its source-only constructor proof and post-Asyncify local cleanup resolve the
+actual kernel's compiler-memory and generated-local limits.
+
+The uninterrupted reference consumes 141,785,826 semantic units and completes
+1,330 Linux task dispatches. Fixed and varied machine pause allowances produce
+243 and 182 automatic stops with identical guest state, observations and work.
+Fresh-instance restoration matches at ordinary user execution, syscall reentry,
+the outgoing-invocation/incoming-owner window and after child retirement. Missing
+host state, changed constructor policy, a blocking copied initializer and hard
+cap exhaustion are rejected. The complete same-schedule snapshots agree; varied
+pause schedules compare the guest projection without private transform residue
+or pause counters. See the [automatic observation record](../experiments/linux-wasm/automatic-observed-result.json).
+
+Per-task user instruction totals, 64-unit slice counts and remainders persist
+through restoration. These counters do not yet cause guest preemption. The
+source-pinned experiment also leaves general signal/exec state, received-input
+admission and complete transformation/reconstruction/CAS accounting open.
+
 ## Next decisive gates
 
-- Combine the demonstrated real-syscall continuation with automatic logical-work
-  metering in kernel and user code. Preserve successful soft yields separately
-  from hard resource failures, with one transition cap across every instance
-  and host operation.
-- Keep per-process scheduling slices persistent across machine checkpoints.
-  Pause inside ownership transfer and resume the outgoing active invocation
-  before dispatching its recipient. Changing only machine pause budgets must
-  preserve guest scheduling, clock observations and final guest state.
+- Add transparent logical user preemption through a defined kernel interrupt
+  entry. Preserve IRQ/context state and non-syscall registers, including nested
+  user signal callbacks. Merely invoking `sched_yield` is not that contract.
+- Connect persistent per-process slices and pending preemption requests to the
+  entry. Prove a CPU-bound user loop allows another runnable process to progress
+  without an application syscall or per-quantum log fact, independent of machine
+  checkpoint budgets.
+- Qualify complete signal/exec state, received snapshots and the native profile's
+  transformation, unwind/rewind, serialization and CAS costs.
 - Replace worker-based scheduling with a deterministic one-executor policy,
   including idle, wake, cancellation, exit, signals, and remote-memory requests.
 - Replay the same accepted input stream with fixed and varied host scheduling,
   on a fresh peer, and compare complete machine roots and declared outputs.
   Varying the *logical* scheduler policy is a different experiment and need not
   produce an identical input-observation order.
-- Extend the successful second-host reproduction to the native-user and
-  automatic-metering gates, pin the remaining base host environment, and verify
+- Extend the successful native-user second-host reproduction to automatic
+  metering, pin the remaining base host environment, and verify
   the source/configuration/artifact manifest before publishing a distribution image.
 - Only then import a small existing package closure and run its integration
   tests under the new continuation/runtime boundary. ABI compatibility and
