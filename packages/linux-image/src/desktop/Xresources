@@ -1,6 +1,7 @@
-! Shared Chronolog desktop defaults (loaded with `xrdb -nocpp -merge` by chronolog-desktop).
-XTerm*faceName: DejaVu Sans Mono
-XTerm*faceSize: 10
+! xterm keeps the core misc-fixed Unicode font: its Xft (faceName) path intermittently fails to match
+! a face on this machine and then starts with no usable font. Xft clients (xclock) get DejaVu.
+XTerm*font: -misc-fixed-medium-r-normal--13-*-*-*-*-*-iso10646-1
+XTerm*boldFont: -misc-fixed-bold-r-normal--13-*-*-*-*-*-iso10646-1
 XTerm*background: #ffffff
 XTerm*foreground: #1d1f21
 XTerm*scrollBar: false

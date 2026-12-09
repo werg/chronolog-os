@@ -20,3 +20,4 @@ export {
   parseTarArchive,
   pullOciImage,
 } from './oci.mjs'
+export { attachDesktopsToChannel, connectDesktop, KEYSYM, openDesktopOverChannel, RfbClient } from './rfb.mjs'

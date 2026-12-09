@@ -899,6 +899,26 @@ export class TendrilMachine extends EventEmitter {
     return (await this._execdRequest({ op: 'accounts' }, { failure: 'ACCOUNTS_FAILED' })).accounts
   }
 
+  /**
+   * Open `user`'s own desktop (desktop image): their X display, started with a twm + xterm session
+   * on first use and kept until the machine stops, served as RFB (VNC) only to them and root. The
+   * returned stream carries RFB 3.8 bytes (`initialBytes` first); several connections to one user's
+   * display share it. Root has no per-user desktop: it has the shared display :0.
+   * Returns `{ stream, initialBytes, user, display }`.
+   */
+  async openDesktop({ user, width = 1024, height = 768, timeoutMs = 120_000 } = {}) {
+    await this.ensureAwake()
+    const stream = await this.vsock.connect(VSOCK_EXECD_PORT, { timeoutMs })
+    stream.write(`${JSON.stringify({ op: 'desktop', user, width, height })}\n`)
+    const { line, rest } = await readLineFromStream(stream, timeoutMs)
+    const ack = JSON.parse(line)
+    if (!ack.ok) {
+      stream.close()
+      throw new Error(`DESKTOP_FAILED:${ack.error}`)
+    }
+    return { stream, initialBytes: rest, user: ack.user, display: ack.display }
+  }
+
   /** Put `text` on the shared desktop's clipboard (needs the desktop image's X display). */
   async setClipboard(text) {
     const res = await this.exec({ cmd: 'DISPLAY=:0 xsel --clipboard --input >/dev/null 2>&1', stdin: Buffer.from(String(text)) })
