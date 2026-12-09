@@ -245,6 +245,24 @@ test('log reads see the guest\'s own unflushed file writes', async () => {
   }
 })
 
+test('SQL reads the rest of the log: topic state, topic queries and the topic list, in reads and writes', async () => {
+  const { app } = await createOsTestSession()
+  try {
+    const sub = await app.submit({ updates: [{ topic: 'vfs', input: { command: 'writeFile', arguments: { path: '/a.txt', text: 'hi', label: 'public' } } }] })
+    await app.sync()
+    assert.equal((await sub.finalized()).outcome, 'accepted')
+    const stat = "chronolog_topic_query('vfs', json_object('query', 'stat', 'arguments', json_object('path', '/a.txt')))"
+    const read = await sqlQuery(app, { sql: `SELECT json_extract(${stat}, '$.size') AS size, json_extract(chronolog_topic('vfs'), '$.format') AS format`, params: [] })
+    assert.deepEqual(read.rows, [[2, 'chronolog-vfs/v2']], 'a read runs the topic query, not just returns the topic state')
+    const topics = await sqlQuery(app, { sql: 'SELECT topic FROM chronolog_topics ORDER BY topic', params: [] })
+    assert.deepEqual(topics.rows.map(r => r[0]), ['db', 'proc/1', 'proc/2', 'vfs'])
+    await sqlExec(app, { statements: [{ sql: 'CREATE TABLE seen(size INTEGER)' }, { sql: `INSERT INTO seen SELECT json_extract(${stat}, '$.size')` }] })
+    assert.deepEqual((await sqlQuery(app, { sql: 'SELECT size FROM seen', params: [] })).rows, [[2]])
+  } finally {
+    await app.close()
+  }
+})
+
 test('SQL access per machine: read-only and off', async () => {
   const { app } = await createOsTestSession()
   try {
