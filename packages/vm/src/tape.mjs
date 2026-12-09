@@ -56,6 +56,8 @@ export class TapeRecorder {
     this._last = Promise.resolve()
     this._startAtExport = false
     this._stopAtExport = false
+    this._rotateAtExport = false
+    this._ended = null
   }
 
   start() {
@@ -69,6 +71,18 @@ export class TapeRecorder {
 
   /** End the tape at the machine's next checkpoint export. */
   stopAtNextCheckpoint() { this._stopAtExport = true; this._startAtExport = false }
+
+  /** At the machine's next checkpoint export, end the current tape and start the next one there. */
+  rotateAtNextCheckpoint() { this._rotateAtExport = true; this._startAtExport = false; this._stopAtExport = false }
+
+  /** The tape the last rotation ended, once every call on it has answered. */
+  async takeEnded() {
+    const ended = this._ended
+    this._ended = null
+    if (!ended) throw new Error('TAPE_NOT_ROTATED')
+    await ended.last
+    return ended.entries
+  }
 
   /** Stop recording (if still recording) once every recorded call has answered; returns the entries. */
   async stop() {
@@ -97,7 +111,11 @@ export class TapeRecorder {
         if (exportOnly) {
           // A checkpoint's export marks a tape boundary: the exported state is where a tape
           // starts or ends, and no other call can come between (checkpoints pause the machine)
-          if (rec._startAtExport) { rec._startAtExport = false; rec.start() } else if (rec._stopAtExport) { rec._stopAtExport = false; rec.recording = false }
+          if (rec._startAtExport) { rec._startAtExport = false; rec.start() } else if (rec._stopAtExport) { rec._stopAtExport = false; rec.recording = false } else if (rec._rotateAtExport) {
+            rec._rotateAtExport = false
+            rec._ended = { entries: rec.entries, last: rec._last }
+            rec.start()
+          }
           return call
         }
         if (!rec.recording) return call

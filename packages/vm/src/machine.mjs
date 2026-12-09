@@ -16,6 +16,30 @@ export class TapedMachine extends TendrilMachine {
     this.jet = this.tape.wrap(this.jet)
   }
 
+  /**
+   * With `startAfterRestore`, a tape starts at exactly the checkpoint `start({ checkpointRoot })`
+   * restores: before the machine takes its first step.
+   */
+  async _restoreCheckpoint(checkpointRoot) {
+    const manifest = await super._restoreCheckpoint(checkpointRoot)
+    if (this.startAfterRestore) {
+      this.startAfterRestore = false
+      this.tape.start()
+    }
+    return manifest
+  }
+
+  get startAfterRestore() { return this.tape.startAfterRestore === true }
+  set startAfterRestore(value) { this.tape.startAfterRestore = Boolean(value) }
+
+  /** Checkpoint; the tape that ends there is returned and the next one starts there. `{ checkpoint, entries }`. */
+  async checkpointAndRotateTape({ label = null } = {}) {
+    this.tape.rotateAtNextCheckpoint()
+    const checkpoint = await this.checkpoint({ label })
+    const entries = await this.tape.takeEnded()
+    return { checkpoint, entries }
+  }
+
   /** Checkpoint, and start a tape at exactly that state. Returns the checkpoint. */
   async checkpointAndStartTape({ label = null } = {}) {
     this.tape.startAtNextCheckpoint()
