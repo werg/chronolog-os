@@ -137,25 +137,32 @@ Rewindable VM snapshots are a superpower — unless your private keys live in gu
 
 ### Direct Wasm migration
 
-The OS monorepo now includes an additive path for bounded applications compiled
-directly to Wasm. It uses captured Chronolog VFS inputs, deterministic execution,
-independent replay verification, and atomic guarded output publication. Existing
-RISC-V and ARM Linux guests provide the compatibility path while applications are
-ported. This first slice is a command runtime; a direct Wasm Linux kernel and
-transparent resumable Unix processes remain tracked work.
+The OS runs as pinned Chronolog reducers. Shared Linux machines use `vm/<name>`;
+bounded applications compiled directly to Wasm use `wasm/<name>`. Their signed
+commands are folded against the ordered VFS state, computed through the existing
+`chronolog:derive` pipeline, and applied atomically with selected drive outputs.
+An earlier edit to an input causes recomputation; an unrelated edit can reuse the
+same execution claim.
+
+Existing RISC-V and ARM guests provide Linux compatibility. The real direct-Wasm
+Linux kernel remains in the source-built continuation and preemption gates;
+general Unix processes and an accepted native Linux reducer profile remain work
+in progress.
 
 ```sh
 npm ci --ignore-scripts
 npm run check:wasm-apps
-npm run test:wasm-jobs
-npm run demo:wasm-job -- --mode upper --text 'hello direct Wasm'
+npm run test:wasm-commands
+npm run demo:wasm-command -- --mode upper --text 'hello reducer Wasm'
 ```
 
-The demo builds a real log, executes the checked-in C application, publishes its
-result, closes the executing session, and verifies the result from a fresh peer.
+The demo builds a real log, folds the checked-in C application as a command,
+applies its VFS output in the same fact, closes the author, and reproduces the
+state on a fresh executing peer.
 It needs no Linux image, Rust compiler, native emulator, or downloaded SDK.
 
-Read the [implementation plan and checklist](docs/WASM_PLAN.md),
+Read the [native reducer architecture and API](docs/NATIVE_REDUCERS.md),
+[implementation plan and checklist](docs/WASM_PLAN.md),
 [logical execution and continuation design](docs/WASM_SCHEDULER.md),
 [job API](packages/wasm-jobs/README.md), and
 [reproducible C build](packages/wasm-apps/README.md).

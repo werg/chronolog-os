@@ -1,4 +1,4 @@
-name: Direct Wasm jobs
+name: Direct Wasm reducer commands and jobs
 on:
   push:
   pull_request:
@@ -18,3 +18,7 @@ jobs:
       - run: npm run check:wasm-apps
       - run: npm run test:wasm-jobs
       - run: npm run demo:wasm-job -- --mode count --text 'hello direct Wasm'
+      - run: npm run test:wasm-commands
+      - run: node --test tests/machine-drive-reads.test.mjs
+      - run: node --test tests/os-builtins.test.mjs tests/sql-db.test.mjs
+      - run: npm run demo:wasm-command -- --mode count --text 'hello reducer Wasm'
