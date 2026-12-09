@@ -1,5 +1,39 @@
 # Bounded Wasm jobs over the Chronolog VFS
 
+## Commands inside the reducer
+
+The shared OS command path now runs through the `wasm/<name>` reducer. Use
+[`commands.mjs`](src/commands.mjs) to install a pinned Wasm program and submit its
+invocation together with its VFS output in one fact:
+
+~~~js
+import { bindWasmCommand, runWasmCommand } from './packages/wasm-jobs/src/commands.mjs'
+
+await bindWasmCommand(app, { name: 'filter', wasmBytes })
+const outcome = await runWasmCommand(app, {
+  name: 'filter',
+  args: ['chronolog-filter', '--upper'],
+  stdinPath: '/work/input.txt',
+  outputs: { stdout: '/work/output.txt' },
+})
+~~~
+
+The fold captures the files at the command's ordered position and calls upstream
+`chronolog:derive` with a pinned `wasi-proc-v1` descriptor. Reordered input edits
+are recomputed. Selected outputs and the command result settle atomically,
+using the signer's ordinary VFS permissions. Nonzero exits remain inspectable;
+traps or hard fuel exhaustion reject the command without replacing any file.
+
+Run `npm run test:wasm-commands` and `npm run demo:wasm-command`. See the
+[complete reducer API and trust model](../../docs/NATIVE_REDUCERS.md) for limits,
+file mounts, output selection, claims and cold replay.
+
+## Explicit immutable jobs
+
+The capture/execute/verify/adopt API below remains available for deliberately
+detached immutable jobs. The shared OS no longer requires that external
+orchestration for each command.
+
 This package runs applications compiled directly to Wasm alongside the existing
 Linux guests. It captures immutable inputs, computes a result, independently
 replays it, and publishes selected artifacts in one guarded log operation.

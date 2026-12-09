@@ -7,7 +7,7 @@ import { QuickJsSandbox } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogApplicationSession, LogService, LogSession } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { decodeUtf8, utf8 } from '../packages/os-runtime/src/bytes.mjs'
-import { bindOsTopics, ensureSqlTopic, getSqliteDriver, sqlErrorFrom, sqlExec, sqlQuery } from '../packages/os-runtime/src/db.mjs'
+import { bindOsTopics, ensureSqlTopic, getOsBuiltinRuntime, sqlErrorFrom, sqlExec, sqlQuery } from '../packages/os-runtime/src/db.mjs'
 import { decodeP9Message, encodeP9Message, P9_TYPE } from '../packages/virtio-9p/src/protocol.mjs'
 import { Virtio9pVfsBridge } from '../packages/virtio-9p/src/bridge.mjs'
 import { createOsTestSession } from './helpers.mjs'
@@ -279,18 +279,18 @@ test('SQL access per machine: read-only and off', async () => {
 })
 
 test('host helpers: ensureSqlTopic binds a database into a log made without one', async () => {
-  const sqliteDriver = await getSqliteDriver()
+  const builtins = getOsBuiltinRuntime()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'old-sandbox' })
   const genesis = await createLog(host, { creator: identity, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs'], order: 'arrival' }] })
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const sandbox = new QuickJsSandbox({ sqliteDriver })
+  const sandbox = new QuickJsSandbox({ builtins })
   const setup = new LogSession({ logId: genesis.logId, identity, host, domains: genesis.domains, modules: { cas, sandbox } })
   await setup.bootFromHost()
   await bindOsTopics(setup, cas, ['vfs'])
   sandbox.dispose()
 
-  const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0, sqliteDriver })
+  const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0, builtins })
   try {
     await app.sync()
     await assert.rejects(sqlQuery(app, { sql: 'SELECT 1' }), { code: 'db:no_database' })

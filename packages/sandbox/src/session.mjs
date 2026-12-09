@@ -22,7 +22,7 @@ import {
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { NativeBytesStore } from '@chronolog/records/native'
 import { bytesToHex, sha256Sync, utf8 } from '../../os-runtime/src/bytes.mjs'
-import { bindOsTopics, ensureSqlTopic, getSqliteDriver, isSqlTopic } from '../../os-runtime/src/db.mjs'
+import { bindOsTopics, ensureSqlTopic, getOsBuiltinRuntime, isSqlTopic } from '../../os-runtime/src/db.mjs'
 
 /** Topics a new sandbox log binds: its file system and its SQL database. */
 export const DEFAULT_OS_TOPICS = Object.freeze(['vfs', 'db'])
@@ -81,7 +81,7 @@ async function initializeFreshStore({ hostStore, appStore, stateFile, accountId,
   })
 
   const setupCas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const sandbox = new QuickJsSandbox({ sqliteDriver: await getSqliteDriver() })
+  const sandbox = new QuickJsSandbox({ builtins: getOsBuiltinRuntime() })
   try {
     const setup = new LogSession({
       logId: genesis.logId,
@@ -120,7 +120,7 @@ async function initializeFreshStore({ hostStore, appStore, stateFile, accountId,
     host,
     store: appStore,
     syncIntervalMs: 0,
-    sqliteDriver: await getSqliteDriver(),
+    builtins: getOsBuiltinRuntime(),
   })
   await app.sync()
   return { app, host, identity, genesis }
@@ -243,7 +243,7 @@ export async function openDurableOsSession({
       host,
       store: appStore,
       syncIntervalMs: 0,
-      sqliteDriver: await getSqliteDriver(),
+      builtins: getOsBuiltinRuntime(),
     })
     await app.sync()
     // Logs made before SQL topics existed get theirs on first open (the owner may bind topics).

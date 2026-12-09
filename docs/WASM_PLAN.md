@@ -8,7 +8,7 @@ as WebAssembly, without an ARM/RISC-V interpreter in that path. Keep reusable
 execution, derivation, view and effect primitives in upstream
 [`werg/chronolog`](https://github.com/werg/chronolog).
 
-The first implementation is a complete, bounded command transaction: capture a
+The original implementation is a complete, bounded command transaction: capture a
 filesystem view, execute a real C program compiled to Wasm, independently verify
 the computation, then atomically adopt selected outputs. This is useful before a
 direct Wasm kernel is ready. It is not a claim that the existing Linux image, a
@@ -19,6 +19,26 @@ It also uses Chronolog's native model for deterministic computation, immutable
 inputs, derived state and external effects. Browser workers, a Node service, and
 native hosts should execute the same pinned semantics. A faster native
 implementation is an optimization only after equivalence has been demonstrated.
+
+### The OS is a native reducer
+
+The shared OS follows the reducer contract now established on both repositories'
+main branches. `vm/<name>` is a durable machine reducer; a signed invocation
+calls `chronolog:derive` and the same fact's `vfs.applyFrom` part applies its
+writes. The native reducer is the application, not an external controller that
+copies a host-produced machine image into state.
+
+The [direct-Wasm command reducer](NATIVE_REDUCERS.md) brings the existing
+`wasi-proc-v1` execution profile onto this same path. It reads ordered input
+files, calls a pinned descriptor, and stages its selected outputs for the same
+atomic fact. Chronolog's derivation table, claim policy and verification barriers
+remain authoritative. The original captured-job API remains useful for explicit
+immutable jobs; it is not the target architecture for a shared OS.
+
+The real direct Linux kernel still needs an accepted continuation profile,
+bounded received-state admission and canonical input/time cuts. Its source-built
+experiments must join the same derivation pipeline after those gates pass.
+Raw host callbacks and a separate OS acceptance journal are not substitutes.
 
 ### Architectural decisions from review
 
@@ -37,6 +57,9 @@ implementation is an optimization only after equivalence has been demonstrated.
 6. Upstream interfaces may be refactored. Avoid an OS-specific parallel derivation
    engine, competing effect journal, or a permanent compatibility wrapper around
    an unsuitable core interface.
+7. Preserve the signed invocation across reordered inputs. A claim for old inputs
+   is recomputed against the ordered drive. All observations after a command's
+   own writes must still identify the original dependencies that reproduce them.
 
 The detailed continuation and liveness design is in
 [WASM_SCHEDULER.md](WASM_SCHEDULER.md). This document owns the migration roadmap;
@@ -107,8 +130,8 @@ external endpoint exactly-once.
 This avoids rebuilding a second networking/effect scheduler for the OS. Files,
 responses, stream chunks and readiness observations can be recorded once and
 consumed deterministically later. Host credentials remain outside snapshot memory.
-See upstream [effects](https://github.com/werg/chronolog/blob/eae67d8f1e5affec470e815024e8cfc366f35928/packages/peer-session/src/effect-delivery.ts)
-and [derivation verification](https://github.com/werg/chronolog/blob/eae67d8f1e5affec470e815024e8cfc366f35928/docs/DERIVATIONS.md).
+See upstream [effects](https://github.com/werg/chronolog/blob/b8781dde7df4528d8dce7340f99a27bedbac1fc4/packages/peer-session/src/effect-delivery.ts)
+and [derivation verification](https://github.com/werg/chronolog/blob/b8781dde7df4528d8dce7340f99a27bedbac1fc4/docs/DERIVATIONS.md).
 
 ### A bounded job needs input replay, not live-stack serialization
 
@@ -204,16 +227,17 @@ ancestors. Repeating the guard after an earlier update would incorrectly reject
 read-and-overwrite jobs. Stable operation identity and the adopted receipt slot
 prevent an exact retry from overwriting a later user edit.
 
-The wrapper verifies computation before signing adoption. The standard VFS reducer
+The explicit immutable-job wrapper verifies computation before signing adoption. The standard VFS reducer
 enforces authorization, guards and atomic writes; it does not intrinsically verify
 Wasm receipts. Another authorized VFS writer can bypass this wrapper. Consumers
 and effect adapters must independently verify a receipt before treating it as
-computation evidence. A future pinned process reducer/verifier can enforce this
-at the log binding itself.
+computation evidence. The newer [pinned command reducer](NATIVE_REDUCERS.md) now
+requests the computation during the fold and places its output in the same fact;
+its claims still pass the existing independent-verification barrier before release.
 
 ### Upstream integration
 
-[Upstream PR #32](https://github.com/werg/chronolog/pull/32) implements the process runner as a standard derivation
+[Upstream PR #32](https://github.com/werg/chronolog/pull/32), now merged, implements the process runner as a standard derivation
 profile, with a profile-scoped runner registry shared by direct evaluation and
 application sessions. A legacy `wasi-cas-v1` wildcard cannot handle another
 profile. The adapter binds invocation-affecting inputs, returns a structured CAS
@@ -223,7 +247,13 @@ That work also validates executable identity before jet selection/canonical
 fallback, including caller-buffer mutation across asynchronous dispatch, and
 preserves ordinary filenames in the runner's returned map. These are reusable
 core changes. The OS consumes them through the repository's existing
-vendored-package pin mechanism; landing and pin status are tracked in M1 below.
+vendored-package pin mechanism.
+
+[Upstream PR #33](https://github.com/werg/chronolog/pull/33) adds the pinned WASI
+descriptor to the existing reducer derivation table, carries its runtime identity
+in signed execution claims, and supports same-fact attestation through durable
+application submission. The OS command reducer consumes a clean package build of
+that published commit; `vendor/chronolog/PIN.json` records its exact provenance.
 
 Views expose verified finite computation prefixes and presentation. Autonomous
 execution belongs to a separate supervisor; neither a live-view callback nor a
@@ -444,12 +474,21 @@ exceeding the successful reference's 200,114 user units. A separately bound
 63,167,642-unit hard cap supports boot and the accepted spinner prefix, then
 rejects an oversized quantum without a successor; its predecessor still resumes.
 
-This finite shared-memory handshake does not close the private-memory
-endless-parent test above, forced USER/IRQ/RCU debug checks, nested signals,
-replacement exec or arbitrary thread stacks. The fixture clock advances on
-kernel reads; the production work/time/input-cut relationship is still P3.
-P1/P2 remain active. The [runtime contract](WASM_NATIVE_QUANTA.md) records the
-shared-ledger, complete-frame, cost and authority boundaries in detail.
+The subsequent [private-process gate](WASM_PRIVATE_PREEMPTION.md) closes the
+endless-parent finite-prefix case. The parent starts its call-free loop while the
+private child is incomplete; the child exits through Linux with status 7; the
+parent continues afterward. All 11 identity-bound semantic user-work cuts agree
+across schedules with 11, 114 and 117 machine pauses. Seven cold successors match
+complete retained state. The disabled-interruption control receives more user
+work but completes the child before the parent starts, correctly failing this
+ordered progress predicate. Changed frames/images/events and a genuine hard-cap
+failure publish no successor.
+
+Forced USER/IRQ/RCU debug checks, nested signals, replacement exec and arbitrary
+thread stacks remain open. The fixture clock advances on kernel reads; the
+production work/time/input-cut relationship is still P3. P1/P2 remain active.
+The [runtime contract](WASM_NATIVE_QUANTA.md) records the shared-ledger,
+complete-frame, cost and authority boundaries in detail.
 
 ### Paging and snapshots
 
@@ -471,8 +510,9 @@ not clone an external socket or rewind an already delivered request.
 ### Stage the integration at process boundaries
 
 Keep the current ISA Linux guest available for packages that have not been ported.
-Run direct Wasm commands beside it, using explicit versioned job APIs over the
-same VFS and logged effect boundary. This permits useful adoption package by
+Run direct Wasm commands beside it as pinned reducers over the same VFS and
+logged effect boundary. Explicit immutable-job APIs remain available when a
+detached result is intended. This permits useful adoption package by
 package without waiting for a source rebuild of the entire distribution.
 
 Do not silently substitute a bounded command where a caller expects arbitrary
@@ -541,7 +581,7 @@ recorded explicitly. Checked items below describe observed implemented behavior.
 
 | Priority | Work | Difficulty | Main uncertainty | Completion evidence |
 | --- | --- | --- | --- | --- |
-| P1 | Portable suspension and the Fuel/continuation contract | Very high | Hidden Wasm execution state and deterministic resumption inside ordinary code | Automatic yields, fresh-instance restoration, transparent logical preemption and complete state/host-effect accounting |
+| P1 | Portable suspension and the Fuel/continuation contract | Very high | General entry, signal/exec lifetimes and received-state admission after the private preemption fixture | Automatic yields, fresh-instance restoration, transparent logical preemption and complete state/host-effect accounting |
 | P2 | Direct Linux kernel/userspace architecture and ABI | Very high | Which real kernel/libc/loader/runtime combination fits P1 and Chronolog's effect boundary | Pinned source builds, executed ABI probes, a selected memory/syscall model, and a reproducible direct-Wasm kernel plus real userspace boot |
 | P3 | Shared observations, process concurrency and irreversible effects | Very high | Exactly which choices must be admitted, and how forks/cancellation invalidate work | Executable protocol/model tests covering stale input cuts, competing adopters, late facts, fork generations and delivery recovery |
 | P4 | Memory snapshots, dirty tracking and demand faults | High | Capturing direct Wasm stores and retrying/resuming without duplicated effects | Complete-state restore first, then changed-page equivalence and deterministic fault recovery with measured costs |
@@ -555,8 +595,8 @@ recorded explicitly. Checked items below describe observed implemented behavior.
 Remaining work stays ahead of completed experiments, in descending uncertainty:
 
 - [ ] Complete **transparent logical preemption qualification** beyond the
-  finite shared-memory handshake: the private-memory endless-parent prefix,
-  effective forced USER tracking and IRQ/RCU checks, and signal-handler reentry.
+  shared-memory handshake and private endless-parent prefix: effective forced
+  USER tracking and IRQ/RCU checks, and signal-handler reentry.
   Preserve the defined non-syscall register and return-to-user contract.
 - [ ] Extend the implemented persistent task slices and resumable interrupt
   frames through nested signals and image replacement. Preserve one hard cap
@@ -627,6 +667,12 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   duplicate events and invalid USER context. A budget-matched dispatch-disabled
   control stalls. Actual aggregate hard-cap exhaustion after valid execution
   publishes no successor, poisons the candidate and preserves a retryable seed.
+- [x] Qualify private-memory CPU-only child progress after an endless parent has
+  begun its call-free loop, the child's real Linux exit, and subsequent parent
+  progress. Bind finite semantic user-work cuts independently of checkpoint
+  schedules; compare 11 complete guest cuts and seven exact cold successors.
+  Reject the interruption-disabled control by the ordered progress predicate,
+  rather than final markers that can pass without interrupting the parent.
 
 ### P2 — direct Linux kernel and process ABI — active
 
@@ -661,14 +707,24 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
 
 - [ ] Specify input-cut selection and observation boundaries, including logical
   process time, admitted timer/readiness observations and late earlier facts.
-- [ ] Decide whether a pinned process reducer/verifier enforces receipt validity
-  at log adoption, beyond the existing job wrapper's independent verification.
+- [ ] Apply that same reducer boundary to an accepted resumable native Linux
+  descriptor, including legitimate predecessor ancestry and received state.
 - [ ] Fence adoption and release by process, branch, incarnation and predecessor;
   test competing workers, retries, cancellation and old-generation results.
 - [ ] Define shared files, IPC, thread/interleaving and effect-order semantics;
   record any scheduling choice that is not derived from the pinned input cut.
 - [ ] Validate external-delivery recovery and fork activation without cloning
   sockets, credentials or already-performed effects through a memory snapshot.
+- [x] Make bounded direct-Wasm execution part of the pinned reducer's fold,
+  through the existing derivation/claim pipeline, with command and VFS output
+  adopted in one signed fact. Retain the actual runtime identity on claims.
+- [x] Keep drive claim validity sound after local mutations: directory metadata
+  changes preserve child dependencies, listings use original inputs, and newly
+  observed allocated inodes bind the allocator.
+- [x] Submit commands through durable operation identities, retain same-fact
+  execution evidence, and return only the exact submission's finalized result.
+  Concurrent/reopened retries preserve the original write; atomic VFS refusals
+  report their actual settled reason and cannot return another command's output.
 
 ### P4 — paging and snapshots
 
@@ -735,14 +791,18 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
 - [x] Consume nine clean upstream packages with checked matching provenance.
 - [x] Verify profile isolation, invocation binding, complete result graphs and replay.
 
-The linked PRs remain open for review. Their merge state is distinct from the
+The original [OS PR #1](https://github.com/werg/chronolog-os/pull/1) and upstream
+PR #32 are merged. The native reducer integration is a separate review in
+upstream PR #33 and its linked OS companion. Review status is distinct from the
 implementation and verification checklist above.
 
 ## Validation and release strategy
 
-The initial lane has no dependency on a Linux image or emulator build. Run
-`npm run check:wasm-apps`, `npm run test:wasm-jobs`, and
-`npm run demo:wasm-job`. Rebuild with the pinned SDK to verify the committed module.
+The direct-Wasm lane has no dependency on a Linux image or emulator build. Run
+`npm run check:wasm-apps`, `npm run test:wasm-commands`, and
+`npm run demo:wasm-command`; the immutable-job compatibility lane remains
+`npm run test:wasm-jobs` and `npm run demo:wasm-job`. Rebuild with the pinned SDK to
+verify the committed module.
 The integration suite uses real Chronolog sessions and independently reopened
 stores; mocks do not establish atomicity, publication or CAS replay behavior.
 
