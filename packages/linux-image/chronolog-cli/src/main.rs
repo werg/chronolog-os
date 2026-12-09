@@ -1,5 +1,5 @@
 //! `chronolog`: Chronolog from inside Linux. The log's SQL database, topic queries, signing,
-//! effects, sessions.
+//! effects, sessions, shared machines, queues and live channels.
 //!
 //! A static binary (no interpreter, no dynamic loader) because process start-up dominates in an
 //! emulated guest: a call is one exec plus one 9P conversation with the host. Each control file
@@ -26,6 +26,13 @@ const USAGE: &str = "usage: chronolog COMMAND [ARGS]
   who                             interactive sessions on this machine
   sign MESSAGE [PURPOSE]          have the host sign MESSAGE (keys never enter the VM)
   effect DESTINATION [JSON]       release an external effect from the last settled write
+  vm NAME [--no-wait] COMMAND...  run COMMAND on the log's shared machine NAME, as you; prints its output
+  vm-result NAME OPERATION        the reply to an earlier `vm --no-wait`
+  queue push NAME [JSON]          append an item to the log's queue NAME
+  queue take NAME                 take the oldest free item (exactly one taker gets it); exit 1 if none
+  queue done NAME SEQ             finish an item you took
+  send CHANNEL [JSON] [--to KEY]  a live message on CHANNEL to everyone listening (or one device)
+  recv CHANNEL [--follow]         messages that arrived on CHANNEL since the last recv (JSON lines)
 ";
 
 const SQL_USAGE: &str = "usage: chronolog sql [OPTIONS] [SQL [PARAM...]]
@@ -330,6 +337,126 @@ fn json_arg(text: Option<&String>, what: &str) -> Res<Value> {
     }
 }
 
+// --- shared machines, queues, channels ----------------------------------------------------
+
+fn sleep_ms(ms: u64) {
+    std::thread::sleep(std::time::Duration::from_millis(ms));
+}
+
+/// Print a shared machine's reply and exit with its code.
+fn print_vm_reply(r: &Value) -> u8 {
+    print!("{}", r["stdout"].as_str().unwrap_or(""));
+    eprint!("{}", r["stderr"].as_str().unwrap_or(""));
+    let _ = io::stdout().flush();
+    r["exitCode"].as_i64().map(|c| c.clamp(0, 255) as u8).unwrap_or(1)
+}
+
+fn wait_vm(name: &str, operation: &str) -> Res<u8> {
+    let mut delay = 100;
+    loop {
+        let (r, _) = rpc_json("vm/result", &json!({ "name": name, "operationId": operation }))?;
+        if r["status"] == "done" {
+            return Ok(print_vm_reply(&r));
+        }
+        sleep_ms(delay);
+        delay = (delay * 3 / 2).min(1000);
+    }
+}
+
+fn cmd_vm(rest: &[String]) -> Res<u8> {
+    let usage = || usage_error("usage: chronolog vm NAME [--no-wait] COMMAND [ARG...]");
+    let name = rest.first().ok_or_else(usage)?;
+    let mut argv: Vec<String> = rest[1..].to_vec();
+    let no_wait = argv.first().map(String::as_str) == Some("--no-wait");
+    if no_wait {
+        argv.remove(0);
+    }
+    if argv.is_empty() {
+        return Err(usage());
+    }
+    let mut request = json!({ "name": name, "argv": argv });
+    if !io::stdin().is_terminal() && env::var("CHRONOLOG_VM_STDIN").as_deref() != Ok("0") {
+        let mut stdin = Vec::new();
+        let _ = io::stdin().read_to_end(&mut stdin);
+        if !stdin.is_empty() {
+            request["stdin"] = json!(String::from_utf8_lossy(&stdin));
+        }
+    }
+    let (asked, _) = rpc_json("vm/request", &request)?;
+    let operation = asked["operationId"].as_str().unwrap_or("").to_string();
+    if no_wait {
+        println!("{operation}");
+        return Ok(0);
+    }
+    wait_vm(name, &operation)
+}
+
+fn cmd_queue(rest: &[String]) -> Res<u8> {
+    let usage = || usage_error("usage: chronolog queue push NAME [JSON] | take NAME | done NAME SEQ");
+    let (op, name) = match (rest.first(), rest.get(1)) {
+        (Some(op), Some(name)) => (op.as_str(), name),
+        _ => return Err(usage()),
+    };
+    match op {
+        "push" => {
+            rpc_json("ipc/push", &json!({ "queue": name, "data": json_arg(rest.get(2), "the item")? }))?;
+            Ok(0)
+        }
+        "take" => {
+            let (r, _) = rpc_json("ipc/take", &json!({ "queue": name }))?;
+            if r["item"].is_null() {
+                return Ok(1);
+            }
+            println!("{}", r["item"]);
+            Ok(0)
+        }
+        "done" => {
+            let seq: u64 = rest.get(2).and_then(|t| t.parse().ok()).ok_or_else(usage)?;
+            rpc_json("ipc/done", &json!({ "queue": name, "seq": seq }))?;
+            Ok(0)
+        }
+        _ => Err(usage()),
+    }
+}
+
+fn cmd_send(rest: &[String]) -> Res<u8> {
+    let usage = || usage_error("usage: chronolog send CHANNEL [JSON] [--to KEY]");
+    let channel = rest.first().ok_or_else(usage)?;
+    let mut data = Value::Null;
+    let mut to = Value::Null;
+    let mut i = 1;
+    while i < rest.len() {
+        if rest[i] == "--to" {
+            to = json!(rest.get(i + 1).ok_or_else(usage)?);
+            i += 2;
+        } else {
+            data = json_arg(Some(&rest[i]), "the message")?;
+            i += 1;
+        }
+    }
+    rpc_json("ipc/send", &json!({ "channel": channel, "data": data, "to": to }))?;
+    Ok(0)
+}
+
+fn cmd_recv(rest: &[String]) -> Res<u8> {
+    let channel = rest.first().ok_or_else(|| usage_error("usage: chronolog recv CHANNEL [--follow]"))?;
+    let follow = rest.iter().any(|a| a == "--follow" || a == "-f");
+    loop {
+        let (r, _) = rpc_json("ipc/recv", &json!({ "channel": channel }))?;
+        let messages = r["messages"].as_array().cloned().unwrap_or_default();
+        for m in &messages {
+            println!("{m}");
+        }
+        let _ = io::stdout().flush();
+        if !follow {
+            return Ok(0);
+        }
+        if messages.is_empty() {
+            sleep_ms(200);
+        }
+    }
+}
+
 fn run(args: &[String]) -> Res<u8> {
     let cmd = args.first().map(String::as_str).unwrap_or("help");
     let rest = args.get(1..).unwrap_or(&[]);
@@ -366,6 +493,14 @@ fn run(args: &[String]) -> Res<u8> {
             println!("{text}");
             Ok(0)
         }
+        "vm" => cmd_vm(rest),
+        "vm-result" => match (rest.first(), rest.get(1)) {
+            (Some(name), Some(op)) => wait_vm(name, op),
+            _ => Err(usage_error("usage: chronolog vm-result NAME OPERATION")),
+        },
+        "queue" => cmd_queue(rest),
+        "send" => cmd_send(rest),
+        "recv" => cmd_recv(rest),
         "help" | "-h" | "--help" => {
             print!("{USAGE}");
             Ok(0)
