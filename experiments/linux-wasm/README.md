@@ -199,7 +199,7 @@ work, while preserving separate per-task work counters.
 ## Restore automatic fuel stops in kernel and user code
 
 Use the native compiler from a clean `werg/chronolog` checkout at
-`d6f7aa95b58aac78616818e68c0e44e203a193cc`, with its declared
+`10049dc2fda6d65320704ec5a0d404fa96f80014`, with its declared
 `pnpm@10.12.4` dependencies installed using
 `pnpm install --frozen-lockfile --ignore-scripts`.
 Pass that checkout's own Binaryen copy so the normalizer and
@@ -250,14 +250,18 @@ unwind/rewind, private buffer clearing, reconstruction, hashing and serializatio
 have separate fixture bounds and still need full production cost qualification.
 The test gives offline preparation a 900-second watchdog and execution a separate
 300-second watchdog; these host test limits do not enter guest time or state.
+The harness keeps selected full checkpoints on disk and compares complete
+successor hashes after releasing each executor. This retains the restoration
+checks while avoiding simultaneous copies of many large memory images.
 
 The source-pinned image and internally generated snapshots are trusted test
 inputs. General signal/exec state, arbitrary received modules/checkpoints and an
 accepted Linux derivation profile remain outside this gate.
 
 The [source and continuation CI lane](../../.github/workflows/linux-wasm.yml)
-runs the source build, both native application boots and all five continuation
-probes on a fresh Ubuntu runner. The automatic lane checks out the exact upstream
+runs the source build, both native application boots, all five baseline continuation
+probes and the separate logical-preemption gate on a fresh Ubuntu runner.
+The automatic lane checks out the exact upstream
 compiler commit, installs its frozen dependency set and uses
 `compiler-provenance.mjs` to record and recheck clean source and consumed input
 hashes. The production OS vendor pin is separate. CI retains build records and
@@ -270,13 +274,15 @@ also passed the fourth restoration gate. The
 [automatic CI record](automatic-ci-observed-result.json) identifies the successful
 [all-five-gate run](https://github.com/werg/chronolog-os/actions/runs/48307128771).
 Its complete 115,586-byte automatic observation, reconstructed from the job log,
-matches the local record exactly, including prepared modules and selected fresh
-snapshot hashes. This proves the recorded experiment's reproduction, not guest
-preemption or admission of arbitrary received modules/checkpoints.
+matches [the observation at that exact revision](https://github.com/werg/chronolog-os/blob/6b304084b81c5546efee156bd95f3f6e6bb64a53/experiments/linux-wasm/automatic-observed-result.json),
+including prepared modules and selected fresh snapshot hashes. New host/recipe
+bindings are recorded separately by subsequent gate runs. This earlier result
+establishes reproduction of its recorded experiment; guest scheduling and
+arbitrary received-state admission have their own acceptance gates.
 
 ## Build the separate user-interrupt kernel candidate
 
-The next hard gate is [transparent logical preemption](../../docs/WASM_PREEMPTION.md).
+The next hard gate is complete [logical preemption qualification](../../docs/WASM_PREEMPTION.md).
 The separate [kernel patch](preemption-kernel.patch) adds the `interrupt_user`
 entry and explicit user/kernel boundary discipline. Its
 [source lock](preemption-source-lock.json) binds the exact base commit, patch,
@@ -298,12 +304,74 @@ The [observed build](preemption-kernel-observed-result.json) produced a
 5,897,157-byte kernel with SHA-256
 `d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c`.
 The module exports `interrupt_user`; source cleanliness and embedded section
-inputs were checked before publication. **Runtime preemption has not been
-executed or qualified.** The observed configuration has user context tracking
-disabled. The resumable host integration, parent-spins/child-progresses test,
-dispatch-disabled negative control, forced-tracking debug build and signal/exec
-tests remain open. This candidate is separate from the frozen kernel, automatic
-runtime and successful CI evidence above.
+inputs were checked before publication. A fresh source/SDK/output build reproduced
+this kernel exactly for the runtime gate below. The observed configuration has
+user context tracking disabled; forced-tracking debug execution and general
+signal/exec behavior still need qualification. This kernel remains separate from
+the unpatched baseline artifact and its earlier CI evidence.
+
+## Schedule CPU-only user code through real Linux interruptions
+
+Prepare the ordinary C shared-memory parent/child fixture against the reviewed
+kernel, then run its continuation gate with the same clean upstream checkout:
+
+```sh
+node experiments/linux-wasm/kernel-preemption-fixture.mjs \
+  --work ../linux-wasm-preemption-spike \
+  --base-work /absolute/path/outside/chronolog-os/linux-wasm-spike \
+  --sdk /absolute/path/to/wasi-sdk-25.0-x86_64-linux
+node experiments/linux-wasm/kernel-preemption-continuation.mjs \
+  --work ../linux-wasm-preemption-spike \
+  --binaryen /absolute/path/to/chronolog/node_modules/binaryen/index.js \
+  --compiler /absolute/path/to/chronolog/tools/prototypes/compile-native-wasm-continuation.ts \
+  --chronolog /absolute/path/to/chronolog
+```
+
+The named fixture uses the same compiler, normalizer and host as the baseline;
+its audit pins the reviewed kernel, CPU-loop program, initializer, source/patch
+trees, build records, ABI and toolchain. The user program imports only the Linux
+syscall interface and its shared memory. The wait loops themselves contain no
+syscall, sleep or yield. A completed handshake requires both contexts to run.
+
+One shared machine ledger charges the standard guest instruction costs, host
+operations, constructors and declared image work. The upstream work helper
+persists each task's 100,000-unit user slice across machine pauses. An exhausted
+slice enters `interrupt_user`; due timers and Linux's scheduler choose whether
+to switch tasks. The host frame carries the exact event through nested kernel
+pauses and scheduler waits, and acknowledges the slice only on a real return.
+It checks the pinned USER-context field and both host/kernel image generations.
+
+The gate compares complete guest memories, original mutable globals, depth,
+task/image identities, clock observations, host state and per-task work across
+two machine-pause schedules. Seven selected retained/fresh transitions compare
+the exact complete serialized successor. Corruption controls remove an interrupt
+frame, change a host image, repeat an event, change kernel exec generation or
+clear the USER-context bit; the failed candidate must reject publication.
+
+The dispatch-disabled control keeps the original hard policy, runs at least
+64 quanta and at least the successful reference's user work, and must remain in
+one CPU-only wait loop without completing the handshake. A separate smaller-cap
+machine first boots and reproduces that successful spinner prefix, then runs
+with a soft allowance equal to its hard cap. Restoration overhead plus real guest
+work must exhaust the cap before a soft checkpoint, publish no successor and
+leave the saved predecessor available for a successful cold retry.
+
+The [passed observation](preemption-observed-result.json) records two interrupt
+entries/returns, seven exact cold successors and the same guest result under
+147-pause and 125-pause schedules. The disabled case used 529,298 user units
+against the successful reference's 200,114 and stayed stalled. The separate
+63,167,642-unit hard-cap control failed atomically after valid progress and
+successfully retried its predecessor. Source and prepared-module hashes, complete
+build records, runtime policies and each qualification flag are included.
+
+These are finite, source-audited experiments. The shared-memory handshake does
+not close the stronger private-memory endless-parent finite-prefix test in
+[WASM_PREEMPTION.md](../../docs/WASM_PREEMPTION.md), forced context tracking,
+signals, replacement exec, general pthread/TLS stacks or received-state admission.
+The clock advances deterministically on kernel clock reads; production clock and
+input-admission semantics remain P3 work. Full images and bounded diagnostic
+traces remain P4 work. The [runtime contract](../../docs/WASM_NATIVE_QUANTA.md)
+separates these limits from the future accepted derivation/adoption boundary.
 
 ## Artifact and source boundary
 
@@ -353,11 +421,16 @@ architecture document.
 | `kernel-user-{transform,host,continuation}.mjs` | Pinned native C image and actual Linux `wait4` with resumable host frames and private clone. |
 | `user-continuation-observed-result.json` | Native user/syscall restoration observations and negative controls. |
 | `kernel-auto-{transform,host,continuation}.mjs` | Automatic native kernel/user metering, one shared hard cap and exact reconstruction at instruction safe points. |
+| `kernel-auto-config.mjs` | Shared source-backed boot configuration, clock policy and fixture-specific initializer identity. |
 | `automatic-observed-result.json` | Automatic stops, budget-independent guest state, persisted user work and hard-failure observations. |
 | `compiler-provenance.mjs` | Record/check the clean exact upstream compiler checkout and consumed CI inputs. |
+| `preemption-probe.c` | Ordinary shared-memory parent/child CPU wait loops with a Linux exit/wait handshake. |
+| `kernel-preemption-fixture.mjs` | Reproduce the pinned C application and initramfs against the reviewed kernel build. |
+| `kernel-preemption-continuation.mjs` | Persistent logical slices, nested interruption restoration, alternate machine schedules and a dispatch-disabled control. |
+| `preemption-observed-result.json` | Passed CPU-loop scheduling/restoration, budget-matched stalling and genuine hard-exhaustion evidence with explicit qualification limits. |
 | `ci-observed-result.json` | Independent source-build and first-three-restoration-gate CI reproduction. |
 | `automatic-ci-observed-result.json` | Exact revision, job/artifact identity and full automatic-observation reproduction on a fresh CI host. |
-| `preemption-source-lock.json`, `preemption-kernel.patch` | Separately pinned user-interrupt source candidate; runtime qualification remains open. |
+| `preemption-source-lock.json`, `preemption-kernel.patch` | Separately pinned user-interrupt source candidate; the finite CPU-loop gate passes, with broader runtime qualification still open. |
 | `kernel-preemption-build.mjs` | Fresh source/SDK/output build with exact patched-tree and artifact validation. |
 | `preemption-kernel-observed-result.json` | Build and opcode inventory evidence, explicitly without executed preemption. |
 | `preemption-kernel-NOTICE.md`, `licenses/` | Kernel patch licensing and verbatim upstream license texts. |

@@ -1,11 +1,12 @@
-# Transparent logical preemption: next native Linux gate
+# Transparent logical preemption: native Linux qualification
 
-**Status: kernel source candidate built; runtime preemption remains unimplemented and
-unqualified.** The automatic native-continuation experiment establishes bounded execution
-and portable suspension of the selected kernel and C application. It does not yet make Linux
-preempt a user process that never calls the kernel. The separate source patch below compiles
-and exports `interrupt_user`; its runtime integration and acceptance tests remain open. The
-frozen automatic-continuation scripts and their evidence are unchanged.
+**Status: the source-built shared-memory CPU-loop gate passed; general entry/debug,
+private endless-parent and signal/exec qualification remain open.** The baseline automatic-continuation experiment
+establishes bounded execution and portable suspension of the selected kernel and C
+application. The separate source patch compiles and exports `interrupt_user`. The shared
+adapter now drives this entry from persistent logical task slices and preserves its nested
+kernel continuation. Source builds, individual runtime fixtures and full architecture
+qualification remain distinct claims.
 
 ## Completed source/build prerequisite
 
@@ -34,6 +35,54 @@ runs with IRQs disabled, and the incoming syscall number/restart state are insta
 generic trace/audit entry. Compile-time assertions bind the host-visible task layout. These
 checks establish source/build properties, not executed scheduling or signal correctness.
 The patch and added kernel source carry the [Linux license notice](../experiments/linux-wasm/preemption-kernel-NOTICE.md).
+
+## Resumable runtime integration
+
+The [native quantum implementation](WASM_NATIVE_QUANTA.md) extends the same automatic
+adapter and upstream bytecode compiler used by the baseline fixture. It has one imported
+hard fuel ledger for every kernel/user instance and one persistent task-slice account per
+user context. The source-only upstream work helper tracks the existing instruction costs;
+it does not introduce another guest meter. Restoration and snapshot work charge the hard
+budget without spending the soft machine allowance.
+
+A user poll with an exhausted slice calls the published `interrupt_user` export. The host
+checks Linux CPU ownership, `current_task`, the kernel's actual USER-context byte and the
+executable generation before creating the event. The saved frame binds task, host image,
+kernel `exec_count`, event number, user-work position and dispatch phase. Rewind reenters
+that frame before completing the inner automatic or atomic-wait leaf. Only the true
+return-to-user postlude acknowledges the slice. An interrupt opportunity can return
+without switching tasks: due timer work and the Linux scheduler decide when to switch.
+
+The first runtime fixture uses `CLONE_VM` parent/child contexts and a finite shared-memory
+handshake whose wait loops contain no syscall or explicit yield. Its gate compares
+different machine checkpoint allowances, exact fresh-instance successors, pending user
+slices, nested kernel pauses and a parked scheduler frame. Original mutable globals,
+weighted depth, shared-memory identity and pending host state belong in those comparisons.
+A separately bound dispatch-disabled machine retains automatic pauses but must fail to
+complete the handshake within a fixed logical-work bound. The source, ABI, fixture and
+result are separate from the stronger private-memory endless-parent gate below.
+
+The runtime remains a conditional executor over audited code and internally produced
+snapshots. It is not an accepted Linux derivation profile or a received-state admission
+API. Signal callbacks, replacement exec and forced context-tracking validation require
+their own gates even though the kernel patch already establishes their intended boundaries.
+
+The [runtime observation](../experiments/linux-wasm/preemption-observed-result.json)
+records the passed gate and exact consumed source/compiler identities:
+
+| Check | Observed result |
+| --- | --- |
+| CPU-only dependency | Child spun 13,332 times before the handshake completed; the parent received Linux exit status 7 and powered off successfully. |
+| Interrupt frames | Two entered, two returned, two acknowledgments; all belong to the child task. The parent's spin counter stayed zero, so this is not the endless-parent test. |
+| Machine schedules | `[16384, 32768, 8192]` gave 147 pauses; `[32768, 12288]` gave 125. Complete guest projection and per-task work/slices matched. |
+| Fresh restoration | Seven retained/cold successor comparisons matched exactly, including nested interruption and scheduler-wait paths. |
+| Disabled entry | 529,298 user units, exceeding the successful reference's 200,114; the parent-ready/result fields remained zero. |
+| Aggregate hard failure | A separately bound 63,167,642-unit cap supported valid boot/spinning, then failed without a successor. Capture/advance rejected the failed candidate; the saved predecessor resumed successfully. |
+| Corruption controls | Missing frame, changed host image, repeated event, changed kernel exec generation and cleared USER-context byte all rejected. |
+
+Different machine schedules legitimately have different image-work totals and
+checkpoint roots. The exact-successor claim uses the same predecessor and allowance;
+the cross-schedule claim uses the complete guest projection and scheduling state.
 
 ## The missing boundary
 
@@ -69,7 +118,7 @@ at that point.
 | `arch/wasm/kernel/syscall.c` | Make the saved-register meaning and return-to-user contract consistent with the new entry. Preserve syscall-specific exit work. |
 | `arch/wasm/kernel/signal.c` | Distinguish an interrupted syscall from ordinary user execution before deciding syscall restart; preserve nested register frames. |
 | Architecture entry helpers | Centralize the user/kernel boundary discipline and assertions; do not infer execution mode from stale syscall fields. |
-| Probe host adapter — still open | Add a resumable poll-dispatch frame, a deterministic guest-slice policy, and executable-generation checks. |
+| Probe host adapter | Preserve a resumable poll-dispatch frame, a persistent guest-slice policy, and executable-generation checks; qualify each supported runtime fixture. |
 
 The intended user-interrupt sequence is:
 
@@ -130,11 +179,11 @@ checkpoint frequency must not change guest interrupts, virtual time, scheduling 
 application results. No application yield call, external client tick, or fact per logical
 slice is required: these transitions derive from the prior state and fixed execution policy.
 
-The poll import needs a resumable frame containing at least task ID, image generation, event
+The poll import uses a resumable frame containing at least task ID, image generation, event
 ID/cause, dispatch phase, and any deferred postlude. During rewind it must recreate the nested
-IRQ invocation until reaching the actual saved wait or automatic-stop leaf. The current
-automatic adapter assumes a rewound poll is that leaf and immediately completes it; that
-assumption is insufficient when a poll itself enters an IRQ handler that later blocks.
+IRQ invocation until reaching the actual saved wait or automatic-stop leaf. Treating every
+rewound poll as that leaf is insufficient when the poll itself entered an IRQ handler that
+later blocked. The adapter now distinguishes the outer interruption frame from the leaf.
 
 Charge the original user block and event creation once. Do not redeliver the interrupt or
 repeat postludes during Asyncify unwind/rewind. Preserve `activeInvocation` independently of
@@ -175,16 +224,26 @@ successor.
 
 The remaining work is ordered by uncertainty, with completed prerequisites last:
 
-- [ ] Implement and execute resumable user-poll → IRQ → scheduler integration,
-  including the call-free parent/child progress test and its dispatch-disabled control.
-- [ ] Match fixed logical-event prefixes across machine budgets and fresh restores;
-  reject lost frames, duplicate delivery, changed image generations and failed successors.
+- [ ] Extend the implemented resumable user-poll → IRQ → scheduler integration to
+  the private-memory endless-parent finite-prefix test and its dispatch-disabled control.
+- [ ] Match that stronger fixture's fixed logical-event prefixes across machine
+  budgets and fresh restores, preserving private memory and continued parent progress.
 - [ ] Qualify effective user-context tracking and IRQ/RCU entry checks in a separate
   debug build; then cover signal reentry and complete exec/exit retirement.
-- [ ] Reproduce the patched kernel independently and qualify the complete runtime cost/profile.
+- [ ] Qualify the complete runtime cost/profile and received-state admission.
 - [x] Pin and independently review the kernel entry patch and its complete source tree.
 - [x] Build the separate kernel with the pinned SDK; verify its export, source cleanliness,
-  artifact identity and custom sections. Preserve the earlier automatic experiment unchanged.
+  artifact identity and custom sections. Reproduce the exact artifact from fresh source,
+  SDK extraction and output directories. Preserve baseline prepared bytes and guest
+  behavior, and retain its earlier revision-bound CI evidence.
+- [x] Execute the finite shared-memory CPU-loop handshake through real Linux
+  interruption, with persistent task slices and once-only completed-return postludes.
+- [x] Match seven complete retained/cold successors and two machine-pause schedules,
+  including nested interrupt pauses and an actual parked scheduler frame.
+- [x] Reject missing frames, duplicate events, changed host/kernel image generations
+  and invalid USER context. A work-matched dispatch-disabled control remains stalled.
+- [x] Exhaust a separately bound aggregate cap after valid progress, reject all
+  publication and further use of that candidate, and resume the saved predecessor.
 
 The observed candidate build does not enable user context tracking. Wasm also does not select
 `HAVE_CONTEXT_TRACKING_USER`; adding `CONFIG_CONTEXT_TRACKING_USER_FORCE=y` to a fragment

@@ -20,10 +20,10 @@ permissions:
 jobs:
   source-build-and-bootstrap:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       # Experimental source compiler; production vendor packages keep their own pin.
-      CHRONOLOG_NATIVE_COMPILER_REV: d6f7aa95b58aac78616818e68c0e44e203a193cc
+      CHRONOLOG_NATIVE_COMPILER_REV: 10049dc2fda6d65320704ec5a0d404fa96f80014
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -91,6 +91,25 @@ jobs:
           --work "$RUNNER_TEMP/linux-wasm-spike"
           --binaryen "$PWD/.native-compiler/node_modules/binaryen/index.js"
           --compiler "$PWD/.native-compiler/tools/prototypes/compile-native-wasm-continuation.ts"
+      - name: Build the source-pinned logical user scheduling variant
+        run: >-
+          node experiments/linux-wasm/kernel-preemption-build.mjs
+          --work "$RUNNER_TEMP/linux-wasm-preemption"
+          --source "$RUNNER_TEMP/linux-wasm-spike/tombl-linux"
+          --sdk-archive "$RUNNER_TEMP/wasm-toolchain/wasi-sdk-25.0-x86_64-linux.tar.gz"
+      - name: Build the CPU-only scheduling fixture against the reviewed kernel
+        run: >-
+          node experiments/linux-wasm/kernel-preemption-fixture.mjs
+          --base-work "$RUNNER_TEMP/linux-wasm-spike"
+          --work "$RUNNER_TEMP/linux-wasm-preemption"
+          --sdk "$RUNNER_TEMP/wasm-toolchain/wasi-sdk-25.0-x86_64-linux"
+      - name: Schedule CPU-only native user code and restore its Linux interruption
+        run: >-
+          node experiments/linux-wasm/kernel-preemption-continuation.mjs
+          --work "$RUNNER_TEMP/linux-wasm-preemption"
+          --binaryen "$PWD/.native-compiler/node_modules/binaryen/index.js"
+          --compiler "$PWD/.native-compiler/tools/prototypes/compile-native-wasm-continuation.ts"
+          --chronolog "$PWD/.native-compiler"
       - name: Verify the compiler checkout and consumed inputs stayed unchanged
         if: always() && steps.compiler_provenance.outcome == 'success'
         run: >-
@@ -109,3 +128,5 @@ jobs:
             ${{ runner.temp }}/linux-wasm-spike/*-result.json
             ${{ runner.temp }}/linux-wasm-spike/result-built.json
             ${{ runner.temp }}/linux-wasm-spike/*.log
+            ${{ runner.temp }}/linux-wasm-preemption/*-result.json
+            ${{ runner.temp }}/linux-wasm-preemption/*.log

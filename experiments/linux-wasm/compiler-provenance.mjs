@@ -32,6 +32,7 @@ const files = {}
 for (const path of [
   'pnpm-lock.yaml',
   'tools/prototypes/compile-native-wasm-continuation.ts',
+  'tools/prototypes/continuation-work.mjs',
   'packages/materializer/src/wasm-instrumentation.ts',
   'node_modules/binaryen/index.js',
 ]) {

@@ -275,8 +275,8 @@ omitting the saved syscall frame fails. The
 also verifies Linux VFS operations and private parent/child memory.
 
 The automatic experiment below now suspends the selected real kernel/user code.
-Transparent guest preemption, complete signal/exec and resource semantics, and the
-accepted Chronolog execution profile remain open gates. The port's original atomic
+Complete user-interrupt/debug qualification, signal/exec and resource semantics,
+and the accepted Chronolog execution profile remain open gates. The port's original atomic
 waits retain worker stacks. `cpus: 1`
 does not remove those stacks, shared kernel state, clocks, or asynchronous
 device activity.
@@ -369,8 +369,8 @@ semantic host costs; transformation, unwind/rewind, reconstruction, hashing and
 serialization still need complete production cost qualification.
 
 These are source-pinned experiments with internally produced snapshots, not an
-accepted Linux derivation profile or received-input admission API. Transparent
-logical preemption, complete signal/exec state and full engine qualification
+accepted Linux derivation profile or received-input admission API. General
+logical preemption across signal/exec boundaries and full engine qualification
 remain hard gates. Explicit-state services may use a simpler entry model later,
 but do not substitute for this ordinary-code requirement.
 
@@ -396,7 +396,28 @@ before dispatching its recipient. An injected `sched_yield` can test the path,
 but its syscall/accounting behavior is not transparent timer preemption; the
 production architecture needs a defined user entry, including from signal handlers.
 
-The [next preemption gate](WASM_PREEMPTION.md) specifies that entry against the
+The upstream [shared work meter](https://github.com/werg/chronolog/blob/codex/wasi-process-derivations/docs/WASM_SHARED_WORK.md)
+now implements that accounting separation for multi-instance experiments. It
+consumes the existing bytecode charges, persists each task's spent slice and
+pending request, and requires an explicit acknowledgment after guest scheduling
+entry returns. Restoration and snapshot preparation spend the hard cap without
+spending the soft allowance, preventing a large image from forcing repeated
+zero-work pauses. Generated tests and a bounded TLA+ model check conservation
+and reject refilling the cap per instance or the slice per checkpoint.
+
+The [native quantum adapter](WASM_NATIVE_QUANTA.md) binds this helper, the exact
+kernel/user programs, the architecture's user-entry layout and the overhead
+schedule. A scheduling frame binds task, image, kernel exec generation, event
+number and user-work position. It resumes the recorded inner kernel operation
+before resolving its saved automatic or atomic-wait leaf. Image-work costs are
+declared logical charges, not proof of bounded adversarial decoding or host RAM.
+For the same predecessor and allowance, complete retained/cold successors must
+match. Different allowance schedules compare the guest result and scheduling
+state; checkpoint counts, restoration overhead and full roots can differ. The
+production profile must select canonical frontiers and input-admission cuts
+independently of incidental host evaluation chunks.
+
+The [preemption qualification plan](WASM_PREEMPTION.md) specifies that entry against the
 selected kernel source. It must distinguish ordinary user interruption from
 saved syscall state, preserve IRQ/RCU and image-generation lifetimes, and make
 poll-triggered kernel reentry resumable. Its finite-prefix test requires a child
@@ -408,9 +429,27 @@ tracking is part of qualification, because the current configuration can mask
 incorrect user/kernel transitions. A separately pinned
 [kernel entry patch now builds](../experiments/linux-wasm/preemption-kernel-observed-result.json)
 and exports `interrupt_user`, with source/tree/tool provenance and reviewed entry
-ordering. Its current configuration has user context tracking disabled. Runtime
-preemption, the finite-prefix test, signals/exec and debug qualification remain
-open; the source-build result does not close those execution gates.
+ordering. Its current configuration has user context tracking disabled.
+
+The [shared-memory CPU-loop runtime gate](../experiments/linux-wasm/preemption-observed-result.json)
+now passes against that exact reviewed kernel. A callback-cloned child spins
+13,332 times while the parent has not yet run; two real user-interrupt frames
+allow the Linux-selected tasks to complete their handshake, exit/wait status 7
+and machine poweroff. Each frame returns and acknowledges its slice once.
+Seven selected cold transitions reproduce exact complete successors. Two soft
+allowance schedules produce 147 and 125 pauses with identical guest memories,
+original globals, depth, task identity, host observations and task-slice state.
+Disabling the entry leaves the handshake stalled after 529,298 user units,
+exceeding the successful reference's 200,114 user units. A separately bound
+63,167,642-unit hard cap supports boot and the accepted spinner prefix, then
+rejects an oversized quantum without a successor; its predecessor still resumes.
+
+This finite shared-memory handshake does not close the private-memory
+endless-parent test above, forced USER/IRQ/RCU debug checks, nested signals,
+replacement exec or arbitrary thread stacks. The fixture clock advances on
+kernel reads; the production work/time/input-cut relationship is still P3.
+P1/P2 remain active. The [runtime contract](WASM_NATIVE_QUANTA.md) records the
+shared-ledger, complete-frame, cost and authority boundaries in detail.
 
 ### Paging and snapshots
 
@@ -515,13 +554,13 @@ recorded explicitly. Checked items below describe observed implemented behavior.
 
 Remaining work stays ahead of completed experiments, in descending uncertainty:
 
-- [ ] Implement **transparent logical preemption of ordinary user code** through
-  a defined kernel user-interrupt entry, including correct IRQ/context tracking,
-  non-syscall register state and signal-handler reentry. A CPU-bound loop must
-  yield to another runnable process without an application syscall or tick fact.
-- [ ] Connect persistent per-process slices and pending preemption requests to
-  that entry; preserve guest scheduling across machine pauses, nested signals and
-  image replacement. Keep one hard transition cap through clone and exec.
+- [ ] Complete **transparent logical preemption qualification** beyond the
+  finite shared-memory handshake: the private-memory endless-parent prefix,
+  effective forced USER tracking and IRQ/RCU checks, and signal-handler reentry.
+  Preserve the defined non-syscall register and return-to-user contract.
+- [ ] Extend the implemented persistent task slices and resumable interrupt
+  frames through nested signals and image replacement. Preserve one hard cap
+  through clone and exec, and retire all old-generation frames on replacement.
 - [ ] Complete the selected kernel/user state inventory: live frames/operands,
   all memories/globals, tables, segment/drop state, runtime metadata, pending
   compilation/exec/signal state, and host resources. Reject any unsupported state.
@@ -570,8 +609,24 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   including prepared modules and selected fresh-instance snapshot hashes; retain
   [the exact CI revision and evidence](../experiments/linux-wasm/automatic-ci-observed-result.json).
 - [x] Build a separately pinned, reviewed kernel user-interrupt entry candidate
-  with explicit user/kernel boundaries and source/artifact provenance. This is
-  a source-build prerequisite; transparent preemption and debug execution remain open.
+  with explicit user/kernel boundaries and source/artifact provenance; reproduce
+  the exact artifact from fresh source, SDK extraction and output directories.
+- [x] Add reusable shared-work accounting with one hard cap across kernel, user,
+  host and image work, persistent task slices and explicit return acknowledgment.
+  Verify conservation across instance changes and machine pauses with generated
+  traces, a bounded model and the Node/Chromium determinism workload. Production
+  cost qualification and accepted Linux derivation integration remain open.
+- [x] Run a real Linux `CLONE_VM` parent/child CPU-loop handshake through the
+  reviewed `interrupt_user` entry, without application yield calls or tick facts.
+  Preserve distinct instance/control state over one shared user-memory identity.
+- [x] Restore pending task slices, nested interrupt pauses and an actual parked
+  scheduler frame; compare seven complete retained/cold successors and two
+  different soft schedules, including original globals and persistent depth.
+  Acknowledge each interrupt only on its once-only real return.
+- [x] Reject missing interrupt frames, changed host/kernel image generations,
+  duplicate events and invalid USER context. A budget-matched dispatch-disabled
+  control stalls. Actual aggregate hard-cap exhaustion after valid execution
+  publishes no successor, poisons the candidate and preserves a retryable seed.
 
 ### P2 — direct Linux kernel and process ABI — active
 
@@ -594,7 +649,8 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   musl program using `posix_spawn` to run the existing filter source unchanged.
 - [x] Run the pinned raw C `/init` on one executor through real VFS operations,
   child creation/exit and `wait4`, replacing clone-copy worker transport with a
-  coherent direct copy. Signals, replacement exec and shared clone remain open.
+  coherent direct copy. Signals, replacement exec and general shared-memory
+  thread stacks remain open; the separate fixed `CLONE_VM` handshake now passes.
 - [x] Reproduce the exact source-built kernel on a fresh Ubuntu CI host, boot
   both native application profiles, and pass all five continuation gates through
   automatic kernel/user restoration; retain build records and logs.

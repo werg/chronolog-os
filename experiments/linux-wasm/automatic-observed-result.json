@@ -3,13 +3,17 @@
   "status": "passed",
   "programManifest": {
     "format": "chronolog-native-automatic-probe-programs/v1",
-    "recipeHash": "c1ce711fe57a44c1c4a07f3c6d541036beff7bbbc1a2fbf362e1b815df71b67c",
+    "recipeHash": "83d43a4d6693bfc54237176ca84344cdea5b15563b374ac9e309e092f663634b",
     "binaryenHash": "3c003d56ad65c2695964e47931825c6a92d4c55aef628e8e8812f69bb0981d71",
     "binaryenVersion": "123.0.0",
     "sourceHashes": {
       "kernel": "eb32452d41c9c4389fcfdebe7dc1f8abc397e0cf8153f0f3c80c4b64d8bd77a2",
       "user": "b30bee2391245399ce384804b0b36c90a6fc44a7b0191b9baa0a13a6ffea26c6",
       "initcpio": "f85882ad20d2d59721df09a858d060b38a05008c1e6d1928143718bad5169c06"
+    },
+    "fixture": {
+      "name": "native-user",
+      "userInitializerAddress": 1412
     },
     "compilerSources": [
       {
@@ -201,8 +205,8 @@
       }
     }
   },
-  "recipeSha256": "9d93e2d909c4592d92dfd834c0cc23e192f92119d0b0e7984b2511828fa523ca",
-  "hostAdapterSha256": "a035c0d5241a8f00c40310b217d4da53eef55e5d33580548d2db3705b3e60033",
+  "recipeSha256": "07a9928975bf072d39b8db1a9c0035f6b52f76a419ac181bd058232089803589",
+  "hostAdapterSha256": "7a303bb43fcb1b828609ec83bc1a4ff22deac47816c3617754af155189ec20d7",
   "deviceTreeSha256": "6dd26577fe8d977bb9dd7dc5c8cac8dee6fbbc4c18575a7d48c68d6e14c2c51a",
   "boot": {
     "maximumPages": 512,
@@ -1439,7 +1443,7 @@
     ],
     "consoleTail": "random: crng init done\nprintk: legacy bootconsole [earlycon0] enabled\nLinux version 7.1.5+ (chronolog@chronolog) (clang version 19.1.5-wasi-sdk (https://github.com/llvm/llvm-project ab4b5a2db582958af1ee308a790cfdb42bd24720), LLD 19.1.5 (https://github.com/llvm/llvm-project ab4b5a2db582958af1ee308a790cfdb42bd24720)) #1 SMP 1970-01-01T00:00:00Z\nHeap:\t(ptrval) -> (ptrval) = 22544\nStack:\t(ptrval) -> (ptrval) = 65536\nCore count: 1\nZone ranges:\n  Normal   [mem 0x0000000000000000-0x0000000001ffffff]\nMovable zone start for each node\nEarly memory node ranges\n  node   0: [mem 0x0000000000000000-0x0000000001ffffff]\nInitmem setup node 0 [mem 0x0000000000000000-0x0000000001ffffff]\nOn node 0, zone Normal: 512 pages in unavailable ranges\npercpu: max_distance=0x10000 too large for vmalloc space 0x0\npercpu: Embedded 1 pages/cpu s17972 r0 d47564 u65536\nKernel command line: console=hvc0 rdinit=/init panic=-1\nprintk: log buffer data + meta data: 131072 + 409600 = 540672 bytes\nDentry cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nInode-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nSorting __ex_table...\nBuilt 1 zonelists, mobility grouping off.  Total pages: 512\nmem auto-init: stack:all(zero), heap alloc:off, heap free:off\nSLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=1, Nodes=1\nrcu: Hierarchical RCU implementation.\nrcu: \tRCU restricting CPUs from NR_CPUS=64 to nr_cpu_ids=1.\nrcu: RCU calculated value of scheduler-enlistment delay is 10 jiffies.\nrcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=1\nNR_IRQS: 256\nIRQs enabled\nrcu: srcu_init: Setting srcu_struct sizes based on contention.\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns\nclocksource: wasm: mask: 0xffffffffffffffff max_cycles: 0x1cd42e4dffb, max_idle_ns: 881590591483 ns\nConsole: colour dummy device 80x25\npid_max: default: 32768 minimum: 301\nMount-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nMountpoint-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nVFS: Finished mounting rootfs on nullfs\nrcu: Hierarchical SRCU implementation.\nrcu: \tMax phase no-delay instances is 1000.\nsmp: Bringing up secondary CPUs ...\nsmp: Brought up 1 node, 1 CPU\nMemory: 26624K/32768K available (1792K reserved, 0K cma-reserved)\ndevtmpfs: initialized\nposixtimers hash table entries: 512 (order: 0, 6144 bytes, linear)\nfutex hash table entries: 256 (16384 bytes on 1 NUMA nodes, total 16 KiB, linear).\nNET: Registered PF_NETLINK/PF_ROUTE protocol family\npps_core: LinuxPPS API ver. 1 registered\npps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>\nPTP clock support registered\nclocksource: Switched to clocksource wasm\nNET: Registered PF_INET protocol family\nIP idents hash table entries: 8192 (order: 0, 65536 bytes, linear)\ntcp_listen_portaddr_hash hash table entries: 8192 (order: 1, 98304 bytes, linear)\nTable-perturb hash table entries: 65536 (order: 2, 262144 bytes, linear)\nTCP established hash table entries: 16384 (order: 0, 65536 bytes, linear)\nTCP bind hash table entries: 16384 (order: 3, 393216 bytes, linear)\nTCP: Hash tables configured (established 16384 bind 16384)\nUDP hash table entries: 2048 (order: 1, 114688 bytes, linear)\nNET: Registered PF_UNIX/PF_LOCAL protocol family\nUnpacking initramfs...\nworkingset: timestamp_bits=30 (anon: 26) max_order=9 bucket_order=0 (anon: 0)\nsquashfs: version 4.0 (2009/01/31) Phillip Lougher\nfuse: init (API version 7.45)\nio scheduler mq-deadline registered\nio scheduler kyber registered\nNET: Registered PF_VSOCK protocol family\nWarning: unable to open an initial console: -19\nThis architecture does not have kernel memory protection.\nRun /init as init process\nreboot: Power off not available: System halted instead\nhalt\n"
   },
-  "referenceSnapshotHash": "0d84eb1a132bbf661f4429c68b447e8174860369eea6078cf454ae93e66b47b1",
+  "referenceSnapshotHash": "d55f9df7a1c40f3377a67e2e6209d29504fdafbe31dde91e98e70e6e9c339d3e",
   "guestProjectionHash": "815c9bd689a0c639ada58bc2aaed5a5fa5277a981a812e077ca7da25a3c829b0",
   "controls": [
     {
@@ -2670,7 +2674,7 @@
         ],
         "consoleTail": "random: crng init done\nprintk: legacy bootconsole [earlycon0] enabled\nLinux version 7.1.5+ (chronolog@chronolog) (clang version 19.1.5-wasi-sdk (https://github.com/llvm/llvm-project ab4b5a2db582958af1ee308a790cfdb42bd24720), LLD 19.1.5 (https://github.com/llvm/llvm-project ab4b5a2db582958af1ee308a790cfdb42bd24720)) #1 SMP 1970-01-01T00:00:00Z\nHeap:\t(ptrval) -> (ptrval) = 22544\nStack:\t(ptrval) -> (ptrval) = 65536\nCore count: 1\nZone ranges:\n  Normal   [mem 0x0000000000000000-0x0000000001ffffff]\nMovable zone start for each node\nEarly memory node ranges\n  node   0: [mem 0x0000000000000000-0x0000000001ffffff]\nInitmem setup node 0 [mem 0x0000000000000000-0x0000000001ffffff]\nOn node 0, zone Normal: 512 pages in unavailable ranges\npercpu: max_distance=0x10000 too large for vmalloc space 0x0\npercpu: Embedded 1 pages/cpu s17972 r0 d47564 u65536\nKernel command line: console=hvc0 rdinit=/init panic=-1\nprintk: log buffer data + meta data: 131072 + 409600 = 540672 bytes\nDentry cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nInode-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nSorting __ex_table...\nBuilt 1 zonelists, mobility grouping off.  Total pages: 512\nmem auto-init: stack:all(zero), heap alloc:off, heap free:off\nSLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=1, Nodes=1\nrcu: Hierarchical RCU implementation.\nrcu: \tRCU restricting CPUs from NR_CPUS=64 to nr_cpu_ids=1.\nrcu: RCU calculated value of scheduler-enlistment delay is 10 jiffies.\nrcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=1\nNR_IRQS: 256\nIRQs enabled\nrcu: srcu_init: Setting srcu_struct sizes based on contention.\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns\nclocksource: wasm: mask: 0xffffffffffffffff max_cycles: 0x1cd42e4dffb, max_idle_ns: 881590591483 ns\nConsole: colour dummy device 80x25\npid_max: default: 32768 minimum: 301\nMount-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nMountpoint-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nVFS: Finished mounting rootfs on nullfs\nrcu: Hierarchical SRCU implementation.\nrcu: \tMax phase no-delay instances is 1000.\nsmp: Bringing up secondary CPUs ...\nsmp: Brought up 1 node, 1 CPU\nMemory: 26624K/32768K available (1792K reserved, 0K cma-reserved)\ndevtmpfs: initialized\nposixtimers hash table entries: 512 (order: 0, 6144 bytes, linear)\nfutex hash table entries: 256 (16384 bytes on 1 NUMA nodes, total 16 KiB, linear).\nNET: Registered PF_NETLINK/PF_ROUTE protocol family\npps_core: LinuxPPS API ver. 1 registered\npps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>\nPTP clock support registered\nclocksource: Switched to clocksource wasm\nNET: Registered PF_INET protocol family\nIP idents hash table entries: 8192 (order: 0, 65536 bytes, linear)\ntcp_listen_portaddr_hash hash table entries: 8192 (order: 1, 98304 bytes, linear)\nTable-perturb hash table entries: 65536 (order: 2, 262144 bytes, linear)\nTCP established hash table entries: 16384 (order: 0, 65536 bytes, linear)\nTCP bind hash table entries: 16384 (order: 3, 393216 bytes, linear)\nTCP: Hash tables configured (established 16384 bind 16384)\nUDP hash table entries: 2048 (order: 1, 114688 bytes, linear)\nNET: Registered PF_UNIX/PF_LOCAL protocol family\nUnpacking initramfs...\nworkingset: timestamp_bits=30 (anon: 26) max_order=9 bucket_order=0 (anon: 0)\nsquashfs: version 4.0 (2009/01/31) Phillip Lougher\nfuse: init (API version 7.45)\nio scheduler mq-deadline registered\nio scheduler kyber registered\nNET: Registered PF_VSOCK protocol family\nWarning: unable to open an initial console: -19\nThis architecture does not have kernel memory protection.\nRun /init as init process\nreboot: Power off not available: System halted instead\nhalt\n"
       },
-      "snapshotHash": "f48c263bced90c03ee77eb03fb4cbe180b81f710c57fedb40d9c0cd1844ae418"
+      "snapshotHash": "87d59cab8eebd4cee6f1c19b7ba596adae2aed10464072162e49a168f3ddf53e"
     },
     {
       "kind": "budget-variation",
@@ -3902,7 +3906,7 @@
         ],
         "consoleTail": "random: crng init done\nprintk: legacy bootconsole [earlycon0] enabled\nLinux version 7.1.5+ (chronolog@chronolog) (clang version 19.1.5-wasi-sdk (https://github.com/llvm/llvm-project ab4b5a2db582958af1ee308a790cfdb42bd24720), LLD 19.1.5 (https://github.com/llvm/llvm-project ab4b5a2db582958af1ee308a790cfdb42bd24720)) #1 SMP 1970-01-01T00:00:00Z\nHeap:\t(ptrval) -> (ptrval) = 22544\nStack:\t(ptrval) -> (ptrval) = 65536\nCore count: 1\nZone ranges:\n  Normal   [mem 0x0000000000000000-0x0000000001ffffff]\nMovable zone start for each node\nEarly memory node ranges\n  node   0: [mem 0x0000000000000000-0x0000000001ffffff]\nInitmem setup node 0 [mem 0x0000000000000000-0x0000000001ffffff]\nOn node 0, zone Normal: 512 pages in unavailable ranges\npercpu: max_distance=0x10000 too large for vmalloc space 0x0\npercpu: Embedded 1 pages/cpu s17972 r0 d47564 u65536\nKernel command line: console=hvc0 rdinit=/init panic=-1\nprintk: log buffer data + meta data: 131072 + 409600 = 540672 bytes\nDentry cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nInode-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nSorting __ex_table...\nBuilt 1 zonelists, mobility grouping off.  Total pages: 512\nmem auto-init: stack:all(zero), heap alloc:off, heap free:off\nSLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=1, Nodes=1\nrcu: Hierarchical RCU implementation.\nrcu: \tRCU restricting CPUs from NR_CPUS=64 to nr_cpu_ids=1.\nrcu: RCU calculated value of scheduler-enlistment delay is 10 jiffies.\nrcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=1\nNR_IRQS: 256\nIRQs enabled\nrcu: srcu_init: Setting srcu_struct sizes based on contention.\nclocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns\nclocksource: wasm: mask: 0xffffffffffffffff max_cycles: 0x1cd42e4dffb, max_idle_ns: 881590591483 ns\nConsole: colour dummy device 80x25\npid_max: default: 32768 minimum: 301\nMount-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nMountpoint-cache hash table entries: 16384 (order: 0, 65536 bytes, linear)\nVFS: Finished mounting rootfs on nullfs\nrcu: Hierarchical SRCU implementation.\nrcu: \tMax phase no-delay instances is 1000.\nsmp: Bringing up secondary CPUs ...\nsmp: Brought up 1 node, 1 CPU\nMemory: 26624K/32768K available (1792K reserved, 0K cma-reserved)\ndevtmpfs: initialized\nposixtimers hash table entries: 512 (order: 0, 6144 bytes, linear)\nfutex hash table entries: 256 (16384 bytes on 1 NUMA nodes, total 16 KiB, linear).\nNET: Registered PF_NETLINK/PF_ROUTE protocol family\npps_core: LinuxPPS API ver. 1 registered\npps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>\nPTP clock support registered\nclocksource: Switched to clocksource wasm\nNET: Registered PF_INET protocol family\nIP idents hash table entries: 8192 (order: 0, 65536 bytes, linear)\ntcp_listen_portaddr_hash hash table entries: 8192 (order: 1, 98304 bytes, linear)\nTable-perturb hash table entries: 65536 (order: 2, 262144 bytes, linear)\nTCP established hash table entries: 16384 (order: 0, 65536 bytes, linear)\nTCP bind hash table entries: 16384 (order: 3, 393216 bytes, linear)\nTCP: Hash tables configured (established 16384 bind 16384)\nUDP hash table entries: 2048 (order: 1, 114688 bytes, linear)\nNET: Registered PF_UNIX/PF_LOCAL protocol family\nUnpacking initramfs...\nworkingset: timestamp_bits=30 (anon: 26) max_order=9 bucket_order=0 (anon: 0)\nsquashfs: version 4.0 (2009/01/31) Phillip Lougher\nfuse: init (API version 7.45)\nio scheduler mq-deadline registered\nio scheduler kyber registered\nNET: Registered PF_VSOCK protocol family\nWarning: unable to open an initial console: -19\nThis architecture does not have kernel memory protection.\nRun /init as init process\nreboot: Power off not available: System halted instead\nhalt\n"
       },
-      "snapshotHash": "77896ad6083ee7d127c5cddfb16b2afab6fed705b9eff86422cece87b9cc89bf"
+      "snapshotHash": "45df35b65d46cb51dc901fb05c083ec0e1e4b2c9097dde11dfa9c96e1ddf87de"
     },
     {
       "kind": "ownership-transfer-window",
@@ -3919,8 +3923,8 @@
         ],
         "frames": []
       },
-      "checkpointHash": "94c594322de3411461ebe5e3e5278faa73f0e93e128195c6bd1900911c65959b",
-      "finalSnapshotHash": "d119179870968dbb038d0d994a2c74f6512f06c77d8ce466f0c6b8ab990dad76",
+      "checkpointHash": "49537addb87af6f36ed48f6748f82243f7594e928603f300d7bd42452b8f6745",
+      "finalSnapshotHash": "65ed29db8f19ca45b9ac0aa4329bdd473ff72856e0e20d79978b5af3ab8b60df",
       "userWorkAtCut": {}
     },
     {
@@ -3950,8 +3954,8 @@
           }
         ]
       },
-      "checkpointHash": "a8840708143a7183d2bf76796904a390e2e1b6a43fe3ee3f301e3c3236acaf9a",
-      "finalSnapshotHash": "da29cf19555dceee1af65c4e5d05c26ebdca79ff77d64a68bd2c7c8a3b408d28",
+      "checkpointHash": "0964898051a613a950e9eacd296aba40bc00e412b95f7b64da207b82dbac8343",
+      "finalSnapshotHash": "c5dbf90b0308073e15b31b7323ca1760e6a85f98d7a831de65c89a1a86b33552",
       "userWorkAtCut": {
         "1": {
           "fuel": {
@@ -4010,8 +4014,8 @@
           }
         ]
       },
-      "checkpointHash": "c7544220edec4ddeec7c93cd50ff6803e9526210bfa34769e8e542d293338fe8",
-      "finalSnapshotHash": "4366d1f7f9ec64d0bc1e4bf5cc9f6cb0b6dfb612cb6cdf9e96fe9bc16c6f08f3",
+      "checkpointHash": "a0439588607385c38d5b77f213f9353e08c1f493e17b606ea988420113f96423",
+      "finalSnapshotHash": "437aac5a554697cdf4e6b14ffd10f9d6ffe9c8c517526fe43754d20b6718b5b6",
       "userWorkAtCut": {
         "1": {
           "fuel": {
@@ -4053,8 +4057,8 @@
           }
         ]
       },
-      "checkpointHash": "de02b3b6c9cd577d9224358bdafb3d6bd0af67b5e6eb1379ed0a8c24cefa48d1",
-      "finalSnapshotHash": "af88c6e2e843a4b20c847c930dc26e636e4285047fbb87a8462e2e0e624a0b9e",
+      "checkpointHash": "775ea601a6572244aa1a93ee8982f9a8151281cbedafe4058a9e852c6093e9ca",
+      "finalSnapshotHash": "f6632f0cc735cfe868a4af9cb4805e497e9c33fbe7e1464eba9f8ed96b820520",
       "userWorkAtCut": {
         "1": {
           "fuel": {
