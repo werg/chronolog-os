@@ -1027,6 +1027,15 @@ export function guestAccountName(displayName, actor = '') {
   return tag ? `anon-${tag}` : 'anon'
 }
 
+/**
+ * The principal a guest account records: an account id or device key as is when the guest takes it
+ * (at most 128 of `[A-Za-z0-9_.-]`), else its SHA-256 (a 3904-hex ML-DSA key, `kind:id` account ids).
+ */
+export function guestPrincipal(id) {
+  const text = String(id)
+  return /^[A-Za-z0-9_.-]{1,128}$/u.test(text) ? text : `sha256-${crypto.createHash('sha256').update(text).digest('hex')}`
+}
+
 /** Who a page participant is, from a Chronolog session's member list: `{ accountId, displayName }` or null. */
 export function describeMemberFromApp(app) {
   return async actor => {
@@ -1050,7 +1059,7 @@ export function participantGuestUser({ machine, isOwner = async () => false, des
     if (!actor) return defaultGuestUser({ login, actor, keyBlob })
     if (await isOwner(actor)) return { user: 'root', label: 'owner' }
     const who = (await describe(actor)) ?? {}
-    const principal = who.accountId ?? actor
+    const principal = guestPrincipal(who.accountId ?? actor)
     const { user } = await machine.ensureGuestAccount({
       principal,
       name: guestAccountName(who.displayName, actor),

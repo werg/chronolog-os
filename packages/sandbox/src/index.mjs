@@ -4,7 +4,7 @@ export { ensureSqlTopic, isSqlTopic, renderRows, SqlError, sqlExec, sqlQuery, sq
 export { VsockHostMux, VsockStream, VMADDR_CID_HOST, VMADDR_CID_GUEST, VSOCK_OP } from './vsock-mux.mjs'
 export { FilteredSshAgentProxy, encodeOpenSshEd25519PublicKey } from './ssh-agent-proxy.mjs'
 export { HostEgressProxy } from './host-egress-proxy.mjs'
-export { defaultGuestUser, describeMemberFromApp, guestAccountName, participantGuestUser, GUEST_USER_RE, TendrilSshServer, formatOpenSshPublicKey, parseAuthorizedKeyLine } from './ssh-server.mjs'
+export { defaultGuestUser, describeMemberFromApp, guestAccountName, guestPrincipal, participantGuestUser, GUEST_USER_RE, TendrilSshServer, formatOpenSshPublicKey, parseAuthorizedKeyLine } from './ssh-server.mjs'
 export {
   attachSshServerToEphemeralChannel,
   bridgeStdioToSocket,
