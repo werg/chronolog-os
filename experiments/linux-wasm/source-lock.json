@@ -1,0 +1,98 @@
+{
+  "format": "chronolog-linux-wasm-spike/v1",
+  "observedDate": "2026-12-09",
+  "selectedCandidate": "tombl",
+  "sources": {
+    "tomblDistro": {
+      "url": "https://github.com/tombl/distro.git",
+      "commit": "77a4594f5f712d4ed71d99d1d8dea1eb78edb03b"
+    },
+    "tomblKernel": {
+      "url": "https://github.com/tombl/linux.git",
+      "commit": "9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5",
+      "selection": "distro/linux/package.nix",
+      "version": "7.1.5"
+    },
+    "tomblMusl": {
+      "url": "https://github.com/tombl/musl.git",
+      "commit": "637b0d25dafa7e4740357f25fb0b5e3949f1ed1f",
+      "selection": "distro/musl/package.nix"
+    },
+    "tomblLlvm": {
+      "url": "https://github.com/tombl/llvm-project.git",
+      "commit": "9aaceb42fef4f924a00126e0d66140d01482921c",
+      "selection": "distro/llvm-toolchain/unwrapped.nix"
+    },
+    "tomblBusybox": {
+      "url": "https://github.com/tombl/busybox.git",
+      "commit": "4ad91c87e7efeff15628bea7240b6055b2737644",
+      "selection": "distro/busybox/package.nix",
+      "version": "1.37.0"
+    },
+    "joelBuild": {
+      "url": "https://github.com/joelseverin/linux-wasm.git",
+      "commit": "3103d5c877a8f6251b4b451c866a46941fd1fab3"
+    },
+    "joelKernel": {
+      "url": "https://github.com/joelseverin/linux.git",
+      "commit": "039e5f3e583f56f329657d1fe9945510dba10f41",
+      "branchAtObservation": "wasm-7.0"
+    },
+    "joelLlvm": {
+      "url": "https://github.com/joelseverin/llvm.git",
+      "commit": "30dfc8fca8c206fa4f483e300937637291f61716",
+      "branchAtObservation": "wasm-18.1.2"
+    }
+  },
+  "bootArtifact": {
+    "url": "https://low.land/static/5mjnjpq4bj4nq0ghfzc3ghxsga6rxk58/vmlinux.wasm",
+    "sha256": "4dcfb469134b9cc2e1bca32997992e572cd00125ab11f49f0c87336b13a9097b",
+    "size": 6201461,
+    "embeddedVersion": "Linux 7.1.5, clang 22.1.8, LLD 22.1.8",
+    "sourceCorrespondence": "Not reproduced or cryptographically attested by this spike. Runtime ABI and embedded kernel version match the selected source pins."
+  },
+  "probeCompiler": {
+    "descriptor": "../../packages/wasm-apps/toolchain.json",
+    "descriptorSha256": "e0e02d910a27f5600acd18654580cdeb33c556c3acace87d6c64f1a740950157",
+    "name": "wasi-sdk",
+    "version": "25.0",
+    "usage": "wasm32-unknown-unknown code generation with explicit native Linux ABI. Musl is rebuilt from its pinned source; no WASI headers, libc, or syscall imports.",
+    "builtins": {
+      "path": "lib/clang/19/lib/wasi/libclang_rt.builtins-wasm32.a",
+      "sha256": "e58ec303724c3d9a5b1ef101ed1d5ea7c3879c45e6218e68d4239237c23620c6",
+      "size": 442508
+    }
+  },
+  "kernelHostTools": [
+    {
+      "name": "bison",
+      "url": "https://deb.debian.org/debian/pool/main/b/bison/bison_3.8.2+dfsg-1+b1_amd64.deb",
+      "sha256": "a414afd7519c53bfa33415ba5b951bc8b4906877004c49723ffda50a6033c3e8",
+      "size": 1174528
+    },
+    {
+      "name": "flex",
+      "url": "https://deb.debian.org/debian/pool/main/f/flex/flex_2.6.4-8.2_amd64.deb",
+      "sha256": "da3fd55dbb6aff4f7b3187580813e0ef707d0c596402e37c8fd144df60003636",
+      "size": 421580
+    },
+    {
+      "name": "bc",
+      "url": "https://deb.debian.org/debian/pool/main/b/bc/bc_1.07.1-3+b1_amd64.deb",
+      "sha256": "baaa4e935c5e3bcd57d4f2f4e7a1ddc67bd4eb8629d98f97a696548849ae01ac",
+      "size": 109648
+    },
+    {
+      "name": "m4",
+      "url": "https://deb.debian.org/debian/pool/main/m/m4/m4_1.4.19-3_amd64.deb",
+      "sha256": "b2dd7bfca426712416e651bb5ff6dabe7d05e4caebbac61d714dbe261b31e4c3",
+      "size": 286836
+    },
+    {
+      "name": "wabt",
+      "url": "https://deb.debian.org/debian/pool/main/w/wabt/wabt_1.0.36+dfsg+~cs1.0.36-2_amd64.deb",
+      "sha256": "55e41a019c5cdade5792a8a6179d4ca1139c4f42ba235c259c476918ac314de6",
+      "size": 2003036
+    }
+  ]
+}

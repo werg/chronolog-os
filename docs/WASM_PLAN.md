@@ -132,7 +132,9 @@ runnable, the next derivation follows from that output. A supervisor can extend
 the chain without a client submitting "continue" repeatedly. Attestations can
 advertise outputs; peers independently verify before using them.
 
-Queries request a finite frontier, such as process P at quantum 120. A reactive
+Queries request a finite machine frontier, such as machine step 120, and project
+the desired process. A process-quantum target also needs a transition bound and
+a pending result: a waiting process might never reach the requested quantum. A reactive
 view can display progress anchored to a revision, but an invalidation subscription
 alone does not keep a CPU-bound process running when the log is unchanged. The
 supervisor must discover and drive that work after startup or handoff. If all
@@ -232,19 +234,41 @@ the changed contracts and tests their profile isolation and replay behavior.
 
 ### Candidate ports and selection gate
 
-Existing work makes direct kernel-plus-userspace compilation plausible.
-[`joelseverin/linux-wasm`](https://github.com/joelseverin/linux-wasm) contains Linux
-Wasm architecture patches, a patched compiler/linker, musl and BusyBox builds, and
-NOMMU runtime glue. Its authors explicitly describe limitations in libc,
-userspace and suspension. [`tombl/linux`](https://github.com/tombl/linux) is another
-reference to evaluate. Their browser execution models are not automatically
-Chronolog-compatible continuation or determinism contracts.
+The [pinned candidate experiment](WASM_KERNEL_SPIKE.md) selects **Tom Stokes's
+Linux/musl port for the next integration gate**, after inspecting both that port
+and Joel Severin's implementation. Tom's separate kernel/user memories, native
+Linux syscall ABI, static libc, and existing package recipes provide the more
+useful starting point for this OS. Its worker execution model still needs a
+substantial continuation and deterministic-scheduling adaptation.
 
-Evaluate a pinned revision of each candidate with a reproducible build and a
-small conformance suite. Select on Linux ABI coverage, portable continuation
-access, host import surface, kernel/user memory model, dirty tracking and the
-cost of removing worker scheduling nondeterminism. A convincing browser boot is
-useful evidence, not the acceptance test for replayable distributed execution.
+The selected kernel, static musl, and C programs now build from pinned source
+with the verified LLVM 19 toolchain distributed in WASI SDK 25. The source-built
+kernel boots a freestanding syscall/clone probe and an ordinary musl-linked
+program that uses `posix_spawn` to run the existing filter's C source unchanged.
+The native programs link Linux musl and `linux.*` imports. A normalized local
+kernel rebuild reproduced the same bytes. This tested subset required no kernel
+or compiler patch; the build recipe handles one out-of-tree helper-path issue.
+The [recorded evidence](../experiments/linux-wasm/observed-result.json) binds
+source, tool, recipe, configuration, module and artifact identities. A second
+clean-host reproduction and the complete distribution remain open gates.
+
+A separate actual-kernel bootstrap experiment restores complete memory,
+globals, control state, and completed host results into fresh instances and
+matches the literal original module. It stops before starting the first worker.
+The next experiment runs the real initial kernel task into `__switch_to`,
+replaces atomic waits with explicit suspension, and restores its live stack.
+A matching notification resumes the task, which correctly rechecks ownership
+and reblocks; retained-instance and fresh-restored state agree. A further probe
+then executes four real task dispatches in Linux's selected order, including a
+kernel notification that wakes an already parked task. Restoring one shared
+memory and all four started private contexts reproduces every transition.
+Userspace continuation, complete preemption/fuel semantics, and the accepted
+Chronolog execution profile remain open gates.
+
+The next decisive test is a real Linux blocking syscall and task switch whose
+complete user/kernel continuation survives destruction of every live instance.
+The port's present atomic waits retain worker stacks. `cpus: 1` does not remove
+those stacks, shared kernel state, clocks, or asynchronous device activity.
 
 [Unkernel](https://github.com/pithings/unkernel#how-it-works) compiles its Linux
 kernel to Wasm while running unmodified AArch64 userspace through `kwemu` (with
@@ -261,13 +285,33 @@ TLS, atomics, function pointers, errno, syscall argument marshalling, signal fra
 dynamic-linking conventions and executable metadata explicitly. A filename ending
 in `.wasm` does not identify a compatible ABI.
 
-Build the kernel arch port, libc and loader together. Start with a static build and
-a small supported syscall subset. Define how a process invokes kernel operations
-and how both sides yield with portable state. Separate kernel and process Wasm
-instances offer useful isolation, but require validated memory translation and
-copying. A shared linear-memory NOMMU design may ease compatibility while making
-isolation and deterministic scheduling harder. Decide from measured prototypes,
-not by assuming the current browser-worker model is suitable.
+The selected first ABI is static wasm32 Linux/musl with separate process
+memories, `linux.syscall`, explicit TLS/signal imports, and callback-based clone
+plus `posix_spawn`. It is distinct from the existing WASI lane. General `fork`,
+dynamic linking, mapped files, and arbitrary threaded programs remain separate
+compatibility gates; the selected port's existing package patches often use
+spawn or read-backed alternatives. Reuse those patches after the runtime gate,
+and publish each package's actual feature coverage.
+
+For the first deterministic Linux runtime, use **one canonical machine state
+chain**, including shared kernel memory, every task's private control state,
+user-memory identities, scheduler state, and pending devices. Per-process
+logical quantum counters live inside that machine. Separate per-process
+derivations cannot independently mutate a shared runqueue or VFS root. Later
+parallel user computation must make shared observations and adoption dependencies
+explicit. This changes neither the per-process logical metronome nor the rule
+that derivable progress needs no new tick fact.
+
+The [pinned host-state audit](WASM_HOST_STATE.md) identifies concrete changes
+before full userland suspension. Signal-handler cleanup and exec postludes must
+distinguish a soft unwind from a real return. Pending module bytes, code/image
+generations, memory aliases, and device queue cursors need explicit state.
+Under one executor, clone-copy acknowledgments and remote-worker memory requests
+can become bounded direct operations over stable memory identities; preserve
+their semantic guarantees without reproducing the old worker transport. Resource
+limits are fixed by the profile, never silently reduced after host allocation
+failures. The audit includes a known exec-from-signal shadow-stack retirement
+problem and the regression cases needed for the replacement.
 
 ### Continuation and optional fuel work
 
@@ -277,12 +321,18 @@ tables, TLS and runtime/kernel metadata. JSPI's suspension of a call for an
 asynchronous host result is not a portable serialized continuation format.
 See the [JSPI proposal](https://github.com/WebAssembly/js-promise-integration/blob/main/proposals/js-promise-integration/Overview.md).
 
-Use explicit state-machine service entry points first. For ordinary C control
-flow, prototype compiler/bytecode transformations or an execution engine that
-exports a canonical continuation. The requirement is resumability inside a tight
-loop as well as at an I/O call. Compiler support for Asyncify or stack transforms
-is a candidate mechanism; correctness, overhead and full call-graph coverage must
-be demonstrated under the pinned profile.
+Investigate ordinary-code suspension first. The isolated upstream
+[continuation experiments](https://github.com/werg/chronolog/blob/codex/wasi-process-derivations/docs/WASM_CONTINUATIONS.md)
+use pinned Binaryen Asyncify with private secondary stack memory. The automatic
+subset probe inserts safe points into ordinary loops/calls; the independent
+cross-module probe preserves a reentrant kernel-to-user-to-kernel chain and
+completed host operations across fresh instances. These are complementary
+experiments, not a Linux-ready runtime or a new accepted derivation profile.
+The automatic subset deliberately rejects unsupported shared-memory/import,
+mutable-table, and passive-segment state; the cross-module fixture does not yet
+insert its safe points automatically. Combining those properties on the actual
+kernel is the remaining hard gate. Explicit-state services may use a simpler
+entry model later, but do not substitute for this ordinary-code requirement.
 
 Keep hard fuel exhaustion atomic. Add a separate quantum allowance with successful
 `yielded`, `waiting` and `exited` results. A yield commits a complete next state,
@@ -291,7 +341,20 @@ stack bounds and cost-model version. Test split/restored pure execution against
 uninterrupted execution for a fixed input sequence. If changing quantum sizes
 changes scheduling or input-observation boundaries, specify and test those
 semantics explicitly rather than assuming equivalent behavior. See the scheduler
-document for the full proposed contract.
+document for the full proposed contract. Distinguish a lifetime budget from an
+explicit renewable per-transition policy: an indefinitely runnable chain needs
+bounded individual transitions without a finite lifetime allowance accidentally
+terminating it. Any such policy is part of the original execution authorization
+and checkpoint binding; it must not silently replenish the existing hard budget
+or require a client to authorize every derived successor.
+
+The machine's pause budget and a guest process's scheduling slice are distinct.
+The process slice and pending preemption request survive executor checkpoints;
+the hard transition cap covers all instances and host work together. A pause
+during Linux's ownership-transfer sequence resumes the saved active invocation
+before dispatching its recipient. An injected `sched_yield` can test the path,
+but its syscall/accounting behavior is not transparent timer preemption; the
+production architecture needs a defined user entry, including from signal handlers.
 
 ### Paging and snapshots
 
@@ -394,33 +457,65 @@ recorded explicitly. Checked items below describe observed implemented behavior.
 
 ### P1 — portable suspension and continuation/Fuel contract — active
 
-- [ ] Select and pin the transformation/runtime approach using executable evidence.
-- [ ] Yield automatically inside a CPU-bound loop with no application yield calls,
-  nested calls, recursion and supported indirect calls.
-- [ ] Serialize all executable state: live frames/locals/operand state, memory and
-  size, mutable globals, tables, segment/drop state, runtime metadata and host state.
-- [ ] Reject unsupported Wasm features before execution; do not silently omit state.
-- [ ] Restore in a fresh instance/host without retaining a Promise, JavaScript
-  closure, original Wasm instance or native handle.
-- [ ] Separate soft quantum yielding from hard fuel/stack/memory failure; pin safe
-  points, overshoot, transform overhead and host-call accounting.
-- [ ] Demonstrate split/restored equivalence across quantum sizes for fixed input
-  observations, including yields around I/O and entropy without duplicated work.
-- [ ] Prove failure atomicity with adversarial and generated implementation tests.
+Remaining work stays ahead of completed experiments, in descending uncertainty:
+
+- [ ] Combine automatic safe points with **real Linux task/syscall suspension**,
+  cross-module reentry, shared kernel memory, atomic wait/wake, and safe logical
+  preemption of a user loop. A portable bootstrap alone does not close this gate.
+- [ ] Preserve the active invocation through ownership-transfer windows; separate
+  machine pause budgets from persistent guest scheduling slices, with one hard
+  transition cap shared across kernel/user instances, clone, exec and host work.
+- [ ] Complete the selected kernel/user state inventory: live frames/operands,
+  all memories/globals, tables, segment/drop state, runtime metadata, pending
+  compilation/exec/signal state, and host resources. Reject any unsupported state.
+- [ ] Establish failure atomicity and exactly-once buffered host transitions for
+  the real ABI, including traps during unwind, restore, imports, and memory work.
+- [ ] Qualify the pinned transform, decoder and execution profile for received
+  inputs; compiler-produced manifests and internally generated snapshots are
+  trusted inputs to the current experiments, not untrusted admission APIs.
+- [ ] Bound transformation, unwind/rewind, host work, serialization and CAS costs
+  alongside guest debits; test the complete profile across supported engines.
+- [x] Pin an executable candidate: Binaryen 123 Asyncify with private secondary
+  control-stack memory; keep it isolated from production derivation profiles.
+- [x] Automatically suspend ordinary numeric Wasm inside tight loops, nested and
+  supported indirect calls; restore full state in fresh instances. Independent
+  tests cover live operands, memory growth, active data and exact numeric bits.
+- [x] Distinguish successful soft yielding from hard fuel/stack/depth failure.
+  Test both non-refillable lifetime fuel and an explicit per-transition policy
+  with cumulative work/counter bounds; reject policy changes on resume.
+- [x] Preserve a fixed reentrant kernel/user/kernel fixture's completed host
+  operations and entropy across restoration; detect deliberately omitted host state.
+- [x] Restore the actual source-built Linux **bootstrap** under four schedules,
+  matching original bytes' behavior, before any task worker starts. The pinned
+  constructor's segment normalization is audited; generic segment support is open.
+- [x] Suspend the real initial kernel task in `__switch_to`, preserve its live
+  wait stack across fresh instances, and consume an explicit notification with
+  correct reblocking. This gate does not yet execute the selected child task.
+- [x] Extend that result to four real Linux task dispatches and a kernel-issued
+  wake of a parked task, with all started instances restored over one shared
+  memory. Reject dispatch without CPU ownership or the required notification.
 
 ### P2 — direct Linux kernel and process ABI — active
 
-- [ ] Pin candidate kernel/libc/runtime sources and run the smallest experiments
-  that distinguish their compiler, loader, syscall and suspension assumptions.
-- [ ] Select the kernel/userspace memory, syscall, executable, pointer-width,
-  TLS, function-pointer, signal and continuation ABIs using those results.
-- [ ] Define how the selected kernel/runtime crosses Chronolog's immutable input
-  and effect boundaries without host scheduling becoming an implicit input.
-- [ ] Build and boot the chosen Linux kernel and an actual Wasm BusyBox shell
-  through Chronolog, with no ARM/RISC-V interpreter in that execution path.
+- [ ] Replace the selected port's live worker stacks with the P1 state contract;
+  eliminate implicit host scheduling/time/device observations from transitions.
+- [ ] Finish TLS, function-pointer, signal, exec and continuation semantics for
+  the selected static wasm32 Linux ABI, including nested kernel/user callbacks.
 - [ ] Establish fork/exec/wait or documented alternatives, descriptors, pipes,
   poll, signals, mmap/TLS and dynamic linking to the selected compatibility target.
-- [ ] Demonstrate preemption and restore in both CPU-bound kernel and user code.
+- [ ] Boot the source-built kernel and an actual Wasm BusyBox shell **through
+  Chronolog's verified transition path**, then demonstrate preemption/restoration
+  in CPU-bound kernel and user code. The external worker-host boot is a prerequisite.
+- [ ] Reproduce the selected build on a second clean host and pin the complete
+  base build environment, beyond content-pinned compiler/generator downloads.
+- [x] Compare fixed candidate source families and select Tom's separate-memory
+  Linux/musl/loader ABI for the next gate; document compatibility tradeoffs.
+- [x] Build the selected kernel, static musl and startup objects from pinned
+  source with SDK25; record source/configuration/tool/custom-section provenance.
+- [x] Boot that kernel with native C syscall/VFS/clone/wait probes and a normal
+  musl program using `posix_spawn` to run the existing filter source unchanged.
+- [x] Choose one canonical shared-kernel machine chain with per-process logical
+  counters; keep native Linux and existing WASI executable identities distinct.
 
 ### P3 — concurrency, observations, forks and effect authority
 

@@ -1,0 +1,978 @@
+{
+  "format": "chronolog-linux-handoff-continuation-probe-result/v1",
+  "status": "passed",
+  "kernelSha256": "eb32452d41c9c4389fcfdebe7dc1f8abc397e0cf8153f0f3c80c4b64d8bd77a2",
+  "transformedSha256": "2527fb7ca59c24c5b771a593ca8cd5ac9e55cfab3111c4a5108cd95630b87a8c",
+  "inputWaitHash": "91f01d4790357f35025571c107fc4bf58b2064395591dbaf75bb3c22576eeac7",
+  "recipeSha256": "241fa1e62d81b8df3a1b257c2904194c4351d45409b2e82467019f6e773f9d46",
+  "steps": 4,
+  "clock": {
+    "epochNs": {
+      "bigint": "1000000000"
+    },
+    "incrementPerReadNs": {
+      "bigint": "1000000"
+    }
+  },
+  "maxHostCalls": 100000,
+  "maxImageBytes": 67108864,
+  "completed": [
+    {
+      "step": 1,
+      "taskId": 1,
+      "taskAddress": 8808320,
+      "before": [
+        {
+          "id": 0,
+          "taskAddress": 403520,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 1,
+            "width": 4,
+            "address": 403536,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 1,
+          "taskAddress": 8808320,
+          "runningCpu": 0,
+          "started": false,
+          "pending": null,
+          "completion": null
+        },
+        {
+          "id": 2,
+          "taskAddress": 8806848,
+          "runningCpu": -1,
+          "started": false,
+          "pending": null,
+          "completion": null
+        }
+      ],
+      "after": [
+        {
+          "id": 0,
+          "taskAddress": 403520,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 1,
+            "width": 4,
+            "address": 403536,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 1,
+          "taskAddress": 8808320,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 2,
+            "width": 4,
+            "address": 8808336,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 2,
+          "taskAddress": 8806848,
+          "runningCpu": 0,
+          "started": false,
+          "pending": null,
+          "completion": null
+        }
+      ],
+      "snapshotHash": "59c50b2df3491b2e097e147b5d5e139d25c54f1650b0d1f5c31801d52465ee93",
+      "memoryBytes": 9306112,
+      "startedTasks": 2
+    },
+    {
+      "step": 2,
+      "taskId": 2,
+      "taskAddress": 8806848,
+      "before": [
+        {
+          "id": 0,
+          "taskAddress": 403520,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 1,
+            "width": 4,
+            "address": 403536,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 1,
+          "taskAddress": 8808320,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 2,
+            "width": 4,
+            "address": 8808336,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 2,
+          "taskAddress": 8806848,
+          "runningCpu": 0,
+          "started": false,
+          "pending": null,
+          "completion": null
+        }
+      ],
+      "after": [
+        {
+          "id": 0,
+          "taskAddress": 403520,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 1,
+            "width": 4,
+            "address": 403536,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 1,
+          "taskAddress": 8808320,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 2,
+            "width": 4,
+            "address": 8808336,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 2,
+          "taskAddress": 8806848,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 3,
+            "width": 4,
+            "address": 8806864,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 3,
+          "taskAddress": 8805376,
+          "runningCpu": 0,
+          "started": false,
+          "pending": null,
+          "completion": null
+        }
+      ],
+      "snapshotHash": "9f4140f71f402e12c7d40e61740fbd1f0e708575504b75e9f61d5f173ccf734f",
+      "memoryBytes": 9437184,
+      "startedTasks": 3
+    },
+    {
+      "step": 3,
+      "taskId": 3,
+      "taskAddress": 8805376,
+      "before": [
+        {
+          "id": 0,
+          "taskAddress": 403520,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 1,
+            "width": 4,
+            "address": 403536,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 1,
+          "taskAddress": 8808320,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 2,
+            "width": 4,
+            "address": 8808336,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 2,
+          "taskAddress": 8806848,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 3,
+            "width": 4,
+            "address": 8806864,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 3,
+          "taskAddress": 8805376,
+          "runningCpu": 0,
+          "started": false,
+          "pending": null,
+          "completion": null
+        }
+      ],
+      "after": [
+        {
+          "id": 0,
+          "taskAddress": 403520,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 1,
+            "width": 4,
+            "address": 403536,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 1,
+          "taskAddress": 8808320,
+          "runningCpu": 0,
+          "started": true,
+          "pending": {
+            "token": 2,
+            "width": 4,
+            "address": 8808336,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": {
+            "kind": "kernel-notification",
+            "token": 2,
+            "notifierTaskId": 3
+          }
+        },
+        {
+          "id": 2,
+          "taskAddress": 8806848,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 3,
+            "width": 4,
+            "address": 8806864,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 3,
+          "taskAddress": 8805376,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 4,
+            "width": 4,
+            "address": 8805392,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        }
+      ],
+      "snapshotHash": "f4a8a5042fcb459343194839dd0f44682fbb562de58a30a9eb735f904f03f1d8",
+      "memoryBytes": 9437184,
+      "startedTasks": 4
+    },
+    {
+      "step": 4,
+      "taskId": 1,
+      "taskAddress": 8808320,
+      "before": [
+        {
+          "id": 0,
+          "taskAddress": 403520,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 1,
+            "width": 4,
+            "address": 403536,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 1,
+          "taskAddress": 8808320,
+          "runningCpu": 0,
+          "started": true,
+          "pending": {
+            "token": 2,
+            "width": 4,
+            "address": 8808336,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": {
+            "kind": "kernel-notification",
+            "token": 2,
+            "notifierTaskId": 3
+          }
+        },
+        {
+          "id": 2,
+          "taskAddress": 8806848,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 3,
+            "width": 4,
+            "address": 8806864,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 3,
+          "taskAddress": 8805376,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 4,
+            "width": 4,
+            "address": 8805392,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        }
+      ],
+      "after": [
+        {
+          "id": 0,
+          "taskAddress": 403520,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 1,
+            "width": 4,
+            "address": 403536,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 1,
+          "taskAddress": 8808320,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 5,
+            "width": 4,
+            "address": 8808336,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 2,
+          "taskAddress": 8806848,
+          "runningCpu": -1,
+          "started": true,
+          "pending": {
+            "token": 3,
+            "width": 4,
+            "address": 8806864,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": null
+        },
+        {
+          "id": 3,
+          "taskAddress": 8805376,
+          "runningCpu": 0,
+          "started": true,
+          "pending": {
+            "token": 4,
+            "width": 4,
+            "address": 8805392,
+            "expected": -1,
+            "timeoutNs": {
+              "bigint": "-1"
+            },
+            "deadlineNs": null
+          },
+          "completion": {
+            "kind": "kernel-notification",
+            "token": 4,
+            "notifierTaskId": 1
+          }
+        }
+      ],
+      "snapshotHash": "42188f15dd9f0bfc75359af31fc9aae1de98d84b75e9a1e080710915572870a3",
+      "memoryBytes": 9437184,
+      "startedTasks": 4
+    }
+  ],
+  "result": {
+    "memoryHash": "666702d7fb21aff5deb092b1297df193a5a84932e3f73d272aad4eed5bdba411",
+    "memoryBytes": 9437184,
+    "ownership": [
+      {
+        "id": 0,
+        "taskAddress": 403520,
+        "runningCpu": -1,
+        "started": true,
+        "pending": {
+          "token": 1,
+          "width": 4,
+          "address": 403536,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null
+      },
+      {
+        "id": 1,
+        "taskAddress": 8808320,
+        "runningCpu": -1,
+        "started": true,
+        "pending": {
+          "token": 5,
+          "width": 4,
+          "address": 8808336,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null
+      },
+      {
+        "id": 2,
+        "taskAddress": 8806848,
+        "runningCpu": -1,
+        "started": true,
+        "pending": {
+          "token": 3,
+          "width": 4,
+          "address": 8806864,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null
+      },
+      {
+        "id": 3,
+        "taskAddress": 8805376,
+        "runningCpu": 0,
+        "started": true,
+        "pending": {
+          "token": 4,
+          "width": 4,
+          "address": 8805392,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": {
+          "kind": "kernel-notification",
+          "token": 4,
+          "notifierTaskId": 1
+        }
+      }
+    ],
+    "clockReads": {
+      "bigint": "57"
+    },
+    "dispatches": 4,
+    "tasks": [
+      {
+        "id": 0,
+        "taskAddress": 403520,
+        "entry": {
+          "fn": 65,
+          "arg": 0,
+          "name": "boot",
+          "userMemory": 0
+        },
+        "globals": [
+          [
+            "__stack_pointer",
+            1484560
+          ],
+          [
+            "__tls_base",
+            0
+          ],
+          [
+            "current_cpu",
+            0
+          ],
+          [
+            "current_task",
+            403520
+          ],
+          [
+            "thread_done",
+            0
+          ]
+        ],
+        "pending": {
+          "token": 1,
+          "width": 4,
+          "address": 403536,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null
+      },
+      {
+        "id": 1,
+        "taskAddress": 8808320,
+        "entry": {
+          "fn": 63,
+          "arg": 7341552,
+          "name": "swapper/0 (0)",
+          "userMemory": 0
+        },
+        "globals": [
+          [
+            "__stack_pointer",
+            9043360
+          ],
+          [
+            "__tls_base",
+            0
+          ],
+          [
+            "current_cpu",
+            0
+          ],
+          [
+            "current_task",
+            8808320
+          ],
+          [
+            "thread_done",
+            0
+          ]
+        ],
+        "pending": {
+          "token": 5,
+          "width": 4,
+          "address": 8808336,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null
+      },
+      {
+        "id": 2,
+        "taskAddress": 8806848,
+        "entry": {
+          "fn": 63,
+          "arg": 7341536,
+          "name": "swapper/0 (0)",
+          "userMemory": 0
+        },
+        "globals": [
+          [
+            "__stack_pointer",
+            9305808
+          ],
+          [
+            "__tls_base",
+            0
+          ],
+          [
+            "current_cpu",
+            0
+          ],
+          [
+            "current_task",
+            8806848
+          ],
+          [
+            "thread_done",
+            0
+          ]
+        ],
+        "pending": {
+          "token": 3,
+          "width": 4,
+          "address": 8806864,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": null
+      },
+      {
+        "id": 3,
+        "taskAddress": 8805376,
+        "entry": {
+          "fn": 63,
+          "arg": 7341536,
+          "name": "pool_workqueue_ (2)",
+          "userMemory": 0
+        },
+        "globals": [
+          [
+            "__stack_pointer",
+            9436880
+          ],
+          [
+            "__tls_base",
+            0
+          ],
+          [
+            "current_cpu",
+            0
+          ],
+          [
+            "current_task",
+            8805376
+          ],
+          [
+            "thread_done",
+            0
+          ]
+        ],
+        "pending": {
+          "token": 4,
+          "width": 4,
+          "address": 8805392,
+          "expected": -1,
+          "timeoutNs": {
+            "bigint": "-1"
+          },
+          "deadlineNs": null
+        },
+        "completion": {
+          "kind": "kernel-notification",
+          "token": 4,
+          "notifierTaskId": 1
+        }
+      }
+    ],
+    "traceTail": [
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "1056000000"
+        }
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 3815660,
+        "count": 2147483647,
+        "woken": 0,
+        "waitTokens": []
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 8806640,
+        "count": 2147483647,
+        "woken": 0,
+        "waitTokens": []
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 1151980,
+        "count": 2147483647,
+        "woken": 0,
+        "waitTokens": []
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.get_now_nsec",
+        "args": [],
+        "value": {
+          "bigint": "1057000000"
+        }
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 3815660,
+        "count": 2147483647,
+        "woken": 0,
+        "waitTokens": []
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 8808112,
+        "count": 2147483647,
+        "woken": 0,
+        "waitTokens": []
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 9043580,
+        "count": 2147483647,
+        "woken": 0,
+        "waitTokens": []
+      },
+      {
+        "kind": "host-call",
+        "taskId": 1,
+        "name": "kernel.return_address",
+        "args": [
+          0
+        ],
+        "value": 0
+      },
+      {
+        "kind": "notify",
+        "taskId": 1,
+        "address": 8805392,
+        "count": 1,
+        "woken": 1,
+        "waitTokens": [
+          4
+        ]
+      },
+      {
+        "kind": "wait-entered",
+        "taskId": 1,
+        "token": 5,
+        "width": 4,
+        "address": 8808336,
+        "expected": -1,
+        "timeoutNs": {
+          "bigint": "-1"
+        },
+        "deadlineNs": null
+      }
+    ]
+  },
+  "checks": {
+    "actualKernelSelectedChildren": true,
+    "sharedKernelMemory": true,
+    "allStartedPrivateInstancesCaptured": true,
+    "freshMachineRestoreAcrossHandoff": true,
+    "retainedInstanceEquivalence": true,
+    "wrongOwnerDispatchRejectedAtomically": true,
+    "kernelNotificationStateCaptured": true,
+    "parkedTaskResumed": true,
+    "missingNotificationRejected": true,
+    "realBrowserWorkers": false,
+    "userProcessExecution": false,
+    "nativeAtomicWaitOracle": false,
+    "generalTimeoutScheduling": false,
+    "automaticInstructionFuel": false,
+    "untrustedSnapshotAdmission": false,
+    "acceptedDerivationProfile": false
+  }
+}

@@ -1,0 +1,67 @@
+name: Native Linux Wasm source and continuation probes
+on:
+  push:
+    paths:
+      - 'experiments/linux-wasm/**'
+      - 'packages/wasm-apps/**'
+      - 'scripts/build-wasm-apps.mjs'
+      - 'package*.json'
+      - '.github/workflows/linux-wasm.yml'
+  pull_request:
+    paths:
+      - 'experiments/linux-wasm/**'
+      - 'packages/wasm-apps/**'
+      - 'scripts/build-wasm-apps.mjs'
+      - 'package*.json'
+      - '.github/workflows/linux-wasm.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-build-and-bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Fetch verified SDK and reproduce the WASI fixture
+        run: node scripts/build-wasm-apps.mjs --verify-build --fetch-sdk "$RUNNER_TEMP/wasm-toolchain"
+      - name: Build the pinned native Linux kernel
+        run: >-
+          node experiments/linux-wasm/kernel-build.mjs
+          --work "$RUNNER_TEMP/linux-wasm-spike"
+          --sdk "$RUNNER_TEMP/wasm-toolchain/wasi-sdk-25.0-x86_64-linux"
+      - name: Build musl and boot native Linux applications
+        run: >-
+          node experiments/linux-wasm/probe.mjs
+          --work "$RUNNER_TEMP/linux-wasm-spike"
+          --sdk "$RUNNER_TEMP/wasm-toolchain/wasi-sdk-25.0-x86_64-linux"
+          --built-kernel
+      - name: Restore actual kernel bootstrap in fresh instances
+        run: >-
+          node experiments/linux-wasm/kernel-bootstrap-continuation.mjs
+          --work "$RUNNER_TEMP/linux-wasm-spike"
+          --binaryen "$PWD/node_modules/binaryen/index.js"
+      - name: Restore the real kernel task at its first scheduler wait
+        run: >-
+          node experiments/linux-wasm/kernel-wait-continuation.mjs
+          --work "$RUNNER_TEMP/linux-wasm-spike"
+          --binaryen "$PWD/node_modules/binaryen/index.js"
+      - name: Reproduce actual Linux task handoffs with fresh contexts
+        run: >-
+          node experiments/linux-wasm/kernel-handoff-continuation.mjs
+          --work "$RUNNER_TEMP/linux-wasm-spike"
+      - name: Preserve source build and execution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-linux-wasm-evidence
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/linux-wasm-spike/*-result.json
+            ${{ runner.temp }}/linux-wasm-spike/result-built.json
+            ${{ runner.temp }}/linux-wasm-spike/*.log
