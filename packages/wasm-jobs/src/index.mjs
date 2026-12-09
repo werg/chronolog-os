@@ -534,10 +534,8 @@ async function adoptHeldWasmJob(app, receiptRef) {
       return { submission: null, materialized: { outcome: 'accepted', opId: command.factId, revision: view.revision, rejectionCode: null }, receiptRef, invocation, domain, alreadyAdopted: true }
     }
   } finally { view.release() }
-  // Signed VFS input retains the reference semantically, but LogApplicationSession
-  // does not automatically transfer arbitrary CAS graphs to its content host.
-  // Publish and retain the complete closure before making the receipt discoverable.
-  await app.session.publishContent([hashOf(receiptRef)])
+  // The receipt write names the receipt (`ref`), so the session publishes its closure with the
+  // write; this adoption holds the graph until the write settled
   const submission = await app.submit({ operationId, authorTimeMs: invocation.authorTimestampMs, updates })
   await app.sync()
   const materialized = await submission.finalized()
