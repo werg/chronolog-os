@@ -322,3 +322,17 @@ test('durable sandboxes: new ones have db, old vfs-only ones get it on reopen, r
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('a control-file request that throws answers its error to the guest, not EIO', async () => {
+  const { app } = await createOsTestSession()
+  const errors = []
+  const bridge = new Virtio9pVfsBridge({ app, onSpawnChild: async () => { throw Object.assign(new Error('no room for children'), { code: 'SPAWN_FULL' }) } })
+  bridge.onError = e => errors.push(e.message)
+  try {
+    const answer = await (await guest(bridge)).rpc('chronolog/proc/spawn', { pid: 'c1' })
+    assert.deepEqual(answer, { ok: false, code: 'SPAWN_FULL', error: 'no room for children' })
+    assert.deepEqual(errors, ['no room for children'])
+  } finally {
+    await app.close()
+  }
+})

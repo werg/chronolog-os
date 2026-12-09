@@ -577,7 +577,14 @@ export class Virtio9pVfsBridge {
     const request = f.synthReq
     delete f.synthReq
     f.synthRespBase = readOffset
-    f.synthResp = (await this.#answerSynthRequest(f.path, request)) ?? errorReply('EROFS', `${f.path} takes no requests`)
+    try {
+      f.synthResp = (await this.#answerSynthRequest(f.path, request)) ?? errorReply('EROFS', `${f.path} takes no requests`)
+    } catch (e) {
+      // The guest reads why its request failed, not a bare EIO
+      this.lastError = e
+      this.onError?.(e)
+      f.synthResp = errorReply(typeof e?.code === 'string' ? e.code : 'REQUEST_FAILED', e instanceof Error ? e.message : String(e))
+    }
   }
 
   #syncCommittedCacheRoot(treeRoot) {
@@ -1292,14 +1299,7 @@ export class Virtio9pVfsBridge {
       case P9_TYPE.Tclunk: {
         const f = this.#fids.get(req.fid)
         // A request written and closed unread still runs (`echo '{...}' > /mnt/chronolog/effects/submit`).
-        if (f?.synthReq) {
-          try {
-            await this.#settleSynthRequest(f)
-          } catch (error) {
-            this.lastError = error
-            this.onError?.(error, req)
-          }
-        }
+        if (f?.synthReq) await this.#settleSynthRequest(f)
         if (f?.orphanId !== undefined) {
           const o = this.#orphans.get(f.orphanId)
           if (o) {
