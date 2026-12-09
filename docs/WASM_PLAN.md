@@ -366,76 +366,142 @@ service startup conventions to work as well as the binaries.
 
 ## Work tracking and completion gates
 
-Checked items describe functionality in this implementation. Unchecked items are
-remaining work; a plan entry is not an implemented feature.
+### Execution order: hardest and least defined first
 
-### M0 — useful direct command lane
+The active queue below is ordered by architectural uncertainty and difficulty,
+not by the easiest way to accumulate completed items. Work on a lower item starts
+when its prerequisites are resolved, or when it is a discriminating experiment
+needed to resolve a higher item. The two leading runtime/ABI experiments may run
+in parallel. Routine package ports, convenience APIs and UI work wait behind the
+unresolved architecture gates.
 
-- [x] Keep OS components and build recipes in this monorepo.
-- [x] Build and check in a genuine C/wasi-libc application with reproducible provenance.
-- [x] Capture immutable public VFS inputs and bind the complete invocation.
-- [x] Execute with deterministic bytecode metering and explicit resource limits.
-- [x] Independently replay receipts and reject forged results.
-- [x] Guard input, output, receipt and ancestor paths in atomic publication.
-- [x] Integrate explicit accepted-publication effect release with host policy.
-- [x] Exercise retries, races and fresh-peer reconstruction in real log sessions.
-- [x] Add an executable demo and a dedicated no-VM CI lane.
-- [ ] Enable confidential inputs with scoped/private CAS and salted public descriptors.
-- [ ] Add further real packages after ABI/feature audits.
+A decision is complete only when a pinned, reproducible experiment and its
+acceptance tests support it. Writing a preferred design, booting a demo, or showing
+one successful checkpoint does not close the corresponding implementation gate.
+Failed experiments remain useful evidence, with the unsupported assumptions
+recorded explicitly. Checked items below describe observed implemented behavior.
 
-### M1 — reusable upstream derivations
+| Priority | Work | Difficulty | Main uncertainty | Completion evidence |
+| --- | --- | --- | --- | --- |
+| P1 | Portable suspension and the Fuel/continuation contract | Very high | Hidden Wasm execution state and deterministic resumption inside ordinary code | Automatic yields in tight loops and nested calls, restored on fresh instances with complete state and correct host effects |
+| P2 | Direct Linux kernel/userspace architecture and ABI | Very high | Which real kernel/libc/loader/runtime combination fits P1 and Chronolog's effect boundary | Pinned source builds, executed ABI probes, a selected memory/syscall model, and a reproducible direct-Wasm kernel plus real userspace boot |
+| P3 | Shared observations, process concurrency and irreversible effects | Very high | Exactly which choices must be admitted, and how forks/cancellation invalidate work | Executable protocol/model tests covering stale input cuts, competing adopters, late facts, fork generations and delivery recovery |
+| P4 | Memory snapshots, dirty tracking and demand faults | High | Capturing direct Wasm stores and retrying/resuming without duplicated effects | Complete-state restore first, then changed-page equivalence and deterministic fault recovery with measured costs |
+| P5 | Verified continuation chains, finite-prefix views and autonomous supervision | High | Safe ancestry reuse, durable work discovery and fairness without artificial tick facts | Cold restart, bounded prefix evaluation, no-client progress, wait/wake and duplicate-executor tests over the selected P1/P2 contracts |
+| P6 | Mixed-process compatibility for unported applications | High | Descriptor, process, signal, pointer and IPC semantics across ABIs | A chosen bridge with real mixed pipelines, cancellation, exit and restart conformance |
+| P7 | Distribution dependency closure and substantial package ports | High, broad | Target feature coverage after the ABI is fixed | Source-built dependencies, package manager/install scripts, selected daemons and reproducible image conformance |
+| P8 | Remaining application policy, optimizations and release gates | Bounded after the earlier decisions | Workload-dependent priorities and deployment scope | Confidential-input tests, representative benchmarks, feature matrix and clean release reproduction |
 
-- [x] Implement and open the first-class process derivation/profile registry changes
-  in [upstream PR #32](https://github.com/werg/chronolog/pull/32).
-- [ ] Merge the upstream PR after review.
-- [x] Consume a clean upstream commit through the OS package pin, with all nine
-  packages carrying matching provenance.
-- [x] Verify profile isolation, invocation binding, result closure and cold-peer replay.
-- [ ] Decide whether a pinned process reducer/verifier should enforce receipt validity
-  at log adoption, beyond this wrapper's independent verification.
-- [ ] Extend the finite-prefix API and autonomous computation supervisor for resumable profiles.
+### P1 — portable suspension and continuation/Fuel contract — active
 
-### M2 — resumable service and fuel profile
+- [ ] Select and pin the transformation/runtime approach using executable evidence.
+- [ ] Yield automatically inside a CPU-bound loop with no application yield calls,
+  nested calls, recursion and supported indirect calls.
+- [ ] Serialize all executable state: live frames/locals/operand state, memory and
+  size, mutable globals, tables, segment/drop state, runtime metadata and host state.
+- [ ] Reject unsupported Wasm features before execution; do not silently omit state.
+- [ ] Restore in a fresh instance/host without retaining a Promise, JavaScript
+  closure, original Wasm instance or native handle.
+- [ ] Separate soft quantum yielding from hard fuel/stack/memory failure; pin safe
+  points, overshoot, transform overhead and host-call accounting.
+- [ ] Demonstrate split/restored equivalence across quantum sizes for fixed input
+  observations, including yields around I/O and entropy without duplicated work.
+- [ ] Prove failure atomicity with adversarial and generated implementation tests.
 
-- [ ] Define a versioned continuation schema covering all executable state.
-- [ ] Implement an explicit state-machine service ABI with recorded input consumption.
-- [ ] Implement soft quantum yields separately from hard fuel failure.
-- [ ] Drive runnable derivations without requiring new client requests/facts.
-- [ ] Recover work after worker loss and fence duplicate shared-state adoption.
-- [ ] Cover branch activation, cancellation, stale input cuts, logical timer units
-  and durable external effect identities.
-- [ ] Validate portable continuation restoration across fresh instances/hosts.
+### P2 — direct Linux kernel and process ABI — active
 
-### M3 — direct Linux kernel and process ABI
+- [ ] Pin candidate kernel/libc/runtime sources and run the smallest experiments
+  that distinguish their compiler, loader, syscall and suspension assumptions.
+- [ ] Select the kernel/userspace memory, syscall, executable, pointer-width,
+  TLS, function-pointer, signal and continuation ABIs using those results.
+- [ ] Define how the selected kernel/runtime crosses Chronolog's immutable input
+  and effect boundaries without host scheduling becoming an implicit input.
+- [ ] Build and boot the chosen Linux kernel and an actual Wasm BusyBox shell
+  through Chronolog, with no ARM/RISC-V interpreter in that execution path.
+- [ ] Establish fork/exec/wait or documented alternatives, descriptors, pipes,
+  poll, signals, mmap/TLS and dynamic linking to the selected compatibility target.
+- [ ] Demonstrate preemption and restore in both CPU-bound kernel and user code.
 
-- [ ] Pin and build candidate kernel/libc/runtime ports; compare conformance evidence.
-- [ ] Select the kernel/userspace memory, syscall, executable and continuation ABIs.
-- [ ] Boot the chosen Linux kernel and an actual Wasm BusyBox shell through Chronolog.
-- [ ] Implement fork/exec/wait or documented alternatives, signals, file descriptors,
-  pipes, poll, mmap/TLS and dynamic linking to the selected compatibility target.
-- [ ] Demonstrate deterministic preemption and snapshot/restore in CPU-bound kernel
-  and user code, rather than only at convenient syscall boundaries.
+### P3 — concurrency, observations, forks and effect authority
 
-### M4 — mixed applications and distribution
+- [ ] Specify input-cut selection and observation boundaries, including logical
+  process time, admitted timer/readiness observations and late earlier facts.
+- [ ] Decide whether a pinned process reducer/verifier enforces receipt validity
+  at log adoption, beyond the existing job wrapper's independent verification.
+- [ ] Fence adoption and release by process, branch, incarnation and predecessor;
+  test competing workers, retries, cancellation and old-generation results.
+- [ ] Define shared files, IPC, thread/interleaving and effect-order semantics;
+  record any scheduling choice that is not derived from the pinned input cut.
+- [ ] Validate external-delivery recovery and fork activation without cloning
+  sockets, credentials or already-performed effects through a memory snapshot.
+
+### P4 — paging and snapshots
+
+- [ ] Establish complete-state snapshots before optimizing them.
+- [ ] Add direct-store dirty tracking or engine support; verify against full scans.
+- [ ] Make demand faults retryable/resumable at the selected safe boundaries.
+- [ ] Bound snapshot/serialization/CAS work as well as guest instructions.
+- [ ] Measure changed pages, hashing, bytes per quantum and restoration cost.
+
+### P5 — derived progress, finite views and autonomous supervision
+
+- [ ] Integrate the selected continuation format with the existing standard
+  derivation evaluator and independently verify predecessor ancestry.
+- [ ] Expose finite-prefix evaluation with bounded traversal and verified memo reuse.
+- [ ] Discover admitted runnable work after startup and drive it without requiring
+  a new client request, fact or ephemeral message for each quantum.
+- [ ] Define and test runnable/waiting/terminal states, input consumption, wake
+  admission, logical queue policy and bounded fairness under admitted load.
+- [ ] Recover after worker loss and distinguish retained authority from cache hints.
+- [ ] Use an explicit-state service ABI only where it supports the selected
+  architecture; completing that easier path does not close the P1 arbitrary-code gate.
+
+### P6 — incremental mixed applications
 
 - [ ] Add an explicit launcher between existing Linux guests and direct Wasm jobs.
-- [ ] Choose and test the full process/IPC bridge for unported binaries.
-- [ ] Build a package inventory and dependency graph for the exact desired image.
-- [ ] Cross-build libc, loader, package tooling and the chosen application closure.
+- [ ] Choose the full process/IPC bridge for unported binaries after P2.
+- [ ] Test shared descriptors/streams, process identity, signal delivery,
+  cancellation, exit status and restart behavior across that bridge.
+
+### P7 — distribution rebuild
+
+- [ ] Inventory the exact target image and its complete source dependency graph.
+- [ ] Cross-build libc, loader, compiler runtime, package tooling and application
+  dependencies, distinguishing host build generators from target programs.
 - [ ] Port interactive/daemon features of the guest exec service and selected apps.
-- [ ] Produce a reproducible image with a real package manager and service lifecycle.
+- [ ] Produce a reproducible image with a real package manager, installation
+  scripts and service lifecycle; publish unsupported features per package.
 
-### M5 — efficiency and release readiness
+### P8 — remaining policy, efficiency and release readiness
 
-- [ ] Measure instrumented direct Wasm against the existing canonical emulator and
-  native jet on representative CPU, filesystem and syscall workloads.
-- [ ] Measure bytes/quantum, changed pages, hashing, checkpoint size, CAS misses,
-  verification cost, recovery latency and fairness under many runnable processes.
-- [ ] Add dirty tracking, bounded replay windows and verified memo reuse where the
-  measurements identify a bottleneck.
-- [ ] Test cross-engine determinism, full-state forks, host loss during effect
-  delivery, missing history, large dependency graphs and clean rebuilds.
-- [ ] Publish a supported-feature matrix and reproducible benchmark environment.
+- [ ] Enable confidential inputs with scoped/private CAS and salted descriptors.
+- [ ] Add further real packages after their ABI/feature audits.
+- [ ] Compare instrumented direct Wasm with the canonical emulator and native jet
+  on representative CPU, filesystem, syscall and long-running workloads.
+- [ ] Measure verification cost, recovery latency, fairness, CAS misses and replay
+  windows; optimize only against a demonstrated bottleneck.
+- [ ] Gate cross-engine determinism, missing history, large dependency graphs,
+  clean rebuilds, full-state forks and interrupted effect delivery.
+- [ ] Publish the supported-feature matrix and reproducible benchmark environment.
+
+### Completed foundation — original M0/M1
+
+- [x] Keep OS components and build recipes in this monorepo.
+- [x] Build a genuine reproducible C/wasi-libc application with provenance.
+- [x] Capture immutable public VFS inputs and bind the complete invocation.
+- [x] Run standard deterministic `wasi-proc-v1` derivations with resource limits.
+- [x] Independently replay receipts and reject substituted/forged results.
+- [x] Atomically publish guarded outputs and a retained receipt, with safe retries.
+- [x] Integrate explicit accepted-publication effect release with host policy.
+- [x] Cover races, bounded hydration, cold peers and GC during adoption/release.
+- [x] Add an executable demo and a dedicated no-VM CI lane.
+- [x] Open the reusable upstream derivation/profile work in
+  [chronolog PR #32](https://github.com/werg/chronolog/pull/32).
+- [x] Consume nine clean upstream packages with checked matching provenance.
+- [x] Verify profile isolation, invocation binding, complete result graphs and replay.
+
+The linked PRs remain open for review. Their merge state is distinct from the
+implementation and verification checklist above.
 
 ## Validation and release strategy
 
