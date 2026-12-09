@@ -32,8 +32,8 @@ CLI_TARGET="${ARCH/riscv64/riscv64gc}-unknown-linux-musl"
 echo "[0/2] Building the guest chronolog command for $CLI_TARGET..."
 CARGO="${CARGO:-$(command -v "$HOME/.cargo/bin/cargo" || command -v cargo)}"
 PATH="$(dirname "$CARGO"):$PATH" rustup target add "$CLI_TARGET" >/dev/null
-PATH="$(dirname "$CARGO"):$PATH" "$CARGO" build --release --quiet \
-  --manifest-path "$SCRIPT_DIR/chronolog-cli/Cargo.toml" --target "$CLI_TARGET"
+# From the crate's directory: its .cargo/config.toml (the rust-lld linker) applies only there
+(cd "$SCRIPT_DIR/chronolog-cli" && PATH="$(dirname "$CARGO"):$PATH" "$CARGO" build --release --quiet --target "$CLI_TARGET")
 CLI_BIN="$SCRIPT_DIR/chronolog-cli/target/$CLI_TARGET/release/chronolog"
 
 echo "[1/2] Assembling full Alpine 3.21 $ARCH rootfs (python3, git, sqlite, bash, jq, curl, chronolog-execd)..."
