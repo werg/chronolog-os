@@ -309,7 +309,7 @@ impl Arm64Machine {
             uart: Uart16550::new(),
             virtio_mmio_9p: VirtioMmio9p::new("chronolog"),
             virtio_mmio_rng: VirtioMmioRng::new(),
-            virtio_mmio_gpu: VirtioMmioGpu::new(640, 480),
+            virtio_mmio_gpu: VirtioMmioGpu::new(1024, 768),
             virtio_mmio_console: VirtioMmioConsole::new(96, 28),
             virtio_mmio_vsock: VirtioMmioVsock::new(3),
             vmgenid: VmGenIdAndRng::new(vmgenid, rng_seed),

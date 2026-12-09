@@ -14,7 +14,7 @@ import {
 } from '@chronolog/peer-session'
 import { ContentAddressedStore, gitTreeHashFromFiles, MemoryBytesStore } from '@chronolog/records'
 import { ChronologOsRuntime } from '../packages/os-runtime/src/index.mjs'
-import { PersistentNativeRiscvJet } from '../packages/riscv-core/ts/index.mjs'
+import { PersistentNativeRiscvJet, putCasBlob } from '../packages/riscv-core/ts/index.mjs'
 import { mountChronologDesktop } from '../packages/web-desktop/src/desktop.mjs'
 
 const enc = new TextEncoder()
@@ -146,7 +146,7 @@ test('Real RV64GC Linux 6.6.75 + OpenSBI + BusyBox boots, mounts live Prolly chr
 
     // 3. Capture secret-free Golden Pre-Booted WFI Snapshot into Chronolog CAS (`ramRoot` + `deviceSnapRoot`)
     const snapStep = await jet.step({ maxCycles: 200_000, cas: app.cas, ramRoot: null })
-    const deviceSnapRoot = await app.cas.put(snapStep.snapshot, snapStep.ramRoot ? [snapStep.ramRoot] : [], 'public')
+    const deviceSnapRoot = await putCasBlob(app.cas, snapStep.snapshot, { children: snapStep.ramRoot ? [snapStep.ramRoot] : [] })
     assert.match(deviceSnapRoot, /^[0-9a-f]{64}$/u)
     assert.match(snapStep.ramRoot, /^[0-9a-f]{64}$/u)
 
@@ -192,8 +192,8 @@ test('Real RV64GC Linux 6.6.75 + OpenSBI + BusyBox boots, mounts live Prolly chr
 
     // 7. Verify GPU scanout IPC from `virtio-gpu` 2D device
     const scanout = await jet.readGpuScanout()
-    assert.equal(scanout.width, 640)
-    assert.equal(scanout.height, 480)
+    assert.equal(scanout.width, 1024)
+    assert.equal(scanout.height, 768)
 
     // 8. Instant Golden Pre-Booted WFI Snapshot Restore into a brand-new VM (ZERO OpenSBI/Linux reboot!)
     const restoredJet = new PersistentNativeRiscvJet()

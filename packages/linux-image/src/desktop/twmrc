@@ -1,0 +1,37 @@
+# twm for the shared Chronolog desktop: built-in "fixed" font only, windows placed without asking.
+TitleFont "fixed"
+ResizeFont "fixed"
+MenuFont "fixed"
+IconFont "fixed"
+IconManagerFont "fixed"
+RandomPlacement
+NoGrabServer
+DecorateTransients
+RestartPreviousState
+BorderWidth 2
+Color
+{
+    BorderColor "#8fb3d9"
+    DefaultBackground "#203060"
+    DefaultForeground "white"
+    TitleBackground "#3a5f8f"
+    TitleForeground "white"
+    MenuBackground "#203060"
+    MenuForeground "white"
+    MenuTitleBackground "#8fb3d9"
+    MenuTitleForeground "#203060"
+}
+
+Button1 = : root : f.menu "chronolog"
+Button1 = : title : f.move
+Button2 = : title : f.raiselower
+Button3 = : title : f.delete
+
+menu "chronolog"
+{
+    "Chronolog"  f.title
+    "xterm"      f.exec "exec xterm &"
+    "xclock"     f.exec "exec xclock &"
+    "xeyes"      f.exec "exec xeyes &"
+    "refresh"    f.refresh
+}

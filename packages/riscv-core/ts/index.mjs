@@ -452,21 +452,21 @@ export class PersistentNativeRiscvJet {
    * sparse load. Returns `{ via: 'golden' | 'full', pagesLoaded }`.
    */
   async restoreFromCasSnapshot({ cas, deviceSnapRoot, ramRoot, ramSize = 64 * 1024 * 1024, partition = 'public', golden = null }) {
-    const snapNode = await cas.get(deviceSnapRoot, partition)
-    if (!snapNode) throw new Error(`MACHINE_SNAPSHOT_MISSING:${deviceSnapRoot}`)
+    const snapBytes = await getCasBlob(cas, deviceSnapRoot, partition)
+    if (!snapBytes) throw new Error(`MACHINE_SNAPSHOT_MISSING:${deviceSnapRoot}`)
     if (golden?.path && golden.ramRoot && existsSync(golden.path)) {
       try {
         const pages = await diffRamPages(cas, golden.ramRoot, ramRoot, partition)
         await this.loadGoldenFile(golden.path, { clearDirty: true })
         await this._loadPages(pages)
-        await this.restoreDeviceKeepRam(snapNode.bytes)
+        await this.restoreDeviceKeepRam(snapBytes)
         await this.markClean()
         return { via: 'golden', pagesLoaded: pages.length }
       } catch {
         // Golden unusable (e.g. its tree is not in this CAS): fall through to the exact full load.
       }
     }
-    await this.init({ ramSize, snapshot: snapNode.bytes })
+    await this.init({ ramSize, snapshot: snapBytes })
     const pages = await loadSparseRamPages(cas, ramRoot, partition)
     await this._loadPages(pages)
     // Guest RAM is now byte-identical to `ramRoot`: future checkpoints only export pages touched after this.
@@ -567,6 +567,46 @@ export class PersistentNativeRiscvJet {
   }
 }
 
+export const CAS_BLOB_CHUNK_BYTES = 1024 * 1024
+const CHUNKED_BLOB_FORMAT = 'chronolog-chunked-blob/v1'
+const CHUNKED_BLOB_PREFIX = utf8(`{"format":"${CHUNKED_BLOB_FORMAT}"`)
+
+/**
+ * Put bytes of any size into the CAS (whose nodes are capped, 4 MiB by default). Up to
+ * `CAS_BLOB_CHUNK_BYTES` they are one node, as `cas.put` would store them; larger blobs (a device
+ * snapshot carrying a display's pixels) become 1 MiB chunks under a `chronolog-chunked-blob/v1`
+ * index node. `children` are extra links of the returned root. Read back with `getCasBlob`.
+ */
+export async function putCasBlob(cas, bytes, { partition = 'public', children = [] } = {}) {
+  if (bytes.byteLength <= CAS_BLOB_CHUNK_BYTES) return cas.put(bytes, children, partition)
+  const chunks = []
+  for (let off = 0; off < bytes.byteLength; off += CAS_BLOB_CHUNK_BYTES) {
+    chunks.push(await cas.put(bytes.subarray(off, off + CAS_BLOB_CHUNK_BYTES), [], partition))
+  }
+  const index = utf8(JSON.stringify({ format: CHUNKED_BLOB_FORMAT, byteLength: bytes.byteLength, chunks }))
+  return cas.put(index, [...chunks, ...children], partition)
+}
+
+/** The bytes `putCasBlob` stored under `hash` (or a plain node's bytes); `null` if the root is missing. */
+export async function getCasBlob(cas, hash, partition = 'public') {
+  const node = await cas.get(hash, partition)
+  if (!node) return null
+  const head = node.bytes.subarray(0, CHUNKED_BLOB_PREFIX.byteLength)
+  if (head.byteLength < CHUNKED_BLOB_PREFIX.byteLength || head.some((b, i) => b !== CHUNKED_BLOB_PREFIX[i])) return node.bytes
+  const { byteLength, chunks } = JSON.parse(decodeUtf8(node.bytes))
+  const out = new Uint8Array(byteLength)
+  let off = 0
+  for (const chunk of chunks) {
+    const part = await cas.get(chunk, partition)
+    if (!part) throw new Error(`CAS_BLOB_CHUNK_MISSING:${chunk}`)
+    if (off + part.bytes.byteLength > byteLength) throw new Error(`CAS_BLOB_LENGTH_MISMATCH:${hash}`)
+    out.set(part.bytes, off)
+    off += part.bytes.byteLength
+  }
+  if (off !== byteLength) throw new Error(`CAS_BLOB_LENGTH_MISMATCH:${hash}`)
+  return out
+}
+
 /**
  * Save a self-contained, content-addressed `chronolog-machine-checkpoint/v2` CAS node linking:
  * - `deviceSnapRoot` (`CRVSNP05` RISC-V / `CA64SNP1` AArch64 CPU + device state)
@@ -584,7 +624,7 @@ export async function saveMachineCheckpoint({
   metadata = null,
 }) {
   if (!ramRoot) throw new Error('MACHINE_CHECKPOINT_RAM_ROOT_REQUIRED')
-  const deviceSnapRoot = await cas.put(deviceSnapBytes, [], partition)
+  const deviceSnapRoot = await putCasBlob(cas, deviceSnapBytes, { partition })
   const manifest = {
     format: 'chronolog-machine-checkpoint/v2',
     deviceSnapRoot,
