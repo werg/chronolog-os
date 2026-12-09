@@ -356,7 +356,7 @@ chronolog sql                        # interactive shell: statements end with ';
 - Reads (`SELECT`, `WITH`, `VALUES`, `EXPLAIN`) print rows; anything else commits. `?` placeholders take the arguments after the SQL; numbers are sent as numbers (except ones with leading zeros such as `007`).
 - A write that would fail (a constraint, a missing table, a syntax error) is **dry-run first**, so it exits 1 with SQLite's message and code (`Error: UNIQUE constraint failed: tasks.id [sql:constraint_unique]`) and leaves nothing in the log.
 - `-d NAME` uses another database of the log, `db/NAME`, when the log binds one.
-- SQL can read the rest of the log: `chronolog_topic('vfs')` is a topic's state as JSON, `chronolog_topic_query('vfs', '{"query":"stat","arguments":{"path":"/"}}')` runs a topic's query inside a write (in a read-only `SELECT` it currently answers the topic's state, ignoring the query: a Chronolog bug), and the `chronolog_topics` table lists every topic (`topic`, `last_op_id`, `state_json`). Inside a write they read the log as of that operation, on every replica.
+- SQL can read the rest of the log: `chronolog_topic('vfs')` is a topic's state as JSON, `chronolog_topic_query('vfs', '{"query":"stat","arguments":{"path":"/"}}')` runs a topic's query, and the `chronolog_topics` table lists every topic (`topic`, `last_op_id`, `state_json`). Inside a write they read the log as of that operation, on every replica.
 - A read costs about 90 ms from a guest shell and a write about 200 ms (half of it the host signing and settling the operation), so a loop of single-row writes is better as one script on stdin: one transaction, one operation.
 
 ### From Python
