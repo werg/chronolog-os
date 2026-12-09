@@ -102,6 +102,7 @@ Because `/mnt` inside Linux is mounted over standard VirtIO-9P (`9P2000.L`) dire
 - **Local IDE Mount (`mountVfsDirectory`):** Mirror `/mnt` to a local host folder so VS Code, `rg`, and `git` run natively on the host while Linux sees every change coherently over 9P the instant it runs.
 - **Chronolog-as-Git-Tree (`exportVfsGitSnapshot`):** Materialize exact Git tree SHA-1 objects directly from the Prolly VFS with zero VM boot.
 - **Zero-Docker OCI Images (`pullOciImage` / `loadDevContainerConfig`):** Pull standard `linux/riscv64` multi-layer images directly from GHCR or Docker Hub into the content-addressed `MicroNixLayerRegistry` (handling OCI `.wh.*` and `.wh..wh..opq` whiteouts, cross-tendril deduplication, and `.devcontainer/devcontainer.json`).
+- **A replicated SQL database in every machine (`chronolog sql`, `import chronolog`):** each sandbox log has a `db` topic, SQLite whose every transaction is a signed Chronolog operation. Query and write it from the guest shell or Python (atomic transactions with guards, failing writes refused before they reach the log), and from the host; it forks and rewinds with the machine. See [the guide](docs/GUIDE.md#10-a-replicated-sql-database-inside-linux-chronolog-sql).
 - **MCP & LSP over `AF_VSOCK` (`openStdioBridge`):** Expose `pyright`, `tsserver`, `rust-analyzer`, or guest MCP servers straight out of the VM to host editors.
 
 ---

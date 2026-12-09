@@ -1,7 +1,9 @@
-import { utf8 } from '../packages/os-runtime/src/bytes.mjs'
-import { QuickJsSandbox, STANDARD_MODULE_SOURCES } from '@chronolog/materializer'
+import { QuickJsSandbox } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogApplicationSession, LogService, LogSession } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { bindOsTopics, getSqliteDriver } from '../packages/os-runtime/src/db.mjs'
+
+const TEST_TOPICS = ['vfs', 'proc/1', 'proc/2', 'db']
 
 export async function createOsTestSession({ host: existingHost, identity: existingIdentity, genesis: existingGenesis } = {}) {
   const host = existingHost ?? new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -11,21 +13,11 @@ export async function createOsTestSession({ host: existingHost, identity: existi
   if (!genesis) {
     genesis = await createLog(host, {
       creator: identity,
-      domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'proc/1', 'proc/2'], order: 'arrival' }],
+      domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: TEST_TOPICS, order: 'arrival' }],
     })
 
     const setupCas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-    const sandbox = new QuickJsSandbox()
-    const schemaRef = `cas:sha256-${await setupCas.put(utf8(STANDARD_MODULE_SOURCES['chronolog/schema']), [], 'public')}`
-    const reducerRef = `cas:sha256-${await setupCas.put(utf8(STANDARD_MODULE_SOURCES['chronolog/reducer']), [], 'public')}`
-    const vfsRef = `cas:sha256-${await setupCas.put(utf8(STANDARD_MODULE_SOURCES['chronolog/vfs']), [], 'public')}`
-    const procRef = `cas:sha256-${await setupCas.put(utf8(STANDARD_MODULE_SOURCES['chronolog/proc']), [], 'public')}`
-    const sharedImports = {
-      'chronolog/schema': schemaRef,
-      'chronolog/reducer': reducerRef,
-      'chronolog/vfs': vfsRef,
-      'chronolog/proc': procRef,
-    }
+    const sandbox = new QuickJsSandbox({ sqliteDriver: await getSqliteDriver() })
     const setup = new LogSession({
       logId: genesis.logId,
       identity,
@@ -34,10 +26,7 @@ export async function createOsTestSession({ host: existingHost, identity: existi
       modules: { cas: setupCas, sandbox },
     })
     await setup.bootFromHost()
-    for (const [topic, modRef] of [['vfs', vfsRef], ['proc/1', procRef], ['proc/2', procRef]]) {
-      const r = await setup.bindTopic({ domain: 'os', topic, module: modRef, imports: sharedImports })
-      if (!r.ok) throw new Error(`BIND_FAILED:${topic}`)
-    }
+    await bindOsTopics(setup, setupCas, TEST_TOPICS)
     sandbox.dispose()
   }
 
@@ -47,6 +36,7 @@ export async function createOsTestSession({ host: existingHost, identity: existi
     host,
     store: new MemoryBytesStore(),
     syncIntervalMs: 0,
+    sqliteDriver: await getSqliteDriver(),
   })
   await app.sync()
   return { host, identity, genesis, app }

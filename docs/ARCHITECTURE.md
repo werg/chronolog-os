@@ -75,7 +75,9 @@ RAM is partitioned into **64 KiB pages** (`PagedMemory` in `packages/riscv-core/
   - `/chronolog/secrets/sign` — host-mediated ML-DSA-65 signing
   - `/chronolog/effects/submit` — host `app.effects()` release bridge
   - `/chronolog/proc/spawn` — child topic/process spawn bridge
-  - `/chronolog/log/query` — scoped read-only Chronolog topic query
+  - `/chronolog/log/query` — read-only query of any topic in the machine's log (flushes staged writes first)
+  - `/chronolog/db/query`, `/chronolog/db/exec`, `/chronolog/db/sql` — the log's `db` SQL topic (`chronolog/sql`): one read-only statement; an atomic transaction with optional pre/postconditions, simulated first so a failing write never becomes an operation; or either by statement kind, with `format` answering a status line plus rendered rows for the bash `chronolog sql`
+- **Control-file RPC framing:** per fid, a request is the bytes written from offset 0 (the kernel splits large writes at `msize`); it runs at the fid's next `Tread` (or at `Tclunk` if never read), and the answer is served relative to the offset of that first read, so both `seek(0)`-style clients and shell `exec 3<>file` clients work. Pending requests and answers are part of `exportState()`.
 
 ---
 
