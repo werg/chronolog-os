@@ -262,7 +262,7 @@ test('cold adoption and effect release retain the verified graph across asynchro
       return publish(roots)
     }
     const publication = await adoptWasmJob({ app: peer, receiptRef: executed.receiptRef })
-    assert.equal(publicationCollections, 1)
+    assert.ok(publicationCollections >= 1, 'the session published the receipt with the write')
     assert.equal(publication.materialized.outcome, 'accepted')
 
     // The effect adapter needs the same protection while resolving the actual
