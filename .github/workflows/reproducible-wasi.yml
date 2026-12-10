@@ -11,6 +11,7 @@ on:
       - 'packages/core/**'
       - 'packages/wasm-os/src/**'
       - 'packages/wasm-os/crates/**'
+      - 'packages/wasm-os/artifacts/*.continuation.*'
       - 'packages/wasm-os/Cargo.*'
       - 'packages/wasm-os/*.nix'
       - 'scripts/build-*.mjs'
@@ -46,6 +47,9 @@ jobs:
             output=$(nix build --no-write-lock-file --print-out-paths --no-link \
               --max-jobs 1 --cores 2 --print-build-logs ".#$package")
             (cd "$output" && sha256sum --check SHA256SUMS)
+            if [[ "$package" == wasm-tools ]]; then
+              cp -R "$output/interactive" interactive
+            fi
             shopt -s nullglob
             for file in "$output"/*.wasm "$output"/*.lib.zip; do
               test ! -e "commands/${file##*/}"
@@ -65,9 +69,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13.5'
+      - run: npm ci --ignore-scripts
+      - name: Compare both interactive applications and manifests with their checked-in bytes
+        run: node scripts/build-interactive-apps.mjs --check --prebuilt interactive
       - name: Prepare pinned Python libraries and interpreter
         run: |
-          npm ci --ignore-scripts
           node packages/core/python.mjs python
           (cd python && sha256sum *.zip > SHA256SUMS)
       - uses: actions/upload-artifact@v4
