@@ -15,6 +15,7 @@
     "./registry": "./src/registry.mjs",
     "./env": "./src/env.mjs",
     "./converge": "./src/converge.mjs",
+    "./http": "./src/http.mjs",
     "./offload": "./src/offload.mjs"
   },
   "files": [
