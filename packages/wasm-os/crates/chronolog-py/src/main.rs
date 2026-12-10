@@ -100,11 +100,63 @@ fn main() {
 
     let mut settings = vm::Settings::default();
     settings.argv = args.clone();
+    if let Ok(pypath) = env::var("PYTHONPATH") {
+        for p in pypath.split(':').filter(|s| !s.is_empty()) {
+            settings.path_list.push(p.to_string());
+        }
+    }
+    let cwd = env::var("PWD").unwrap_or_else(|_| "/mnt".to_string());
+    settings.path_list.push(cwd);
     let builder = vm::Interpreter::builder(settings);
     let def = chronolog::module_def(&builder.ctx);
     let interp = builder.add_native_module(def).build();
 
     let exit_code = interp.enter(|vm| {
+        let bootstrap = r#"
+import sys, chronolog
+import _frozen_importlib as _fi
+
+class _ChronologFsLoader:
+    def __init__(self, path, is_pkg):
+        self._path = path
+        self._is_pkg = is_pkg
+    def create_module(self, spec):
+        return None
+    def exec_module(self, module):
+        src = chronolog.read_file(self._path)
+        module.__file__ = self._path
+        if self._is_pkg:
+            module.__path__ = [self._path.rsplit('/', 1)[0]]
+        exec(compile(src, self._path, 'exec'), module.__dict__)
+
+class _ChronologFsFinder:
+    def find_spec(self, fullname, path=None, target=None):
+        parts = fullname.split('.')
+        leaf = parts[-1]
+        search = list(path) if path is not None else list(sys.path)
+        for base in search:
+            if not base:
+                continue
+            b = base.rstrip('/')
+            pkg_init = f"{b}/{leaf}/__init__.py"
+            try:
+                chronolog.read_file(pkg_init)
+                spec = _fi.ModuleSpec(fullname, _ChronologFsLoader(pkg_init, True), origin=pkg_init, is_package=True)
+                spec.submodule_search_locations = [f"{b}/{leaf}"]
+                return spec
+            except OSError:
+                pass
+            mod_file = f"{b}/{leaf}.py"
+            try:
+                chronolog.read_file(mod_file)
+                return _fi.ModuleSpec(fullname, _ChronologFsLoader(mod_file, False), origin=mod_file, is_package=False)
+            except OSError:
+                pass
+        return None
+
+sys.meta_path.append(_ChronologFsFinder())
+"#;
+        let _ = vm.run_string(vm.new_scope_with_builtins(), bootstrap, "<chronolog-bootstrap>".to_string());
         let scope = vm.new_scope_with_builtins();
         let rc = match vm.run_string(scope, &code, source_name) {
             Ok(_) => 0,

@@ -13,12 +13,15 @@
     "./fork": "./src/fork.mjs",
     "./proc-tree": "./src/proc-tree.mjs",
     "./registry": "./src/registry.mjs",
+    "./env": "./src/env.mjs",
     "./offload": "./src/offload.mjs"
   },
   "files": [
     "src/",
     "artifacts/chronolog-shell.wasm",
     "artifacts/js.wasm",
+    "artifacts/jq.wasm",
+    "artifacts/tendril-build.wasm",
     "artifacts/py.wasm"
   ]
 }

@@ -1,0 +1,22 @@
+[package]
+name = "chronolog-build"
+version = "0.1.0"
+edition = "2021"
+description = "Chronolog-native Wasm JS/TS bundler, Tendriller on-sandbox page builder, AST symbol outliner (/pkg/ast), and reducer determinism linter powered by Oxc"
+publish = false
+
+[[bin]]
+name = "tendril-build"
+path = "src/main.rs"
+
+[dependencies]
+chronolog-proc-sdk = { path = "../chronolog-proc-sdk" }
+oxc_allocator = "=0.115.0"
+oxc_ast = "=0.115.0"
+oxc_codegen = "=0.115.0"
+oxc_minifier = "=0.115.0"
+oxc_parser = "=0.115.0"
+oxc_semantic = "=0.115.0"
+oxc_span = "=0.115.0"
+oxc_transformer = "=0.115.0"
+serde_json = "1"
