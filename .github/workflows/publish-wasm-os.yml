@@ -110,7 +110,7 @@ jobs:
 
           archives=(dist/chronolog-wasm-os-*.tgz)
           test "${#archives[@]}" -eq 1
-          archive="${archives[0]}"
+          archive="./${archives[0]}"
           name=$(tar -xOzf "$archive" package/package.json | jq -er .name)
           version=$(tar -xOzf "$archive" package/package.json | jq -er .version)
           integrity="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
