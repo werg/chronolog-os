@@ -199,3 +199,93 @@ async function release(app, {
   }), signal)
   return (await lookup()).receipt
 }
+
+/** React to log changes without an idle polling loop. Only final views may
+ * cause network I/O. A failed delivery retries the receipt, never the write. */
+export function createEgressGateway(app, {
+  osName = 'dev', procTopic = 'procs', watchFiles = true, onError = null, ...options
+} = {}) {
+  if (typeof options.approve !== 'function') throw new Error('HTTP_APPROVAL_REQUIRED')
+  let unsubscribe, running, dirty = false
+  const os = osTopic(osName)
+  async function scan() {
+    await app.sync()
+    const { drive } = await settled(app, os, { query: 'environment' })
+    const domain = app.session.domainOfTopic(os)
+    const jobs = []
+    if (procTopic && app.session.domainOfTopic(procTopic) === domain) {
+      const state = await settled(app, procTopic, { query: 'list', arguments: {} })
+      for (const proc of Object.values(state?.procs ?? {})) {
+        if (proc.status === 'waiting' && proc.httpRequest && proc.waitReason === 'http:' + proc.httpRequest.id) {
+          jobs.push({ id: proc.httpRequest.id, proc })
+        }
+      }
+    }
+    if (watchFiles) {
+      const list = path => settled(app, drive, { query: 'readdir', arguments: { path } })
+      const requests = await list('/.chronolog/requests')
+      const completed = new Set((await list('/.chronolog/responses') ?? []).map(row => row.path.split('/').at(-1)))
+      for (const row of requests ?? []) {
+        const name = row.path.split('/').at(-1)
+        const id = name.slice(0, -5)
+        if (row.kind === 'file' && name.endsWith('.json') && validId(id) && !completed.has(name)) jobs.push({ id })
+      }
+    }
+    const released = [], errors = []
+    for (const { id, proc } of jobs) {
+      try {
+        const receipt = await releaseOnce(app, { ...options, osName, id }, proc)
+        if (proc) {
+          if (!verifyHttpReceipt(receipt, { signer: app.publicKeyHex, logId: app.logId, payload: proc.httpRequest })) {
+            throw new Error('HTTP_WITNESS_INVALID')
+          }
+          const { incarnation, checkpointRoot, stepId } = proc.pendingContinuation
+          const updates = [
+            { topic: procTopic, input: { command: 'deliver', arguments: {
+              pid: proc.pid, kind: 'http', requestId: id, data: receipt, step: true,
+              fence: { incarnation, expectedCheckpointRoot: checkpointRoot, consumedStepId: stepId },
+            } } },
+          ]
+          // applyFrom rejects an empty driveOutput. Include the drive only when
+          // the resumed quantum actually staged files, keeping the fact atomic.
+          const preview = await app.simulate({ updates })
+          if (preview.states?.[procTopic]?.driveOutput?.commands?.length) {
+            updates.push({ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: procTopic } } })
+          }
+          await commit(app, await app.submit({ domain, updates }), options.signal ?? AbortSignal.timeout(30000))
+        }
+        released.push({ id, pid: proc?.pid ?? null })
+      } catch (error) {
+        const code = /^HTTP_[A-Z_]+/u.exec(error.message)?.[0] ?? 'HTTP_GATEWAY_FAILED'
+        errors.push({ id, code })
+        onError?.(new Error(code), id)
+      }
+    }
+    return { released, errors }
+  }
+  function tick() {
+    if (!running) running = scan().finally(() => {
+      running = null
+      if (dirty && unsubscribe) schedule()
+    })
+    return running
+  }
+  function schedule() {
+    dirty = true
+    if (running) return
+    queueMicrotask(() => {
+      if (!unsubscribe || !dirty || running) return
+      dirty = false
+      void tick().catch(() => onError?.(new Error('HTTP_GATEWAY_SCAN_FAILED')))
+    })
+  }
+  return {
+    tick,
+    start() {
+      if (unsubscribe) return
+      unsubscribe = app.onChange(schedule)
+      schedule()
+    },
+    stop() { unsubscribe?.(); unsubscribe = null; dirty = false },
+  }
+}

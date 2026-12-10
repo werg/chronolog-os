@@ -7,14 +7,13 @@
 
 import { createHash } from 'node:crypto'
 import {
-  instrumentWasmModule,
   putWasiProcV3Descriptor,
   putWasmContinuationProgram,
   seedStandardModules,
-  WASM_FUEL_GLOBAL_EXPORT,
   WASI_PROC_V3_DESCRIPTOR_FORMAT,
   WASI_PROC_V3_PROFILE,
-} from '@chronolog/materializer'
+} from '@chronolog/peer-session/kernel'
+import * as kernel from '@chronolog/peer-session/kernel'
 
 const PAGE = 65_536
 const PREFIX = '__chronolog_continuation_'
@@ -43,6 +42,8 @@ export async function compileResumableWasm(source, {
   maxCounterBytes = 32,
   allowWasi = true,
 } = {}) {
+  const { instrumentWasmModule, WASM_FUEL_GLOBAL_EXPORT } = kernel.instrumentWasmModule
+    ? kernel : await import('@chronolog/materializer')
   const { default: binaryen } = await import('binaryen')
   const raw = new Uint8Array(source)
   const numeric = (t) => {
@@ -121,7 +122,7 @@ export async function compileResumableWasm(source, {
 
   const instrumented = instrumentWasmModule(raw, {
     memoryMaxBytes: maxMemoryBytes,
-    ...(allowWasi ? { allowWasiImports: true, allowProcImports: true } : {}),
+    ...(allowWasi ? { allowWasiImports: true, allowProcImports: true, allowHttpWait: true } : {}),
   })
   const mod = binaryen.readBinary(instrumented.bytes)
   const prev = {
@@ -206,6 +207,7 @@ export async function bindProcTree(app, {
   maxMemoryBytes = 16 * 1024 * 1024,
   maxFuel = 500_000,
   allowPublicWrite = false,
+  capabilities,
 } = {}) {
   const std = await seedStandardModules(app.cas)
   let program = compiledProgram
@@ -230,6 +232,7 @@ export async function bindProcTree(app, {
     imports: std,
     config: {
       derive: { descriptors: [descriptorRef] },
+      ...(capabilities ? { capabilities } : {}),
       ...(allowPublicWrite ? { allowPublicWrite: true } : {}),
     },
   })
@@ -278,6 +281,7 @@ export async function spawnProc(app, {
   cwd = '/mnt',
   stdin = '',
   halt = { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 200_000, quantumFuel: 50_000 },
+  capabilities,
   permissions = { compute: 'writers', deliver: 'writers', signal: 'owner', fork: 'owner' },
   step = true,
   attest = true,
@@ -303,6 +307,7 @@ export async function spawnProc(app, {
         ...(stdin ? { stdin } : {}),
         halt,
         permissions,
+        ...(capabilities ? { capabilities } : {}),
         runFirstQuantum: step,
       },
     },
@@ -357,13 +362,14 @@ export async function forkProc(app, {
   domain = 'os',
   pid,
   childPid,
+  capabilities,
   attest = true,
 } = {}) {
   await submitProcAction(app, {
     topic,
     domain,
     attest,
-    input: { command: 'fork', arguments: { pid, childPid } },
+    input: { command: 'fork', arguments: { pid, childPid, ...(capabilities ? { capabilities } : {}) } },
   })
   return app.query(topic, { query: 'get', arguments: { pid: childPid } })
 }
@@ -375,6 +381,7 @@ export async function stepProc(app, {
   drive = null,
   pid,
   quantumFuel = null,
+  deadlineMs = null,
   attest = 'deferred',
 } = {}) {
   const cur = await app.query(topic, { query: 'get', arguments: { pid } })
@@ -395,6 +402,7 @@ export async function stepProc(app, {
       command: 'step',
       arguments: {
         pid,
+        ...(deadlineMs !== null ? { deadlineMs } : {}),
         ...(quantumFuel !== null ? { quantumFuel } : {}),
         ...(fence !== undefined ? { fence } : {}),
       },
@@ -421,6 +429,7 @@ export async function listDueProcs(app, { topic = 'procs', nowMs = Date.now() } 
       continue
     }
     if (p.status === 'waiting') {
+      if (p.httpRequest) continue
       if (Array.isArray(p.inbox) && p.inbox.length > 0) {
         due.push({ pid: p.pid, reason: 'inbox', proc: p })
       } else if (typeof p.nextDeadlineMs === 'number' && p.nextDeadlineMs <= nowMs) {
@@ -444,7 +453,8 @@ export async function stepDueProcesses(app, {
   const due = await listDueProcs(app, { topic, nowMs })
   const stepped = []
   for (const item of due.slice(0, maxSteps)) {
-    const after = await stepProc(app, { topic, domain, drive, pid: item.pid, attest })
+    const after = await stepProc(app, { topic, domain, drive, pid: item.pid, attest,
+      deadlineMs: item.reason === 'deadline' ? item.proc.nextDeadlineMs : null })
     stepped.push({ pid: item.pid, reason: item.reason, status: after?.status ?? null, step: after?.step ?? null })
   }
   if (stepped.length > 0 && attest === 'deferred' && typeof app.session?.publishAttestations === 'function') {
