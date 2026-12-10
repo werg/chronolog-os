@@ -19,7 +19,7 @@ export async function signCoreLock(app, { preset, versions, topic = 'packages' }
     packages: Object.fromEntries(Object.entries(versions).map(([mount, { name, version }]) =>
       [mount, 'core:' + name + '@' + version])),
   }
-  const lock = await resolve(app, manifest, topic, app.cas)
+  const lock = { ...await resolve(app, manifest, topic, app.cas), corePreset: preset }
   const body = { format, preset, logId, publisher, topic, manifest, lock }
   return { ...body, signature: Buffer.from(signMLDSA65Sync(app.identity.signingSeed, signingBytes(body))).toString('hex') }
 }
@@ -52,7 +52,7 @@ export function verifyCoreLock(signed, { publisher, logId, preset, topic = 'pack
 export async function resolveCoreLock(signed, { app, cas, publisher, logId, preset, topic = 'packages' }) {
   const { manifest, lock } = verifyCoreLock(structuredClone(signed), { publisher, logId, preset, topic })
   if (app.logId !== logId) throw new Error('CORE_LOG_MISMATCH')
-  const actual = await resolve(app, manifest, topic, cas)
+  const actual = { ...await resolve(app, manifest, topic, cas), corePreset: preset }
   if (encode(lock) !== encode(actual)) throw new Error('CORE_GRAPH_CHANGED')
   return actual
 }
