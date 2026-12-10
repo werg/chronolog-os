@@ -12,6 +12,8 @@ on:
       - 'packages/wasm-os/Cargo.*'
       - 'packages/wasm-os/*.nix'
       - 'scripts/build-*.mjs'
+      - 'scripts/build-cc.py'
+      - 'tests/specialty-cc.test.mjs'
       - 'scripts/verify-wasi-builds.mjs'
       - 'tests/reproducible-wasi.test.mjs'
       - '.github/workflows/reproducible-wasi.yml'
@@ -37,11 +39,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir commands
-          for package in wasm-tools c-tools specialty dot; do
+          for package in wasm-tools c-tools specialty dot cc; do
             output=$(nix build --no-write-lock-file --print-out-paths --no-link \
               --max-jobs 1 --cores 2 --print-build-logs ".#$package")
             (cd "$output" && sha256sum --check SHA256SUMS)
-            for file in "$output"/*.wasm; do
+            shopt -s nullglob
+            for file in "$output"/*.wasm "$output"/*.lib.zip; do
               test ! -e "commands/${file##*/}"
               cp "$file" commands/
             done
@@ -84,7 +87,9 @@ jobs:
           for file in packages/wasm-os/artifacts/*.wasm; do
             cp "verified/${file##*/}" "$file"
           done
+          cp verified/{cc.wasm,cc.lib.zip,llvm.wasm} packages/specialty/artifacts/
           node --test packages/specialty/test.mjs tests/specialty.test.mjs
+          node --test tests/specialty-cc.test.mjs
           npm run test:sandbox
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

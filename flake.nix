@@ -81,11 +81,12 @@
         default = build system;
         specialty = import ./packages/specialty { pkgs = forSystem system; };
         c-tools = import ./packages/wasm-os/zig.nix { pkgs = forSystem system; };
+        cc = import ./packages/specialty/cc { pkgs = forSystem system; };
         dot = import ./packages/specialty/dot.nix { pkgs = forSystem system; };
         wasm-tools = self.packages.${system}.default;
       });
       checks = forEach (system: {
-        inherit (self.packages.${system}) c-tools specialty dot;
+        inherit (self.packages.${system}) c-tools specialty dot cc;
         commands = self.packages.${system}.default;
       });
     };

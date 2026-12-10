@@ -83,3 +83,55 @@ The `format` command reports pending changes by default. Pass `--write`
 to update files in place. The `check` command also runs lint checks.
 With `--stdin-file-path`, the name selects a language and formatted text
 goes to stdout. Diagnostics go to stderr and positions are byte offsets.
+
+## C and C++ with guest Clang and LLD
+
+Run `nix build .#cc`, or use Python 3 and Zig 0.14.1 to run
+`python3 scripts/build-cc.py`. The script verifies the pinned
+`@yowasp/clang@22.0.0-git20695-13` archive before extracting any files.
+Pass `--archive local.tgz` to use the same build offline. The compiler and
+linker come from the upstream Preview 1 multi-call executable. The Zig
+driver is built here. The upstream JS component runtime is unused.
+
+Install the driver as `cc`, the compiler as `llvm`, and attach the
+unpacked `cc.lib.zip` files to the driver's immutable `libRoot`. Both
+mount names matter. The compiler is about 71 MiB before compression, so
+it only belongs in an opt-in environment. Commands run under the normal
+guest fuel, memory and VFS limits. C++ headers can consume significant
+fuel. The driver supports one translation unit, C or C++ based on the
+file extension, plus `-c`, `-o`, `-O` levels, `-Ipath`, `-Dname` and
+`-std=...`. The default output is `a.wasm` or `a.o` with `-c`.
+
+```sh
+printf '#include <stdio.h>\nint main(){puts("hello");}\n' > /mnt/hello.c
+cc /mnt/hello.c -o /mnt/hello.wasm
+sha256sum /mnt/hello.wasm
+```
+
+To install a reviewed output from a public drive, pass the approved
+digest to the host. The helper checks the settled bytes and ABI, then
+submits one installation fact. It rejects private environments, changed
+files and imports outside WASI Preview 1.
+
+```js
+import { installOsPackageFromVfs } from '@chronolog/wasm-os/install-built'
+
+await installOsPackageFromVfs(app, {
+  name: 'dev', pkgName: 'hello', path: '/mnt/hello.wasm', sha256: reviewedDigest,
+})
+```
+
+With the artifacts present, `node --test tests/specialty-cc.test.mjs`
+compiles and executes both a C and a C++ command on the metered host.
+`node --test tests/install-built.test.mjs` checks the review boundary
+and hot installation on an in-memory log.
+
+## Reproducible builds
+
+The [WASI workflow](../../.github/workflows/reproducible-wasi.yml) runs
+the locked Nix builds independently on two runner images. A separate job
+checks the complete output set and compares SHA-256 digests, then tests
+the verified artifacts. Provenance runs for the main branch and release
+tags outside pull requests. Reproducibility covers the local builds and
+packaging. Graphviz and YoWASP's upstream Wasm executables are pinned
+binary inputs.
