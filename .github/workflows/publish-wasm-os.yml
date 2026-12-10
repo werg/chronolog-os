@@ -44,8 +44,17 @@ jobs:
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
 
-  build-and-verify:
+  wasi:
     needs: release-plan
+    if: needs.release-plan.outputs.publish == 'true' || startsWith(github.ref, 'refs/tags/wasm-os-v') || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reproducible-wasi.yml
+
+  build-and-verify:
+    needs: [release-plan, wasi]
     if: needs.release-plan.outputs.publish == 'true' || startsWith(github.ref, 'refs/tags/wasm-os-v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -60,6 +69,16 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: wasi-verified-${{ github.sha }}
+          path: verified
+      - name: Use independently reproduced commands in the npm tarball
+        run: |
+          (cd verified && sha256sum --check SHA256SUMS)
+          for file in packages/wasm-os/artifacts/*.wasm; do
+            cp "verified/${file##*/}" "$file"
+          done
       - run: npm run chronolog:check
       - run: npm run test:sandbox
       - run: npm run test:wasm-apps
@@ -95,7 +114,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          package-manager-cache: false
       - uses: actions/download-artifact@v4
         with:
           name: wasm-os-release-${{ github.sha }}
@@ -152,7 +170,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          package-manager-cache: false
       - name: Install @chronolog/wasm-os from public npm and run smoke check
         working-directory: ${{ runner.temp }}
         run: |
@@ -185,3 +202,100 @@ jobs:
             }
             console.log("Consumer smoke check passed for @chronolog/wasm-os@" + process.env.WASM_OS_VERSION)
           '
+
+  publish-oci:
+    needs: [release-plan, build-and-verify]
+    if: >-
+      github.repository == 'werg/chronolog-os' && vars.CHRONOLOG_OCI_ENABLED == 'true' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/wasm-os-v')) &&
+      (github.event_name != 'workflow_dispatch' || inputs.publish)
+    runs-on: ubuntu-24.04
+    environment: chronolog-oci
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wasi-verified-${{ github.sha }}
+          path: verified
+      - uses: actions/download-artifact@v4
+        with:
+          name: wasm-os-release-${{ github.sha }}
+          path: dist
+      - uses: oras-project/setup-oras@v1
+        with:
+          version: 1.2.2
+      - name: Push Wasm layers and verify remote digests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version=$(tar -xOzf dist/chronolog-wasm-os-*.tgz package/package.json | jq -er .version)
+          cd verified
+          sha256sum --check SHA256SUMS
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'oras logout ghcr.io' EXIT
+          for file in *.wasm; do
+            name=${file%.wasm}
+            target="ghcr.io/werg/chronolog-pkg/$name:$version"
+            layers=("$file:application/vnd.wasm.content.layer.v1+wasm")
+            if [[ -f "$name.lib.zip" ]]; then
+              layers+=("$name.lib.zip:application/vnd.chronolog.library.v1+zip")
+            fi
+            printf '{"architecture":"wasm","os":"wasi","layerDigests":["sha256:%s"]}' "$(sha256sum "$file" | cut -d' ' -f1)" > config.json
+            oras push --config config.json:application/vnd.wasm.config.v0+json "$target" "${layers[@]}"
+            oras manifest fetch "$target" > manifest.json
+            for layer in "${layers[@]}"; do
+              digest="sha256:$(sha256sum "${layer%%:*}" | cut -d' ' -f1)"
+              jq -e --arg digest "$digest" 'any(.layers[]; .digest == $digest)' manifest.json
+            done
+          done
+
+  publish-core:
+    needs: [release-plan, build-and-verify]
+    if: >-
+      github.repository == 'werg/chronolog-os' && vars.CHRONOLOG_CORE_ENABLED == 'true' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/wasm-os-v')) &&
+      (github.event_name != 'workflow_dispatch' || inputs.publish)
+    runs-on: [self-hosted, linux, chronolog-core]
+    environment: chronolog-core
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: wasi-verified-${{ github.sha }}
+          path: verified
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-verified-${{ github.sha }}
+          path: python
+      - run: npm ci --ignore-scripts
+      - name: Publish through the runner's configured registry principal
+        env:
+          CORE_PRESETS: ${{ vars.CHRONOLOG_CORE_PRESETS || 'web,python,systems' }}
+        run: |
+          set -euo pipefail
+          (cd verified && sha256sum --check SHA256SUMS)
+          (cd python && sha256sum --check SHA256SUMS)
+          version=$(node -p "require('./packages/wasm-os/package.json').version")
+          node packages/core/release.mjs --verified verified --python python --version "$version" \
+            --session /etc/chronolog/core-session.mjs --presets "$CORE_PRESETS" --out locks
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: locks/*.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-core-locks-${{ github.sha }}
+          path: locks
+          if-no-files-found: error
+          retention-days: 90
