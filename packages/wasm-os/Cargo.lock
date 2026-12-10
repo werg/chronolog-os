@@ -237,6 +237,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "chronolog-interactive"
+version = "0.1.0"
+
+[[package]]
 name = "chronolog-jq"
 version = "0.1.0"
 dependencies = [

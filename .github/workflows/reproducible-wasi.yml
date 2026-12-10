@@ -127,6 +127,7 @@ jobs:
           mkdir -p packages/specialty/artifacts
           cp verified/{resvg,ruff,dot,biome}.wasm packages/specialty/artifacts/
           for file in packages/wasm-os/artifacts/*.wasm; do
+            [[ "$file" == *.continuation.wasm ]] && continue
             cp "verified/${file##*/}" "$file"
           done
           cp verified/{cc.wasm,cc.lib.zip,llvm.wasm,wcc.wasm} packages/specialty/artifacts/
