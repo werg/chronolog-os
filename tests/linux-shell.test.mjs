@@ -34,6 +34,23 @@ test('run Linux tooling in the actual WASI shell over the VFS', async t => {
   assert.equal(await run('set -o pipefail && false | true', '', 1), '')
   assert.equal(await run('sh -c "echo err >&2" 2> log && cat log'), 'err\n')
 
+  // Compound commands and pipes execute in isolated environments. A trap
+  // belongs to the shell which installed it and sees the terminating status.
+  assert.equal(await run("n=outer; (cd /tmp; n=inner; echo $PWD $n; exit 9) || echo $?; echo $PWD $n"),
+    '/tmp inner\n9\n/mnt outer\n')
+  assert.equal(await run("set -euo pipefail; trap 'echo done=$?' EXIT; false && echo no; ! true; false | true; echo never", '', 1),
+    'done=1\n')
+  assert.equal(await run("trap 'echo interrupted' INT; kill -INT $$; trap - INT; kill -2 $$", '', 130), 'interrupted\n')
+  assert.equal(await run('set -u; echo "${missing:-fallback}"; echo "$missing"; echo never', '', 1), 'fallback\n')
+  assert.equal(await run('items=(one "two words"); items+=(three); items[0]=first; printf "[%s]\\n" "${items[@]}"'),
+    '[first]\n[two words]\n[three]\n')
+  assert.equal(await run('while IFS= read -r line; do echo "$line"; done < <(printf " a\\npath\\\\item\\n")'),
+    ' a\npath\\item\n')
+  assert.equal(await run('cat <(echo first) <(echo second); test ! -f /tmp/.chronolog-input-0'), 'first\nsecond\n')
+  assert.match(await run('diff -u <(echo old) <(echo new)', '', 1), /@@ .*@@\n-old\n\+new\n/u)
+  assert.match(await run('echo new > new; diff -u - new', 'old\n', 1), /--- -\n\+\+\+ new\n/u)
+  assert.equal(await run('diff -u - new', 'new\n'), '')
+
   const url = 'https://api.example.org/resource'
   const request = `chronolog fetch ${url} --secret secret:github`
   const id = (await run(request)).trim()
