@@ -8,7 +8,8 @@
 import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
 import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/records'
-import { installOsPackage } from './os.mjs'
+import { assertMount } from './converge.mjs'
+export { diffEnv, applyEnv } from './converge.mjs'
 import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 
@@ -228,10 +229,14 @@ export async function lockEnv(manifest, {
   if (!manifest || manifest.format !== ENV_MANIFEST_FORMAT) {
     throw new Error(`ENV_MANIFEST_INVALID:${manifest?.format}`)
   }
+  if ((manifest.runtime ?? 'wasm-os') !== 'wasm-os') throw new Error('ENV_UNSUPPORTED_RUNTIME')
   const lockedPackages = {}
-  for (const [mountName, spec] of Object.entries(manifest.packages ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+  const starters = new Map()
+  for (const [mountName, spec] of Object.entries(manifest.packages ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    assertMount(mountName)
     if (typeof spec !== 'string') throw new Error(`ENV_PKG_SPEC_INVALID:${mountName}`)
     if (spec.startsWith('cas:sha256-')) {
+      parseCasRef(spec)
       lockedPackages[mountName] = { ref: spec, source: 'cas' }
       continue
     }
@@ -239,12 +244,17 @@ export async function lockEnv(manifest, {
       const starterName = spec.slice('starter:'.length)
       const info = STARTER_PACKAGES[starterName]
       if (!info) throw new Error(`ENV_UNKNOWN_STARTER:${starterName}`)
-      const bytes = readStarterPackageBytes(starterName)
-      if (bytes === null) throw new Error(`ENV_STARTER_NOT_BUILT:${starterName}`)
+      let wasmRef = starters.get(info.wasmPath)
+      if (!wasmRef) {
+        const bytes = readStarterPackageBytes(starterName)
+        if (bytes === null) throw new Error('ENV_STARTER_NOT_BUILT:' + starterName)
+        wasmRef = casRef((await putBlobDag(cas, bytes, 'public')).hash)
+        starters.set(info.wasmPath, wasmRef)
+      }
       const stored = await putWasiToolPackage(cas, {
         name: mountName,
         version: '0.1.0',
-        wasmBytes: bytes,
+        wasmRef,
         binName: mountName,
         description: info.description,
       })
@@ -297,39 +307,11 @@ export async function lockEnv(manifest, {
     format: ENV_LOCK_FORMAT,
     runtime: manifest.runtime ?? 'wasm-os',
     packages: lockedPackages,
+    ...(manifest.seeds !== undefined ? { seeds: manifest.seeds } : {}),
+    ...(manifest.sql !== undefined ? { sql: manifest.sql } : {}),
+    ...(manifest.daemons !== undefined ? { daemons: manifest.daemons } : {}),
+    ...(manifest.policy !== undefined || manifest.egress !== undefined ? { policy: {
+      ...manifest.policy, ...(manifest.egress !== undefined ? { egress: manifest.egress } : {}),
+    } } : {}),
   }
-}
-
-/**
- * Converge `app`'s `os/<osName>` topic to match a locked `chronolog.lock.json`:
- * transfers any missing CAS subgraphs from `sourceCas` / `channels` and installs all missing or
- * changed `/pkg/<name>` tools cleanly.
- */
-export async function applyEnv(app, {
-  lock,
-  osName = 'dev',
-  domain = 'os',
-  sourceCas = null,
-} = {}) {
-  if (!lock || lock.format !== ENV_LOCK_FORMAT) throw new Error(`ENV_LOCK_INVALID:${lock?.format}`)
-  const installed = []
-  const current = await app.query(`os/${osName}`, null).catch(() => null)
-  const existingPkgs = current?.packages ?? {}
-  for (const [pkgName, item] of Object.entries(lock.packages ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
-    if (existingPkgs[pkgName]?.ref === item.ref) continue
-    if (sourceCas && sourceCas !== app.cas) {
-      const rootHash = parseCasRef(item.ref)
-      const subgraph = await sourceCas.collectSubgraph([rootHash], { allowedPartition: 'public' })
-      await app.cas.putManyVerified(subgraph)
-    }
-    const res = await installOsPackage(app, {
-      name: osName,
-      pkgName,
-      ref: item.ref,
-      description: item.description ?? null,
-      domain,
-    })
-    installed.push(res)
-  }
-  return { osName, installed, totalPackages: Object.keys(lock.packages ?? {}).length }
 }

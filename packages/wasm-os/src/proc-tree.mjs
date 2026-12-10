@@ -416,7 +416,7 @@ export async function listDueProcs(app, { topic = 'procs', nowMs = Date.now() } 
   const due = []
   for (const p of procs) {
     if (!p || p.status === 'exited' || p.status === 'killed') continue
-    if (p.status === 'ready' || p.status === 'yielded') {
+    if (p.status === 'ready' || p.status === 'yielded' || (p.status === 'running' && p.step === 0)) {
       due.push({ pid: p.pid, reason: p.status, proc: p })
       continue
     }
