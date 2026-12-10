@@ -39,3 +39,19 @@ both audited against canonical execution.
 The current bridge copies guest memory on host calls. Expect overhead for
 large memories and I/O-heavy programs. This package has no published
 prebuilt binaries yet. Benchmark each workload before reducing audit sampling.
+
+## Measure end-to-end execution
+
+Run `node scripts/benchmark-wasi-jet.mjs --iterations 7 --output report.json`
+after building the addon. Use `--portable-only` to collect a reference on
+a device without native code. Each engine runs in a fresh Node process
+with persistent caching disabled. The first sample includes instrumentation
+and compilation. Warm samples reuse the process and measure a complete
+execution, including host calls. Package preparation and result comparisons
+are outside the timer.
+
+The shell workload writes and reads a file. The jq workload filters and sums
+2,048 records. The comparison checks complete outputs, reads, mutations
+and metering. It fails on portable fallback or missing in-memory cache hits.
+The timing covers more than instantiation, so it cannot establish a
+sub-millisecond instantiation target on its own.
