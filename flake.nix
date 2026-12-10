@@ -59,6 +59,7 @@
             directory = "$CHRONOLOG_CARGO_VENDOR"
             CONFIG
             node scripts/build-wasm-tools.mjs chronolog-shell jq wasm-tools rg fd tendril-build py
+            (cd packages/wasm-os && cargo build --locked --offline --release --target wasm32-wasip1 -p chronolog-interactive)
             runHook postBuild
           '';
           doCheck = true;
@@ -67,13 +68,14 @@
               -p chronolog-shell -p chronolog-wat -p chronolog-jq
           '';
           installPhase = ''
-            mkdir -p "$out/share/chronolog"
+            mkdir -p "$out/share/chronolog" "$out/interactive"
+            cp packages/wasm-os/target/wasm32-wasip1/release/{canvas-paint,tui-repl}.wasm "$out/interactive/"
             cp packages/wasm-os/artifacts/*.wasm "$out/"
             cp packages/wasm-os/Cargo.lock flake.lock rust-toolchain.toml "$out/share/chronolog/"
             for crate in chronolog-shell chronolog-wat; do
               cp "packages/wasm-os/crates/$crate/THIRD_PARTY_NOTICES.md" "$out/share/chronolog/$crate.md"
             done
-            (cd "$out" && sha256sum *.wasm share/chronolog/* > SHA256SUMS)
+            (cd "$out" && sha256sum *.wasm interactive/*.wasm share/chronolog/* > SHA256SUMS)
           '';
         };
     in {
