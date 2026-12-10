@@ -11,7 +11,7 @@ import { ENV_PRESETS, lockEnv, diffEnv, applyEnv } from './env.mjs'
 const help = `chronolog env init [--preset web|python|data|systems|full|minimal]
 chronolog env lock [--session host.mjs] [--cpython-zip python.zip [--precompile]]
 chronolog env diff|apply --session host.mjs [--os dev] [--prune]
-chronolog pkg import <oci://...|pypi:name==version|npm:name@range> --name mount
+chronolog pkg import <oci://...|pypi:name==version|npm:name@range> --name mount [--session host.mjs]
 Options: --manifest path --lock path --store path`
 const encode = value => JSON.stringify(value, null, 2) + '\n'
 const json = async path => JSON.parse(await readFile(path, 'utf8'))
@@ -61,7 +61,9 @@ export async function runCli(args, { openSession } = {}) {
     const cpython = values['cpython-zip'] ? {
       archive: await readFile(values['cpython-zip']), precompile: values.precompile === true,
     } : null
-    const lock = await lockEnv(manifest, { cas, cpython, channels: owner?.channels, verifyPublishers: owner?.verifyPublishers })
+    const lock = await lockEnv(manifest, {
+      cas, cpython, channels: owner?.channels, verifyPublishers: owner?.verifyPublishers, ociMirrors: owner?.ociMirrors,
+    })
     if (importing) return lock.packages[values.name]
     const tmp = values.lock + '.' + globalThis.crypto.randomUUID()
     try {

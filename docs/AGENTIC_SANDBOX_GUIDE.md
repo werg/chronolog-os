@@ -115,6 +115,30 @@ data. `pypi:name==version` selects a pure Python wheel and checks SHA-256.
 single Wasm layer. To inspect one import without writing a lock, use
 `npm run chronolog -- pkg import npm:is-number@7.0.0 --name is-number`.
 
+### Use an operator-managed OCI mirror
+
+For `env lock --session ./host.mjs` and `pkg import --session ./host.mjs`,
+the host can return an `ociMirrors` Map alongside `app`. The same option
+works with `lockEnv` and `importOciWasmToCas`.
+
+```js
+const ociMirrors = new Map([
+  ['registry.example/team/tool', {
+    repository: 'mirror.example:8443/cache/team/tool',
+    fetchFn: privateRegistryFetch,
+  }],
+])
+```
+
+Use a host-provided Fetch-compatible function for private access. Without
+`fetchFn`, the route uses the normal importer transport. The map covers exact
+repositories. When supplied, it rejects unlisted repositories and never
+falls back to the origin. The target has no tag or digest. Both requests
+use HTTPS, preserve the requested tag or manifest pin and verify the layer.
+The lock contains the original reference and digests. The imported bytes
+go to the public CAS partition, so only import packages suitable for sharing
+with the log.
+
 ### Lock an npm dependency graph
 
 For example, a manifest with `"libraries": { "npm": { "strip-ansi": "7.1.0" } }`

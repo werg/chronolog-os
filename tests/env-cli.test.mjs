@@ -100,3 +100,45 @@ test('inferred library paths retain the configured environment and ceilings', as
   const diff = await diffEnv(app, { lock })
   assert.deepEqual(diff.updates[0].input.policy, { ...policy, egress: lock.policy.egress, env: { ...policy.env, ...lock.policy.env } })
 })
+
+test('host-only OCI routes preserve content and lock provenance for both import and lock', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'chronolog-mirror-'))
+  t.after(() => rm(dir, { force: true, recursive: true }))
+  const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex')
+  const wasm = Buffer.from('0061736d01000000', 'hex')
+  const layer = { digest: digest(wasm), size: wasm.length, mediaType: 'application/wasm' }
+  const bytes = JSON.stringify({ schemaVersion: 2, layers: [layer] })
+  const source = 'public.example/team/tool'
+  const spec = 'oci://' + source + '@' + digest(bytes)
+  const manifest = { format, packages: { tool: spec } }
+  const reply = url => new Response(url.includes('/manifests/') ? bytes : wasm)
+  const direct = await lockEnv(manifest, { cas: store(), fetchFn: reply })
+  const base = 'https://mirror.example:8443/v2/cache/team/tool'
+  const requests = []
+  const route = {
+    repository: 'mirror.example:8443/cache/team/tool',
+    fetchFn: async (url, init) => {
+      assert.equal(init.redirect, 'error')
+      requests.push(url)
+      return reply(url)
+    },
+  }
+  const ociMirrors = new Map([[source, route]])
+  const host = { openSession: async () => ({ ociMirrors }) }
+  const args = ['pkg', 'import', spec, '--name', 'tool', '--store', join(dir, 'cache')]
+  assert.deepEqual(await runCli(args, host), direct.packages.tool)
+  assert.deepEqual(requests, [base + '/manifests/' + digest(bytes), base + '/blobs/' + layer.digest])
+  const lock = opts => lockEnv({ ...manifest, ociMirrors: {} }, {
+    cas: store(), ociMirrors, fetchFn: () => assert.fail('unexpected origin request'), ...opts,
+  })
+  assert.deepEqual(await lock(), direct)
+  await assert.rejects(lock({ ociMirrors: new Map() }), /OCI_MIRROR_MISSING/)
+  route.fetchFn = () => new Response('{}')
+  await assert.rejects(lock(), /OCI_MANIFEST_DIGEST_MISMATCH/)
+  route.fetchFn = url => url.includes('/manifests/') ? reply(url) : new Response(new Uint8Array(wasm.length))
+  await assert.rejects(lock(), /OCI_DIGEST_MISMATCH/)
+  for (const invalid of ['http://test.example/team/tool', 'example.org/a:latest', 'example.org/../a', 'example.org/a?x']) {
+    route.repository = invalid
+    await assert.rejects(lock(), /OCI_MIRROR_INVALID/)
+  }
+})
