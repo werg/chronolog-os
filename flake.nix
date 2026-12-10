@@ -1,0 +1,88 @@
+{
+  description = "Locked WASI commands for the Chronolog sandbox";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs = { self, nixpkgs, rust-overlay }:
+    let
+      lib = nixpkgs.lib;
+      systems = [ "x86_64-linux" "aarch64-linux" ];
+      forEach = lib.genAttrs systems;
+      build = system:
+        let
+          pkgs = import nixpkgs {
+            inherit system;
+            overlays = [ rust-overlay.overlays.default ];
+          };
+          spec = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain;
+          rust = pkgs.rust-bin.stable.${spec.channel}.minimal.override {
+            targets = spec.targets;
+          };
+          vendor = pkgs.rustPlatform.importCargoLock {
+            lockFile = ./packages/wasm-os/Cargo.lock;
+          };
+          src = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [
+              ./rust-toolchain.toml
+              ./flake.lock
+              ./scripts/build-wasm-tools.mjs
+              ./packages/wasm-os/Cargo.toml
+              ./packages/wasm-os/Cargo.lock
+              ./packages/wasm-os/crates
+            ];
+          };
+        in pkgs.stdenv.mkDerivation {
+          pname = "chronolog-wasi-commands";
+          version = "0.1.0";
+          inherit src;
+          nativeBuildInputs = [ rust pkgs.nodejs_24 ];
+          strictDeps = true;
+          dontConfigure = true;
+          dontFixup = true;
+          buildPhase = ''
+            runHook preBuild
+            export CARGO_HOME="$TMPDIR/cargo"
+            export CARGO_NET_OFFLINE=true
+            export CARGO_BUILD_JOBS="$NIX_BUILD_CORES"
+            export CHRONOLOG_CARGO_VENDOR="$TMPDIR/vendor"
+            mkdir -p "$CARGO_HOME"
+            # Dereference store symlinks so rustc sees predictable crate paths.
+            cp -RL ${vendor} "$CHRONOLOG_CARGO_VENDOR"
+            cat > "$CARGO_HOME/config.toml" <<CONFIG
+            [source.crates-io]
+            replace-with = "vendored-sources"
+            [source.vendored-sources]
+            directory = "$CHRONOLOG_CARGO_VENDOR"
+            CONFIG
+            node scripts/build-wasm-tools.mjs
+            runHook postBuild
+          '';
+          doCheck = true;
+          checkPhase = ''
+            cargo test --locked --offline --manifest-path packages/wasm-os/Cargo.toml \
+              -p chronolog-shell -p chronolog-wat -p chronolog-jq
+          '';
+          installPhase = ''
+            mkdir -p "$out/share/chronolog"
+            cp packages/wasm-os/artifacts/*.wasm "$out/"
+            cp packages/wasm-os/Cargo.lock flake.lock rust-toolchain.toml "$out/share/chronolog/"
+            for crate in chronolog-shell chronolog-wat; do
+              cp "packages/wasm-os/crates/$crate/THIRD_PARTY_NOTICES.md" "$out/share/chronolog/$crate.md"
+            done
+            (cd "$out" && sha256sum *.wasm share/chronolog/* > SHA256SUMS)
+          '';
+        };
+    in {
+      packages = forEach (system: {
+        default = build system;
+        wasm-tools = self.packages.${system}.default;
+      });
+      checks = forEach (system: { commands = self.packages.${system}.default; });
+    };
+}
