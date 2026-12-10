@@ -55,10 +55,13 @@ const SYNTH_FILES = new Set([
   '/chronolog/ipc/recv',
   '/chronolog/vm/request',
   '/chronolog/vm/result',
+  '/chronolog/svc/offer',
+  '/chronolog/svc/withdraw',
+  '/chronolog/svc/list',
 ])
 
 const SYNTH_CHILDREN = Object.freeze({
-  '/chronolog': ['utc', 'intent', 'effects', 'secrets', 'proc', 'log', 'db', 'ipc', 'vm'],
+  '/chronolog': ['utc', 'intent', 'effects', 'secrets', 'proc', 'log', 'db', 'ipc', 'vm', 'svc'],
   '/chronolog/effects': ['submit'],
   '/chronolog/secrets': ['sign'],
   '/chronolog/proc': ['spawn'],
@@ -66,6 +69,7 @@ const SYNTH_CHILDREN = Object.freeze({
   '/chronolog/db': ['query', 'exec', 'sql'],
   '/chronolog/ipc': ['push', 'take', 'done', 'send', 'recv'],
   '/chronolog/vm': ['request', 'result'],
+  '/chronolog/svc': ['list', 'offer', 'withdraw'],
 })
 
 const DB_ACCESS = new Set(['readwrite', 'readonly', 'off'])
@@ -176,6 +180,10 @@ export class Virtio9pVfsBridge {
   #onSpawnChild
   #inbox = null
   #liveControls = true
+  /** `port => { stream, initialBytes }`: a connection into the guest (the machine's), for the services it offers. */
+  #connectGuestPort = null
+  /** The services this machine offers: name -> `offerService` handle. */
+  #services = new Map()
   #dbTopic
   #dbAccess
   #fids = new Map()
@@ -208,7 +216,9 @@ export class Virtio9pVfsBridge {
     db = {},
     liveControls = true,
     homes = null,
+    connectGuestPort = null,
   }) {
+    this.#connectGuestPort = connectGuestPort
     this.#homes = typeof homes === 'function' ? homes : homes instanceof Map ? () => homes : null
     this.#app = app
     this.#vfsTopic = vfsTopic
@@ -579,6 +589,7 @@ export class Virtio9pVfsBridge {
     if (path.startsWith('/chronolog/db/')) return this.#answerSql(path, req)
     if (path.startsWith('/chronolog/ipc/')) return this.#answerIpc(path, req)
     if (path.startsWith('/chronolog/vm/')) return this.#answerVm(path, req)
+    if (path.startsWith('/chronolog/svc/')) return this.#answerSvc(path, req)
 
     return null
   }
@@ -609,6 +620,49 @@ export class Virtio9pVfsBridge {
   }
 
   /**
+   * Services (`packages/vm/src/services.mjs`): `offer { name, port, description? }` offers a guest
+   * port to the log's members by name, `withdraw { name }` ends it, `list` answers what is offered.
+   * The guest reaches a service with `chronolog connect`, through its machine's host (vsock 2023).
+   */
+  async #answerSvc(path, req) {
+    const services = await import('../../vm/src/services.mjs')
+    const name = String(req.name ?? '')
+    try {
+      if (path === '/chronolog/svc/list') return jsonReply({ ok: true, services: await services.listServices(this.#app) })
+      if (path === '/chronolog/svc/offer') {
+        if (this.#connectGuestPort === null) return errorReply('SERVICE_NO_MACHINE', 'this share has no machine to serve from')
+        const port = Number(req.port)
+        await this.#services.get(name)?.stop()
+        this.#services.delete(name)
+        const handle = await services.offerService(this.#app, {
+          name, port, ...(typeof req.description === 'string' ? { description: req.description } : {}),
+          connect: () => this.#connectGuestPort(port),
+        })
+        this.#services.set(name, handle)
+        return jsonReply({ ok: true, name, port })
+      }
+      if (path === '/chronolog/svc/withdraw') {
+        const handle = this.#services.get(name)
+        if (handle === undefined) return errorReply('SERVICE_NOT_OFFERED_HERE', `${name} is not offered by this machine`)
+        this.#services.delete(name)
+        await handle.stop()
+        return jsonReply({ ok: true, name })
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      return errorReply(message.split(':')[0] || 'SERVICE_FAILED', message)
+    }
+    return null
+  }
+
+  /** Withdraw every service this machine offers (it is going away). */
+  async stopServices() {
+    const handles = [...this.#services.values()]
+    this.#services.clear()
+    await Promise.allSettled(handles.map(h => h.stop()))
+  }
+
+  /**
    * Shared machines (`vm/<name>`, `packages/vm/src/machines.mjs`): `request` starts a command on
    * one, as this device's member, and returns its id at once; `result` answers
    * `{ status: 'waiting' }` until it settled, then `{ status: 'done', exitCode, stdout, stderr }`.
@@ -627,6 +681,7 @@ export class Virtio9pVfsBridge {
           ...(typeof req.cwd === 'string' ? { cwd: req.cwd } : {}),
           ...(req.env && typeof req.env === 'object' ? { env: req.env } : {}),
           ...(Number.isSafeInteger(req.timeoutMs) ? { timeoutMs: req.timeoutMs } : {}),
+          ...(Array.isArray(req.writes) ? { writes: req.writes.map(String) } : {}),
         }).catch(e => ({ operationId, result: null, code: e instanceof Error ? e.message : String(e) }))
         this.#vmRuns.set(operationId, run)
         return jsonReply({ ok: true, name, operationId })

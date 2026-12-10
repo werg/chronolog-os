@@ -72,6 +72,8 @@ export function installMachineHost(cas) {
       const descriptor = await putMachineDescriptor(cas, {
         format: MACHINE_DESCRIPTOR_FORMAT, profile: MACHINE_PROFILE, emulator: `cas:sha256-${emulator}`, builtin: MACHINE_BUILTIN_ID,
         host: { module: host.ref, imports: hostImports }, maxRamBytes: MACHINE_RAM_BYTES, maxFuel: MACHINE_FUEL,
+        // A command reads the log as its fact sees it (`chronolog query`, `chronolog sql`)
+        queriesLog: true,
       })
       const topic = await putPackageDag(cas, { name: 'chronolog-os/vm-topic', version: '1.0.0', runtime: 'esm-quickjs', files: { 'index.mjs': readFileSync(resolve(HOST_DIR, 'vm-topic.mjs'), 'utf8') }, exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto'] }, 'public')
       return { descriptor, module: topic.ref, imports: await seedStandardModules(cas), emulator, host: host.ref, hostImports }
@@ -84,7 +86,7 @@ export function installMachineHost(cas) {
 /** The `vm/<name>` topic's state as a binding starts it: `machine` (`chronolog-machine/v1`) is the image. */
 export function vmTopicState(machine, { drive = 'vfs' } = {}) {
   if (machine?.format !== 'chronolog-machine/v1') throw new Error('VM_MACHINE_INVALID')
-  return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: 1001, sessions: {}, commands: 0, results: [], driveOutput: null }
+  return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: 1001, sessions: {}, commands: 0, results: [], driveOutput: null, staged: null }
 }
 
 /**
@@ -146,10 +148,12 @@ export async function claimMachineAccount(app, { name, user, domain = 'os' }) {
 /**
  * Run a command on the shared machine `name` as this device's member, attested by this device, and
  * wait until it is settled. `stdin` is text or bytes; `session` continues a computation in memory,
- * `requires: { step }` makes the session's position a precondition. Returns `{ operationId, result }`
+ * `requires: { step }` makes the session's position a precondition; `writes` names the SQL topics
+ * (`db`, `db/<name>`) the command may write besides the drive (`chronolog sql 'INSERT ...'` inside),
+ * each applied in the same fact. Returns `{ operationId, result }`
  * (`result`: `{ exitCode, stdout, stderr, user }`, or null when the command was refused, with `code`).
  */
-export async function runOnMachine(app, { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, domain = 'os', drive = 'vfs', operationId = null }) {
+export async function runOnMachine(app, { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, writes = [], domain = 'os', drive = 'vfs', operationId = null }) {
   const topic = machineTopic(name)
   const id = operationId ?? `vm.${globalThis.crypto.randomUUID()}`
   const command = {
@@ -162,8 +166,8 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
   }
   const written = await app.session.authorCommand({
     domain, topic, command: 'run', commandId: id, attest: true,
-    input: { command, ...(session !== null ? { session } : {}), ...(requires !== null ? { requires } : {}), ...(maxCycles !== null ? { maxCycles } : {}) },
-    more: [{ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } }],
+    input: { command, ...(session !== null ? { session } : {}), ...(requires !== null ? { requires } : {}), ...(maxCycles !== null ? { maxCycles } : {}), ...(writes.length > 0 ? { writes } : {}) },
+    more: [drive, ...writes].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
   })
   await app.sync()
   const found = await machineResult(app, { name, operationId: id })

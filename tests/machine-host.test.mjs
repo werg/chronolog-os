@@ -114,7 +114,7 @@ test('machine host: a command against a drive value, run twice from one checkpoi
     await boot.close()
 
     const drive0 = { entries: { '/input.txt': { kind: 'file', ino: 5, version: 1, path: '/input.txt', mode: 0o644, updatedAtMs: 1, base64: Buffer.from('from the drive\n').toString('base64'), size: 15 } }, nextIno: 10 }
-    const command = { cmd: 'set -e; whoami; cat /mnt/input.txt; mkdir -p /mnt/out; echo made > /mnt/out/made.txt; ls /mnt; cat /mnt/chronolog/utc', account: { principal: 'carol', user: 'carol', uid: 1001 }, accounts: [{ principal: 'carol', user: 'carol', uid: 1001 }] }
+    const command = { cmd: 'set -e; whoami; cat /mnt/input.txt; mkdir -p /mnt/out; echo made > /mnt/out/made.txt; ls /mnt; cat /mnt/chronolog/utc', account: { principal: 'carol', user: 'carol', uid: 1001 } }
     const runs = []
     let trace = null
     for (let i = 0; i < 2; i++) {
@@ -125,7 +125,7 @@ test('machine host: a command against a drive value, run twice from one checkpoi
       trace ??= recorded?.trace
       const drive = new Drive({ vfs: memoryVfs(), state: drive0, digest: s => sha256(s), author: 'a'.repeat(64), timeMs: T, opId: 'b'.repeat(64) })
       const t = Date.now()
-      const out = runCommand({ machine, drive, device, command, timeMs: T, maxCycles: 20_000_000_000 })
+      const out = runCommand({ machine, drive, users: [{ principal: 'carol', user: 'carol', uid: 1001 }], device, command, timeMs: T, maxCycles: 20_000_000_000 })
       console.log(`# run ${i}: ${Date.now() - t} ms, ${out.cycles} cycles`)
       runs.push({ out, commands: drive.commands, reads: drive.readSet(), snap: sha256(machine.snapshot()), ram: machine.commit() })
     }
