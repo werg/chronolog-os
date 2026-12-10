@@ -1,0 +1,68 @@
+{
+  "format": "chronolog-native-checkpoint-pages-result/v1",
+  "status": "passed",
+  "fixture": "signal-reentry",
+  "implementation": {
+    "kernel-checkpoint-pages.mjs": "bf93be191dab0665293a5504b014ce4c1c8bbe4b39f43bf534c7c6005f8e035c",
+    "kernel-checkpoint-cas.mjs": "bd30717ee275adf46107cd66256a137f921045af45e59a2d137ab7a59c489825",
+    "kernel-snapshot-admission.mjs": "6bcc4d1b754fe48a16a8022739baa5b8c9cea98c2190d16d7e26c7a04fdbd84e",
+    "kernel-auto-host.mjs": "b7abcb36d076399fc176eaf9283301a15e4bb287434d607abd31e5cf28a7df19",
+    "kernel-auto-transform.mjs": "671a273e223085389105c85830f8eed1178718f66562960a2bdc10f2545d268f",
+    "kernel-auto-config.mjs": "24625160920a34a5e4c5b6f615125b3b224d0f40ecad9a573ab1f857ec864863",
+    "../../vendor/chronolog/PIN.json": "0e422a74af46bbda757f653e3f73b90e79fb75ed83d0d647c68f7167549128cc",
+    "../../package-lock.json": "0d529b37027ae365e3200387d76165be602fdbec46bc85b6342bbb4c0603aeac",
+    "../../package.json": "ff3b39f57dd32df8201d2531f8f85bf9108ba84fd2d2e9d15666b6120a1d8f49"
+  },
+  "programs": {
+    "kernel": "75af5d562c948a5edb05ed42304853eb2ec8ba521e4f8a5f1e805ca0388eee30",
+    "user": "4ef4570025ed1f796cedcce843ae9eee47bb68b1fddbfc122e385fd1b7d24fc9"
+  },
+  "preparedManifestSha256": "d0d70820b91ca2cd89a93241e238853a58a735d169d5710c140aaf2f8967d4ae",
+  "workMeterSha256": "c639c41da2207a7ff6132acc1fc716467e1dadd7250c305140ca61929717691f",
+  "nodeVersion": "v24.22.3",
+  "checkpoint": "signal-reentry-nestedSignals-checkpoint.json",
+  "request": {
+    "maxFuel": 1000000000,
+    "quantumFuel": 3072
+  },
+  "inventory": {
+    "tasks": 26,
+    "memories": 2,
+    "maximumNestedSignalFrames": 2,
+    "replacements": []
+  },
+  "binding": "a40879ed8751bdbec6438fb9bb808f292786e966d268b9f2e2333ad4869046a8",
+  "snapshotBytes": 68222436,
+  "snapshotSha256": "2691f109f779727f2e9a8342a06967d475e354939498c5146d6b359154b1830b",
+  "successorSha256": "bda5271d0aa4e97470cd8480c9e1bcfe3e55eda59f95dda96dce0fcf4ebf048f",
+  "predecessor": {
+    "ref": "cas:sha256-d9062bd053654a413113752c54879b826a47488d854500899142665eb5b9f8fb",
+    "imageBytes": 43384832,
+    "pages": 821,
+    "imagePagesWritten": 202,
+    "nodesWritten": 393
+  },
+  "successor": {
+    "ref": "cas:sha256-aa7215b0d4c13cd841c295b6b1c9eb584adadd219e8030126e355f02a7c17a95",
+    "imageBytes": 43384832,
+    "pages": 821,
+    "imagePagesWritten": 5,
+    "nodesWritten": 12
+  },
+  "repeatedWrites": 0,
+  "retainedGraph": {
+    "nodes": 405,
+    "payloadBytes": 24201036
+  },
+  "checks": {
+    "exactCanonicalRoundTrip": true,
+    "exactColdSuccessor": true,
+    "predecessorUnchanged": true,
+    "unchangedPagesReused": true,
+    "completeGraphLinks": true,
+    "fullImageScan": true,
+    "dirtyPageCapture": false,
+    "independentAncestryClaim": false,
+    "savedKernelFaultControlsRun": false
+  }
+}
