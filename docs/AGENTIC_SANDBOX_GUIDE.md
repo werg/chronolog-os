@@ -115,6 +115,26 @@ data. `pypi:name==version` selects a pure Python wheel and checks SHA-256.
 single Wasm layer. To inspect one import without writing a lock, use
 `npm run chronolog -- pkg import npm:is-number@7.0.0 --name is-number`.
 
+### Publish a reviewed starter
+
+Use an existing registry bound with `createPackageRegistry`. Have the trusted
+host session return `channels: { core: { app: registryApp, topic: 'packages' } }`.
+Review the target log and signer and the `jq` entry from the local lock before
+running the following command. It signs a real release in that channel.
+
+```sh
+npm run chronolog -- pkg publish --channel core --name jq --lock report.lock.json --session ./host.mjs
+```
+
+Publication recreates the selected `starter:` package from local artifact
+bytes and checks its reference and version against the lock. The mount
+becomes the published name. The command waits for a final result and
+returns the log ID, topic, publisher, name, version, reference and `changed`.
+An identical, unrevoked release from that publisher returns `changed: false`.
+A different graph at the same version is a conflict. Update the starter
+version and review a fresh lock before publishing changed bytes. This
+command does not sign a build attestation or confer auditor approval.
+
 ### Use an operator-managed OCI mirror
 
 For `env lock --session ./host.mjs` and `pkg import --session ./host.mjs`,
