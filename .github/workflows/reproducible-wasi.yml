@@ -135,6 +135,10 @@ jobs:
           unzip -q verified/typst.lib.zip -d packages/specialty/artifacts/typst-lib
           node --test packages/specialty/test.mjs tests/specialty.test.mjs
           node --test tests/specialty-cc.test.mjs
+          node packages/specialty/duckdb/build.mjs --test-native
+          DUCKDB_SDK_SHA256=$(sha256sum verified/cc.lib.zip | cut -d' ' -f1) \
+            node packages/specialty/duckdb/build.mjs --object
+          echo '64bae1456eebe4adbebb426f2b0504a62d2021c4e4b26fa7d529b8a5e3403217  packages/specialty/artifacts/duckdb-cli.o' | sha256sum -c -
           CORE_PYTHON_DIR=python npm run test:sandbox
           node packages/core/release.mjs --verified verified --python python --version 0.0.0-test --presets web,python,systems --out trial-locks
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
