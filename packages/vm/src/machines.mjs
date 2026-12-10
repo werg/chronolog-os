@@ -16,7 +16,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
-  MACHINE_BUILTIN_ID, MACHINE_DESCRIPTOR_FORMAT, MACHINE_PROFILE, putMachineDescriptor,
+  MACHINE_BUILTIN_ID, MACHINE_DESCRIPTOR_FORMAT, MACHINE_PAGE_SIZE, MACHINE_PROFILE, putMachineDescriptor,
   seedStandardModules, seedStandardPackages,
 } from '@chronolog/materializer'
 import { MerklePageFile, putPackageDag } from '@chronolog/records'
@@ -52,7 +52,7 @@ export function linuxBootBundle({ arch = 'riscv64', linuxDir = undefined, initrd
 
 /** A boot bundle as the page file `boot` reads (`cas:sha256-` reference). */
 export async function putBootBundle(cas, bytes) {
-  const file = new MerklePageFile({ dbRoot: null, cas, partition: 'public', pageSize: 65536, onMissingCas: h => { throw new Error(`VM_BOOT_BUNDLE_MISSING:${h}`) } })
+  const file = new MerklePageFile({ dbRoot: null, cas, partition: 'public', pageSize: MACHINE_PAGE_SIZE, onMissingCas: h => { throw new Error(`VM_BOOT_BUNDLE_MISSING:${h}`) } })
   file.writeFrom(0, bytes)
   return `cas:sha256-${file.commit()}`
 }
