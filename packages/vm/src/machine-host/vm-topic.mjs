@@ -42,6 +42,11 @@
 //!   topics it declares (`writes: ['db', 'db/<name>']`): their writes are staged here (`staged`) and
 //!   the fact's `applyFrom` part on each applies them, so the command and all its writes are one
 //!   atomic fact. A write to a topic it did not declare rejects it (`vm:undeclared_write`).
+//! - `boot { bundle, ramSize?, profile?, maxCycles? }`: make the image by booting Linux in a derivation
+//!   (`bundle`: a `cas:sha256-` page file of firmware, kernel, initrd and arguments; see the machine
+//!   host's `bootImage`). The image is replaced and every session ends. An administrator's
+//!   (`vm:admin_only`). A machine bound with no image (`image: null`) runs nothing until it boots
+//!   (`vm:no_image`).
 //! - `promote { session }`: the session's machine becomes the image (say, after installing packages).
 //!   An administrator's (`vm:admin_only`): it changes the machine everyone starts from.
 //! - `image { machine }`: replace the image (an administrator's).
@@ -157,6 +162,7 @@ function writesOf(w) {
 function run(state, input, tx, ctx) {
   const fn = descriptorOf(ctx)
   if (fn === null) return { ok: false, code: 'vm:no_descriptor' }
+  if (!isMachine(state.image)) return { ok: false, code: 'vm:no_image' }
   const command = commandOf(input.command)
   if (command === null) return { ok: false, code: 'vm:invalid_command' }
   const writes = writesOf(input.writes)
@@ -215,6 +221,41 @@ function run(state, input, tx, ctx) {
   }
 }
 
+const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/
+const BOOT_MAX_CYCLES = 200_000_000_000
+
+/** Make the image by booting `input.bundle` in a derivation (see the module doc). */
+function boot(state, input, tx, ctx) {
+  const fn = descriptorOf(ctx)
+  if (fn === null) return { ok: false, code: 'vm:no_descriptor' }
+  if (typeof input.bundle !== 'string' || !CAS_REF_RE.test(input.bundle)) return { ok: false, code: 'vm:invalid_boot' }
+  const ramSize = input.ramSize ?? 256 * 1024 * 1024
+  const profile = input.profile ?? 1
+  if (!Number.isSafeInteger(ramSize) || ramSize <= 0 || ramSize % 65536 !== 0 || ![1, 2, 3].includes(profile)) return { ok: false, code: 'vm:invalid_boot' }
+  const maxCycles = Number.isSafeInteger(input.maxCycles) && input.maxCycles > 0 ? Math.min(input.maxCycles, BOOT_MAX_CYCLES) : BOOT_MAX_CYCLES
+  const out = derive({
+    fn,
+    inputs: { boot: { bundle: input.bundle, ramSize, profile }, timeMs: tx.authorTimestampMs, author: tx.author, opId: tx.opId, maxCycles },
+    context: { drive: ctx.topic(state.drive), users: [] },
+  })
+  if (out.rejected !== undefined) return { ok: false, code: `vm:${out.rejected}`, detail: String(out.console ?? '').slice(-400) }
+  return {
+    ok: true,
+    state: {
+      ...state,
+      image: out.machine,
+      sessions: {},
+      commands: state.commands + 1,
+      results: [...state.results, {
+        operationId: tx.operationId, session: null, principal: signerPrincipal(tx), user: 'root', command: { boot: input.bundle }, timeMs: tx.authorTimestampMs,
+        result: out.result, cycles: out.cycles,
+      }].slice(-RESULTS_KEPT),
+      driveOutput: { opId: tx.opId, commands: out.commands },
+      staged: null,
+    },
+  }
+}
+
 /** The users of the machine `config.accountsFrom` names (`{ accounts, nextUid }`), or null when this one keeps its own. */
 function sharedAccounts(ctx) {
   const from = ctx.config?.accountsFrom
@@ -235,6 +276,10 @@ export default {
     if (!mayWrite(tx, ctx)) return { ok: false, code: 'vm:not_owner' }
     if (state?.format !== VM_TOPIC_FORMAT) return { ok: false, code: 'vm:not_initialized' }
     if (action === 'run') return run(state, input, tx, ctx)
+    if (action === 'boot') {
+      if (!isAdmin(tx, ctx)) return { ok: false, code: 'vm:admin_only' }
+      return boot(state, input, tx, ctx)
+    }
     if (action === 'account') {
       if (ctx.config?.accountsFrom !== undefined) return { ok: false, code: 'vm:accounts_elsewhere' }
       const added = addAccount(state, signerPrincipal(tx), input.name)

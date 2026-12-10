@@ -10,8 +10,7 @@ import { resolve } from 'node:path'
 import test from 'node:test'
 import { QuickJsSandbox, seedStandardModules } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogSession } from '@chronolog/peer-session'
-import { TendrilMachine } from '../packages/sandbox/src/machine.mjs'
-import { installMachineHost, machineFromCheckpoint, vmTopicConfig, vmTopicState } from '../packages/vm/src/machines.mjs'
+import { installMachineHost, linuxBootBundle, putBootBundle, vmTopicConfig, vmTopicState } from '../packages/vm/src/machines.mjs'
 import { createOsTestSession } from './helpers.mjs'
 import { osBuiltins } from '../packages/os-runtime/src/db.mjs'
 
@@ -36,12 +35,9 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
   const sandbox = new QuickJsSandbox({ builtins: osBuiltins() })
   try {
     const cas = app.cas
-    // The machine: Linux booted once, checkpointed
-    const boot = new TendrilMachine({ id: 'derive-base', app })
-    await boot.start()
-    const base = await boot.checkpoint({ label: 'base' })
-    await boot.close()
-    const machine = await machineFromCheckpoint(cas, base.checkpointRoot)
+    // The machine's boot: firmware, kernel and initrd, in the store
+    const linux = linuxBootBundle({ linuxDir: LINUX_DIR })
+    const bundle = await putBootBundle(cas, linux.bytes)
     const { descriptor, module: vmModule } = await installMachineHost(cas)
 
     // The log: a drive and a machine in one domain
@@ -56,7 +52,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     }
     const submitter = await session(alice, { mode: 'execute' })
     const std = await seedStandardModules(cas)
-    for (const [topic, module, imports, config, initialState] of [['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true }], ['db', std['chronolog/sql'], std, { allowPublicWrite: true }], ['vm/dev', vmModule, std, vmTopicConfig(descriptor), vmTopicState(machine)]]) {
+    for (const [topic, module, imports, config, initialState] of [['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true }], ['db', std['chronolog/sql'], std, { allowPublicWrite: true }], ['vm/dev', vmModule, std, vmTopicConfig(descriptor), vmTopicState(null)]]) {
       const r = await submitter.s.bindTopic({ domain: 'os', topic, module, imports, config, ...(initialState !== undefined ? { initialState } : {}) })
       assert.equal(r.ok, true, `bind ${topic}: ${r.code}`)
     }
@@ -65,6 +61,13 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
       assert.equal(r.provisionalOutcome?.status, 'accepted', JSON.stringify(r.provisionalOutcome))
       return r
     }
+    // 0. The image is made by a derivation too: Linux booted to a quiet machine, attested in the fact
+    let t0 = Date.now()
+    const booted = await submitter.s.authorCommand({ domain: 'os', topic: 'vm/dev', command: 'boot', input: { bundle, profile: linux.profile }, content: [bundle.slice('cas:sha256-'.length)], attest: true })
+    console.log(`# boot in a derivation: ${Date.now() - t0} ms`)
+    assert.equal(booted.provisionalOutcome?.status, 'accepted', JSON.stringify(booted.provisionalOutcome))
+    assert.match((await submitter.s.query('os', 'vm/dev', null)).results.at(-1).result.stdout, /CHRONOLOG_ALPINE_READY/u)
+    submitter.counter.runs = 0
     await write(submitter.s, '/input.txt', 'first\n')
     await submitter.s.syncWithHost()
 
@@ -98,7 +101,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     const truster = await session(createLogIdentity({ accountId: 'bob' }), { mode: 'trust', trustedSigners: new Set([Buffer.from(alice.publicKey).toString('hex')]), threshold: 1 })
     const executor = await session(createLogIdentity({ accountId: 'carol' }), { mode: 'execute' })
     assert.equal(truster.counter.runs, 0, 'the trusting replica ran nothing')
-    assert.equal(executor.counter.runs, 1, 'the executing replica ran it')
+    assert.equal(executor.counter.runs, 2, 'the executing replica ran the boot and the command')
     for (const r of [truster, executor]) {
       assert.deepEqual(await vm(r.s), await vm(submitter.s))
       assert.equal(await file(r.s, '/made.txt'), 'made\n')
