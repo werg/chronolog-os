@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: MIT
+// Phase 3 Verification Gate: svelte Chronolog-native Wasm OS (`os/<name>` on `wasi-proc-v3`)
+// Zero Linux kernel, zero initramfs, zero 256 MiB RAM, zero boot time:
+// - POSIX shell + coreutils + demand-paged /mnt VFS
+// - Direct chronolog_proc SQL reads & atomic staged writes
+// - Chronolog-native Git (init/add/commit/push/clone) over chronolog/source
+// - Hot-installed /pkg/<name> Wasm tool composed in shell pipeline via chronolog_proc.spawn
+// - Ephemeral app.branch() preview/publish
+// - Zero-exec trusting replica sync (never even fetches chronolog-shell.wasm!)
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import binaryen from 'binaryen'
+import {
+  LogApplicationSession,
+  LogService,
+  admitPrincipal,
+  createLog,
+  createLogIdentity,
+} from '@chronolog/peer-session'
+import { MemoryBytesStore } from '@chronolog/records'
+import { seedStandardModules } from '@chronolog/materializer'
+import {
+  SHELL_WASM_PATH,
+  createOs,
+  describeOs,
+  installOsPackage,
+  runOnOs,
+} from '../packages/wasm-os/src/os.mjs'
+
+/** Tiny WASI preview1 filter tool: reads stdin, uppercases ASCII letters, writes to stdout. */
+function buildShoutWasm() {
+  const m = new binaryen.Module()
+  m.setMemory(1, 4, 'memory')
+  m.addFunctionImport('fd_read', 'wasi_snapshot_preview1', 'fd_read', binaryen.createType([binaryen.i32, binaryen.i32, binaryen.i32, binaryen.i32]), binaryen.i32)
+  m.addFunctionImport('fd_write', 'wasi_snapshot_preview1', 'fd_write', binaryen.createType([binaryen.i32, binaryen.i32, binaryen.i32, binaryen.i32]), binaryen.i32)
+  // Layout:
+  //   0..8: iov { ptr=256, len=1024 }
+  //   16..20: nread
+  //   24..32: out iov { ptr=256, len=nread }
+  //   40..44: nwritten
+  //   256..1280: buffer
+  const i = m.local.get(0, binaryen.i32)
+  const n = m.local.get(1, binaryen.i32)
+  const ch = m.local.get(2, binaryen.i32)
+  const body = m.block(null, [
+    m.i32.store(0, 4, m.i32.const(0), m.i32.const(256)),
+    m.i32.store(0, 4, m.i32.const(4), m.i32.const(1024)),
+    m.drop(m.call('fd_read', [m.i32.const(0), m.i32.const(0), m.i32.const(1), m.i32.const(16)], binaryen.i32)),
+    m.local.set(1, m.i32.load(0, 4, m.i32.const(16))),
+    m.local.set(0, m.i32.const(0)),
+    m.loop('up', m.if(m.i32.lt_u(i, n), m.block(null, [
+      m.local.set(2, m.i32.load8_u(0, 1, m.i32.add(m.i32.const(256), i))),
+      m.if(
+        m.i32.and(m.i32.ge_u(ch, m.i32.const(97)), m.i32.le_u(ch, m.i32.const(122))),
+        m.i32.store8(0, 1, m.i32.add(m.i32.const(256), i), m.i32.sub(ch, m.i32.const(32))),
+      ),
+      m.local.set(0, m.i32.add(i, m.i32.const(1))),
+      m.br('up'),
+    ]))),
+    m.i32.store(0, 4, m.i32.const(24), m.i32.const(256)),
+    m.i32.store(0, 4, m.i32.const(28), n),
+    m.drop(m.call('fd_write', [m.i32.const(1), m.i32.const(24), m.i32.const(1), m.i32.const(40)], binaryen.i32)),
+  ])
+  m.addFunction('_start', binaryen.none, binaryen.none, [binaryen.i32, binaryen.i32, binaryen.i32], body)
+  m.addFunctionExport('_start', '_start')
+  const bytes = m.emitBinary()
+  m.dispose()
+  return bytes
+}
+
+test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg spawn, branch preview, and zero-exec trust', {
+  skip: !existsSync(SHELL_WASM_PATH) && 'run npm run build:wasm-os first',
+  timeout: 60_000,
+}, async () => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const alice = createLogIdentity({ accountId: 'alice' })
+  const bob = createLogIdentity({ accountId: 'bob' })
+  const genesis = await createLog(host, {
+    creator: alice,
+    domains: [{
+      domain: 'os',
+      label: 'public',
+      isDefaultDomain: true,
+      topics: ['vfs', 'db', 'source', 'os/dev'],
+      order: 'arrival',
+    }],
+  })
+  await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
+
+  const open = async (identity, policy, attest = false) => {
+    const app = await LogApplicationSession.open({
+      genesis,
+      identity,
+      host,
+      store: new MemoryBytesStore(),
+      syncIntervalMs: 0,
+      derive: { policy, attest },
+    })
+    await app.sync()
+    return app
+  }
+
+  const submitter = await open(alice, { mode: 'execute' }, true)
+  const truster = await open(bob, { mode: 'trust', trustedSigners: new Set([alice.publicKeyHex]), threshold: 1 }, false)
+
+  try {
+    const std = await seedStandardModules(submitter.cas)
+    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'db', module: std['chronolog/sql'], imports: std })).ok, true)
+    assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std })).ok, true)
+    await submitter.sync()
+
+    // 1. Instant zero-boot OS creation + unified chronolog-tool/v1 contract
+    const tCreate = Date.now()
+    const created = await createOs(submitter, { name: 'dev' })
+    const createMs = Date.now() - tCreate
+    console.log(`# createOs (zero boot!): ${createMs} ms`)
+    const shellHash = created.shellRef.slice('cas:sha256-'.length)
+
+    const desc = await describeOs(submitter, { name: 'dev' })
+    assert.equal(desc.format, 'chronolog-tool/v1')
+    assert.equal(desc.profile, 'wasi-proc-v3')
+    assert.equal(desc.supportsBranchPreview, true)
+    assert.ok(desc.builtins.includes('git'))
+    assert.ok(desc.builtins.includes('chronolog'))
+
+    // 2. Shell pipelines, redirections, loops, globs, coreutils on demand-paged /mnt VFS
+    const tShell = Date.now()
+    const r1 = await runOnOs(submitter, {
+      name: 'dev',
+      accountName: 'alice',
+      cmd: [
+        'set -e',
+        'mkdir -p /mnt/notes',
+        'for n in beta alpha gamma alpha; do echo "$n" >> /mnt/notes/list.txt; done',
+        'cat /mnt/notes/list.txt | sort | uniq > /mnt/notes/sorted.txt',
+        'COUNT=$(wc -l /mnt/notes/sorted.txt)',
+        'echo "user=$(whoami) count=$COUNT"',
+        'ls /mnt/notes/*.txt',
+      ].join(' && '),
+    })
+    const shellMs = Date.now() - tShell
+    console.log(`# shell + VFS pipeline (cold compile): ${shellMs} ms`)
+    assert.ok(r1.result, `shell failed: ${r1.code}`)
+    assert.equal(r1.result.exitCode, 0, r1.result.stderr)
+    assert.match(r1.result.stdout, /user=alice count=3/u)
+    assert.match(r1.result.stdout, /\/mnt\/notes\/sorted\.txt/u)
+
+    // Warm command latency check (should be well under 100ms!)
+    const tWarm = Date.now()
+    const rWarm = await runOnOs(submitter, {
+      name: 'dev',
+      cmd: 'cat /mnt/notes/sorted.txt | grep alpha',
+    })
+    const warmMs = Date.now() - tWarm
+    console.log(`# warm shell + VFS read: ${warmMs} ms`)
+    assert.equal(rWarm.result?.exitCode, 0)
+    assert.equal(rWarm.result?.stdout.trim(), 'alpha')
+    assert.ok(warmMs < 500, `expected fast warm command, got ${warmMs} ms`)
+
+    // 3. Direct chronolog_proc SQL writes & reads (atomic db.applyFrom)
+    const rSql1 = await runOnOs(submitter, {
+      name: 'dev',
+      writes: ['db'],
+      cmd: [
+        'set -e',
+        'chronolog sql "CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT)"',
+        'chronolog sql "INSERT INTO tasks (id, title) VALUES (?, ?)" 1 "ship wasm os"',
+        'chronolog sql "INSERT INTO tasks (id, title) VALUES (?, ?)" 2 "retire monolithic vm"',
+      ].join(' && '),
+    })
+    assert.equal(rSql1.result?.exitCode, 0, rSql1.result?.stderr)
+
+    const rSql2 = await runOnOs(submitter, {
+      name: 'dev',
+      cmd: 'chronolog sql --json "SELECT id, title FROM tasks ORDER BY id" | jq -r ".rows[0][1]"',
+    })
+    assert.equal(rSql2.result?.exitCode, 0, rSql2.result?.stderr)
+    assert.equal(rSql2.result?.stdout.trim(), 'ship wasm os')
+
+    // 4. Chronolog-native Git: init, add, commit, push -> chronolog/source -> clone -> commit -> push!
+    const tGit = Date.now()
+    const rGitPush = await runOnOs(submitter, {
+      name: 'dev',
+      writes: ['source'],
+      cmd: [
+        'set -e',
+        'mkdir -p /tmp/repo && cd /tmp/repo',
+        'git init -b main >/dev/null',
+        'git config user.name Alice',
+        'git config user.email alice@example.test',
+        'mkdir -p src',
+        'printf "hello from wasm-native git\\n" > README.md',
+        'printf "export const v = 3;\\n" > src/index.js',
+        'git add README.md src/index.js',
+        'GIT_AUTHOR_DATE="1700000000 +0000" GIT_COMMITTER_DATE="1700000000 +0000" git commit -m "initial wasm commit" >/dev/null',
+        'git remote add origin chronolog::source',
+        'git push origin main >/dev/null',
+        'git rev-parse HEAD',
+      ].join(' && '),
+    })
+    const gitPushMs = Date.now() - tGit
+    console.log(`# wasm-native git init+add+commit+push: ${gitPushMs} ms`)
+    assert.equal(rGitPush.result?.exitCode, 0, rGitPush.result?.stderr)
+    const sha1 = rGitPush.result.stdout.trim()
+    assert.match(sha1, /^[0-9a-f]{40}$/u)
+    assert.equal((await submitter.query('source', { kind: 'resolve', ref: 'main' })).sha, sha1)
+
+    const tClone = Date.now()
+    const rGitClone = await runOnOs(submitter, {
+      name: 'dev',
+      writes: ['source'],
+      cmd: [
+        'set -e',
+        'git clone chronolog::source /mnt/checkout >/dev/null',
+        'cd /mnt/checkout',
+        'cat README.md',
+        'printf "second line\\n" >> README.md',
+        'git config user.name Alice && git config user.email alice@example.test',
+        'git add README.md',
+        'GIT_AUTHOR_DATE="1700000020 +0000" GIT_COMMITTER_DATE="1700000020 +0000" git commit -m "second commit" >/dev/null',
+        'git push origin main >/dev/null',
+        'git rev-parse HEAD',
+      ].join(' && '),
+    })
+    const gitCloneMs = Date.now() - tClone
+    console.log(`# wasm-native git clone+edit+commit+push: ${gitCloneMs} ms`)
+    assert.equal(rGitClone.result?.exitCode, 0, rGitClone.result?.stderr)
+    assert.match(rGitClone.result.stdout, /hello from wasm-native git/u)
+    const sha2 = rGitClone.result.stdout.trim().split('\n').at(-1)
+    assert.match(sha2, /^[0-9a-f]{40}$/u)
+    assert.notEqual(sha2, sha1)
+    assert.equal((await submitter.query('source', { kind: 'resolve', ref: 'main' })).sha, sha2)
+
+    // 5. Hot-install an external Wasm package (/pkg/shout) with ZERO reboot and pipe through it!
+    await installOsPackage(submitter, {
+      name: 'dev',
+      pkgName: 'shout',
+      wasmBytes: buildShoutWasm(),
+      description: 'Uppercase ASCII stdin filter',
+    })
+    const descAfterPkg = await describeOs(submitter, { name: 'dev' })
+    assert.ok(descAfterPkg.packages.some(p => p.name === 'shout'))
+
+    const rPipe = await runOnOs(submitter, {
+      name: 'dev',
+      cmd: 'echo "hello process tree" | shout',
+    })
+    assert.equal(rPipe.result?.exitCode, 0, rPipe.result?.stderr)
+    assert.equal(rPipe.result?.stdout.trim(), 'HELLO PROCESS TREE')
+
+    // 6. Local ephemeral branch preview ("try locally") -> discard or publish
+    const branch = await submitter.branch({ domain: 'os' })
+    try {
+      const rLocal = await runOnOs(branch, {
+        name: 'dev',
+        cmd: 'echo "ephemeral draft" > /mnt/draft.txt && cat /mnt/draft.txt',
+      })
+      assert.equal(rLocal.result?.exitCode, 0, rLocal.result?.stderr)
+      assert.equal(rLocal.result?.stdout.trim(), 'ephemeral draft')
+      // Main log does NOT see the un-published branch write!
+      assert.equal(await submitter.query('vfs', { query: 'stat', arguments: { path: '/draft.txt' } }), null)
+      // Publish promotes it cleanly to main with attestation!
+      const published = await branch.publish({ attest: true })
+      assert.equal(published.length, 1)
+      await submitter.sync()
+      assert.equal((await published[0].finalized()).outcome, 'accepted')
+    } finally {
+      await branch.close()
+    }
+    await submitter.sync()
+    const publishedStat = await submitter.query('vfs', { query: 'stat', arguments: { path: '/draft.txt' } })
+    assert.equal(publishedStat?.kind, 'file')
+
+    // 7. Zero-exec trusting replica catches up on EVERYTHING without ever downloading chronolog-shell.wasm!
+    const tTrust = Date.now()
+    await truster.sync()
+    const trustMs = Date.now() - tTrust
+    console.log(`# trusting replica cold sync (all facts, zero Wasm exec): ${trustMs} ms`)
+    assert.equal((await truster.query('source', { kind: 'resolve', ref: 'main' })).sha, sha2)
+    assert.equal((await truster.query('vfs', { query: 'stat', arguments: { path: '/draft.txt' } }))?.kind, 'file')
+    const trusterSql = await truster.query('db', { query: 'sql', arguments: { sql: 'SELECT COUNT(*) FROM tasks', params: [] } })
+    assert.equal(trusterSql.rows[0][0], 2)
+    assert.equal(await truster.cas.get(shellHash, 'public'), null, 'truster must NOT download chronolog-shell.wasm!')
+  } finally {
+    await submitter.close()
+    await truster.close()
+  }
+})

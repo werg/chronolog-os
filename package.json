@@ -8,7 +8,8 @@
   "scripts": {
     "build:riscv": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --target wasm32-unknown-unknown --manifest-path packages/riscv-core/reactor/Cargo.toml",
     "build:riscv-jet": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --manifest-path packages/riscv-core/jet/Cargo.toml && cp packages/riscv-core/jet/target/release/libchronolog_riscv_jet.so packages/riscv-core/jet/target/release/chronolog_riscv_jet.node",
-    "build:core": "npm run build:riscv",
+    "build:wasm-os": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --target wasm32-wasip1 --manifest-path packages/wasm-os/Cargo.toml && mkdir -p packages/wasm-os/artifacts && cp packages/wasm-os/target/wasm32-wasip1/release/chronolog-shell.wasm packages/wasm-os/artifacts/chronolog-shell.wasm",
+    "build:core": "npm run build:riscv && npm run build:wasm-os",
     "build:wasm-apps": "node scripts/build-wasm-apps.mjs",
     "check:wasm-apps": "node scripts/build-wasm-apps.mjs --check",
     "test:wasm-apps": "node --test packages/wasm-apps/tests/*.test.mjs",
@@ -31,15 +32,15 @@
     "test:native-checkpoints": "node --test tests/native-snapshot-admission.test.mjs tests/native-lifetimes.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-frontiers.test.mjs tests/native-gate-evidence.test.mjs tests/native-reentry-reducer.test.mjs"
   },
   "dependencies": {
-    "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-gffbc5305.tgz",
-    "@chronolog/crypto": "file:vendor/chronolog/chronolog-crypto-0.2.1-gffbc5305.tgz",
-    "@chronolog/datalog": "file:vendor/chronolog/chronolog-datalog-0.2.1-gffbc5305.tgz",
-    "@chronolog/derivations": "file:vendor/chronolog/chronolog-derivations-0.2.1-gffbc5305.tgz",
-    "@chronolog/kernel": "file:vendor/chronolog/chronolog-kernel-0.2.1-gffbc5305.tgz",
-    "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-gffbc5305.tgz",
-    "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-gffbc5305.tgz",
-    "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-gffbc5305.tgz",
-    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-gffbc5305.tgz"
+    "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-g56dcc541.tgz",
+    "@chronolog/crypto": "file:vendor/chronolog/chronolog-crypto-0.2.1-g56dcc541.tgz",
+    "@chronolog/datalog": "file:vendor/chronolog/chronolog-datalog-0.2.1-g56dcc541.tgz",
+    "@chronolog/derivations": "file:vendor/chronolog/chronolog-derivations-0.2.1-g56dcc541.tgz",
+    "@chronolog/kernel": "file:vendor/chronolog/chronolog-kernel-0.2.1-g56dcc541.tgz",
+    "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-g56dcc541.tgz",
+    "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-g56dcc541.tgz",
+    "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-g56dcc541.tgz",
+    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-g56dcc541.tgz"
   },
   "devDependencies": {
     "binaryen": "123.0.0"

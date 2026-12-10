@@ -1,0 +1,290 @@
+//! In-process `chronolog` CLI over `chronolog_proc` Wasm host imports.
+//!
+//! Subcommands:
+//!   chronolog sql [--db <topic>] [--json] <query> [params...]
+//!   chronolog exec [--db <topic>] <sql> [params...]
+//!   chronolog query <topic> [json-query]
+//!   chronolog source [--topic <topic>] <summary|refs|resolve|log> [args...]
+//!   chronolog cas <get|put> ...
+//!   chronolog utc
+
+use chronolog_proc_sdk as sdk;
+use serde_json::{json, Value};
+use std::io::Write;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn run(args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    if args.is_empty() || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
+        let _ = writeln!(
+            stdout,
+            "usage: chronolog <sql|exec|query|source|cas|utc> [args...]"
+        );
+        return 0;
+    }
+    match args[0].as_str() {
+        "sql" => cmd_sql(&args[1..], stdout, stderr),
+        "exec" => cmd_exec(&args[1..], stdout, stderr),
+        "query" => cmd_query(&args[1..], stdout, stderr),
+        "source" => cmd_source(&args[1..], stdout, stderr),
+        "cas" => cmd_cas(&args[1..], stdin, stdout, stderr),
+        "utc" => cmd_utc(stdout),
+        other => {
+            let _ = writeln!(stderr, "chronolog: unknown subcommand: {other}");
+            2
+        }
+    }
+}
+
+fn parse_param(s: &str) -> Value {
+    if s == "null" {
+        Value::Null
+    } else if s == "true" {
+        Value::Bool(true)
+    } else if s == "false" {
+        Value::Bool(false)
+    } else if let Ok(i) = s.parse::<i64>() {
+        json!(i)
+    } else if let Ok(f) = s.parse::<f64>() {
+        json!(f)
+    } else {
+        Value::String(s.to_string())
+    }
+}
+
+fn cmd_sql(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let mut topic = "db".to_string();
+    let mut json_mode = false;
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--db" | "-d" if i + 1 < args.len() => {
+                topic = args[i + 1].clone();
+                i += 2;
+            }
+            "--json" | "-j" => {
+                json_mode = true;
+                i += 1;
+            }
+            _ => {
+                rest.push(args[i].clone());
+                i += 1;
+            }
+        }
+    }
+    if rest.is_empty() {
+        let _ = writeln!(stderr, "chronolog sql: missing SQL statement");
+        return 2;
+    }
+    let sql = &rest[0];
+    let params: Vec<Value> = rest[1..].iter().map(|s| parse_param(s)).collect();
+
+    // Support write statements seamlessly via `chronolog sql "INSERT ..."` just like the Linux CLI!
+    let trimmed = sql.trim_start();
+    let upper = trimmed.get(..12).unwrap_or(trimmed).to_ascii_uppercase();
+    let is_write = upper.starts_with("INSERT")
+        || upper.starts_with("UPDATE")
+        || upper.starts_with("DELETE")
+        || upper.starts_with("CREATE")
+        || upper.starts_with("DROP")
+        || upper.starts_with("ALTER")
+        || upper.starts_with("REPLACE");
+
+    if is_write {
+        let req = json!({ "statements": [{ "sql": sql, "params": params }] });
+        match sdk::exec_sql(&topic, &req) {
+            Ok(()) => {
+                if json_mode {
+                    let _ = writeln!(stdout, "{{\"ok\":true,\"staged\":true}}");
+                }
+                0
+            }
+            Err(e) => {
+                let _ = writeln!(stderr, "chronolog sql: {e}");
+                1
+            }
+        }
+    } else {
+        match sdk::query_sql(&topic, sql, &params) {
+            Ok(val) => {
+                if json_mode {
+                    let _ = writeln!(stdout, "{}", serde_json::to_string(&val).unwrap_or_default());
+                } else {
+                    format_sql_table(&val, stdout);
+                }
+                0
+            }
+            Err(e) => {
+                let _ = writeln!(stderr, "chronolog sql: {e}");
+                1
+            }
+        }
+    }
+}
+
+fn cmd_exec(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let mut topic = "db".to_string();
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if (args[i] == "--db" || args[i] == "-d") && i + 1 < args.len() {
+            topic = args[i + 1].clone();
+            i += 2;
+        } else {
+            rest.push(args[i].clone());
+            i += 1;
+        }
+    }
+    if rest.is_empty() {
+        let _ = writeln!(stderr, "chronolog exec: missing SQL statement");
+        return 2;
+    }
+    let sql = &rest[0];
+    let params: Vec<Value> = rest[1..].iter().map(|s| parse_param(s)).collect();
+    let req = json!({ "statements": [{ "sql": sql, "params": params }] });
+    match sdk::exec_sql(&topic, &req) {
+        Ok(()) => {
+            let _ = writeln!(stdout, "staged");
+            0
+        }
+        Err(e) => {
+            let _ = writeln!(stderr, "chronolog exec: {e}");
+            1
+        }
+    }
+}
+
+fn format_sql_table(val: &Value, stdout: &mut Vec<u8>) {
+    let cols = val.get("columns").and_then(Value::as_array);
+    let rows = val.get("rows").and_then(Value::as_array);
+    match (cols, rows) {
+        (Some(cols), Some(rows)) => {
+            if !cols.is_empty() {
+                let header: Vec<String> = cols
+                    .iter()
+                    .map(|c| c.as_str().unwrap_or("").to_string())
+                    .collect();
+                let _ = writeln!(stdout, "{}", header.join("\t"));
+            }
+            for row in rows {
+                if let Some(arr) = row.as_array() {
+                    let cells: Vec<String> = arr
+                        .iter()
+                        .map(|cell| match cell {
+                            Value::Null => "NULL".to_string(),
+                            Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        })
+                        .collect();
+                    let _ = writeln!(stdout, "{}", cells.join("\t"));
+                }
+            }
+        }
+        _ => {
+            let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(val).unwrap_or_default());
+        }
+    }
+}
+
+fn cmd_query(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    if args.is_empty() {
+        let _ = writeln!(stderr, "chronolog query: usage: chronolog query <topic> [json]");
+        return 2;
+    }
+    let topic = &args[0];
+    let query_val: Value = if args.len() > 1 {
+        match serde_json::from_str(&args[1]) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = writeln!(stderr, "chronolog query: invalid JSON: {e}");
+                return 2;
+            }
+        }
+    } else {
+        Value::Null
+    };
+    match sdk::query_topic(topic, &query_val) {
+        Ok(val) => {
+            let _ = writeln!(stdout, "{}", serde_json::to_string(&val).unwrap_or_default());
+            0
+        }
+        Err(e) => {
+            let _ = writeln!(stderr, "chronolog query: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_source(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let mut topic = "source".to_string();
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if (args[i] == "--topic" || args[i] == "-t") && i + 1 < args.len() {
+            topic = args[i + 1].clone();
+            i += 2;
+        } else {
+            rest.push(args[i].clone());
+            i += 1;
+        }
+    }
+    let sub = rest.first().map(String::as_str).unwrap_or("summary");
+    let query = match sub {
+        "summary" => json!({ "kind": "summary" }),
+        "refs" => json!({ "kind": "refs" }),
+        "resolve" => json!({ "kind": "resolve", "ref": rest.get(1).map(String::as_str).unwrap_or("HEAD") }),
+        "log" => json!({ "kind": "log", "ref": rest.get(1).map(String::as_str).unwrap_or("HEAD"), "limit": 32 }),
+        other => {
+            let _ = writeln!(stderr, "chronolog source: unknown subcommand: {other}");
+            return 2;
+        }
+    };
+    match sdk::query_source(&topic, &query) {
+        Ok(val) => {
+            let _ = writeln!(stdout, "{}", serde_json::to_string(&val).unwrap_or_default());
+            0
+        }
+        Err(e) => {
+            let _ = writeln!(stderr, "chronolog source: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_cas(args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    match args.first().map(String::as_str) {
+        Some("get") if args.len() >= 2 => match sdk::cas_read(&args[1]) {
+            Ok(bytes) => {
+                stdout.extend_from_slice(&bytes);
+                0
+            }
+            Err(e) => {
+                let _ = writeln!(stderr, "chronolog cas get: {e}");
+                1
+            }
+        },
+        Some("put") => match sdk::cas_write(stdin, &[]) {
+            Ok(hash) => {
+                let _ = writeln!(stdout, "cas:sha256-{hash}");
+                0
+            }
+            Err(e) => {
+                let _ = writeln!(stderr, "chronolog cas put: {e}");
+                1
+            }
+        },
+        _ => {
+            let _ = writeln!(stderr, "chronolog cas: usage: chronolog cas <get <hash> | put>");
+            2
+        }
+    }
+}
+
+fn cmd_utc(stdout: &mut Vec<u8>) -> i32 {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let _ = writeln!(stdout, "{secs}");
+    0
+}

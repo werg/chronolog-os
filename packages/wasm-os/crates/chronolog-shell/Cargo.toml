@@ -1,0 +1,14 @@
+[package]
+name = "chronolog-shell"
+version = "0.1.0"
+edition = "2021"
+description = "Chronolog-native Wasm shell, coreutils, chronolog CLI, and CAS-native Git"
+publish = false
+
+[[bin]]
+name = "chronolog-shell"
+path = "src/main.rs"
+
+[dependencies]
+chronolog-proc-sdk = { path = "../chronolog-proc-sdk" }
+serde_json = "1"
