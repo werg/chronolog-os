@@ -73,3 +73,24 @@ test('drive users: the share answers one user at a time, and a run depends only 
   assert.equal(userReadsHold([ada], server.users.reads), false, 'uid 1002 is gone')
   assert.equal(userReadsHold([ada], undefined), true, 'a run that recorded no lookups')
 })
+
+test('control files: one fid carries a request and its answer, which starts where its first read starts', async () => {
+  const { LogPort } = await import('../packages/vm/src/machine-host/log-port.mjs')
+  const drive = new Drive({ vfs, state: { entries }, digest: s => s, author: 'a', timeMs: 0, opId: 'op' })
+  const log = new LogPort({ query: () => ({ answered: true }), writes: [], digest: s => s })
+  const server = new NinePServer({ drive, timeMs: 0, log })
+  let tag = 1
+  const call = msg => decodeP9Message(server.handleFrame(encodeP9Message({ tag: tag++, ...msg })))
+  call({ type: P9_TYPE.Tversion, msize: 65536, version: '9P2000.L' })
+  call({ type: P9_TYPE.Tattach, fid: 1, uname: 'root', aname: '', nUname: 0 })
+  assert.equal(call({ type: P9_TYPE.Twalk, fid: 1, newfid: 2, wnames: ['chronolog', 'log', 'query'] }).type, P9_TYPE.Rwalk)
+  call({ type: P9_TYPE.Tlopen, fid: 2, flags: 2 })
+  const request = Buffer.from('{"topic":"vfs","query":{"query":"x"}}')
+  call({ type: P9_TYPE.Twrite, fid: 2, offset: 0n, data: request })
+  // The reader is the writer's fd: it reads on from the end of what it wrote
+  const at = BigInt(request.byteLength)
+  const first = Buffer.from(call({ type: P9_TYPE.Tread, fid: 2, offset: at, count: 5 }).data).toString()
+  const rest = Buffer.from(call({ type: P9_TYPE.Tread, fid: 2, offset: at + 5n, count: 4096 }).data).toString()
+  assert.deepEqual(JSON.parse(first + rest), { ok: true, value: { answered: true } })
+  assert.equal(call({ type: P9_TYPE.Tread, fid: 2, offset: at + BigInt((first + rest).length), count: 4096 }).data.byteLength, 0, 'then the end')
+})

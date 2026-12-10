@@ -16,7 +16,7 @@ const LINUX_DIR = resolve(import.meta.dirname, '../artifacts/linux')
 const HAS_ALPINE = ['fw_jump.bin', 'Image', 'alpine-riscv64-initramfs.cpio'].every(f => existsSync(resolve(LINUX_DIR, f)))
 const T = 1_765_000_000_000
 
-test('machine host in the sandbox: one command on the canonical machine against the log drive, twice the same', { skip: !HAS_ALPINE, timeout: 1_800_000 }, async () => {
+test('machine host in the sandbox: one command on the canonical machine against the log drive, twice the same, and the same again faulting in every RAM page', { skip: !HAS_ALPINE, timeout: 1_800_000 }, async () => {
   const { app } = await createOsTestSession()
   try {
     await app.submit({ updates: [{ topic: 'vfs', input: { command: 'writeFile', arguments: { path: '/input.txt', base64: Buffer.from('from the log\n').toString('base64') } } }] }).then(s => s.finalized())
@@ -34,7 +34,7 @@ test('machine host in the sandbox: one command on the canonical machine against 
     const snapshot = app.session.captureSnapshot()
     const drive = snapshot.domains.get(snapshot.topicToDomain.get('vfs')).states.get('vfs')
     const sandbox = new QuickJsSandbox()
-    const invoke = () => sandbox.invoke({
+    const invoke = (store = cas) => sandbox.invoke({
       imports: { ...std, 'chronolog/machine-host': host },
       builtins: DEFAULT_RUNTIME_MANIFEST.builtins,
       machine: { emulators: [emulator], maxRamBytes: 1 << 30 },
@@ -59,7 +59,7 @@ test('machine host in the sandbox: one command on the canonical machine against 
       topics: {},
       executionState: null,
       publicOnly: true,
-      cas,
+      cas: store,
       casPartition: 'public',
       readOnly: false,
       maxMemoryBytes: 256 * 1024 * 1024,
@@ -67,14 +67,47 @@ test('machine host in the sandbox: one command on the canonical machine against 
       reportUsage: true,
     })
     const runs = []
+    const usages = []
     for (let i = 0; i < 2; i++) {
       const t = Date.now()
       const r = await invoke()
       console.log(`# sandbox run ${i}: ${Date.now() - t} ms`, r.ok ? JSON.stringify(r.usage) : `${r.code} ${r.detail ?? ''}`)
       assert.equal(r.ok, true, r.ok ? '' : `${r.code} ${r.detail ?? ''}`)
       runs.push({ ...r.value.output, reads: r.value.reads })
+      usages.push(r.usage)
     }
-    void ramNodes
+    // A replica that holds none of the RAM: each node arrives only when the run asks for it (with its
+    // siblings, as a store fetches). Resumable faults continue the machine where it stopped, so the
+    // run, its reads and its usage are the run that had every page
+    // ...and one that fetches a node at a time, so the run stops and resumes once per node it needs
+    for (const siblings of [true, false]) {
+      const hidden = new Set([...ramNodes.keys()].filter(h => h !== machine.ramRoot.replace(/^cas:sha256-/u, '')))
+      let fetches = 0
+      const lazy = new Proxy(cas, {
+        get(target, prop) {
+          if (prop === 'getSync') return (h, partition) => (hidden.has(h) ? null : target.getSync(h, partition))
+          if (prop === 'hasSync') return (h, partition) => !hidden.has(h) && target.hasSync(h, partition)
+          if (prop === 'ensureLoaded') {
+            return async (h, partition, opts = {}) => {
+              fetches++
+              hidden.delete(h)
+              const parent = siblings && opts.siblingsOf !== undefined ? target.getSync(opts.siblingsOf, 'any') : null
+              for (const link of parent?.links ?? []) hidden.delete(link)
+              return target.ensureLoaded(h, partition, opts)
+            }
+          }
+          const v = Reflect.get(target, prop, target)
+          return typeof v === 'function' ? v.bind(target) : v
+        },
+      })
+      const t = Date.now()
+      const lazyRun = await invoke(lazy)
+      console.log(`# faulting run (${siblings ? 'with siblings' : 'one node at a time'}): ${Date.now() - t} ms, ${fetches} fetches, ${hidden.size} nodes never needed`, lazyRun.ok ? JSON.stringify(lazyRun.usage) : `${lazyRun.code} ${lazyRun.detail ?? ''}`)
+      assert.equal(lazyRun.ok, true, lazyRun.ok ? '' : `${lazyRun.code} ${lazyRun.detail ?? ''}`)
+      assert.ok(fetches > 10, `the run faulted pages in (${fetches} fetches)`)
+      assert.deepEqual({ ...lazyRun.value.output, reads: lazyRun.value.reads }, runs[0], 'faulting changes nothing about the run')
+      assert.deepEqual(lazyRun.usage, usages[0], 'nor what it is charged')
+    }
     const [a, b] = runs
     assert.equal(a.result.exitCode, 0, JSON.stringify(a))
     assert.deepEqual(a.result.stdout.split('\n').slice(0, 2), ['dave', 'from the log'])

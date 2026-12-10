@@ -256,7 +256,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
       attest: true,
     })
     const notes = async s => (await s.query('os', 'db', { query: 'sql', arguments: { sql: 'SELECT who, body FROM notes ORDER BY rowid' } })).rows
-    const inserted = await runLog(submitter.s, 'chronolog sql "INSERT INTO notes VALUES (?, ?)" "$(id -un)" hello && echo rc=$? && chronolog query vfs \'{"query":"stat","arguments":{"path":"/input.txt"}}\' | grep -c "\"kind\":\"file\""', ['db'])
+    const inserted = await runLog(submitter.s, 'chronolog sql "INSERT INTO notes VALUES (?, ?)" "$(id -un)" hello && echo rc=$? && chronolog query vfs \'{"query":"stat","arguments":{"path":"/input.txt"}}\' | grep -c \'"kind":"file"\'', ['db'])
     assert.deepEqual(inserted.provisionalOutcomes.map(o => o.status), ['accepted', 'accepted', 'accepted'], JSON.stringify(inserted.provisionalOutcomes))
     assert.equal((await vm(submitter.s)).results.at(-1).result.stdout, 'rc=0\n1\n', (await vm(submitter.s)).results.at(-1).result.stderr)
     assert.deepEqual(await notes(submitter.s), [['alice', 'hello']], 'the write landed with the command')
