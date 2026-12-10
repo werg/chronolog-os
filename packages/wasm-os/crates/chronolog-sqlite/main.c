@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: MIT
+// Single-command SQLite shell for wasi-proc-v3. Open one image in SQLite's
+// memdb VFS, then replace its VFS file only after the entire script succeeds.
+#include "sqlite3.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include <wasi/api.h>
+
+#define IMAGE_LIMIT (8 * 1024 * 1024)
+#define SQL_LIMIT (1024 * 1024)
+
+// SQLite's built-in memdb delegates clock and randomness to the default
+// VFS. Both come from the deterministic WASI host. File I/O stays in main.
+static int no_open(sqlite3_vfs *v, const char *name, sqlite3_file *file, int flags, int *out) {
+    file->pMethods = NULL;
+    return SQLITE_CANTOPEN;
+}
+static int no_delete(sqlite3_vfs *v, const char *name, int sync) { return SQLITE_IOERR_DELETE; }
+static int no_access(sqlite3_vfs *v, const char *name, int mode, int *exists) {
+    *exists = 0;
+    return SQLITE_OK;
+}
+static int copy_name(sqlite3_vfs *v, const char *name, int cap, char *dest) {
+    if (strlen(name) >= (size_t)cap) return SQLITE_CANTOPEN;
+    strcpy(dest, name);
+    return SQLITE_OK;
+}
+static int random_bytes(sqlite3_vfs *v, int n, char *dest) {
+    return __wasi_random_get((unsigned char *)dest, n) ? 0 : n;
+}
+static int no_sleep(sqlite3_vfs *v, int us) { return 0; }
+static int current_ms(sqlite3_vfs *v, sqlite3_int64 *out) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_REALTIME, &now)) return SQLITE_ERROR;
+    *out = 210866760000000LL + (sqlite3_int64)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+    return SQLITE_OK;
+}
+static int last_error(sqlite3_vfs *v, int n, char *msg) {
+    if (n > 0) *msg = 0;
+    return 0;
+}
+int sqlite3_os_init(void) {
+    static sqlite3_vfs wasi = {
+        .iVersion = 2, .szOsFile = sizeof(sqlite3_file), .mxPathname = 4096, .zName = "chronolog",
+        .xOpen = no_open, .xDelete = no_delete, .xAccess = no_access, .xFullPathname = copy_name,
+        .xRandomness = random_bytes, .xSleep = no_sleep, .xGetLastError = last_error,
+        .xCurrentTimeInt64 = current_ms,
+    };
+    return sqlite3_vfs_register(&wasi, 1);
+}
+int sqlite3_os_end(void) { return SQLITE_OK; }
+
+static int error(const char *message) {
+    fprintf(stderr, "sqlite3: %s\n", message);
+    return 1;
+}
+
+static int load_image(sqlite3 *db, const char *path, int readonly) {
+    struct stat st;
+    const char *suffixes[] = { "-journal", "-wal", "-shm" };
+    for (size_t i = 0; i < 3; ++i) {
+        char *sidecar = sqlite3_mprintf("%s%s", path, suffixes[i]);
+        if (!sidecar) return error("cannot allocate journal name");
+        int present = stat(sidecar, &st) == 0 || errno != ENOENT;
+        sqlite3_free(sidecar);
+        if (present) return error("database must be checkpointed without journal sidecars");
+    }
+    if (stat(path, &st)) {
+        if (errno == ENOENT && !readonly) return 0;
+        return error("cannot open database");
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size < 0 || st.st_size > IMAGE_LIMIT)
+        return error("expected a regular SQLite file of at most 8 MiB");
+    if (st.st_size == 0) return 0;
+    size_t size = (size_t)st.st_size;
+    unsigned char *bytes = sqlite3_malloc64(size);
+    if (!bytes) return error("cannot allocate database image");
+    FILE *f = fopen(path, "rb");
+    if (!f || fread(bytes, 1, size, f) != size) {
+        if (f) fclose(f);
+        sqlite3_free(bytes);
+        return error("cannot read database");
+    }
+    fclose(f);
+    if (size < 100 || memcmp(bytes, "SQLite format 3\0", 16) || bytes[18] != 1 || bytes[19] != 1) {
+        sqlite3_free(bytes);
+        return error("expected a standalone SQLite image in rollback journal mode");
+    }
+    unsigned flags = SQLITE_DESERIALIZE_FREEONCLOSE |
+        (readonly ? SQLITE_DESERIALIZE_READONLY : SQLITE_DESERIALIZE_RESIZEABLE);
+    int rc = sqlite3_deserialize(db, "main", bytes, size, size, flags);
+    return rc == SQLITE_OK ? 0 : error(sqlite3_errstr(rc));
+}
+
+static int save_image(sqlite3 *db, const char *path) {
+    sqlite3_int64 length = -1;
+    unsigned char *data = sqlite3_serialize(db, "main", &length, SQLITE_SERIALIZE_NOCOPY);
+    int owned = data == NULL;
+    if (owned) data = sqlite3_serialize(db, "main", &length, 0);
+    if (length <= 0 || length > IMAGE_LIMIT || !data) {
+        if (owned) sqlite3_free(data);
+        return length == 0 ? 0 : error("database serialization failed or exceeds 8 MiB");
+    }
+    char *tmp = sqlite3_mprintf("%s.chronolog-tmp", path);
+    int fd = tmp ? open(tmp, O_CREAT | O_EXCL | O_WRONLY, 0600) : -1;
+    int failed = fd < 0;
+    if (fd >= 0) {
+        ssize_t n = write(fd, data, (size_t)length);
+        failed = close(fd) || n != length || rename(tmp, path);
+        if (failed) unlink(tmp);
+    }
+    sqlite3_free(tmp);
+    if (owned) sqlite3_free(data);
+    return failed ? error("could not replace database image") : 0;
+}
+
+enum { LIST, CSV, JSON };
+static int mode = LIST, headers = 0;
+static const char *separator = "|";
+
+static void quoted(const unsigned char *s, int len) {
+    int csv = mode == CSV;
+    int quotes = mode == JSON || (csv && (memchr(s, ',', len) || memchr(s, '"', len) ||
+                                        memchr(s, '\r', len) || memchr(s, '\n', len)));
+    if (!quotes) { fwrite(s, 1, len, stdout); return; }
+    putchar('"');
+    for (int i = 0; i < len; ++i) {
+        unsigned char c = s[i];
+        if (c == '"') fputs(csv ? "\"\"" : "\\\"", stdout);
+        else if (!csv && c == '\\') fputs("\\\\", stdout);
+        else if (!csv && c < 32) printf("\\u%04x", c);
+        else putchar(c);
+    }
+    putchar('"');
+}
+
+static void row(sqlite3_stmt *stmt, int heading) {
+    int count = sqlite3_column_count(stmt);
+    if (mode == JSON) putchar('{');
+    for (int i = 0; i < count; ++i) {
+        if (i) fputs(mode == LIST ? separator : ",", stdout);
+        if (heading || mode == JSON) {
+            const unsigned char *name = (const unsigned char *)sqlite3_column_name(stmt, i);
+            quoted(name, strlen((const char *)name));
+            if (heading) continue;
+            putchar(':');
+        }
+        int type = sqlite3_column_type(stmt, i);
+        if (type == SQLITE_NULL) {
+            if (mode == JSON) fputs("null", stdout);
+        } else if (mode == JSON && type == SQLITE_BLOB) {
+            const unsigned char *s = sqlite3_column_blob(stmt, i);
+            int size = sqlite3_column_bytes(stmt, i);
+            putchar('"');
+            for (int n = 0; n < size; ++n) printf("%02x", s[n]);
+            putchar('"');
+        } else if (mode == JSON && (type == SQLITE_INTEGER || type == SQLITE_FLOAT)) {
+            if (type == SQLITE_FLOAT && !isfinite(sqlite3_column_double(stmt, i))) fputs("null", stdout);
+            else fputs((const char *)sqlite3_column_text(stmt, i), stdout);
+        } else {
+            const unsigned char *s = sqlite3_column_text(stmt, i);
+            if (s) quoted(s, sqlite3_column_bytes(stmt, i));
+        }
+    }
+    if (mode == JSON) putchar('}');
+    else fputs(mode == CSV ? "\r\n" : "\n", stdout);
+}
+
+static int run(sqlite3 *db, const char *sql, int readonly, int *changed) {
+    if (!strcmp(sql, ".tables"))
+        sql = "SELECT name FROM sqlite_schema WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name";
+    else if (!strcmp(sql, ".schema"))
+        sql = "SELECT sql||';' FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid";
+    while (*sql) {
+        sqlite3_stmt *stmt = NULL;
+        const char *tail;
+        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, &tail);
+        if (rc != SQLITE_OK) return error(sqlite3_errmsg(db));
+        sql = tail;
+        if (!stmt) continue;
+        if (!sqlite3_stmt_readonly(stmt)) {
+            if (readonly) { sqlite3_finalize(stmt); return error("read-only database"); }
+            *changed = 1;
+        }
+        int first = 1;
+        int result = sqlite3_column_count(stmt) != 0;
+        if (result && mode == JSON) putchar('[');
+        if (result && mode != JSON && headers) row(stmt, 1);
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+            if (!first && mode == JSON) putchar(',');
+            row(stmt, 0);
+            first = 0;
+            if (ferror(stdout)) { sqlite3_finalize(stmt); return error("cannot write output"); }
+        }
+        if (result && mode == JSON) puts("]");
+        sqlite3_finalize(stmt);
+        if (rc != SQLITE_DONE) return error(sqlite3_errmsg(db));
+    }
+    if (!sqlite3_get_autocommit(db)) return error("uncommitted transaction at end of input");
+    return fflush(stdout) ? error("cannot flush output") : 0;
+}
+
+int main(int argc, char **argv) {
+    int readonly = 0, i = 1;
+    for (; i < argc && argv[i][0] == '-'; ++i) {
+        const char *flag = argv[i];
+        if (!strcmp(flag, "--")) { ++i; break; }
+        if (!strcmp(flag, "-version") || !strcmp(flag, "--version")) { puts(sqlite3_libversion()); return 0; }
+        if (!strcmp(flag, "-json")) mode = JSON;
+        else if (!strcmp(flag, "-csv")) mode = CSV;
+        else if (!strcmp(flag, "-list")) mode = LIST;
+        else if (!strcmp(flag, "-header") || !strcmp(flag, "-headers")) headers = 1;
+        else if (!strcmp(flag, "-readonly")) readonly = 1;
+        else if (!strcmp(flag, "-separator") && i + 1 < argc) separator = argv[++i];
+        else if (strcmp(flag, "-batch") && strcmp(flag, "-bail")) return error("unsupported option");
+    }
+    if (argc - i > 2) return error("usage: sqlite3 [-readonly] [-json|-csv|-list] [-header] [file [sql]]");
+    const char *name = i < argc ? argv[i++] : ":memory:";
+    const char *sql = i < argc ? argv[i] : NULL;
+    char *input = NULL;
+    if (!sql) {
+        input = malloc(SQL_LIMIT + 1);
+        if (!input) return error("cannot allocate SQL input");
+        size_t n = fread(input, 1, SQL_LIMIT + 1, stdin);
+        if (n > SQL_LIMIT || ferror(stdin) || memchr(input, 0, n)) return error("invalid or oversized SQL");
+        while (n && (input[n-1] == '\n' || input[n-1] == '\r')) --n;
+        input[n] = 0;
+        sql = input;
+    }
+    sqlite3_config(SQLITE_CONFIG_MEMDB_MAXSIZE, (sqlite3_int64)IMAGE_LIMIT);
+    sqlite3 *db = NULL;
+    if (sqlite3_open(":memory:", &db) != SQLITE_OK) return error("SQLite initialization failed");
+    char *path = NULL;
+    if (strcmp(name, ":memory:")) {
+        const char *cwd = getenv("PWD");
+        path = name[0] == '/' ? sqlite3_mprintf("%s", name) :
+            sqlite3_mprintf("%s/%s", cwd ? cwd : "/mnt", name);
+        if (!path) return error("invalid path");
+    }
+    int changed = 0;
+    int failed = path && load_image(db, path, readonly);
+    sqlite3_limit(db, SQLITE_LIMIT_ATTACHED, 0);
+    sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, NULL);
+    if (!failed) failed = run(db, sql, readonly, &changed);
+    if (!failed && path && changed) failed = save_image(db, path);
+    sqlite3_close(db);
+    sqlite3_free(path);
+    free(input);
+    return failed;
+}
