@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
-  "description": "Standalone Chronolog-native Wasm OS reducer (os/<name> on wasi-proc-v3): 1 MiB Rust shell+coreutils+CAS-native git, /pkg/js (QuickJS-NG), /pkg/python3 (RustPython), and zero-config jets",
+  "description": "Standalone Chronolog-native Wasm OS reducer (os/<name> on wasi-proc-v3): 1 MiB Rust shell+coreutils+CAS-native git, /pkg/{js,jq,rg,fd,python3,sqlite3,tree-sitter,wasm-tools,tendril-build}, declarative chronolog.env.json, and zero-config jets",
   "exports": {
     ".": "./src/os.mjs",
     "./browser": "./src/os-browser.mjs",
@@ -13,6 +13,8 @@
     "./fork": "./src/fork.mjs",
     "./proc-tree": "./src/proc-tree.mjs",
     "./registry": "./src/registry.mjs",
+    "./channels": "./src/channels.mjs",
+    "./imports": "./src/imports.mjs",
     "./env": "./src/env.mjs",
     "./converge": "./src/converge.mjs",
     "./http": "./src/http.mjs",
@@ -24,12 +26,17 @@
     "artifacts/chronolog-shell.wasm",
     "artifacts/js.wasm",
     "artifacts/jq.wasm",
+    "artifacts/rg.wasm",
+    "artifacts/fd.wasm",
     "artifacts/tendril-build.wasm",
     "artifacts/py.wasm",
     "artifacts/wasm-tools.wasm",
     "artifacts/sqlite3.wasm",
     "artifacts/tree-sitter.wasm"
   ],
+  "peerDependencies": {
+    "@chronolog/peer-session": ">=0.2.0"
+  },
   "dependencies": {
     "semver": "7.8.6",
     "tar-stream": "3.3.0"

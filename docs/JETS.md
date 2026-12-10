@@ -15,11 +15,12 @@ A **jet** is an optional, purely local native accelerator for a canonical Wasm d
 1. **RV64GC Cranelift N-API Jet (`packages/riscv-core/jet/`)**:
    - Zero-external-crate pure-Rust Node N-API v8 `cdylib` (`chronolog_riscv_jet.node`, built with `npm run build:riscv-jet`) wrapping `AnyMachine` + Cranelift JIT over `NativePagesHost`.
    - Verified 100% bit-identical (`snapshot`, `ramRoot`, `result`, `reads`, `UsageVector`) against `reactor.wasm` in `tests/riscv-jet-parity.test.mjs`.
-   - Loaded via `packages/riscv-core/ts/riscv-jet.mjs` (`registerRiscvJet(registry, emulatorHash)`).
+   - Loaded automatically via `@chronolog/wasm-os/jets` (`enableAutoJets()` / `createAutoJetRegistry()`) or explicitly via `packages/riscv-core/ts/riscv-jet.mjs` (`registerRiscvJet(registry, emulatorHash)`).
 2. **`wasi-proc-v3` Host Primitive Jets**:
    - `chronolog_proc.sha256` & `chronolog_proc.sha1` (direct native host hashing)
    - `chronolog_proc.deflate_raw` (deterministic `fflate`) & `chronolog_proc.inflate_raw` (`node:zlib` with `fflate` fallback)
    - `chronolog_proc.cas_get` / `cas_put` (zero-copy `getSyncView` CAS access)
    - `chronolog_proc.sql_query` / `sql_exec` & `source_query` / `source_push` (direct reducer/topic bridge)
-3. **`JetRegistry` on `wasi-proc-v3` & `chronolog-machine-v1`**:
-   - Both `executeWasiProcV3` and `MachineInstance` accept `jetRegistry` and `auditMode` threaded cleanly from `LogApplicationSession.open({ jetRegistry, auditMode })`.
+3. **Zero-Config Loading & Live Diagnostics**:
+   - Call `await enableAutoJets({ auditSampleRate: 0.05 })` once at startup (or pass `CHRONOLOG_JET_MODULES=/path/to/jet.mjs`) to auto-register platform-matched native jets via `setDefaultJetRegistry(...)`. Every `LogApplicationSession` opened in the process inherits that registry automatically unless it passes `jetRegistry: null` or `auditMode: true`.
+   - Call `await session.jetDiagnostics()` (available directly on `LogApplicationSession`, proxied over `LogOwnerPort` / `RemoteLogApplication`, and surfaced in Tendriller's MCP `app_discover`) to inspect `hostAbi`, `auditMode`, `registered`, `quarantined`, `divergences`, `hits`, and `audits`.

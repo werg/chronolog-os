@@ -5,8 +5,7 @@
 //! `chronolog/registry` log (SQLite + FTS5 full-text search, ML-DSA-65 build/audit attestations,
 //! revocation, and `$builders` mount approval).
 
-import { seedStandardModules } from '@chronolog/materializer'
-import { parseCasRef, putBlobDag, putPackageDag, putTreeDag, casRef } from '@chronolog/records'
+import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { ensurePackages } from './converge.mjs'
 import { installOsPackage } from './os.mjs'
 

@@ -4,12 +4,14 @@
 //! `chronolog-shell.wasm` and `os-topic.mjs` source text are loaded via `fetch()` or bundled assets.
 
 import {
+  casRef,
+  putBlobDag,
+  putPackageDag,
   putWasiProcV3Descriptor,
   seedStandardModules,
   WASI_PROC_V3_DESCRIPTOR_FORMAT,
   WASI_PROC_V3_PROFILE,
-} from '@chronolog/materializer'
-import { casRef, putBlobDag, putPackageDag } from '@chronolog/records'
+} from '@chronolog/peer-session/kernel'
 
 function bytesToBase64(bytes) {
   let bin = ''
@@ -43,6 +45,11 @@ export function osTopicState({ drive = 'vfs', packages = {} } = {}) {
 }
 
 export function osTopicConfig(descriptor, { owners = null, claimedAccounts = false } = {}) {
+  if (owners !== null) {
+    const ok = Array.isArray(owners) && owners.every(o => o && typeof o === 'object' && Object.keys(o).length === 1 &&
+      ((typeof o.account === 'string' && o.account !== '') || (typeof o.key === 'string' && /^[0-9a-fA-F]{64}$/u.test(o.key))))
+    if (!ok) throw new Error('OS_OWNERS_INVALID')
+  }
   return {
     derive: { descriptors: [descriptor] },
     ...(owners !== null ? { owners: owners.map(o => o.key !== undefined ? { key: o.key.toLowerCase() } : { account: o.account }) } : {}),

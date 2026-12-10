@@ -7,14 +7,21 @@
 
 import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
-import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/records'
-import { channelResolver } from './channels.mjs'
-import { download, resolveNpmGraph, resolveWheel, validMember } from './imports.mjs'
-export { importNpmTarballToCas } from './imports.mjs'
+import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { assertMount } from './converge.mjs'
 export { diffEnv, applyEnv } from './converge.mjs'
 import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.mjs'
 import { putWasiToolPackage } from './registry.mjs'
+
+export async function importNpmTarballToCas(...args) {
+  const { importNpmTarballToCas: fn } = await import('./imports.mjs')
+  return fn(...args)
+}
+
+function validZipMember(name) {
+  return name.length <= 512 && !/[\\\0]/u.test(name) &&
+    name.split('/').every(part => part && part !== '.' && part !== '..' && part !== '__proto__')
+}
 
 export const ENV_MANIFEST_FORMAT = 'chronolog-env/v1'
 export const ENV_LOCK_FORMAT = 'chronolog-env-lock/v1'
@@ -120,7 +127,7 @@ export function extractZipEntries(zipBytes) {
     const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8')
     pos += 46 + nameLen + extraLen + commentLen
     if (name.endsWith('/')) continue
-    if (!validMember(name) || Object.hasOwn(files, name) || encrypted) {
+    if (!validZipMember(name) || Object.hasOwn(files, name) || encrypted) {
       throw new Error(`ZIP_UNSAFE_PATH:${name}`)
     }
     if (buf.readUInt32LE(localOff) !== 0x04034b50) throw new Error('ZIP_LOCAL_SIGNATURE_INVALID')
@@ -205,6 +212,7 @@ export async function importOciWasmToCas(cas, {
   if (!match) throw new Error('OCI_REF_INVALID:' + imageRef)
   const [, registry, repository, tag, pinned] = match
   const { base, fetchFn: request } = ociSource(registry, repository, ociMirrors, fetchFn)
+  const { download } = await import('./imports.mjs')
   const bytes = await download(base + '/manifests/' + (pinned ?? tag ?? 'latest'), (url, init) =>
     request(url, { ...init, headers: { Accept: 'application/vnd.oci.image.manifest.v1+json' } }), 4 * 1024 * 1024)
   const manifestDigest = 'sha256:' + sha256Hex(bytes)
@@ -276,7 +284,14 @@ export async function lockEnv(manifest, {
     throw new Error(`ENV_MANIFEST_INVALID:${manifest?.format}`)
   }
   if ((manifest.runtime ?? 'wasm-os') !== 'wasm-os') throw new Error('ENV_UNSUPPORTED_RUNTIME')
-  const resolveChannel = channelResolver({ cas, declarations: manifest.channels, channels, verifyPublishers })
+  let resolveChannel = null
+  const getResolveChannel = async () => {
+    if (resolveChannel === null) {
+      const { channelResolver } = await import('./channels.mjs')
+      resolveChannel = channelResolver({ cas, declarations: manifest.channels, channels, verifyPublishers })
+    }
+    return resolveChannel
+  }
   const packages = {}
   for (const key of manifest.presets ?? []) {
     if (!Object.hasOwn(ENV_PRESETS, key)) throw new Error('ENV_PRESET_INVALID:' + key)
@@ -305,7 +320,9 @@ export async function lockEnv(manifest, {
     if (at <= 4) throw new Error('NPM_VERSION_REQUIRED')
     npm.push({ name: spec.slice(4, at), range: spec.slice(at + 1) })
   }
-  const graph = await resolveNpmGraph(cas, npm, fetchFn)
+  const graph = npm.length > 0
+    ? await (await import('./imports.mjs')).resolveNpmGraph(cas, npm, fetchFn)
+    : new Map()
   const explicit = new Set(npm.map(item => item.name))
   for (const [name, item] of graph) {
     if (explicit.has(name)) continue
@@ -366,6 +383,7 @@ export async function lockEnv(manifest, {
     } else if (spec.startsWith('pypi:')) {
       const match = /^pypi:([^=]+)==([^=]+)$/u.exec(spec)
       if (!match) throw new Error('PYPI_EXACT_VERSION_REQUIRED')
+      const { resolveWheel } = await import('./imports.mjs')
       const wheel = await resolveWheel(match[1], match[2], fetchFn)
       const pkg = await importPyPiWheelToCas(cas, wheel)
       lockedPackages[mountName] = { ref: pkg.ref, source: spec, url: wheel.url, sha256: pkg.sha256, version: wheel.version }
@@ -376,7 +394,7 @@ export async function lockEnv(manifest, {
       if (item.entry) modules[name] ??= '/pkg/' + mountName + '/lib/' + item.entry
       lockedPackages[mountName] = { source: spec, ...item }
     } else {
-      lockedPackages[mountName] = await resolveChannel(spec)
+      lockedPackages[mountName] = await (await getResolveChannel())(spec)
     }
   }
   const policy = { ...manifest.policy, ...(manifest.egress !== undefined ? { egress: manifest.egress } : {}) }

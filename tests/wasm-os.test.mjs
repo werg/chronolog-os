@@ -28,7 +28,8 @@ import {
   runOnOs,
 } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages, readStarterPackageBytes } from '../packages/wasm-os/src/packages.mjs'
-import { createAutoJetRegistry } from '../packages/wasm-os/src/jets.mjs'
+import { createAutoJetRegistry, enableAutoJets } from '../packages/wasm-os/src/jets.mjs'
+import { setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
 
 /** Tiny WASI preview1 filter tool: reads stdin, uppercases ASCII letters, writes to stdout. */
 function buildShoutWasm() {
@@ -369,10 +370,28 @@ echo "$XARGS_OUT"
       await perfBranch.close()
     }
 
-    // 11. Zero-config auto jet discovery + session jetDiagnostics()
+    // 11. Zero-config auto jet discovery + process-wide default registration + jetDiagnostics()
     const autoJets = await createAutoJetRegistry({ auditSampleRate: 0.1 })
     assert.ok(autoJets.hostAbi)
     assert.equal(autoJets.registry.diagnostics().auditSampleRate, 0.1)
+    const defaultJets = await enableAutoJets({ auditSampleRate: 0.2 })
+    try {
+      const probe = await LogApplicationSession.open({
+        genesis,
+        identity: alice,
+        host,
+        store: new MemoryBytesStore(),
+        syncIntervalMs: 0,
+      })
+      try {
+        assert.equal(probe.jetDiagnostics().registry?.auditSampleRate, 0.2)
+      } finally {
+        await probe.close()
+      }
+    } finally {
+      setDefaultJetRegistry(null)
+    }
+    assert.ok(defaultJets.hostAbi)
 
     // 12. Shared-machine fast path (`attest: 'deferred', wait: false`): enqueue intent immediately
     //     without blocking on local computation, then settle + publish deferred claim asynchronously!

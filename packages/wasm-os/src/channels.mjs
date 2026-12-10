@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import semver from 'semver'
-import { parseCasRef } from '@chronolog/records'
+import { parseCasRef } from '@chronolog/peer-session/kernel'
 import { ensurePackages } from './converge.mjs'
 
 async function chooseRelease(app, topic, name, range) {
