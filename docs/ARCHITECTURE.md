@@ -1,14 +1,35 @@
 # Architecture (`chronolog-os`)
 
-`chronolog-os` runs unmodified Linux on a deterministic emulator, and only inside Chronolog
-derivations: a machine is a `vm/<name>` topic whose operations (`boot`, `run`) are folded by every
-replica. There is no other runner.
+`chronolog-os` turns any Chronolog log into a complete, deterministic, forkable computer — and
+**nothing ever runs outside a Chronolog reducer**. It ships two tiers on one unified CAS & derivation
+contract:
+
+1. **Primary Tier — Svelte Chronolog-Native Wasm OS (`os/<name>` + `chronolog/proc-tree` on `wasi-proc-v3`):**
+   - Zero boot, **~12–25 ms** warm local branch/ephemeral execution, instant cold join in browsers,
+     Edge workers, laptops, and servers.
+   - Ships `chronolog-shell.wasm` (1.0 MiB Rust shell + 35 coreutils + CAS-native `git` + structured
+     `result.cwd`) plus unified `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) `/pkg/*` packages:
+     QuickJS-NG `js.wasm` (709 KiB), `jaq` `jq.wasm` (951 KiB), Oxc `tendril-build.wasm` (2.3 MiB
+     page builder + transpiler + reducer linter + `/pkg/ast`), and Python (`py.wasm` + PyPI pure-wheel
+     CAS `libRoot` mounts).
+   - Signed `chronolog/registry` package channels, declarative `chronolog.env.json` manifests, O(1)
+     `forkComputer`, sleep-at-zero-cost `chronolog/proc-tree` Asyncify daemons, cross-log `pure: true`
+     build caching, execution-proven auto-ephemeral reads (`ephemeral: 'auto'`), and non-blocking
+     `attest: 'deferred'` zero-trust compute offloading (`createComputeExecutor`).
+   - See [Agentic Sandbox Guide](AGENTIC_SANDBOX_GUIDE.md).
+2. **Compatibility Tier — Deterministic RV64GC / AArch64 Linux Machines (`vm/<name>`):**
+   - Runs unmodified Linux 6.6 + Alpine 3.21 ELF binaries strictly inside Chronolog derivations
+     (`chronolog:machine`, optionally accelerated by a Cranelift N-API jet) for workloads that
+     genuinely require a Linux kernel ABI.
 
 ---
 
 ## 1. Design Principles
 
-1. **Linux runs only in reducers.** The emulator is Chronolog's canonical machine reactor (`chronolog:machine`, `packages/riscv-core/reactor`, wasm32). The device host (`packages/vm/src/machine-host`) is synchronous sandbox code that runs inside the derivation. A device that runs a command attests it; every other replica takes the attestation or runs the command itself.
+1. **Processes run only in reducers.** Neither `os/<name>` (`wasi-proc-v3`), `chronolog/proc-tree`,
+   nor `vm/<name>` (`chronolog:machine`) ever spawns an external daemon or host PTY. A peer that runs
+   a command attests it; every other replica adopts the attestation (with fine-grained read-set
+   validation) or re-executes deterministically.
 2. **Consumer of `@chronolog/*` only.** No forks of Chronolog core; the pinned packages are vendored under `vendor/chronolog`.
 3. **No ambient non-determinism.** Time advances from executed cycles and the fact's time; entropy comes from a deterministic stream seeded by `vmgenid`; the 9P server answers from the drive as the fold finds it.
 4. **No secrets in the guest.** A command has no signing or network: its output depends only on the machine it runs on, the command, its time and what it read from the log.

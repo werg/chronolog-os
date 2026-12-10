@@ -848,27 +848,58 @@ impl Shell {
             return git::run(args, &self.cwd, &self.env, stdout, stderr);
         }
 
+        // 2b. Explicitly installed `/pkg/<name>` (in `CHRONOLOG_PACKAGES` or `/pkg/...` path)
+        // overrides lightweight built-in coreutils stubs (e.g. real `jaq` overrides built-in `jq`).
+        let pkg_name = cmd.strip_prefix("/pkg/").unwrap_or(cmd);
+        let dynamic_ref = if cmd.starts_with("/pkg/")
+            || self
+                .env
+                .get("CHRONOLOG_PACKAGES")
+                .is_some_and(|raw| raw.contains(pkg_name))
+        {
+            self.env
+                .get("CHRONOLOG_PACKAGES")
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                .and_then(|v| v.get(pkg_name).and_then(|x| x.as_str()).map(str::to_string))
+        } else {
+            None
+        };
+        if cmd.starts_with("/pkg/") || dynamic_ref.is_some() {
+            let mut full_args = Vec::with_capacity(args.len() + 1);
+            full_args.push(pkg_name.to_string());
+            full_args.extend_from_slice(args);
+            let spawn_res = if let Some(prog_ref) = dynamic_ref {
+                sdk::spawn_program(&prog_ref, &full_args, &self.env, &self.cwd, stdin)
+            } else {
+                sdk::spawn_package(pkg_name, &full_args, &self.env, &self.cwd, stdin)
+            };
+            return match spawn_res {
+                Ok(res) => {
+                    stdout.extend_from_slice(&res.stdout);
+                    stderr.extend_from_slice(&res.stderr);
+                    res.exit_code
+                }
+                Err(code) if code == "proc:unknown_package" => {
+                    let _ = writeln!(stderr, "sh: {cmd}: command not found");
+                    127
+                }
+                Err(code) => {
+                    let _ = writeln!(stderr, "sh: {cmd}: {code}");
+                    126
+                }
+            };
+        }
+
         // 3. In-process POSIX coreutils
         if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &self.env, stdin, stdout, stderr) {
             return rc;
         }
 
-        // 4. External `/pkg/<name>` or dynamic `CHRONOLOG_PACKAGES` Wasm tool via `chronolog_proc::spawn`!
-        let pkg_name = cmd.strip_prefix("/pkg/").unwrap_or(cmd);
+        // 4. Static descriptor `/pkg/<name>` fallback via `chronolog_proc::spawn`
         let mut full_args = Vec::with_capacity(args.len() + 1);
         full_args.push(pkg_name.to_string());
         full_args.extend_from_slice(args);
-        let dynamic_ref = self
-            .env
-            .get("CHRONOLOG_PACKAGES")
-            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
-            .and_then(|v| v.get(pkg_name).and_then(|x| x.as_str()).map(str::to_string));
-        let spawn_res = if let Some(prog_ref) = dynamic_ref {
-            sdk::spawn_program(&prog_ref, &full_args, &self.env, &self.cwd, stdin)
-        } else {
-            sdk::spawn_package(pkg_name, &full_args, &self.env, &self.cwd, stdin)
-        };
-        match spawn_res {
+        match sdk::spawn_package(pkg_name, &full_args, &self.env, &self.cwd, stdin) {
             Ok(res) => {
                 stdout.extend_from_slice(&res.stdout);
                 stderr.extend_from_slice(&res.stderr);

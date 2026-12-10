@@ -1,161 +1,150 @@
-//! Unlock 4 — 1-Fact CAS Package Registry Logs + Cross-Log Pure Build Cache.
+//! Unified CAS Package Registry Channels (rebased directly onto Chronolog's `chronolog/registry`).
 //!
-//! A package registry is just a signed Chronolog log holding immutable `(name, version) -> casRef`
-//! entries. Any workspace can install a signed `/pkg/<name>` tool from a registry log in ONE fact
-//! (transferring verified CAS blobs by hash) and immediately share cross-log pure-derivation
-//! memoization with every other log running the same immutable Wasm binary on the same inputs.
+//! Every `/pkg/<name>` Wasm OS tool is stored as a standard `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`,
+//! with optional `tool: { bin, libRoot, env, description }`) and published into a signed
+//! `chronolog/registry` log (SQLite + FTS5 full-text search, ML-DSA-65 build/audit attestations,
+//! revocation, and `$builders` mount approval).
 
-import { createHash } from 'node:crypto'
 import { seedStandardModules } from '@chronolog/materializer'
-import { casRef, parseCasRef, putBlobDag, putPackageDag } from '@chronolog/records'
+import { parseCasRef, putBlobDag, putPackageDag, putTreeDag, casRef } from '@chronolog/records'
 import { installOsPackage } from './os.mjs'
 
-export const PACKAGE_REGISTRY_FORMAT = 'chronolog-pkg-registry/v1'
+export const PACKAGE_REGISTRY_FORMAT = 'chronolog/registry'
 
-const REGISTRY_TOPIC_SOURCE = `
-export const FORMAT = 'chronolog-pkg-registry/v1'
-const NAME_RE = /^[A-Za-z0-9._-]{1,64}$/u
-const VER_RE = /^[A-Za-z0-9._+-]{1,32}$/u
-const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
-
-function init(state) {
-  if (state && typeof state === 'object' && state.format === FORMAT) return state
-  return { format: FORMAT, packages: {} }
+/**
+ * Package a `wasm32-wasip1` tool binary (and optional read-only library tree `libFiles` / `libRoot`)
+ * as a canonical `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) DAG in `cas`.
+ */
+export async function putWasiToolPackage(cas, {
+  name,
+  version = '1.0.0',
+  wasmBytes = null,
+  wasmRef = null,
+  binName = null,
+  libFiles = null,
+  libRoot = null,
+  env = null,
+  description = null,
+} = {}) {
+  const entryPath = `bin/${binName ?? name}.wasm`
+  let binRef = wasmRef
+  if (binRef === null) {
+    if (!(wasmBytes instanceof Uint8Array)) throw new Error('WASI_TOOL_WASM_REQUIRED')
+    const { hash } = await putBlobDag(cas, wasmBytes, 'public')
+    binRef = casRef(hash)
+  }
+  let resolvedLibRoot = libRoot
+  if (resolvedLibRoot === null && libFiles !== null && Object.keys(libFiles).length > 0) {
+    const tree = await putTreeDag(cas, libFiles, 'public')
+    resolvedLibRoot = tree.ref
+  }
+  return putPackageDag(cas, {
+    name,
+    version,
+    runtime: 'wasi-proc-v3',
+    fileRefs: { [entryPath]: binRef },
+    wasm: { entry: entryPath, abi: 'wasi-proc-v3' },
+    tool: {
+      bin: { [binName ?? name]: entryPath },
+      ...(resolvedLibRoot !== null ? { libRoot: resolvedLibRoot } : {}),
+      ...(env !== null && Object.keys(env).length > 0 ? { env } : {}),
+      ...(description !== null ? { description } : {}),
+    },
+  }, 'public')
 }
 
-export default {
-  reduce(state, tx) {
-    const cur = init(state)
-    const input = tx.payload
-    if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, code: 'registry:invalid_input' }
-    if (tx.intent !== 'publish') return { ok: false, code: 'registry:unknown_command' }
-    const { name, version, ref, sha256, bytes, description, schema } = input
-    if (typeof name !== 'string' || !NAME_RE.test(name)) return { ok: false, code: 'registry:invalid_name' }
-    if (typeof version !== 'string' || !VER_RE.test(version)) return { ok: false, code: 'registry:invalid_version' }
-    if (typeof ref !== 'string' || !CAS_REF_RE.test(ref)) return { ok: false, code: 'registry:invalid_ref' }
-    const existing = cur.packages[name] || { latest: null, versions: {} }
-    if (existing.versions[version] !== undefined) return { ok: false, code: 'registry:version_exists' }
-    const publisher = typeof tx.account === 'string' && tx.account !== '' ? tx.account : String(tx.author)
-    const entry = {
-      name,
-      version,
-      ref,
-      sha256: typeof sha256 === 'string' ? sha256 : null,
-      bytes: typeof bytes === 'number' ? bytes : null,
-      description: typeof description === 'string' ? description : null,
-      schema: schema && typeof schema === 'object' ? schema : null,
-      publisher,
-      publisherKey: String(tx.author),
-      publishedAtMs: Number(tx.authorTimestampMs || 0),
-    }
-    return {
-      ok: true,
-      state: {
-        format: FORMAT,
-        packages: {
-          ...cur.packages,
-          [name]: {
-            latest: version,
-            versions: { ...existing.versions, [version]: entry },
-          },
-        },
-      },
-    }
-  },
-  query(state, q) {
-    const cur = init(state)
-    if (q && typeof q === 'object' && q.query === 'get') {
-      const pkg = cur.packages[q.name]
-      if (!pkg) return null
-      const ver = typeof q.version === 'string' && q.version.length > 0 ? q.version : pkg.latest
-      return ver ? (pkg.versions[ver] ?? null) : null
-    }
-    if (q && typeof q === 'object' && q.query === 'list') {
-      return Object.values(cur.packages).map(p => p.versions[p.latest]).filter(Boolean)
-    }
-    if (q && typeof q === 'object' && q.query === 'describe') {
-      return {
-        format: 'chronolog-tool/v1',
-        kind: 'package-registry',
-        packages: Object.keys(cur.packages).sort(),
-      }
-    }
-    return cur
-  },
-}
-`
-
-function sha256Hex(bytes) {
-  return createHash('sha256').update(bytes).digest('hex')
-}
-
-/** Bind a signed package registry topic on `app`. */
+/** Bind Chronolog's built-in SQLite + FTS5 `chronolog/registry` topic on `app`. */
 export async function createPackageRegistry(app, {
   topic = 'packages',
   domain = 'registry',
 } = {}) {
-  const pkg = await putPackageDag(app.cas, {
-    name: 'chronolog-os/pkg-registry-topic',
-    version: '1.0.0',
-    runtime: 'esm-quickjs',
-    files: { 'index.mjs': REGISTRY_TOPIC_SOURCE },
-    exports: { '.': 'index.mjs' },
-    builtins: [],
-  }, 'public')
-  const imports = await seedStandardModules(app.cas)
+  const std = await seedStandardModules(app.cas)
   const bound = await app.session.bindTopic({
     domain,
     topic,
-    module: pkg.ref,
-    imports,
-    initialState: { format: PACKAGE_REGISTRY_FORMAT, packages: {} },
+    module: std['chronolog/registry'],
+    exportName: 'packageRegistry',
+    imports: std,
   })
   if (!bound.ok) throw new Error(`REGISTRY_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   await app.sync()
-  return { topic, domain, module: pkg.ref }
+  return { topic, domain, module: std['chronolog/registry'] }
 }
 
-/** Publish a Wasm binary to a signed Chronolog package registry log (1 fact + chunked CAS DAG). */
+/**
+ * Publish a `wasi-proc-v3` Wasm tool package (`chronolog-pkg/v1`, with optional `libFiles` / `libRoot`
+ * and `env`) into a signed `chronolog/registry` channel log in ONE fact.
+ */
 export async function publishRegistryPackage(app, {
   topic = 'packages',
   domain = 'registry',
   name,
   version = '1.0.0',
-  wasmBytes,
-  description = null,
+  wasmBytes = null,
+  pkgRef = null,
+  binName = null,
+  libFiles = null,
+  libRoot = null,
+  env = null,
+  drvRef = null,
+  description = '',
   schema = null,
 } = {}) {
-  if (!(wasmBytes instanceof Uint8Array)) throw new Error('REGISTRY_WASM_BYTES_REQUIRED')
-  const { hash } = await putBlobDag(app.cas, wasmBytes, 'public')
-  const ref = casRef(hash)
-  const sha256 = sha256Hex(wasmBytes)
+  let resolvedPkgRef = pkgRef
+  if (resolvedPkgRef === null) {
+    const stored = await putWasiToolPackage(app.cas, {
+      name,
+      version,
+      wasmBytes,
+      binName,
+      libFiles,
+      libRoot,
+      env,
+      description: description || null,
+    })
+    resolvedPkgRef = stored.ref
+  }
+  const pkgHash = parseCasRef(resolvedPkgRef)
   const op = await app.submit({
     domain,
     updates: [{
       topic,
       command: 'publish',
       input: {
-        name,
-        version,
-        ref,
-        sha256,
-        bytes: wasmBytes.byteLength,
-        ...(description !== null ? { description } : {}),
-        ...(schema !== null ? { schema } : {}),
+        command: 'publish',
+        arguments: {
+          name,
+          version,
+          pkgRef: resolvedPkgRef,
+          runtime: 'wasi-proc-v3',
+          description: description ?? '',
+          ...(drvRef !== null ? { drvRef } : {}),
+          ...(schema !== null ? { describeSchema: schema } : {}),
+        },
       },
     }],
-    content: [hash],
+    content: [pkgHash],
   })
   const done = await op.materialized()
   if (done.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${done.rejectionCode ?? 'refused'}`)
   await app.sync()
-  return app.query(topic, { query: 'get', name, version })
+  const resolved = await app.query(topic, { query: 'resolve', arguments: { name, version } })
+  return {
+    ...resolved,
+    ref: resolved.pkgRef,
+    publisherKey: resolved.publisher,
+  }
+}
+
+/** Full-text search a `chronolog/registry` channel via SQLite FTS5. */
+export async function searchRegistry(registryApp, { topic = 'packages', query = '', limit = 25 } = {}) {
+  if (typeof registryApp.sync === 'function') await registryApp.sync()
+  return registryApp.query(topic, { query: 'search', arguments: { q: query, limit } })
 }
 
 /**
- * Install a signed Wasm package from `registryApp` directly into `targetApp`'s `os/<osName>`
- * in ONE fact: verifies optional publisher policy, transfers the verified CAS blob DAG into
- * `targetApp.cas`, and hot-installs `/pkg/<pkgName>`.
+ * Install a signed Wasm tool package (`chronolog-pkg/v1`, including any lazy CAS `tool.libRoot`
+ * tree!) from `registryApp` directly into `targetApp`'s `os/<osName>` in ONE fact.
  */
 export async function installFromRegistry(targetApp, {
   registryApp,
@@ -169,27 +158,31 @@ export async function installFromRegistry(targetApp, {
 } = {}) {
   if (typeof registryApp.sync === 'function') await registryApp.sync()
   const entry = await registryApp.query(registryTopic, {
-    query: 'get',
-    name: pkgName,
-    ...(version !== null ? { version } : {}),
+    query: 'resolve',
+    arguments: {
+      name: pkgName,
+      ...(version !== null ? { version } : {}),
+    },
   })
   if (!entry) throw new Error(`REGISTRY_PACKAGE_NOT_FOUND:${pkgName}${version ? `@${version}` : ''}`)
-  if (typeof verifyPublisher === 'string' && entry.publisherKey !== verifyPublisher && entry.publisher !== verifyPublisher) {
-    throw new Error(`REGISTRY_PUBLISHER_UNTRUSTED:${entry.publisherKey}`)
+  if (entry.revoked) throw new Error(`REGISTRY_PACKAGE_REVOKED:${pkgName}@${entry.version}`)
+  const normalized = { ...entry, ref: entry.pkgRef, publisherKey: entry.publisher }
+  if (typeof verifyPublisher === 'string' && entry.publisher !== verifyPublisher) {
+    throw new Error(`REGISTRY_PUBLISHER_UNTRUSTED:${entry.publisher}`)
   }
-  if (typeof verifyPublisher === 'function' && !verifyPublisher(entry)) {
-    throw new Error(`REGISTRY_PUBLISHER_UNTRUSTED:${entry.publisherKey}`)
+  if (typeof verifyPublisher === 'function' && !verifyPublisher(normalized)) {
+    throw new Error(`REGISTRY_PUBLISHER_UNTRUSTED:${entry.publisher}`)
   }
-  const rootHash = parseCasRef(entry.ref)
+  const rootHash = parseCasRef(entry.pkgRef)
   const subgraph = await registryApp.cas.collectSubgraph([rootHash], { allowedPartition: 'public' })
   await targetApp.cas.putManyVerified(subgraph)
   const installed = await installOsPackage(targetApp, {
     name: osName,
     pkgName: targetPkgName ?? pkgName,
-    ref: entry.ref,
-    description: entry.description,
-    schema: entry.schema,
+    ref: entry.pkgRef,
+    description: entry.description || null,
+    schema: entry.describeSchema ?? null,
     domain,
   })
-  return { ...installed, entry }
+  return { ...installed, entry: normalized }
 }

@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { installOsPackage } from './os.mjs'
+import { putWasiToolPackage } from './registry.mjs'
 
 const ARTIFACTS_DIR = resolve(import.meta.dirname, '..', 'artifacts')
 const FILTER_WASM_PATH = resolve(import.meta.dirname, '..', '..', 'wasm-apps', 'artifacts', 'chronolog-filter.wasm')
@@ -14,7 +15,27 @@ export const STARTER_PACKAGES = Object.freeze({
   js: Object.freeze({
     name: 'js',
     wasmPath: resolve(ARTIFACTS_DIR, 'js.wasm'),
-    description: 'ES2023 JavaScript runtime (Boa) with native chronolog.{sql,exec,query,readFile,writeFile,sha256}',
+    description: 'ES2023+ JavaScript runtime (QuickJS-NG v0.18.0, ~709 KiB) with Node-compat shim and native chronolog.{sql,exec,query,readFile,writeFile,readdir,exists,sha256}',
+  }),
+  jq: Object.freeze({
+    name: 'jq',
+    wasmPath: resolve(ARTIFACTS_DIR, 'jq.wasm'),
+    description: 'Full jq JSON processor (jaq, ~951 KiB WASI) supporting -r/-c/-n/-s/-e/--arg/--argjson',
+  }),
+  'tendril-build': Object.freeze({
+    name: 'tendril-build',
+    wasmPath: resolve(ARTIFACTS_DIR, 'tendril-build.wasm'),
+    description: 'Oxc-powered JS/TS/JSX/TSX transpiler, minifier, Tendriller on-sandbox page builder, reducer determinism linter, and AST symbol outliner (~2.3 MiB WASI)',
+  }),
+  oxc: Object.freeze({
+    name: 'oxc',
+    wasmPath: resolve(ARTIFACTS_DIR, 'tendril-build.wasm'),
+    description: 'Alias for tendril-build (Oxc TS/JS check, lint, transpile, and AST analysis)',
+  }),
+  ast: Object.freeze({
+    name: 'ast',
+    wasmPath: resolve(ARTIFACTS_DIR, 'tendril-build.wasm'),
+    description: 'LSP-grade deterministic AST symbol outliner and diagnostics for JS/TS/JSX/TSX/Python/Rust',
   }),
   python3: Object.freeze({
     name: 'python3',
@@ -41,12 +62,13 @@ export function readStarterPackageBytes(pkgName) {
 }
 
 /**
- * Hot-install one or more starter `/pkg/<name>` Wasm runtimes onto `os/<name>`.
- * Deduplicates identical binaries in CAS automatically (e.g. `python3` and `py` share one blob).
+ * Hot-install one or more starter `/pkg/<name>` Wasm runtimes onto `os/<name>` as canonical
+ * `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) packages.
+ * Deduplicates identical binaries in CAS automatically.
  */
 export async function installStarterPackages(app, {
   name,
-  packages = ['js', 'python3'],
+  packages = ['js', 'jq', 'tendril-build', 'python3'],
   domain = 'os',
 } = {}) {
   const installed = []
@@ -55,10 +77,17 @@ export async function installStarterPackages(app, {
     if (!spec) throw new Error(`OS_UNKNOWN_STARTER_PACKAGE:${pkgName}`)
     const bytes = readStarterPackageBytes(pkgName)
     if (bytes === null) throw new Error(`OS_STARTER_PACKAGE_NOT_BUILT:${pkgName}:${spec.wasmPath}`)
+    const stored = await putWasiToolPackage(app.cas, {
+      name: pkgName,
+      version: '0.1.0',
+      wasmBytes: bytes,
+      binName: pkgName,
+      description: spec.description,
+    })
     const res = await installOsPackage(app, {
       name,
       pkgName,
-      wasmBytes: bytes,
+      ref: stored.ref,
       description: spec.description,
       domain,
     })
