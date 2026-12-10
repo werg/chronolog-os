@@ -126,16 +126,24 @@ function runCommand(state, input, tx, ctx) {
   }
   const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
 
+  const pureMode = input.pure === true
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
-  const env = {
-    USER: account.user,
-    UID: String(account.uid),
-    HOME: `/mnt/home/${account.user}`,
-    PWD: cwd,
-    PATH: '/pkg',
-    ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
-    ...(command.env ?? {}),
-  }
+  const env = pureMode
+    ? {
+        PWD: cwd,
+        PATH: '/pkg',
+        ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
+        ...(command.env ?? {}),
+      }
+    : {
+        USER: account.user,
+        UID: String(account.uid),
+        HOME: `/mnt/home/${account.user}`,
+        PWD: cwd,
+        PATH: '/pkg',
+        ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
+        ...(command.env ?? {}),
+      }
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
   const maxFuel = Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0
     ? Math.min(input.maxFuel, DEFAULT_MAX_FUEL)
@@ -150,8 +158,8 @@ function runCommand(state, input, tx, ctx) {
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
       ...(writes.length > 0 ? { writes } : {}),
       ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
-      timeMs: tx.authorTimestampMs,
-      intentId: tx.opId,
+      timeMs: pureMode ? 0 : tx.authorTimestampMs,
+      intentId: pureMode ? '0'.repeat(64) : tx.opId,
       maxFuel,
     },
     context: { drive: ctx.topic(state.drive) },
@@ -167,6 +175,7 @@ function runCommand(state, input, tx, ctx) {
     exitCode: out.exitCode,
     stdout: out.stdout ?? '',
     stderr: out.stderr ?? '',
+    cwd: typeof out.cwd === 'string' && out.cwd.startsWith('/') ? out.cwd : cwd,
     user: account.user,
     usage: out.usage ?? null,
   }
