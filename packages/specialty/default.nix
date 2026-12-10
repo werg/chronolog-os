@@ -21,10 +21,12 @@ in pkgs.stdenv.mkDerivation {
       ./biome
       ./resvg
       ./ruff
+      ./typst
+      ./font-pack.mjs
       ./test.mjs
     ];
   };
-  nativeBuildInputs = [ rust pkgs.nodejs_24 ];
+  nativeBuildInputs = [ rust pkgs.nodejs_24 pkgs.python3 ];
   strictDeps = true;
   dontConfigure = true;
   dontFixup = true;
@@ -54,7 +56,17 @@ in pkgs.stdenv.mkDerivation {
   installPhase = ''
     mkdir -p "$out/share/chronolog"
     cp packages/specialty/artifacts/*.wasm "$out/"
+    cp -R packages/specialty/artifacts/typst-lib "$out/"
     cp packages/specialty/Cargo.lock flake.lock rust-toolchain.toml "$out/share/chronolog/"
-    (cd "$out" && sha256sum *.wasm share/chronolog/* > SHA256SUMS)
+    cd "$out"
+    python3 - <<'PYTHON'
+    import pathlib, zipfile
+    root = pathlib.Path("typst-lib")
+    with zipfile.ZipFile("typst.lib.zip", "w") as dest:
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                dest.writestr(zipfile.ZipInfo(str(path.relative_to(root))), path.read_bytes())
+    PYTHON
+    sha256sum *.wasm typst.lib.zip typst-lib/{LICENSE,NOTICE,fonts/*} share/chronolog/* > SHA256SUMS
   '';
 }

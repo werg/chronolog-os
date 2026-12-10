@@ -1,5 +1,5 @@
 [workspace]
-members = ["resvg", "ruff", "biome"]
+members = ["resvg", "ruff", "biome", "typst"]
 resolver = "3"
 
 [workspace.package]

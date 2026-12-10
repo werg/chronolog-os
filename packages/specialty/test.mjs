@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
-// No npm dependencies. Run the actual release binaries with only /mnt preopened.
+// No npm dependencies. Preopen only /mnt and, for Typst, the font library.
 import assert from 'node:assert/strict'
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { WASI } from 'node:wasi'
 
-function fixture(t, name) {
+function fixture(t, name, sources = {}) {
   const dir = mkdtempSync(resolve(import.meta.dirname, 'artifacts/test-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
+  for (const [file, source] of Object.entries(sources)) writeFileSync(resolve(dir, file), source)
   const mod = new WebAssembly.Module(readFileSync(new URL('./artifacts/' + name + '.wasm', import.meta.url)))
   return (args, input = '', status = 0) => {
     const files = ['stdin', 'stdout', 'stderr'].map(n => resolve(dir, n))
@@ -18,7 +19,11 @@ function fixture(t, name) {
     try {
       const wasi = new WASI({
         version: 'preview1', returnOnExit: true, args: [name, ...args],
-        preopens: { '/mnt': dir }, env: { PWD: '/mnt' },
+        preopens: {
+          '/mnt': dir,
+          ...(name === 'typst' ? { '/pkg/typst/lib': resolve(import.meta.dirname, 'artifacts/typst-lib') } : {}),
+        },
+        env: { PWD: '/mnt' },
         stdin: fds[0], stdout: fds[1], stderr: fds[2],
       })
       result = wasi.start(new WebAssembly.Instance(mod, wasi.getImportObject()))
@@ -76,4 +81,21 @@ test('biome formats JS, TS, JSON and CSS and rejects lint and syntax errors', t 
   run(lint('a.json'), '{"a":1,"a":2}', 1)
   run(lint('a.css'), 'a {}', 1)
   run(lint('a.json'), '{oops}', 1)
+})
+
+test('typst compiles documents with a separate deterministic font pack', t => {
+  const run = fixture(t, 'typst', { 'chapter.typ': 'Hello $x^2$' })
+  const source = '#set page(width: 180pt, height: 100pt, margin: 5pt)\n= Title\n#include "chapter.typ"'
+  const pdf = run(['compile', '-', '-'], source)
+  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+  assert.deepEqual(run(['compile', '-', '-'], source), pdf)
+  assert.match(run(['compile', '--format', 'svg', '-', '-'], source).toString(), /<svg/u)
+  const png = run(['compile', '--format', 'png', '-', '-'], source)
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+  assert.equal(png.readUInt32BE(16), 180)
+  assert.equal(png.readUInt32BE(20), 100)
+  run(['compile', '--format', 'png', '-', '-'], '#set page(width: 4000pt, height: 4000pt)\nTitle', 1)
+  run(['compile', '-', '-'], '#import "@preview/example:0.1.0": *', 1)
+  run(['compile', '-', '-'], '#include "../outside.typ"', 1)
+  run(['compile', '-', '-'], '#datetime.today()', 1)
 })

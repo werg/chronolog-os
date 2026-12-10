@@ -125,13 +125,14 @@ jobs:
         run: |
           npm ci --ignore-scripts
           mkdir -p packages/specialty/artifacts
-          cp verified/{resvg,ruff,dot,biome}.wasm packages/specialty/artifacts/
+          cp verified/{resvg,ruff,dot,biome,typst}.wasm packages/specialty/artifacts/
           for file in packages/wasm-os/artifacts/*.wasm; do
             [[ "$file" == *.continuation.wasm ]] && continue
             cp "verified/${file##*/}" "$file"
           done
           cp verified/{cc.wasm,cc.lib.zip,llvm.wasm,wcc.wasm} packages/specialty/artifacts/
           unzip -q verified/wcc.lib.zip -d packages/specialty/artifacts/wcc-lib
+          unzip -q verified/typst.lib.zip -d packages/specialty/artifacts/typst-lib
           node --test packages/specialty/test.mjs tests/specialty.test.mjs
           node --test tests/specialty-cc.test.mjs
           CORE_PYTHON_DIR=python npm run test:sandbox
