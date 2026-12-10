@@ -25,5 +25,12 @@
     "artifacts/jq.wasm",
     "artifacts/tendril-build.wasm",
     "artifacts/py.wasm"
-  ]
+  ],
+  "dependencies": {
+    "semver": "7.8.6",
+    "tar-stream": "3.3.0"
+  },
+  "bin": {
+    "chronolog": "./src/cli.mjs"
+  }
 }

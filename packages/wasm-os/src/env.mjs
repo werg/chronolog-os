@@ -8,6 +8,9 @@
 import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
 import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/records'
+import { channelResolver } from './channels.mjs'
+import { resolveNpm, resolveWheel, validMember } from './imports.mjs'
+export { importNpmTarballToCas } from './imports.mjs'
 import { assertMount } from './converge.mjs'
 export { diffEnv, applyEnv } from './converge.mjs'
 import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.mjs'
@@ -46,6 +49,17 @@ export const ENV_PRESETS = Object.freeze({
     },
     topics: ['vfs', 'db', 'source'],
   }),
+  data: Object.freeze({
+    format: ENV_MANIFEST_FORMAT, runtime: 'wasm-os',
+    packages: { python3: 'starter:python3', jq: 'starter:jq', js: 'starter:js' },
+    topics: ['vfs', 'db', 'source'],
+    sql: ['CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY, payload TEXT NOT NULL)'],
+  }),
+  systems: Object.freeze({
+    format: ENV_MANIFEST_FORMAT, runtime: 'wasm-os',
+    packages: { 'wasm-tools': 'starter:wasm-tools', jq: 'starter:jq', ast: 'starter:ast' },
+    topics: ['vfs', 'source'],
+  }),
   full: Object.freeze({
     format: ENV_MANIFEST_FORMAT,
     runtime: 'wasm-os',
@@ -82,11 +96,14 @@ export function extractZipEntries(zipBytes) {
   if (eocd < 0) throw new Error('ZIP_EOCD_NOT_FOUND')
   const cdCount = buf.readUInt16LE(eocd + 10)
   const cdOffset = buf.readUInt32LE(eocd + 16)
-  const files = {}
+  const files = Object.create(null)
+  let budget = 64 * 1024 * 1024
   let pos = cdOffset
   for (let i = 0; i < cdCount; i++) {
     if (buf.readUInt32LE(pos) !== 0x02014b50) throw new Error('ZIP_CD_SIGNATURE_INVALID')
     const method = buf.readUInt16LE(pos + 10)
+    const originalSize = buf.readUInt32LE(pos + 24)
+    const encrypted = buf.readUInt16LE(pos + 8) & 1
     const compSize = buf.readUInt32LE(pos + 20)
     const nameLen = buf.readUInt16LE(pos + 28)
     const extraLen = buf.readUInt16LE(pos + 30)
@@ -95,17 +112,21 @@ export function extractZipEntries(zipBytes) {
     const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8')
     pos += 46 + nameLen + extraLen + commentLen
     if (name.endsWith('/')) continue
-    if (name.startsWith('/') || name.includes('..') || name.includes('\0')) {
+    if (!validMember(name) || Object.hasOwn(files, name) || encrypted) {
       throw new Error(`ZIP_UNSAFE_PATH:${name}`)
     }
     if (buf.readUInt32LE(localOff) !== 0x04034b50) throw new Error('ZIP_LOCAL_SIGNATURE_INVALID')
     const lNameLen = buf.readUInt16LE(localOff + 26)
     const lExtraLen = buf.readUInt16LE(localOff + 28)
     const dataStart = localOff + 30 + lNameLen + lExtraLen
+    if (originalSize > budget || dataStart + compSize > cdOffset ||
+        buf.subarray(localOff + 30, localOff + 30 + lNameLen).toString('utf8') !== name) throw new Error('ZIP_INVALID_ENTRY')
+    budget -= originalSize
     const raw = buf.subarray(dataStart, dataStart + compSize)
-    if (method === 0) files[name] = new Uint8Array(raw)
-    else if (method === 8) files[name] = new Uint8Array(inflateRawSync(raw))
+    if (method === 0) files[name] = raw
+    else if (method === 8) files[name] = inflateRawSync(raw, { maxOutputLength: Math.max(1, originalSize) })
     else throw new Error(`ZIP_UNSUPPORTED_METHOD:${method}`)
+    if (files[name].length !== originalSize) throw new Error('ZIP_SIZE_MISMATCH')
   }
   return files
 }
@@ -127,6 +148,10 @@ export async function importPyPiWheelToCas(cas, {
     throw new Error(`PYPI_WHEEL_SHA256_MISMATCH:expected=${expectedSha256}:actual=${actualSha}`)
   }
   const files = extractZipEntries(bytes)
+  for (const [path, data] of Object.entries(files)) {
+    if (/\.(so|pyd|dll|dylib)$/iu.test(path)) throw new Error('PYPI_NATIVE_EXTENSION')
+    if (path.endsWith('.dist-info/WHEEL') && !/^Root-Is-Purelib: true\s*$/imu.test(data.toString())) throw new Error('PYPI_NOT_PURE')
+  }
   const tree = await putTreeDag(cas, files, 'public')
   const pkg = await putPackageDag(cas, {
     name,
@@ -225,14 +250,32 @@ export async function lockEnv(manifest, {
   cas,
   channels = {},
   verifyPublishers = {},
+  fetchFn = globalThis.fetch,
 } = {}) {
   if (!manifest || manifest.format !== ENV_MANIFEST_FORMAT) {
     throw new Error(`ENV_MANIFEST_INVALID:${manifest?.format}`)
   }
   if ((manifest.runtime ?? 'wasm-os') !== 'wasm-os') throw new Error('ENV_UNSUPPORTED_RUNTIME')
+  const resolveChannel = channelResolver({ cas, declarations: manifest.channels, channels, verifyPublishers })
+  const packages = {}
+  for (const key of manifest.presets ?? []) {
+    if (!Object.hasOwn(ENV_PRESETS, key)) throw new Error('ENV_PRESET_INVALID:' + key)
+    Object.assign(packages, ENV_PRESETS[key].packages)
+  }
+  const specs = { ...packages, ...manifest.packages }
+  for (const [kind, libraries] of Object.entries(manifest.libraries ?? {})) {
+    if (!['npm', 'pypi'].includes(kind)) throw new Error('ENV_LIBRARY_KIND:' + kind)
+    for (const [name, version] of Object.entries(libraries)) {
+      const mount = name.replace(/^@/u, '').replace('/', '-')
+      assertMount(mount)
+      if (Object.hasOwn(specs, mount)) throw new Error('ENV_DUPLICATE_MOUNT:' + mount)
+      specs[mount] = kind === 'pypi' ? 'pypi:' + name + '==' + String(version).replace(/^==/u, '') : 'npm:' + name + '@' + version
+    }
+  }
+  const python = []
   const lockedPackages = {}
   const starters = new Map()
-  for (const [mountName, spec] of Object.entries(manifest.packages ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+  for (const [mountName, spec] of Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
     assertMount(mountName)
     if (typeof spec !== 'string') throw new Error(`ENV_PKG_SPEC_INVALID:${mountName}`)
     if (spec.startsWith('cas:sha256-')) {
@@ -266,43 +309,27 @@ export async function lockEnv(manifest, {
       }
       continue
     }
-    const colon = spec.indexOf(':')
-    if (colon <= 0) throw new Error(`ENV_PKG_SPEC_INVALID:${mountName}:${spec}`)
-    const channelName = spec.slice(0, colon)
-    const rest = spec.slice(colon + 1)
-    const at = rest.lastIndexOf('@')
-    const pkgName = at > 0 ? rest.slice(0, at) : rest
-    const version = at > 0 ? rest.slice(at + 1) : null
-    const ch = channels[channelName]
-    if (!ch) throw new Error(`ENV_CHANNEL_MISSING:${channelName}`)
-    const regApp = ch.app ?? ch
-    const regTopic = ch.topic ?? 'packages'
-    if (typeof regApp.sync === 'function') await regApp.sync()
-    const entry = await regApp.query(regTopic, {
-      query: 'resolve',
-      arguments: { name: pkgName, ...(version ? { version } : {}) },
-    })
-    if (!entry) throw new Error(`ENV_PACKAGE_NOT_FOUND:${spec}`)
-    if (entry.revoked) throw new Error(`ENV_PACKAGE_REVOKED:${spec}`)
-    const policy = verifyPublishers[channelName]
-    if (typeof policy === 'string' && entry.publisher !== policy) {
-      throw new Error(`ENV_PUBLISHER_UNTRUSTED:${channelName}:${entry.publisher}`)
-    }
-    if (typeof policy === 'function' && !policy(entry)) {
-      throw new Error(`ENV_PUBLISHER_UNTRUSTED:${channelName}:${entry.publisher}`)
-    }
-    const rootHash = parseCasRef(entry.pkgRef)
-    const subgraph = await regApp.cas.collectSubgraph([rootHash], { allowedPartition: 'public' })
-    await cas.putManyVerified(subgraph)
-    lockedPackages[mountName] = {
-      ref: entry.pkgRef,
-      source: spec,
-      channel: channelName,
-      version: entry.version,
-      publisher: entry.publisher,
-      description: entry.description ?? null,
+    if (spec.startsWith('oci://')) {
+      const pkg = await importOciWasmToCas(cas, { imageRef: spec, name: mountName, fetchFn })
+      lockedPackages[mountName] = { ref: pkg.ref, source: spec, digest: pkg.digest, version: pkg.manifest.version }
+    } else if (spec.startsWith('pypi:')) {
+      const match = /^pypi:([^=]+)==([^=]+)$/u.exec(spec)
+      if (!match) throw new Error('PYPI_EXACT_VERSION_REQUIRED')
+      const wheel = await resolveWheel(match[1], match[2], fetchFn)
+      const pkg = await importPyPiWheelToCas(cas, wheel)
+      lockedPackages[mountName] = { ref: pkg.ref, source: spec, url: wheel.url, sha256: pkg.sha256, version: wheel.version }
+      python.push('/pkg/' + mountName + '/lib')
+    } else if (spec.startsWith('npm:')) {
+      const at = spec.lastIndexOf('@')
+      if (at <= 4) throw new Error('NPM_VERSION_REQUIRED')
+      const item = await resolveNpm(cas, spec.slice(4, at), spec.slice(at + 1), fetchFn)
+      lockedPackages[mountName] = { source: spec, ...item }
+    } else {
+      lockedPackages[mountName] = await resolveChannel(spec)
     }
   }
+  const policy = { ...manifest.policy, ...(manifest.egress !== undefined ? { egress: manifest.egress } : {}) }
+  if (python.length) policy.env = { ...policy.env, PYTHONPATH: [...python, policy.env?.PYTHONPATH].filter(Boolean).join(':') }
   return {
     format: ENV_LOCK_FORMAT,
     runtime: manifest.runtime ?? 'wasm-os',
@@ -310,8 +337,6 @@ export async function lockEnv(manifest, {
     ...(manifest.seeds !== undefined ? { seeds: manifest.seeds } : {}),
     ...(manifest.sql !== undefined ? { sql: manifest.sql } : {}),
     ...(manifest.daemons !== undefined ? { daemons: manifest.daemons } : {}),
-    ...(manifest.policy !== undefined || manifest.egress !== undefined ? { policy: {
-      ...manifest.policy, ...(manifest.egress !== undefined ? { egress: manifest.egress } : {}),
-    } } : {}),
+    ...(manifest.policy !== undefined || Object.keys(policy).length ? { policy } : {}),
   }
 }

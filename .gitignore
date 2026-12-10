@@ -13,3 +13,4 @@ artifacts/
 !packages/wasm-os/artifacts/py.wasm
 *.tgz
 !vendor/chronolog/*.tgz
+/.chronolog/

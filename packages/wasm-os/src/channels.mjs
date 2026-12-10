@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT
+import semver from 'semver'
+import { parseCasRef } from '@chronolog/records'
+import { ensurePackages } from './converge.mjs'
+
+async function chooseVersion(app, topic, name, range) {
+  if (!range || semver.valid(range) || !semver.validRange(range)) return range
+  const versions = []
+  let after = ''
+  for (;;) {
+    const rows = await app.query(topic, { query: 'versions', arguments: { name, limit: 100, after } })
+    if (!Array.isArray(rows)) throw new Error('ENV_VERSIONS_UNAVAILABLE:' + name)
+    for (const row of rows) {
+      if (row.name !== name || typeof row.version !== 'string' || row.version <= after) throw new Error('ENV_VERSIONS_INVALID')
+      after = row.version
+      if (!row.revoked && row.runtime === 'wasi-proc-v3') versions.push(row.version)
+    }
+    if (rows.length < 100) break
+  }
+  return semver.maxSatisfying(versions, range)
+}
+
+export function channelResolver({ cas, declarations = [], channels, verifyPublishers }) {
+  if (!Array.isArray(declarations)) throw new Error('ENV_CHANNELS_INVALID')
+  const policies = new Map()
+  for (const item of declarations) {
+    if (!item?.name || policies.has(item.name) || !item.logId) throw new Error('ENV_CHANNEL_INVALID')
+    policies.set(item.name, item)
+  }
+  const synced = new Set()
+  const resolved = new Map()
+  return async spec => {
+    if (resolved.has(spec)) return resolved.get(spec)
+    const colon = spec.indexOf(':')
+    const candidates = colon === -1 ? [...policies.keys()] : [spec.slice(0, colon)]
+    const rest = spec.slice(colon + 1)
+    const at = rest.lastIndexOf('@')
+    const name = at > 0 ? rest.slice(0, at) : rest
+    const range = at > 0 ? rest.slice(at + 1) : null
+    if (!name || range === '' || !candidates.length) throw new Error('ENV_PKG_SPEC_INVALID:' + spec)
+    for (const channel of candidates) {
+      const config = policies.get(channel)
+      const ch = Object.hasOwn(channels, channel) ? channels[channel] : null
+      if (!ch || (policies.size && !config)) throw new Error('ENV_CHANNEL_MISSING:' + channel)
+      const app = ch.app ?? ch
+      const topic = ch.topic ?? 'packages'
+      if (config && config.logId !== app.logId) throw new Error('ENV_LOG_MISMATCH:' + channel)
+      if (!synced.has(app)) {
+        await app.sync?.()
+        synced.add(app)
+      }
+      const version = await chooseVersion(app, topic, name, range)
+      if (range && !version) continue
+      const entry = await app.query(topic, { query: 'resolve', arguments: { name, ...(version ? { version } : {}) } })
+      if (!entry) continue
+      if (entry.name !== name || (version && version !== entry.version) || entry.runtime !== 'wasi-proc-v3') {
+        throw new Error('ENV_RELEASE_MISMATCH:' + spec)
+      }
+      const audits = (entry.attestations ?? []).filter(a => a.kind === 'audit')
+      if (entry.revoked || audits.some(a => a.verdict === 'revoked')) throw new Error('ENV_PACKAGE_REVOKED:' + spec)
+      const check = verifyPublishers[channel]
+      if ((typeof check === 'string' && entry.publisher !== check) ||
+          (typeof check === 'function' && await check(entry) !== true) ||
+          (config?.publisher !== undefined && config.publisher !== entry.publisher)) {
+        throw new Error('ENV_PUBLISHER_UNTRUSTED:' + channel)
+      }
+      const quorum = config?.auditQuorum ?? 0
+      const trusted = config?.auditors ?? ch.auditors
+      if (!Number.isSafeInteger(quorum) || quorum < 0 || (quorum > 0 && !Array.isArray(trusted))) {
+        throw new Error('ENV_AUDIT_POLICY_INVALID:' + channel)
+      }
+      const signers = [...new Set(audits.filter(a => a.verdict === 'approved' && trusted?.includes(a.signer) &&
+        (entry.drvRef ?? null) === (a.drvRef ?? null)).map(a => a.signer))].sort()
+      if (signers.length < quorum) throw new Error('ENV_AUDIT_QUORUM:' + spec)
+      if (entry.drvRef) parseCasRef(entry.drvRef)
+      await ensurePackages(cas, [entry.pkgRef], app.cas)
+      const item = {
+        ref: entry.pkgRef, source: spec, channel, version: entry.version, publisher: entry.publisher,
+        description: entry.description ?? null, ...(app.logId ? { logId: app.logId } : {}),
+        ...(entry.drvRef ? { drvRef: entry.drvRef } : {}), ...(entry.describeSchema ? { schema: entry.describeSchema } : {}),
+        ...(quorum ? { auditors: signers } : {}),
+      }
+      resolved.set(spec, item)
+      return item
+    }
+    throw new Error('ENV_PACKAGE_NOT_FOUND:' + spec)
+  }
+}

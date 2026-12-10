@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: MIT
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { gzipSync } from 'node:zlib'
+import { pack } from 'tar-stream'
+import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/records'
+import { runCli } from '../packages/wasm-os/src/cli.mjs'
+import { ENV_MANIFEST_FORMAT as format, lockEnv, importLibraryTreeToCas } from '../packages/wasm-os/src/env.mjs'
+
+const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
+
+test('CLI creates a durable package cache, never overwrites init and closes after finality', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'chronolog-test-'))
+  t.after(() => rm(dir, { force: true, recursive: true }))
+  const args = ['--manifest', join(dir, 'manifest'), '--lock', join(dir, 'lock'), '--store', join(dir, 'cache')]
+  const init = ['env', 'init', '--preset', 'minimal', ...args]
+  await runCli(init)
+  await assert.rejects(runCli(init), /EEXIST/)
+  const lock = await runCli(['env', 'lock', ...args])
+  assert.deepEqual(JSON.parse(await readFile(join(dir, 'lock'))), lock)
+  let closed = false
+  const cas = store()
+  const owner = {
+    openSession: async () => ({
+      app: {
+        query: async () => ({ envRevision: 0, packages: {} }), cas,
+        submit: async ({ content }) => {
+          assert.deepEqual(content, [parseCasRef(lock.packages.jq.ref)])
+          assert.ok(await cas.get(content[0]))
+          return { finalized: async () => { assert.equal(closed, false); return { outcome: 'accepted' } } }
+        },
+      },
+      close: () => { closed = true },
+    }),
+  }
+  assert.equal((await runCli(['env', 'apply', ...args], owner)).installed.length, 1)
+  assert.equal(closed, true)
+})
+
+test('resolve unrevoked range with provenance and count each trusted auditor once', async () => {
+  const cas = store()
+  const { ref } = await importLibraryTreeToCas(cas, { name: 'lib', files: { module: '1' } })
+  const drvRef = 'cas:sha256-' + 'd'.repeat(64)
+  const audit = { kind: 'audit', verdict: 'approved', signer: 'a', drvRef }
+  const runtime = 'wasi-proc-v3'
+  let syncs = 0
+  const app = {
+    logId: 'log:core', cas, sync: async () => { syncs++ },
+    query: async (topic, { query, arguments: { name, version } }) => {
+      if (query === 'versions') return ['1.0.0', '1.10.0', '1.2.9', '1.9.0', '2.0.0'].map(v =>
+        ({ version: v, runtime, name, revoked: v === '1.10.0' }))
+      return { name, version, publisher: 'p', runtime, pkgRef: ref, drvRef, attestations: [audit, audit] }
+    },
+  }
+  const channel = { name: 'core', logId: app.logId, publisher: 'p', auditors: ['a'], auditQuorum: 1 }
+  const manifest = { format, channels: [channel], packages: { lib: 'lib@^1', lib2: 'core:lib@^1' } }
+  const options = { cas: store(), channels: { core: app } }
+  const result = await lockEnv(manifest, options)
+  assert.equal(syncs, 1)
+  assert.equal(result.packages.lib.version, '1.9.0')
+  assert.equal(result.packages.lib.drvRef, drvRef)
+  assert.deepEqual(result.packages.lib.auditors, ['a'])
+  channel.auditQuorum = 2
+  await assert.rejects(lockEnv(manifest, options), /ENV_AUDIT_QUORUM/)
+  channel.logId = 'other'
+  await assert.rejects(lockEnv(manifest, options), /ENV_LOG_MISMATCH/)
+})
+
+test('npm chooses compatible stable releases, verifies tarball SRI and ignores scripts', async () => {
+  const tar = pack()
+  const name = '@scope/lib'
+  const version = '1.2.3'
+  tar.entry({ name: 'package/package.json' }, JSON.stringify({ name, version, scripts: { install: 'exit 1' } }))
+  tar.entry({ name: 'package/index.mjs' }, 'export default 42')
+  tar.finalize()
+  const parts = []
+  for await (const chunk of tar) parts.push(chunk)
+  const archive = gzipSync(Buffer.concat(parts))
+  const dist = { tarball: 'https://registry.npmjs.org/lib.tgz', integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64') }
+  const fetchFn = async url => url === dist.tarball ? new Response(archive) : Response.json({ versions: { [version]: { dist }, '2.0.0': {} } })
+  const manifest = { format, libraries: { npm: { [name]: '^1' } } }
+  const result = await lockEnv(manifest, { cas: store(), fetchFn })
+  assert.equal(result.packages['scope-lib'].version, version)
+  assert.equal(result.packages['scope-lib'].integrity, dist.integrity)
+  dist.integrity = 'sha512-aaaa'
+  await assert.rejects(lockEnv(manifest, { cas: store(), fetchFn }), /NPM_INTEGRITY_MISMATCH/)
+})
