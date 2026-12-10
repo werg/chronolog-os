@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Record and recheck the separate, clean upstream checkout used by the CI probe.
+import { publishObservation } from './gate-evidence.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 const options = {}
@@ -56,7 +57,7 @@ const record = {
   files,
 }
 if (options['--mode'] === 'record') {
-  await writeFile(resolve(options['--output']), JSON.stringify(record, null, 2) + '\n')
+  await publishObservation(resolve(options['--output']), JSON.stringify(record, null, 2) + '\n')
 } else {
   assert.deepEqual(record, JSON.parse(await readFile(resolve(options['--output']), 'utf8')),
     'Upstream compiler provenance changed during the probe')

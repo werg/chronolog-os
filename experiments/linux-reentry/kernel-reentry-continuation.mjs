@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Positive source-built conformance of nested signal and executable reentry.
+import { publishObservation, runGate } from '../linux-wasm/gate-evidence.mjs'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { prepareAutomaticUserProbe } from './kernel-auto-transform.mjs'
@@ -24,12 +25,12 @@ for (const name of ['--work', '--binaryen', '--compiler', '--chronolog']) assert
 const exec = options['--fixture'] === 'exec', name = exec ? 'exec-reentry' : 'signal-reentry'
 const work = resolve(options['--work']), compilerRoot = resolve(options['--chronolog'])
 const resultPath = join(work, `${name}-continuation-result.json`)
-await rm(resultPath, { force: true })
+// A failed new run invalidates the downstream evidence from the previous run.
+await Promise.all([resultPath, join(work, name + '-checkpoint-pages-result.json'), join(work, name + '-reducer-result.json')]
+  .map(path => rm(path, { force: true })))
 if (options['--child'] === undefined) {
-  const result = spawnSync(process.execPath, [...process.execArgv.filter(flag => flag !== '--expose-gc'), '--expose-gc',
-    fileURLToPath(import.meta.url), ...process.argv.slice(2), '--child', 'true'], { stdio: 'inherit', timeout: 1_800_000 })
-  if (result.error) process.stderr.write(`Native reentry watchdog: ${result.error.message}\n`)
-  process.exit(result.status ?? 1)
+  process.exit(await runGate([...process.execArgv.filter(flag => flag !== '--expose-gc'), '--expose-gc',
+    fileURLToPath(import.meta.url), ...process.argv.slice(2), '--child', 'true'], 1_800_000))
 }
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const compilerRevision = '4010cb80952972a1b02feabf90fd71a01c7b8d2c'
@@ -39,7 +40,7 @@ const preparedProgramsSha256 = exec
   ? 'da1d8bfed951e907a0d7650987ba27bc5dc5ea56487ef987bb7a2e0d5d585b2a'
   : 'c35e3aba11dfd24be529c4aa2c51971c18e05015783ce2e6b7e0a11def30097c'
 const meterPath = join(compilerRoot, 'tools/prototypes/continuation-work.mjs')
-const owned = ['kernel-reentry-continuation.mjs', 'kernel-auto-host.mjs', 'kernel-auto-config.mjs',
+const owned = ['../linux-wasm/gate-evidence.mjs', 'kernel-reentry-continuation.mjs', 'kernel-auto-host.mjs', 'kernel-auto-config.mjs',
   'kernel-auto-transform.mjs', 'kernel-signal-reentry-binding.mjs', 'kernel-exec-reentry-binding.mjs',
   'kernel-snapshot-admission.mjs', 'kernel-frontier-regression.mjs', 'compiler-provenance.mjs']
 const implementation = Object.fromEntries(await Promise.all(owned.map(async path => [path, hash(await readFile(new URL(path, import.meta.url)))])))
@@ -52,7 +53,7 @@ const seeds = {}
 const release = () => { machine = null; global.gc?.() }
 const save = async label => {
   const text = machine.snapshot(), path = join(work, `${name}-${label}-checkpoint.json`)
-  await writeFile(path, text)
+  await publishObservation(path, text)
   seeds[label] = { path, sha256: hash(text) }
   return text
 }
@@ -273,7 +274,7 @@ try {
       sharedTaskWorkAcrossExec: exec, conditionalSnapshotAdmission: true,
       syntheticKernelFaultControlsRun: false, generalSignalAbi: false, arbitraryExecutableAdmission: false,
       acceptedNativeReducerProfile: false, generalProcessFairness: false, productionPerformance: false } }
-  await writeFile(resultPath, stringifyUserProbe(result, 2) + '\n')
+  await publishObservation(resultPath, stringifyUserProbe(result, 2) + '\n')
   process.stdout.write(stringifyUserProbe(result, 2) + '\n')
 } catch (error) {
   process.stderr.write(`${name}: ${phase}: ${error?.stack ?? error}\n`)

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Positive page persistence and cold execution of a source-built native image.
+import { publishObservation } from '../linux-wasm/gate-evidence.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/records'
@@ -23,9 +24,9 @@ for (const name of ['--work', '--binaryen', '--compiler', '--chronolog', '--chec
 const work = resolve(options['--work']), compilerRoot = resolve(options['--chronolog'])
 const exec = options['--fixture'] === 'exec', name = exec ? 'exec-reentry' : 'signal-reentry'
 const resultFile = join(work, `${name}-checkpoint-pages-result.json`)
-await rm(resultFile, { force: true })
+await Promise.all([rm(resultFile, { force: true }), rm(join(work, name + '-reducer-result.json'), { force: true })])
 const hash = value => createHash('sha256').update(value).digest('hex')
-const files = ['kernel-checkpoint-pages.mjs', 'kernel-checkpoint-cas.mjs', 'kernel-snapshot-admission.mjs',
+const files = ['../linux-wasm/gate-evidence.mjs', 'kernel-checkpoint-pages.mjs', 'kernel-checkpoint-cas.mjs', 'kernel-snapshot-admission.mjs',
   'kernel-auto-host.mjs', 'kernel-auto-transform.mjs', 'kernel-auto-config.mjs',
   '../../vendor/chronolog/PIN.json', '../../package-lock.json', '../../package.json']
 const implementation = Object.fromEntries(await Promise.all(files.map(async file => [file, hash(await readFile(new URL(file, import.meta.url)))])))
@@ -101,5 +102,5 @@ const result = { format: 'chronolog-native-checkpoint-pages-result/v1', status: 
   checks: { exactCanonicalRoundTrip: true, exactColdSuccessor: true, predecessorUnchanged: true,
     unchangedPagesReused: true, completeGraphLinks: true, fullImageScan: true, dirtyPageCapture: false,
     independentAncestryClaim: false, savedKernelFaultControlsRun: false } }
-await writeFile(resultFile, stringifyUserProbe(result, 2) + '\n')
+await publishObservation(resultFile, stringifyUserProbe(result, 2) + '\n')
 process.stdout.write(stringifyUserProbe(result, 2) + '\n')

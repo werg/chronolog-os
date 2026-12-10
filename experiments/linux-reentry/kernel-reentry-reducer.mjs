@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Source-built qualification of the signed resumption at the two hardest cuts.
+import { publishObservation } from '../linux-wasm/gate-evidence.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -27,7 +28,7 @@ const meterPath = join(compiler, 'tools/prototypes/continuation-work.mjs')
 assert.equal(resolve(values.checkpoint), join(work, name + '-' + label + '-checkpoint.json'))
 assert.equal(resolve(values.compiler), join(compiler, 'tools/prototypes/compile-native-wasm-continuation.ts'))
 assert.equal(resolve(values.binaryen), join(compiler, 'node_modules/binaryen/index.js'))
-const paths = ['kernel-reentry-reducer.mjs', 'kernel-reentry-proof.mjs', 'kernel-reentry-adapter.mjs',
+const paths = ['../linux-wasm/gate-evidence.mjs', 'kernel-reentry-reducer.mjs', 'kernel-reentry-proof.mjs', 'kernel-reentry-adapter.mjs',
   'kernel-reentry-topic.mjs', 'kernel-auto-host.mjs', 'kernel-auto-config.mjs', 'kernel-auto-transform.mjs',
   'kernel-snapshot-admission.mjs', 'kernel-checkpoint-cas.mjs', '../../vendor/chronolog/PIN.json']
 const fingerprints = async () => Object.fromEntries(await Promise.all(paths.map(async path =>
@@ -65,9 +66,17 @@ function replayFromBoot() {
     assert.equal(result.status, 'suspended', result.error)
     return result
   }
-  const cut = exec ? 3 : 6
-  for (let index = 0; index <= cut; index++) assert.equal(advance(900_000_000).frontier?.index, index)
-  assert.ok(machine.summary().tasks.some(t => t.frames.filter(f => f.descriptor.kind === 'signal-handler').length === 2))
+  // Locate the first actual nested callback from the running machine. A
+  // checkpoint or its author cannot choose which frontier we accept.
+  let nested = false
+  for (let index = 0; index < execution.userWorkFrontiers.length; index++) {
+    assert.equal(advance(900_000_000).frontier?.index, index)
+    if (machine.summary().tasks.some(t => t.frames.filter(f => f.descriptor.kind === 'signal-handler').length === 2)) {
+      nested = true
+      break
+    }
+  }
+  assert.ok(nested, 'Missing nested signal handlers')
   if (exec) {
     advance(32_768)
     let installed = false
@@ -95,11 +104,13 @@ const pages = JSON.parse(await readFile(join(work, name + '-checkpoint-pages-res
 assert.equal(pages.format, 'chronolog-native-checkpoint-pages-result/v1')
 assert.equal(pages.status, 'passed')
 assert.equal(pages.fixture, name)
+assert.equal(pages.checkpoint, name + '-' + label + '-checkpoint.json')
+assert.equal(pages.nodeVersion, process.version)
 // Refuse evidence from a different preparation, adapter or vendored runtime.
 // Check the current run, since changing admission changes both image digests.
 assert.equal(pages.workMeterSha256, implementationSha256)
 assert.equal(pages.preparedManifestSha256, hash(await readFile(join(work, 'kernel-auto-programs.json'))))
-for (const path of ['kernel-auto-host.mjs', 'kernel-auto-config.mjs', 'kernel-auto-transform.mjs',
+for (const path of ['../linux-wasm/gate-evidence.mjs', 'kernel-auto-host.mjs', 'kernel-auto-config.mjs', 'kernel-auto-transform.mjs',
   'kernel-snapshot-admission.mjs', 'kernel-checkpoint-cas.mjs', '../../vendor/chronolog/PIN.json']) {
   assert.equal(pages.implementation[path], implementation[path], 'Rerun page qualification after changing ' + path)
 }
@@ -114,5 +125,5 @@ assert.equal(hash(await readFile(meterPath)), implementationSha256)
 const result = { format: 'chronolog-native-reentry-reducer-result/v1', fixture: name, label, implementation,
   compilerRevision: provenance.revision, preparedProgramsSha256, workMeterSha256: implementationSha256, maxFuel, quantumFuel,
   acceptedSha256, successorSha256, signed, status: 'passed' }
-await writeFile(resultPath, JSON.stringify(result, null, 2) + '\n')
+await publishObservation(resultPath, JSON.stringify(result, null, 2) + '\n')
 console.log(result)
