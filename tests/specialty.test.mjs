@@ -9,7 +9,7 @@ import { seedStandardModules } from '@chronolog/materializer'
 import { createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.mjs'
 
-for (const pkgName of ['resvg', 'ruff']) {
+for (const pkgName of ['resvg', 'ruff', 'dot']) {
   const path = new URL('../packages/specialty/artifacts/' + pkgName + '.wasm', import.meta.url)
   test(`${pkgName} runs as a lazy package in the WASI shell`, {
     skip: !existsSync(path) && 'run node scripts/build-specialty.mjs first',
@@ -39,7 +39,14 @@ for (const pkgName of ['resvg', 'ruff']) {
       assert.equal(r.result?.exitCode, exit, [cmd, r.code, r.result?.stderr].join(' '))
       return r.result.stdout
     }
-    if (pkgName === 'ruff') {
+    if (pkgName === 'dot') {
+      const cmd = "echo 'digraph { app -> gateway }' | dot -Tsvg"
+      const svg = await run(cmd)
+      assert.match(svg, /<svg/u)
+      assert.match(svg, /<title>gateway<\/title>/u)
+      assert.equal(await run(cmd), svg)
+      await run("echo 'broken' | dot", 1)
+    } else if (pkgName === 'ruff') {
       assert.equal(await run('echo "x=[1,2]" > a.py && ruff format a.py && cat a.py'), 'x = [1, 2]\n')
       assert.match(await run('echo "import os" | ruff check -', 1), /F401/u)
       assert.equal(await run(`printf 'import sys\\nimport os\\n' | ruff check --select I --fix -`), 'import os\nimport sys\n')
