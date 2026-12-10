@@ -13,7 +13,7 @@ import { seedStandardModules } from '@chronolog/materializer'
 import { createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.mjs'
 
-for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc']) {
+for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
   const path = new URL('../packages/specialty/artifacts/' + pkgName + '.wasm', import.meta.url)
   test(`${pkgName} runs as a lazy package in the WASI shell`, {
     skip: !existsSync(path) && 'run node scripts/build-specialty.mjs first',
@@ -49,7 +49,14 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc']) {
       assert.equal(r.result?.exitCode, exit, [cmd, r.code, r.result?.stderr].join(' '))
       return r.result.stdout
     }
-    if (pkgName === 'wcc') {
+    if (pkgName === 'typst') {
+      await run("echo '= Hello' > report.typ && typst compile report.typ report.pdf")
+      assert.match(await run('head -n 1 report.pdf'), /^%PDF-/u)
+      await run('typst compile report.typ report.svg')
+      assert.match(await run('cat report.svg'), /<svg/u)
+      await run('typst compile report.typ report.png')
+      assert.ok(Number.parseInt(await run('wc -c < report.png'), 10) > 64)
+    } else if (pkgName === 'wcc') {
       await run(`printf '#include <stdio.h>\\nint main(void) { puts("Hello from C"); return 0; }\\n' > hello.c`)
       await run('wcc hello.c -o hello.wasm')
       const file = await app.query('vfs', { query: 'readRange', arguments: { path: '/hello.wasm', length: 65536 } })

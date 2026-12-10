@@ -14,8 +14,8 @@ npm ci --ignore-scripts
 node --test tests/specialty.test.mjs
 ```
 
-Pass `biome`, `resvg` or `ruff` to build or check a single command. The first test
-uses Node's WASI implementation and needs only the built executables.
+Pass `biome`, `resvg`, `ruff` or `typst` to build or check a single command. The first test
+uses Node's WASI implementation with the executables and Typst font pack.
 The second installs them as `chronolog-pkg/v1` DAGs on an in-memory log
 and exercises the actual shell, VFS, and `wasi-proc-v3` runtime.
 
@@ -83,6 +83,41 @@ The `format` command reports pending changes by default. Pass `--write`
 to update files in place. The `check` command also runs lint checks.
 With `--stdin-file-path`, the name selects a language and formatted text
 goes to stdout. Diagnostics go to stderr and positions are byte offsets.
+
+## Reports with Typst
+
+The compiler uses Typst 0.13.1. It reads source files and resources
+relative to the input directory. Package imports and system dates are
+unavailable. Supply dates in the document for reproducible output.
+
+```sh
+typst compile report.typ report.pdf
+typst compile report.typ report.svg
+typst compile report.typ report.png
+echo '= A short report' | typst compile --format pdf - - > report.pdf
+```
+
+Each input file has an 8 MiB limit. SVG and PNG exports stack pages
+vertically. PNG uses one pixel per point with an 8,388,608 pixel cap.
+
+The builder copies a 2.7 MiB font pack with its licenses and notices
+from the locked `typst-assets` crate into `artifacts/typst-lib/`.
+Nix also writes a deterministic `typst.lib.zip` with the same files. The
+`typst.wasm` file and fonts belong in the same registry package.
+Pass `libFiles: readTypstLibrary()` to `putWasiToolPackage` or
+`publishRegistryPackage` to mount these assets under `/pkg/typst/lib/`.
+[The integration test](../../tests/specialty.test.mjs) exercises that
+setup. Use `--font-path /mnt/fonts` to load a different directory of
+TrueType and OpenType fonts instead.
+
+## Small self-hosted C programs
+
+Run `nix build .#wcc` to bootstrap [XCC](https://github.com/tyfkda/xcc)
+from the pinned MIT-licensed sources. Package `wcc.wasm` with the files in
+`wcc-lib` as its library tree. The compiler itself is about 340 KiB. Its
+bundled headers and libc support a subset of C. For example, the in-log
+test builds and installs an executable with `wcc hello.c -o hello.wasm`.
+Use explicit paths below `/mnt` when working in a subdirectory.
 
 ## C and C++ with guest Clang and LLD
 

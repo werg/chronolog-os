@@ -5,12 +5,13 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
+import { buildTypstLibrary } from '../packages/specialty/font-pack.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const cwd = resolve(root, 'packages/specialty')
 const target = 'wasm32-wasip1'
 const dir = resolve(cwd, 'artifacts')
-const supported = ['resvg', 'ruff', 'biome']
+const supported = ['resvg', 'ruff', 'biome', 'typst']
 const args = process.argv.slice(2)
 const check = args.includes('--check')
 const names = args.filter(n => n !== '--check')
@@ -50,3 +51,4 @@ for (const name of names) {
   }
   console.log(createHash('sha256').update(bytes).digest('hex') + '  ' + file)
 }
+if (names.includes('typst')) buildTypstLibrary({ check })
