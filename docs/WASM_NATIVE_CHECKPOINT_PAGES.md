@@ -85,11 +85,24 @@ verify the transition before adopting it.
 
 ## Performance boundary
 
-This implementation reduces storage and transfer of unchanged pages. It still
-scans, decodes and hashes full captured images; reading hydrates a complete image
-before instance construction. It is **not dirty-page capture** and does not provide
-demand faults, incremental serialization, or a zero-copy restore path. Those need
-instrumentation and a separately qualified execution/storage contract.
+Capture scans every image. The codec converts up to three pages (192 KiB
+of raw image bytes) at a time and checks the store once per distinct page
+during a capture. It recognizes repeated all-zero pages by byte comparison
+and reuses the first digest. Reading checks the exact padded snapshot size
+before fetching image pages and retains up to eight frequently repeated
+pages within that read. Each occurrence must fit its own region.
+
+`readNativeCheckpointWithStats` reports image page reads, bytes, cache hits
+and peak raw chunk size. In the 64-page counter regression, the control
+stack adds a 65th logical page. Three reads and 62 cache hits reproduce the
+exact image. The source-built gate independently hashes each logical page
+of the predecessor and successor and compares every ordered reference.
+
+The chunk bound applies to conversion buffers. A full canonical snapshot,
+metadata and guest memory still have separate costs. The capture counter
+`imagePageHashBytes` measures page identification, excluding the complete
+snapshot digest, node validation and internal CAS hashing. Direct-store
+dirty tracking and demand faults remain open.
 
 `putNativeCheckpoint` reports logical page counts, image bytes, new image pages
 written and total new CAS nodes. A normal positive counter continuation in the

@@ -10,14 +10,14 @@ import { createAutomaticUserMachine, parseUserProbe, stringifyUserProbe } from '
 const hash = value => createHash('sha256').update(value).digest('hex')
 const page = 65_536
 
-export function qualifyUserWorkFrontiers(binaryen, createMeter, implementationSha256) {
-  const prepared = (text, maximumPages, kernel) => {
+export function reentryFixtureCompiler(binaryen) {
+  return (text, maximumPages, kernel, imports = 'ledger.poll,user.call') => {
     const module = binaryen.parseText(text)
     const keys = ['asyncify-imports', 'asyncify-in-secondary-memory', 'asyncify-secondary-memory-size']
     const prior = keys.map(key => binaryen.getPassArgument(key))
     try {
       module.setFeatures(binaryen.Features.All)
-      binaryen.setPassArgument('asyncify-imports', 'ledger.poll,user.call')
+      binaryen.setPassArgument('asyncify-imports', imports)
       binaryen.setPassArgument('asyncify-in-secondary-memory', '1')
       binaryen.setPassArgument('asyncify-secondary-memory-size', '1')
       module.runPasses(['asyncify'])
@@ -48,6 +48,10 @@ export function qualifyUserWorkFrontiers(binaryen, createMeter, implementationSh
       module.dispose(); keys.forEach((key, index) => binaryen.setPassArgument(key, prior[index]))
     }
   }
+}
+
+export function qualifyUserWorkFrontiers(binaryen, createMeter, implementationSha256) {
+  const prepared = reentryFixtureCompiler(binaryen)
   const shared = maximum => `
     (import "env" "memory" (memory 1 ${maximum} shared))
     (import "ledger" "fuel" (global $fuel (mut i64)))

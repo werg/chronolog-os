@@ -6,9 +6,18 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { checkedCompiler, checkedContextKernel, publishObservation, runGate } from '../experiments/linux-wasm/gate-evidence.mjs'
+import { checkpointEvidenceFiles, checkPageEvidence, checkedCompiler, checkedContextKernel, publishObservation, runGate } from '../experiments/linux-wasm/gate-evidence.mjs'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+
+test('signed reentry rejects stale page producer and dependency evidence', () => {
+  const current = Object.fromEntries(checkpointEvidenceFiles.map(path => [path, hash(path)]))
+  checkPageEvidence({ ...current }, current)
+  for (const path of ['kernel-checkpoint-pages.mjs', '../../package-lock.json', '../../package.json', '../../vendor/chronolog/PIN.json']) {
+    assert.throws(() => checkPageEvidence({ ...current, [path]: hash('old') }, current), /Rerun page qualification/)
+    assert.throws(() => checkPageEvidence({ ...current, [path]: undefined }, current), /Rerun page qualification/)
+  }
+})
 async function workspace(t) {
   const path = await mkdtemp(fileURLToPath(new URL('../gate-evidence-test-', import.meta.url)))
   t.after(() => rm(path, { recursive: true, force: true }))

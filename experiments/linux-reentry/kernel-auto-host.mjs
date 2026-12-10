@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { admitAutomaticMachineSnapshot, NATIVE_SNAPSHOT_ADMISSION_FORMAT } from './kernel-snapshot-admission.mjs'
+import { admitAutomaticMachineSnapshot, NATIVE_SNAPSHOT_ADMISSION_FORMAT, NATIVE_SNAPSHOT_LIMITS } from './kernel-snapshot-admission.mjs'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 export const stringifyUserProbe = (value, space) => JSON.stringify(value, (_key, item) => typeof item === 'bigint' ? { bigint: String(item) } : item, space)
@@ -44,6 +44,11 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
   assert.ok(userReentry === null || userReentry === 'signals/v1' || userReentry === 'signals-exec/v1',
     'Unknown native user-reentry profile')
   const execReentry = userReentry === 'signals-exec/v1'
+  // The original qualification reads a halted child's last memory as evidence.
+  // Reclamation changes observable state and the work charged to the machine.
+  const releaseOnHalt = execution?.releaseOnHalt ?? false
+  assert.ok(releaseOnHalt === false || (releaseOnHalt === true && execReentry),
+    'Image release requires the executable-reentry profile')
   // Private parent + old child + replacement child coexist until exec unwinds.
   const maximumImageBytes = execReentry ? 80 * 1024 * 1024 : defaultMaximumImageBytes
   if (userReentry !== null) assert.ok(execution && userInterruptABI, 'Signal reentry requires the reviewed user-entry ABI')
@@ -100,6 +105,7 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     execution: execution ? { implementationSha256: execution.implementationSha256,
       policy: workPolicy, preemptExport, userInterruptABI,
       ...(userReentry === null ? {} : { userReentry }),
+      ...(releaseOnHalt ? { releaseOnHalt } : {}),
       ...(userWorkFrontiers === null ? {} : { userWorkFrontiers }),
       overheadSchedule: 'chronolog-native-image-work/v1' } : null,
   }))
@@ -229,6 +235,11 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     if (copyFrom !== undefined) new Uint8Array(memory.buffer).set(new Uint8Array(memories.get(copyFrom).memory.buffer))
     memories.set(id, { memory, maximumPages })
     return id
+  }
+  function releaseIfUnused(id) {
+    const referenced = [main, ...tasks].some(task =>
+      [task.user, task.pendingImage, task.replacement?.user].some(image => image?.memoryId === id))
+    if (!referenced) assert.ok(memories.delete(id), 'Missing retired user memory')
   }
   function enter(task, name, fn) {
     task.active.push(name)
@@ -404,6 +415,7 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
       assert.ok(frame, 'Missing resumable host frame')
       assert.deepEqual(frame.descriptor, descriptor, 'Host-frame binding changed during rewind')
     } else {
+      assert.ok(task.frames.length < NATIVE_SNAPSHOT_LIMITS.maxFramesPerTask, 'Native host frame limit exceeded')
       chargeHost(16, descriptor.kind)
       frame = { id: ++host.frameSerial, descriptor }
       task.frames.push(frame)
@@ -453,13 +465,15 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
   }
   function instantiateReplacement(task) {
     assert.ok(execReentry && task.replacement && !task.replacementInstance)
+    // The old instance is still live while temporarily detached below.
+    assert.ok(liveControlBytes() + programs.user.stackPages * page <= maximumControlBytes,
+      'Aggregate control-stack capacity exceeds the fixture bound')
     const user = task.user, instance = task.userInstance
     task.user = task.replacement.user
     task.userInstance = undefined
     try {
       instantiateUser(task)
       task.replacementInstance = task.userInstance
-      if (!restoring) task.replacement.state = readInstance(task.replacementInstance, 'user', task.replacement.user)
     } finally {
       task.user = user
       task.userInstance = instance
@@ -487,11 +501,35 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     task.replacement = null; task.replacementInstance = undefined
     task.userState = null
     task.frames = []; task.frameCursor = 0; task.interrupts = []; task.suspendedInstances = []
-    const references = [main, ...tasks].some(other =>
-      [other.user, other.pendingImage, other.replacement?.user].some(image => image?.memoryId === old.memoryId))
-    if (!references) memories.delete(old.memoryId)
+    releaseIfUnused(old.memoryId)
     trace({ kind: 'image-retired', taskId: task.id, oldImageId: old.imageId, imageId: task.user.imageId,
       frameIds, interruptEventIds, kernelStackPointer: task.userBoundary.kernelStackPointer, depth: task.userBoundary.depth })
+  }
+  function halt(task) {
+    const discarded = [task.pendingImage, task.replacement?.user]
+    const event = host.termination === null ? { kind: 'task-halted', taskId: task.id }
+      : { kind: 'machine-terminated', ...host.termination }
+    if (releaseOnHalt) {
+      const stacks = programs.kernel.stackPages + programs.user.stackPages *
+        (Number(!!task.userInstance) + Number(!!task.replacementInstance))
+      chargeHost(task.frames.length * 16 + stacks * page, 'task-retirement')
+      event.frameIds = task.frames.map(frame => frame.id)
+      event.interruptEventIds = task.interrupts.map(interrupt => interrupt.eventId)
+      discarded.push(task.user)
+      task.user = null
+    }
+    trace(event)
+    task.status = 'halted'; task.frames = []; task.suspendedInstances = []; task.pending = null; task.completion = null
+    task.staging = null; task.pendingImage = null
+    task.kernel = undefined; task.userInstance = undefined
+    task.depthGlobal.value = 0
+    if (execution) task.preemption = null
+    if (userReentry !== null) task.interrupts = []
+    if (execReentry) {
+      task.replacement = null; task.replacementInstance = undefined; task.userBoundary = null
+    }
+    for (const image of discarded) if (image) releaseIfUnused(image.memoryId)
+    host.activeInvocation = null
   }
   function wait(task, width, offset, pointer, expected, timeoutNs) {
     const address = (offset >>> 0) + (pointer >>> 0)
@@ -573,6 +611,7 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
           chargeHost(bytes.length, 'task-name-copy')
           let user = null
           if (e !== 0) {
+            assert.ok(!task.replacement, 'Cannot clone a retiring image')
             assert.ok(task.user && (e === 1 || e === 2), 'Unsupported user context for clone')
             user = { imageId: host.nextImage++, memoryId: e === 1 ? task.user.memoryId : allocateUser(task.user.memoryId),
               entry: { kind: 'start' }, ...(execReentry ? { program: task.user.program } : {}) }
@@ -584,12 +623,15 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
           tasks.push(newTask(id, entry, taskAddress, user))
           return 0
         }
-        case 'kernel.halt_worker': task.status = 'halted'; trace({ kind: 'task-halted', taskId: task.id }); throw HALT
+        case 'kernel.halt_worker': throw HALT
         case 'kernel.terminate_machine':
-          host.termination = { reason: a, taskId: task.id }; trace({ kind: 'machine-terminated', ...host.termination }); throw HALT
+          host.termination = { reason: a, taskId: task.id }; throw HALT
         case 'user.compile_begin':
           if (execReentry) assert.equal(task.replacement, null, 'A replacement image is already installed')
+          assert.ok(task.staging === null && task.pendingImage === null, 'An unfinished executable must be aborted first')
           assert.ok((a >>> 0) <= 4 * 1024 * 1024, 'Executable fixture limit')
+          assert.ok([main, ...tasks].reduce((sum, other) => sum + (other.staging?.length ?? 0), a >>> 0) <=
+            NATIVE_SNAPSHOT_LIMITS.maximumStagingBytes, 'Aggregate executable staging limit exceeded')
           chargeHost(a >>> 0, 'executable-staging-allocation')
           task.staging = new Uint8Array(a >>> 0); task.pendingImage = null; return 0
         case 'user.compile_write': {
@@ -629,7 +671,8 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
           }
           task.user = task.pendingImage; task.pendingImage = null; instantiateUser(task); return undefined
         case 'user.switch_entry':
-          assert.ok(task.user); task.user.entry = { kind: 'callback', fn: a, arg: b }; return undefined
+          assert.ok(task.user && !task.replacement)
+          task.user.entry = { kind: 'callback', fn: a, arg: b }; return undefined
         case 'user.call': {
           assert.ok(task.user && task.userInstance)
           if (execReentry && task.userBoundary === null) task.userBoundary = {
@@ -729,7 +772,8 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
         if (name === 'user.call' || name === 'user.call_signal_handler') return perform(name, args)
         chargeHost(16, name)
         const value = perform(name, args)
-        trace({ kind: 'host-call', taskId: task.id, name, args, value: value ?? null })
+        trace({ kind: 'host-call', taskId: task.id, name, args, value: value ?? null,
+          ...(releaseOnHalt && name === 'user.compile_end' ? { program: task.pendingImage.program } : {}) })
         return value
       }
     }
@@ -756,6 +800,10 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
       if (task.kernel) restoreInstance(task.kernel, 'kernel', task.kernelState)
       if (task.userInstance) restoreInstance(task.userInstance, 'user', task.userState, task.user)
       if (task.replacementInstance) restoreInstance(task.replacementInstance, 'user', task.replacement.state, task.replacement.user)
+      // Future checkpoints read the live instances. Do not retain a second
+      // immutable copy of these stacks for the remaining life of the task.
+      task.kernelState = null; task.userState = null
+      if (task.replacement) task.replacement.state = null
       if (task.staging !== null) task.staging = new Uint8Array(Buffer.from(task.staging, 'base64'))
     }
   } else {
@@ -965,16 +1013,7 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
             }
           } catch (error) {
             if (error !== HALT) throw error
-            task.status = 'halted'; task.frames = []; task.suspendedInstances = []; task.pending = null; task.completion = null
-            task.kernel = undefined; task.userInstance = undefined
-            task.depthGlobal.value = 0
-            if (execution) task.preemption = null
-            if (userReentry !== null) task.interrupts = []
-            if (execReentry) {
-              if (task.replacement) memories.delete(task.replacement.user.memoryId)
-              task.replacement = null; task.replacementInstance = undefined; task.userBoundary = null
-            }
-            host.activeInvocation = null
+            halt(task)
           }
           assert.deepEqual(task.active, [])
         }

@@ -75,6 +75,22 @@ The admission pass performs bounded linear image/metadata work. The
 [paged CAS codec](WASM_NATIVE_CHECKPOINT_PAGES.md) deduplicates unchanged image
 pages, but capture still scans full images; dirty-page capture remains separate.
 
+## Repeated replacement and exit
+
+The [shared-image test](../tests/native-lifetimes.test.mjs) opts into
+`execution.releaseOnHalt` with `signals-exec/v1`. The policy changes the
+machine binding and the work charged for retiring stacks and frames.
+The default profile retains the private child's final memory for inspection.
+
+Both modes count the old control stack while building a replacement. They
+bound all executable staging together and discard unfinished compilation on
+exit. In release mode, admission reconstructs the memory owners from the
+ordered spawn, compilation, installation, retirement and exit records.
+A shared clone keeps its original memory across the parent's two replacements.
+The host frees that memory when its last owner exits. The test compares
+all eight cold successors with a retained machine and checks that uninterrupted
+execution reaches the same guest state.
+
 ## State that remains conditional
 
 Memory and control-stack bytes can pass structural checks and still be incorrect

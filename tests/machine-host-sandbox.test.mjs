@@ -45,10 +45,10 @@ test('machine host in the sandbox: one command on the canonical machine against 
       state: null,
       payload: {
         emulator: `cas:sha256-${emulator}`,
-        context: drive,
+        context: { drive, users: [{ principal: 'dave', user: 'dave', uid: 1001 }] },
         inputs: {
           machine,
-          command: { cmd: 'set -e; whoami; cat /mnt/input.txt; echo made > /mnt/made.txt; ls /mnt', account: { principal: 'dave', user: 'dave', uid: 1001 }, accounts: [{ principal: 'dave', user: 'dave', uid: 1001 }] },
+          command: { cmd: 'set -e; whoami; cat /mnt/input.txt; echo made > /mnt/made.txt; ls /mnt', account: { principal: 'dave', user: 'dave', uid: 1001 } },
           timeMs: T,
           maxCycles: 20_000_000_000,
           author: 'c'.repeat(64),

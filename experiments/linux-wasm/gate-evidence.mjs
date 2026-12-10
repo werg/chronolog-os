@@ -10,6 +10,19 @@ import { fileURLToPath } from 'node:url'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 
+// Both stages resolve these paths relative to the reentry scripts. Any change
+// to the page producer or its runtime inputs requires fresh qualification.
+export const checkpointEvidenceFiles = Object.freeze(['../linux-wasm/gate-evidence.mjs', 'kernel-checkpoint-pages.mjs', 'kernel-checkpoint-cas.mjs', 'kernel-snapshot-admission.mjs',
+  'kernel-auto-host.mjs', 'kernel-auto-transform.mjs', 'kernel-auto-config.mjs',
+  '../../vendor/chronolog/PIN.json', '../../package-lock.json', '../../package.json'])
+
+export function checkPageEvidence(recorded, current) {
+  for (const path of checkpointEvidenceFiles) {
+    assert.ok(typeof current[path] === 'string' && recorded?.[path] === current[path],
+      'Rerun page qualification after changing ' + path)
+  }
+}
+
 // The source-build gates run on POSIX. Keep the child, its provenance checker
 // and any running git invocations in one process group owned by this deadline.
 export async function runGate(args, timeout = 1_200_000) {

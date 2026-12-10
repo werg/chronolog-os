@@ -17,7 +17,8 @@
 //!
 //! One machine, many people: everyone who writes runs as their own Linux user, the same one on every
 //! device and in every run. The topic keeps the users (`accounts`: principal -> `{ user, uid }`, in
-//! log order, uids from `FIRST_UID`), and every run's machine has exactly these users; a home is
+//! log order, uids from `FIRST_UID`), and every run's machine has exactly these users (a command
+//! depends only on those it looks up: the one it runs as, a home's owner, `ls -l`); a home is
 //! `/home/<user>` on the drive, so it outlives the run and is the same in every session. A signer's
 //! principal is its account (`tx.account`: a member's devices and a signed-in guest share it), else
 //! its key (`signerPrincipal`).
@@ -29,16 +30,26 @@
 //! - `account { name }`: take the Linux user `name` for the signer (runs nothing). Refused when the
 //!   signer has one (`vm:already_has_account`), the name is not a login name or is the system's
 //!   (`vm:invalid_name`), or someone has it (`vm:name_taken`).
-//! - `run { command, session?, requires?: { step }, maxCycles? }`: one command
+//! - `run { command, session?, requires?: { step }, maxCycles?, writes? }`: one command
 //!   (`{ cmd | argv, stdin? (base64), cwd?, env?, timeoutMs?, name? }`; nothing else), as the signer's
 //!   user. A signer without one gets one first, named after `name` (`name2`, `name3`... when taken),
 //!   unless the binding says users are claimed (`vm:no_account`). A command past its cycle budget
 //!   is rejected and changes nothing. The last `RESULTS_KEPT` results stay in the state, a shared
 //!   transcript: who ran what, when, and what it printed; one is readable by its request's id
 //!   (`query { query: 'result', operationId }`: the fact's `commandId`).
+//!   Inside, the command reads the log as its fact sees it (`chronolog query`, `chronolog sql`:
+//!   see `log-port.mjs`); what it read is part of its claim. It writes the drive, and the SQL
+//!   topics it declares (`writes: ['db', 'db/<name>']`): their writes are staged here (`staged`) and
+//!   the fact's `applyFrom` part on each applies them, so the command and all its writes are one
+//!   atomic fact. A write to a topic it did not declare rejects it (`vm:undeclared_write`).
 //! - `promote { session }`: the session's machine becomes the image (say, after installing packages).
-//! - `image { machine }`: replace the image.
-//! - `end { session }`: drop a session.
+//!   An administrator's (`vm:admin_only`): it changes the machine everyone starts from.
+//! - `image { machine }`: replace the image (an administrator's).
+//! - `end { session }`: drop a session (its owner's, or an administrator's).
+//!
+//! A session is its creator's (`owner`: their principal): only they run in it (`vm:not_your_session`),
+//! so a session named after a person is their own machine on the shared computer, needing no
+//! binding of its own. Administrators are the log's (`ctx.can('administrator', author)`).
 //!
 //! Binding config (`vmTopicConfig`): `derive.descriptors` (the machine host); optionally `owners`,
 //! who may write at all (`[{ account } | { key }]`: a signer's account, or its key as lowercase hex;
@@ -62,6 +73,8 @@ export const FIRST_UID = 1001
 export const RESULTS_KEPT = 32
 const DEFAULT_MAX_CYCLES = 20_000_000_000
 const SESSION_RE = /^[A-Za-z0-9_.-]{1,64}$/u
+const WRITE_TOPIC_RE = /^db(\/[A-Za-z0-9_.-]+)?$/u
+const MAX_WRITES = 16
 const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/u
 /** Names the image's own accounts and groups hold (Alpine's, and execd's shared group). */
 const SYSTEM_NAMES = new Set(['root', 'bin', 'daemon', 'adm', 'lp', 'sync', 'shutdown', 'halt', 'mail', 'news', 'uucp', 'operator', 'man', 'postmaster', 'cron', 'ftp', 'sshd', 'at', 'squid', 'xfs', 'games', 'cyrus', 'vpopmail', 'ntp', 'smmsp', 'guest', 'nobody', 'chronolog', 'messagebus', 'polkitd', 'www-data', 'nginx', 'postgres', 'redis', 'git'])
@@ -73,6 +86,9 @@ const isStringMap = v => !!v && typeof v === 'object' && !Array.isArray(v) && Ob
 export function signerPrincipal(tx) {
   return guestPrincipal(typeof tx.account === 'string' && tx.account !== '' ? tx.account : tx.author)
 }
+
+/** Whether the fact's signer administers the log (a binding without a role check: everyone). */
+const isAdmin = (tx, ctx) => typeof ctx?.can !== 'function' || ctx.can('administrator', tx.author) === true
 
 /** Whether the binding lets this fact's signer write (`config.owners`; absent: everyone). */
 function mayWrite(tx, ctx) {
@@ -131,11 +147,20 @@ function descriptorOf(ctx) {
 
 const isMachine = m => !!m && typeof m === 'object' && m.format === 'chronolog-machine/v1'
 
+/** The topics a run declares it writes besides the drive (each has an `applyFrom` part in its fact), or null. */
+function writesOf(w) {
+  if (w === undefined) return []
+  if (!Array.isArray(w) || w.length > MAX_WRITES || new Set(w).size !== w.length || !w.every(t => typeof t === 'string' && WRITE_TOPIC_RE.test(t))) return null
+  return [...w].sort()
+}
+
 function run(state, input, tx, ctx) {
   const fn = descriptorOf(ctx)
   if (fn === null) return { ok: false, code: 'vm:no_descriptor' }
   const command = commandOf(input.command)
   if (command === null) return { ok: false, code: 'vm:invalid_command' }
+  const writes = writesOf(input.writes)
+  if (writes === null) return { ok: false, code: 'vm:invalid_writes' }
   const session = input.session ?? null
   if (session !== null && !(typeof session === 'string' && SESSION_RE.test(session))) return { ok: false, code: 'vm:invalid_session' }
   const current = session === null ? null : (state.sessions[session] ?? null)
@@ -145,6 +170,7 @@ function run(state, input, tx, ctx) {
     if (requires.step !== (current?.step ?? 0)) return { ok: false, code: 'vm:precondition_failed' }
   }
   const principal = signerPrincipal(tx)
+  if (current !== null && current.owner !== undefined && current.owner !== principal) return { ok: false, code: 'vm:not_your_session' }
   const shared = sharedAccounts(ctx)
   let { accounts, nextUid } = shared ?? state
   if (accounts[principal] === undefined) {
@@ -158,13 +184,19 @@ function run(state, input, tx, ctx) {
     fn,
     inputs: {
       machine: current?.machine ?? state.image,
-      command: { ...command, account: { principal, ...account }, accounts: usersOf(accounts) },
+      command: { ...command, account: { principal, ...account } },
       timeMs: tx.authorTimestampMs, author: tx.author, opId: tx.opId, maxCycles, keep: session !== null,
+      ...(writes.length > 0 ? { writes } : {}),
     },
-    context: ctx.topic(state.drive),
+    // What the run may read: a claim names what it did read, so a new user (or a drive write) it
+    // never looked at leaves the claim valid
+    context: { drive: ctx.topic(state.drive), users: usersOf(accounts) },
   })
   if (out.rejected !== undefined) return { ok: false, code: `vm:${out.rejected}` }
-  const sessions = session === null ? state.sessions : { ...state.sessions, [session]: { machine: out.machine, step: (current?.step ?? 0) + 1 } }
+  const staged = out.writes ?? {}
+  const undeclared = Object.keys(staged).find(t => !writes.includes(t))
+  if (undeclared !== undefined) return { ok: false, code: 'vm:undeclared_write', detail: undeclared }
+  const sessions = session === null ? state.sessions : { ...state.sessions, [session]: { machine: out.machine, step: (current?.step ?? 0) + 1, owner: current?.owner ?? principal } }
   const ran = { ...(command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }), ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) }
   return {
     ok: true,
@@ -178,6 +210,7 @@ function run(state, input, tx, ctx) {
         result: out.result, cycles: out.cycles,
       }].slice(-RESULTS_KEPT),
       driveOutput: { opId: tx.opId, commands: out.commands },
+      staged: { opId: tx.opId, topics: staged },
     },
   }
 }
@@ -190,7 +223,7 @@ function sharedAccounts(ctx) {
   return other?.format === VM_TOPIC_FORMAT ? { accounts: other.accounts, nextUid: other.nextUid } : { accounts: {}, nextUid: FIRST_UID }
 }
 
-/** Every user, as each run's machine gets them: `[{ principal, user, uid }]` by uid. */
+/** Every user, as each run's machine may look them up: `[{ principal, user, uid }]` by uid. */
 function usersOf(accounts) {
   return Object.entries(accounts).map(([principal, a]) => ({ principal, user: a.user, uid: a.uid })).sort((a, b) => a.uid - b.uid)
 }
@@ -206,17 +239,21 @@ export default {
       if (ctx.config?.accountsFrom !== undefined) return { ok: false, code: 'vm:accounts_elsewhere' }
       const added = addAccount(state, signerPrincipal(tx), input.name)
       if (typeof added === 'string') return { ok: false, code: added }
-      return { ok: true, state: { ...state, ...added, driveOutput: null } }
+      return { ok: true, state: { ...state, ...added, driveOutput: null, staged: null } }
     }
     if (action === 'image') {
+      if (!isAdmin(tx, ctx)) return { ok: false, code: 'vm:admin_only' }
       if (!isMachine(input.machine)) return { ok: false, code: 'vm:invalid_machine' }
-      return { ok: true, state: { ...state, image: input.machine, driveOutput: null } }
+      return { ok: true, state: { ...state, image: input.machine, driveOutput: null, staged: null } }
     }
     if (action === 'promote' || action === 'end') {
       const s = typeof input.session === 'string' ? state.sessions[input.session] : undefined
       if (s === undefined) return { ok: false, code: 'vm:unknown_session' }
+      if (action === 'promote' ? !isAdmin(tx, ctx) : (s.owner !== undefined && s.owner !== signerPrincipal(tx) && !isAdmin(tx, ctx))) {
+        return { ok: false, code: action === 'promote' ? 'vm:admin_only' : 'vm:not_your_session' }
+      }
       const { [input.session]: _gone, ...rest } = state.sessions
-      return { ok: true, state: { ...state, ...(action === 'promote' ? { image: s.machine } : { sessions: rest }), driveOutput: null } }
+      return { ok: true, state: { ...state, ...(action === 'promote' ? { image: s.machine } : { sessions: rest }), driveOutput: null, staged: null } }
     }
     return { ok: false, code: 'vm:unknown_command' }
   },

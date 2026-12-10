@@ -12,18 +12,20 @@ import { decodeVsock, ExecCall, refuse } from './exec.mjs'
 import { NinePServer } from './server.mjs'
 
 /**
- * Run as root before a command (`/bin/sh -c USERS_SCRIPT users <me> <user:uid:principal>...`): the
- * machine's users become exactly the topic's. Every Chronolog-keyed account (GECOS `chronolog=`) and
- * any account holding a listed name or uid gives way to the list; each listed user is in the shared
- * group with home `/home/<user>`. With the drive mounted at /mnt, `/home` is the drive's (a bind
- * mount), so homes outlive the run; the signer's own home is made when it has none.
+ * Run as root before a command (`/bin/sh -c USERS_SCRIPT users <user:uid:principal>...`): the users
+ * listed, the first being the one the command runs as, are exactly the Chronolog-keyed accounts
+ * (GECOS `chronolog=`) in `/etc/passwd` (in the shared group, home `/home/<user>`), and nobody else
+ * holds their names or uids. A folded run lists only its own user: the machine's other users are
+ * looked up through `chronolog nscd`, one at a time, so a command depends only on those it looks
+ * up. A live machine may list them all. With the drive mounted at /mnt, `/home` is the drive's (a bind mount), so homes outlive
+ * the run; the user's own home is made when it has none.
  */
 export const USERS_SCRIPT = `set -e
-me="$1"; shift
-grep -q '^chronolog:' /etc/group || echo 'chronolog:x:1000:' >> /etc/group
+me="\${1%%:*}"
 list=/run/chronolog-users
 : > "$list"
 for u in "$@"; do echo "$u" >> "$list"; done
+grep -q '^chronolog:' /etc/group || echo 'chronolog:x:1000:' >> /etc/group
 awk -F: -v L="$list" 'BEGIN { while ((getline l < L) > 0) { split(l, f, ":"); n[f[1]] = 1; u[f[2]] = 1 } }
   !($5 ~ /chronolog=/ || ($1 in n) || ($3 in u))' /etc/passwd > /etc/passwd.new
 while IFS=: read -r name uid principal; do
@@ -40,10 +42,29 @@ fi
 if grep -q ' /mnt 9p ' /proc/mounts; then
   [ -d "/mnt/home/$me" ] || mkdir -p "/mnt/home/$me"
   grep -q ' /home ' /proc/mounts || { mkdir -p /home; mount --bind /mnt/home /home; }
+  if command -v chronolog >/dev/null; then chronolog nscd || true; fi
 elif [ ! -d "/home/$me" ]; then
   mkdir -p "/home/$me"; chown "$me:chronolog" "/home/$me"
 fi
 `
+
+/**
+ * Where a command's caches go unless it says otherwise: the run's own memory (`/tmp`), never the
+ * drive. A home is on the drive, so a cache under `~` would land in the log, cost every replica its
+ * bytes, and make a command depend on another's cache writes. A session keeps its /tmp, so its
+ * caches stay warm from one command to the next.
+ */
+export function cacheEnv(user) {
+  const dir = `/tmp/.cache-${user ?? 'root'}`
+  return {
+    XDG_CACHE_HOME: dir,
+    PIP_CACHE_DIR: `${dir}/pip`,
+    PYTHONPYCACHEPREFIX: `${dir}/pycache`,
+    npm_config_cache: `${dir}/npm`,
+    YARN_CACHE_FOLDER: `${dir}/yarn`,
+    GOCACHE: `${dir}/go-build`,
+  }
+}
 
 const STEP_CYCLES = 10_000_000
 const IDLE_TICK = 50_000
@@ -52,14 +73,15 @@ const FIRST_PORT = 40_000
 /**
  * `machine`: an open `chronolog:machine` (step, read9p, complete9p, vsockPush, vsockDrain).
  * `device`: what the last command left (`{ ninep, nextPort }`) or null.
- * `command`: `{ argv | cmd, stdin?, cwd?, env?, timeoutMs?, account?: { principal, user, uid }, accounts?: [{ principal, user, uid }] }`:
- * with `account`, the machine first gets exactly `accounts` as its users (`USERS_SCRIPT`), and the
- * command runs as `account.user`.
- * Returns `{ result, device, cycles }` or `{ rejected, cycles }`.
+ * `users`: the machine's users (`[{ principal, user, uid }]`), which it looks up through the share.
+ * `log`: the command's way to the log (a `LogPort`), or null for none.
+ * `command`: `{ argv | cmd, stdin?, cwd?, env?, timeoutMs?, account?: { principal, user, uid } }`:
+ * with `account`, the command runs as `account.user` (`USERS_SCRIPT` first makes it the machine's).
+ * Returns `{ result, device, cycles, users }` or `{ rejected, cycles, users }` (`users`: the lookups
+ * it made, `UserTable.reads`).
  */
-export function runCommand({ machine, drive, device = null, command, timeMs, maxCycles }) {
-  const accounts = command.accounts ?? []
-  const server = new NinePServer({ drive, timeMs, state: device?.ninep ?? null, homes: new Map(accounts.map(a => [a.user, a.uid])) })
+export function runCommand({ machine, drive, users = [], log = null, device = null, command, timeMs, maxCycles }) {
+  const server = new NinePServer({ drive, timeMs, state: device?.ninep ?? null, users, log })
   let nextPort = device?.nextPort ?? FIRST_PORT
   const rx = []
   const send = pkt => { rx.push(pkt) }
@@ -73,14 +95,15 @@ export function runCommand({ machine, drive, device = null, command, timeMs, max
   const execRequest = () => ({
     op: 'exec',
     ...(command.argv ? { argv: command.argv } : { cmd: command.cmd ?? '' }),
-    env: command.env ?? {},
+    env: { ...cacheEnv(user), ...command.env },
     ...(command.cwd ? { cwd: command.cwd } : {}),
     ...(user ? { user } : {}),
     ...(command.stdin ? { stdinB64: command.stdin } : {}),
     timeoutMs: command.timeoutMs ?? 600_000,
   })
   if (user !== null) {
-    begin({ op: 'exec', argv: ['/bin/sh', '-c', USERS_SCRIPT, 'users', user, ...accounts.map(a => `${a.user}:${a.uid}:${a.principal}`)], env: {}, timeoutMs: 60_000 })
+    const a = command.account
+    begin({ op: 'exec', argv: ['/bin/sh', '-c', USERS_SCRIPT, 'users', `${a.user}:${a.uid}:${a.principal}`], env: {}, timeoutMs: 60_000 })
   } else {
     begin(execRequest())
   }
@@ -98,7 +121,7 @@ export function runCommand({ machine, drive, device = null, command, timeMs, max
       if (last !== null && last.kind === 'wfi' && rx.length === 0) break
     }
     const used = (last?.cycles ?? start) - start
-    if (used >= maxCycles) return { rejected: 'out_of_fuel', cycles: used }
+    if (used >= maxCycles) return { rejected: 'out_of_fuel', cycles: used, users: server.users.reads }
     let advance = 0
     if (last !== null && last.kind === 'wfi') {
       const wake = last.wakeAtMtime
@@ -124,7 +147,7 @@ export function runCommand({ machine, drive, device = null, command, timeMs, max
   }
 
   const code = server.flush()
-  if (code !== null) return { rejected: `drive:${code}`, cycles: (last?.cycles ?? start) - start }
+  if (code !== null) return { rejected: `drive:${code}`, cycles: (last?.cycles ?? start) - start, users: server.users.reads }
   const final = calls[calls.length - 1]
   let result
   if (final.error) result = { exitCode: 125, stdout: '', stderr: `chronolog: ${final.error.message}\n` }
@@ -141,5 +164,5 @@ export function runCommand({ machine, drive, device = null, command, timeMs, max
     }
   }
   if (user) result.user = user
-  return { result, device: { ninep: server.exportState(), nextPort }, cycles: (last?.cycles ?? start) - start }
+  return { result, device: { ninep: server.exportState(), nextPort }, cycles: (last?.cycles ?? start) - start, users: server.users.reads }
 }

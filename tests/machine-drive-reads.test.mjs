@@ -69,7 +69,7 @@ async function harness(t) {
   t.after(() => sandbox.dispose())
   const imports = await seedStandardModules(cas)
   const files = { 'index.mjs': source }
-  for (const file of ['drive.mjs', 'bytes.mjs', 'server.mjs', 'ninep.mjs']) {
+  for (const file of ['drive.mjs', 'bytes.mjs', 'server.mjs', 'ninep.mjs', 'log-port.mjs', 'sql-text.mjs']) {
     files[file] = readFileSync(new URL(`../packages/vm/src/machine-host/${file}`, import.meta.url), 'utf8')
   }
   const pkg = await putPackageDag(cas, { name: 'test/drive', version: '1.0.0', runtime: 'esm-quickjs',
