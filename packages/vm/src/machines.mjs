@@ -167,14 +167,42 @@ export async function claimMachineAccount(app, { name, user, domain = 'os' }) {
 }
 
 /**
- * Run a command on the shared machine `name` as this device's member, attested by this device, and
- * wait until it is settled. `stdin` is text or bytes; `session` continues a computation in memory,
- * `requires: { step }` makes the session's position a precondition; `writes` names the SQL topics
- * (`db`, `db/<name>`) the command may write besides the drive (`chronolog sql 'INSERT ...'` inside),
- * each applied in the same fact. Returns `{ operationId, result }`
- * (`result`: `{ exitCode, stdout, stderr, user }`, or null when the command was refused, with `code`).
+ * Return `true` iff a simulated `vm/<name>` run mutated VFS, staged SQL/source writes, a stateful
+ * VM session, or accounts.
  */
-export async function runOnMachine(app, { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, writes = [], domain = 'os', drive = 'vfs', operationId = null }) {
+export function isMachineRunModifying(simState, beforeState = null, { session = null } = {}) {
+  if (session !== null) return true
+  if (!simState || typeof simState !== 'object') return false
+  if (Array.isArray(simState.driveOutput?.commands) && simState.driveOutput.commands.length > 0) return true
+  if (simState.staged?.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
+  const beforeAccounts = beforeState && typeof beforeState.accounts === 'object' && beforeState.accounts !== null
+    ? Object.keys(beforeState.accounts).length
+    : null
+  const afterAccounts = simState.accounts && typeof simState.accounts === 'object'
+    ? Object.keys(simState.accounts).length
+    : null
+  if (beforeAccounts !== null && afterAccounts !== null && afterAccounts > beforeAccounts) return true
+  return false
+}
+
+/**
+ * Run a command on the shared machine `name` as this device's member.
+ *
+ * Interactive & shared-VM options:
+ * - `attest`:
+ *   - `true` (default): execute locally before signing and attach the execution claim inline.
+ *   - `'deferred'`: **shared-VM fast path** — enqueue the signed command intent to the sequencer
+ *     immediately (~1–2 ms) without waiting for this machine to finish running Linux! Avoids
+ *     head-of-line lag contention and stale read-sets when multiple people share a VM. Once
+ *     sequenced, the fastest executor (or this peer's background sync) folds it once in settled
+ *     order and publishes the execution claim via `publishAttestations()`.
+ *   - `false`: submit without attesting.
+ * - `wait`: when `false` (paired with `attest: 'deferred'`), returns `{ operationId, operation, queued: true }`
+ *   immediately without waiting for VM execution or settlement.
+ * - `ephemeral`: `'never'` (default for heavy RV64 VMs), `'auto'` (simulate first and skip log
+ *   write when proven non-modifying), or `'always'`.
+ */
+export async function runOnMachine(app, { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, writes = [], domain = 'os', drive = 'vfs', operationId = null, attest = true, wait = true, ephemeral = 'never' }) {
   const topic = machineTopic(name)
   const id = operationId ?? `vm.${globalThis.crypto.randomUUID()}`
   const command = {
@@ -185,15 +213,47 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
     ...(timeoutMs !== null ? { timeoutMs } : {}),
     ...(accountName !== null ? { name: accountName } : {}),
   }
+  const runInput = { command, ...(session !== null ? { session } : {}), ...(requires !== null ? { requires } : {}), ...(maxCycles !== null ? { maxCycles } : {}), ...(writes.length > 0 ? { writes } : {}) }
+  const updates = [
+    { topic, command: 'run', input: runInput },
+    ...[drive, ...writes].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
+  ]
+
+  if (ephemeral === 'always' || (ephemeral === 'auto' && wait !== false && session === null && typeof app.simulate === 'function')) {
+    const before = await app.query(topic, null).catch(() => null)
+    const sim = await app.simulate({ updates })
+    const simState = sim.states?.[topic]
+    const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
+    const modified = allAccepted && isMachineRunModifying(simState, before, { session })
+    if (ephemeral === 'always' || !modified) {
+      if (!allAccepted) {
+        return { operationId: id, result: null, code: sim.outcomes?.find(o => o.outcome !== 'accepted')?.reason ?? 'vm:refused', ephemeral: true, modified: false }
+      }
+      const last = Array.isArray(simState?.results) ? simState.results[simState.results.length - 1] : null
+      return { operationId: id, result: last?.result ?? null, ephemeral: true, modified: false }
+    }
+  }
+
+  if (attest === 'deferred' && typeof app.submit === 'function') {
+    const op = await app.submit({ domain, operationId: id, attest: 'deferred', updates })
+    if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
+    await app.sync()
+    const done = await op.finalized()
+    const found = await machineResult(app, { name, operationId: id })
+    if (found !== null) return { operationId: id, result: found.result, ephemeral: false, modified: true }
+    return { operationId: id, result: null, code: done.rejectionCode ?? 'vm:not_settled', ephemeral: false, modified: false }
+  }
+
   const written = await app.session.authorCommand({
-    domain, topic, command: 'run', commandId: id, attest: true,
-    input: { command, ...(session !== null ? { session } : {}), ...(requires !== null ? { requires } : {}), ...(maxCycles !== null ? { maxCycles } : {}), ...(writes.length > 0 ? { writes } : {}) },
+    domain, topic, command: 'run', commandId: id, attest,
+    input: runInput,
     more: [drive, ...writes].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
   })
+  if (!wait) return { operationId: id, factId: written.factId, queued: true, ephemeral: false, modified: true }
   await app.sync()
   const found = await machineResult(app, { name, operationId: id })
-  if (found !== null) return { operationId: id, result: found.result }
-  return { operationId: id, result: null, code: written.provisionalOutcome?.reason ?? 'vm:not_settled' }
+  if (found !== null) return { operationId: id, result: found.result, ephemeral: false, modified: true }
+  return { operationId: id, result: null, code: written.provisionalOutcome?.reason ?? 'vm:not_settled', ephemeral: false, modified: false }
 }
 
 /** A recent command's settled result on the shared machine `name`, or null (refused, or no longer kept). */

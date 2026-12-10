@@ -69,7 +69,39 @@ A shared machine is a durable reducer every follower folds, and the only way Lin
 
 ---
 
-## 5. Verification
+## 5. Svelte Wasm OS (`os/<name>`), Process-Tree Reducers (`chronolog/proc-tree`), Auto-Ephemeral Reads & Shared-VM Fast Path
+
+Alongside the RV64 Linux compatibility machine (`vm/<name>`), Chronolog ships two lighter, Chronolog-native compute reducers built directly on `wasi-proc-v3`:
+
+1. **Svelte Wasm OS (`os/<name>`, `packages/wasm-os`):**
+   - Runs `chronolog-shell.wasm` (POSIX/bash shell, coreutils, `awk`, `xargs`, `grep -E`/`rg`, `chronolog` CLI, CAS-native `git`) plus hot-installable CAS `/pkg/<name>` Wasm tools (`/pkg/js` Boa ES2023, `/pkg/python3` RustPython, custom tools) over demand-paged `/mnt` (`chronolog/vfs`) and direct `chronolog_proc` host imports. Zero boot, ~12 ms warm local branch execution.
+2. **One Reducer Per Process Tree (`chronolog/proc-tree`, `chronolog-proc-spec/v1`):**
+   - Each bound `chronolog/proc-tree` topic (`procs` or `proc-tree/<name>`) owns one complete process tree: spawning child processes (`spawn`) and O(1) CoW forks (`fork`) create PIDs inside the tree topic without needing an authority `bindTopic` per child.
+   - Declarative `spawn` specifies `lifecycle: 'ephemeral' | 'resident'`, deterministic `halt` policy (`runToCompletion` or bounded `quantum` with `quantumFuel`, `maxFuel`, `fuelPolicy`, `onSuspend`), and per-process `permissions` (`compute`, `deliver`, `signal`, `fork`).
+   - Deterministic `deliver` (`stdin` | `message`, with optional same-fact `step: true`) and `signal` (`SIGINT`, `SIGTERM`, `SIGUSR1`, `SIGHUP`, `SIGKILL`) drive incoming information and interrupts into 4 KiB Merkle-paged Asyncify WASI continuations (`ramRoot` + `stackRoot`).
+
+### Execution-Proven Auto-Ephemeral Reads (`ephemeral: 'auto'`)
+
+Interactive shell commands (`ls`, `cat`, `grep`, `git status`, `python3 -c 'print(...)'`, `chronolog sql 'SELECT ...'`) rarely mutate durable state. Instead of brittle command whitelists or regexes, `runOnOs` (and Tendriller's Commons UI & MCP `page_tool_run`) defaults to **`ephemeral: 'auto'`**:
+- Runs the command locally via `app.simulate()` first (~12 ms), with pending attestations suppressed so ephemeral reads never leak claims.
+- Inspects the actual deterministic reducer outputs (`isOsRunModifying`: `driveOutput.commands.length === 0`, `staged.topics` empty, no account/session changes).
+- **Zero modifications:** returns immediately (`{ ephemeral: true, modified: false }`) in ~12–20 ms with **zero log facts written** and zero sequencer contention.
+- **Modifying:** promotes cleanly to the shared log (pass `ephemeral: 'never'` when an explicit durable audit trail is required even for read-only runs).
+
+### Shared-Machine Fast Path (`attest: 'deferred'`)
+
+When multiple people or agents share a single `os/<name>` or heavy RV64 `vm/<name>`, blocking inline attestation (`attest: true`) forces the submitter to finish executing the entire command locally **before** sending its intent to the sequencer—causing head-of-line lag contention and stale `readsRoot` conflicts when another user submits concurrently.
+
+Pass **`attest: 'deferred'`** (and `wait: false` when queueing interactively):
+1. **Instant Intent Enqueue (~1–2 ms):** `LogApplicationSession.submit({ updates, attest: 'deferred' })` signs and persists the command intent straight into the outbox without running `#attestDerivations` preflight or blocking on a provisional local fold, kicking sync to the sequencer immediately.
+2. **Global-Order Execution (Zero Wasted Speculation):** Concurrent users' commands sequence immediately in arrival order. The fastest executor (a native Cranelift-jetted worker/agent or the submitter's own background `syncWithHost()`) executes each command **once** against its true settled predecessor state and publishes the standalone execution claim via `publishAttestations()` (also supported for signed-in guests scoped strictly to their own settled `factId`).
+3. **Zero-Exec Convergence:** Every trusting / `claims-only` tab ingests the deferred claim and converges with zero local computation. When offline, `attest: 'deferred'` transparently falls back to normal local folding.
+
+Use `attest: 'deferred'` by default for interactive multi-user shared machines (`commons` mode in Tendriller's Commons demo, shared RV64 VMs); keep `attest: true` for single-writer batch workflows or offline-first atomic commits that must carry inline claims inside one fact.
+
+---
+
+## 6. Verification
 
 ```bash
 npm run test:riscv      # the cores' Rust unit tests and riscv-tests (222/222: 111 -p- + 111 Sv39 -v-)

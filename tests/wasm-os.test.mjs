@@ -149,7 +149,9 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     assert.match(r1.result.stdout, /user=alice count=3/u)
     assert.match(r1.result.stdout, /\/mnt\/notes\/sorted\.txt/u)
 
-    // Warm command latency check (should be well under 500ms!) + Tendriller Commons WRAP compatibility check!
+    // Warm read-only command: execution-proven auto-ephemeral (`ephemeral: 'auto'`) runs locally in
+    // ~15 ms with ZERO log facts written, while still exercising Tendriller Commons WRAP!
+    const cmdsBeforeRead = (await submitter.query('os/dev', null)).commands
     const tWarm = Date.now()
     const WRAP = 'export XDG_CACHE_HOME=/tmp/.cache PIP_NO_CACHE_DIR=1 npm_config_cache=/tmp/.npm; cd "$2" 2>/dev/null || cd /mnt; eval "$1"; s=$?; printf "\\036%s" "$PWD"; exit $s'
     const rWarm = await runOnOs(submitter, {
@@ -157,12 +159,15 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
       argv: ['/bin/sh', '-c', WRAP, 'commons', 'cd /mnt/notes && cat sorted.txt | grep alpha', '/mnt'],
     })
     const warmMs = Date.now() - tWarm
-    console.log(`# warm shell + VFS read (Tendriller WRAP): ${warmMs} ms`)
+    console.log(`# warm shell + VFS read (auto-ephemeral Tendriller WRAP): ${warmMs} ms`)
+    assert.equal(rWarm.ephemeral, true, 'read-only command must auto-run ephemerally')
+    assert.equal(rWarm.modified, false)
+    assert.equal((await submitter.query('os/dev', null)).commands, cmdsBeforeRead, 'auto-ephemeral read must write 0 log facts')
     assert.equal(rWarm.result?.exitCode, 0, rWarm.result?.stderr)
     const [outBody, outCwd] = rWarm.result.stdout.split('\x1e')
     assert.equal(outBody.trim(), 'alpha')
     assert.equal(outCwd, '/mnt/notes')
-    assert.ok(warmMs < 500, `expected fast warm command, got ${warmMs} ms`)
+    assert.ok(warmMs < 200, `expected snappy auto-ephemeral read, got ${warmMs} ms`)
 
     // 3. Direct chronolog_proc SQL writes & reads (atomic db.applyFrom)
     const rSql1 = await runOnOs(submitter, {
@@ -368,6 +373,35 @@ echo "$XARGS_OUT"
     const autoJets = await createAutoJetRegistry({ auditSampleRate: 0.1 })
     assert.ok(autoJets.hostAbi)
     assert.equal(autoJets.registry.diagnostics().auditSampleRate, 0.1)
+
+    // 12. Shared-machine fast path (`attest: 'deferred', wait: false`): enqueue intent immediately
+    //     without blocking on local computation, then settle + publish deferred claim asynchronously!
+    const tEnqueue = performance.now()
+    const q1 = await runOnOs(submitter, {
+      name: 'dev',
+      cmd: 'printf "fast-path-1" > /mnt/notes/fast1.txt && cat /mnt/notes/fast1.txt',
+      attest: 'deferred',
+      wait: false,
+    })
+    const q2 = await runOnOs(submitter, {
+      name: 'dev',
+      cmd: 'printf "fast-path-2" > /mnt/notes/fast2.txt && cat /mnt/notes/fast2.txt',
+      attest: 'deferred',
+      wait: false,
+    })
+    const enqueueMs = performance.now() - tEnqueue
+    console.log(`# shared-machine fast path enqueue (2 concurrent commands, attest: 'deferred'): ${enqueueMs.toFixed(1)} ms`)
+    assert.equal(q1.queued, true)
+    assert.equal(q2.queued, true)
+    assert.ok(enqueueMs < 150, `expected non-blocking fast-path enqueue, got ${enqueueMs.toFixed(1)} ms`)
+    // Settle in global order + publish deferred execution claims
+    await submitter.sync()
+    assert.equal((await q1.operation.finalized()).outcome, 'accepted')
+    assert.equal((await q2.operation.finalized()).outcome, 'accepted')
+    // Trusting replica converges with ZERO local Wasm execution!
+    await truster.sync()
+    assert.equal((await truster.query('vfs', { query: 'readRange', arguments: { path: '/notes/fast1.txt', encoding: 'utf8' } }))?.text, 'fast-path-1')
+    assert.equal((await truster.query('vfs', { query: 'readRange', arguments: { path: '/notes/fast2.txt', encoding: 'utf8' } }))?.text, 'fast-path-2')
   } finally {
     await submitter.close()
     await truster.close()
