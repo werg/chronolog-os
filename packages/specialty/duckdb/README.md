@@ -1,8 +1,8 @@
 # DuckDB analytics adapter
 
 The command front end builds as a WASI preview 1 object. Its query tests pass
-with the pinned native DuckDB engine. **No matching guest engine has qualified
-yet.** Keep DuckDB out of signed channel locks until the complete link and
+with the pinned native DuckDB engine. The [guest engine still needs exception support](ENGINE.md).
+Keep DuckDB out of signed channel locks until the complete link and
 guest checks pass. The official npm `@duckdb/duckdb-wasm` MVP module needs
 Emscripten imports such as `env.__cxa_throw`. Chronolog rejects those imports
 and Wasm exception-handling instructions under the current metering profile.

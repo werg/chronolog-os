@@ -195,6 +195,9 @@ independent trust source. The host checks the preset signature, resolves
 the graph against settled releases and repeats the check on application.
 A modified graph or revoked release fails the operation. See the
 [registry and mirror integration test](../tests/core-channel.test.mjs).
+A session with only registry metadata can use a public mirror for the
+package bytes. The [Core release guide](../packages/core/README.md)
+shows how to configure a mirror and enforce a preset at the host.
 
 When the provider has Core configured, an unmodified curated preset uses
 it automatically. `--channel core` requires that provider. For a custom
@@ -399,3 +402,21 @@ These are two local runs on Node 24.22.3 with the vendored `ae61b210` runtime.
 The timings include ephemeral host simulation and vary with machine load.
 The operation counts apply to this pipeline workload. Each JSON line includes
 the SHA-256 of the shell bytes used in that run.
+
+## Run a local process driver
+
+```js
+import { createProcTreeDriver } from '@chronolog/wasm-os/proc-tree'
+
+const driver = createProcTreeDriver(app, { topic: 'procs', domain: 'os', onError: console.error })
+driver.start()
+// Call driver.stop() during host shutdown.
+```
+
+A live session wakes the driver on materialization. The driver handles
+ready processes and queued messages, then sets a single timer for the next
+deadline. When there is no deadline it leaves no polling timer running.
+HTTP waits belong to the egress gateway. Session transport and sync can
+still do their own work. If the host has disabled live sync and needs to
+pull external changes, set an explicit `pollMs` interval. For deterministic
+tests, inject `now` and call `await driver.tick()` without starting it.
