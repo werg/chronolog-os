@@ -113,8 +113,20 @@ function validPolicy(policy) {
   if (maxFuel !== undefined && (!Number.isSafeInteger(maxFuel) || maxFuel < 1 || maxFuel > DEFAULT_MAX_FUEL)) return false
   if (writesOf(writes) === null) return false
   if (env !== undefined && (!isStringMap(env) || Object.keys(env).some(k => !/^[A-Za-z_][A-Za-z_0-9]*$/u.test(k)))) return false
-  if (egress !== undefined && (!isObject(egress) || egress.mode !== 'outbox' || !Array.isArray(egress.allow) ||
-    !egress.allow.every(host => typeof host === 'string' && /^[a-z0-9.-]{1,253}$/u.test(host)))) return false
+  if (egress !== undefined) {
+    const host = h => typeof h === 'string' && /^[a-z0-9.-]{1,253}$/u.test(h)
+    if (!isObject(egress) || (egress.mode ?? 'outbox') !== 'outbox' ||
+        Object.keys(egress).some(k => !['mode', 'allow', 'rules'].includes(k))) return false
+    if (egress.rules === undefined) return egress.mode === 'outbox' && Array.isArray(egress.allow) && egress.allow.every(host)
+    if (egress.allow !== undefined || !Array.isArray(egress.rules) || egress.rules.length > 256) return false
+    return egress.rules.every(r => isObject(r) && host(r.host) &&
+      Object.keys(r).every(k => ['host', 'methods', 'pathPrefix', 'secret'].includes(k)) &&
+      Array.isArray(r.methods) && r.methods.length > 0 && r.methods.length <= 5 &&
+      r.methods.every(m => ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(m)) &&
+      typeof r.pathPrefix === 'string' && /^\/[A-Za-z0-9._~/-]{0,1023}$/u.test(r.pathPrefix) &&
+      !r.pathPrefix.split('/').some(part => part === '.' || part === '..') &&
+      (r.secret === undefined || (typeof r.secret === 'string' && /^secret:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(r.secret))))
+  }
   return true
 }
 
