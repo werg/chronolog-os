@@ -5,6 +5,7 @@ import binaryen from 'binaryen'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 const url = 'https://github.com/pablormier/wasi-graphviz/releases/download/v0.1.7/graphviz.wasm'
 const hash = '8669ed553e371ca1e5c0f20864235d8998493f3a7182e8d0efd36f12e614d352'
@@ -58,5 +59,6 @@ const result = mod.emitBinary()
 mod.dispose()
 const dir = new URL('../packages/specialty/artifacts/', import.meta.url)
 mkdirSync(dir, { recursive: true })
+execFileSync('python3', [fileURLToPath(new URL('./package_notices.py', import.meta.url)), 'dot'])
 writeFileSync(new URL('dot.wasm', dir), result)
 console.log(createHash('sha256').update(result).digest('hex') + '  dot.wasm')

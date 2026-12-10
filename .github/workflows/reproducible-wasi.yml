@@ -15,6 +15,7 @@ on:
       - 'packages/wasm-os/*.nix'
       - 'scripts/build-*.mjs'
       - 'scripts/build-cc.py'
+      - 'scripts/package_notices.py'
       - 'tests/specialty-cc.test.mjs'
       - 'scripts/verify-wasi-builds.mjs'
       - 'tests/reproducible-wasi.test.mjs'
@@ -130,7 +131,7 @@ jobs:
             [[ "$file" == *.continuation.wasm ]] && continue
             cp "verified/${file##*/}" "$file"
           done
-          cp verified/{cc.wasm,cc.lib.zip,llvm.wasm,wcc.wasm} packages/specialty/artifacts/
+          cp verified/{cc.wasm,cc.lib.zip,llvm.wasm,llvm.lib.zip,dot.lib.zip,wcc.wasm} packages/specialty/artifacts/
           unzip -q verified/wcc.lib.zip -d packages/specialty/artifacts/wcc-lib
           unzip -q verified/typst.lib.zip -d packages/specialty/artifacts/typst-lib
           node --test packages/specialty/test.mjs tests/specialty.test.mjs

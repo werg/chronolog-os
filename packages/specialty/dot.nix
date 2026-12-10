@@ -13,12 +13,14 @@ let
     hash = pin.integrity;
   };
 in pkgs.runCommand "chronolog-dot" {
-  nativeBuildInputs = [ pkgs.nodejs_24 pkgs.gnutar pkgs.gzip ];
+  nativeBuildInputs = [ pkgs.nodejs_24 pkgs.gnutar pkgs.gzip pkgs.python3 ];
 } ''
-  mkdir -p node_modules/binaryen scripts "$out"
+  mkdir -p node_modules/binaryen scripts packages/specialty/notices "$out"
   tar xzf ${binaryen} --strip-components=1 -C node_modules/binaryen
   cp ${../../scripts/build-dot.mjs} scripts/build-dot.mjs
+  cp ${../../scripts/package_notices.py} scripts/package_notices.py
+  cp ${./notices/dot.txt} packages/specialty/notices/dot.txt
   node scripts/build-dot.mjs ${graphviz}
-  cp packages/specialty/artifacts/dot.wasm "$out/"
-  (cd "$out" && sha256sum dot.wasm > SHA256SUMS)
+  cp packages/specialty/artifacts/{dot.wasm,dot.lib.zip} "$out/"
+  (cd "$out" && sha256sum dot.wasm dot.lib.zip > SHA256SUMS)
 ''
