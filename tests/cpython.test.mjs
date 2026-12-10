@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore, parseCasRef, putPackageDag, putTreeDag } from '@chronolog/records'
-import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
+import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
+import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { lockEnv, applyEnv } from '../packages/wasm-os/src/env.mjs'
+import { executeWasiProcV3, seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { CPYTHON_WASI, putCPythonWasiPackage } from '../packages/wasm-os/src/cpython.mjs'
 
 test('CPython builder checks its pinned digest before opening the ZIP or invoking a compiler', async () => {
@@ -47,4 +50,50 @@ test('CPython imports from the immutable stdlib and a separate library mount, th
   assert.equal(result.output.stdout, '{"total": 4950}\n')
   assert.deepEqual(result.output.commands, [])
   assert.deepEqual(await run(), result)
+})
+
+// Exercise the real shell's default 500M ceiling and the durable drive, in
+// addition to the direct descriptor above with its higher source-only budget.
+test('a locked CPython command reads CSV and commits JSON to the signed drive', {
+  skip: file && process.env.CPYTHON_PRECOMPILE === '1' ? false : 'Requires CPYTHON_WASI_ZIP and CPYTHON_PRECOMPILE=1',
+}, async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const identity = createLogIdentity({ accountId: 'dev' })
+  const genesis = await createLog(host, {
+    creator: identity,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'], order: 'arrival' }],
+  })
+  const app = await LogApplicationSession.open({
+    genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
+    derive: { policy: { mode: 'execute' }, attest: false },
+  })
+  t.after(() => app.close())
+  await app.sync()
+  const imports = await seedStandardModules(app.cas)
+  const bound = await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })
+  assert.equal(bound.ok, true)
+  await app.sync()
+  await createOs(app, { name: 'dev' })
+  const lock = await lockEnv({
+    format: 'chronolog-env/v1',
+    packages: { python3: 'cpython:' + CPYTHON_WASI.version },
+    seeds: {
+      '/mnt/data.csv': 'id,qty\n"a,b",3\nc,4\n',
+      '/mnt/report.py': [
+        'import csv, json, chronolog',
+        'with open("/mnt/data.csv", newline="") as source:',
+        '    rows = list(csv.DictReader(source))',
+        'report = {"ids": [row["id"] for row in rows], "qty": sum(int(row["qty"]) for row in rows)}',
+        'chronolog.write_file("/mnt/out.json", json.dumps(report))',
+      ].join('\n'),
+    },
+  }, { cas: app.cas, cpython: { archive: await readFile(file), precompile: true } })
+  assert.equal((await applyEnv(app, { lock })).changed, true)
+  const report = await runOnOs(app, { name: 'dev', cmd: 'python3 /mnt/report.py' })
+  assert.equal(report.result?.exitCode, 0, report.result?.stderr ?? report.code)
+  assert.equal(report.ephemeral, false)
+  assert.equal((await applyEnv(app, { lock })).changed, false)
+  const read = await runOnOs(app, { name: 'dev', cmd: 'cat out.json' })
+  assert.equal(read.result?.exitCode, 0, read.result?.stderr ?? read.code)
+  assert.deepEqual(JSON.parse(read.result.stdout), { ids: ['a,b', 'c'], qty: 7 })
 })
