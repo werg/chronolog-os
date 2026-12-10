@@ -469,7 +469,12 @@ export async function stepProc(app, {
  * Sleeping daemons with empty inboxes and future (or null) deadlines consume ZERO CPU.
  */
 export async function listDueProcs(app, { topic = 'procs', nowMs = Date.now() } = {}) {
+  return (await inspectSchedule(app, topic, nowMs)).due
+}
+
+async function inspectSchedule(app, topic, nowMs) {
   const state = await app.query(topic, { query: 'list', arguments: {} })
+  let deadline = Infinity
   const procs = state && typeof state.procs === 'object' && state.procs !== null ? Object.values(state.procs) : []
   const due = []
   for (const p of procs) {
@@ -482,16 +487,22 @@ export async function listDueProcs(app, { topic = 'procs', nowMs = Date.now() } 
       if (p.httpRequest) continue
       if (Array.isArray(p.inbox) && p.inbox.length > 0) {
         due.push({ pid: p.pid, reason: 'inbox', proc: p })
-      } else if (typeof p.nextDeadlineMs === 'number' && p.nextDeadlineMs <= nowMs) {
-        due.push({ pid: p.pid, reason: 'deadline', proc: p })
+      } else if (Number.isSafeInteger(p.nextDeadlineMs)) {
+        if (p.nextDeadlineMs <= nowMs) due.push({ pid: p.pid, reason: 'deadline', proc: p })
+        else deadline = Math.min(deadline, p.nextDeadlineMs)
       }
     }
   }
-  return due
+  return { due, deadline }
 }
 
 /** Step all currently due processes once; returns `{ stepped, idle }`. */
-export async function stepDueProcesses(app, {
+export async function stepDueProcesses(app, options = {}) {
+  const { stepped, idle } = await runQuantum(app, options)
+  return { stepped, idle }
+}
+
+async function runQuantum(app, {
   topic = 'procs',
   domain = 'os',
   drive = null,
@@ -500,7 +511,7 @@ export async function stepDueProcesses(app, {
   maxSteps = 16,
 } = {}) {
   if (typeof app.sync === 'function') await app.sync()
-  const due = await listDueProcs(app, { topic, nowMs })
+  const { due, deadline } = await inspectSchedule(app, topic, nowMs)
   const stepped = []
   for (const item of due.slice(0, maxSteps)) {
     const after = await stepProc(app, { topic, domain, drive, pid: item.pid, attest,
@@ -510,63 +521,99 @@ export async function stepDueProcesses(app, {
   if (stepped.length > 0 && attest === 'deferred' && typeof app.session?.publishAttestations === 'function') {
     await app.session.publishAttestations()
   }
-  return { stepped, idle: stepped.length === 0 }
+  return { stepped, idle: stepped.length === 0, deadline }
 }
 
 /**
  * Create a reactive sleep-at-zero-cost driver for a `chronolog/proc-tree` topic.
  * Call `tick()` deterministically in tests, or `start()` / `stop()` for a live daemon host.
+ * An app with live sync needs no periodic driver timer. Provide pollMs for
+ * offline sessions that must pull remote writes or for legacy hosts.
  */
 export function createProcTreeDriver(app, {
   topic = 'procs',
   domain = 'os',
   drive = null,
-  pollMs = 200,
+  pollMs = typeof app.onChange === 'function' ? null : 200,
   attest = 'deferred',
   now = () => Date.now(),
   onStep = null,
   onError = null,
 } = {}) {
+  if (pollMs !== null && (!Number.isSafeInteger(pollMs) || pollMs <= 0 || pollMs > 0x7fffffff)) {
+    throw new Error('PROC_INVALID_INTERVAL')
+  }
   let timer = null
+  let unsubscribe = null
+  let active = false
   let running = false
+  let dirty = false
   let ticks = 0
   let totalSteps = 0
+
+  function schedule(delay) {
+    clearTimeout(timer)
+    timer = null
+    if (!active || !Number.isFinite(delay)) return
+    // Node otherwise wraps a long sleep around to a 1 ms timeout.
+    timer = setTimeout(() => {
+      timer = null
+      void tick().catch(err => { if (!onError) console.error(err) })
+    }, Math.min(0x7fffffff, Math.max(0, delay)))
+    timer.unref?.()
+  }
+
+  function changed(event) {
+    if (!active || (event?.changedTopics && !event.changedTopics.includes(topic))) return
+    if (running) dirty = true
+    else schedule(0)
+  }
 
   async function tick() {
     if (running) return { stepped: [], idle: true }
     running = true
+    dirty = false
+    clearTimeout(timer)
+    timer = null
+    let next = Infinity
     try {
       ticks++
-      const res = await stepDueProcesses(app, { topic, domain, drive, nowMs: now(), attest })
-      totalSteps += res.stepped.length
-      if (res.stepped.length > 0 && onStep) onStep(res.stepped)
-      return res
+      const { stepped, idle, deadline } = await runQuantum(app, { topic, domain, drive, nowMs: now(), attest })
+      totalSteps += stepped.length
+      // A yielded process or another batch may be ready. Re-read after
+      // advancing instead of scheduling from a pre-step snapshot.
+      next = idle ? deadline : 0
+      if (!idle && onStep) onStep(stepped)
+      return { stepped, idle }
     } catch (err) {
       if (onError) onError(err)
       else throw err
       return { stepped: [], idle: true, error: err }
     } finally {
       running = false
+      if (active) schedule(dirty ? 0 : Math.min(pollMs ?? Infinity, next - now()))
     }
   }
 
   function start() {
-    if (timer !== null) return
-    timer = setInterval(() => { void tick() }, pollMs)
-    if (typeof timer.unref === 'function') timer.unref()
+    if (active) return
+    unsubscribe = app.onChange?.(changed)
+    active = true
+    changed()
   }
 
   function stop() {
-    if (timer !== null) {
-      clearInterval(timer)
-      timer = null
-    }
+    active = false
+    clearTimeout(timer)
+    timer = null
+    unsubscribe?.()
+    unsubscribe = null
   }
 
   return {
     tick,
     start,
     stop,
-    stats: () => ({ ticks, totalSteps, active: timer !== null }),
+    stats: () => ({ ticks, totalSteps, active }),
   }
 }
