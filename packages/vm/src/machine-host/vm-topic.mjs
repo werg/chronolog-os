@@ -43,8 +43,13 @@
 //!   the fact's `applyFrom` part on each applies them, so the command and all its writes are one
 //!   atomic fact. A write to a topic it did not declare rejects it (`vm:undeclared_write`).
 //! - `promote { session }`: the session's machine becomes the image (say, after installing packages).
-//! - `image { machine }`: replace the image.
-//! - `end { session }`: drop a session.
+//!   An administrator's (`vm:admin_only`): it changes the machine everyone starts from.
+//! - `image { machine }`: replace the image (an administrator's).
+//! - `end { session }`: drop a session (its owner's, or an administrator's).
+//!
+//! A session is its creator's (`owner`: their principal): only they run in it (`vm:not_your_session`),
+//! so a session named after a person is their own machine on the shared computer, needing no
+//! binding of its own. Administrators are the log's (`ctx.can('administrator', author)`).
 //!
 //! Binding config (`vmTopicConfig`): `derive.descriptors` (the machine host); optionally `owners`,
 //! who may write at all (`[{ account } | { key }]`: a signer's account, or its key as lowercase hex;
@@ -81,6 +86,9 @@ const isStringMap = v => !!v && typeof v === 'object' && !Array.isArray(v) && Ob
 export function signerPrincipal(tx) {
   return guestPrincipal(typeof tx.account === 'string' && tx.account !== '' ? tx.account : tx.author)
 }
+
+/** Whether the fact's signer administers the log (a binding without a role check: everyone). */
+const isAdmin = (tx, ctx) => typeof ctx?.can !== 'function' || ctx.can('administrator', tx.author) === true
 
 /** Whether the binding lets this fact's signer write (`config.owners`; absent: everyone). */
 function mayWrite(tx, ctx) {
@@ -162,6 +170,7 @@ function run(state, input, tx, ctx) {
     if (requires.step !== (current?.step ?? 0)) return { ok: false, code: 'vm:precondition_failed' }
   }
   const principal = signerPrincipal(tx)
+  if (current !== null && current.owner !== undefined && current.owner !== principal) return { ok: false, code: 'vm:not_your_session' }
   const shared = sharedAccounts(ctx)
   let { accounts, nextUid } = shared ?? state
   if (accounts[principal] === undefined) {
@@ -187,7 +196,7 @@ function run(state, input, tx, ctx) {
   const staged = out.writes ?? {}
   const undeclared = Object.keys(staged).find(t => !writes.includes(t))
   if (undeclared !== undefined) return { ok: false, code: 'vm:undeclared_write', detail: undeclared }
-  const sessions = session === null ? state.sessions : { ...state.sessions, [session]: { machine: out.machine, step: (current?.step ?? 0) + 1 } }
+  const sessions = session === null ? state.sessions : { ...state.sessions, [session]: { machine: out.machine, step: (current?.step ?? 0) + 1, owner: current?.owner ?? principal } }
   const ran = { ...(command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }), ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) }
   return {
     ok: true,
@@ -233,12 +242,16 @@ export default {
       return { ok: true, state: { ...state, ...added, driveOutput: null, staged: null } }
     }
     if (action === 'image') {
+      if (!isAdmin(tx, ctx)) return { ok: false, code: 'vm:admin_only' }
       if (!isMachine(input.machine)) return { ok: false, code: 'vm:invalid_machine' }
       return { ok: true, state: { ...state, image: input.machine, driveOutput: null, staged: null } }
     }
     if (action === 'promote' || action === 'end') {
       const s = typeof input.session === 'string' ? state.sessions[input.session] : undefined
       if (s === undefined) return { ok: false, code: 'vm:unknown_session' }
+      if (action === 'promote' ? !isAdmin(tx, ctx) : (s.owner !== undefined && s.owner !== signerPrincipal(tx) && !isAdmin(tx, ctx))) {
+        return { ok: false, code: action === 'promote' ? 'vm:admin_only' : 'vm:not_your_session' }
+      }
       const { [input.session]: _gone, ...rest } = state.sessions
       return { ok: true, state: { ...state, ...(action === 'promote' ? { image: s.machine } : { sessions: rest }), driveOutput: null, staged: null } }
     }
