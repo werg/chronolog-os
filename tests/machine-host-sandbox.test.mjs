@@ -87,6 +87,7 @@ test('machine host in the sandbox: one command on the canonical machine against 
       const lazy = new Proxy(cas, {
         get(target, prop) {
           if (prop === 'getSync') return (h, partition) => (hidden.has(h) ? null : target.getSync(h, partition))
+          if (prop === 'getSyncView') return (h, partition) => (hidden.has(h) ? null : target.getSyncView(h, partition))
           if (prop === 'hasSync') return (h, partition) => !hidden.has(h) && target.hasSync(h, partition)
           if (prop === 'ensureLoaded') {
             return async (h, partition, opts = {}) => {

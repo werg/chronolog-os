@@ -21,6 +21,7 @@
 
 import { open } from 'chronolog:machine'
 import { sha256 } from 'chronolog:crypto'
+import { get as casGet, put as casPut } from 'chronolog:cas'
 import { vfsComponent } from 'chronolog/vfs'
 import { Drive, readsHold } from './drive.mjs'
 import { bootMachine, runCommand } from './run.mjs'
@@ -30,6 +31,24 @@ import { LogPort, logReadsHold } from './log-port.mjs'
 export const MACHINE_STATE_FORMAT = 'chronolog-machine/v1'
 const digest = s => sha256(s)
 
+function hexToBytes(hex) {
+  const out = new Uint8Array(hex.length >>> 1)
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  return out
+}
+
+const casPort = {
+  get(hash) {
+    const raw = casGet(hash)
+    if (typeof raw !== 'string') return null
+    const parsed = JSON.parse(raw)
+    return typeof parsed?.bytesHex === 'string' ? hexToBytes(parsed.bytesHex) : null
+  },
+  put(bytes, links = []) {
+    return casPut(bytes instanceof Uint8Array ? Array.from(bytes) : bytes, links)
+  },
+}
+
 /** One machine command (see the module comment). */
 export function runMachine({ inputs, context, emulator }, ctx) {
   if (inputs.boot) return bootImage({ inputs, context, emulator }, ctx)
@@ -37,7 +56,7 @@ export function runMachine({ inputs, context, emulator }, ctx) {
   const m = open({ emulator, snapshot: from.snapshot, ramRoot: from.ramRoot, ramSize: from.ramSize, profile: from.profile ?? 1 })
   try {
     const drive = new Drive({ vfs: vfsComponent, state: context.drive, digest, author: inputs.author, timeMs: inputs.timeMs, opId: inputs.opId })
-    const log = new LogPort({ query: (topic, input) => ctx.query(topic, input), writes: inputs.writes ?? [], digest })
+    const log = new LogPort({ query: (topic, input) => ctx.query(topic, input), writes: inputs.writes ?? [], digest, cas: casPort })
     const out = runCommand({ machine: m, drive, users: context.users, log, device: from.device ?? null, command: inputs.command, timeMs: inputs.timeMs, maxCycles: inputs.maxCycles })
     const reads = { ...drive.readSet(), users: out.users, log: log.reads }
     if (out.rejected !== undefined) return { output: { rejected: out.rejected, cycles: out.cycles }, reads }

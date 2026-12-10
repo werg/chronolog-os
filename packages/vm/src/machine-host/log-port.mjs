@@ -12,17 +12,18 @@
 //!   A read of a topic after this command wrote it is refused: it would not see the write.
 //! A command's output depends on nothing else: there are no other control files.
 
-import { utf8Decode, utf8Encode } from './bytes.mjs'
+import { base64Decode, base64Encode, utf8Decode, utf8Encode } from './bytes.mjs'
 import { isReadStatement, renderRows, ROW_FORMATS, SqlError, sqlErrorFrom } from './sql-text.mjs'
 
 /** The control files under `/chronolog` a command may open (`<dir>/<name>`). */
 export const CONTROL_FILES = Object.freeze({
   log: ['query'],
   db: ['exec', 'query', 'sql'],
+  source: ['blob', 'push', 'put-blob', 'query'],
 })
 
 export const isControlPath = path => {
-  const m = /^\/chronolog\/([a-z]+)\/([a-z]+)$/u.exec(path)
+  const m = /^\/chronolog\/([a-z]+)\/([a-z-]+)$/u.exec(path)
   return m !== null && CONTROL_FILES[m[1]]?.includes(m[2]) === true
 }
 
@@ -34,6 +35,8 @@ export function canonical(v) {
 }
 
 const SQL_TOPIC_RE = /^db(\/[A-Za-z0-9_.-]+)?$/u
+const SOURCE_TOPIC_RE = /^source(\/[A-Za-z0-9_.-]+)?$/u
+const HEX64_RE = /^[0-9a-f]{64}$/u
 const reply = v => utf8Encode(`${JSON.stringify(v)}\n`)
 const refusal = (code, error) => reply({ ok: false, code, error })
 
@@ -51,10 +54,11 @@ export class LogPort {
    * `query(topic, input)`: the log as the command's fact sees it (null: this run has no log).
    * `writes`: the topics the command declared it writes. `digest`: string -> hex.
    */
-  constructor({ query = null, writes = [], digest }) {
+  constructor({ query = null, writes = [], digest, cas = null }) {
     this.query = query
     this.writes = new Set(writes)
     this.digest = digest
+    this.cas = cas
     this.reads = [] // [{ topic, query, answer }]
     this.seen = new Set()
     this.staged = {} // topic -> [{ command, arguments }]
@@ -87,7 +91,50 @@ export class LogPort {
       if (out.error !== undefined) return refusal(out.error.includes('UNKNOWN_TOPIC') ? 'UNKNOWN_TOPIC' : 'QUERY_FAILED', out.error)
       return reply({ ok: true, value: out.value })
     }
+    if (path.startsWith('/chronolog/source/')) return this.#source(path, req)
     return this.#sql(path, req)
+  }
+
+  #source(path, req) {
+    if (path === '/chronolog/source/query') {
+      const topic = typeof req.topic === 'string' && req.topic !== '' ? req.topic : 'source'
+      if (!SOURCE_TOPIC_RE.test(topic)) return refusal('source:invalid_topic', `${topic} is not a source topic`)
+      if (this.staged[topic] !== undefined) return refusal('vm:read_after_write', `${topic} was written by this command: a read would not see the write`)
+      const out = this.#ask(topic, req.query ?? null)
+      if (out.error !== undefined) return refusal(out.error.includes('UNKNOWN_TOPIC') ? 'UNKNOWN_TOPIC' : 'QUERY_FAILED', out.error)
+      return reply({ ok: true, value: out.value })
+    }
+    if (path === '/chronolog/source/blob') {
+      if (this.cas === null) return refusal('source:cas_unavailable', 'CAS is not available in this run')
+      const hash = typeof req.hash === 'string' ? req.hash : ''
+      if (!HEX64_RE.test(hash)) return refusal('source:invalid_hash', 'hash must be 64 lowercase hex characters')
+      const bytes = this.cas.get(hash)
+      if (bytes === null) return refusal('source:blob_not_found', `blob ${hash} not found`)
+      return reply({ ok: true, bytesB64: base64Encode(bytes) })
+    }
+    if (path === '/chronolog/source/put-blob') {
+      if (this.cas === null) return refusal('source:cas_unavailable', 'CAS is not available in this run')
+      if (typeof req.bytesB64 !== 'string') return refusal('source:invalid_input', 'bytesB64 must be a base64 string')
+      const links = Array.isArray(req.links) ? req.links : []
+      if (!links.every(h => typeof h === 'string' && HEX64_RE.test(h))) return refusal('source:invalid_links', 'links must be 64-hex hashes')
+      const bytes = base64Decode(req.bytesB64)
+      const hash = this.cas.put(bytes, links)
+      return reply({ ok: true, hash, bytes: bytes.byteLength })
+    }
+    if (path === '/chronolog/source/push') {
+      const topic = typeof req.topic === 'string' && req.topic !== '' ? req.topic : 'source'
+      if (!SOURCE_TOPIC_RE.test(topic)) return refusal('source:invalid_topic', `${topic} is not a source topic`)
+      if (!this.writes.has(topic)) {
+        return refusal('vm:undeclared_write', `this command does not write ${topic}: declare it (runOnMachine writes: ['${topic}'])`)
+      }
+      const action = req.action === 'deleteRef' ? 'deleteRef' : 'push'
+      const args = { ...req }
+      delete args.topic
+      delete args.action
+      ;(this.staged[topic] ??= []).push({ command: action, arguments: args })
+      return reply({ ok: true, staged: true })
+    }
+    return refusal('chronolog:bad_request', `unknown source control file ${path}`)
   }
 
   #sql(path, req) {

@@ -10,6 +10,7 @@
 //! The interactive SQL shell (`chronolog sql` on a terminal) is a small bash script with readline,
 //! `chronolog-sql-shell`, that calls this binary per statement.
 
+mod git_remote;
 mod nscd;
 
 use serde_json::{json, Value};
@@ -60,13 +61,13 @@ const SQL_SHELL: &str = "/usr/local/libexec/chronolog-sql-shell";
 const HIDDEN: &str = "name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_%' ESCAPE '\\'";
 
 /// A failed command: `Error: <message> [<code>]`, exit 1; a usage error exits 2.
-struct Fail {
-    code: String,
-    message: String,
-    exit: u8,
+pub(crate) struct Fail {
+    pub(crate) code: String,
+    pub(crate) message: String,
+    pub(crate) exit: u8,
 }
 
-fn fail(code: &str, message: impl Into<String>) -> Fail {
+pub(crate) fn fail(code: &str, message: impl Into<String>) -> Fail {
     Fail { code: code.into(), message: message.into(), exit: 1 }
 }
 
@@ -74,7 +75,7 @@ fn usage_error(message: impl Into<String>) -> Fail {
     Fail { code: String::new(), message: message.into(), exit: 2 }
 }
 
-type Res<T> = Result<T, Fail>;
+pub(crate) type Res<T> = Result<T, Fail>;
 
 fn mount() -> String {
     env::var("CHRONOLOG_MOUNT").unwrap_or_else(|_| "/mnt".into())
@@ -101,7 +102,7 @@ fn rpc(rel: &str, request: &[u8]) -> Res<Vec<u8>> {
 }
 
 /// A JSON control file: the answer when it says `ok`, else its `code` and `error`.
-fn rpc_json(rel: &str, request: &Value) -> Res<(Value, String)> {
+pub(crate) fn rpc_json(rel: &str, request: &Value) -> Res<(Value, String)> {
     let raw = rpc(rel, request.to_string().as_bytes())?;
     let text = String::from_utf8_lossy(&raw).trim_end().to_string();
     let answer: Value = serde_json::from_str(&text)
@@ -329,6 +330,7 @@ fn run(args: &[String]) -> Res<u8> {
             Ok(0)
         }
         "nscd" => nscd::cmd_nscd(&mount(), rest).map_err(|e| fail("chronolog:nscd", e.to_string())),
+        "git-remote" => git_remote::cmd_git_remote(rest),
         "help" | "-h" | "--help" => {
             print!("{USAGE}");
             Ok(0)
@@ -341,8 +343,15 @@ fn run(args: &[String]) -> Res<u8> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
-    match run(&args) {
+    let mut raw_args = env::args();
+    let argv0 = raw_args.next().unwrap_or_default();
+    let args: Vec<String> = raw_args.collect();
+    let outcome = if argv0.ends_with("git-remote-chronolog") {
+        git_remote::cmd_git_remote(&args)
+    } else {
+        run(&args)
+    };
+    match outcome {
         Ok(code) => ExitCode::from(code),
         Err(f) => {
             if f.code.is_empty() {

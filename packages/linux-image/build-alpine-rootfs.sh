@@ -47,6 +47,7 @@ rm -rf "$ROOT/usr/share/doc" "$ROOT/usr/share/man" "$ROOT/var/cache/apk"/* "$ROO
 # Guest `chronolog` command (static binary: ~90 ms a call even emulated), its readline SQL shell and
 # the `chronolog` Python module, all over the /mnt/chronolog control files
 install -D -m 0755 /cli/chronolog "$ROOT/usr/local/bin/chronolog"
+ln -sf /usr/local/bin/chronolog "$ROOT/usr/local/bin/git-remote-chronolog"
 install -D -m 0755 /src/chronolog-sql-shell.sh "$ROOT/usr/local/libexec/chronolog-sql-shell"
 PYSITE="$(ls -d "$ROOT"/usr/lib/python3.*/site-packages | head -n1)"
 cp /src/chronolog.py "$PYSITE/chronolog.py"
@@ -66,7 +67,6 @@ cat << "INIT_EOF" > "$ROOT/init"
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export HOME=/root
 export TERM=xterm-256color
-export SSH_AUTH_SOCK=/run/chronolog-ssh-agent.sock
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
@@ -84,7 +84,7 @@ if [ -f /mnt/chronolog/utc ]; then
   EPOCH="$(cut -d" " -f1 /mnt/chronolog/utc)"
   date -u -s "@$EPOCH" >/dev/null 2>&1 || true
 fi
-# Start chronolog-execd (AF_VSOCK port 2000 + /run/chronolog-ssh-agent.sock proxy) in background
+# Start chronolog-execd (AF_VSOCK port 2000) in background
 if [ -x /usr/local/bin/chronolog-execd ]; then
   /usr/local/bin/chronolog-execd >/tmp/execd.log 2>&1 &
 fi
