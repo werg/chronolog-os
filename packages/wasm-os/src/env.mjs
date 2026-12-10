@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
 import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/records'
 import { channelResolver } from './channels.mjs'
-import { resolveNpm, resolveWheel, validMember } from './imports.mjs'
+import { download, resolveNpm, resolveWheel, validMember } from './imports.mjs'
 export { importNpmTarballToCas } from './imports.mjs'
 import { assertMount } from './converge.mjs'
 export { diffEnv, applyEnv } from './converge.mjs'
@@ -178,43 +178,36 @@ export async function importOciWasmToCas(cas, {
   version = null,
   fetchFn = globalThis.fetch,
 } = {}) {
-  const clean = imageRef.replace(/^oci:\/\//u, '')
-  const [repoPart, tag = 'latest'] = clean.split(':')
-  const firstSlash = repoPart.indexOf('/')
-  if (firstSlash <= 0) throw new Error(`OCI_REF_INVALID:${imageRef}`)
-  const registry = repoPart.slice(0, firstSlash)
-  const repository = repoPart.slice(firstSlash + 1)
-  const manifestUrl = `https://${registry}/v2/${repository}/manifests/${tag}`
-  const mRes = await fetchFn(manifestUrl, {
-    headers: {
-      Accept: 'application/vnd.oci.image.manifest.v1+json, application/vnd.wasm.config.v0+json',
-    },
-  })
-  if (!mRes.ok) throw new Error(`OCI_MANIFEST_HTTP_${mRes.status}:${manifestUrl}`)
-  const manifest = await mRes.json()
-  const layers = Array.isArray(manifest.layers) ? manifest.layers : []
-  const wasmLayer = layers.find(l => typeof l.mediaType === 'string' && l.mediaType.includes('wasm')) ?? layers[0]
-  if (!wasmLayer || typeof wasmLayer.digest !== 'string' || !wasmLayer.digest.startsWith('sha256:')) {
-    throw new Error(`OCI_WASM_LAYER_MISSING:${imageRef}`)
-  }
-  const expectedSha = wasmLayer.digest.slice('sha256:'.length).toLowerCase()
-  const blobUrl = `https://${registry}/v2/${repository}/blobs/${wasmLayer.digest}`
-  const bRes = await fetchFn(blobUrl)
-  if (!bRes.ok) throw new Error(`OCI_BLOB_HTTP_${bRes.status}:${blobUrl}`)
-  const wasmBytes = new Uint8Array(await bRes.arrayBuffer())
+  const match = /^(?:oci:\/\/)?([a-zA-Z0-9.-]+(?::\d{1,5})?)\/([a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*)(?::([\w][\w.-]{0,127})|@(sha256:[a-f0-9]{64}))?$/u.exec(imageRef)
+  if (!match) throw new Error('OCI_REF_INVALID:' + imageRef)
+  const [, registry, repository, tag, pinned] = match
+  const base = 'https://' + registry + '/v2/' + repository
+  const bytes = await download(base + '/manifests/' + (pinned ?? tag ?? 'latest'), (url, init) =>
+    fetchFn(url, { ...init, headers: { Accept: 'application/vnd.oci.image.manifest.v1+json' } }), 4 * 1024 * 1024)
+  const manifestDigest = 'sha256:' + sha256Hex(bytes)
+  if (pinned && manifestDigest !== pinned) throw new Error('OCI_MANIFEST_DIGEST_MISMATCH')
+  const manifest = JSON.parse(bytes)
+  const layers = Array.isArray(manifest.layers) ? manifest.layers.filter(l =>
+    ['application/vnd.wasm.content.layer.v1+wasm', 'application/wasm', 'application/vnd.module.wasm.content.layer.v1+wasm'].includes(l.mediaType)) : []
+  const [layer] = layers
+  if (manifest.schemaVersion !== 2 || layers.length !== 1 || !/^sha256:[a-f0-9]{64}$/u.test(layer.digest) ||
+      !Number.isSafeInteger(layer.size) || layer.size <= 0 || layer.size > 64 * 1024 * 1024) throw new Error('OCI_WASM_LAYER_INVALID')
+  const expectedSha = layer.digest.slice('sha256:'.length)
+  const wasmBytes = await download(base + '/blobs/' + layer.digest, fetchFn, layer.size)
   const actualSha = sha256Hex(wasmBytes)
   if (actualSha !== expectedSha) {
     throw new Error(`OCI_DIGEST_MISMATCH:expected=${expectedSha}:actual=${actualSha}`)
   }
+  if (wasmBytes.length !== layer.size || !WebAssembly.validate(wasmBytes)) throw new Error('OCI_INVALID_WASM')
   const pkgName = name ?? repository.split('/').pop()
-  const pkgVer = version ?? tag
+  const pkgVer = version ?? tag ?? (pinned ? pinned.slice(7) : 'latest')
   const stored = await putWasiToolPackage(cas, {
     name: pkgName,
     version: pkgVer,
     wasmBytes,
     description: `OCI Wasm artifact ${imageRef} (sha256:${actualSha.slice(0, 12)})`,
   })
-  return { ...stored, sha256: actualSha, digest: wasmLayer.digest }
+  return { ...stored, sha256: actualSha, digest: layer.digest, manifestDigest }
 }
 
 /**
@@ -314,7 +307,7 @@ export async function lockEnv(manifest, {
     }
     if (spec.startsWith('oci://')) {
       const pkg = await importOciWasmToCas(cas, { imageRef: spec, name: mountName, fetchFn })
-      lockedPackages[mountName] = { ref: pkg.ref, source: spec, digest: pkg.digest, version: pkg.manifest.version }
+      lockedPackages[mountName] = { ref: pkg.ref, source: spec, digest: pkg.digest, manifestDigest: pkg.manifestDigest, version: pkg.manifest.version }
     } else if (spec.startsWith('pypi:')) {
       const match = /^pypi:([^=]+)==([^=]+)$/u.exec(spec)
       if (!match) throw new Error('PYPI_EXACT_VERSION_REQUIRED')
@@ -343,5 +336,7 @@ export async function lockEnv(manifest, {
     ...(manifest.sql !== undefined ? { sql: manifest.sql } : {}),
     ...(manifest.daemons !== undefined ? { daemons: manifest.daemons } : {}),
     ...(manifest.policy !== undefined || Object.keys(policy).length ? { policy } : {}),
+    // Library paths and egress alone must never clear an existing write or fuel ceiling.
+    ...(manifest.policy === undefined && Object.keys(policy).length ? { mergePolicy: true } : {}),
   }
 }
