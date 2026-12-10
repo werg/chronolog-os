@@ -37,6 +37,7 @@
     "./fork": "./src/fork.mjs",
     "./proc-tree": "./src/proc-tree.mjs",
     "./registry": "./src/registry.mjs",
+    "./core": "./src/core.mjs",
     "./channels": "./src/channels.mjs",
     "./imports": "./src/imports.mjs",
     "./env": "./src/env.mjs",

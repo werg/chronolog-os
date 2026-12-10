@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/peer-session/kernel'
+import { presets, publishCore } from '../packages/core/publish.mjs'
+import { putWasiToolPackage, createPackageRegistry } from '../packages/wasm-os/src/registry.mjs'
+import { resolveCoreLock, verifyCoreLock } from '../packages/wasm-os/src/core.mjs'
+import { runCli } from '../packages/wasm-os/src/cli.mjs'
+
+test('Core signs exact preset locks, mirrors shared nodes once and checks trust and revocation', { timeout: 90000 }, async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const identity = createLogIdentity({ accountId: 'core' })
+  const genesis = await createLog(host, {
+    creator: identity,
+    domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'], order: 'arrival' }],
+  })
+  const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
+  t.after(() => app.close())
+  await app.sync()
+  await createPackageRegistry(app)
+  const releases = {}
+  const wasmBytes = await readFile(new URL('../packages/wasm-os/artifacts/jq.wasm', import.meta.url))
+  for (const name of presets.web) {
+    const { ref } = await putWasiToolPackage(app.cas, { name, version: '1.0.0', wasmBytes })
+    releases[name] = { ref, version: '1.0.0' }
+  }
+  await assert.rejects(publishCore(app, { releases }), /CORE_PACKAGE_MISSING/)
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const seen = new Set()
+  const mirror = { async pushSubgraph(root, nodes) {
+    assert.equal(root, nodes[0].hash)
+    for (const { hash, bytes } of nodes) {
+      assert.equal(seen.has(hash), false)
+      seen.add(hash)
+      await cas.putRaw(hash, bytes, 'public')
+    }
+    return true
+  } }
+  const { locks, published } = await publishCore(app, { releases, mirror, selected: ['web'] })
+  assert.deepEqual(published, presets.web)
+  assert.ok(await cas.get(parseCasRef(locks.web.lock.packages.js.ref), 'public'))
+  assert.deepEqual((await publishCore(app, { releases, selected: ['web'] })).published, [])
+  const core = { app, locks, publisher: app.publicKeyHex, logId: app.logId, preset: 'web' }
+  assert.throws(() => verifyCoreLock(locks.web, { ...core, logId: 'elsewhere' }), /UNTRUSTED/)
+  const changed = structuredClone(locks.web)
+  delete changed.lock.packages.jq
+  assert.throws(() => verifyCoreLock(changed, core), /UNTRUSTED/)
+  const dir = await mkdtemp(join(tmpdir(), 'core-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const args = ['--manifest', join(dir, 'env'), '--lock', join(dir, 'lock'), '--store', join(dir, 'cas')]
+  await runCli(['env', 'init', '--preset', 'web', '--channel', 'core', ...args])
+  await assert.rejects(runCli(['env', 'lock', ...args]), /CORE_CHANNEL_REQUIRED/)
+  const actual = await runCli(['env', 'lock', ...args], { openSession: () => ({ core }) })
+  assert.deepEqual(actual, locks.web.lock)
+  const op = await app.submit({ domain: 'registry', updates: [{
+    topic: 'packages', command: 'revoke', input: { command: 'revoke', arguments: { name: 'js', version: '1.0.0' } },
+  }] })
+  await app.sync()
+  assert.equal((await op.finalized()).outcome, 'accepted')
+  await assert.rejects(resolveCoreLock(locks.web, { ...core, cas }), /REVOKED|NOT_FOUND/)
+})
