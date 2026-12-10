@@ -12,6 +12,14 @@ const PAGE_MISSING = -2
 const MISSING = Symbol('missing')
 const PAGE_SIZE = 65536
 
+/** The reactor refused this device input without consuming it. Retry the same bytes once the node is held. */
+export class DevicePageMissing extends Error {
+  constructor(hash) {
+    super(`MACHINE_DEVICE_PAGE_MISSING:${hash}`)
+    this.hash = hash
+  }
+}
+
 /**
  * One machine instance. `snapshot` is a device snapshot (RAM excluded; empty for a fresh machine),
  * `ramRoot` the complete RAM image's page root (null: all zero). `usage` counts what the machine
@@ -132,11 +140,22 @@ export class ReactorMachine {
   }
 
   read9pRequest() { return this._out(this.x.cm_9p_request()) }
-  complete9p(resp) {
-    const rc = this._withInput(resp, (p, n) => this.x.cm_9p_complete(p, n))
-    if (rc !== 0) throw new Error('MACHINE_9P_NOT_PENDING')
+  _deviceResult(rc, failure) {
+    if (rc === PAGE_MISSING && this.missingHash) throw new DevicePageMissing(this.missingHash)
+    if (rc === -3) throw new Error('MACHINE_DEVICE_PAGE_LOST')
+    if (rc !== 0) throw new Error(failure)
   }
-  vsockPushRx(pkt) { this._withInput(pkt, (p, n) => this.x.cm_vsock_push(p, n)) }
+  complete9p(resp) {
+    this.missingHash = null
+    const rc = this._withInput(resp, (p, n) => this.x.cm_9p_complete(p, n))
+    this._deviceResult(rc, 'MACHINE_9P_NOT_PENDING')
+  }
+  vsockPushRx(pkt) {
+    this.missingHash = null
+    const rc = this._withInput(pkt, (p, n) => this.x.cm_vsock_push(p, n))
+    // Reactors predating resumable page faults returned void here.
+    if (rc !== undefined) this._deviceResult(rc, 'MACHINE_VSOCK_PUSH_FAILED')
+  }
   vsockDrainTx() {
     const buf = this._out(this.x.cm_vsock_drain())
     const out = []
