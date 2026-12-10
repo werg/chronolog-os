@@ -6,11 +6,14 @@
 //! the command found it. Open-unlinked files (orphans), fids and locks outlive the command: they are
 //! device state, carried in the machine's checkpoint (`exportState` / `restoreState`).
 //!
-//! The only synthetic file is `/chronolog/utc` (the command's time). The live control files (log
-//! queries, signing, effects, IPC) belong to live machines; a folded command has none of them.
+//! Synthetic files under `/chronolog`: `utc` (the command's time); `users/name/<name>`,
+//! `users/uid/<uid>` (a machine user's passwd line, for `chronolog nscd`; see `UserTable`); and the
+//! control files of the command's way to the log (`log/query`, `db/*`; see `LogPort`), whose
+//! conversation (request written, answer read) lives on its fid.
 
 import { base64Decode, base64Encode, utf8Encode, writeAt } from './bytes.mjs'
 import { decodeP9Message, encodeP9Message, P9_ERRNO, P9_QID_TYPE, P9_TYPE } from './ninep.mjs'
+import { CONTROL_FILES, isControlPath, LogPort } from './log-port.mjs'
 
 export const DEVICE_STATE_FORMAT = 'chronolog-machine-9p-state/v1'
 
@@ -58,6 +61,47 @@ export function driveOwner(path, homes) {
   return { uid: 0, gid: 0, strict: false }
 }
 
+/** A machine user's passwd line (`/etc/passwd` for the one a command runs as, `chronolog nscd` for the rest). */
+export function passwdLine(u) {
+  return `${u.user}:x:${u.uid}:${SHARED_GID}:,chronolog=${u.principal}:/home/${u.user}:/bin/bash\n`
+}
+
+/**
+ * The machine's users (`[{ principal, user, uid }]`) as one command looks them up: by name (a home's
+ * owner, `chronolog nscd`) or by uid. Every lookup is recorded with what it found (`reads`:
+ * `{ names: { name: line | null }, uids: { uid: line | null } }`), so the command depends on the users
+ * it looked up, never on the rest: someone else taking a user leaves its claim valid.
+ */
+export class UserTable {
+  constructor(users = []) {
+    this.byNameMap = new Map(users.map(u => [u.user, u]))
+    this.byUidMap = new Map(users.map(u => [String(u.uid), u]))
+    this.reads = { names: {}, uids: {} }
+  }
+
+  byName(name) {
+    const u = this.byNameMap.get(name)
+    this.reads.names[name] = u === undefined ? null : passwdLine(u)
+    return u
+  }
+
+  byUid(uid) {
+    const u = this.byUidMap.get(String(uid))
+    this.reads.uids[String(uid)] = u === undefined ? null : passwdLine(u)
+    return u
+  }
+}
+
+/** Whether `users` gives every lookup in `reads` (a `UserTable`'s) what it found. */
+export function userReadsHold(users, reads) {
+  if (reads === undefined) return true
+  if (!reads || typeof reads !== 'object' || !reads.names || !reads.uids) return false
+  const t = new UserTable(Array.isArray(users) ? users : [])
+  for (const [name, line] of Object.entries(reads.names)) if ((t.byName(name) === undefined ? null : passwdLine(t.byName(name))) !== line) return false
+  for (const [uid, line] of Object.entries(reads.uids)) if ((t.byUid(uid) === undefined ? null : passwdLine(t.byUid(uid))) !== line) return false
+  return true
+}
+
 /** Every account may read and write every drive file outside the homes (see the live bridge's `guestMode`). */
 export function guestMode(kind, mode, writable) {
   if (!writable) return mode
@@ -91,13 +135,30 @@ const SYNTH_DIR = '/chronolog'
 const SYNTH_UTC = '/chronolog/utc'
 const SYNTH_DIR_INO = 0x7000_0000_0000_0001n
 const SYNTH_UTC_INO = 0x7000_0000_0000_0002n
+const SYNTH_USERS = '/chronolog/users'
+const SYNTH_DIRS = new Map([
+  [SYNTH_DIR, { ino: SYNTH_DIR_INO, children: [...Object.keys(CONTROL_FILES), 'users', 'utc'].sort() }],
+  ...Object.entries(CONTROL_FILES).map(([dir, names], i) => [`${SYNTH_DIR}/${dir}`, { ino: 0x7000_0000_0000_0100n + BigInt(i), children: names }]),
+  [SYNTH_USERS, { ino: 0x7000_0000_0000_0003n, children: ['name', 'uid'] }],
+  // Users are looked up one by one, never listed: a listing would depend on all of them
+  [`${SYNTH_USERS}/name`, { ino: 0x7000_0000_0000_0004n, children: [] }],
+  [`${SYNTH_USERS}/uid`, { ino: 0x7000_0000_0000_0005n, children: [] }],
+])
+const USER_FILE_INO = 0x7100_0000_0000_0000n
+const CONTROL_INO = 0x7200_0000_0000_0000n
+const controlIno = path => CONTROL_INO + BigInt([...path].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7))
 const isSynth = p => p === SYNTH_DIR || p.startsWith(SYNTH_DIR + '/')
 
 export class NinePServer {
-  /** `homes`: user name -> uid, the users whose `/home/<user>` is theirs (see `ownerOf`). */
-  constructor({ drive, timeMs, state = null, homes = new Map() }) {
+  /**
+   * `users`: the machine's users (`[{ principal, user, uid }]`), looked up through a `UserTable`.
+   * `log`: the command's way to the log (a `LogPort`; by default one with no log).
+   */
+  constructor({ drive, timeMs, state = null, users = [], log = null }) {
     this.drive = drive
-    this.homes = homes
+    this.log = log ?? new LogPort({ digest: s => s })
+    this.users = new UserTable(users)
+    this.homes = { get: name => this.users.byName(name)?.uid }
     this.timeMs = timeMs
     this.fids = new Map()
     this.orphans = new Map()
@@ -112,7 +173,11 @@ export class NinePServer {
   exportState() {
     return {
       format: DEVICE_STATE_FORMAT,
-      fids: [...this.fids.entries()].map(([fid, f]) => ({ fid, path: f.path, open: Boolean(f.open), ...(f.orphanId !== undefined ? { orphanId: f.orphanId } : {}) })),
+      fids: [...this.fids.entries()].map(([fid, f]) => ({
+        fid, path: f.path, open: Boolean(f.open),
+        ...(f.orphanId !== undefined ? { orphanId: f.orphanId } : {}),
+        ...(f.ctl !== undefined ? { ctl: { request: base64Encode(f.ctl.request), answer: f.ctl.answer === null ? null : base64Encode(f.ctl.answer) } } : {}),
+      })),
       orphans: [...this.orphans.entries()].map(([id, o]) => ({ id, bytes: base64Encode(o.bytes), mode: o.mode, ino: o.ino.toString(), version: o.version, refCount: o.refCount })),
       locks: [...this.locks.entries()],
       nextSynthIno: this.nextSynthIno.toString(),
@@ -122,7 +187,11 @@ export class NinePServer {
 
   restoreState(s) {
     if (!s || s.format !== DEVICE_STATE_FORMAT) throw new Error('MACHINE_9P_STATE_INVALID')
-    this.fids = new Map(s.fids.map(f => [f.fid, { path: f.path, open: f.open, ...(f.orphanId !== undefined ? { orphanId: f.orphanId } : {}) }]))
+    this.fids = new Map(s.fids.map(f => [f.fid, {
+      path: f.path, open: f.open,
+      ...(f.orphanId !== undefined ? { orphanId: f.orphanId } : {}),
+      ...(f.ctl !== undefined ? { ctl: { request: base64Decode(f.ctl.request), answer: f.ctl.answer === null ? null : base64Decode(f.ctl.answer) } } : {}),
+    }]))
     this.orphans = new Map(s.orphans.map(o => [o.id, { bytes: base64Decode(o.bytes), mode: o.mode, ino: BigInt(o.ino), version: o.version, refCount: o.refCount }]))
     this.locks = new Map(s.locks)
     this.nextSynthIno = BigInt(s.nextSynthIno)
@@ -134,9 +203,27 @@ export class NinePServer {
     return utf8Encode(`${sec} ${isoUtc(this.timeMs)}\n`)
   }
 
+  /** A synthetic file's bytes; null for a directory or nothing. */
+  #synthBytes(path) {
+    if (path === SYNTH_UTC) return this.#utcPayload()
+    const user = this.#synthUser(path)
+    return user === undefined ? null : utf8Encode(passwdLine(user))
+  }
+
+  #synthUser(path) {
+    const m = /^\/chronolog\/users\/(name|uid)\/([^/]+)$/u.exec(path)
+    if (m === null) return undefined
+    return m[1] === 'name' ? this.users.byName(m[2]) : /^\d{1,10}$/u.test(m[2]) ? this.users.byUid(m[2]) : undefined
+  }
+
   #statSynth(path) {
-    if (path === SYNTH_DIR) return { kind: 'dir', ino: SYNTH_DIR_INO, version: 1, mode: 0o555, size: 0, updatedAtMs: this.timeMs }
+    const dir = SYNTH_DIRS.get(path)
+    if (dir !== undefined) return { kind: 'dir', ino: dir.ino, version: 1, mode: 0o555, size: 0, updatedAtMs: this.timeMs }
     if (path === SYNTH_UTC) return { kind: 'file', ino: SYNTH_UTC_INO, version: 1, mode: 0o444, size: this.#utcPayload().byteLength, updatedAtMs: this.timeMs }
+    // A size, as the live share's: a reader that trusts it would read nothing from an empty file
+    if (isControlPath(path)) return { kind: 'file', ino: controlIno(path), version: 1, mode: 0o666, size: 4096, updatedAtMs: this.timeMs }
+    const user = this.#synthUser(path)
+    if (user !== undefined) return { kind: 'file', ino: USER_FILE_INO + BigInt(user.uid), version: 1, mode: 0o444, size: utf8Encode(passwdLine(user)).byteLength, updatedAtMs: 0 }
     return null
   }
 
@@ -224,7 +311,8 @@ export class NinePServer {
         const base = this.fids.get(req.fid)
         if (!base) return err(P9_ERRNO.ENOENT)
         if (req.wnames.length === 0) {
-          this.fids.set(req.newfid, { ...base, open: false })
+          const { ctl: _conversation, ...clone } = base
+          this.fids.set(req.newfid, { ...clone, open: false })
           if (base.orphanId !== undefined) {
             const o = this.orphans.get(base.orphanId)
             if (o) o.refCount += 1
@@ -294,9 +382,16 @@ export class NinePServer {
           if (!o) return err(P9_ERRNO.ENOENT)
           return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: slice(o.bytes) })
         }
+        if (isControlPath(f.path)) {
+          // The answer to what was written, asked once: it stays readable on the fid
+          f.ctl ??= { request: new Uint8Array(0), answer: null }
+          f.ctl.answer ??= this.log.answer(f.path, f.ctl.request) ?? utf8Encode('{"ok":false,"code":"chronolog:bad_request","error":"nothing to answer"}\n')
+          return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: slice(f.ctl.answer) })
+        }
         if (isSynth(f.path)) {
-          if (f.path !== SYNTH_UTC) return err(P9_ERRNO.EISDIR)
-          return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: slice(this.#utcPayload()) })
+          const bytes = this.#synthBytes(f.path)
+          if (bytes === null) return err(P9_ERRNO.EISDIR)
+          return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: slice(bytes) })
         }
         const o = this.overlay.get(f.path)
         if (o !== undefined) {
@@ -320,6 +415,12 @@ export class NinePServer {
           if (!o) return err(P9_ERRNO.ENOENT)
           o.bytes = writeAt(o.bytes, offset, req.data)
           o.version += 1
+          return encodeP9Message({ type: P9_TYPE.Rwrite, tag: req.tag, count: req.data.byteLength })
+        }
+        if (isControlPath(f.path)) {
+          // A new request after an answer starts a new conversation
+          if (f.ctl === undefined || f.ctl.answer !== null) f.ctl = { request: new Uint8Array(0), answer: null }
+          f.ctl.request = writeAt(f.ctl.request, f.ctl.request.byteLength, req.data)
           return encodeP9Message({ type: P9_TYPE.Rwrite, tag: req.tag, count: req.data.byteLength })
         }
         if (isSynth(f.path)) return err(P9_ERRNO.EROFS)
@@ -418,8 +519,8 @@ export class NinePServer {
         const f = this.fids.get(req.fid)
         if (!f) return err(P9_ERRNO.ENOENT)
         const byName = new Map()
-        if (f.path === SYNTH_DIR) {
-          byName.set('utc', this.#statSynth(SYNTH_UTC))
+        if (isSynth(f.path)) {
+          for (const name of SYNTH_DIRS.get(f.path)?.children ?? []) byName.set(name, this.#statSynth(joinPath(f.path, name)))
         } else {
           const dirGone = this.deleted.has(f.path) && !this.overlay.has(f.path)
           if (!dirGone) {

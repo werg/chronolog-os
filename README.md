@@ -152,8 +152,9 @@ and ARM guests still provide general Linux compatibility.
 
 The [signed reentry test](docs/WASM_NATIVE_REENTRY_REDUCER.md) starts at two
 difficult cuts, inside nested signal handlers and between installing a new
-executable and unwinding the old image. It checks one authorized transition
-against an independent execution and a fresh log reader. Run
+executable and unwinding the old image. It compares a signed prefix with
+retained execution and a fresh log reader. The local shared-memory test
+follows two replacements and a nested exit through the last owner's exit. Run
 `npm run test:native-checkpoints` for the small local fixture. The Linux
 workflow builds both kernels from source.
 

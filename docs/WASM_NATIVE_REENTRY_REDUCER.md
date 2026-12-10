@@ -2,8 +2,8 @@
 
 The [source-built gate](../experiments/linux-reentry/kernel-reentry-reducer.mjs)
 connects two [Linux reentry fixtures](WASM_NATIVE_REENTRY.md) to Chronolog's
-`wasm-continuation-v1` profile. Each fixture exercises one signed resumption
-from a specific local checkpoint. The [older Linux reducer](WASM_LINUX_REDUCER.md)
+`wasm-continuation-v1` profile. Each Linux fixture requires two consecutive
+transitions in one signed command from a specific local checkpoint. The [older Linux reducer](WASM_LINUX_REDUCER.md)
 keeps its own descriptor, ABI, compiler, and three-step boot replay.
 
 | Fixture | Where execution resumes | What must survive |
@@ -18,7 +18,7 @@ programs and work meter. It repeats the original paid-poll schedule without
 loading any saved image. For exec it continues past the nested signals to the
 first installed replacement. The complete snapshot digest at that point must
 match the saved checkpoint and the [page test](WASM_NATIVE_CHECKPOINT_PAGES.md).
-The retained machine also produces the expected successor independently.
+The retained machine computes both expected successors independently.
 
 This boot replay establishes the test's trust anchor. It does not change the
 normal log checkpoint policy. The [adapter](../experiments/linux-reentry/kernel-reentry-adapter.mjs)
@@ -28,34 +28,75 @@ pages and the authority record. Each local runner checks the exact registered
 descriptor and the whole request before reading pages. An alternate seed
 containing the same machine bytes but different authority fails this check.
 
-## One signed step
+## A bounded signed prefix
 
-A writer submits `resume({ predecessor: seedRef })`. The
-[topic](../experiments/linux-reentry/kernel-reentry-topic.mjs) refuses stale
-predecessors, extra fields, and a second resumption. It gets the descriptor and
-request from its binding. The runner reconstructs the guest from validated CAS
-pages and calls the real adapter with a soft allowance of 3,072 and a hard
-limit of one billion fuel units. The nominal scheduler interval starts at the
-fixture's logical epoch. The kernel clock still follows the saved deterministic
-read counter and virtual waits. The transition publishes no external effects.
+The binding owner calls `installReentry` with one accepted checkpoint and a
+transition limit from 1 to 8. The default is one. The descriptor commits the
+log, topic, anchor, interval, limit and completion policy. For a longer run,
+`planReentry(installed, table, signal)` executes the first N−1 steps through
+`ContinuationChain` to discover the exact requests. Planning stops at guest termination. It authors no facts. A
+failed or cancelled plan returns no binding. A caller can repeat the work in
+a fresh process from the same accepted seed.
 
-The [proof](../experiments/linux-reentry/kernel-reentry-proof.mjs) compares the
-new page root to the separately computed successor. A new `ContinuationChain`
-starts with the same accepted seed but no output cache. Its executed result
-and read-set roots must match the writer's signed claim. A further log replica
-starts with an empty CAS and a policy that trusts the signer. That replica must
-still execute the locally installed runner once to reproduce the same output.
-All three stores must contain the identical continuation step and its links.
+A writer submits `resume({ predecessor, through })`. The optional `through`
+is an absolute sequence number. Omitting it requests one step. The
+[topic](../experiments/linux-reentry/kernel-reentry-topic.mjs) checks the
+current cut and rejects stale, skipped and out-of-range requests. The client
+cannot supply an image, input tape, work allowance or clock. A signed
+`cancel({ predecessor })` at the current cut prevents later adoption on this
+binding and preserves the previous machine state. It produces no completion.
 
-The gate covers a single signed step at each difficult cut. It does not imply
-that arbitrary executable images, an interactive input stream, autonomous
-progress, or a production clock policy are supported. The guest remains
-runnable after the step. A new signed command cannot extend this one-shot
-topic past the authorized interval.
+Every replica executes each requested edge through its own derivation table.
+Only the first edge may use the installed seed. A later edge requires a step
+the table executed under this definition. The runner excludes alternate
+seeds even at a matching nonzero sequence. It restores admitted pages and
+stores a complete successor after each interval. A guest trap interrupts
+execution. A terminated machine cannot advance again. The source-built lanes
+use a soft allowance of 3,072 and a hard limit of one billion fuel units per
+step. The guest clock uses its saved read counter and virtual waits.
+
+A log checkpoint can fall between signed commands. Set the local
+`derive.maxContinuationReplaySteps` to the number of predecessors the
+reader may have to reconstruct, at most seven for this adapter. Its default
+is zero. Recovery checks each missing step back to the admitted seed or an
+already executed step. A reader can trust the application checkpoint while
+independently checking guest execution.
+
+The [proof](../experiments/linux-reentry/kernel-reentry-proof.mjs) compares
+each stored image digest against the retained machine. A fresh chain must
+match every signed output and read-set root, including interior edges. A
+further reader starts from empty storage with a policy that trusts the signer.
+It must execute every edge and store the identical linked step records.
+The [shared image fixture](../tests/native-lifetimes.test.mjs) signs seven
+transitions, including two replacements and the last task's exit. Its small
+Asyncify programs exercise the host ABI separately from the Linux builds.
+
+## Optional completion receipt
+
+With `notifyCompletion: true`, adopting the last authorized step creates
+one intention for that prefix. Completion means reaching the authorized work
+limit or terminating earlier. At the limit the guest may still be runnable. The intention identifies the log,
+definition, predecessor, sequence and state root. Partial runs, stale
+commands and cancellation create no intention. The guest never releases
+anything directly.
+
+After binding the planned topic, call
+`bindReentryReceipts(app, binding, { domain, destinations })` to configure
+the read-only [receipt projection](../experiments/linux-reentry/kernel-reentry-receipt.mjs)
+and Chronolog's sealed effects program. The projection reads the adopted
+state without invoking the guest. It refuses a receipt copied from another
+log. An administrator must request release to an allowed destination and
+wait for finality. The regression uses a transactional test sink. A lost
+reply followed by a device restart recovers the stored receipt without
+committing a second result. External services need their own durable
+deduplication or reconciliation contract.
+
+This profile covers fixed schedules. Live network input, arbitrary loaders,
+durable discovery of runnable tasks and a production clock policy remain open.
 
 ## Reproduction
 
-Run the fast regression with `node --test tests/native-reentry-reducer.test.mjs`.
+Run the fast regressions with `npm run test:native-checkpoints`.
 It exercises the same signed code path with a small Asyncify module. For actual
 Linux, run both preceding source and page qualification steps in the
 [reentry workflow](../.github/workflows/linux-wasm-reentry.yml). Keep their
@@ -74,7 +115,7 @@ node --max-old-space-size=3072 --expose-gc experiments/linux-reentry/kernel-reen
 ```
 
 Each successful run writes `<fixture>-reentry-reducer-result.json` with the
-implementation digests, machine digests and signed roots. A new log identity
+implementation digests, retained digests and signed roots for every step. A new log identity
 changes log-bound references between runs. Compare the predecessor and
 successor image digests across runs and the signed and replayed roots within
 each run.

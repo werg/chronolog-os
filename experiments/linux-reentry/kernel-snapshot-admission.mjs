@@ -147,6 +147,104 @@ function base64(value, expectedBytes, maximumBytes, label) {
   return bytes
 }
 
+// Rebuild image ownership from allocation order. A task can lose its own
+// image on exec or exit without releasing memory still held by a shared clone.
+// No guest bytes or task-supplied reference counts are used for this check.
+function verifyImageLifetimes({ main, tasks, host }) {
+  const state = () => ({ user: null, pending: null, replacement: null, staging: null,
+    halted: false, execCount: null, boundary: null })
+  const owners = [state()]
+  let nextImage = 1, nextMemory = 1, termination = null, installing = null
+  const allocate = (program, shared) => ({ program, imageId: nextImage++,
+    memoryId: shared ?? `user:${nextMemory++}`, entry: { kind: 'start' } })
+  for (const event of host.trace) {
+    const owner = owners[event.taskId + 1]
+    requireValue(termination === null && owner && !owner.halted, 'trace-task-lifetime')
+    if (installing) requireValue(owner === installing && event.kind === 'host-call' &&
+      event.name === 'user.instantiate', 'trace-install-order')
+    if (event.kind === 'frame-enter') {
+      const d = event.frame.descriptor
+      requireValue(!owner.replacement && owner.user?.imageId === d.imageId &&
+        (d.kind !== 'user-entry' || equal(d.entry, owner.user.entry)), 'trace-entry-image')
+      if (d.kind === 'preemption') {
+        owner.execCount ??= d.execCount
+        requireValue(owner.execCount === d.execCount, 'trace-exec-count')
+      }
+    } else if (event.kind === 'image-installed') {
+      requireValue(!owner.replacement && owner.user?.imageId === event.oldImageId &&
+        owner.pending?.imageId === event.imageId && owner.pending.memoryId === event.memoryId, 'trace-install-image')
+      installing = owner
+    } else if (event.kind === 'image-retired') {
+      requireValue(owner.replacement?.imageId === event.imageId, 'trace-retired-image')
+      const boundary = { kernelStackPointer: event.kernelStackPointer, depth: event.depth }
+      owner.boundary ??= boundary
+      requireValue(equal(owner.boundary, boundary), 'trace-retirement-boundary')
+      if (owner.execCount !== null) {
+        requireValue(owner.execCount < 0xffffffff, 'trace-exec-count')
+        owner.execCount++
+      }
+      owner.user = owner.replacement
+      owner.replacement = null
+    } else if (event.kind === 'task-halted' || event.kind === 'machine-terminated') {
+      if (event.kind === 'machine-terminated') termination = { taskId: event.taskId, reason: event.reason }
+      Object.assign(owner, state(), { halted: true })
+    } else if (event.kind === 'host-call') {
+      const { args } = event
+      switch (event.name) {
+        case 'kernel.spawn_worker': {
+          const child = tasks[owners.length - 1], mode = args[4]
+          requireValue(child && args.length === 5 && args[0] === child.entry.fn && args[1] === child.entry.arg &&
+            [0, 1, 2].includes(mode), 'trace-spawn')
+          const created = state()
+          if (mode !== 0) {
+            requireValue(owner.user && !owner.replacement, 'trace-clone-image')
+            created.user = allocate(owner.user.program, mode === 1 ? owner.user.memoryId : null)
+          }
+          owners.push(created)
+          break
+        }
+        case 'user.compile_begin':
+          requireValue(!owner.pending && !owner.replacement && owner.staging === null, 'trace-compile-begin')
+          integer(args[0], 0, 4 * 1024 * 1024, 'trace-staging')
+          owner.staging = args[0]
+          break
+        case 'user.compile_write':
+          requireValue(owner.staging !== null, 'trace-compile-write')
+          break
+        case 'user.compile_end':
+          requireValue(owner.staging !== null && ['user', 'replacement'].includes(event.program), 'trace-compile-end')
+          owner.pending = allocate(event.program)
+          owner.staging = null
+          break
+        case 'user.compile_abort':
+          owner.pending = null; owner.staging = null
+          break
+        case 'user.instantiate':
+          requireValue(args[0] === 1 && owner.pending && !!owner.user === !!installing, 'trace-install-order')
+          if (installing) owner.replacement = owner.pending
+          else owner.user = owner.pending
+          installing = null; owner.pending = null
+          break
+        case 'user.switch_entry':
+          requireValue(owner.user && !owner.replacement, 'trace-switch-image')
+          owner.user.entry = { kind: 'callback', fn: args[0], arg: args[1] }
+          break
+      }
+    }
+  }
+  requireValue(!installing && owners.length === tasks.length + 1 && host.nextImage === nextImage &&
+    host.nextMemory === nextMemory && equal(termination, host.termination), 'trace-image-inventory')
+  for (const [index, task] of [main, ...tasks].entries()) {
+    const owner = owners[index]
+    if (owner.execCount !== null) requireValue(owner.execCount === task.userBoundary?.execCount, 'trace-exec-count')
+    if (owner.boundary) requireValue(owner.boundary.depth === task.userBoundary?.depth &&
+      owner.boundary.kernelStackPointer === task.userBoundary.kernelStackPointer, 'trace-retirement-boundary')
+    requireValue((task.status === 'halted') === owner.halted && equal(task.user, owner.user) &&
+      equal(task.pendingImage, owner.pending) && equal(task.replacement?.user ?? null, owner.replacement) &&
+      (task.staging === null ? null : Buffer.byteLength(task.staging, 'base64')) === owner.staging, 'trace-image-lifetime')
+  }
+}
+
 // Reconstruct the live host calls independently of the task inventory. An
 // entry remains live across a yield. Only its own matching return, a task
 // halt, or the exact retirement of the old image can remove it.
@@ -219,6 +317,9 @@ function verifyControlHistory(saved, limits) {
       }
       case 'task-halted':
       case 'machine-terminated':
+        if (event.frameIds) requireValue(equal(event.frameIds, frames.map(frame => frame.id)) &&
+          equal(event.interruptEventIds, frames.filter(frame => frame.descriptor.kind === 'preemption')
+            .map(frame => frame.descriptor.eventId)), 'trace-halt-retirement')
         history.installed = null
         acknowledged.clear()
         frames.length = 0
@@ -254,6 +355,8 @@ export function admitAutomaticMachineSnapshot(text, {
   const limits = nativeSnapshotLimits(execution, suppliedLimits)
   const maxCounterBytes = execution?.policy.maxCounterBytes ?? 32
   const execReentry = execution?.userReentry === 'signals-exec/v1'
+  const releaseOnHalt = execution?.releaseOnHalt ?? false
+  requireValue(releaseOnHalt === false || (releaseOnHalt === true && execReentry), 'release-policy')
   const signalReentry = execution?.userReentry === 'signals/v1' || execReentry
   requireValue(execution?.userReentry === undefined || signalReentry, 'unsupported-user-reentry')
   integer(maxCounterBytes, 8, 1024, 'counter-policy')
@@ -542,7 +645,8 @@ export function admitAutomaticMachineSnapshot(text, {
     const live = task.status !== 'new' && task.status !== 'halted'
     requireValue((task.kernelState !== null) === live && (task.userState !== null) === (live && task.user !== null), 'instance-inventory')
     if (!live || task.status === 'returned') requireValue(task.pending === null && task.completion === null &&
-      task.frames.length === 0 && task.suspendedInstances.length === 0 && task.depth === 0, 'inactive-control-state')
+      task.frames.length === 0 && task.suspendedInstances.length === 0 && task.depth === 0 &&
+      task.pendingImage === null && task.staging === null, 'inactive-control-state')
     if (task.kernelState !== null) instance(task.kernelState, 'kernel', task)
     if (task.userState !== null) instance(task.userState, 'user', task, execReentry ? task.user.program : 'user')
     if (execReentry) {
@@ -668,18 +772,27 @@ export function admitAutomaticMachineSnapshot(text, {
       keys(event, [...common, 'address', 'count', 'woken'], [], 'trace-notify'); pointer(event.address, 4, 'trace-notify-address')
       integer(event.count, 0, 0xffffffff, 'trace-notify-count'); integer(event.woken, 0, count, 'trace-notify-woken')
     } else if (event.kind === 'host-call') {
-      keys(event, [...common, 'name', 'args', 'value'], [], 'trace-host-call'); string(event.name, 256, 'trace-host-name')
+      keys(event, [...common, 'name', 'args', 'value',
+        ...(releaseOnHalt && event.name === 'user.compile_end' ? ['program'] : [])], [], 'trace-host-call')
+      string(event.name, 256, 'trace-host-name')
       array(event.args, 16, 'trace-host-args')
       for (const arg of event.args) requireValue((typeof arg === 'number' && Number.isSafeInteger(arg)) || typeof arg === 'bigint', 'trace-host-argument')
       requireValue(event.value === null || (typeof event.value === 'number' && Number.isSafeInteger(event.value)) || typeof event.value === 'bigint', 'trace-host-value')
-    } else if (event.kind === 'task-halted') keys(event, common, [], 'trace-halt')
-    else if (event.kind === 'machine-terminated') { keys(event, [...common, 'reason'], [], 'trace-termination'); i32(event.reason, 'trace-reason') }
-    else if (event.kind === 'dispatch') {
+    } else if (event.kind === 'task-halted' || event.kind === 'machine-terminated') {
+      if (event.kind === 'machine-terminated') { common.push('reason'); i32(event.reason, 'trace-reason') }
+      if (releaseOnHalt) {
+        common.push('frameIds', 'interruptEventIds')
+        array(event.frameIds, limits.maxFramesPerTask, 'trace-halt-frames')
+        array(event.interruptEventIds, 32, 'trace-halt-interrupts')
+      }
+      keys(event, common, [], 'trace-halt')
+    } else if (event.kind === 'dispatch') {
       keys(event, [...common, 'sequence'], [], 'trace-dispatch'); requireValue(event.sequence === ++dispatchCount, 'dispatch-order')
     } else fail('unsupported-trace-event')
   }
   requireValue(frameCount === host.frameSerial && dispatchCount === host.dispatches && waitCount === host.waitSerial, 'host-serials')
   const completed = verifyControlHistory(saved, limits)
+  if (releaseOnHalt) verifyImageLifetimes(saved)
   let consoleBytes = 0
   for (const item of host.console) if (item !== 'closed') {
     consoleBytes += base64(item, null, limits.maximumMetadataBytes, 'console')

@@ -12,6 +12,12 @@ export const NATIVE_CHECKPOINT_CAS_FORMAT = 'chronolog-native-checkpoint-pages/v
 export const NATIVE_CHECKPOINT_REGION_FORMAT = 'chronolog-native-checkpoint-region/v1'
 export const NATIVE_CHECKPOINT_PAGE_BYTES = 65_536
 const PAGE = NATIVE_CHECKPOINT_PAGE_BYTES
+// Three consecutive pages end on an exact base64 boundary. Encode and decode
+// this much at a time, irrespective of guest memory or control stack size.
+const CHUNK_PAGES = 3
+const BASE64_CHARS = CHUNK_PAGES * PAGE / 3 * 4
+const CACHED_PAGES = 8
+const ZERO_PAGE = Buffer.alloc(PAGE)
 const MAX_MANIFEST_BYTES = 256 * 1024
 const MAX_REGION_DESCRIPTOR_BYTES = 128 * 1024
 const MANIFEST_LIMITS = { maxBytes: MAX_MANIFEST_BYTES, maxNodes: 20_000, maxDepth: 12 }
@@ -124,7 +130,7 @@ function readCanonical(found, limits) {
 /**
  * Persist one adapter-generated canonical snapshot. All structural admission
  * happens before a CAS write. Unchanged binary pages are reused by hash; current
- * capture still scans and hashes all image bytes. Return the root only after its
+ * capture still scans all image bytes. Return the root only after its
  * complete graph exists. The caller's normal checkpoint policy owns retention.
  */
 export async function putNativeCheckpoint(cas, snapshot, suppliedAdmission) {
@@ -134,33 +140,59 @@ export async function putNativeCheckpoint(cas, snapshot, suppliedAdmission) {
   const sourceBytes = Buffer.byteLength(snapshot, 'utf8'), sourceHash = digest(snapshot)
   const regions = slots(state, admission)
   check(regions.length <= limit.maxRegions, 'region-count')
-  const stats = { imageBytes: 0, pages: 0, imagePagesWritten: 0, nodesWritten: 0 }
+  const stats = { imageBytes: 0, pages: 0, imagePagesWritten: 0, nodesWritten: 0,
+    imagePageLookups: 0, imagePageHashBytes: 0, maxImageChunkBytes: 0 }
+  // Keep only digests after each successful check or write. Always check
+  // again on a new capture, even if the same writer saw this root earlier.
+  const checkedImages = new Set()
+  let zeroRef
   const put = async (bytes, links, imagePage = false) => {
+    const zero = imagePage && bytes.length === PAGE && ZERO_PAGE.equals(bytes)
+    if (zero && zeroRef) return zeroRef
     const expected = computeCasHash(bytes, links)
+    if (imagePage) {
+      // Count raw input to page identification only. The complete snapshot
+      // digest, existing-node validation and CAS-internal hashing are separate.
+      stats.imagePageHashBytes += bytes.length
+      if (checkedImages.has(expected)) return casRef(expected)
+      stats.imagePageLookups++
+    }
     const existing = await cas.get(expected, 'public', { cache: false })
     if (existing === null) {
       check(await cas.put(bytes, links, 'public', { cache: false }) === expected, 'write-digest')
       stats.nodesWritten++
       if (imagePage) stats.imagePagesWritten++
     } else check(computeCasHash(existing.bytes, existing.links) === expected, 'existing-node-digest')
+    if (imagePage) checkedImages.add(expected)
+    if (zero) zeroRef = casRef(expected)
     return casRef(expected)
   }
-  const writeRegion = async (bytes, imageRegion) => {
-    check(bytes.length <= (imageRegion ? MAX_REGION_BYTES : admission.limits.maximumMetadataBytes), 'region-bytes')
+  const writeRegion = async (source, imageRegion) => {
     const pages = []
-    for (let at = 0; at < bytes.length; at += PAGE) {
-      pages.push(await put(bytes.subarray(at, Math.min(at + PAGE, bytes.length)), [], imageRegion))
-      check(++stats.pages <= limit.maxPages, 'page-count')
+    let length = 0
+    const stride = imageRegion ? BASE64_CHARS : CHUNK_PAGES * PAGE
+    for (let start = 0; start < source.length; start += stride) {
+      const bytes = imageRegion ? Buffer.from(source.slice(start, start + stride), 'base64')
+        : source.subarray(start, start + stride)
+      length += bytes.length
+      check(length <= (imageRegion ? MAX_REGION_BYTES : admission.limits.maximumMetadataBytes), 'region-bytes')
+      if (imageRegion) {
+        stats.maxImageChunkBytes = Math.max(stats.maxImageChunkBytes, bytes.length)
+        stats.imageBytes += bytes.length; check(stats.imageBytes <= limit.imageBytes, 'image-bytes')
+      }
+      for (let at = 0; at < bytes.length; at += PAGE) {
+        check(++stats.pages <= limit.maxPages, 'page-count')
+        pages.push(await put(bytes.subarray(at, at + PAGE), [], imageRegion))
+      }
     }
-    const descriptor = { format: NATIVE_CHECKPOINT_REGION_FORMAT, bytes: bytes.length, pages }
+    const descriptor = { format: NATIVE_CHECKPOINT_REGION_FORMAT, bytes: length, pages }
     return put(encoded(descriptor, DESCRIPTOR_LIMITS), sortedLinks(pages))
   }
   const savedRegions = []
   for (const region of regions) {
-    const bytes = Buffer.from(region.owner[region.key], 'base64')
-    stats.imageBytes += bytes.length; check(stats.imageBytes <= limit.imageBytes, 'image-bytes')
+    const source = region.owner[region.key]
     region.owner[region.key] = ''
-    savedRegions.push({ path: region.path, ref: await writeRegion(bytes, true) })
+    savedRegions.push({ path: region.path, ref: await writeRegion(source, true) })
   }
   const layout = encoder.encode(stringifyUserProbe(state))
   const layoutRef = await writeRegion(layout, false)
@@ -181,6 +213,10 @@ export async function putNativeCheckpoint(cas, snapshot, suppliedAdmission) {
  * is created here. Missing nodes use the existing CAS demand-hydration error.
  */
 export async function readNativeCheckpoint(cas, suppliedRef, suppliedAdmission) {
+  return (await readNativeCheckpointWithStats(cas, suppliedRef, suppliedAdmission)).snapshot
+}
+
+export async function readNativeCheckpointWithStats(cas, suppliedRef, suppliedAdmission) {
   const ref = reference(suppliedRef), admission = captureAdmission(suppliedAdmission), limit = bounds(admission)
   const root = await node(cas, ref, MAX_MANIFEST_BYTES, limit.maxRegions + 1)
   const manifest = readCanonical(root, MANIFEST_LIMITS)
@@ -233,18 +269,16 @@ export async function readNativeCheckpoint(cas, suppliedRef, suppliedAdmission) 
     regionDescriptors.push(value)
   }
   check(imageBytes === manifest.imageBytes && totalPages === manifest.pages, 'aggregate-size')
-  async function hydrate(value) {
-    const bytes = new Uint8Array(value.bytes)
-    for (let index = 0; index < value.pages.length; index++) {
-      const found = await node(cas, value.pages[index], PAGE, 0)
-      const expected = Math.min(PAGE, value.bytes - index * PAGE)
-      check(found.bytes.length === expected && found.links.length === 0, 'page-shape')
-      bytes.set(found.bytes, index * PAGE)
-    }
-    return bytes
+  async function page(value, index) {
+    const found = await node(cas, value.pages[index], PAGE, 0)
+    check(found.bytes.length === Math.min(PAGE, value.bytes - index * PAGE), 'page-shape')
+    return found.bytes
   }
+  const layout = new Uint8Array(layoutDescriptor.bytes)
+  for (let index = 0; index < layoutDescriptor.pages.length; index++)
+    layout.set(await page(layoutDescriptor, index), index * PAGE)
   let layoutText
-  try { layoutText = decoder.decode(await hydrate(layoutDescriptor)) } catch (error) {
+  try { layoutText = decoder.decode(layout) } catch (error) {
     if (error instanceof TypeError) fail('layout-utf8')
     throw error
   }
@@ -257,19 +291,56 @@ export async function readNativeCheckpoint(cas, suppliedRef, suppliedAdmission) 
   const totals = { memory: 0, control: 0, staging: 0 }
   const ceilings = { memory: admission.limits.maximumImageBytes, control: admission.limits.maximumControlBytes,
     staging: admission.limits.maximumStagingBytes }
+  let snapshotBytes = manifest.layoutBytes
   for (let index = 0; index < regions.length; index++) {
     const region = regions[index]
     check(region.owner[region.key] === '' && same(region.path, manifest.regions[index].path), 'layout-path')
     const bytes = regionDescriptors[index].bytes
+    snapshotBytes += 4 * Math.ceil(bytes / 3)
     check(region.expected === null ? bytes <= 4 * 1024 * 1024 : bytes === region.expected, 'layout-image-size')
     totals[region.kind] += bytes; check(totals[region.kind] <= ceilings[region.kind], 'layout-image-capacity')
   }
+  check(snapshotBytes === manifest.snapshotBytes, 'snapshot-size')
+
+  // Reserve a fixed number of slots for the most frequently repeated pages.
+  // Only verified bytes from this read are eligible. Each occurrence still
+  // has to fit its own region, including a short final page.
+  const counts = new Map()
+  for (const { pages } of regionDescriptors) {
+    for (const ref of pages) counts.set(ref, (counts.get(ref) ?? 0) + 1)
+  }
+  const hot = new Set([...counts].filter(([, count]) => count > 1)
+    .sort((a, b) => b[1] - a[1]).slice(0, CACHED_PAGES).map(([ref]) => ref))
+  const cache = new Map()
+  const stats = { imagePageReads: 0, imagePageBytesRead: 0, imagePageHits: 0, maxImageChunkBytes: 0 }
+  async function hydrateImage(value) {
+    const parts = []
+    for (let start = 0; start < value.pages.length; start += CHUNK_PAGES) {
+      const chunk = Buffer.alloc(Math.min(CHUNK_PAGES * PAGE, value.bytes - start * PAGE))
+      stats.maxImageChunkBytes = Math.max(stats.maxImageChunkBytes, chunk.length)
+      for (let index = start; index < Math.min(start + CHUNK_PAGES, value.pages.length); index++) {
+        const ref = value.pages[index]
+        let bytes = cache.get(ref)
+        if (bytes === undefined) {
+          bytes = await page(value, index)
+          stats.imagePageReads++; stats.imagePageBytesRead += bytes.length
+          if (hot.has(ref)) cache.set(ref, Uint8Array.from(bytes))
+        } else {
+          check(bytes.length === Math.min(PAGE, value.bytes - index * PAGE), 'page-shape')
+          stats.imagePageHits++
+        }
+        chunk.set(bytes, (index - start) * PAGE)
+      }
+      parts.push(chunk.toString('base64'))
+    }
+    return parts.join('')
+  }
   for (let index = 0; index < regions.length; index++) {
     const region = regions[index]
-    region.owner[region.key] = Buffer.from(await hydrate(regionDescriptors[index])).toString('base64')
+    region.owner[region.key] = await hydrateImage(regionDescriptors[index])
   }
   const snapshot = stringifyUserProbe(state)
   check(Buffer.byteLength(snapshot, 'utf8') === manifest.snapshotBytes && digest(snapshot) === manifest.snapshotSha256, 'snapshot-integrity')
   admitAutomaticMachineSnapshot(snapshot, admission)
-  return snapshot
+  return { snapshot, stats }
 }

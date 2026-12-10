@@ -41,7 +41,8 @@ test('vm topic: a signer runs as its account\'s user (any device), else its key\
   // Someone else suggesting a taken name gets the next free one, and the next uid
   state = ran(state, tx(owner, { payload: { command: { argv: ['id'], name: 'ada' } } }))
   assert.deepEqual(calls[2].inputs.command.account, { principal: owner, user: 'ada2', uid: 1002 })
-  assert.deepEqual(calls[2].inputs.command.accounts, [{ principal: 'acct_42', user: 'ada', uid: 1001 }, { principal: owner, user: 'ada2', uid: 1002 }])
+  assert.equal(calls[2].inputs.command.accounts, undefined, 'a run\'s inputs name only its own user')
+  assert.deepEqual(calls[2].context.users, [{ principal: 'acct_42', user: 'ada', uid: 1001 }, { principal: owner, user: 'ada2', uid: 1002 }])
   assert.deepEqual(state.results.at(-1).command, { argv: ['id'] })
   // No name (or a system one): `user`
   state = ran(state, tx(stranger, { payload: { command: { cmd: 'id', name: 'root' } } }))

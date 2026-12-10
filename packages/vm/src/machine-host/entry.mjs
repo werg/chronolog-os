@@ -4,39 +4,47 @@
 //! Runs as the package `chronolog/machine-host`, granted `chronolog:machine` (the descriptor's
 //! emulator) and `chronolog:crypto`, and reads and writes the drive through `chronolog/vfs` itself.
 //!
-//! - `derive({ inputs, context, emulator })`: run `inputs.command` on `inputs.machine` against the
-//!   drive `context`: `{ output, reads }`. The output is the command's result and the drive commands
-//!   it made, and the machine after it unless `inputs.keep` is false (a run whose machine nobody
-//!   continues), or `{ rejected }`; `reads` is what it read of the drive.
-//! - `query(context, { query: 'valid', reads })`: whether a drive state agrees with everything a run
-//!   read, so the run's output is what running it against that state gives.
+//! - `derive({ inputs, context: { drive, users }, emulator })`: run `inputs.command` on
+//!   `inputs.machine` against the drive state `drive`, with the machine's users `users`:
+//!   `{ output, reads }`. The output is the command's result and the drive commands it made, and the
+//!   machine after it unless `inputs.keep` is false (a run whose machine nobody continues), and the
+//!   writes it staged for other topics (`writes`, only of `inputs.writes`), or `{ rejected }`; `reads`
+//!   is what it read of the drive, which users it looked up, and what it asked the log (the
+//!   descriptor `queriesLog`: `ctx.query` is the asking reducer's view, see `log-port.mjs`).
+//! - `query(context, { query: 'valid', reads })`: whether a context agrees with everything a run
+//!   read, so the run's output is what running it in that context gives.
 
 import { open } from 'chronolog:machine'
 import { sha256 } from 'chronolog:crypto'
 import { vfsComponent } from 'chronolog/vfs'
 import { Drive, readsHold } from './drive.mjs'
 import { runCommand } from './run.mjs'
+import { userReadsHold } from './server.mjs'
+import { LogPort, logReadsHold } from './log-port.mjs'
 
 export const MACHINE_STATE_FORMAT = 'chronolog-machine/v1'
 const digest = s => sha256(s)
 
 /** One machine command (see the module comment). */
-export function runMachine({ inputs, context, emulator }) {
+export function runMachine({ inputs, context, emulator }, ctx) {
   const from = inputs.machine
   const m = open({ emulator, snapshot: from.snapshot, ramRoot: from.ramRoot, ramSize: from.ramSize, profile: from.profile ?? 1 })
   try {
-    const drive = new Drive({ vfs: vfsComponent, state: context, digest, author: inputs.author, timeMs: inputs.timeMs, opId: inputs.opId })
-    const out = runCommand({ machine: m, drive, device: from.device ?? null, command: inputs.command, timeMs: inputs.timeMs, maxCycles: inputs.maxCycles })
-    if (out.rejected !== undefined) return { output: { rejected: out.rejected, cycles: out.cycles }, reads: drive.readSet() }
+    const drive = new Drive({ vfs: vfsComponent, state: context.drive, digest, author: inputs.author, timeMs: inputs.timeMs, opId: inputs.opId })
+    const log = new LogPort({ query: (topic, input) => ctx.query(topic, input), writes: inputs.writes ?? [], digest })
+    const out = runCommand({ machine: m, drive, users: context.users, log, device: from.device ?? null, command: inputs.command, timeMs: inputs.timeMs, maxCycles: inputs.maxCycles })
+    const reads = { ...drive.readSet(), users: out.users, log: log.reads }
+    if (out.rejected !== undefined) return { output: { rejected: out.rejected, cycles: out.cycles }, reads }
     const roots = inputs.keep === false ? null : m.checkpoint()
     return {
       output: {
         ...(roots === null ? {} : { machine: { format: MACHINE_STATE_FORMAT, snapshot: roots.snapshot, ramRoot: roots.ramRoot, ramSize: from.ramSize, profile: from.profile ?? 1, device: out.device } }),
         result: out.result,
         commands: drive.commands,
+        writes: log.staged,
         cycles: out.cycles,
       },
-      reads: drive.readSet(),
+      reads,
     }
   } finally {
     m.close()
@@ -44,11 +52,14 @@ export function runMachine({ inputs, context, emulator }) {
 }
 
 export default {
-  derive(payload) {
-    return runMachine(payload)
+  derive(payload, ctx) {
+    return runMachine(payload, ctx)
   },
-  query(context, q) {
-    if (q && q.query === 'valid') return readsHold(vfsComponent, context, q.reads, digest)
+  query(context, q, ctx) {
+    if (q && q.query === 'valid') {
+      return readsHold(vfsComponent, context.drive, q.reads, digest) && userReadsHold(context.users, q.reads?.users) &&
+        logReadsHold((topic, input) => ctx.query(topic, input), q.reads?.log, digest)
+    }
     return null
   },
 }

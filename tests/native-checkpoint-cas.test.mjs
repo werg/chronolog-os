@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { canonicalJson } from '@chronolog/protocol'
-import { ContentAddressedStore, MemoryBytesStore, CasMissingNodeError, casRef, parseCasRef } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore, CasMissingNodeError, casRef, computeCasHash, parseCasRef } from '@chronolog/records'
 import { createAutomaticUserMachine, parseUserProbe, stringifyUserProbe } from '../experiments/linux-reentry/kernel-auto-host.mjs'
-import { putNativeCheckpoint, readNativeCheckpoint, NATIVE_CHECKPOINT_PAGE_BYTES } from '../experiments/linux-reentry/kernel-checkpoint-cas.mjs'
+import { putNativeCheckpoint, readNativeCheckpoint, readNativeCheckpointWithStats,
+  NATIVE_CHECKPOINT_PAGE_BYTES } from '../experiments/linux-reentry/kernel-checkpoint-cas.mjs'
 import { nativeSnapshotFixture } from './native-snapshot-fixture.mjs'
 
 const PAGE = NATIVE_CHECKPOINT_PAGE_BYTES
@@ -77,12 +78,58 @@ test('larger positive images reuse identical pages while retaining every ordered
   for (const reference of [root.layoutRef, ...root.regions.map(region => region.ref), ...guest.pages, ...layout.pages]) {
     assert.ok(reachable.has(parseCasRef(reference)), 'the manifest retains the complete page graph')
   }
-  const restored = await readNativeCheckpoint(new ContentAddressedStore({ store }), saved.ref, env.admission)
+  const { snapshot: restored, stats } = await readNativeCheckpointWithStats(new ContentAddressedStore({ store }), saved.ref, env.admission)
   assert.equal(restored, env.snapshot)
+  // One nonzero guest page, 63 identical zero pages and a control stack.
+  assert.equal(saved.imagePageLookups, 3)
+  assert.equal(saved.imagePageHashBytes, 3 * PAGE)
+  assert.equal(stats.imagePageReads, 3)
+  assert.equal(stats.imagePageBytesRead, 3 * PAGE)
+  assert.equal(stats.imagePageHits, 62)
+  assert.equal(saved.maxImageChunkBytes, 3 * PAGE)
+  assert.equal(stats.maxImageChunkBytes, 3 * PAGE)
   const cold = createAutomaticUserMachine(env.config, restored)
   cold.advance({ maxFuel: 1_000_000, quantumFuel: 5 })
   env.machine.advance({ maxFuel: 1_000_000, quantumFuel: 5 })
   assert.equal(cold.snapshot(), env.machine.snapshot())
+})
+
+test('chunked capture matches full-page hashes for a nonzero repeated image and a short staging tail', async () => {
+  const env = fixture(), state = parseUserProbe(env.snapshot)
+  // Exercise both sides of the three-page base64 boundary. Distinct repeated
+  // pages outnumber the eight cache slots, so some must be fetched again.
+  const staging = Buffer.concat([...Array.from({ length: 20 }, (_, i) => Buffer.alloc(PAGE, 1 + i % 10)),
+    Buffer.from([0, 2, 127, 255])])
+  state.main.staging = staging.toString('base64')
+  const snapshot = stringifyUserProbe(state), store = new MemoryBytesStore(), cas = new ContentAddressedStore({ store })
+  const occurrences = []
+  for (let start = 0; start < staging.length; start += PAGE)
+    occurrences.push(computeCasHash(staging.subarray(start, start + PAGE)))
+  const hashes = new Set(occurrences)
+  let reads = 0
+  const traced = { get: (hash, ...args) => {
+    if (hashes.has(hash)) reads++
+    return cas.get(hash, ...args)
+  }, put: (...args) => cas.put(...args) }
+  const saved = await putNativeCheckpoint(traced, snapshot, env.admission)
+  assert.equal(reads, hashes.size, 'one write probe per distinct staging page')
+  const root = await metadata(cas, saved.ref), region = root.regions.find(item => item.path.at(-1) === 'staging')
+  const descriptor = await metadata(cas, region.ref)
+  assert.deepEqual(descriptor.pages.map(parseCasRef), occurrences)
+  reads = 0
+  const restored = await readNativeCheckpointWithStats(traced, saved.ref, env.admission)
+  assert.equal(restored.snapshot, snapshot)
+  assert.equal(restored.stats.imagePageHits, 8)
+  assert.equal(reads, occurrences.length - 8)
+
+  // A repeated hash must fit the local page size even on a cache hit.
+  descriptor.pages[descriptor.pages.length - 1] = descriptor.pages[0]
+  region.ref = await putMetadata(cas, descriptor, descriptor.pages)
+  const malformed = await putMetadata(cas, root, manifestLinks(root))
+  await assert.rejects(readNativeCheckpoint(cas, malformed, env.admission), /page-shape/u)
+  // Nothing observed in earlier reads authorizes a later absent page.
+  const missing = { get: (hash, ...args) => hash === occurrences[0] ? null : cas.get(hash, ...args) }
+  await assert.rejects(readNativeCheckpoint(missing, saved.ref, env.admission), CasMissingNodeError)
 })
 
 test('ordinary missing/corrupt graph validation fails before any Wasm construction and preserves the original graph', async () => {
@@ -113,6 +160,7 @@ test('strict root, descriptor, path and aggregate bounds are checked before imag
     value => { value.pageBytes++ },
     value => { value.imageBytes = Number.MAX_SAFE_INTEGER },
     value => { value.snapshotBytes = Number.MAX_SAFE_INTEGER },
+    value => { value.snapshotBytes-- },
     value => { value.pages = Number.MAX_SAFE_INTEGER },
     value => { value.extra = [] },
     value => { value.regions[0].path = ['unlisted', 0] },

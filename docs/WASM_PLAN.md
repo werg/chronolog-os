@@ -605,20 +605,24 @@ recorded explicitly. Checked items below describe observed implemented behavior.
 | P7 | Distribution dependency closure and substantial package ports | High, broad | Target feature coverage after the ABI is fixed | Source-built dependencies, package manager/install scripts, selected daemons and reproducible image conformance |
 | P8 | Remaining application policy, optimizations and release gates | Bounded after the earlier decisions | Workload-dependent priorities and deployment scope | Confidential-input tests, representative benchmarks, feature matrix and clean release reproduction |
 
-The [signed checkpoint gate](WASM_NATIVE_REENTRY_REDUCER.md) connects P1 and
-P5 at two specific cuts. It independently reconstructs the seed and checks
-one signed transition against both a retained machine and a cold reader.
-The next cases, in order of uncertainty, are as follows.
+The [signed checkpoint gate](WASM_NATIVE_REENTRY_REDUCER.md) connects
+P1, P3 and P5. The shared-image regression follows two replacements, a
+nested exit and the last owner's termination in one signed prefix. The Linux
+source lanes separately require two retained and replayed successors per
+fixture. The highest-uncertainty work comes first.
 
-1. Replace an executable repeatedly or exit from nested callbacks while
-   sharing memory. Account for every retired frame and reservation, and
-   compare retained and restored successors after each change.
-2. Admit a new external input or wakeup at an exact logical cut. Demonstrate
-   that replay, cancellation and a fork cannot repeat a released effect.
-3. Bound the cost of page admission, hydration and capture. Compare dirty
-   tracking with a full scan at every supported interruption point.
-4. Recover runnable chains after restart. Exercise duplicate workers and
-   waiting tasks before expanding the userspace and package matrix.
+1. Repeat replacement and nested exit in the **source-built kernel** with
+   a shared address space and independent task stacks. Compare all image
+   lifetimes, return paths and charges against a retained executor. Then
+   broaden loader, signal and segment support.
+2. Admit a live observation or wake at an exact work cut. Exercise reordered
+   inputs, cancellation, forks and receipt recovery with a real external
+   device contract. The current receipt covers prefix completion only.
+3. Track direct guest stores and prove equivalence to the full page scan.
+   Measure end-to-end capture and restore costs and retry missing pages
+   without exposing partial output.
+4. Discover runnable chains after process loss. Exercise waiting tasks,
+   duplicate workers and durable wakeups before expanding userspace.
 
 ### P1 — portable suspension and continuation/Fuel contract — active
 
@@ -626,10 +630,14 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
 
 - [ ] Extend transparent logical preemption beyond the fixed shared-memory,
   private-process, nested-handler and distinct-executable fixtures. Qualify
-  general signal actions, exit during callbacks and arbitrary task stacks while
+  general signal actions, Linux exits during callbacks and arbitrary task stacks while
   preserving non-syscall register origin and return-to-user semantics.
-- [ ] Qualify repeated executable replacement, general loaders and shared-memory
-  image lifetimes under the same task-slice and machine resource policies.
+- [ ] Extend repeated replacement and shared-memory exit to source-built Linux
+  and general loaders under the same resource policies.
+- [x] Run a [shared-image Asyncify fixture](../tests/native-lifetimes.test.mjs)
+  with two nested replacements and exit during a third compilation. Verify
+  eight cold successors and the uninterrupted guest projection. Preserve
+  a clone's shared memory until its final owner exits.
 - [x] Apply [bounded snapshot admission](WASM_NATIVE_ADMISSION.md) and
   [complete paged restoration](WASM_NATIVE_CHECKPOINT_PAGES.md) to the two
   locked signal/exec fixtures before allocating received guest resources.
@@ -769,8 +777,11 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   process time, admitted timer/readiness observations and late earlier facts.
 - [ ] Apply that same reducer boundary to an accepted resumable native Linux
   descriptor, including legitimate predecessor ancestry and received state.
-- [ ] Fence adoption and release by process, branch, incarnation and predecessor;
-  test competing workers, retries, cancellation and old-generation results.
+- [ ] Extend the fixed completion policy to arbitrary process effects and
+  branch activation with a durable recipient contract.
+- [x] Bind adoption to a log, definition and predecessor. Cancel at the
+  current cut, refuse stale writes and recover a lost completion reply
+  through the sealed effects program and transactional test sink.
 - [ ] Define shared files, IPC, thread/interleaving and effect-order semantics;
   record any scheduling choice that is not derived from the pinned input cut.
 - [ ] Validate external-delivery recovery and fork activation without cloning
@@ -796,7 +807,10 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   nested signal handlers and simultaneously live old/new exec images. Both
   3,072-unit cold successors reuse every image page except five; writing the
   identical successor a second time creates zero new nodes.
-- [ ] Extend complete-state snapshots beyond these two fixed profiles.
+- [x] Convert image data in 192 KiB chunks, share verified page reads within
+  one restore and check the exact padded size before reading image pages.
+  Compare every ordered page against a full scan in the source workflow.
+- [ ] Extend complete-state snapshots beyond these fixed profiles.
 - [ ] Add direct-store dirty tracking or engine support; verify against full scans.
 - [ ] Make demand faults retryable/resumable at the selected safe boundaries.
 - [ ] Bound snapshot/serialization/CAS work as well as guest instructions.
@@ -809,7 +823,11 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   reconstructed boot seed and reject a skipped edge and stale commands.
 - [x] Add the [signed reentry reducer](WASM_NATIVE_REENTRY_REDUCER.md) with
   a fast Asyncify test and separate source-built signal and exec checks.
-  Each descriptor authorizes one checkpoint and one nominal interval.
+  Each descriptor authorizes one checkpoint and up to eight intervals.
+  One signed operation can adopt a bounded prefix through termination.
+- [x] Reconstruct missing execution steps from an authorized seed on a
+  checkpoint reader under an explicit per-request bound. Concurrent retries
+  on one table share the same computation.
 - [x] [Upstream finite prefixes](https://github.com/werg/chronolog/pull/33):
   bound traversal to 256 steps, re-execute received tails from a locally
   accepted seed and schedule fair rounds over already discovered chains.

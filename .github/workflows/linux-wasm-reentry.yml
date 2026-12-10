@@ -5,6 +5,7 @@ on:
       - 'experiments/linux-reentry/**'
       - 'experiments/linux-wasm/**'
       - 'tests/native-checkpoint-cas.test.mjs'
+      - 'tests/native-lifetimes.test.mjs'
       - 'tests/native-snapshot-admission.test.mjs'
       - 'tests/native-snapshot-fixture.mjs'
       - 'tests/native-frontiers.test.mjs'
@@ -21,6 +22,7 @@ on:
       - 'experiments/linux-reentry/**'
       - 'experiments/linux-wasm/**'
       - 'tests/native-checkpoint-cas.test.mjs'
+      - 'tests/native-lifetimes.test.mjs'
       - 'tests/native-snapshot-admission.test.mjs'
       - 'tests/native-snapshot-fixture.mjs'
       - 'tests/native-frontiers.test.mjs'
@@ -111,6 +113,10 @@ jobs:
           --expected-rev "$CHRONOLOG_REENTRY_COMPILER_REV"
           --output "$RUNNER_TEMP/native-user-reentry/kernel-auto-compiler-provenance-result.json"
           --mode record
+      - name: Exercise repeated replacement and shared image exit with the frozen work meter
+        run: |
+          CHRONOLOG_WORK_METER="$PWD/.reentry-native-compiler/tools/prototypes/continuation-work.mjs" \
+            node --test tests/native-lifetimes.test.mjs
       - name: Qualify complete nested reentry and cold successors
         run: >-
           node experiments/linux-reentry/kernel-reentry-continuation.mjs

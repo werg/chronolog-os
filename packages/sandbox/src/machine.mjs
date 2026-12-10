@@ -31,6 +31,8 @@ const VSOCK_EXECD_PORT = 2000
 /** Guest timebase (RISC-V `timebase-frequency` / AArch64 `CNTFRQ_EL0`): one tick per retired instruction. */
 const GUEST_TIMEBASE_HZ = 10_000_000
 const VSOCK_SSH_AGENT_PORT = 2022
+/** Host CID 2 port 2023: the guest's way to a service of the log (`chronolog connect`, `services.mjs`). */
+const VSOCK_SERVICE_PORT = 2023
 
 /** Normalize a guest architecture name: `riscv64` (default) or `aarch64` (`arm64`). */
 export function normalizeArch(arch = 'riscv64') {
@@ -144,6 +146,8 @@ export class TendrilMachine extends EventEmitter {
       onSpawnChild,
       onEffectSubmit,
       db,
+      // The services it offers (`chronolog serve`) are its own guest ports
+      connectGuestPort: port => this.connectGuestPort(port),
       /**
        * The users whose `/home/<user>` on the drive is theirs (`driveHomes()`: user name -> uid, or
        * null), asked on every stat: the guest sees those homes as their users' under their stored
@@ -216,6 +220,32 @@ export class TendrilMachine extends EventEmitter {
     this.vsock.listen(VSOCK_SSH_AGENT_PORT, stream => {
       this.sshAgent.handleStream(stream)
     })
+    // Host CID 2 port 2023 -> a service of the log: `{"service":NAME}\n`, answered `{"ok":true}\n`, then bytes
+    this.vsock.listen(VSOCK_SERVICE_PORT, stream => {
+      void this._connectService(stream)
+    })
+  }
+
+  async _connectService(guest) {
+    let remote = null
+    try {
+      const { line, rest } = await readLineFromStream(guest)
+      const name = String(JSON.parse(line).service ?? '')
+      const { openServiceStream } = await import('../../vm/src/services.mjs')
+      remote = await openServiceStream(this.app, name)
+      guest.write(`${JSON.stringify({ ok: true })}\n`)
+      if (rest.length > 0) await remote.write(rest)
+      remote.on('data', b => guest.write(Buffer.from(b)))
+      remote.on('end', () => guest.end())
+      remote.on('close', () => guest.close())
+      guest.on('data', b => { void remote.write(b) })
+      guest.on('end', () => remote.end())
+      guest.on('close', () => remote.close())
+    } catch (e) {
+      remote?.close()
+      guest.write(`${JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) })}\n`)
+      guest.close()
+    }
   }
 
   /** Boot Linux 6.6.75 + Alpine 3.21 (or restore instantly from CAS checkpoint or shared Golden cache!). */
@@ -969,6 +999,7 @@ export class TendrilMachine extends EventEmitter {
       this._idleHibernateTimer = null
     }
     await this._quiesce()
+    await this.bridge?.stopServices?.()
     for (const p of this._exposedPorts.values()) {
       for (const c of p.connections) c.destroy()
       await new Promise(r => p.server.close(r))

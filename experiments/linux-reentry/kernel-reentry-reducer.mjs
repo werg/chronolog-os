@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // Source-built qualification of the signed resumption at the two hardest cuts.
-import { publishObservation } from '../linux-wasm/gate-evidence.mjs'
+import { checkpointEvidenceFiles, checkPageEvidence, publishObservation } from '../linux-wasm/gate-evidence.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
@@ -28,9 +28,8 @@ const meterPath = join(compiler, 'tools/prototypes/continuation-work.mjs')
 assert.equal(resolve(values.checkpoint), join(work, name + '-' + label + '-checkpoint.json'))
 assert.equal(resolve(values.compiler), join(compiler, 'tools/prototypes/compile-native-wasm-continuation.ts'))
 assert.equal(resolve(values.binaryen), join(compiler, 'node_modules/binaryen/index.js'))
-const paths = ['../linux-wasm/gate-evidence.mjs', 'kernel-reentry-reducer.mjs', 'kernel-reentry-proof.mjs', 'kernel-reentry-adapter.mjs',
-  'kernel-reentry-topic.mjs', 'kernel-auto-host.mjs', 'kernel-auto-config.mjs', 'kernel-auto-transform.mjs',
-  'kernel-snapshot-admission.mjs', 'kernel-checkpoint-cas.mjs', '../../vendor/chronolog/PIN.json']
+const paths = [...checkpointEvidenceFiles, 'kernel-reentry-reducer.mjs', 'kernel-reentry-proof.mjs',
+  'kernel-reentry-adapter.mjs', 'kernel-reentry-topic.mjs', 'kernel-reentry-receipt.mjs']
 const fingerprints = async () => Object.fromEntries(await Promise.all(paths.map(async path =>
   [path, hash(await readFile(new URL(path, import.meta.url)))])))
 const implementation = await fingerprints()
@@ -94,10 +93,15 @@ function replayFromBoot() {
     assert.ok(installed, 'Missed the pending exec installation')
   }
   const acceptedSha256 = hash(machine.snapshot())
-  advance(quantumFuel)
-  return { acceptedSha256, successorSha256: hash(machine.snapshot()) }
+  const retainedDigests = []
+  for (let index = 0; index < 2; index++) {
+    advance(quantumFuel)
+    retainedDigests.push(hash(machine.snapshot()))
+  }
+  return { acceptedSha256, retainedDigests }
 }
-const { acceptedSha256, successorSha256 } = replayFromBoot()
+const { acceptedSha256, retainedDigests } = replayFromBoot()
+const [successorSha256] = retainedDigests
 global.gc?.()
 const checkpoint = await readFile(values.checkpoint, 'utf8')
 const pages = JSON.parse(await readFile(join(work, name + '-checkpoint-pages-result.json'), 'utf8'))
@@ -110,20 +114,18 @@ assert.equal(pages.nodeVersion, process.version)
 // Check the current run, since changing admission changes both image digests.
 assert.equal(pages.workMeterSha256, implementationSha256)
 assert.equal(pages.preparedManifestSha256, hash(await readFile(join(work, 'kernel-auto-programs.json'))))
-for (const path of ['../linux-wasm/gate-evidence.mjs', 'kernel-auto-host.mjs', 'kernel-auto-config.mjs', 'kernel-auto-transform.mjs',
-  'kernel-snapshot-admission.mjs', 'kernel-checkpoint-cas.mjs', '../../vendor/chronolog/PIN.json']) {
-  assert.equal(pages.implementation[path], implementation[path], 'Rerun page qualification after changing ' + path)
-}
+checkPageEvidence(pages.implementation, implementation)
 assert.deepEqual(pages.request, { maxFuel, quantumFuel })
 assert.equal(hash(checkpoint), acceptedSha256)
 assert.equal(pages.snapshotSha256, acceptedSha256)
 assert.equal(pages.successorSha256, successorSha256)
-const signed = await proveSignedReentry(config, { checkpoint, acceptedSha256, maxFuel, quantumFuel }, pages.successor.ref)
+const signed = await proveSignedReentry(config, { checkpoint, acceptedSha256, maxFuel, quantumFuel,
+  maxTransitions: retainedDigests.length }, pages.successor.ref, retainedDigests)
 assert.equal(signed.stateRef, pages.predecessor.ref)
 assert.deepEqual(await fingerprints(), implementation)
 assert.equal(hash(await readFile(meterPath)), implementationSha256)
-const result = { format: 'chronolog-native-reentry-reducer-result/v1', fixture: name, label, implementation,
+const result = { format: 'chronolog-native-reentry-reducer-result/v2', fixture: name, label, implementation,
   compilerRevision: provenance.revision, preparedProgramsSha256, workMeterSha256: implementationSha256, maxFuel, quantumFuel,
-  acceptedSha256, successorSha256, signed, status: 'passed' }
+  acceptedSha256, firstSuccessorSha256: successorSha256, retainedDigests, signed, status: 'passed' }
 await publishObservation(resultPath, JSON.stringify(result, null, 2) + '\n')
 console.log(result)

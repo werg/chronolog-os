@@ -9,6 +9,9 @@
 //! The interactive SQL shell (`chronolog sql` on a terminal) is a small bash script with readline,
 //! `chronolog-sql-shell`, that calls this binary per statement.
 
+mod nscd;
+mod svc;
+
 use serde_json::{json, Value};
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -26,13 +29,21 @@ const USAGE: &str = "usage: chronolog COMMAND [ARGS]
   who                             interactive sessions on this machine
   sign MESSAGE [PURPOSE]          have the host sign MESSAGE (keys never enter the VM)
   effect DESTINATION [JSON]       release an external effect from the last settled write
-  vm NAME [--no-wait] COMMAND...  run COMMAND on the log's shared machine NAME, as you; prints its output
+  vm NAME [--no-wait] [--write TOPIC]... COMMAND...
+                                  run COMMAND on the log's shared machine NAME, as you; prints its output.
+                                  Inside, it reads the log (query, sql) and writes the drive and each
+                                  --write TOPIC (db, db/NAME), all in one fact
   vm-result NAME OPERATION        the reply to an earlier `vm --no-wait`
   queue push NAME [JSON]          append an item to the log's queue NAME
   queue take NAME                 take the oldest free item (exactly one taker gets it); exit 1 if none
   queue done NAME SEQ             finish an item you took
   send CHANNEL [JSON] [--to KEY]  a live message on CHANNEL to everyone listening (or one device)
   recv CHANNEL [--follow]         messages that arrived on CHANNEL since the last recv (JSON lines)
+  serve NAME PORT [DESCRIPTION]   offer this machine's PORT to the log's members as the service NAME
+  unserve NAME                    stop offering NAME
+  services                        the services offered on this log: name, port, who, description
+  connect NAME [PORT | -]         reach the service NAME: on 127.0.0.1:PORT (0: any; prints it), or - for stdin/stdout
+  nscd [--foreground]             answer user lookups for the machine's other users (a shared machine's)
 ";
 
 const SQL_USAGE: &str = "usage: chronolog sql [OPTIONS] [SQL [PARAM...]]
@@ -364,17 +375,31 @@ fn wait_vm(name: &str, operation: &str) -> Res<u8> {
 }
 
 fn cmd_vm(rest: &[String]) -> Res<u8> {
-    let usage = || usage_error("usage: chronolog vm NAME [--no-wait] COMMAND [ARG...]");
+    let usage = || usage_error("usage: chronolog vm NAME [--no-wait] [--write TOPIC]... COMMAND [ARG...]");
     let name = rest.first().ok_or_else(usage)?;
     let mut argv: Vec<String> = rest[1..].to_vec();
-    let no_wait = argv.first().map(String::as_str) == Some("--no-wait");
-    if no_wait {
-        argv.remove(0);
+    let mut no_wait = false;
+    let mut writes: Vec<String> = Vec::new();
+    loop {
+        match argv.first().map(String::as_str) {
+            Some("--no-wait") => {
+                no_wait = true;
+                argv.remove(0);
+            }
+            Some("--write") if argv.len() > 1 => {
+                writes.push(argv[1].clone());
+                argv.drain(..2);
+            }
+            _ => break,
+        }
     }
     if argv.is_empty() {
         return Err(usage());
     }
     let mut request = json!({ "name": name, "argv": argv });
+    if !writes.is_empty() {
+        request["writes"] = json!(writes);
+    }
     if !io::stdin().is_terminal() && env::var("CHRONOLOG_VM_STDIN").as_deref() != Ok("0") {
         let mut stdin = Vec::new();
         let _ = io::stdin().read_to_end(&mut stdin);
@@ -480,6 +505,31 @@ fn run(args: &[String]) -> Res<u8> {
             Ok(0)
         }
         "who" => cmd_who(),
+        "nscd" => nscd::cmd_nscd(&mount(), rest).map_err(|e| fail("chronolog:nscd", e.to_string())),
+        "serve" => match (rest.first(), rest.get(1)) {
+            (Some(name), Some(port)) => {
+                let port: u16 = port.parse().map_err(|_| usage_error("usage: chronolog serve NAME PORT [DESCRIPTION]"))?;
+                let mut req = json!({ "name": name, "port": port });
+                if let Some(d) = rest.get(2) {
+                    req["description"] = json!(d);
+                }
+                rpc_json("svc/offer", &req)?;
+                println!("serving {name} from port {port}");
+                Ok(0)
+            }
+            _ => Err(usage_error("usage: chronolog serve NAME PORT [DESCRIPTION]")),
+        },
+        "unserve" => {
+            let name = rest.first().ok_or_else(|| usage_error("usage: chronolog unserve NAME"))?;
+            rpc_json("svc/withdraw", &json!({ "name": name }))?;
+            Ok(0)
+        }
+        "services" => {
+            let (r, _) = rpc_json("svc/list", &json!({}))?;
+            print!("{}", svc::render_services(&r["services"]));
+            Ok(0)
+        }
+        "connect" => svc::cmd_connect(rest).map_err(|e| fail("chronolog:connect", e.to_string())),
         "sign" => {
             let message = rest.first().ok_or_else(|| usage_error("usage: chronolog sign MESSAGE [PURPOSE]"))?;
             let purpose = rest.get(1).map(String::as_str).unwrap_or("guest-cli");
