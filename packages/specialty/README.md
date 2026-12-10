@@ -99,6 +99,9 @@ echo '= A short report' | typst compile --format pdf - - > report.pdf
 
 Each input file has an 8 MiB limit. SVG and PNG exports stack pages
 vertically. PNG uses one pixel per point with an 8,388,608 pixel cap.
+Rasterizing an A4 page can exceed the default 500 million fuel budget.
+The guest integration test sets `maxFuel: 2_000_000_000` for the Typst OS.
+A smaller page reduces the cost of rasterization.
 
 The builder copies a 2.7 MiB font pack with its licenses and notices
 from the locked `typst-assets` crate into `artifacts/typst-lib/`.
