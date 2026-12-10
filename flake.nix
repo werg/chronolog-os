@@ -13,12 +13,10 @@
       lib = nixpkgs.lib;
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forEach = lib.genAttrs systems;
+      forSystem = system: import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; };
       build = system:
         let
-          pkgs = import nixpkgs {
-            inherit system;
-            overlays = [ rust-overlay.overlays.default ];
-          };
+          pkgs = forSystem system;
           spec = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain;
           rust = pkgs.rust-bin.stable.${spec.channel}.minimal.override {
             targets = spec.targets;
@@ -60,7 +58,7 @@
             [source.vendored-sources]
             directory = "$CHRONOLOG_CARGO_VENDOR"
             CONFIG
-            node scripts/build-wasm-tools.mjs
+            node scripts/build-wasm-tools.mjs chronolog-shell jq wasm-tools rg fd tendril-build py
             runHook postBuild
           '';
           doCheck = true;
@@ -81,9 +79,14 @@
     in {
       packages = forEach (system: {
         default = build system;
-        specialty = import ./packages/specialty { pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; }; };
+        specialty = import ./packages/specialty { pkgs = forSystem system; };
+        c-tools = import ./packages/wasm-os/zig.nix { pkgs = forSystem system; };
+        dot = import ./packages/specialty/dot.nix { pkgs = forSystem system; };
         wasm-tools = self.packages.${system}.default;
       });
-      checks = forEach (system: { commands = self.packages.${system}.default; });
+      checks = forEach (system: {
+        inherit (self.packages.${system}) c-tools specialty dot;
+        commands = self.packages.${system}.default;
+      });
     };
 }
