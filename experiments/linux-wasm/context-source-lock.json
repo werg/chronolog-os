@@ -1,0 +1,47 @@
+{
+  "format": "chronolog-linux-wasm-context-source/v1",
+  "preemptionLockSha256": "7d95462043e4990a999090931bb8be71ede48f641c96bc000a808bfde5cd7072",
+  "baseTree": "01ec3d7aba8e28e8a7216c2ec26786faabc4f5e9",
+  "patch": {
+    "file": "context-kernel.patch",
+    "sha256": "336f17861f182d59cafab17bc103b9994fcf4a25ed5b7ce9e0e698ff73944a24",
+    "files": [
+      "arch/wasm/Kconfig",
+      "arch/wasm/configs/defconfig",
+      "arch/wasm/include/asm/user_entry.h",
+      "arch/wasm/kernel/irq.c",
+      "arch/wasm/kernel/process.c",
+      "arch/wasm/kernel/signal.c",
+      "arch/wasm/kernel/syscall.c"
+    ]
+  },
+  "tree": "83c3aa2d0f86a3f8458e79332f270b0bfb116ba5",
+  "localVersion": "-chronolog-context",
+  "requiredConfiguration": [
+    "HAVE_CONTEXT_TRACKING_USER",
+    "CONTEXT_TRACKING",
+    "CONTEXT_TRACKING_USER",
+    "CONTEXT_TRACKING_USER_FORCE",
+    "CONTEXT_TRACKING_IDLE",
+    "TREE_RCU",
+    "GENERIC_ENTRY",
+    "GENERIC_IRQ_ENTRY",
+    "TICK_CPU_ACCOUNTING",
+    "DEBUG_KERNEL",
+    "RCU_EQS_DEBUG",
+    "POSIX_TIMERS"
+  ],
+  "auditWords": [
+    "leaveUser",
+    "enterUser",
+    "syscalls",
+    "irqEntries",
+    "irqExits",
+    "hardIrqs",
+    "timerIrqs",
+    "userTicks",
+    "schedules",
+    "signalCalls",
+    "signalReturns"
+  ]
+}
