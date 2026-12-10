@@ -41,6 +41,7 @@
     "./imports": "./src/imports.mjs",
     "./env": "./src/env.mjs",
     "./converge": "./src/converge.mjs",
+    "./preview": "./src/preview.mjs",
     "./http": "./src/http.mjs",
     "./offload": "./src/offload.mjs",
     "./cpython": "./src/cpython.mjs"

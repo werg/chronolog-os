@@ -7,6 +7,7 @@
 //   - Core Wasm-native packages: QuickJS-NG `js.wasm` (709 KiB), `jaq` `jq.wasm` (951 KiB),
 //     Oxc `tendril-build.wasm` (`page`, `transpile`, `lint`, `ast`, `check`)!
 
+import { readPreviewTree } from '../packages/wasm-os/src/preview.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -315,6 +316,13 @@ EOF
     const index = await runOnOs(app, { name: 'dev', cmd: `cat /mnt${intent.outDir}/index.html` })
     assert.match(index.result.stdout, /importmap/u)
     assert.equal(createHash('sha256').update(index.result.stdout).digest('hex'), intent.files['index.html'].sha256)
+    const tree = await readPreviewTree(app, { branch: 'review-1' })
+    assert.match(tree.treeRoot, /^cas:sha256-[a-f0-9]{64}$/u)
+    assert.equal(Buffer.from(tree.files['index.html']).toString(), index.result.stdout)
+    const queryOnly = { query: (...args) => app.query(...args) }
+    assert.equal((await readPreviewTree(queryOnly, { branch: 'review-1' })).treeRoot, tree.treeRoot)
+    await runOnOs(app, { name: 'dev', cmd: 'echo changed > /mnt/.chronolog/preview-output/review-1/index.html' })
+    await assert.rejects(readPreviewTree(app, { branch: 'review-1' }), /PREVIEW_FILE_CHANGED/u)
     for (const branch of ['../escape', 'main', 'nested/name']) {
       const bad = await runOnOs(app, { name: 'dev', cmd: `chronolog preview /mnt/myapp --branch ${branch}` })
       assert.equal(bad.result?.exitCode, 1)
