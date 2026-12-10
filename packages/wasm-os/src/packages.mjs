@@ -40,7 +40,7 @@ export const STARTER_PACKAGES = Object.freeze({
   ast: Object.freeze({
     name: 'ast',
     wasmPath: resolve(ARTIFACTS_DIR, 'tendril-build.wasm'),
-    description: 'LSP-grade deterministic AST symbol outliner and diagnostics for JS/TS/JSX/TSX/Python/Rust',
+    description: 'Oxc symbol outliner for JS/TS/JSX/TSX and basic source outlines for Python and Rust',
   }),
   python3: Object.freeze({
     name: 'python3',
@@ -51,6 +51,12 @@ export const STARTER_PACKAGES = Object.freeze({
     name: 'py',
     wasmPath: resolve(ARTIFACTS_DIR, 'py.wasm'),
     description: 'Alias for python3 (RustPython WASI runtime)',
+  }),
+  'tree-sitter': Object.freeze({
+    name: 'tree-sitter',
+    version: '0.25.0',
+    wasmPath: resolve(ARTIFACTS_DIR, 'tree-sitter.wasm'),
+    description: 'Parse, check, outline and query Python, Rust, Go, C, JavaScript, TypeScript and JSON',
   }),
   sqlite3: Object.freeze({
     name: 'sqlite3',

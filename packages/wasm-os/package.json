@@ -27,7 +27,8 @@
     "artifacts/tendril-build.wasm",
     "artifacts/py.wasm",
     "artifacts/wasm-tools.wasm",
-    "artifacts/sqlite3.wasm"
+    "artifacts/sqlite3.wasm",
+    "artifacts/tree-sitter.wasm"
   ],
   "dependencies": {
     "semver": "7.8.6",
