@@ -90,6 +90,8 @@ pub fn try_run(
             0
         }
         "test" | "[" => cmd_test(cmd, args, cwd, stderr),
+        "tar" | "gzip" | "gunzip" | "zcat" | "zstd" | "unzstd" | "zstdcat" =>
+            crate::archive::run(cmd, args, cwd, stdin, stdout, stderr),
         "cmp" | "comm" => crate::compare::run(cmd, args, cwd, stdin, stdout, stderr),
         "realpath" => {
             let missing = args.first().is_some_and(|a| a == "-m");
@@ -1579,6 +1581,7 @@ fn cmd_which(args: &[String], stdout: &mut Vec<u8>) -> i32 {
         "cp", "mv", "head", "tail", "wc", "grep", "rg", "awk", "xargs", "sort", "uniq", "tr",
         "cut", "tee", "find", "stat", "uname", "whoami", "env", "test", "[", "cmp", "comm", "realpath", "diff", "patch", "sha256sum",
         "sha1sum", "base64", "sleep", "basename", "dirname", "seq", "rev", "sed", "jq", "date",
+        "tar", "gzip", "gunzip", "zcat", "zstd", "unzstd", "zstdcat",
         "which", "chronolog", "git", "cd", "export", "unset", "set", "exit", "eval", "return", "local",
     ];
     let mut rc = 0;

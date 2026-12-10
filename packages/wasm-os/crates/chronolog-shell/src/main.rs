@@ -6,6 +6,7 @@
 //!   ["<cmd>", "arg1", ...]          -> direct argv dispatch (e.g. ["git", "status"], ["ls", "/mnt"])
 //!   ["sh"] or []                    -> evaluate script from stdin
 
+mod archive;
 mod awk;
 mod chronolog_cli;
 mod compare;
