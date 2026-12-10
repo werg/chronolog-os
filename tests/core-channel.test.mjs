@@ -44,7 +44,14 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
     },
   })
   const seen = new Set()
-  const mirror = { async pushSubgraph(root, nodes) {
+  // A mirror can accept the batch and then fail to serve a descendant.
+  // This must fail before any new registry entry is published.
+  for (const fetchNode of [async () => null, async hash => ({ hash, bytes: new Uint8Array([1]) })]) {
+    await assert.rejects(publishCore(app, {
+      releases, selected: ['web'], mirror: { pushSubgraph: async () => true, fetchNode },
+    }), /CORE_MIRROR_READBACK_FAILED/)
+  }
+  const mirror = { fetchNode: client.fetchNode, async pushSubgraph(root, nodes) {
     assert.equal(root, nodes[0].hash)
     for (const { hash, bytes } of nodes) {
       assert.equal(seen.has(hash), false)
@@ -55,6 +62,8 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   } }
   const { locks, published } = await publishCore(app, { releases, mirror, selected: ['web'] })
   assert.deepEqual(published, presets.web)
+  assert.equal(downloads, seen.size)
+  downloads = 0
   assert.equal(locks.web.lock.packages.biome.version, '25.0')
   assert.ok(await cas.get(parseCasRef(locks.web.lock.packages.js.ref), 'public'))
   assert.deepEqual((await publishCore(app, { releases, selected: ['web'] })).published, [])
