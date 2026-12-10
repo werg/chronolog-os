@@ -227,6 +227,10 @@ jobs:
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-verified-${{ github.sha }}
+          path: python
       - uses: oras-project/setup-oras@v1
         with:
           version: 1.2.2
@@ -236,8 +240,10 @@ jobs:
         run: |
           set -euo pipefail
           version=$(tar -xOzf dist/chronolog-wasm-os-*.tgz package/package.json | jq -er .version)
+          (cd python && sha256sum --check SHA256SUMS)
           cd verified
           sha256sum --check SHA256SUMS
+          cp ../python/{cpython.wasm,cpython.lib.zip} .
           printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           trap 'oras logout ghcr.io' EXIT
           for file in *.wasm; do
@@ -245,7 +251,11 @@ jobs:
             target="ghcr.io/werg/chronolog-pkg/$name:$version"
             layers=("$file:application/vnd.wasm.content.layer.v1+wasm")
             if [[ -f "$name.lib.zip" ]]; then
-              layers+=("$name.lib.zip:application/vnd.chronolog.library.v1+zip")
+              media=application/vnd.chronolog.library.v1+zip
+              if [[ "$name" == cpython ]]; then
+                media=application/vnd.chronolog.cpython.stdlib.v1+zip
+              fi
+              layers+=("$name.lib.zip:$media")
             fi
             printf '{"architecture":"wasm","os":"wasi","layerDigests":["sha256:%s"]}' "$(sha256sum "$file" | cut -d' ' -f1)" > config.json
             oras push --config config.json:application/vnd.wasm.config.v0+json "$target" "${layers[@]}"

@@ -234,7 +234,8 @@ export async function importOciWasmToCas(cas, {
   if (wasmBytes.length !== layer.size || !WebAssembly.validate(wasmBytes)) throw new Error('OCI_INVALID_WASM')
   // The compiler's verified SDK is a second OCI layer. Both descriptors
   // belong to the same manifest and both digests must match before install.
-  const libs = manifest.layers.filter(l => l.mediaType === 'application/vnd.chronolog.library.v1+zip')
+  const stdlib = 'application/vnd.chronolog.cpython.stdlib.v1+zip'
+  const libs = manifest.layers.filter(l => l.mediaType === 'application/vnd.chronolog.library.v1+zip' || l.mediaType === stdlib)
   let libFiles = null
   if (libs.length) {
     const [lib] = libs
@@ -245,11 +246,22 @@ export async function importOciWasmToCas(cas, {
     libFiles = extractZipEntries(zip)
   }
   const pkgName = name ?? repository.split('/').pop()
+  let env = null
+  if (libs[0]?.mediaType === stdlib) {
+    assertMount(pkgName)
+    if (!libFiles['python3.13/encodings/__init__.py'] || !libFiles.LICENSE) throw new Error('OCI_STDLIB_INVALID')
+    // Only fixed runtime settings are inferred. No environment variables
+    // or commands are accepted from the remote registry configuration.
+    env = {
+      PYTHONHOME: '/pkg/' + pkgName, PYTHONPATH: '/pkg/' + pkgName + '/lib/python3.13',
+      PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', PYTHONUTF8: '1', PYTHONNOUSERSITE: '1',
+    }
+  }
   const pkgVer = version ?? tag ?? (pinned ? pinned.slice(7) : 'latest')
   const stored = await putWasiToolPackage(cas, {
     name: pkgName,
     version: pkgVer,
-    wasmBytes, libFiles,
+    wasmBytes, libFiles, env,
     description: `OCI Wasm artifact ${imageRef} (sha256:${actualSha.slice(0, 12)})`,
   })
   return { ...stored, sha256: actualSha, digest: layer.digest, manifestDigest }

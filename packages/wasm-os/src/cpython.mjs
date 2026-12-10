@@ -43,22 +43,32 @@ if sys.implementation.name != 'cpython' or sys.version_info[:2] != (3, 13):
 with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as source:
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w') as dest:
-        dest.writestr('compiler', sys.version.split()[0])
+        def write(name, data):
+            dest.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
+        if len(sys.argv) > 1:
+            write('LICENSE', source.read('LICENSE'))
+            write('python3.13/chronolog.py', sys.argv[1])
+            for name in sorted(source.namelist()):
+                if name.startswith('lib/') and not name.endswith('/'):
+                    write(name[4:], source.read(name))
+        else:
+            write('compiler', sys.version.split()[0])
         for path in sorted(source.namelist()):
             if not path.startswith('lib/python3.13/') or not path.endswith('.py'):
                 continue
             data = source.read(path)
             code = compile(data, '/pkg/python3/' + path, 'exec', dont_inherit=True)
             header = util.MAGIC_NUMBER + struct.pack('<I', 1) + util.source_hash(data)
-            dest.writestr(util.cache_from_source(path[4:]), header + marshal.dumps(code))
+            write(util.cache_from_source(path[4:]), header + marshal.dumps(code))
     sys.stdout.buffer.write(out.getvalue())
 `
 
-function compileStdlib(archive) {
-  const child = spawnSync('python3.13', ['-I', '-S', '-B', '-c', precompileScript], {
+function compileStdlib(archive, oci = false) {
+  const child = spawnSync('python3.13', ['-I', '-S', '-B', '-c', precompileScript, ...(oci ? [bridge] : [])], {
     input: archive, maxBuffer: 32 * 1024 * 1024, timeout: 120_000,
   })
   if (child.status !== 0) throw new Error('CPYTHON_PRECOMPILE_FAILED: ' + (child.error?.message ?? child.stderr.toString()))
+  if (oci) return child.stdout
   const files = extractZipEntries(child.stdout)
   const compiler = files.compiler.toString('utf8')
   delete files.compiler
@@ -82,6 +92,19 @@ listdir = os.listdir
 exists = os.path.exists
 `
 
+function openCPythonArchive(archive) {
+  if (!(archive instanceof Uint8Array) || createHash('sha256').update(archive).digest('hex') !== CPYTHON_WASI.sha256) {
+    throw new Error('CPYTHON_ARCHIVE_DIGEST_MISMATCH')
+  }
+  return extractZipEntries(archive)
+}
+
+/** The OCI mirror serves the same stripped command with a standalone library and license. */
+export function buildCPythonOciLayers(archive) {
+  const files = openCPythonArchive(archive)
+  return { wasm: stripCustomSections(files['python.wasm']), library: compileStdlib(archive, true) }
+}
+
 /**
  * Turn a pinned CPython WASI release ZIP into an immutable /pkg/python3 package.
  * Mount the returned ref as python3. Libraries are names of additional /pkg mounts.
@@ -89,13 +112,10 @@ exists = os.path.exists
  */
 export async function putCPythonWasiPackage(cas, { archive, libraries = [], precompile = false, name = 'python3' } = {}) {
   if (!['python3', 'cpython'].includes(name)) throw new Error('CPYTHON_MOUNT_INVALID')
-  if (!(archive instanceof Uint8Array) || createHash('sha256').update(archive).digest('hex') !== CPYTHON_WASI.sha256) {
-    throw new Error('CPYTHON_ARCHIVE_DIGEST_MISMATCH')
-  }
+  const files = openCPythonArchive(archive)
   if (!Array.isArray(libraries) || libraries.some(name => typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u.test(name))) {
     throw new Error('CPYTHON_LIBRARY_NAME')
   }
-  const files = extractZipEntries(archive)
   const wasm = stripCustomSections(files['python.wasm'])
   const lib = Object.fromEntries(Object.entries(files)
     .filter(([path]) => path.startsWith('lib/'))

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { CPYTHON_WASI, putCPythonWasiPackage } from '../wasm-os/src/cpython.mjs'
+import { buildCPythonOciLayers, CPYTHON_WASI, putCPythonWasiPackage } from '../wasm-os/src/cpython.mjs'
 import { extractZipEntries, importLibraryTreeToCas } from '../wasm-os/src/env.mjs'
 import { download } from '../wasm-os/src/imports.mjs'
 import sources from './python-sources.json' with { type: 'json' }
@@ -25,6 +25,11 @@ export async function preparePython(dir, { fetchFn = fetch } = {}) {
     }
     if (createHash('sha256').update(bytes).digest('hex') !== pin.sha256) throw new Error('CORE_DIGEST_MISMATCH:' + file)
     await writeFile(file, bytes)
+    if (pin === CPYTHON_WASI) {
+      const { wasm, library } = buildCPythonOciLayers(bytes)
+      await writeFile(join(dir, 'cpython.wasm'), wasm)
+      await writeFile(join(dir, 'cpython.lib.zip'), library)
+    }
   }
   execFileSync('python3.13', ['-I', '-S', join(import.meta.dirname, 'prepare-python.py'), dir, dir])
 }
