@@ -51,7 +51,16 @@ execution, including host calls. Package preparation and result comparisons
 are outside the timer.
 
 The shell workload writes and reads a file. The jq workload filters and sums
-2,048 records. The comparison checks complete outputs, reads, mutations
+2,048 records. Tree-sitter checks 1,024 TypeScript functions. The comparison checks complete outputs, reads, mutations
 and metering. It fails on portable fallback or missing in-memory cache hits.
 The timing covers more than instantiation, so it cannot establish a
 sub-millisecond instantiation target on its own.
+
+To measure restarts, run
+`node scripts/benchmark-wasi-jet.mjs --persistent-cache --output restarts.json`.
+Each native workload starts with a new private cache and repeats in a second
+Node process. The benchmark ignores any existing operator cache and removes
+its temporary directory on completion. It verifies an initial miss, at least
+one hit after restart and complete agreement with the portable result.
+Compare `native.coldMs` with `restarted.coldMs` for the first execution in
+each process. The `medianMs` fields describe subsequent in-process runs.
