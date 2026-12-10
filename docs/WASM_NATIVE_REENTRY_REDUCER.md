@@ -78,3 +78,8 @@ implementation digests, machine digests and signed roots. A new log identity
 changes log-bound references between runs. Compare the predecessor and
 successor image digests across runs and the signed and replayed roots within
 each run.
+
+Run the three stages in order with the same Node version and a separate
+working directory per fixture. Each stage publishes its result by atomic
+rename. Restarting a stage clears its result and any later results for that
+fixture, so a failed rerun cannot leave an earlier success in their place.

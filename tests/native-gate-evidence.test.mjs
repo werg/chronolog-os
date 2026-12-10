@@ -86,3 +86,23 @@ test('the bounded qualification watchdog propagates exits and stops expired chil
   assert.equal(await runGate(['-e', 'process.exit(7)']), 7)
   await assert.rejects(runGate(['-e', 'setInterval(() => {}, 1000)'], 100), /watchdog expired/u)
 })
+
+test('a failed reentry stage invalidates its own and downstream evidence only for that fixture', async t => {
+  const work = await workspace(t)
+  const stages = ['continuation', 'checkpoint-pages', 'reducer']
+  const names = fixture => stages.map(stage => fixture + '-reentry-' + stage + '-result.json')
+  const signal = names('signal'), exec = names('exec')
+  const args = ['--fixture', 'signal', '--work', work, '--chronolog', work,
+    '--compiler', join(work, 'tools/prototypes/compile-native-wasm-continuation.ts'),
+    '--binaryen', join(work, 'node_modules/binaryen/index.js')]
+  for (const [index, script] of ['kernel-reentry-continuation', 'kernel-checkpoint-pages', 'kernel-reentry-reducer'].entries()) {
+    await Promise.all([...signal, ...exec].map(path => writeFile(join(work, path), 'previous success')))
+    const command = fileURLToPath(new URL('../experiments/linux-reentry/' + script + '.mjs', import.meta.url))
+    const failure = spawnSync(process.execPath, [command, ...args,
+      ...(index === 0 ? [] : ['--checkpoint', join(work, 'signal-reentry-nestedSignals-checkpoint.json')])],
+    { encoding: 'utf8', timeout: 20_000 })
+    assert.equal(failure.status, 1, failure.stderr)
+    assert.match(failure.stderr, /ENOENT/u)
+    assert.deepEqual((await readdir(work)).sort(), [...exec, ...signal.slice(0, index)].sort())
+  }
+})
