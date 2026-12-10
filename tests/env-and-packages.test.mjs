@@ -18,7 +18,7 @@ import {
   createLog,
   createLogIdentity,
 } from '@chronolog/peer-session'
-import { MemoryBytesStore } from '@chronolog/records'
+import { MemoryBytesStore, decodePackageNode, parseCasRef } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import {
   SHELL_WASM_PATH,
@@ -125,6 +125,7 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
     // Publish QuickJS-NG `js.wasm` into `chronolog/registry` WITH a read-only CAS `libFiles` tree + `tool.env`!
     const jsBytes = readStarterPackageBytes('js')
     assert.ok(jsBytes && jsBytes.byteLength < 1024 * 1024, `QuickJS-NG js.wasm must be < 1 MiB, got ${jsBytes?.byteLength}`)
+    const schema = { format: 'chronolog-tool/v1', input: { type: 'string' } }
     const pubJs = await publishRegistryPackage(regApp, {
       topic: 'packages',
       domain: 'registry',
@@ -132,6 +133,7 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
       version: '0.18.0',
       wasmBytes: jsBytes,
       binName: 'js',
+      schema,
       libFiles: { 'hello.txt': new TextEncoder().encode('from-cas-libroot-v1') },
       env: { CHRONOLOG_JS_ENGINE: 'quickjs-ng-0.18.0' },
       description: 'Fast ES2023+ QuickJS-NG WASI runtime with chronolog_proc bindings',
@@ -156,7 +158,7 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
       format: ENV_MANIFEST_FORMAT,
       runtime: 'wasm-os',
       packages: {
-        js: 'core:quickjs-ng@0.18.0',
+        js: 'core:quickjs-ng@^0.18.0',
         jq: 'starter:jq',
         'tendril-build': 'starter:tendril-build',
         ast: 'starter:ast',
@@ -170,6 +172,10 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
       verifyPublishers: { core: publisher.publicKeyHex },
     })
     assert.equal(Object.keys(lock.packages).length, 5)
+    assert.equal(lock.packages.js.version, '0.18.0')
+    assert.deepEqual(lock.packages.js.schema, schema)
+    const pkgNode = decodePackageNode((await app.cas.get(parseCasRef(lock.packages.js.ref))).bytes)
+    assert.deepEqual(pkgNode.tool.schema, schema)
     const applied = await applyEnv(app, { lock, osName: 'dev', domain: 'os' })
     assert.equal(applied.installed.length, 5)
 
