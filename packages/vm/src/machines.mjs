@@ -227,7 +227,10 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
     const modified = allAccepted && isMachineRunModifying(simState, before, { session })
     if (ephemeral === 'always' || !modified) {
       if (!allAccepted) {
-        return { operationId: id, result: null, code: sim.outcomes?.find(o => o.outcome !== 'accepted')?.reason ?? 'vm:refused', ephemeral: true, modified: false }
+        const reason = sim.outcomes?.find(o => o.outcome !== 'accepted' && o.reason !== 'ATOMIC_FACT_ROLLED_BACK' && o.reason !== 'ATOMIC_FACT_SKIPPED_AFTER_FAILURE')?.reason
+          ?? sim.outcomes?.find(o => o.outcome !== 'accepted')?.reason
+          ?? 'vm:refused'
+        return { operationId: id, result: null, code: reason, ephemeral: true, modified: false }
       }
       const last = Array.isArray(simState?.results) ? simState.results[simState.results.length - 1] : null
       return { operationId: id, result: last?.result ?? null, ephemeral: true, modified: false }
