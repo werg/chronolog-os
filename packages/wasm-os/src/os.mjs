@@ -268,7 +268,9 @@ export async function runOnOs(app, {
     const modified = allAccepted && isOsRunModifying(simState, before)
     if (ephemeral === 'always' || !modified) {
       if (!allAccepted) {
-        const reason = sim.outcomes?.find(o => o.outcome !== 'accepted')?.reason ?? 'os:refused'
+        const reason = sim.outcomes?.find(o => o.outcome !== 'accepted' && o.reason !== 'ATOMIC_FACT_ROLLED_BACK' && o.reason !== 'ATOMIC_FACT_SKIPPED_AFTER_FAILURE')?.reason
+          ?? sim.outcomes?.find(o => o.outcome !== 'accepted')?.reason
+          ?? 'os:refused'
         return { operationId: id, result: null, code: reason, ephemeral: true, modified: false }
       }
       const last = Array.isArray(simState?.results) ? simState.results[simState.results.length - 1] : null
