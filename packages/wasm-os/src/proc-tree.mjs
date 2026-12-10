@@ -6,6 +6,8 @@
 //! delivery or deterministic deadline (`nextDeadlineMs`) wakes them.
 
 import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import {
   instrumentWasmModule,
   putWasiProcV3Descriptor,
@@ -15,6 +17,32 @@ import {
   WASI_PROC_V3_DESCRIPTOR_FORMAT,
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/materializer'
+
+const ARTIFACTS_DIR = resolve(import.meta.dirname, '..', 'artifacts')
+
+export const INTERACTIVE_APPS = Object.freeze({
+  'tui-repl': Object.freeze({
+    name: 'tui-repl',
+    wasmPath: resolve(ARTIFACTS_DIR, 'tui-repl.continuation.wasm'),
+    manifestPath: resolve(ARTIFACTS_DIR, 'tui-repl.continuation.json'),
+    description: 'Interactive ANSI TUI/REPL blocking on WASI fd_read(0) with TTY resize & O(1) fork',
+  }),
+  'canvas-paint': Object.freeze({
+    name: 'canvas-paint',
+    wasmPath: resolve(ARTIFACTS_DIR, 'canvas-paint.continuation.wasm'),
+    manifestPath: resolve(ARTIFACTS_DIR, 'canvas-paint.continuation.json'),
+    description: 'Multiplayer Canvas2D display-list drawing app using chronolog_proc.present_frame',
+  }),
+})
+
+/** Load a pre-instrumented Asyncify continuation program (`tui-repl` | `canvas-paint`) with zero binaryen at runtime. */
+export function readInteractiveAppProgram(name) {
+  const spec = INTERACTIVE_APPS[name]
+  if (!spec || !existsSync(spec.wasmPath) || !existsSync(spec.manifestPath)) return null
+  const manifest = JSON.parse(readFileSync(spec.manifestPath, 'utf8'))
+  const bytes = new Uint8Array(readFileSync(spec.wasmPath))
+  return { ...manifest, bytes }
+}
 
 const PAGE = 65_536
 const PREFIX = '__chronolog_continuation_'
@@ -276,6 +304,7 @@ export async function spawnProc(app, {
   argv = [],
   env = {},
   cwd = '/mnt',
+  tty = null,
   stdin = '',
   halt = { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 200_000, quantumFuel: 50_000 },
   permissions = { compute: 'writers', deliver: 'writers', signal: 'owner', fork: 'owner' },
@@ -300,6 +329,7 @@ export async function spawnProc(app, {
         argv,
         env,
         cwd,
+        ...(tty !== null ? { tty } : {}),
         ...(stdin ? { stdin } : {}),
         halt,
         permissions,
@@ -331,7 +361,29 @@ export async function deliverToProc(app, {
   return app.query(topic, { query: 'get', arguments: { pid } })
 }
 
-/** Send a POSIX-style signal (`SIGINT`, `SIGTERM`, `SIGUSR1`, `SIGKILL`, ...) to a process. */
+/** Resize a process's virtual TTY dimensions (cols, rows) and optionally send SIGWINCH + step. */
+export async function resizeProc(app, {
+  topic = 'procs',
+  domain = 'os',
+  drive = null,
+  pid,
+  cols,
+  rows,
+  signal = true,
+  step = true,
+  attest = true,
+} = {}) {
+  await submitProcAction(app, {
+    topic,
+    domain,
+    drive,
+    attest,
+    input: { command: 'resize', arguments: { pid, cols, rows, signal, step } },
+  })
+  return app.query(topic, { query: 'get', arguments: { pid } })
+}
+
+/** Send a POSIX-style signal (`SIGINT`, `SIGTERM`, `SIGUSR1`, `SIGKILL`, `SIGWINCH`, ...) to a process. */
 export async function signalProc(app, {
   topic = 'procs',
   domain = 'os',
