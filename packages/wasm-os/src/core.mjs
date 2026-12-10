@@ -34,7 +34,7 @@ async function resolve(app, manifest, topic, cas) {
       return view.value
     },
   }
-  return lockEnv(manifest, { cas, channels: { core: { app: source, topic } } })
+  return lockEnv(manifest, { cas, channels: { core: { app: source, topic, exactVersions: true } } })
 }
 
 export function verifyCoreLock(signed, { publisher, logId, preset, topic = 'packages' }) {

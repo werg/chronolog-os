@@ -50,7 +50,11 @@ export function channelResolver({ cas, declarations = [], channels, verifyPublis
         await app.sync?.()
         synced.add(app)
       }
-      const { version, candidate } = await chooseRelease(app, topic, name, range)
+      // Signed presets name exact upstream versions. A PEP 440 version
+      // like packaging 25.0 must never become the semver range 25.0.x.
+      if (ch.exactVersions && !range) throw new Error('ENV_VERSION_REQUIRED:' + spec)
+      const { version, candidate } = ch.exactVersions
+        ? { version: range } : await chooseRelease(app, topic, name, range)
       if (range && !version) continue
       const entry = await app.query(topic, { query: 'resolve', arguments: { name, ...(version ? { version } : {}) } })
       // Never switch channels or change the selected graph between the paged

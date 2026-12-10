@@ -25,8 +25,9 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   const releases = {}
   const wasmBytes = await readFile(new URL('../packages/wasm-os/artifacts/jq.wasm', import.meta.url))
   for (const name of presets.web) {
-    const { ref } = await putWasiToolPackage(app.cas, { name, version: '1.0.0', wasmBytes })
-    releases[name] = { ref, version: '1.0.0' }
+    const version = name === 'biome' ? '25.0' : '1.0.0'
+    const { ref } = await putWasiToolPackage(app.cas, { name, version, wasmBytes })
+    releases[name] = { ref, version }
   }
   await assert.rejects(publishCore(app, { releases }), /CORE_PACKAGE_MISSING/)
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -42,6 +43,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   } }
   const { locks, published } = await publishCore(app, { releases, mirror, selected: ['web'] })
   assert.deepEqual(published, presets.web)
+  assert.equal(locks.web.lock.packages.biome.version, '25.0')
   assert.ok(await cas.get(parseCasRef(locks.web.lock.packages.js.ref), 'public'))
   assert.deepEqual((await publishCore(app, { releases, selected: ['web'] })).published, [])
   const core = { app, locks, publisher: app.publicKeyHex, logId: app.logId, preset: 'web' }
