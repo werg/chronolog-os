@@ -129,15 +129,53 @@ export async function publishRegistryPackage(app, {
     }],
     content: [pkgHash],
   })
-  const done = await op.materialized()
-  if (done.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${done.rejectionCode ?? 'refused'}`)
   await app.sync()
-  const resolved = await app.query(topic, { query: 'resolve', arguments: { name, version } })
+  const done = await op.finalized()
+  if (done.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${done.rejectionCode ?? 'refused'}`)
+  const resolved = await finalRelease(app, { domain, topic, name, version })
+  if (resolved?.pkgRef !== resolvedPkgRef || resolved.publisher !== app.publicKeyHex) {
+    throw new Error('REGISTRY_RELEASE_MISMATCH:' + name)
+  }
   return {
     ...resolved,
     ref: resolved.pkgRef,
     publisherKey: resolved.publisher,
   }
+}
+
+async function finalRelease(app, { domain, topic, name, version }) {
+  const result = await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name, version } })
+  if (result.kind !== 'final') throw new Error('REGISTRY_NOT_FINAL:' + topic)
+  const entry = result.value
+  if (entry?.revoked || entry?.attestations?.some(a => a.kind === 'audit' && a.verdict === 'revoked')) {
+    throw new Error('REGISTRY_PACKAGE_REVOKED:' + name + '@' + version)
+  }
+  return entry
+}
+
+/** Publish a checked-in starter only if its locally reconstructed graph matches the reviewed lock. */
+export async function publishLockedStarter(app, { lock, name, topic = 'packages' }) {
+  const item = lock?.packages && Object.hasOwn(lock.packages, name) && lock.packages[name]
+  if (typeof name !== 'string' || lock?.format !== 'chronolog-env-lock/v1' || lock.runtime !== 'wasm-os' ||
+      typeof item?.source !== 'string' || !item.source.startsWith('starter:')) {
+    throw new Error('REGISTRY_STARTER_REQUIRED:' + name)
+  }
+  // Use the same packaging code and local bytes as env lock. Never resolve a
+  // remote spec or take metadata, a destination or an executable from the lock.
+  const { lockEnv, ENV_MANIFEST_FORMAT } = await import('./env.mjs')
+  const rebuilt = await lockEnv({ format: ENV_MANIFEST_FORMAT, packages: { [name]: item.source } }, { cas: app.cas })
+  const { ref, version, description } = rebuilt.packages[name]
+  if (ref !== item.ref || version !== item.version) throw new Error('REGISTRY_STARTER_MISMATCH:' + name)
+  const domain = app.session.domainOfTopic(topic)
+  await app.sync()
+  const existing = await finalRelease(app, { domain, topic, name, version })
+  if (existing) {
+    if (existing.pkgRef !== ref || existing.runtime !== 'wasi-proc-v3' || existing.publisher !== app.publicKeyHex ||
+        existing.drvRef != null || existing.describeSchema != null) throw new Error('REGISTRY_VERSION_CONFLICT:' + name)
+  } else {
+    await publishRegistryPackage(app, { topic, domain, name, version, pkgRef: ref, description })
+  }
+  return { logId: app.logId, topic, name, version, ref, publisher: app.publicKeyHex, changed: !existing }
 }
 
 /** Full-text search a `chronolog/registry` channel via SQLite FTS5. */
