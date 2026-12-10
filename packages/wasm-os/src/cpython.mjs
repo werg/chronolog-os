@@ -118,7 +118,7 @@ export async function putCPythonWasiPackage(cas, { archive, libraries = [], prec
       libRoot: tree.ref,
       description: 'CPython 3.13 WASI with immutable standard library and Chronolog file helpers',
       env: {
-        ...(name === 'cpython' ? { PYTEST_ADDOPTS: '-p no:faulthandler -p no:cacheprovider --capture=sys' } : {}),
+        ...(libraries.includes('pytest') ? { PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1', PYTEST_ADDOPTS: '-p no:faulthandler -p no:cacheprovider --capture=sys' } : {}),
         PYTHONHOME: '/pkg/python3',
         PYTHONPATH: ['/pkg/python3/lib/python3.13', ...new Set(libraries.map(name => '/pkg/' + name + '/lib'))].join(':'),
         PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', PYTHONUTF8: '1', PYTHONNOUSERSITE: '1',

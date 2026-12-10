@@ -92,7 +92,7 @@ export async function runCli(args, { openSession } = {}) {
     const manifest = importing ? { format: 'chronolog-env/v1', packages: { [values.name]: spec } } : await json(values.manifest)
     const cpython = values['cpython-zip'] ? {
       archive: await readFile(values['cpython-zip']), precompile: values.precompile === true,
-    } : null
+    } : { precompile: values.precompile === true }
     const { corePreset, requireCore, ...local } = manifest
     const configured = owner?.core
     const core = corePreset !== undefined && configured !== undefined
@@ -104,7 +104,7 @@ export async function runCli(args, { openSession } = {}) {
     const lock = core ? await resolveCoreLock(configured.locks?.[corePreset], {
       ...configured, preset: corePreset, cas,
     }) : await lockEnv(local, {
-      cas, cpython, channels: owner?.channels, verifyPublishers: owner?.verifyPublishers, ociMirrors: owner?.ociMirrors,
+      cas, cpython, fetchFn: owner?.fetchFn, channels: owner?.channels, verifyPublishers: owner?.verifyPublishers, ociMirrors: owner?.ociMirrors,
     })
     if (importing) return lock.packages[values.name]
     const tmp = values.lock + '.' + globalThis.crypto.randomUUID()
