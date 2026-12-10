@@ -20,6 +20,8 @@ import { USERS_SCRIPT } from '../../../vm/src/machine-host/run.mjs'
 import { VsockHostMux } from '../vsock-mux.mjs'
 
 export { USERS_SCRIPT }
+// The screen a page shows a login on (enough for a shell; no colours)
+export { AnsiTerminalBuffer } from '../../../web-desktop/src/ansi-terminal.mjs'
 
 const EXECD_PORT = 2000
 const GUEST_TIMEBASE_HZ = 10_000_000
