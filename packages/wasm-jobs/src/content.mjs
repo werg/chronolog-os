@@ -113,14 +113,20 @@ export function decodeContentRecord(bytes) {
   return value
 }
 
-/** An exact relative guest filename; callers cannot smuggle an alias into a file map. */
-export function guestPath(path) {
-  check(typeof path === 'string' && path.length > 0 && path.length <= 512 && utf8Encode(path).length <= 1024 &&
-    utf8Decode(utf8Encode(path)) === path &&
-    !/[\u0000-\u001f\\]/u.test(path) && !path.startsWith('/') &&
-    path.split('/').every(p => p !== '' && p !== '.' && p !== '..' && utf8Encode(p).length <= 255))
+function checkedPath(path, absolute) {
+  // Only relative guest keys pass through the CAS tree's 512-unit codec.
+  // For drive paths count the leading slash in the full UTF-8 byte budget.
+  check(typeof path === 'string' && path.length <= (absolute ? 1024 : 512) &&
+    path.startsWith('/') === absolute && !/[\u0000-\u001f\\]/u.test(path))
+  const bytes = utf8Encode(path)
+  const parts = (absolute ? path.slice(1) : path).split('/')
+  check(bytes.length <= 1024 && utf8Decode(bytes) === path &&
+    parts.every(p => p !== '' && p !== '.' && p !== '..' && utf8Encode(p).length <= 255))
   return path
 }
+
+export const guestPath = path => checkedPath(path, false)
+export const drivePath = path => checkedPath(path, true)
 
 /**
  * get(ref) and put(bytes, links) are the chronolog:cas functions. Reads have an aggregate

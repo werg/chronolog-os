@@ -209,6 +209,29 @@ test('Wasm reducer: canonical blob-backed source files and >64 KiB input survive
   assert.equal(await h.read(cold, '/copy'), input.toString())
 })
 
+test('Wasm reducer: the absolute drive byte budget includes the slash, independently of CAS guest keys', async t => {
+  const h = await harness(t)
+  const app = h.author
+  const path = '/' + ['a', 'b', 'c', 'd'].map(letter => letter.repeat(255)).join('/')
+  assert.equal(Buffer.byteLength(path), 1024)
+  const result = await h.run(app, { name: 'filter', args: args('upper'), stdin: 'long path',
+    outputs: { stdout: path }, operationId: 'long-drive' })
+  assert.equal(result.result?.exitCode, 0, JSON.stringify(result))
+  assert.equal(await h.read(app, path), 'LONG PATH')
+
+  const part = '界'.repeat(85)
+  const over = '/' + [part, part, part, '界'.repeat(84) + 'aa', 'z'].join('/')
+  assert.equal(Buffer.byteLength(over), 1025)
+  assert.ok(over.length < 512)
+  const before = await state(app)
+  const invalid = await h.submit(app, { args: args('upper'), stdinPath: path,
+    outputs: { stdout: over } }, 'oversized-drive')
+  assert.equal(invalid.provisionalOutcome?.reason, 'wasm:invalid_content')
+  await app.sync()
+  assert.deepEqual(await state(app), before)
+  assert.equal(await h.read(app, over), null)
+})
+
 test('Wasm reducer: invalid requests, missing sources and private inputs cannot publish output', async t => {
   const h = await harness(t)
   const app = h.author
