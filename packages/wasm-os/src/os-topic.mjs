@@ -9,6 +9,7 @@
 //! - `account { name }`
 //! - `installPackage { name, ref, description?, schema? }` (hot-install a CAS Wasm tool; zero reboots!)
 //! - `removePackage { name }`
+//! - `applyEnv { packages, remove, expected, policy?, seeds?, migration? }`
 //! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, maxFuel? }`
 //!
 //! Queries:
@@ -30,6 +31,9 @@ const MAX_WRITES = 16
 const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/u
 const PKG_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/u
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
+const isMount = name => typeof name === 'string' && PKG_NAME_RE.test(name) &&
+  name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
+const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v)
 const SYSTEM_NAMES = new Set(['root', 'bin', 'daemon', 'nobody', 'chronolog', 'git'])
 const COMMAND_FIELDS = new Set(['cmd', 'argv', 'stdin', 'stdinBase64', 'cwd', 'env', 'name'])
 
@@ -103,6 +107,60 @@ function commandOf(c) {
   }
 }
 
+function validPolicy(policy) {
+  if (!isObject(policy) || Object.keys(policy).some(k => !['maxFuel', 'writes', 'egress', 'env'].includes(k))) return false
+  const { maxFuel, writes, egress, env } = policy
+  if (maxFuel !== undefined && (!Number.isSafeInteger(maxFuel) || maxFuel < 1 || maxFuel > DEFAULT_MAX_FUEL)) return false
+  if (writesOf(writes) === null) return false
+  if (env !== undefined && (!isStringMap(env) || Object.keys(env).some(k => !/^[A-Za-z_][A-Za-z_0-9]*$/u.test(k)))) return false
+  if (egress !== undefined && (!isObject(egress) || egress.mode !== 'outbox' || !Array.isArray(egress.allow) ||
+    !egress.allow.every(host => typeof host === 'string' && /^[a-z0-9.-]{1,253}$/u.test(host)))) return false
+  return true
+}
+
+// Validate every mount against the same prior state. No partial changes on a stale diff.
+function applyEnvironment(state, input, tx, ctx) {
+  if (!isAdmin(tx, ctx)) return { ok: false, code: 'os:admin_only' }
+  const { packages: add, expected, remove = [], policy, seeds = {}, migration } = input
+  if (!isObject(add) || !isObject(expected) || !Array.isArray(remove) || !isStringMap(seeds)) {
+    return { ok: false, code: 'os:invalid_environment' }
+  }
+  const names = [...Object.keys(add), ...remove]
+  if (new Set(names).size !== names.length || !names.every(isMount)) return { ok: false, code: 'os:invalid_package_name' }
+  if (names.some(name => (state.packages?.[name]?.ref ?? null) !== expected[name])) return { ok: false, code: 'os:stale_package' }
+  if (policy !== undefined && !validPolicy(policy)) return { ok: false, code: 'os:invalid_policy' }
+  if (input.expectedRevision !== undefined && input.expectedRevision !== (state.envRevision ?? 0)) {
+    return { ok: false, code: 'os:stale_environment' }
+  }
+  if (migration !== undefined && (typeof migration !== 'string' || !/^[0-9a-f]{64}$/u.test(migration))) {
+    return { ok: false, code: 'os:invalid_migration' }
+  }
+  const packages = { ...state.packages }
+  const addedBy = signerPrincipal(tx)
+  for (const [name, item] of Object.entries(add)) {
+    if (!isObject(item) || typeof item.ref !== 'string' || !CAS_REF_RE.test(item.ref)) return { ok: false, code: 'os:invalid_package_ref' }
+    packages[name] = {
+      ref: item.ref, addedBy, addedAtMs: tx.authorTimestampMs,
+      ...(typeof item.description === 'string' ? { description: item.description } : {}),
+      ...(isObject(item.schema) ? { schema: item.schema } : {}),
+    }
+  }
+  for (const name of remove) delete packages[name]
+  const commands = []
+  for (const [path, text] of Object.entries(seeds)) {
+    if (!path.startsWith('/mnt/') || path.split('/').slice(2).some(p => !p || p === '.' || p === '..' || p.includes('\0'))) {
+      return { ok: false, code: 'os:invalid_seed_path' }
+    }
+    commands.push({ command: 'writeFile', arguments: { path: path.slice(4), text, expectedVersion: 0, onConflict: 'reject' } })
+  }
+  return { ok: true, state: {
+    ...state, packages, envRevision: (state.envRevision ?? 0) + 1,
+    ...(policy !== undefined ? { policy } : {}),
+    ...(migration !== undefined ? { migration } : {}),
+    driveOutput: commands.length ? { opId: tx.opId, commands } : null, staged: null,
+  } }
+}
+
 function runCommand(state, input, tx, ctx) {
   const fn = descriptorOf(ctx)
   if (fn === null) return { ok: false, code: 'os:no_descriptor' }
@@ -110,6 +168,7 @@ function runCommand(state, input, tx, ctx) {
   if (command === null) return { ok: false, code: 'os:invalid_command' }
   const writes = writesOf(input.writes)
   if (writes === null) return { ok: false, code: 'os:invalid_writes' }
+  if (state.policy?.writes && writes.some(t => !state.policy.writes.includes(t))) return { ok: false, code: 'os:write_denied' }
 
   const principal = signerPrincipal(tx)
   let { accounts, nextUid } = state
@@ -130,12 +189,14 @@ function runCommand(state, input, tx, ctx) {
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
   const env = pureMode
     ? {
+        ...state.policy?.env,
         PWD: cwd,
         PATH: '/pkg',
         ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
         ...(command.env ?? {}),
       }
     : {
+        ...state.policy?.env,
         USER: account.user,
         UID: String(account.uid),
         HOME: `/mnt/home/${account.user}`,
@@ -145,9 +206,8 @@ function runCommand(state, input, tx, ctx) {
         ...(command.env ?? {}),
       }
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
-  const maxFuel = Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0
-    ? Math.min(input.maxFuel, DEFAULT_MAX_FUEL)
-    : DEFAULT_MAX_FUEL
+  const ceiling = state.policy?.maxFuel ?? DEFAULT_MAX_FUEL
+  const maxFuel = Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
   const out = derive({
     fn,
@@ -208,6 +268,7 @@ export default {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, code: 'os:invalid_input' }
 
     if (tx.intent === 'run') return runCommand(state, input, tx, ctx)
+    if (tx.intent === 'applyEnv') return applyEnvironment(state, input, tx, ctx)
 
     if (tx.intent === 'account') {
       const added = addAccount(state, signerPrincipal(tx), input.name)
@@ -217,7 +278,7 @@ export default {
 
     if (tx.intent === 'installPackage') {
       if (!isAdmin(tx, ctx)) return { ok: false, code: 'os:admin_only' }
-      if (typeof input.name !== 'string' || !PKG_NAME_RE.test(input.name)) return { ok: false, code: 'os:invalid_package_name' }
+      if (!isMount(input.name)) return { ok: false, code: 'os:invalid_package_name' }
       if (typeof input.ref !== 'string' || !CAS_REF_RE.test(input.ref)) return { ok: false, code: 'os:invalid_package_ref' }
       const packages = {
         ...(state.packages || {}),
@@ -247,6 +308,10 @@ export default {
 
   query(state, q) {
     if (!state) return null
+    if (q?.query === 'environment') {
+      return { packages: state.packages, policy: state.policy ?? {}, drive: state.drive,
+        migration: state.migration ?? null, envRevision: state.envRevision ?? 0 }
+    }
     if (q && typeof q === 'object' && q.query === 'result') {
       return state.results.find(r => r.operationId === q.operationId) ?? null
     }
@@ -262,7 +327,7 @@ export default {
           'sh', 'git', 'chronolog', 'ls', 'cat', 'echo', 'printf', 'mkdir', 'rm', 'cp', 'mv',
           'touch', 'head', 'tail', 'wc', 'grep', 'rg', 'awk', 'xargs', 'sort', 'uniq', 'tr',
           'cut', 'tee', 'find', 'stat', 'diff', 'sed', 'jq', 'sha256sum', 'sha1sum', 'base64',
-          'test', 'uname', 'whoami', 'eval',
+          'test', 'uname', 'whoami', 'eval', 'patch', 'cmp', 'comm', 'realpath',
         ],
         packages: Object.entries(state.packages || {}).map(([name, info]) => ({
           name,
@@ -294,6 +359,7 @@ export default {
           installPackage: {
             description: 'Hot-install an immutable CAS Wasm binary or package at /pkg/<name> (zero reboots)',
           },
+          applyEnv: { description: 'Apply an admin-approved package diff and OS policy atomically' },
         },
         supportsBranchPreview: true,
       }

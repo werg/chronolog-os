@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { seedStandardModules } from '@chronolog/materializer'
+import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { bindProcTree, listDueProcs, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
+import { applyEnv, diffEnv, ENV_PRESETS, lockEnv } from '../packages/wasm-os/src/env.mjs'
+import { importLibraryTreeToCas } from '../packages/wasm-os/src/env.mjs'
+
+test('one signed environment fact, stale diffs, idempotence and multi-topic rollback', async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const identity = createLogIdentity({ accountId: 'alice' })
+  const genesis = await createLog(host, {
+    creator: identity,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db', 'procs'], order: 'arrival' }],
+  })
+  const app = await LogApplicationSession.open({
+    genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0,
+    derive: { policy: { mode: 'execute' }, attest: false },
+  })
+  t.after(() => app.close())
+  await app.sync()
+  const imports = await seedStandardModules(app.cas)
+  for (const [topic, module] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']]) {
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: imports[module], imports })).ok, true)
+  }
+  await app.sync()
+  await createOs(app, { name: 'dev' })
+  const { default: binaryen } = await import('binaryen')
+  const mod = binaryen.parseText('(module (memory (export "memory") 1 4) (func (export "_start") (nop)))')
+  const { descriptorRef } = await bindProcTree(app, { wasmBytes: mod.emitBinary(), maxMemoryBytes: 262144 })
+  mod.dispose()
+  const sourceCas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const lock = await lockEnv({
+    ...ENV_PRESETS.minimal, packages: { jq: 'starter:jq', json: 'starter:jq' },
+    seeds: { '/mnt/work/first': 'hello', '/mnt/work/second': 'world' },
+    sql: ['CREATE TABLE setup(v TEXT)', "INSERT INTO setup VALUES ('boot')"],
+    policy: { maxFuel: 200000000, writes: [], env: { PROJECT: 'dev' } },
+    daemons: { watcher: { descriptorRef, permissions: { deliver: 'writers' } } },
+  }, { cas: sourceCas })
+  let submits = 0
+  const counted = { cas: app.cas, query: app.query.bind(app), sync: app.sync.bind(app),
+    submit: request => { ++submits; return app.submit(request) } }
+  const before = await diffEnv(app, { lock })
+  assert.deepEqual(before.updates.map(u => u.topic), ['os/dev', 'vfs', 'db', 'procs'])
+  const invalid = { ...lock, sql: ['CREATE TABLE broken('] }
+  await assert.rejects(applyEnv(counted, { lock: invalid, sourceCas }), /ENV_APPLY_REFUSED/)
+  assert.deepEqual((await app.query('os/dev', null)).packages, {})
+  assert.equal(await app.query('vfs', { query: 'stat', arguments: { path: '/work/first' } }), null)
+  assert.equal(await app.query('procs', { query: 'get', arguments: { pid: 'watcher' } }), null)
+  submits = 0
+  const result = await applyEnv(counted, { lock, sourceCas })
+  assert.equal(result.installed.length, 2)
+  assert.equal(submits, 1)
+  const run = cmd => runOnOs(app, { name: 'dev', cmd })
+  assert.equal((await run('echo "$PROJECT"; cat work/first work/second')).result?.stdout, 'dev\nhelloworld')
+  assert.equal((await run('chronolog sql "SELECT v FROM setup"')).result?.stdout.trim(), 'v\nboot')
+  assert.equal((await app.query('procs', { query: 'get', arguments: { pid: 'watcher' } })).permissions.deliver, 'writers')
+  assert.equal((await runOnOs(app, { name: 'dev', cmd: 'echo 1', writes: ['db'] })).code, 'os:write_denied')
+  assert.equal((await run('echo edited > work/first')).result.exitCode, 0)
+  assert.equal((await applyEnv(counted, { lock, sourceCas })).changed, false)
+  assert.equal(submits, 1)
+  assert.equal((await run('cat work/first')).result.stdout, 'edited\n')
+  const stale = await app.submit({ domain: 'os', updates: before.updates.slice(0, 1) })
+  assert.notEqual((await stale.materialized()).outcome, 'accepted')
+  const smaller = { ...lock, packages: { jq: lock.packages.jq } }
+  assert.equal((await diffEnv(app, { lock: smaller })).changed, false)
+  assert.deepEqual((await applyEnv(app, { lock: smaller, prune: true })).removed, ['json'])
+  assert.deepEqual(Object.keys((await app.query('os/dev', null)).packages), ['jq'])
+  assert.equal((await listDueProcs(app))[0].pid, 'watcher')
+  assert.equal((await stepProc(app, { pid: 'watcher', attest: true })).status, 'exited')
+})
+
+test('verified transfer walks past the single collectSubgraph page and deduplicates aliases', async () => {
+  const source = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const target = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const files = Object.fromEntries(Array.from({ length: 300 }, (_, i) => ['file' + i, 'contents' + i]))
+  const { ref } = await importLibraryTreeToCas(source, { name: 'assets', files })
+  const { ensurePackages } = await import('../packages/wasm-os/src/converge.mjs')
+  await assert.rejects(ensurePackages(target, [ref]), /ENV_CAS_MISSING/)
+  await ensurePackages(target, [ref, ref], source)
+  const roots = [ref.slice(11)]
+  assert.deepEqual(await target.reachable(roots), await source.reachable(roots))
+  await ensurePackages(target, [ref], { getRaw: () => assert.fail('unnecessary transfer') })
+})

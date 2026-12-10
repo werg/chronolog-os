@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
-  "description": "Standalone Chronolog-native Wasm OS reducer (os/<name> on wasi-proc-v3): 1 MiB Rust shell+coreutils+CAS-native git, /pkg/js (Boa), /pkg/python3 (RustPython), and zero-config jets",
+  "description": "Standalone Chronolog-native Wasm OS reducer (os/<name> on wasi-proc-v3): 1 MiB Rust shell+coreutils+CAS-native git, /pkg/js (QuickJS-NG), /pkg/python3 (RustPython), and zero-config jets",
   "exports": {
     ".": "./src/os.mjs",
     "./browser": "./src/os-browser.mjs",
@@ -14,6 +14,7 @@
     "./proc-tree": "./src/proc-tree.mjs",
     "./registry": "./src/registry.mjs",
     "./env": "./src/env.mjs",
+    "./converge": "./src/converge.mjs",
     "./offload": "./src/offload.mjs"
   },
   "files": [
