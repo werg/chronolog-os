@@ -38,7 +38,8 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
     seeds: { '/mnt/work/first': 'hello', '/mnt/work/second': 'world' },
     sql: ['CREATE TABLE setup(v TEXT)', "INSERT INTO setup VALUES ('boot')"],
     policy: { maxFuel: 200000000, writes: [], env: { PROJECT: 'dev' } },
-    daemons: { watcher: { descriptorRef, permissions: { deliver: 'writers' } } },
+    daemons: { watcher: { descriptorRef, permissions: { deliver: 'writers' },
+      capabilities: { vfsAllow: ['/mnt/work/'], topicWrites: [], fuelBudget: 50000 } } },
   }, { cas: sourceCas })
   let submits = 0
   const counted = { cas: app.cas, query: app.query.bind(app), sync: app.sync.bind(app),
@@ -58,6 +59,11 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   assert.equal((await run('echo "$PROJECT"; cat work/first work/second')).result?.stdout, 'dev\nhelloworld')
   assert.equal((await run('chronolog sql "SELECT v FROM setup"')).result?.stdout.trim(), 'v\nboot')
   assert.equal((await app.query('procs', { query: 'get', arguments: { pid: 'watcher' } })).permissions.deliver, 'writers')
+  const watcher = await app.query('procs', { query: 'get', arguments: { pid: 'watcher' } })
+  assert.deepEqual(watcher.capabilities, { vfsAllow: ['/mnt/work'], topicWrites: [], fuelBudget: 50000 })
+  const changed = structuredClone(lock)
+  changed.daemons.watcher.capabilities.vfsAllow = ['/mnt']
+  await assert.rejects(diffEnv(app, { lock: changed }), /ENV_DAEMON_CONFLICT/)
   assert.equal((await runOnOs(app, { name: 'dev', cmd: 'echo 1', writes: ['db'] })).code, 'os:write_denied')
   assert.equal((await run('echo edited > work/first')).result.exitCode, 0)
   assert.equal((await applyEnv(counted, { lock, sourceCas })).changed, false)
