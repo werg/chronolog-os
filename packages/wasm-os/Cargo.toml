@@ -1,0 +1,13 @@
+[workspace]
+members = [
+    "crates/chronolog-proc-sdk",
+    "crates/chronolog-shell",
+]
+resolver = "2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

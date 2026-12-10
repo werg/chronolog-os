@@ -1,0 +1,72 @@
+//! `chronolog-shell`: Chronolog-native Wasm userspace binary targeting `wasi-proc-v3`.
+//!
+//! Invocation modes:
+//!   ["sh", "-c", "<script>", ...]   -> evaluate POSIX/bash script
+//!   ["sh", "<file>", ...]           -> evaluate script file
+//!   ["<cmd>", "arg1", ...]          -> direct argv dispatch (e.g. ["git", "status"], ["ls", "/mnt"])
+//!   ["sh"] or []                    -> evaluate script from stdin
+
+mod chronolog_cli;
+mod coreutils;
+mod git;
+mod shell;
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::io::{self, Read, Write};
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    let mut env_map: BTreeMap<String, String> = env::vars().collect();
+    let cwd = env_map
+        .get("PWD")
+        .cloned()
+        .filter(|p| p.starts_with('/'))
+        .unwrap_or_else(|| "/mnt".to_string());
+    env_map.entry("PWD".to_string()).or_insert_with(|| cwd.clone());
+    env_map.entry("HOME".to_string()).or_insert_with(|| "/mnt".to_string());
+    env_map.entry("PATH".to_string()).or_insert_with(|| "/pkg".to_string());
+
+    let mut stdin_bytes = Vec::new();
+    let _ = io::stdin().read_to_end(&mut stdin_bytes);
+    let mut stdout_buf = Vec::new();
+    let mut stderr_buf = Vec::new();
+
+    let mut sh = shell::Shell::new(cwd, env_map, Vec::new());
+
+    let code = if args.is_empty() {
+        let script = String::from_utf8_lossy(&stdin_bytes).into_owned();
+        sh.eval(&script, &[], &mut stdout_buf, &mut stderr_buf)
+    } else {
+        let prog = args[0].rsplit('/').next().unwrap_or(&args[0]);
+        if matches!(prog, "sh" | "bash" | "chronolog-shell") {
+            if args.len() >= 3 && args[1] == "-c" {
+                sh.pos_args = args[3..].to_vec();
+                sh.eval(&args[2], &stdin_bytes, &mut stdout_buf, &mut stderr_buf)
+            } else if args.len() >= 2 && !args[1].starts_with('-') {
+                let abs = coreutils::resolve_path(&sh.cwd, &args[1]);
+                match fs::read_to_string(&abs) {
+                    Ok(script) => {
+                        sh.pos_args = args[2..].to_vec();
+                        sh.eval(&script, &stdin_bytes, &mut stdout_buf, &mut stderr_buf)
+                    }
+                    Err(e) => {
+                        let _ = writeln!(stderr_buf, "sh: {}: {e}", args[1]);
+                        127
+                    }
+                }
+            } else {
+                let script = String::from_utf8_lossy(&stdin_bytes).into_owned();
+                sh.eval(&script, &[], &mut stdout_buf, &mut stderr_buf)
+            }
+        } else {
+            // Direct multicall / argv invocation (e.g. ["git", "status"], ["ls", "-l", "/mnt"])
+            sh.dispatch(prog, &args[1..], &stdin_bytes, &mut stdout_buf, &mut stderr_buf)
+        }
+    };
+
+    let _ = io::stdout().write_all(&stdout_buf);
+    let _ = io::stderr().write_all(&stderr_buf);
+    std::process::exit(code);
+}

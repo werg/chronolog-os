@@ -1,0 +1,9 @@
+[package]
+name = "chronolog-proc-sdk"
+version = "0.1.0"
+edition = "2021"
+description = "Safe Rust bindings for Chronolog wasi-proc-v3 chronolog_proc host imports"
+publish = false
+
+[dependencies]
+serde_json = "1"
