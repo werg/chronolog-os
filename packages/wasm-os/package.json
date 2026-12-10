@@ -16,7 +16,8 @@
     "./env": "./src/env.mjs",
     "./converge": "./src/converge.mjs",
     "./http": "./src/http.mjs",
-    "./offload": "./src/offload.mjs"
+    "./offload": "./src/offload.mjs",
+    "./cpython": "./src/cpython.mjs"
   },
   "files": [
     "src/",

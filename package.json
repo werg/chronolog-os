@@ -31,7 +31,7 @@
     "test:native-checkpoints": "node --test tests/native-snapshot-admission.test.mjs tests/native-lifetimes.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-frontiers.test.mjs tests/native-gate-evidence.test.mjs tests/native-reentry-reducer.test.mjs",
     "chronolog": "node packages/wasm-os/src/cli.mjs",
     "build:wasm-os:tools": "node scripts/build-wasm-tools.mjs",
-    "test:sandbox": "node --test --test-concurrency=2 tests/wasm-os.test.mjs tests/unlocks.test.mjs tests/env-*.test.mjs tests/linux-*.test.mjs tests/http.test.mjs",
+    "test:sandbox": "node --test --test-concurrency=2 tests/wasm-os.test.mjs tests/unlocks.test.mjs tests/env-*.test.mjs tests/linux-*.test.mjs tests/http.test.mjs tests/cpython.test.mjs",
     "build:wasm-os:sqlite": "node scripts/build-sqlite-wasi.mjs"
   },
   "dependencies": {

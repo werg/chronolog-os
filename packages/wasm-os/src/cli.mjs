@@ -9,7 +9,7 @@ import { NativeBytesStore } from '@chronolog/records/native'
 import { ENV_PRESETS, lockEnv, diffEnv, applyEnv } from './env.mjs'
 
 const help = `chronolog env init [--preset web|python|data|systems|full|minimal]
-chronolog env lock [--session host.mjs]
+chronolog env lock [--session host.mjs] [--cpython-zip python.zip [--precompile]]
 chronolog env diff|apply --session host.mjs [--os dev] [--prune]
 chronolog pkg import <oci://...|pypi:name==version|npm:name@range> --name mount
 Options: --manifest path --lock path --store path`
@@ -21,6 +21,7 @@ export async function runCli(args, { openSession } = {}) {
     args, allowPositionals: true,
     options: {
       preset: { type: 'string', default: 'web' }, os: { type: 'string', default: 'dev' },
+      'cpython-zip': { type: 'string' }, precompile: { type: 'boolean' },
       session: { type: 'string' }, name: { type: 'string' }, prune: { type: 'boolean' },
       manifest: { type: 'string', default: 'chronolog.env.json' },
       lock: { type: 'string', default: 'chronolog.lock.json' },
@@ -57,7 +58,10 @@ export async function runCli(args, { openSession } = {}) {
     store = await NativeBytesStore.open(resolve(values.store))
     const cas = new ContentAddressedStore({ store })
     const manifest = importing ? { format: 'chronolog-env/v1', packages: { [values.name]: spec } } : await json(values.manifest)
-    const lock = await lockEnv(manifest, { cas, channels: owner?.channels, verifyPublishers: owner?.verifyPublishers })
+    const cpython = values['cpython-zip'] ? {
+      archive: await readFile(values['cpython-zip']), precompile: values.precompile === true,
+    } : null
+    const lock = await lockEnv(manifest, { cas, cpython, channels: owner?.channels, verifyPublishers: owner?.verifyPublishers })
     if (importing) return lock.packages[values.name]
     const tmp = values.lock + '.' + globalThis.crypto.randomUUID()
     try {

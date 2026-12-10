@@ -245,6 +245,7 @@ export async function lockEnv(manifest, {
   cas,
   channels = {},
   verifyPublishers = {},
+  cpython = null,
   fetchFn = globalThis.fetch,
 } = {}) {
   if (!manifest || manifest.format !== ENV_MANIFEST_FORMAT) {
@@ -274,6 +275,19 @@ export async function lockEnv(manifest, {
   for (const [mountName, spec] of Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
     assertMount(mountName)
     if (typeof spec !== 'string') throw new Error(`ENV_PKG_SPEC_INVALID:${mountName}`)
+    if (spec.startsWith('cpython:')) {
+      const { CPYTHON_WASI, putCPythonWasiPackage } = await import('./cpython.mjs')
+      if (mountName !== 'python3' || spec !== 'cpython:' + CPYTHON_WASI.version) throw new Error('ENV_CPYTHON_SPEC_INVALID')
+      if (!cpython?.archive) throw new Error('ENV_CPYTHON_ARCHIVE_REQUIRED')
+      const pkg = await putCPythonWasiPackage(cas, {
+        ...cpython, libraries: Object.keys(specs).filter(key => String(specs[key]).startsWith('pypi:')),
+      })
+      lockedPackages[mountName] = {
+        ref: pkg.ref, source: spec, version: CPYTHON_WASI.version, sha256: CPYTHON_WASI.sha256,
+        url: CPYTHON_WASI.url, compiler: pkg.compiler,
+      }
+      continue
+    }
     if (spec.startsWith('cas:sha256-')) {
       parseCasRef(spec)
       lockedPackages[mountName] = { ref: spec, source: 'cas' }
