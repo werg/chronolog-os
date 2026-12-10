@@ -6,7 +6,8 @@
 //!   chronolog query <topic> [json-query]
 //!   chronolog source [--topic <topic>] <summary|refs|resolve|log> [args...]
 //!   chronolog cas <get|put> ...
-//!   chronolog fetch <https-url> [--id <id>] [--secret secret:<name>]
+//!   chronolog fetch <https-url> [--id <id>] [--secret secret:<name>] [-X method] [--json <body>|--body-ref <ref>]
+//!   chronolog preview [dir] [--branch <name>]
 //!   chronolog pkg [list|info <name>] [--json]
 //!   chronolog env [--json]
 //!   chronolog proc [ps|list|describe] [--topic <procs>]
@@ -29,7 +30,7 @@ pub fn run(
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
         let _ = writeln!(
             stdout,
-            "usage: chronolog <sql|exec|query|source|cas|fetch|pkg|env|proc|utc> [args...]"
+            "usage: chronolog <sql|exec|query|source|cas|fetch|preview|pkg|env|proc|utc> [args...]"
         );
         return 0;
     }
@@ -42,7 +43,17 @@ pub fn run(
         "pkg" => cmd_pkg(&args[1..], env, stdout, stderr),
         "env" => cmd_env(&args[1..], cwd, env, stdout),
         "proc" => cmd_proc(&args[1..], stdout, stderr),
-        "fetch" => match stage_fetch(&args[1..]) {
+        "preview" => match stage_preview(&args[1..], cwd, env) {
+            Ok(url) => {
+                let _ = writeln!(stdout, "{url}");
+                0
+            }
+            Err(msg) => {
+                let _ = writeln!(stderr, "chronolog preview: {msg}");
+                1
+            }
+        },
+        "fetch" => match stage_fetch(&args[1..], stdin) {
             Ok(id) => {
                 let _ = writeln!(stdout, "{id}");
                 0
@@ -316,10 +327,10 @@ fn cmd_utc(stdout: &mut Vec<u8>) -> i32 {
 
 // Stage an intent only. The host must independently authorize the URL and
 // logical handle, even if a request was created by other means in the VFS.
-fn stage_fetch(args: &[String]) -> Result<String, String> {
+fn stage_fetch(args: &[String], stdin: &[u8]) -> Result<String, String> {
     use std::fs;
     const REQUESTS: &str = "/mnt/.chronolog/requests";
-    const USAGE: &str = "usage: chronolog fetch <https-url> [--id <id>] [--secret secret:<name>]";
+    const USAGE: &str = "usage: chronolog fetch <https-url> [--id <id>] [--secret secret:<name>] [-X GET|POST|PUT|PATCH|DELETE] [--json <value|-> | --body-ref <cas-ref>]";
     fn valid_name(s: &str) -> bool {
         s.len() <= 64
             && s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
@@ -336,9 +347,33 @@ fn stage_fetch(args: &[String]) -> Result<String, String> {
     }
     let mut id = None;
     let mut secret = None;
+    let mut method = None;
+    let mut body = None;
+    let mut body_ref = None;
     while let Some(opt) = args.next() {
         let value = args.next().ok_or(USAGE)?;
         match opt {
+            "-X" | "--method" if method.is_none() => {
+                let verb = value.to_ascii_uppercase();
+                if !matches!(verb.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+                    return Err(USAGE.into());
+                }
+                method = Some(verb);
+            }
+            "--json" if body.is_none() && body_ref.is_none() => {
+                let bytes = if value == "-" { stdin } else { value.as_bytes() };
+                if bytes.len() > 8192 {
+                    return Err("JSON too large, use --body-ref".into());
+                }
+                body = Some(serde_json::from_slice::<Value>(bytes).map_err(|_| "invalid JSON")?);
+            }
+            "--body-ref" if body.is_none() && body_ref.is_none() => {
+                let hash = value.strip_prefix("cas:sha256-").ok_or(USAGE)?;
+                if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+                    return Err("invalid CAS reference".into());
+                }
+                body_ref = Some(value);
+            }
             "--id" if id.is_none() && valid_name(value) => id = Some(value.to_owned()),
             "--secret" if secret.is_none() && value.strip_prefix("secret:").is_some_and(valid_name) => {
                 secret = Some(value);
@@ -348,6 +383,21 @@ fn stage_fetch(args: &[String]) -> Result<String, String> {
     }
 
     let mut request = json!({ "format": "chronolog-http/v1", "url": url });
+    // Preserve legacy GET intents and their IDs unless the caller opts in to v2.
+    if method.is_some() || body.is_some() || body_ref.is_some() {
+        let verb = method.as_deref().unwrap_or("POST");
+        if verb == "GET" && (body.is_some() || body_ref.is_some()) {
+            return Err("GET does not accept a body".into());
+        }
+        request["format"] = json!("chronolog-http/v2");
+        request["method"] = json!(verb);
+        if let Some(value) = body {
+            request["body"] = value;
+        }
+        if let Some(reference) = body_ref {
+            request["bodyRef"] = json!(reference);
+        }
+    }
     if let Some(handle) = secret {
         request["secret"] = json!(handle);
     }
@@ -356,6 +406,9 @@ fn stage_fetch(args: &[String]) -> Result<String, String> {
     request["id"] = json!(id);
     let path = format!("{REQUESTS}/{id}.json");
     let data = request.to_string();
+    if data.len() > 8192 {
+        return Err("request exceeds 8192 bytes, use --body-ref".into());
+    }
     match fs::read_to_string(&path) {
         Ok(old) if old == data => return Ok(id),
         Ok(_) => return Err("request id already in use".into()),
@@ -483,4 +536,75 @@ fn cmd_proc(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 
             1
         }
     }
+}
+
+// Builds are local to the log. The publisher must independently authorize the
+// branch and verify each output against the settled manifest before publishing.
+fn stage_preview(args: &[String], cwd: &str, env: &BTreeMap<String, String>) -> Result<String, String> {
+    use std::fs;
+    const USAGE: &str = "usage: chronolog preview [dir] [--branch <name>]";
+    const IMPORTMAP: &str = "/pkg/tendriller-sdk/lib/importmap.json";
+    let mut args = args.iter().map(String::as_str);
+    let mut dir = None;
+    let mut branch = None;
+    while let Some(arg) = args.next() {
+        match arg {
+            "--branch" if branch.is_none() => branch = Some(args.next().ok_or(USAGE)?),
+            path if dir.is_none() && !path.starts_with('-') => dir = Some(path),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let branch = branch.unwrap_or("preview");
+    if branch == "main" || branch.len() > 48
+        || !branch.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        || !branch.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
+    {
+        return Err("invalid preview branch".into());
+    }
+    let page = crate::coreutils::resolve_path(cwd, dir.unwrap_or("."));
+    if page != "/mnt" && !page.starts_with("/mnt/") {
+        return Err("page directory must be on /mnt".into());
+    }
+    let out_dir = format!("/.chronolog/preview-output/{branch}");
+    let mut argv = vec![
+        "tendril-build".into(), "page".into(), page, "--out".into(), format!("/mnt{out_dir}"),
+    ];
+    if std::path::Path::new(IMPORTMAP).is_file() {
+        argv.extend(["--importmap".into(), IMPORTMAP.into()]);
+    }
+    let result = match installed_packages_map(env).get("tendril-build") {
+        Some(program) => sdk::spawn_program(program, &argv, env, cwd, &[]),
+        None => sdk::spawn_package("tendril-build", &argv, env, cwd, &[]),
+    }.map_err(|e| format!("cannot run /pkg/tendril-build: {e}"))?;
+    if result.exit_code != 0 {
+        return Err(format!("build failed ({}): {}", result.exit_code, String::from_utf8_lossy(&result.stderr)));
+    }
+    let report: Value = serde_json::from_slice(&result.stdout).map_err(|_| "invalid build report")?;
+    let files = report["files"].as_object().ok_or("missing build output")?;
+    if report["ok"] != true || report["protocol"] != "tendriller-page-build/v3-wasm"
+        || report["outDir"] != argv[4] || !files.contains_key("index.html")
+    {
+        return Err("unexpected page build output".into());
+    }
+    for (path, info) in files {
+        if path.contains('\\') || path.chars().any(char::is_control)
+            || path.split('/').any(|s| matches!(s, "" | "." | ".."))
+        {
+            return Err("invalid build path".into());
+        }
+        let bytes = fs::read(format!("/mnt{out_dir}/{path}")).map_err(|e| e.to_string())?;
+        if info["bytes"].as_u64() != Some(bytes.len() as u64)
+            || info["sha256"] != sdk::sha256_hex(&bytes)
+        {
+            return Err(format!("output mismatch: {path}"));
+        }
+    }
+    let intent = json!({
+        "format": "chronolog-preview/v1", "topic": "$publications",
+        "branch": branch, "outDir": out_dir, "files": files,
+    });
+    fs::create_dir_all("/mnt/.chronolog/previews").map_err(|e| e.to_string())?;
+    fs::write(format!("/mnt/.chronolog/previews/{branch}.json"), intent.to_string()).map_err(|e| e.to_string())?;
+    let base = env.get("CHRONOLOG_PAGE_URL").map_or("", String::as_str).trim_end_matches('/');
+    Ok(format!("{base}/~{branch}/"))
 }
