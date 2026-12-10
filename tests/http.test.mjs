@@ -66,3 +66,75 @@ test('guest GET requires host review, exact allowlist and a sealed final effect'
   assert.equal(calls, 1)
   assert.deepEqual(JSON.parse(await run('cat .chronolog/responses/todo.json')), receipt)
 })
+
+import { readHttpBody, verifyHttpReceipt } from '../packages/wasm-os/src/http.mjs'
+
+async function setup(t) {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const identity = createLogIdentity({ accountId: 'gateway' })
+  const genesis = await createLog(host, {
+    creator: identity,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'http/dev', 'effects', 'procs'], order: 'arrival' }],
+  })
+  const app = await LogApplicationSession.open({
+    genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
+    derive: { policy: { mode: 'execute' }, attest: false },
+  })
+  t.after(() => app.close())
+  await app.sync()
+  const imports = await seedStandardModules(app.cas)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok, true)
+  await app.sync()
+  await createOs(app, { name: 'dev' })
+  await bindHttpEffects(app, { destinations: ['api.example.org'] })
+  const egress = { rules: [{ host: 'api.example.org', methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], pathPrefix: '/v2' }] }
+  const lock = await lockEnv({ format: 'chronolog-env/v1', egress }, { cas: app.cas })
+  await applyEnv(app, { lock })
+  const stage = async cmd => {
+    const r = await runOnOs(app, { name: 'dev', cmd: 'chronolog fetch https://api.example.org/v2/notes ' + cmd })
+    assert.equal(r.result?.exitCode, 0, r.result?.stderr ?? r.code)
+  }
+  return { app, stage }
+}
+
+test('HTTP v2 witnesses a large response, reads it through CAS and refuses uncertain write retries', { timeout: 90000 }, async t => {
+  const { app, stage } = await setup(t)
+  await stage(`--id posted --json '{"title":"news"}'`)
+  let calls = 0
+  const large = Buffer.alloc(1024 * 1024, 65)
+  const opts = {
+    id: 'posted', approve: p => p.method === 'POST',
+    fetchFn: async (_, init) => {
+      calls++
+      assert.equal(init.method, 'POST')
+      assert.equal(String(init.body), '{"title":"news"}')
+      assert.equal(init.headers.get('content-type'), 'application/json')
+      assert.match(init.headers.get('idempotency-key'), /^[0-9a-f]{64}$/u)
+      return new Response(large, { status: 201 })
+    },
+  }
+  const [a, b] = await Promise.all([releaseHttpRequest(app, opts), releaseHttpRequest(app, opts)])
+  assert.deepEqual(a, b)
+  assert.equal(a.status, 201)
+  assert.equal('base64' in a, false)
+  assert.equal(a.bodyRef, 'cas:sha256-' + a.content.hash)
+  assert.deepEqual(Buffer.from(await readHttpBody(app, a)), large)
+  const binding = { logId: app.logId, signer: app.publicKeyHex }
+  assert.equal(verifyHttpReceipt(a, binding), true)
+  assert.equal(verifyHttpReceipt({ ...a, status: 200 }, binding), false)
+  await assert.rejects(readHttpBody(app, { ...a, sha256: '0'.repeat(64) }), /HTTP_BODY_MISMATCH/)
+  assert.deepEqual(await releaseHttpRequest(app, opts), a)
+  assert.equal(calls, 1)
+  await stage('--id failed -X PUT --body-ref ' + a.bodyRef)
+  const retry = {
+    id: 'failed', approve: () => true,
+    fetchFn: async (_, init) => {
+      calls++
+      assert.deepEqual(Buffer.from(init.body), large)
+      throw new Error('lost response')
+    },
+  }
+  await assert.rejects(releaseHttpRequest(app, retry), /lost response/)
+  await assert.rejects(releaseHttpRequest(app, retry), /HTTP_DISPATCH_UNCERTAIN/)
+  assert.equal(calls, 2)
+})
