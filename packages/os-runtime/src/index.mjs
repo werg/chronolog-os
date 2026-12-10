@@ -1,7 +1,7 @@
 //! Linux-on-Chronolog OS Runtime:
 //! Pure external consumer of `@chronolog/*` orchestrating:
 //! - Deterministic `RV64GC/LP64D` and `RV32IMA-soft` micro-VMs (`chronolog-riscv-core`)
-//! - `wasi-proc-v1` processes (`@chronolog/materializer`)
+//! - `wasi-proc-v2` processes (`@chronolog/materializer`)
 //! - Coherent `9P2000.L` over `chronolog/vfs` + micro-Nix read-only CAS layers
 //! - Anchored live PTY & preview streams (`createLiveRuntime`)
 //! - Multiplexed `WFI` timer wakeup scheduler (`createWakeScheduler`)
@@ -200,7 +200,7 @@ export class ChronologOsRuntime {
       // Emit unified SignedFact execution claim for this derivation
       const drv = {
         format: 'chronolog-drv/v2',
-        profile: 'wasi-proc-v1',
+        profile: 'wasi-proc-v2',
         fn: await this.programRef(),
         inputs: [{ name: 'program', ref: bytesToHex(sha256Sync(program)) }],
         params: { profile, branchId, maxCycles },
@@ -217,7 +217,7 @@ export class ChronologOsRuntime {
           derivationHash: computeDerivationHash(drv),
           outputRoot,
           height: stepSeq,
-          runtime: 'wasi-proc-v1',
+          runtime: 'wasi-proc-v2',
           intentId,
         },
       })

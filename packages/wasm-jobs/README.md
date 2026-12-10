@@ -1,5 +1,10 @@
 # Bounded Wasm jobs over the Chronolog VFS
 
+The current execution profile is `wasi-proc-v2`. The corrected runner refuses
+legacy `wasi-proc-v1` jobs and receipts; their original bytes remain tied to the
+old pinned runtime. See the [explicit upgrade contract](../../docs/NATIVE_REDUCERS.md#explicit-process-profile-upgrade).
+The existing job, descriptor and result format versions are unchanged.
+
 ## Commands inside the reducer
 
 The shared OS command path now runs through the `wasm/<name>` reducer. Use
@@ -19,7 +24,7 @@ const outcome = await runWasmCommand(app, {
 ~~~
 
 The fold captures the files at the command's ordered position and calls upstream
-`chronolog:derive` with a pinned `wasi-proc-v1` descriptor. Reordered input edits
+`chronolog:derive` with a pinned `wasi-proc-v2` descriptor. Reordered input edits
 are recomputed. Selected outputs and the command result settle atomically,
 using the signer's ordinary VFS permissions. Nonzero exits remain inspectable;
 traps or hard fuel exhaustion reject the command without replacing any file.
@@ -39,7 +44,7 @@ Linux guests. It captures immutable inputs, computes a result, independently
 replays it, and publishes selected artifacts in one guarded log operation.
 It does not instantiate the ARM or RISC-V emulator.
 
-Execution uses Chronolog's standard `wasi-proc-v1` derivation runner through
+Execution uses Chronolog's standard `wasi-proc-v2` derivation runner through
 `evaluateDerivation`. This package supplies the filesystem capture and adoption
 policy around that shared execution path.
 
@@ -265,7 +270,7 @@ containment and accepted effect release/delivery. Contract tests also cover inpu
 identity, caller-buffer mutation and explicit capability/limit rejection.
 
 The execution and verification layer uses the upstream standard
-`wasi-proc-v1` derivation runner. The OS wrapper owns captured filesystem cuts,
+`wasi-proc-v2` derivation runner. The OS wrapper owns captured filesystem cuts,
 package/output policy and atomic publication. Long-lived process state belongs in
 versioned continuations and finite-prefix derivations, with a supervisor for
 liveness; it must not be hidden in a live-view callback.

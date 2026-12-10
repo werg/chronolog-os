@@ -1,4 +1,4 @@
-//! Canonical `wasi-proc-v1` + `chronolog_pages` binary entrypoint AND persistent `--daemon` pipe-Jet.
+//! Canonical `wasi-proc-v2` + `chronolog_pages` binary entrypoint AND persistent `--daemon` pipe-Jet.
 //!
 //! 1. Single-shot canonical WASI protocol (stdin -> stdout, strictly deterministic):
 //!    - Input header (61 bytes):

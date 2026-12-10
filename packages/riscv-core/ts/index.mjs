@@ -209,7 +209,7 @@ async function runWithPageFaults(cas, run, warmPages) {
 }
 
 /**
- * Execute one deterministic RISC-V step through Chronolog's canonical `runWasiProcess` (`wasi-proc-v1`),
+ * Execute one deterministic RISC-V step through Chronolog's canonical `runWasiProcess` (`wasi-proc-v2`),
  * optionally backed by persistent 64 KiB `chronolog_pages` (`cas` + `ramRoot`) and/or accelerated via
  * `jetRegistry` (with `auditMode: true` always running canonical WASM).
  */
@@ -268,7 +268,7 @@ export function createNativeRiscvJet(programHash) {
     jetId: 'chronolog-riscv-native-jet-v1',
     version: '0.3.0',
     programHash,
-    profileId: 'wasi-proc-v1',
+    profileId: 'wasi-proc-v2',
     invoke(wasiOptions) {
       if ((wasiOptions.metering ?? 'bytecode') === 'bytecode') throw new Error('NATIVE_RISCV_JET_BYTECODE_METERING')
       const stdin = wasiOptions.stdin ?? new Uint8Array(0)
