@@ -107,10 +107,10 @@ function commandOf(c) {
   }
 }
 
-function validPolicy(policy) {
+function validPolicy(policy, limit = DEFAULT_MAX_FUEL) {
   if (!isObject(policy) || Object.keys(policy).some(k => !['maxFuel', 'writes', 'egress', 'env'].includes(k))) return false
   const { maxFuel, writes, egress, env } = policy
-  if (maxFuel !== undefined && (!Number.isSafeInteger(maxFuel) || maxFuel < 1 || maxFuel > DEFAULT_MAX_FUEL)) return false
+  if (maxFuel !== undefined && (!Number.isSafeInteger(maxFuel) || maxFuel < 1 || maxFuel > limit)) return false
   if (writesOf(writes) === null) return false
   if (env !== undefined && (!isStringMap(env) || Object.keys(env).some(k => !/^[A-Za-z_][A-Za-z_0-9]*$/u.test(k)))) return false
   if (egress !== undefined) {
@@ -140,7 +140,7 @@ function applyEnvironment(state, input, tx, ctx) {
   const names = [...Object.keys(add), ...remove]
   if (new Set(names).size !== names.length || !names.every(isMount)) return { ok: false, code: 'os:invalid_package_name' }
   if (names.some(name => (state.packages?.[name]?.ref ?? null) !== expected[name])) return { ok: false, code: 'os:stale_package' }
-  if (policy !== undefined && !validPolicy(policy)) return { ok: false, code: 'os:invalid_policy' }
+  if (policy !== undefined && !validPolicy(policy, ctx.config?.maxFuel)) return { ok: false, code: 'os:invalid_policy' }
   if (input.expectedRevision !== undefined && input.expectedRevision !== (state.envRevision ?? 0)) {
     return { ok: false, code: 'os:stale_environment' }
   }
@@ -218,7 +218,7 @@ function runCommand(state, input, tx, ctx) {
         ...(command.env ?? {}),
       }
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
-  const ceiling = state.policy?.maxFuel ?? DEFAULT_MAX_FUEL
+  const ceiling = state.policy?.maxFuel ?? ctx.config?.maxFuel ?? DEFAULT_MAX_FUEL
   const maxFuel = Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
   const out = derive({

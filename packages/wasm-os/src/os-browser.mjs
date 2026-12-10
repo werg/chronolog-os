@@ -44,7 +44,7 @@ export function osTopicState({ drive = 'vfs', packages = {} } = {}) {
   }
 }
 
-export function osTopicConfig(descriptor, { owners = null, claimedAccounts = false } = {}) {
+export function osTopicConfig(descriptor, { owners = null, claimedAccounts = false, maxFuel = DEFAULT_MAX_FUEL } = {}) {
   if (owners !== null) {
     const ok = Array.isArray(owners) && owners.every(o => o && typeof o === 'object' && Object.keys(o).length === 1 &&
       ((typeof o.account === 'string' && o.account !== '') || (typeof o.key === 'string' && /^[0-9a-fA-F]{64}$/u.test(o.key))))
@@ -52,12 +52,18 @@ export function osTopicConfig(descriptor, { owners = null, claimedAccounts = fal
   }
   return {
     derive: { descriptors: [descriptor] },
+    ...(maxFuel !== DEFAULT_MAX_FUEL ? { maxFuel } : {}),
     ...(owners !== null ? { owners: owners.map(o => o.key !== undefined ? { key: o.key.toLowerCase() } : { account: o.account }) } : {}),
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
   }
 }
 
-export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSource, packages = null }) {
+export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSource, packages = null,
+  maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
+  if (!Number.isSafeInteger(maxFuel) || maxFuel < 1 ||
+      !Number.isSafeInteger(maxMemoryBytes) || maxMemoryBytes < 65536 || maxMemoryBytes % 65536) {
+    throw new Error('OS_INVALID_LIMITS')
+  }
   const { hash: shellHash } = await putBlobDag(cas, shellWasmBytes, 'public')
   const shellRef = casRef(shellHash)
   const descriptor = await putWasiProcV3Descriptor(cas, {
@@ -66,8 +72,8 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
     program: shellRef,
     ...(packages !== null && Object.keys(packages).length > 0 ? { packages } : {}),
     queriesLog: true,
-    maxMemoryBytes: DEFAULT_MAX_MEMORY,
-    maxFuel: DEFAULT_MAX_FUEL,
+    maxMemoryBytes,
+    maxFuel,
   })
   const topicPkg = await putPackageDag(cas, {
     name: 'chronolog-os/os-topic',
