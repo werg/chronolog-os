@@ -411,7 +411,7 @@ const { columns, rows } = await sqlQuery(app, { sql: 'SELECT * FROM tasks' })
 
 ## 11. Machines the Log Shares: Shared and Local (`packages/vm`)
 
-Every machine of a log mounts the same drive (the `vfs` topic at `/mnt`), the same SQL database, the same queues and channels, and gives each member their own account (named after them, keyed by their account id, so one account across their devices). What differs is where the machine lives:
+Every machine of a log mounts the same drive (the `vfs` topic at `/mnt`), the same SQL database, the same queues, channels and services, and gives each member their own account (named after them, keyed by their account id, so one account across their devices). What differs is where the machine lives:
 
 | | Shared machine | Local machine |
 |---|---|---|
@@ -432,6 +432,14 @@ const r = await runOnMachine(app, { name: 'build', cmd: 'grep -r TODO /mnt/src' 
 await runOnMachine(app, { name: 'build', cmd: 'make -j4', session: 'ci' })           // continues the session's memory
 ```
 
+Inside a command the log is there too: `chronolog query TOPIC JSON` and `chronolog sql 'SELECT ...'` read it as the command's own fact sees it, and a command that declares a SQL topic writes it in the same fact as everything else it did:
+
+```js
+await runOnMachine(app, { name: 'build', cmd: 'make report && chronolog sql "INSERT INTO runs VALUES (?, ?)" "$(git rev-parse HEAD)" ok', writes: ['db'] })
+```
+
+(From a shell in a live machine: `chronolog vm build --write db make report ...`.) A write to a topic the command did not declare fails in the guest (`vm:undeclared_write`), and a read of a topic after the command wrote it is refused (it would not see the write yet: the writes apply when the command does). What a command read is part of its attestation, so another member's insert into a table the command never read leaves it valid, and one into a table it read means replicas run it again. Signing, effects, live channels and other machines stay a live machine's: a shared machine's command answers them with `chronolog:not_in_a_run`.
+
 A shared machine is a durable reducer. A command is one fact: the `run` operation, the drive writes it made, and the submitter's attestation of the run. Every replica folds the command. A replica that trusts the submitter takes the attested output while the files the run read are unchanged. Otherwise it runs the command itself against the state as ordered, so a stale attestation costs a recomputation and never fails the command. By default a command runs on the machine's image, not on what earlier commands left in memory, so commands that read different files never conflict. A command that continues a computation names a `session`. A device's derive policy (`LogApplicationSession.open({ derive })`) says whom it believes. It is `execute`, `trust` or `claims-only`; with `attest: true` it also publishes attestations of what it runs for others. Inside any machine: `chronolog vm build make test`. See [ARCHITECTURE](ARCHITECTURE.md#shared-machines-as-reducers-chronologderive-packagesvmsrcmachine-host).
 
 ### Queues and channels
@@ -449,6 +457,29 @@ inbox.listen('ops'); await inbox.send('ops', { deploy: 'done' }); inbox.read('op
 
 Queues are `queue/<name>` topics on the log; channels are `ipc/<name>` live signals, never stored. A machine's channel messages wait on its device until the guest reads them, so `chronolog recv` never blocks the machine.
 
+### Services
+
+A port a live machine serves can be offered to the log's members by name, and reached from any of their devices and machines:
+
+```sh
+# in alice's machine
+python3 -m http.server 8000 &
+chronolog serve web 8000 "alice's notebook"
+# in any machine of the log
+chronolog services                       # web  8000  alice  alice's notebook
+chronolog connect web 3000 &             # 127.0.0.1:3000 reaches it
+printf 'GET / HTTP/1.0\r\n\r\n' | chronolog connect web -
+```
+
+```js
+import { connectService, listServices, offerService } from './packages/vm/src/services.mjs'
+
+await offerService(app, { name: 'web', port: 8000, machine })            // a guest port of a live machine
+const { port } = await connectService(app, { name: 'web' })              // a loopback port on this device
+```
+
+The listing is on the log (the `services` topic); the bytes are not. They travel as the log's live signals, relayed by its service, sealed on a private log, addressed to the one device at the other end, with numbered chunks (a missing one resets the connection) and a window of 16 unacknowledged 12 KiB chunks per connection. Expect tens of KiB/s through the relay: services suit APIs, notebooks, dashboards and terminals, not bulk transfer (use the drive). A shared machine has no services: it runs only while a command does.
+
 ### The drive and accounts
 
 A shared machine is one computer with many users. Each person is one Linux user on every device: the user belongs to their account (a member's devices and a signed-in guest share it), and the topic numbers users in log order, so `alice` is uid 1001 in every run, session and replica.
@@ -459,6 +490,8 @@ import { claimMachineAccount, createMachine } from './packages/vm/src/machines.m
 await createMachine(app, { name: 'commons', checkpointRoot, owners: null, claimedAccounts: true })
 await claimMachineAccount(app, { name: 'commons', user: 'ada' })   // { user: 'ada', uid: 1001 }; refused if taken
 ```
+
+A command's machine has its own user in `/etc/passwd`; everyone else is answered one lookup at a time (`chronolog nscd`, which musl asks for users it does not find), so a command depends only on the users it looked up (`ls -l` of a home, `id bob`): someone taking a new user never sends unrelated commands to be run again. Caches go to `/tmp/.cache-<user>` (`XDG_CACHE_HOME`, `PIP_CACHE_DIR`, `npm_config_cache`, `YARN_CACHE_FOLDER`, `GOCACHE`, `PYTHONPYCACHEPREFIX`), never to the drive: a cache in a home would be copied to every replica, and make a command depend on what another left there. Pass `env` to override.
 
 Without `claimedAccounts`, a signer's first command takes a user named after `command.name` (`runOnMachine({ accountName })`; `ada2` when `ada` is taken). With it, only `claimMachineAccount` makes one. `owners: [{ account } | { key }]` limits who may use the machine at all.
 

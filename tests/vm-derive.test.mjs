@@ -13,6 +13,7 @@ import { createLog, createLogIdentity, LogSession } from '@chronolog/peer-sessio
 import { TendrilMachine } from '../packages/sandbox/src/machine.mjs'
 import { installMachineHost, machineFromCheckpoint, vmTopicConfig, vmTopicState } from '../packages/vm/src/machines.mjs'
 import { createOsTestSession } from './helpers.mjs'
+import { osBuiltins } from '../packages/os-runtime/src/db.mjs'
 
 const LINUX_DIR = resolve(import.meta.dirname, '../artifacts/linux')
 const HAS_ALPINE = ['fw_jump.bin', 'Image', 'alpine-riscv64-initramfs.cpio'].every(f => existsSync(resolve(LINUX_DIR, f)))
@@ -32,7 +33,7 @@ function countingSandbox(sandbox) {
 
 test('vm/<name>: one fact carries the command and its attestation; trusting and executing replicas agree', { skip: !HAS_ALPINE, timeout: 1_800_000 }, async () => {
   const { app } = await createOsTestSession()
-  const sandbox = new QuickJsSandbox()
+  const sandbox = new QuickJsSandbox({ builtins: osBuiltins() })
   try {
     const cas = app.cas
     // The machine: Linux booted once, checkpointed
@@ -46,7 +47,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     // The log: a drive and a machine in one domain
     const { host } = await createOsTestSession()
     const alice = createLogIdentity({ accountId: 'alice' })
-    const genesis = await createLog(host, { creator: alice, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'vm/dev'], order: 'arrival' }] })
+    const genesis = await createLog(host, { creator: alice, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'db', 'vm/dev'], order: 'arrival' }] })
     const session = async (identity, policy, attest = false) => {
       const { sandbox: sb, counter } = countingSandbox(sandbox)
       const s = new LogSession({ logId: genesis.logId, identity, host, domains: genesis.domains, modules: { cas, sandbox: sb, derive: { policy, attest } } })
@@ -55,7 +56,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     }
     const submitter = await session(alice, { mode: 'execute' })
     const std = await seedStandardModules(cas)
-    for (const [topic, module, imports, config, initialState] of [['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true }], ['vm/dev', vmModule, std, vmTopicConfig(descriptor), vmTopicState(machine)]]) {
+    for (const [topic, module, imports, config, initialState] of [['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true }], ['db', std['chronolog/sql'], std, { allowPublicWrite: true }], ['vm/dev', vmModule, std, vmTopicConfig(descriptor), vmTopicState(machine)]]) {
       const r = await submitter.s.bindTopic({ domain: 'os', topic, module, imports, config, ...(initialState !== undefined ? { initialState } : {}) })
       assert.equal(r.ok, true, `bind ${topic}: ${r.code}`)
     }
@@ -234,14 +235,60 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
       await s.syncWithHost()
       return (await vm(s)).results.at(-1)
     }
-    const bobRun = await as(bobId, 'id -un; id -u; ls -ld /home/alice | cut -c1-10; (echo hi > /home/alice/x) 2>/dev/null || echo denied; echo mine > ~/note; ls -n ~/note | tr -s " " | cut -d" " -f3', 'alice')
-    assert.equal(bobRun.result.stdout, 'alice2\n1002\ndrwxr-xr-x\ndenied\n1002\n', bobRun.result.stderr)
+    const bobRun = await as(bobId, 'id -un; id -u; ls -ld /home/alice | tr -s " " | cut -d" " -f1,3; (echo hi > /home/alice/x) 2>/dev/null || echo denied; echo mine > ~/note; ls -n ~/note | tr -s " " | cut -d" " -f3', 'alice')
+    // `ls` names alice: another user, looked up through `chronolog nscd`, so the run depends on her
+    assert.equal(bobRun.result.stdout, 'alice2\n1002\ndrwxr-xr-x alice\ndenied\n1002\n', bobRun.result.stderr)
     assert.equal(bobRun.user, 'alice2', 'a taken name is never another\'s: bob suggested alice')
-    const laptopRun = await as(laptopId, 'id -un; id -u; cat /home/alice2/note', 'laptop')
-    assert.equal(laptopRun.result.stdout, 'alice\n1001\nmine\n', 'another device of the account is the same user, and the drive holds every home')
+    const laptopRun = await as(laptopId, 'id -un; id -u; cat /home/alice2/note; stat -c %U /home/alice2/note; grep -c chronolog= /etc/passwd', 'laptop')
+    assert.equal(laptopRun.result.stdout, 'alice\n1001\nmine\nalice2\n1\n', 'another device of the account is the same user, and the drive holds every home')
     await submitter.s.syncWithHost()
     assert.equal(await file(submitter.s, '/home/alice2/note'), 'mine\n')
     assert.deepEqual(Object.values((await vm(submitter.s)).accounts).map(a => [a.user, a.uid]).sort(), [['alice', 1001], ['alice2', 1002]])
+
+    // 10. The log from inside: a command reads the log as its fact sees it and writes the SQL topics
+    //     it declares, in its own fact; what it read decides where its attestation holds
+    const migrated = await submitter.s.authorCommand({ domain: 'os', topic: 'db', command: 'migrate', input: { command: 'migrate', arguments: { statements: ['CREATE TABLE notes (who TEXT, body TEXT)'] } } })
+    assert.equal(migrated.provisionalOutcome?.status, 'accepted', JSON.stringify(migrated.provisionalOutcome))
+    await submitter.s.syncWithHost()
+    const runLog = (s, cmd, writes = []) => s.authorCommand({
+      domain: 'os', topic: 'vm/dev', command: 'run', input: { command: { cmd, name: 'alice' }, ...(writes.length > 0 ? { writes } : {}) },
+      more: ['vfs', ...writes].map(topic => ({ topic, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'vm/dev' } } })),
+      attest: true,
+    })
+    const notes = async s => (await s.query('os', 'db', { query: 'sql', arguments: { sql: 'SELECT who, body FROM notes ORDER BY rowid' } })).rows
+    const inserted = await runLog(submitter.s, 'chronolog sql "INSERT INTO notes VALUES (?, ?)" "$(id -un)" hello && echo rc=$? && chronolog query vfs \'{"query":"stat","arguments":{"path":"/input.txt"}}\' | grep -c "\"kind\":\"file\""', ['db'])
+    assert.deepEqual(inserted.provisionalOutcomes.map(o => o.status), ['accepted', 'accepted', 'accepted'], JSON.stringify(inserted.provisionalOutcomes))
+    assert.equal((await vm(submitter.s)).results.at(-1).result.stdout, 'rc=0\n1\n', (await vm(submitter.s)).results.at(-1).result.stderr)
+    assert.deepEqual(await notes(submitter.s), [['alice', 'hello']], 'the write landed with the command')
+    const undeclared = await runLog(submitter.s, 'chronolog sql "INSERT INTO notes VALUES (\'x\', \'y\')" 2>&1; echo rc=$?')
+    assert.match((await vm(submitter.s)).results.at(-1).result.stdout, /vm:undeclared_write[\s\S]*rc=1/u, 'a write it did not declare fails in the guest')
+    void undeclared
+    assert.deepEqual(await notes(submitter.s), [['alice', 'hello']])
+    await submitter.s.syncWithHost()
+    await truster.s.syncWithHost()
+    await executor.s.syncWithHost()
+    assert.deepEqual(await notes(executor.s), [['alice', 'hello']], 'an executing replica ran it to the same write')
+    assert.deepEqual(await vm(truster.s), await vm(executor.s))
+    // A read it made, then a concurrent write of what it read ordered first: the claim is stale
+    const select = 'chronolog sql --csv "SELECT who, body FROM notes ORDER BY rowid"'
+    const runs10 = truster.counter.runs
+    await runLog(submitter.s, select)
+    await submitter.s.syncWithHost()
+    await truster.s.syncWithHost()
+    assert.equal(truster.counter.runs - runs10, 0, 'a valid read: the claim holds')
+    await other.s.syncWithHost()
+    const more = await other.s.authorCommand({ domain: 'os', topic: 'db', command: 'exec', input: { command: 'exec', arguments: { statements: [{ sql: 'INSERT INTO notes VALUES (?, ?)', params: ['carol', 'hi'] }] } } })
+    assert.equal(more.provisionalOutcome?.status, 'accepted', JSON.stringify(more.provisionalOutcome))
+    await other.s.syncWithHost()
+    await runLog(submitter.s, select) // authored before it sees carol's note
+    await submitter.s.syncWithHost()
+    await truster.s.syncWithHost()
+    await executor.s.syncWithHost()
+    assert.equal(truster.counter.runs - runs10, 1, 'what it read changed: it runs again')
+    for (const r of [submitter, truster, executor]) {
+      assert.equal((await vm(r.s)).results.at(-1).result.stdout, 'who,body\nalice,hello\ncarol,hi\n', 'the command read the log as ordered')
+    }
+    assert.deepEqual(await vm(truster.s), await vm(executor.s))
   } finally {
     sandbox.dispose()
     await app.close()
