@@ -81,6 +81,7 @@
     in {
       packages = forEach (system: {
         default = build system;
+        specialty = import ./packages/specialty { pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; }; };
         wasm-tools = self.packages.${system}.default;
       });
       checks = forEach (system: { commands = self.packages.${system}.default; });

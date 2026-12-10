@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT
+// No npm dependencies. Run the actual release binaries with only /mnt preopened.
+import assert from 'node:assert/strict'
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import test from 'node:test'
+import { WASI } from 'node:wasi'
+
+function fixture(t, name) {
+  const dir = mkdtempSync(resolve(import.meta.dirname, 'artifacts/test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const mod = new WebAssembly.Module(readFileSync(new URL('./artifacts/' + name + '.wasm', import.meta.url)))
+  return (args, input = '', status = 0) => {
+    const files = ['stdin', 'stdout', 'stderr'].map(n => resolve(dir, n))
+    writeFileSync(files[0], input)
+    const fds = files.map((file, i) => openSync(file, i === 0 ? 'r' : 'w'))
+    let result
+    try {
+      const wasi = new WASI({
+        version: 'preview1', returnOnExit: true, args: [name, ...args],
+        preopens: { '/mnt': dir }, env: { PWD: '/mnt' },
+        stdin: fds[0], stdout: fds[1], stderr: fds[2],
+      })
+      result = wasi.start(new WebAssembly.Instance(mod, wasi.getImportObject()))
+    } finally {
+      fds.forEach(fd => closeSync(fd))
+    }
+    assert.equal(result, status, readFileSync(files[2], 'utf8'))
+    return readFileSync(files[1])
+  }
+}
+
+test('resvg produces stable PNG bytes with bounded dimensions', t => {
+  const run = fixture(t, 'resvg')
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><rect width="4" height="2" fill="#43a"/></svg>'
+  const args = ['--width', '32', '-', '-']
+  const png = run(args, svg)
+  assert.deepEqual(png, run(args, svg))
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+  assert.equal(png.readUInt32BE(16), 32)
+  assert.equal(png.readUInt32BE(20), 16)
+  run(['--width', '100000', '-', '-'], svg, 1)
+  run(['-', '-'], '<invalid>', 1)
+})
+
+test('ruff formats, diagnoses and sorts imports', t => {
+  const run = fixture(t, 'ruff')
+  const fmt = ['format', '-']
+  const canonical = 'x = [1, 2]\n'
+  assert.equal(run(fmt, 'x=[1,2]').toString(), canonical)
+  assert.equal(run(fmt, canonical).toString(), canonical)
+  run(['format', '--check', '-'], 'x=3', 1)
+  run(['format', '--check', '-'], canonical)
+  assert.match(run(['check', '-'], 'import os\n', 1).toString(), /F401/u)
+  assert.equal(run(['check', '--select', 'I', '--fix', '-'], 'import sys\nimport os\n').toString(), 'import os\nimport sys\n')
+  run(['check', '--select', 'NOT-A-RULE', '-'], '', 2)
+  run(['check', '-'], 'def broken(\n', 1)
+})
