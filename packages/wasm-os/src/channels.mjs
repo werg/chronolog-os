@@ -3,9 +3,9 @@ import semver from 'semver'
 import { parseCasRef } from '@chronolog/records'
 import { ensurePackages } from './converge.mjs'
 
-async function chooseVersion(app, topic, name, range) {
-  if (!range || semver.valid(range) || !semver.validRange(range)) return range
-  const versions = []
+async function chooseRelease(app, topic, name, range) {
+  if (!range || semver.valid(range) || !semver.validRange(range)) return { version: range }
+  const releases = new Map()
   let after = ''
   for (;;) {
     const rows = await app.query(topic, { query: 'versions', arguments: { name, limit: 100, after } })
@@ -13,11 +13,12 @@ async function chooseVersion(app, topic, name, range) {
     for (const row of rows) {
       if (row.name !== name || typeof row.version !== 'string' || row.version <= after) throw new Error('ENV_VERSIONS_INVALID')
       after = row.version
-      if (!row.revoked && row.runtime === 'wasi-proc-v3') versions.push(row.version)
+      if (!row.revoked && row.runtime === 'wasi-proc-v3') releases.set(row.version, row)
     }
     if (rows.length < 100) break
   }
-  return semver.maxSatisfying(versions, range)
+  const version = semver.maxSatisfying([...releases.keys()], range)
+  return { version, candidate: releases.get(version) }
 }
 
 export function channelResolver({ cas, declarations = [], channels, verifyPublishers }) {
@@ -49,9 +50,14 @@ export function channelResolver({ cas, declarations = [], channels, verifyPublis
         await app.sync?.()
         synced.add(app)
       }
-      const version = await chooseVersion(app, topic, name, range)
+      const { version, candidate } = await chooseRelease(app, topic, name, range)
       if (range && !version) continue
       const entry = await app.query(topic, { query: 'resolve', arguments: { name, ...(version ? { version } : {}) } })
+      // Never switch channels or change the selected graph between the paged
+      // candidate query and the exact lookup that supplies signed metadata.
+      if (candidate && (!entry || candidate.pkgRef !== entry.pkgRef || (candidate.drvRef ?? null) !== (entry.drvRef ?? null))) {
+        throw new Error('ENV_RELEASE_MISMATCH:' + spec)
+      }
       if (!entry) continue
       if (entry.name !== name || (version && version !== entry.version) || entry.runtime !== 'wasi-proc-v3') {
         throw new Error('ENV_RELEASE_MISMATCH:' + spec)
