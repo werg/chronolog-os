@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
 import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/records'
 import { channelResolver } from './channels.mjs'
-import { download, resolveNpm, resolveWheel, validMember } from './imports.mjs'
+import { download, resolveNpmGraph, resolveWheel, validMember } from './imports.mjs'
 export { importNpmTarballToCas } from './imports.mjs'
 import { assertMount } from './converge.mjs'
 export { diffEnv, applyEnv } from './converge.mjs'
@@ -261,22 +261,39 @@ export async function lockEnv(manifest, {
     Object.assign(packages, ENV_PRESETS[key].packages)
   }
   const specs = { ...packages, ...manifest.packages }
+  function libraryMount(name) {
+    const mount = name.replace(/^@/u, '').replace('/', '-')
+    assertMount(mount)
+    if (Object.hasOwn(specs, mount)) throw new Error('ENV_DUPLICATE_MOUNT:' + mount)
+    return mount
+  }
   for (const [kind, libraries] of Object.entries(manifest.libraries ?? {})) {
     if (!['npm', 'pypi'].includes(kind)) throw new Error('ENV_LIBRARY_KIND:' + kind)
     for (const [name, version] of Object.entries(libraries)) {
-      const mount = name.replace(/^@/u, '').replace('/', '-')
-      assertMount(mount)
-      if (Object.hasOwn(specs, mount)) throw new Error('ENV_DUPLICATE_MOUNT:' + mount)
-      specs[mount] = kind === 'pypi' ? 'pypi:' + name + '==' + String(version).replace(/^==/u, '') : 'npm:' + name + '@' + version
+      specs[libraryMount(name)] = kind === 'pypi' ? 'pypi:' + name + '==' + String(version).replace(/^==/u, '') : 'npm:' + name + '@' + version
     }
+  }
+  const npm = []
+  for (const mount of Object.keys(specs).sort()) {
+    assertMount(mount)
+    const spec = specs[mount]
+    if (typeof spec !== 'string') throw new Error('ENV_PKG_SPEC_INVALID:' + mount)
+    if (!spec.startsWith('npm:')) continue
+    const at = spec.lastIndexOf('@')
+    if (at <= 4) throw new Error('NPM_VERSION_REQUIRED')
+    npm.push({ name: spec.slice(4, at), range: spec.slice(at + 1) })
+  }
+  const graph = await resolveNpmGraph(cas, npm, fetchFn)
+  const explicit = new Set(npm.map(item => item.name))
+  for (const [name, item] of graph) {
+    if (explicit.has(name)) continue
+    specs[libraryMount(name)] = 'npm:' + name + '@' + item.version
   }
   const python = []
   const modules = Object.create(null)
   const lockedPackages = {}
   const starters = new Map()
   for (const [mountName, spec] of Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
-    assertMount(mountName)
-    if (typeof spec !== 'string') throw new Error(`ENV_PKG_SPEC_INVALID:${mountName}`)
     if (spec.startsWith('cpython:')) {
       const { CPYTHON_WASI, putCPythonWasiPackage } = await import('./cpython.mjs')
       if (mountName !== 'python3' || spec !== 'cpython:' + CPYTHON_WASI.version) throw new Error('ENV_CPYTHON_SPEC_INVALID')
@@ -332,10 +349,9 @@ export async function lockEnv(manifest, {
       lockedPackages[mountName] = { ref: pkg.ref, source: spec, url: wheel.url, sha256: pkg.sha256, version: wheel.version }
       python.push('/pkg/' + mountName + '/lib')
     } else if (spec.startsWith('npm:')) {
-      const at = spec.lastIndexOf('@')
-      if (at <= 4) throw new Error('NPM_VERSION_REQUIRED')
-      const item = await resolveNpm(cas, spec.slice(4, at), spec.slice(at + 1), fetchFn)
-      if (item.entry) modules[spec.slice(4, at)] = '/pkg/' + mountName + '/lib/' + item.entry
+      const name = spec.slice(4, spec.lastIndexOf('@'))
+      const item = graph.get(name)
+      if (item.entry) modules[name] ??= '/pkg/' + mountName + '/lib/' + item.entry
       lockedPackages[mountName] = { source: spec, ...item }
     } else {
       lockedPackages[mountName] = await resolveChannel(spec)
