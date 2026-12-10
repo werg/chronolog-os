@@ -90,7 +90,28 @@ pub fn try_run(
             0
         }
         "test" | "[" => cmd_test(cmd, args, cwd, stderr),
+        "cmp" | "comm" => crate::compare::run(cmd, args, cwd, stdin, stdout, stderr),
+        "realpath" => {
+            let missing = args.first().is_some_and(|a| a == "-m");
+            let mut status = 0;
+            let names = &args[usize::from(missing)..];
+            if names.is_empty() {
+                let _ = writeln!(stderr, "realpath: missing operand");
+                status = 1;
+            }
+            for name in names {
+                let path = resolve_path(cwd, name);
+                if missing || Path::new(&path).exists() {
+                    let _ = writeln!(stdout, "{path}");
+                } else {
+                    let _ = writeln!(stderr, "realpath: {name}: no such file or directory");
+                    status = 1;
+                }
+            }
+            status
+        }
         "diff" => cmd_diff(args, cwd, stdout, stderr),
+        "patch" => crate::patch::patch(args, cwd, stdin, stderr),
         "sha256sum" => cmd_hashsum(true, args, cwd, stdin, stdout, stderr),
         "sha1sum" => cmd_hashsum(false, args, cwd, stdin, stdout, stderr),
         "base64" => cmd_base64(args, cwd, stdin, stdout, stderr),
@@ -1290,26 +1311,7 @@ fn cmd_diff(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u
     if a == b {
         return 0;
     }
-    let _ = writeln!(stdout, "--- {}", files[0]);
-    let _ = writeln!(stdout, "+++ {}", files[1]);
-    let la: Vec<&str> = a.lines().collect();
-    let lb: Vec<&str> = b.lines().collect();
-    let max_len = la.len().max(lb.len());
-    for i in 0..max_len {
-        match (la.get(i), lb.get(i)) {
-            (Some(x), Some(y)) if x == y => {
-                let _ = writeln!(stdout, " {x}");
-            }
-            (x, y) => {
-                if let Some(x) = x {
-                    let _ = writeln!(stdout, "-{x}");
-                }
-                if let Some(y) = y {
-                    let _ = writeln!(stdout, "+{y}");
-                }
-            }
-        }
-    }
+    crate::patch::diff(files[0], files[1], a.as_bytes(), b.as_bytes(), stdout);
     1
 }
 
@@ -1575,7 +1577,7 @@ fn cmd_which(args: &[String], stdout: &mut Vec<u8>) -> i32 {
     let builtins = [
         "echo", "printf", "pwd", "true", "false", "cat", "ls", "mkdir", "rm", "rmdir", "touch",
         "cp", "mv", "head", "tail", "wc", "grep", "rg", "awk", "xargs", "sort", "uniq", "tr",
-        "cut", "tee", "find", "stat", "uname", "whoami", "env", "test", "[", "diff", "sha256sum",
+        "cut", "tee", "find", "stat", "uname", "whoami", "env", "test", "[", "cmp", "comm", "realpath", "diff", "patch", "sha256sum",
         "sha1sum", "base64", "sleep", "basename", "dirname", "seq", "rev", "sed", "jq", "date",
         "which", "chronolog", "git", "cd", "export", "unset", "set", "exit", "eval", "return", "local",
     ];

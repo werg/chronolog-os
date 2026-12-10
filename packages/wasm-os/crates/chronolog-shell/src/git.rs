@@ -415,7 +415,7 @@ fn build_root_tree(index: &BTreeMap<String, StagedEntry>) -> Result<BuiltTree, S
     build_source_tree(&root)
 }
 
-fn collect_worktree_files(root: &str, rel_prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+fn collect_worktree_files(root: &str, rel_prefix: &str, out: &mut BTreeSet<String>) -> Result<(), String> {
     let full_dir = if rel_prefix.is_empty() {
         root.to_string()
     } else {
@@ -443,8 +443,7 @@ fn collect_worktree_files(root: &str, rel_prefix: &str, out: &mut BTreeMap<Strin
             if md.is_dir() {
                 collect_worktree_files(root, &rel, out)?;
             } else {
-                let bytes = fs::read(&full).map_err(|e| format!("read {full}: {e}"))?;
-                out.insert(rel, bytes);
+                out.insert(rel);
             }
         }
     }
@@ -551,13 +550,14 @@ pub fn run(
     args: &[String],
     cwd: &str,
     env: &BTreeMap<String, String>,
+    stdin: &[u8],
     stdout: &mut Vec<u8>,
     stderr: &mut Vec<u8>,
 ) -> i32 {
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" {
         let _ = writeln!(
             stdout,
-            "usage: git <init|config|remote|status|add|commit|log|diff|branch|checkout|rev-parse|show|ls-files|push|clone|pull> [args...]"
+            "usage: git <init|config|remote|status|add|commit|log|diff|apply|branch|checkout|rev-parse|show|ls-files|push|clone|pull> [args...]"
         );
         return 0;
     }
@@ -571,6 +571,7 @@ pub fn run(
         "commit" => cmd_commit(&args[1..], cwd, env, stdout),
         "log" => cmd_log(&args[1..], cwd, stdout),
         "diff" => cmd_diff(cwd, stdout),
+        "apply" => crate::patch::apply(&args[1..], cwd, stdin, true).map_err(|e| format!("git apply: {e}")),
         "branch" => cmd_branch(&args[1..], cwd, stdout),
         "checkout" => cmd_checkout(&args[1..], cwd, stdout),
         "rev-parse" => cmd_rev_parse(&args[1..], cwd, stdout),
@@ -665,23 +666,46 @@ fn cmd_remote(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), St
     }
 }
 
+// CAS admission is invocation-scoped. Preserve the staged bytes in the same
+// demand-paged VFS as the working tree so a later invocation can reconstruct
+// the exact base without granting ambient access to arbitrary CAS refs.
+// One slot per path, replaced on re-stage, with VFS chunk deduplication.
+fn index_path(root: &str, rel: &str) -> String {
+    format!("{root}/.git/index/{}", sdk::sha256_hex(rel.as_bytes()))
+}
+
+fn stage_bytes(root: &str, rel: &str, bytes: &[u8]) -> Result<(), String> {
+    let path = index_path(root, rel);
+    fs::create_dir_all(format!("{root}/.git/index")).map_err(|e| e.to_string())?;
+    fs::write(path, bytes).map_err(|e| format!("index {rel}: {e}"))
+}
+
+fn staged_bytes(root: &str, rel: &str, entry: &StagedEntry) -> Result<Vec<u8>, String> {
+    let bytes = sdk::cas_read(&entry.cas_hash).or_else(|_| {
+        fs::read(index_path(root, rel)).map_err(|_| format!("{rel}: missing index data, run git add"))
+    })?;
+    if bytes.len() != entry.bytes || git_object_sha("blob", &bytes) != entry.sha {
+        return Err(format!("{rel}: index blob mismatch"));
+    }
+    Ok(bytes)
+}
+
 fn cmd_add(args: &[String], cwd: &str) -> Result<(), String> {
     let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
     let mut meta = load_repo(&root)?;
     if args.is_empty() {
         return Err("Nothing specified, nothing added.".to_string());
     }
-    let mut to_stage: Vec<String> = Vec::new();
+    let mut to_stage = BTreeSet::new();
     for raw in args {
         if raw == "-A" || raw == "--all" || raw == "." {
-            let mut all = BTreeMap::new();
-            collect_worktree_files(&root, "", &mut all)?;
-            for rel in all.keys() {
-                to_stage.push(rel.clone());
-            }
-            // Remove index entries deleted from worktree when adding `.` or `-A`
-            let existing: BTreeSet<String> = all.keys().cloned().collect();
-            meta.index.retain(|k, _| existing.contains(k));
+            collect_worktree_files(&root, "", &mut to_stage)?;
+            // Drop stale staging data when a tracked path is deleted.
+            meta.index.retain(|k, _| {
+                if to_stage.contains(k) { return true; }
+                let _ = fs::remove_file(index_path(&root, k));
+                false
+            });
         } else if raw.starts_with('-') {
             continue;
         } else {
@@ -692,13 +716,9 @@ fn cmd_add(args: &[String], cwd: &str) -> Result<(), String> {
                 .to_string();
             let md = fs::metadata(&abs).map_err(|_| format!("fatal: pathspec '{raw}' did not match any files"))?;
             if md.is_dir() {
-                let mut sub = BTreeMap::new();
-                collect_worktree_files(&root, &rel, &mut sub)?;
-                for k in sub.keys() {
-                    to_stage.push(k.clone());
-                }
+                collect_worktree_files(&root, &rel, &mut to_stage)?;
             } else {
-                to_stage.push(rel);
+                to_stage.insert(rel);
             }
         }
     }
@@ -707,6 +727,11 @@ fn cmd_add(args: &[String], cwd: &str) -> Result<(), String> {
         let bytes = fs::read(&full).map_err(|e| format!("git add: read {full}: {e}"))?;
         let sha = git_object_sha("blob", &bytes);
         let cas_hash = sdk::cas_write(&bytes, &[])?;
+        if !meta.index.get(&rel).is_some_and(|e| e.sha == sha)
+            || !Path::new(&index_path(&root, &rel)).is_file()
+        {
+            stage_bytes(&root, &rel, &bytes)?;
+        }
         meta.index.insert(
             rel,
             StagedEntry {
@@ -773,6 +798,7 @@ fn cmd_commit(
             if let Ok(bytes) = fs::read(&full) {
                 let sha = git_object_sha("blob", &bytes);
                 let cas_hash = sdk::cas_write(&bytes, &[])?;
+                stage_bytes(&root, &rel, &bytes)?;
                 meta.index.insert(
                     rel,
                     StagedEntry {
@@ -786,7 +812,20 @@ fn cmd_commit(
         }
     }
 
-    let built = build_root_tree(&meta.index)?;
+    // Same-invocation add + commit can build directly. If an earlier
+    // invocation staged the index, re-admit only verified VFS copies.
+    let built = match build_root_tree(&meta.index) {
+        Err(e) if e == "cas_put:unadmitted_link" => {
+            for (rel, entry) in &meta.index {
+                let bytes = staged_bytes(&root, rel, entry)?;
+                if sdk::cas_write(&bytes, &[])? != entry.cas_hash {
+                    return Err(format!("{rel}: index CAS hash mismatch"));
+                }
+            }
+            build_root_tree(&meta.index)?
+        }
+        result => result?,
+    };
     let parents: Vec<String> = meta.head_sha().into_iter().collect();
 
     let author_name = env
@@ -854,15 +893,16 @@ fn cmd_status(cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
     let meta = load_repo(&root)?;
     let _ = writeln!(stdout, "On branch {}", meta.current_branch_short());
 
-    let mut worktree = BTreeMap::new();
+    let mut worktree = BTreeSet::new();
     collect_worktree_files(&root, "", &mut worktree)?;
 
     let mut modified = Vec::new();
     let mut untracked = Vec::new();
-    for (rel, bytes) in &worktree {
+    for rel in &worktree {
         match meta.index.get(rel) {
             Some(st) => {
-                if git_object_sha("blob", bytes) != st.sha {
+                let bytes = fs::read(format!("{root}/{rel}")).map_err(|e| format!("{rel}: {e}"))?;
+                if bytes.len() != st.bytes || git_object_sha("blob", &bytes) != st.sha {
                     modified.push(rel.clone());
                 }
             }
@@ -872,7 +912,7 @@ fn cmd_status(cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
     let deleted: Vec<String> = meta
         .index
         .keys()
-        .filter(|k| !worktree.contains_key(*k))
+        .filter(|k| !worktree.contains(*k))
         .cloned()
         .collect();
 
@@ -923,31 +963,44 @@ fn cmd_log(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), Strin
     Ok(())
 }
 
+pub fn index_reader(cwd: &str) -> Result<impl Fn(&Path) -> Result<String, String>, String> {
+    let root = find_repo_root(cwd).ok_or("not a git repository")?;
+    let meta = load_repo(&root)?;
+    Ok(move |path: &Path| {
+        let name = path.strip_prefix(&root).ok().and_then(Path::to_str).ok_or("outside repository")?;
+        let entry = meta.index.get(name).ok_or_else(|| format!("{name}: not in index"))?;
+        let bytes = staged_bytes(&root, name, entry)?;
+        String::from_utf8(bytes).map_err(|_| format!("{name}: invalid UTF-8"))
+    })
+}
+
 fn cmd_diff(cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
     let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
     let meta = load_repo(&root)?;
-    let mut worktree = BTreeMap::new();
-    collect_worktree_files(&root, "", &mut worktree)?;
+    // Read only tracked files, one at a time. Untracked files may be large
+    // and should not force CAS fetches on a demand-paged worktree.
     for (rel, st) in &meta.index {
-        let new_bytes = worktree.get(rel).cloned().unwrap_or_default();
-        if git_object_sha("blob", &new_bytes) == st.sha {
+        let path = crate::patch::target(Path::new(&root), crate::patch::relative(rel, 0)?)?;
+        let (bytes, deleted) = match fs::read(path) {
+            Ok(bytes) => (bytes, false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), true),
+            Err(e) => return Err(format!("{rel}: {e}")),
+        };
+        if !deleted && bytes.len() == st.bytes && git_object_sha("blob", &bytes) == st.sha {
             continue;
         }
-        let old_bytes = sdk::cas_read(&st.cas_hash).unwrap_or_default();
-        let old_s = String::from_utf8_lossy(&old_bytes);
-        let new_s = String::from_utf8_lossy(&new_bytes);
-        let _ = writeln!(stdout, "diff --git a/{rel} b/{rel}");
-        let _ = writeln!(stdout, "--- a/{rel}");
-        let _ = writeln!(stdout, "+++ b/{rel}");
-        for line in old_s.lines() {
-            if !new_s.lines().any(|l| l == line) {
-                let _ = writeln!(stdout, "-{line}");
-            }
+        let old = staged_bytes(&root, rel, st)?;
+        let a = format!("a/{rel}");
+        let b = format!("b/{rel}");
+        let _ = writeln!(stdout, "diff --git {a} {b}");
+        if deleted {
+            let _ = writeln!(stdout, "deleted file mode {}", st.mode);
+            if old.is_empty() { continue; }
         }
-        for line in new_s.lines() {
-            if !old_s.lines().any(|l| l == line) {
-                let _ = writeln!(stdout, "+{line}");
-            }
+        if old.contains(&0) || bytes.contains(&0) {
+            let _ = writeln!(stdout, "Binary files {a} and {b} differ");
+        } else {
+            crate::patch::diff(&a, if deleted { "/dev/null" } else { &b }, &old, &bytes, stdout);
         }
     }
     Ok(())
@@ -1015,6 +1068,7 @@ fn cmd_checkout(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), 
             let _ = fs::create_dir_all(parent);
         }
         fs::write(&full, &bytes).map_err(|e| format!("checkout write {full}: {e}"))?;
+        stage_bytes(&root, &rel, &bytes)?;
         meta.index.insert(rel, entry);
     }
     meta.head_ref = full_ref;
@@ -1251,6 +1305,7 @@ fn cmd_clone(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), Str
                     let _ = fs::create_dir_all(parent);
                 }
                 fs::write(&full, &bytes).map_err(|e| format!("git clone: write {full}: {e}"))?;
+                stage_bytes(&dest, &rel, &bytes)?;
                 meta.index.insert(rel, entry);
             }
         }
@@ -1323,6 +1378,7 @@ fn cmd_pull(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), Stri
                 let _ = fs::create_dir_all(parent);
             }
             fs::write(&full, &bytes).map_err(|e| format!("git pull: write {full}: {e}"))?;
+            stage_bytes(&root, &rel, &bytes)?;
             meta.index.insert(rel, entry);
         }
     }

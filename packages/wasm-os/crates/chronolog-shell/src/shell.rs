@@ -853,7 +853,7 @@ impl Shell {
             return chronolog_cli::run(args, stdin, stdout, stderr);
         }
         if cmd == "git" {
-            return git::run(args, &self.cwd, &self.env, stdout, stderr);
+            return git::run(args, &self.cwd, &self.env, stdin, stdout, stderr);
         }
 
         // 2b. Explicitly installed `/pkg/<name>` (in `CHRONOLOG_PACKAGES` or `/pkg/...` path)
