@@ -305,6 +305,19 @@ export default {
   query(state, q) {
     if (q && q.query === 'result') return state?.results.find(r => r.operationId === q.operationId) ?? null
     if (q && q.query === 'account') return state?.accounts[guestPrincipal(q.principal)] ?? null
+    if (q && q.query === 'describe') {
+      return {
+        format: 'chronolog-tool/v1',
+        kind: 'riscv-linux-vm',
+        profile: 'chronolog-machine-v1',
+        runtime: 'rv64gc-alpine-linux',
+        drive: state?.drive ?? 'vfs',
+        booted: isMachine(state?.image),
+        capabilities: ['vfs', 'sql', 'source', 'elf', 'sessions'],
+        supportsBranchPreview: true,
+        supportsSessions: true,
+      }
+    }
     return state ?? null
   },
 }

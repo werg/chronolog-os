@@ -626,6 +626,10 @@ impl Shell {
                 }
                 return 0;
             }
+            "eval" => {
+                let code_str = args.join(" ");
+                return self.eval(&code_str, stdin, stdout, stderr);
+            }
             "exit" => {
                 let code = args.first().and_then(|s| s.parse::<i32>().ok()).unwrap_or(self.last_status);
                 self.exit_requested = Some(code);

@@ -200,3 +200,8 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
 export async function machineResult(app, { name, operationId }) {
   return app.query(machineTopic(name), { query: 'result', operationId })
 }
+
+/** Query the unified `chronolog-tool/v1` contract descriptor for `vm/<name>`. */
+export async function describeMachine(app, { name }) {
+  return app.query(machineTopic(name), { query: 'describe' })
+}

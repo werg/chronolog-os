@@ -1,0 +1,34 @@
+# Chronolog Process Reducers (`os/<name>`, `proc/<id>`, `vm/<name>`)
+
+Chronolog models computation as deterministic, replicated state transitions — never hidden daemons, PTYs, or side-channel workers. Every process runs **inside a reducer** over content-addressed state (`chronolog/vfs`, `chronolog/sql`, `chronolog/source`), attested by its submitter and zero-exec verifiable by trusting replicas.
+
+## Architecture: Bridging the Barbell
+
+Rather than forcing every shell command, Git push, or developer tool into a 256 MiB emulated Linux VM, Chronolog provides three tiers behind one unified tool contract (`chronolog-tool/v1`):
+
+| Tier | Topic / Profile | Cold Setup | Warm Command | Memory / Footprint | Best For |
+|---|---|---|---|---|---|
+| **1. Svelte Wasm OS** | `os/<name>` (`wasi-proc-v3`) | ~200 ms (zero boot) | ~50–150 ms | 467 KiB `.wasm` | Default shell, coreutils, SQL, CAS-native Git, `/pkg/<name>` pipelines, agents, Tendriller Commons |
+| **2. Resumable Wasm Processes** | `proc/<id>` (`chronolog/proc-quantum`, `wasi-proc-v3`) | Instant | Bounded quanta | 4 KiB `MerklePageFile` CoW pages | Long-running stateful tools, O(1) CoW `fork`, fenced durable continuations |
+| **3. Emulated Linux Compatibility VM** | `vm/<name>` (`chronolog-machine-v1` + Cranelift RV64 jet) | ~6.4 s boot | ~330–1,100 ms | 256 MiB Merkle RAM | Unmodified ELF binaries, C/C++ toolchains, legacy Linux packages |
+
+## Tier 1: Svelte Wasm OS (`packages/wasm-os/`)
+
+`os/<name>` runs `chronolog-shell.wasm` (467 KiB `wasm32-wasip1` Rust binary) directly under `wasi-proc-v3`:
+- **Demand-paged `/mnt`**: mounted directly over `chronolog/vfs` Prolly + 4 KiB `MerklePageFile`, tracking fine-grained path and directory read digests so concurrent edits to unrelated files never invalidate claims.
+- **Read-only CAS `/pkg/<name>`**: immutable Wasm packages hot-installed in 1 fact (`installOsPackage`) with zero reboots and zero checkpoint bloat.
+- **Direct `chronolog_proc` imports**: `log_query`, `sql_query`, `sql_exec`, `source_query`, `source_push`, `cas_get`, `cas_put`, `sha256`, `sha1`, `deflate_raw`, `inflate_raw`, `spawn`.
+- **In-process coreutils + CAS-native Git**: zero subprocess overhead for everyday POSIX pipelines and wire-compatible `chronolog/source` Git (`init`, `add`, `commit`, `push`, `clone`, `pull`, `log`, `diff`, `status`, `branch`, `checkout`).
+- **Atomic multi-topic facts**: writes to `/mnt`, `db`, and `source` stage in `driveOutput` / `staged` and apply atomically via `applyFrom` in the exact same fact.
+
+## Tier 2: Resumable Continuations & O(1) CoW Fork (`chronolog/proc-quantum`)
+
+Long-running Wasm computations compile via Asyncify (`wasi-proc-v3-quantum.ts`) and run in bounded fuel quanta:
+- Linear memory is checkpointed in a 4 KiB `MerklePageFile` (`ramRoot`), writing only dirty pages per quantum; the small Asyncify unwind stack is stored as a separate CAS blob (`stackRoot`).
+- `fork` creates a child process descriptor sharing the parent's `checkpointRoot` and `ramRoot` in **O(1)** with zero bytes copied.
+- Continuation fencing (`{ incarnation, branchId, expectedCheckpointRoot, consumedStepId }`) prevents double-resume races.
+- Pure derivations (`reads.pure === true`) are globally memoized across logs and branches by canonical derivation hash.
+
+## Unified Tool Contract (`chronolog-tool/v1`)
+
+Every tier — `os/<name>`, `proc/<id>`, and `vm/<name>` — exposes `{ query: 'describe' }` returning `format: 'chronolog-tool/v1'` with capabilities, builtins/packages, and `supportsBranchPreview: true`. Both humans and agents can preview edits locally on `app.branch({ domain: 'os' })`, inspect diffs, and `publish({ attest: true })` atomically.
