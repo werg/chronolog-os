@@ -8,8 +8,10 @@
 
 mod awk;
 mod chronolog_cli;
+mod compare;
 mod coreutils;
 mod git;
+mod patch;
 mod shell;
 
 use std::collections::BTreeMap;
