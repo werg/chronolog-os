@@ -67,7 +67,7 @@ test('guest GET requires host review, exact allowlist and a sealed final effect'
   assert.deepEqual(JSON.parse(await run('cat .chronolog/responses/todo.json')), receipt)
 })
 
-import { readHttpBody, verifyHttpReceipt } from '../packages/wasm-os/src/http.mjs'
+import { createEgressGateway, readHttpBody, verifyHttpReceipt } from '../packages/wasm-os/src/http.mjs'
 
 async function setup(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -137,4 +137,61 @@ test('HTTP v2 witnesses a large response, reads it through CAS and refuses uncer
   await assert.rejects(releaseHttpRequest(app, retry), /lost response/)
   await assert.rejects(releaseHttpRequest(app, retry), /HTTP_DISPATCH_UNCERTAIN/)
   assert.equal(calls, 2)
+})
+
+test('gateway scans the settled outbox and leaves denied requests untouched', async t => {
+  const { app, stage } = await setup(t)
+  await stage('--id visible -X GET')
+  await stage('--id denied -X GET')
+  let calls = 0
+  const gateway = createEgressGateway(app, {
+    procTopic: null, approve: p => p.id === 'visible',
+    fetchFn: async () => { calls++; return new Response('ok') },
+  })
+  const result = await gateway.tick()
+  assert.deepEqual(result.released, [{ id: 'visible', pid: null }])
+  assert.deepEqual(result.errors, [{ id: 'denied', code: 'HTTP_APPROVAL_REQUIRED' }])
+  assert.deepEqual((await gateway.tick()).released, [])
+  assert.equal(calls, 1)
+})
+
+test('a suspended guest resumes with the signed observation and performs no guest network I/O', { timeout: 60000 }, async t => {
+  const { bindProcTree, spawnProc, listDueProcs } = await import('../packages/wasm-os/src/proc-tree.mjs')
+  const { default: binaryen } = await import('binaryen')
+  const { app } = await setup(t)
+  const request = { format: 'chronolog-http/v2', id: 'news', url: 'https://api.example.org/v2/list', method: 'GET' }
+  const json = JSON.stringify(request)
+  const m = binaryen.parseText(`(module
+    (import "chronolog_proc" "await_http" (func $await (param i32 i32) (result i32)))
+    (import "chronolog_proc" "read_last_out" (func $read (param i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+    (memory (export "memory") 1 4)
+    (data (i32.const 128) ${JSON.stringify(json)})
+    (func (export "_start")
+      (loop $wait (br_if $wait (i32.eqz (call $await (i32.const 128) (i32.const ${json.length})))))
+      (i32.store (i32.const 0) (i32.const 1024))
+      (i32.store (i32.const 4) (call $read (i32.const 1024) (i32.const 16384)))
+      (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 16)))))`)
+  m.setFeatures(binaryen.Features.All)
+  const wasmBytes = m.emitBinary()
+  m.dispose()
+  const { descriptorRef } = await bindProcTree(app, { wasmBytes, maxMemoryBytes: 262144 })
+  const pid = 'watcher'
+  const waiting = await spawnProc(app, { pid, descriptorRef })
+  assert.equal(waiting.waitReason, 'http:news')
+  assert.deepEqual(await listDueProcs(app), [])
+  let calls = 0
+  const gateway = createEgressGateway(app, {
+    approve: (p, ctx) => p.id === request.id && ctx.pid === pid,
+    fetchFn: async () => { calls++; return new Response('ok') },
+  })
+  const result = await gateway.tick()
+  assert.deepEqual(result, { released: [{ id: 'news', pid }], errors: [] })
+  const done = await app.query('procs', { query: 'get', arguments: { pid } })
+  assert.equal(done.status, 'exited')
+  const receipt = JSON.parse(done.stdout)
+  assert.equal(verifyHttpReceipt(receipt, { signer: app.publicKeyHex, logId: app.logId, payload: request }), true)
+  assert.equal(String(await readHttpBody(app, receipt)), 'ok')
+  assert.deepEqual((await gateway.tick()).released, [])
+  assert.equal(calls, 1)
 })
