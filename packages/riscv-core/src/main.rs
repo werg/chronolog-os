@@ -70,6 +70,7 @@ fn encode_step_result(
         StopReason::VirtioMmioVsock { pending_tx } => (6, pending_tx as u64, 0),
         StopReason::Halted { exit_code } => (3, exit_code as i64 as u64, 0),
         StopReason::FatalTrap { cause, tval, .. } => (4, cause, tval),
+        StopReason::PageMissing { page } => (7, page as u64, 0),
     };
     let uart_out = machine.drain_uart_output();
     let skip_snap = fast_step && !include_dirty_pages;

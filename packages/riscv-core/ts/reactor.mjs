@@ -13,7 +13,10 @@ import { bytesToHex, decodeUtf8, sha256Sync } from '../../os-runtime/src/bytes.m
 const __dirname = dirname(fileURLToPath(import.meta.url))
 export const REACTOR_WASM_PATH = resolve(__dirname, '../reactor/target/wasm32-unknown-unknown/release/chronolog_riscv_reactor.wasm')
 
-const STOP_KINDS = ['cycles', 'wfi', 'virtio9p', 'halted', 'fatal', 'virtioMmio9p', 'virtioMmioVsock']
+const STOP_KINDS = ['cycles', 'wfi', 'virtio9p', 'halted', 'fatal', 'virtioMmio9p', 'virtioMmioVsock', 'pageMissing', 'pageLost']
+/** `chronolog_pages_read`'s answer for a page the store does not hold yet: the machine stops (`pageMissing`). */
+const PAGE_MISSING = -2
+const MISSING = Symbol('missing')
 const PAGE_SIZE = 65536
 
 let defaultModule = null
@@ -46,14 +49,22 @@ export class ReactorMachine {
           cas,
           partition,
           pageSize: PAGE_SIZE,
-          onMissingCas: h => { throw new Error(`MACHINE_RAM_PAGE_MISSING:${h}`) },
+          onMissingCas: h => {
+            self.missingHash = h
+            throw MISSING
+          },
         })
         return 1
       },
       read(_h, offset, ptr, len) {
         self.usage.pageReads += Math.ceil(len / PAGE_SIZE)
-        // RAM past the end of the image is zero (`readInto` zero-fills; a missing node throws)
-        file.readInto(offset >>> 0, self._mem().subarray(ptr, ptr + len))
+        // RAM past the end of the image is zero (`readInto` zero-fills); a missing node stops the machine (`pageMissing`)
+        try {
+          file.readInto(offset >>> 0, self._mem().subarray(ptr, ptr + len))
+        } catch (e) {
+          if (e === MISSING) return PAGE_MISSING
+          throw e
+        }
         return len
       },
       write(_h, offset, ptr, len) {
@@ -102,7 +113,20 @@ export class ReactorMachine {
 
   /** Run up to `maxCycles` guest cycles (after moving the timer to `advanceMtime`, when given). */
   step({ maxCycles, advanceMtime = 0n }) {
-    const tag = this.x.cm_step(BigInt(maxCycles), BigInt(advanceMtime))
+    this.missingHash = null
+    return this._stop(this.x.cm_step(BigInt(maxCycles), BigInt(advanceMtime)))
+  }
+
+  /**
+   * After a `pageMissing` stop (`stop.hash`: the CAS node to fetch into `cas`), continue the step for
+   * the cycles it had left: the two halves are the one step an uninterrupted run would have made.
+   */
+  resume({ maxCycles }) {
+    this.missingHash = null
+    return this._stop(this.x.cm_resume(BigInt(maxCycles)))
+  }
+
+  _stop(tag) {
     const kind = STOP_KINDS[tag] ?? 'fatal'
     const a0 = this.x.cm_stop_arg0()
     const a1 = this.x.cm_stop_arg1()
@@ -114,6 +138,7 @@ export class ReactorMachine {
         ...(kind === 'virtioMmio9p' ? { reqLen: Number(a0) } : {}),
         ...(kind === 'virtioMmioVsock' ? { pendingTx: Number(a0) } : {}),
         ...(kind === 'fatal' ? { cause: a0, tval: a1 } : {}),
+        ...(kind === 'pageMissing' || kind === 'pageLost' ? { page: Number(a0), hash: this.missingHash } : {}),
       },
       mcycle: this.x.cm_cycles(),
       mtime: this.x.cm_mtime(),
