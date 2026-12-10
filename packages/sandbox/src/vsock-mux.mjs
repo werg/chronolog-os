@@ -95,7 +95,7 @@ export class VsockStream extends EventEmitter {
 
   write(data) {
     if (this.state === 'closed') return false
-    const bytes = data instanceof Uint8Array ? data : Buffer.from(data)
+    const bytes = data instanceof Uint8Array ? data : typeof data === 'string' ? new TextEncoder().encode(data) : Uint8Array.from(data)
     if (bytes.byteLength === 0) return true
     for (let off = 0; off < bytes.byteLength; off += MAX_CHUNK_BYTES) {
       const chunk = bytes.subarray(off, Math.min(bytes.byteLength, off + MAX_CHUNK_BYTES))
@@ -157,7 +157,8 @@ export class VsockStream extends EventEmitter {
   _onGuestData(payload) {
     if (payload.byteLength === 0) return
     this.fwdCnt = (this.fwdCnt + payload.byteLength) >>> 0
-    this.emit('data', Buffer.from(payload))
+    // A Buffer in Node (callers read it as one), plain bytes in a browser
+    this.emit('data', globalThis.Buffer ? globalThis.Buffer.from(payload) : payload.slice())
     if (((this.fwdCnt - this._lastCreditSent) >>> 0) >= 65_536) {
       this._lastCreditSent = this.fwdCnt
       this._sendPacket(VSOCK_OP.CREDIT_UPDATE)

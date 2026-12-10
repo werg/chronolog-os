@@ -62,6 +62,21 @@ impl AnyMachine {
         }
     }
 
+    /// Whether a missing RAM page stops this machine cleanly (`StopReason::PageMissing`, resumable
+    /// with `resume`, and a refused device call changing nothing). Otherwise a missing page leaves
+    /// the machine unusable: the host starts it again from its checkpoint.
+    pub fn resumable(&self) -> bool {
+        matches!(self, AnyMachine::Riscv(_))
+    }
+
+    /// Continue the step a `StopReason::PageMissing` stopped, for the cycles it had left.
+    pub fn resume(&mut self, max: u64) -> StopReason {
+        match self {
+            AnyMachine::Riscv(m) => m.resume(max),
+            AnyMachine::Arm64(m) => m.step(max),
+        }
+    }
+
     pub fn mem(&self) -> &PagedMemory {
         match self {
             AnyMachine::Riscv(m) => &m.mem,

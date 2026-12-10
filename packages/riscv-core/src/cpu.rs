@@ -60,6 +60,10 @@ pub enum StopReason {
     Halted { exit_code: i32 },
     /// Unhandled fatal trap.
     FatalTrap { cause: u64, tval: u64, pc: u64 },
+    /// An instruction needed a RAM page the host does not hold yet (`PagedMemory::missing`). It did
+    /// not happen: the machine is exactly as before it, its counters included, so the host fetches
+    /// the page and `resume`s, and the run is the one an uninterrupted step would have made.
+    PageMissing { page: u32 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -357,6 +361,16 @@ impl RiscvMachine {
 
     /// Complete a pending standard VirtIO-MMIO v2 `virtio-9p` request with host reply bytes.
     pub fn complete_virtio_mmio_9p(&mut self, resp_bytes: &[u8]) -> Result<(), ()> {
+        // A missing page (`mem.missing`) fails it before anything changed: complete again once held
+        if self.mem.paged() {
+            let mut probe = self.virtio_mmio_9p.clone();
+            self.mem.probing = true;
+            let _ = probe.complete(&mut self.mem, resp_bytes);
+            self.mem.probing = false;
+            if self.mem.missing.is_some() {
+                return Err(());
+            }
+        }
         if self.virtio_mmio_9p.complete(&mut self.mem, resp_bytes) {
             self.plic.raise(IRQ_VIRTIO_MMIO_9P);
             self.wfi = false;
@@ -385,6 +399,17 @@ impl RiscvMachine {
     /// Push input bytes into `virtio-console` (`hvc0`) receiveq and raise IRQ 4.
     pub fn push_console_input(&mut self, bytes: &[u8]) {
         if !bytes.is_empty() {
+            // A missing page (`mem.missing`) refuses the input before anything changed
+            if self.mem.paged() {
+                let mut probe = self.virtio_mmio_console.clone();
+                probe.push_rx(bytes);
+                self.mem.probing = true;
+                let _ = probe.deliver_rx(&mut self.mem);
+                self.mem.probing = false;
+                if self.mem.missing.is_some() {
+                    return;
+                }
+            }
             self.virtio_mmio_console.push_rx(bytes);
             if self.virtio_mmio_console.deliver_rx(&mut self.mem) {
                 self.plic.raise(IRQ_VIRTIO_MMIO_CONSOLE);
@@ -409,6 +434,17 @@ impl RiscvMachine {
 
     /// Deliver one host -> guest `virtio-vsock` packet into `rxq` and raise IRQ 5.
     pub fn push_vsock_rx(&mut self, packet: Vec<u8>) {
+        // A missing page (`mem.missing`) refuses the packet before anything changed
+        if self.mem.paged() {
+            let mut probe = self.virtio_mmio_vsock.clone();
+            probe.push_rx_packet(packet.clone());
+            self.mem.probing = true;
+            let _ = probe.deliver_rx(&mut self.mem);
+            self.mem.probing = false;
+            if self.mem.missing.is_some() {
+                return;
+            }
+        }
         self.virtio_mmio_vsock.push_rx_packet(packet);
         if self.virtio_mmio_vsock.deliver_rx(&mut self.mem) {
             self.plic.raise(IRQ_VIRTIO_MMIO_VSOCK);
@@ -757,6 +793,15 @@ impl RiscvMachine {
         }
         if paddr >= VIRTIO_MMIO_9P_BASE && paddr < VIRTIO_MMIO_9P_BASE + 0x1000 {
             if self.virtio_mmio_9p.transport.write(paddr - VIRTIO_MMIO_9P_BASE, val).is_some() {
+                if self.mem.paged() {
+                    let mut probe = self.virtio_mmio_9p.clone();
+                    self.mem.probing = true;
+                    let _ = probe.notify(&mut self.mem);
+                    self.mem.probing = false;
+                    if self.mem.missing.is_some() {
+                        return Err(());
+                    }
+                }
                 if self.virtio_mmio_9p.notify(&mut self.mem) {
                     self.need_stop_check = true;
                 }
@@ -765,6 +810,16 @@ impl RiscvMachine {
         }
         if paddr >= VIRTIO_MMIO_RNG_BASE && paddr < VIRTIO_MMIO_RNG_BASE + 0x1000 {
             if self.virtio_mmio_rng.transport.write(paddr - VIRTIO_MMIO_RNG_BASE, val).is_some() {
+                if self.mem.paged() {
+                    let mut probe = self.virtio_mmio_rng.clone();
+                    let mut rng = self.vmgenid.clone();
+                    self.mem.probing = true;
+                    let _ = probe.notify(&mut self.mem, &mut rng);
+                    self.mem.probing = false;
+                    if self.mem.missing.is_some() {
+                        return Err(());
+                    }
+                }
                 if self.virtio_mmio_rng.notify(&mut self.mem, &mut self.vmgenid) {
                     self.plic.raise(IRQ_VIRTIO_MMIO_RNG);
                 }
@@ -781,6 +836,15 @@ impl RiscvMachine {
         }
         if paddr >= VIRTIO_MMIO_CONSOLE_BASE && paddr < VIRTIO_MMIO_CONSOLE_BASE + 0x1000 {
             if let Some(qidx) = self.virtio_mmio_console.transport.write(paddr - VIRTIO_MMIO_CONSOLE_BASE, val) {
+                if self.mem.paged() {
+                    let mut probe = self.virtio_mmio_console.clone();
+                    self.mem.probing = true;
+                    let _ = probe.notify(&mut self.mem, qidx);
+                    self.mem.probing = false;
+                    if self.mem.missing.is_some() {
+                        return Err(());
+                    }
+                }
                 if self.virtio_mmio_console.notify(&mut self.mem, qidx) {
                     self.plic.raise(IRQ_VIRTIO_MMIO_CONSOLE);
                 }
@@ -789,6 +853,15 @@ impl RiscvMachine {
         }
         if paddr >= VIRTIO_MMIO_VSOCK_BASE && paddr < VIRTIO_MMIO_VSOCK_BASE + 0x1000 {
             if let Some(qidx) = self.virtio_mmio_vsock.transport.write(paddr - VIRTIO_MMIO_VSOCK_BASE, val) {
+                if self.mem.paged() {
+                    let mut probe = self.virtio_mmio_vsock.clone();
+                    self.mem.probing = true;
+                    let _ = probe.notify(&mut self.mem, qidx);
+                    self.mem.probing = false;
+                    if self.mem.missing.is_some() {
+                        return Err(());
+                    }
+                }
                 let (raised, got_tx) = self.virtio_mmio_vsock.notify(&mut self.mem, qidx);
                 if raised {
                     self.plic.raise(IRQ_VIRTIO_MMIO_VSOCK);
@@ -1051,6 +1124,11 @@ impl RiscvMachine {
     }
 
     fn take_trap(&mut self, cause: u64, tval: u64, is_interrupt: bool) {
+        // An access that failed on a page the host does not hold yet is no fault of the guest's: the
+        // instruction stays unexecuted (pc on it) and the step stops (`StopReason::PageMissing`)
+        if !is_interrupt && self.mem.missing.is_some() {
+            return;
+        }
         let deleg = if is_interrupt {
             self.mode != PrivMode::Machine && ((self.mideleg >> cause) & 1) != 0
         } else {
@@ -1648,6 +1726,22 @@ impl RiscvMachine {
             self.last_mem_write_epoch = self.mem.write_epoch;
             self.invalidate_bb_cache();
         }
+        self.run(max_cycles)
+    }
+
+    /// Continue a step that stopped on `StopReason::PageMissing`, once the host holds the page, for
+    /// the cycles that step had left. Unlike `step` it starts nothing new (no interrupt check is
+    /// forced), so the two halves run exactly as the one uninterrupted step would have.
+    pub fn resume(&mut self, max_cycles: u64) -> StopReason {
+        self.mem.missing = None;
+        self.run(max_cycles)
+    }
+
+    fn page_missing(&self) -> Option<StopReason> {
+        self.mem.missing.map(|page| StopReason::PageMissing { page })
+    }
+
+    fn run(&mut self, max_cycles: u64) -> StopReason {
 
         // Pre-loop boundary checks
         if let Some(code) = self.halted {
@@ -1702,7 +1796,11 @@ impl RiscvMachine {
                 let blk_len = if hit {
                     self.bb_cache[slot].len as usize
                 } else {
-                    self.build_decoded_block(pc, slot)
+                    let len = self.build_decoded_block(pc, slot);
+                    // A block cut short by a missing page is only shorter: the fetch that needs the
+                    // page misses again and stops the step, so the build leaves no miss behind
+                    self.mem.missing = None;
+                    len
                 };
                 if blk_len > 0 && remaining >= blk_len as u64 && timer_room >= blk_len as u64 {
                     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
@@ -1802,11 +1900,18 @@ impl RiscvMachine {
                                 break;
                             }
                         } else {
-                            let executed = self.exec_decoded_block(slot);
+                            let mut executed = self.exec_decoded_block(slot);
+                            let missing = self.page_missing();
+                            if missing.is_some() {
+                                executed -= 1;
+                            }
                             self.mcycle = self.mcycle.wrapping_add(executed);
                             self.minstret = self.minstret.wrapping_add(executed);
                             self.clint.mtime = self.clint.mtime.wrapping_add(executed);
                             remaining -= executed;
+                            if let Some(stop) = missing {
+                                return stop;
+                            }
                             if self.need_stop_check {
                                 self.need_stop_check = false;
                                 if let Some(code) = self.halted {
@@ -1831,11 +1936,18 @@ impl RiscvMachine {
                     }
                     #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
                     {
-                        let executed = self.exec_decoded_block(slot);
+                        let mut executed = self.exec_decoded_block(slot);
+                        let missing = self.page_missing();
+                        if missing.is_some() {
+                            executed -= 1;
+                        }
                         self.mcycle = self.mcycle.wrapping_add(executed);
                         self.minstret = self.minstret.wrapping_add(executed);
                         self.clint.mtime = self.clint.mtime.wrapping_add(executed);
                         remaining -= executed;
+                        if let Some(stop) = missing {
+                            return stop;
+                        }
                         if self.need_stop_check {
                             self.need_stop_check = false;
                             if let Some(code) = self.halted {
@@ -1864,6 +1976,9 @@ impl RiscvMachine {
             let (inst, inst_len) = match self.fetch_inst(fetch_pc) {
                 Ok(v) => v,
                 Err((cause, tval)) => {
+                    if let Some(stop) = self.page_missing() {
+                        return stop;
+                    }
                     // A fetch fault costs a cycle: a guest whose trap vector itself faults must still
                     // run down its budget instead of spinning the host forever
                     self.mcycle = self.mcycle.wrapping_add(1);
@@ -1881,6 +1996,13 @@ impl RiscvMachine {
 
             if let Err((cause, tval)) = self.exec_inst(inst, inst_len) {
                 self.take_trap(cause, tval, false);
+                if let Some(stop) = self.page_missing() {
+                    self.mcycle = self.mcycle.wrapping_sub(1);
+                    self.minstret = self.minstret.wrapping_sub(1);
+                    self.clint.mtime = self.clint.mtime.wrapping_sub(1);
+                    self.x[0] = 0;
+                    return stop;
+                }
             }
             self.x[0] = 0;
 

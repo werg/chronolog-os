@@ -42,9 +42,11 @@ jobs:
       - name: Build the native and WASI interpreters from the same lockfile
         working-directory: packages/riscv-core
         run: |
-          rustup target add wasm32-wasip1
+          rustup target add wasm32-wasip1 wasm32-unknown-unknown
           cargo build --locked --release --no-default-features
           cargo build --locked --release --no-default-features --target wasm32-wasip1
+          cargo build --locked --release --target wasm32-unknown-unknown --manifest-path reactor/Cargo.toml
+          test -s reactor/target/wasm32-unknown-unknown/release/chronolog_riscv_reactor.wasm
           cargo test --locked --release --no-default-features --lib
       - name: Compare execution, checkpoint transfer, timer claims and replay
         run: >-
@@ -52,4 +54,4 @@ jobs:
           tests/auth-flow.test.mjs tests/checkpoint-soundness.test.mjs
           tests/checkpoint-transfer-chaos.test.mjs tests/determinism.test.mjs
           tests/milestone3-posix-snapshot.test.mjs tests/p2p-crdt.test.mjs
-          tests/persistent-jet.test.mjs tests/timers-sleep.test.mjs
+          tests/persistent-jet.test.mjs tests/recurring-page-fault.test.mjs tests/timers-sleep.test.mjs

@@ -12,11 +12,15 @@
 //!                                                              machine when snap_len = 0), RAM from slot 0
 //!   cm_boot(bundle_ptr, bundle_len) -> 0 | <0                  boot Linux (`[fw][img][initrd][args]` bundle)
 //!   cm_step(max_cycles, advance_mtime) -> stop tag             0 cycles, 1 wfi, 3 halted, 4 fatal,
-//!                                                              5 9p request, 6 vsock tx pending
+//!                                                              5 9p request, 6 vsock tx pending,
+//!                                                              7 page missing, 8 page lost (arg0: page)
+//!   cm_resume(max_cycles) -> stop tag                          continue after 7 with the cycles left
 //!   cm_stop_arg0 / cm_stop_arg1 / cm_cycles / cm_mtime -> u64
 //!   cm_9p_request() -> len                                     the in-flight 9P request
-//!   cm_9p_complete(ptr, len) -> 0 | <0
-//!   cm_vsock_push(ptr, len)                                    one packet to the guest
+//!   cm_9p_complete(ptr, len) -> 0 | <0                         -2: a page is missing (arg0), nothing
+//!                                                              changed: call again once it is held;
+//!                                                              -3: the machine is unusable
+//!   cm_vsock_push(ptr, len) -> 0 | -2 | -3                     one packet to the guest
 //!   cm_vsock_drain() -> len                                    `[u32 len][packet]*` from the guest
 //!   cm_uart_drain() / cm_console_drain() -> len
 //!   cm_console_push(ptr, len)
@@ -115,13 +119,46 @@ pub unsafe extern "C" fn cm_boot(ptr: *const u8, len: u32) -> i32 {
     }
 }
 
+/// Stop tag 7: an instruction needed a RAM page `chronolog_pages_read` answered `PAGE_MISSING` for
+/// (arg0: its index). Nothing of it happened; once the host holds the page, `cm_resume` continues.
+const TAG_PAGE_MISSING: u32 = 7;
+/// Stop tag 8: a page went missing where the machine could not stop cleanly. It is unusable: the
+/// host fetches the page (arg0) and starts again from the checkpoint.
+const TAG_PAGE_LOST: u32 = 8;
+
+/// A missing page during a call the machine could not stop cleanly in.
+fn lost() -> Option<u32> {
+    let mach = m();
+    match mach.mem().missing {
+        Some(page) if !mach.resumable() => Some(page),
+        _ => None,
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn cm_step(max_cycles: u64, advance_mtime: u64) -> u32 {
     let mach = m();
+    mach.mem_mut().missing = None;
     if advance_mtime > 0 {
         mach.advance_mtime_to(advance_mtime);
     }
-    let (tag, a0, a1) = match mach.step(max_cycles) {
+    let stop = mach.step(max_cycles);
+    stop_tag(stop)
+}
+
+/// Continue the step that stopped with tag 7, for the cycles it had left (`max_cycles`): no new
+/// step begins (no time advance, no forced interrupt check), so it ends as the one step would have.
+#[no_mangle]
+pub extern "C" fn cm_resume(max_cycles: u64) -> u32 {
+    let mach = m();
+    mach.mem_mut().missing = None;
+    let stop = mach.resume(max_cycles);
+    stop_tag(stop)
+}
+
+fn stop_tag(stop: StopReason) -> u32 {
+    let missing = m().mem().missing;
+    let (tag, a0, a1) = match stop {
         StopReason::CycleBudgetExhausted => (0, 0, 0),
         StopReason::WfiWait { wake_at_mtime } => (1, wake_at_mtime.unwrap_or(0), wake_at_mtime.is_some() as u64),
         StopReason::Virtio9pRequest { req_addr, req_len, .. } => (2, req_addr, req_len as u64),
@@ -129,6 +166,13 @@ pub extern "C" fn cm_step(max_cycles: u64, advance_mtime: u64) -> u32 {
         StopReason::FatalTrap { cause, tval, .. } => (4, cause, tval),
         StopReason::VirtioMmio9p { req_len } => (5, req_len as u64, 0),
         StopReason::VirtioMmioVsock { pending_tx } => (6, pending_tx as u64, 0),
+        StopReason::PageMissing { page } => (TAG_PAGE_MISSING, page as u64, 0),
+    };
+    // A miss that did not stop the step cleanly (an access whose failure went unreported, or a
+    // machine that cannot stop for one): what the step did after it is not to be trusted
+    let (tag, a0, a1) = match missing {
+        Some(page) if tag != TAG_PAGE_MISSING || lost().is_some() => (TAG_PAGE_LOST, page as u64, 0),
+        _ => (tag, a0, a1),
     };
     r().arg0 = a0;
     r().arg1 = a1;
@@ -152,15 +196,28 @@ pub extern "C" fn cm_9p_request() -> u32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn cm_9p_complete(ptr: *const u8, len: u32) -> i32 {
-    match m().complete_9p(input(ptr, len)) {
-        Ok(()) => 0,
-        Err(()) => -1,
+    m().mem_mut().missing = None;
+    let done = m().complete_9p(input(ptr, len));
+    match missed() {
+        Some(rc) => rc,
+        None if done.is_ok() => 0,
+        None => -1,
     }
 }
 
+/// After a host call: -2 when it needed a page the host does not hold (`cm_stop_arg0`: its index)
+/// and changed nothing, so the host calls it again once it does; -3 when the machine is unusable.
+fn missed() -> Option<i32> {
+    let page = m().mem().missing?;
+    r().arg0 = page as u64;
+    Some(if lost().is_some() { -3 } else { -2 })
+}
+
 #[no_mangle]
-pub unsafe extern "C" fn cm_vsock_push(ptr: *const u8, len: u32) {
+pub unsafe extern "C" fn cm_vsock_push(ptr: *const u8, len: u32) -> i32 {
+    m().mem_mut().missing = None;
     m().push_vsock_rx(input(ptr, len).to_vec());
+    missed().unwrap_or(0)
 }
 
 #[no_mangle]
@@ -186,8 +243,10 @@ pub extern "C" fn cm_console_drain() -> u32 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn cm_console_push(ptr: *const u8, len: u32) {
+pub unsafe extern "C" fn cm_console_push(ptr: *const u8, len: u32) -> i32 {
+    m().mem_mut().missing = None;
     m().push_console_input(input(ptr, len));
+    missed().unwrap_or(0)
 }
 
 #[no_mangle]
