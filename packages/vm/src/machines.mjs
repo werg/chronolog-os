@@ -81,22 +81,66 @@ export function installMachineHost(cas) {
   return done
 }
 
+/** The `vm/<name>` topic's state as a binding starts it: `machine` (`chronolog-machine/v1`) is the image. */
+export function vmTopicState(machine, { drive = 'vfs' } = {}) {
+  if (machine?.format !== 'chronolog-machine/v1') throw new Error('VM_MACHINE_INVALID')
+  return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: 1001, sessions: {}, commands: 0, results: [], driveOutput: null }
+}
+
+/**
+ * The `vm/<name>` binding's config: the machine host `descriptor`; `owners`, who alone may write
+ * (`[{ account } | { key }]`: a signer's account, `tx.account`, or its key as hex; null for anyone
+ * who may write the topic); `claimedAccounts`, so that a Linux user is only ever taken with the
+ * `account` command (a `run` by a signer without one is refused), never made by a run; or
+ * `accountsFrom` (`vm/<other>` in the same domain), whose users this machine has instead of its own.
+ */
+export function vmTopicConfig(descriptor, { owners = null, claimedAccounts = false, accountsFrom = null } = {}) {
+  if (accountsFrom !== null && (claimedAccounts || typeof accountsFrom !== 'string' || !accountsFrom.startsWith('vm/') || !NAME_RE.test(accountsFrom.slice(3)))) throw new Error('VM_ACCOUNTS_FROM_INVALID')
+  if (owners !== null) {
+    const ok = Array.isArray(owners) && owners.every(o => o && typeof o === 'object' && Object.keys(o).length === 1 &&
+      ((typeof o.account === 'string' && o.account !== '') || (typeof o.key === 'string' && /^[0-9a-fA-F]{64}$/u.test(o.key))))
+    if (!ok) throw new Error('VM_OWNERS_INVALID')
+  }
+  return {
+    derive: { descriptors: [descriptor] },
+    ...(owners !== null ? { owners: owners.map(o => o.key !== undefined ? { key: o.key.toLowerCase() } : { account: o.account }) } : {}),
+    ...(claimedAccounts ? { accounts: 'claimed' } : {}),
+    ...(accountsFrom !== null ? { accountsFrom } : {}),
+  }
+}
+
 /**
  * Bind and start the shared machine `name` from a booted machine's checkpoint. The topic lives in
  * the drive's domain (`domain`, `drive`), so a command and its drive writes are one atomic fact.
- * The binding and the `init` fact declare what they name (descriptor, emulator, host, the machine's
- * pages), and the session publishes it with them.
+ * The machine is the binding's initial state; the binding declares what it names (descriptor,
+ * emulator, host, the machine's pages), and the session publishes it with it. `owners` gates every
+ * command (`vmTopicConfig`).
  */
-export async function createMachine(app, { name, checkpointRoot, domain = 'os', drive = 'vfs' }) {
+export async function createMachine(app, { name, checkpointRoot, domain = 'os', drive = 'vfs', owners = null, claimedAccounts = false, accountsFrom = null }) {
   const topic = machineTopic(name)
   const { descriptor, module, imports } = await installMachineHost(app.cas)
-  const bound = await app.session.bindTopic({ domain, topic, module, imports, config: { derive: { descriptors: [descriptor] } } })
-  if (!bound.ok) throw new Error(`VM_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   const machine = await machineFromCheckpoint(app.cas, checkpointRoot)
-  const init = await app.session.authorCommand({ domain, topic, command: 'init', input: { machine, drive } })
-  if (init.provisionalOutcome?.status !== 'accepted') throw new Error(`VM_INIT_REJECTED:${init.provisionalOutcome?.reason ?? 'rejected'}`)
+  const bound = await app.session.bindTopic({
+    domain, topic, module, imports,
+    config: vmTopicConfig(descriptor, { owners, claimedAccounts, accountsFrom }),
+    initialState: vmTopicState(machine, { drive }),
+  })
+  if (!bound.ok) throw new Error(`VM_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   await app.sync()
   return { topic, state: await app.query(topic, null) }
+}
+
+/**
+ * Take the Linux user `user` on the shared machine `name` for this device's signer (its account,
+ * else its key): the same user on every device of that account. Returns `{ user, uid }`, or throws
+ * `VM_ACCOUNT_REFUSED:<code>` (`vm:name_taken`, `vm:already_has_account`, `vm:invalid_name`...).
+ */
+export async function claimMachineAccount(app, { name, user, domain = 'os' }) {
+  const topic = machineTopic(name)
+  const written = await app.session.authorCommand({ domain, topic, command: 'account', input: { name: user } })
+  if (written.provisionalOutcome?.status !== 'accepted') throw new Error(`VM_ACCOUNT_REFUSED:${written.provisionalOutcome?.reason ?? 'refused'}`)
+  await app.sync()
+  return Object.values((await app.query(topic, null)).accounts).find(a => a.user === user)
 }
 
 /**

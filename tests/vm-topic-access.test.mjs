@@ -1,0 +1,106 @@
+// The vm/<name> reducer's account and owner rules, run as plain JS: its two builtins are stubbed
+// (no machine runs; `derive` answers a fixed output).
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import test from 'node:test'
+import { vmTopicConfig, vmTopicState } from '../packages/vm/src/machines.mjs'
+
+const source = readFileSync(resolve(import.meta.dirname, '../packages/vm/src/machine-host/vm-topic.mjs'), 'utf8')
+const calls = []
+globalThis.__vmTopicStubs = {
+  derive: req => { calls.push(req); return { machine: req.inputs.machine, result: { exitCode: 0 }, cycles: 1, commands: [] } },
+  sha256: text => createHash('sha256').update(text).digest('hex'),
+}
+const stubbed = source
+  .replace("import { derive } from 'chronolog:derive'", 'const { derive } = globalThis.__vmTopicStubs')
+  .replace("import { sha256 } from 'chronolog:crypto'", 'const { sha256 } = globalThis.__vmTopicStubs')
+const { default: vm, signerPrincipal } = await import(`data:text/javascript,${encodeURIComponent(stubbed)}`)
+
+const machine = { format: 'chronolog-machine/v1', snapshot: 'cas:sha256-' + '1'.repeat(64), ramRoot: 'cas:sha256-' + '2'.repeat(64) }
+const owner = 'a'.repeat(64)
+const stranger = 'b'.repeat(64)
+const ctxOf = config => ({ config, topic: () => ({}) })
+const tx = (author, extra = {}) => ({ author, opId: 'op', operationId: 'o', authorTimestampMs: 0, intent: 'run', payload: { command: { cmd: 'id' } }, ...extra })
+
+test('vm topic: a signer runs as its account\'s user (any device), else its key\'s; users are numbered in log order', () => {
+  assert.equal(signerPrincipal({ author: stranger }), stranger)
+  assert.equal(signerPrincipal({ author: stranger, account: 'acct_42' }), 'acct_42')
+  assert.match(signerPrincipal({ author: stranger, account: 'mail:ada@example.org' }), /^sha256-[0-9a-f]{64}$/u)
+  const config = vmTopicConfig('cas:sha256-' + '3'.repeat(64))
+  calls.length = 0
+  let state = vmTopicState(machine)
+  const ran = (s, t) => { const r = vm.reduce(s, t, ctxOf(config)); assert.equal(r.ok, true, r.code); return r.state }
+  state = ran(state, tx(stranger, { account: 'acct_42', payload: { command: { cmd: 'id', name: 'ada', cwd: '/mnt' } } }))
+  assert.deepEqual(calls[0].inputs.command.account, { principal: 'acct_42', user: 'ada', uid: 1001 })
+  assert.deepEqual(state.results.at(-1), { operationId: 'o', session: null, principal: 'acct_42', user: 'ada', command: { cmd: 'id', cwd: '/mnt' }, timeMs: 0, result: { exitCode: 0 }, cycles: 1 })
+  // Another device of the same account: the same user, whatever name it suggests
+  state = ran(state, tx(owner, { account: 'acct_42', payload: { command: { cmd: 'id', name: 'someone' } } }))
+  assert.deepEqual(calls[1].inputs.command.account, { principal: 'acct_42', user: 'ada', uid: 1001 })
+  // Someone else suggesting a taken name gets the next free one, and the next uid
+  state = ran(state, tx(owner, { payload: { command: { argv: ['id'], name: 'ada' } } }))
+  assert.deepEqual(calls[2].inputs.command.account, { principal: owner, user: 'ada2', uid: 1002 })
+  assert.deepEqual(calls[2].inputs.command.accounts, [{ principal: 'acct_42', user: 'ada', uid: 1001 }, { principal: owner, user: 'ada2', uid: 1002 }])
+  assert.deepEqual(state.results.at(-1).command, { argv: ['id'] })
+  // No name (or a system one): `user`
+  state = ran(state, tx(stranger, { payload: { command: { cmd: 'id', name: 'root' } } }))
+  assert.equal(calls[3].inputs.command.account.user, 'user')
+  assert.equal(vm.query(state, { query: 'account', principal: 'acct_42' }).uid, 1001)
+})
+
+test('vm topic: `account` takes a name for the signer, and with claimed accounts a run never makes one', () => {
+  const config = vmTopicConfig('cas:sha256-' + '3'.repeat(64), { claimedAccounts: true })
+  assert.equal(config.accounts, 'claimed')
+  let state = vmTopicState(machine)
+  const act = (s, t) => vm.reduce(s, { ...t, intent: 'account' }, ctxOf(config))
+  assert.equal(vm.reduce(state, tx(stranger, { account: 'acct_1' }), ctxOf(config)).code, 'vm:no_account')
+  for (const bad of ['Root', 'root', 'nobody', '1x', '', null, 'a'.repeat(33)]) assert.equal(act(state, tx(stranger, { account: 'acct_1', payload: { name: bad } })).code, 'vm:invalid_name', String(bad))
+  const r = act(state, tx(stranger, { account: 'acct_1', payload: { name: 'grace' } }))
+  assert.equal(r.ok, true)
+  state = r.state
+  assert.deepEqual(state.accounts, { acct_1: { user: 'grace', uid: 1001 } })
+  assert.equal(act(state, tx(owner, { payload: { name: 'grace' } })).code, 'vm:name_taken')
+  assert.equal(act(state, tx(owner, { account: 'acct_1', payload: { name: 'other' } })).code, 'vm:already_has_account')
+  calls.length = 0
+  assert.equal(vm.reduce(state, tx(owner, { account: 'acct_1' }), ctxOf(config)).ok, true)
+  assert.equal(calls[0].inputs.command.account.user, 'grace')
+})
+
+test('vm topic: with owners, only an owner (by key or account) may write', () => {
+  const config = vmTopicConfig('cas:sha256-' + '3'.repeat(64), { owners: [{ key: owner.toUpperCase() }, { account: 'acct_7' }] })
+  assert.deepEqual(config.owners, [{ key: owner }, { account: 'acct_7' }])
+  const state = vmTopicState(machine)
+  for (const intent of ['run', 'account', 'image', 'promote', 'end']) {
+    assert.equal(vm.reduce(state, tx(stranger, { intent, payload: { machine, session: 's', name: 'x', command: { cmd: 'id' } } }), ctxOf(config)).code, 'vm:not_owner', intent)
+  }
+  assert.equal(vm.reduce(state, tx(stranger, { account: 'acct_8' }), ctxOf(config)).code, 'vm:not_owner')
+  assert.equal(vm.reduce(state, tx(owner), ctxOf(config)).ok, true)
+  assert.equal(vm.reduce(state, tx(stranger, { account: 'acct_7' }), ctxOf(config)).ok, true)
+  // Without owners anyone who may write the topic may; a malformed gate admits nobody
+  assert.equal(vm.reduce(state, tx(stranger), ctxOf(vmTopicConfig('cas:sha256-' + '3'.repeat(64)))).ok, true)
+  assert.equal(vm.reduce(state, tx(owner), ctxOf({ derive: config.derive, owners: 'everyone' })).code, 'vm:not_owner')
+  assert.throws(() => vmTopicConfig('d', { owners: [{ key: 'nothex' }] }), /VM_OWNERS_INVALID/u)
+  assert.throws(() => vmTopicConfig('d', { owners: [{ account: 'a', key: owner }] }), /VM_OWNERS_INVALID/u)
+})
+
+test('vm topic: an unbound state (no initial state) refuses every command', () => {
+  assert.equal(vm.reduce(null, tx(owner), ctxOf(vmTopicConfig('d'))).code, 'vm:not_initialized')
+})
+
+test('vm topic: accountsFrom gives a machine another machine\'s users and keeps none of its own', () => {
+  const commons = vm.reduce(vmTopicState(machine), tx(stranger, { account: 'acct_1', intent: 'account', payload: { name: 'grace' } }), ctxOf(vmTopicConfig('d', { claimedAccounts: true }))).state
+  const config = vmTopicConfig('cas:sha256-' + '3'.repeat(64), { accountsFrom: 'vm/commons' })
+  const ctx = { config, topic: t => (t === 'vm/commons' ? commons : {}) }
+  const state = vmTopicState(machine)
+  calls.length = 0
+  const r = vm.reduce(state, tx(owner, { account: 'acct_1', payload: { command: { cmd: 'id', name: 'x' } } }), ctx)
+  assert.equal(r.ok, true, r.code)
+  assert.deepEqual(calls[0].inputs.command.account, { principal: 'acct_1', user: 'grace', uid: 1001 })
+  assert.deepEqual(r.state.accounts, {}, 'it keeps no users of its own')
+  assert.equal(r.state.results.at(-1).user, 'grace')
+  assert.equal(vm.reduce(state, tx(owner, { payload: { command: { cmd: 'id' } } }), ctx).code, 'vm:no_account')
+  assert.equal(vm.reduce(state, tx(owner, { intent: 'account', payload: { name: 'zed' } }), ctx).code, 'vm:accounts_elsewhere')
+  for (const bad of ['commons', 'vm/', 'vm/Bad Name']) assert.throws(() => vmTopicConfig('d', { accountsFrom: bad }), /VM_ACCOUNTS_FROM_INVALID/u, bad)
+  assert.throws(() => vmTopicConfig('d', { accountsFrom: 'vm/commons', claimedAccounts: true }), /VM_ACCOUNTS_FROM_INVALID/u)
+})

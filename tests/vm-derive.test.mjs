@@ -11,7 +11,7 @@ import test from 'node:test'
 import { QuickJsSandbox, seedStandardModules } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogSession } from '@chronolog/peer-session'
 import { TendrilMachine } from '../packages/sandbox/src/machine.mjs'
-import { installMachineHost, machineFromCheckpoint } from '../packages/vm/src/machines.mjs'
+import { installMachineHost, machineFromCheckpoint, vmTopicConfig, vmTopicState } from '../packages/vm/src/machines.mjs'
 import { createOsTestSession } from './helpers.mjs'
 
 const LINUX_DIR = resolve(import.meta.dirname, '../artifacts/linux')
@@ -55,8 +55,8 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     }
     const submitter = await session(alice, { mode: 'execute' })
     const std = await seedStandardModules(cas)
-    for (const [topic, module, imports, config] of [['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true }], ['vm/dev', vmModule, std, { derive: { descriptors: [descriptor] } }]]) {
-      const r = await submitter.s.bindTopic({ domain: 'os', topic, module, imports, config })
+    for (const [topic, module, imports, config, initialState] of [['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true }], ['vm/dev', vmModule, std, vmTopicConfig(descriptor), vmTopicState(machine)]]) {
+      const r = await submitter.s.bindTopic({ domain: 'os', topic, module, imports, config, ...(initialState !== undefined ? { initialState } : {}) })
       assert.equal(r.ok, true, `bind ${topic}: ${r.code}`)
     }
     const write = async (s, path, text) => {
@@ -65,8 +65,6 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
       return r
     }
     await write(submitter.s, '/input.txt', 'first\n')
-    const init = await submitter.s.authorCommand({ domain: 'os', topic: 'vm/dev', command: 'init', input: { machine } })
-    assert.equal(init.provisionalOutcome?.status, 'accepted', JSON.stringify(init.provisionalOutcome))
     await submitter.s.syncWithHost()
 
     const run = (s, cmd, extra = {}) => s.authorCommand({
@@ -213,6 +211,37 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     assert.equal((await vm(reader.s)).results.at(-1).result.stdout, 'third\n')
     await executor.s.syncWithHost()
     assert.deepEqual(await vm(reader.s), await vm(executor.s))
+
+    // 9. One machine, many people: a signer is one Linux user on every device of its account, users
+    //    are numbered in log order, and a home is its user's on the drive: Linux itself refuses a
+    //    write into someone else's
+    const hexOf = id => Buffer.from(id.publicKey).toString('hex')
+    const bobId = createLogIdentity({ accountId: 'bob' })
+    const laptopId = createLogIdentity({ accountId: 'alice' })
+    assert.equal((await submitter.s.submitAuthority([
+      { relation: 'admit', principalHex: hexOf(bobId), role: 'writer', accountId: 'bob' },
+      { relation: 'admit', principalHex: hexOf(laptopId), role: 'writer', accountId: 'alice' },
+    ])).ok, true)
+    await submitter.s.syncWithHost()
+    const as = async (identity, cmd, name) => {
+      const s = (await session(identity, { mode: 'execute' })).s
+      const r = await s.authorCommand({
+        domain: 'os', topic: 'vm/dev', command: 'run', input: { command: { cmd, name } },
+        more: [{ topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'vm/dev' } } }],
+        attest: true,
+      })
+      assert.deepEqual(r.provisionalOutcomes.map(o => o.status), ['accepted', 'accepted'], JSON.stringify(r.provisionalOutcomes))
+      await s.syncWithHost()
+      return (await vm(s)).results.at(-1)
+    }
+    const bobRun = await as(bobId, 'id -un; id -u; ls -ld /home/alice | cut -c1-10; (echo hi > /home/alice/x) 2>/dev/null || echo denied; echo mine > ~/note; ls -n ~/note | tr -s " " | cut -d" " -f3', 'alice')
+    assert.equal(bobRun.result.stdout, 'alice2\n1002\ndrwxr-xr-x\ndenied\n1002\n', bobRun.result.stderr)
+    assert.equal(bobRun.user, 'alice2', 'a taken name is never another\'s: bob suggested alice')
+    const laptopRun = await as(laptopId, 'id -un; id -u; cat /home/alice2/note', 'laptop')
+    assert.equal(laptopRun.result.stdout, 'alice\n1001\nmine\n', 'another device of the account is the same user, and the drive holds every home')
+    await submitter.s.syncWithHost()
+    assert.equal(await file(submitter.s, '/home/alice2/note'), 'mine\n')
+    assert.deepEqual(Object.values((await vm(submitter.s)).accounts).map(a => [a.user, a.uid]).sort(), [['alice', 1001], ['alice2', 1002]])
   } finally {
     sandbox.dispose()
     await app.close()
