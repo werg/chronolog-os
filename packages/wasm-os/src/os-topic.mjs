@@ -328,6 +328,7 @@ export default {
           'touch', 'head', 'tail', 'wc', 'grep', 'rg', 'awk', 'xargs', 'sort', 'uniq', 'tr',
           'cut', 'tee', 'find', 'stat', 'diff', 'sed', 'jq', 'sha256sum', 'sha1sum', 'base64',
           'test', 'uname', 'whoami', 'eval', 'patch', 'cmp', 'comm', 'realpath',
+          'tar', 'gzip', 'gunzip', 'zcat', 'zstd', 'unzstd', 'zstdcat',
         ],
         packages: Object.entries(state.packages || {}).map(([name, info]) => ({
           name,
