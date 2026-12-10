@@ -1,0 +1,171 @@
+use super::*;
+
+fn run(script: &str, stdin: &str, expected: i32) -> String {
+    let mut sh = Shell::new("/".into(), BTreeMap::new(), vec![]);
+    let (mut out, mut err) = (vec![], vec![]);
+    let status = sh.run_script(script, stdin.as_bytes(), &mut out, &mut err);
+    assert_eq!(
+        status,
+        expected,
+        "{script}: {}",
+        String::from_utf8_lossy(&err)
+    );
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn group_and_pipeline_isolation() {
+    assert_eq!(
+        run(
+            "n=parent; (n=child; (echo nested); echo $n; exit 9) || echo $?; echo $n",
+            "",
+            0
+        ),
+        "nested\nchild\n9\nparent\n"
+    );
+    assert_eq!(
+        run("n=old; echo value | read -r n; echo $n", "", 0),
+        "old\n"
+    );
+    assert_eq!(
+        run("set -o pipefail; (exit 7) | (exit 6) | true", "", 6),
+        ""
+    );
+    assert_eq!(run("(echo ')'; echo two) | cat", "", 0), ")\ntwo\n");
+    assert_eq!(run("echo ok; (echo broken", "", 2), "");
+}
+
+#[test]
+fn conditional_errexit() {
+    assert_eq!(
+        run(
+            "set -euo pipefail; false && echo no; ! true; false || echo yes; echo done",
+            "",
+            0
+        ),
+        "yes\ndone\n"
+    );
+    assert_eq!(
+        run(
+            "set -e; if false; then echo no; else echo ok; fi; true && false; echo no",
+            "",
+            1
+        ),
+        "ok\n"
+    );
+    assert_eq!(
+        run("set -e; f() { false; echo yes; }; f && echo done", "", 0),
+        "yes\ndone\n"
+    );
+    assert_eq!(
+        run(
+            "set -e; false || (echo no; false; echo never); echo never",
+            "",
+            1
+        ),
+        "no\n"
+    );
+    assert_eq!(run("set -e; x=$(false); echo never", "", 1), "");
+    assert_eq!(
+        run("set -euo pipefail; false | true; echo never", "", 1),
+        ""
+    );
+    assert_eq!(
+        run(
+            "set -euo pipefail; set +eu +o pipefail; false | true; echo $UNSET",
+            "",
+            0
+        ),
+        "\n"
+    );
+    assert_eq!(
+        run("set -u; echo ${x:-yes}; echo $x; echo never", "", 1),
+        "yes\n"
+    );
+    assert_eq!(run("set -u; echo $1", "", 1), "");
+}
+
+#[test]
+fn reads_and_redirected_loops() {
+    assert_eq!(
+        run(
+            "while IFS= read -r line; do echo \"$line\"; done",
+            " first line \n\\second\n",
+            0
+        ),
+        " first line \n\\second\n"
+    );
+    assert_eq!(
+        run(
+            "IFS=: read -r a b; echo \"$a|$b\"; read -r; echo \"$REPLY\"",
+            "x:y:z\nnext\n",
+            0
+        ),
+        "x|y:z\nnext\n"
+    );
+    assert_eq!(
+        run("read -r x || echo \"$x\"; read -r y", "no newline", 1),
+        "no newline\n"
+    );
+    assert_eq!(
+        run(
+            "printf 'one\\ntwo\\n' | while read -r x; do echo $x; done",
+            "",
+            0
+        ),
+        "one\ntwo\n"
+    );
+}
+
+#[test]
+fn traps_are_local_and_see_the_status() {
+    assert_eq!(
+        run(
+            "trap 'echo done=$?' EXIT; (trap 'echo sub' EXIT; echo inner); exit 5",
+            "",
+            5
+        ),
+        "inner\nsub\ndone=5\n"
+    );
+    assert_eq!(run("trap 'echo interrupt' INT; kill -INT $$; trap - INT; trap 'echo $?' EXIT; kill -2 $$; echo never", "", 130), "interrupt\n130\n");
+    assert_eq!(
+        run("set -eu; trap 'echo done=$?' EXIT; echo $absent", "", 1),
+        "done=1\n"
+    );
+    assert_eq!(
+        run(
+            "trap 'echo no' EXIT; trap - EXIT; trap '' INT; kill -INT $$; echo yes",
+            "",
+            0
+        ),
+        "yes\n"
+    );
+}
+
+#[test]
+fn indexed_arrays_preserve_word_boundaries() {
+    assert_eq!(
+        run(
+            r#"set -u; a=(one "two words" ''); a+=(four); a[8]=end; unset 'a[0]'; echo ${#a[@]} ${a[8]}; printf '<%s>\n' "${a[@]}""#,
+            "",
+            0
+        ),
+        "4 end\n<two words>\n<>\n<four>\n<end>\n"
+    );
+    assert_eq!(
+        run(
+            r#"set -u; a=(); echo ${#a[@]}; a=(a b c); for item in "${a[@]}"; do echo "$item"; done; echo ${a[6]}"#,
+            "",
+            1
+        ),
+        "0\na\nb\nc\n"
+    );
+    assert_eq!(
+        run(
+            r#"a=(hello world); (a[0]=local; echo "$a"); echo "${a[*]}""#,
+            "",
+            0
+        ),
+        "local\nhello world\n"
+    );
+}

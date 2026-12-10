@@ -7,9 +7,13 @@
 //! - Redirections `>`, `>>`, `<`, `2>`, `2>>`, `2>&1`, `>&2`, `&>`
 //! - Compound statements: `if ... then ... elif ... else ... fi`, `for x in ...; do ... done`,
 //!   `while ... do ... done`
-//! - Shell builtins (`cd`, `export`, `unset`, `set -e`, `set -o pipefail`, `exit`)
+//! - Isolated groups and pipelines, scratch-backed `<(...)`, indexed arrays,
+//!   `set -euo pipefail`, `read -r`, and EXIT/INT traps
 //! - Zero-overhead in-process dispatch for `coreutils`, `chronolog`, and `git`, plus
 //!   `chronolog_proc::spawn_package` for any `/pkg/<name>` Wasm tool!
+
+mod builtins;
+mod syntax;
 
 use crate::{chronolog_cli, coreutils, git};
 use chronolog_proc_sdk as sdk;
@@ -28,6 +32,14 @@ pub struct Shell {
     pub last_status: i32,
     pub errexit: bool,
     pub pipefail: bool,
+    pub arg0: String,
+    nounset: bool,
+    ignore_errexit: bool,
+    input_offset: usize,
+    substitution_status: Option<i32>,
+    exit_trap: Option<String>,
+    interrupt_trap: Option<String>,
+    arrays: BTreeMap<String, BTreeMap<usize, String>>,
     pub exit_requested: Option<i32>,
     pub return_requested: Option<i32>,
 }
@@ -43,6 +55,14 @@ impl Shell {
             last_status: 0,
             errexit: false,
             pipefail: false,
+            arg0: "sh".into(),
+            nounset: false,
+            ignore_errexit: false,
+            input_offset: 0,
+            substitution_status: None,
+            exit_trap: None,
+            interrupt_trap: None,
+            arrays: BTreeMap::new(),
             exit_requested: None,
             return_requested: None,
         }
@@ -50,6 +70,11 @@ impl Shell {
 
     pub fn eval(&mut self, script: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
         let tokens = tokenize(script);
+        if tokens.contains(&Token::Invalid) {
+            let _ = writeln!(stderr, "sh: invalid syntax");
+            self.exit_requested = Some(2);
+            return 2;
+        }
         let mut pos = 0;
         let rc = self.exec_list(&tokens, &mut pos, &[], stdin, stdout, stderr);
         self.exit_requested.unwrap_or(rc)
@@ -80,15 +105,8 @@ impl Shell {
                     break;
                 }
             }
-            status = self.exec_and_or(tokens, pos, stop_words, stdin, stdout, stderr);
+            status = self.exec_and_or(tokens, pos, stdin, stdout, stderr);
             self.last_status = status;
-            if self.errexit && status != 0 {
-                // Only abort on non-zero if NOT controlled by `&&`/`||` (already handled in exec_and_or)
-                if self.exit_requested.is_none() {
-                    self.exit_requested = Some(status);
-                }
-                break;
-            }
         }
         status
     }
@@ -97,61 +115,10 @@ impl Shell {
         &mut self,
         tokens: &[Token],
         pos: &mut usize,
-        stop_words: &[&str],
         stdin: &[u8],
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
-        let mut status = self.exec_pipeline(tokens, pos, stop_words, stdin, stdout, stderr);
-        self.last_status = status;
-        loop {
-            if *pos >= tokens.len() || self.exit_requested.is_some() {
-                break;
-            }
-            match tokens[*pos] {
-                Token::AndIf => {
-                    *pos += 1;
-                    skip_newlines(tokens, pos);
-                    if status == 0 {
-                        status = self.exec_pipeline(tokens, pos, stop_words, stdin, stdout, stderr);
-                        self.last_status = status;
-                    } else {
-                        skip_pipeline(tokens, pos, stop_words);
-                    }
-                }
-                Token::OrIf => {
-                    *pos += 1;
-                    skip_newlines(tokens, pos);
-                    if status != 0 {
-                        status = self.exec_pipeline(tokens, pos, stop_words, stdin, stdout, stderr);
-                        self.last_status = status;
-                    } else {
-                        skip_pipeline(tokens, pos, stop_words);
-                    }
-                }
-                _ => break,
-            }
-        }
-        status
-    }
-
-    fn exec_pipeline(
-        &mut self,
-        tokens: &[Token],
-        pos: &mut usize,
-        stop_words: &[&str],
-        stdin: &[u8],
-        stdout: &mut Vec<u8>,
-        stderr: &mut Vec<u8>,
-    ) -> i32 {
-        let mut negate = false;
-        if let Some(Token::Word(w)) = tokens.get(*pos) {
-            if w == "!" {
-                negate = true;
-                *pos += 1;
-            }
-        }
-
         // Check for shell function definition: `name() { ...; }` or `function name { ...; }`
         if let Some(Token::Word(w)) = tokens.get(*pos) {
             if w == "function" {
@@ -164,7 +131,7 @@ impl Shell {
                         return 0;
                     }
                 }
-            } else if w.ends_with("()") && w.len() > 2 {
+            } else if w.strip_suffix("()").is_some_and(builtins::identifier) {
                 let fn_name = w[..w.len() - 2].to_string();
                 *pos += 1;
                 skip_newlines(tokens, pos);
@@ -175,77 +142,70 @@ impl Shell {
             }
         }
 
-        // Check if this is a compound command (`if`, `for`, `while`, `case`, `{`)
-        if let Some(Token::Word(w)) = tokens.get(*pos) {
-            if matches!(w.as_str(), "if" | "for" | "while" | "case" | "{") {
-                let rc = match w.as_str() {
-                    "if" => self.exec_if(tokens, pos, stdin, stdout, stderr),
-                    "for" => self.exec_for(tokens, pos, stdin, stdout, stderr),
-                    "while" => self.exec_while(tokens, pos, stdin, stdout, stderr),
-                    "case" => self.exec_case(tokens, pos, stdin, stdout, stderr),
-                    "{" => {
-                        if let Some(body) = parse_brace_body(tokens, pos) {
-                            let mut bp = 0;
-                            self.exec_list(&body, &mut bp, &[], stdin, stdout, stderr)
-                        } else {
-                            *pos += 1;
-                            2
-                        }
-                    }
-                    _ => 0,
-                };
-                return if negate { if rc == 0 { 1 } else { 0 } } else { rc };
-            }
-        }
-
-        // Collect all commands in the pipeline
-        let mut stages: Vec<Vec<Token>> = Vec::new();
+        let mut status = self.last_status;
+        let mut run = true;
         loop {
-            let mut stage = Vec::new();
-            while *pos < tokens.len() {
-                match &tokens[*pos] {
-                    Token::Pipe | Token::AndIf | Token::OrIf | Token::Semi | Token::DoubleSemi | Token::Newline => break,
-                    Token::Word(w) if stage.is_empty() && stop_words.contains(&w.as_str()) => break,
-                    t => {
-                        stage.push(t.clone());
-                        *pos += 1;
-                    }
+            let negate = matches!(tokens.get(*pos), Some(Token::Word(w)) if w == "!");
+            if negate { *pos += 1; }
+            let stages = syntax::stages(tokens, pos);
+            if stages.iter().any(|s| s.is_empty()) {
+                let _ = writeln!(stderr, "sh: missing pipeline command");
+                self.exit_requested = Some(2);
+                return 2;
+            }
+            let op = tokens.get(*pos);
+            let tested = negate || matches!(op, Some(Token::AndIf | Token::OrIf));
+            if run {
+                // A tested function/group ignores -e throughout its body. A
+                // skipped final command must never turn an earlier test fatal.
+                let outer = self.ignore_errexit;
+                self.ignore_errexit |= tested;
+                status = self.exec_pipeline(&stages, stdin, stdout, stderr);
+                self.ignore_errexit = outer;
+                if negate { status = i32::from(status == 0); }
+                self.last_status = status;
+                if !tested && !outer && self.errexit && status != 0 {
+                    self.exit_requested.get_or_insert(status);
                 }
             }
-            if !stage.is_empty() {
-                stages.push(stage);
-            }
-            if matches!(tokens.get(*pos), Some(Token::Pipe)) {
-                *pos += 1;
-                skip_newlines(tokens, pos);
-                continue;
-            }
-            break;
+            if self.exit_requested.is_some() || self.return_requested.is_some() { break; }
+            run = match op {
+                Some(Token::AndIf) => status == 0,
+                Some(Token::OrIf) => status != 0,
+                _ => break,
+            };
+            *pos += 1;
+            skip_newlines(tokens, pos);
         }
+        status
+    }
 
-        if stages.is_empty() {
-            return 0;
-        }
+    fn exec_pipeline(
+        &mut self,
+        stages: &[&[Token]],
+        stdin: &[u8],
+        stdout: &mut Vec<u8>,
+        stderr: &mut Vec<u8>,
+    ) -> i32 {
         if stages.len() == 1 {
-            let rc = self.exec_simple(&stages[0], stdin, stdout, stderr);
-            return if negate { if rc == 0 { 1 } else { 0 } } else { rc };
+            return self.exec_simple(stages[0], stdin, stdout, stderr);
         }
-
         let mut cur_in = Cow::Borrowed(stdin);
-        let mut final_rc = 0;
-        let mut any_fail = 0;
+        let mut result = 0;
         for (idx, stage) in stages.iter().enumerate() {
-            let is_last = idx + 1 == stages.len();
+            let mut child = self.child();
+            if idx != 0 { child.input_offset = 0; }
+            let last = idx + 1 == stages.len();
+            child.ignore_errexit |= !last;
             let mut stage_out = Vec::new();
-            let rc = self.exec_simple(stage, &cur_in, if is_last { stdout } else { &mut stage_out }, stderr);
-            if rc != 0 {
-                any_fail = rc;
-            }
-            final_rc = rc;
+            let out = if last { &mut *stdout } else { &mut stage_out };
+            let rc = child.exec_simple(stage, &cur_in, out, stderr);
+            let rc = child.finish(rc, &cur_in, out, stderr);
+            if idx == 0 { self.input_offset = child.input_offset; }
+            if !self.pipefail || rc != 0 { result = rc; }
             cur_in = Cow::Owned(stage_out);
         }
-        let rc = if self.pipefail && any_fail != 0 { any_fail } else { final_rc };
-        if negate { if rc == 0 { 1 } else { 0 } } else { rc }
+        result
     }
 
     fn exec_if(
@@ -257,14 +217,19 @@ impl Shell {
         stderr: &mut Vec<u8>,
     ) -> i32 {
         *pos += 1; // consume "if"
-        let saved_errexit = self.errexit;
+        let saved_ignore = self.ignore_errexit;
         let mut executed = false;
         let mut result = 0;
 
         loop {
-            self.errexit = false;
-            let cond = self.exec_list(tokens, pos, &["then"], stdin, stdout, stderr);
-            self.errexit = saved_errexit;
+            self.ignore_errexit = true;
+            let cond = if executed {
+                skip_compound_body(tokens, pos, &["then"]);
+                1
+            } else {
+                self.exec_list(tokens, pos, &["then"], stdin, stdout, stderr)
+            };
+            self.ignore_errexit = saved_ignore;
             if matches!(tokens.get(*pos), Some(Token::Word(w)) if w == "then") {
                 *pos += 1;
             }
@@ -355,7 +320,7 @@ impl Shell {
         let mut rc = 0;
         let body_slice = &tokens[body_start..body_end];
         for item in items {
-            if self.exit_requested.is_some() {
+            if self.exit_requested.is_some() || self.return_requested.is_some() {
                 break;
             }
             self.env.insert(var_name.clone(), item);
@@ -391,13 +356,13 @@ impl Shell {
         let body_slice = &tokens[body_start..body_end];
         let mut rc = 0;
         let mut iters = 0;
-        let saved_errexit = self.errexit;
-        while self.exit_requested.is_none() && iters < 10_000 {
+        let saved_ignore = self.ignore_errexit;
+        while self.exit_requested.is_none() && self.return_requested.is_none() && iters < 10_000 {
             iters += 1;
-            self.errexit = false;
+            self.ignore_errexit = true;
             let mut cpos = 0;
             let c = self.exec_list(cond_slice, &mut cpos, &[], stdin, stdout, stderr);
-            self.errexit = saved_errexit;
+            self.ignore_errexit = saved_ignore;
             if c != 0 {
                 break;
             }
@@ -496,6 +461,18 @@ impl Shell {
         stdout: &mut Vec<u8>,
         stderr: &mut Vec<u8>,
     ) -> i32 {
+        let compound = syntax::compound_len(stage);
+        let (block, tail) = stage.split_at(compound);
+        let mut process_files = syntax::ProcessFiles::default();
+        let mut stage = Cow::Borrowed(tail);
+        if tail.iter().any(|t| matches!(t, Token::Process(_))) {
+            if let Err(e) = process_files.prepare(self, stage.to_mut(), stdin, stderr) {
+                let _ = writeln!(stderr, "sh: process substitution: {e}");
+                return 1;
+            }
+        }
+        let mut group = None;
+        self.substitution_status = None;
         // Parse redirections and words
         let mut raw_words: Vec<String> = Vec::new();
         let mut redir_in: Option<String> = None;
@@ -558,12 +535,20 @@ impl Shell {
                     i += 1;
                     continue;
                 }
-                Token::Word(w) => {
-                    raw_words.push(w.clone());
+                Token::Word(w) => raw_words.push(w.clone()),
+                Token::Group(script) if group.is_none() => group = Some(script),
+                _ => {
+                    let _ = writeln!(stderr, "sh: invalid syntax");
+                    return 2;
                 }
-                _ => {}
             }
             i += 1;
+        }
+
+        let grouped = group.is_some() || !block.is_empty();
+        if grouped && !raw_words.is_empty() { return 2; }
+        if raw_words.len() == 1 {
+            if let Some(rc) = self.array_assign(&raw_words[0], stdin, stderr) { return rc; }
         }
 
         // Split leading VAR=VAL assignments
@@ -580,11 +565,16 @@ impl Shell {
         }
 
         // Pure variable assignment (no command)
-        if cmd_start >= raw_words.len() {
+        if !grouped && cmd_start >= raw_words.len() {
+            if let Some(code) = self.exit_requested { return code; }
             for (k, v) in assigns {
-                self.env.insert(k, v);
+                if let Some(array) = self.arrays.get_mut(&k) {
+                    array.insert(0, v);
+                } else {
+                    self.env.insert(k, v);
+                }
             }
-            return 0;
+            return self.substitution_status.take().unwrap_or(0);
         }
 
         // Expand command & arguments
@@ -592,11 +582,13 @@ impl Shell {
         for w in &raw_words[cmd_start..] {
             argv.extend(self.expand_word(w, stdin, stderr));
         }
-        if argv.is_empty() {
+        if let Some(code) = self.exit_requested { return code; }
+        if argv.is_empty() && !grouped {
             return 0;
         }
 
         // Prepare input/output buffers according to redirections
+        let redirected = heredoc_in.is_some() || redir_in.is_some();
         let effective_in = if let Some((body, expand)) = heredoc_in {
             if expand {
                 Cow::Owned(self.expand_heredoc(&body, stdin, stderr).into_bytes())
@@ -632,11 +624,34 @@ impl Shell {
         // Most commands can append directly to the next pipeline buffer.
         // Only isolate outputs that will be redirected or combined.
         let direct = redir_out.is_none() && redir_err.is_none() && !out_to_err && !err_to_out;
-        let rc = if direct {
-            self.dispatch(&argv[0], &argv[1..], &effective_in, stdout, stderr)
+        let offset = self.input_offset;
+        if redirected { self.input_offset = 0; }
+        let out = if direct { &mut *stdout } else { &mut local_out };
+        let err = if direct { &mut *stderr } else { &mut local_err };
+        let rc = if let Some(code) = self.exit_requested {
+            code
+        } else if let Some(script) = group {
+            let mut child = self.child();
+            let rc = child.run_script(script, &effective_in, out, err);
+            self.input_offset = child.input_offset;
+            rc
+        } else if let Some(Token::Word(w)) = block.first() {
+            let mut pos = 0;
+            match w.as_str() {
+                "if" => self.exec_if(block, &mut pos, &effective_in, out, err),
+                "for" => self.exec_for(block, &mut pos, &effective_in, out, err),
+                "while" => self.exec_while(block, &mut pos, &effective_in, out, err),
+                "case" => self.exec_case(block, &mut pos, &effective_in, out, err),
+                "{" => match parse_brace_body(block, &mut pos) {
+                    Some(body) => self.exec_list(&body, &mut 0, &[], &effective_in, out, err),
+                    None => 2,
+                },
+                _ => 2,
+            }
         } else {
-            self.dispatch(&argv[0], &argv[1..], &effective_in, &mut local_out, &mut local_err)
+            self.dispatch(&argv[0], &argv[1..], &effective_in, out, err)
         };
+        if redirected { self.input_offset = offset; }
 
         // Restore prefix env assignments
         for (k, prev) in saved_env {
@@ -738,38 +753,19 @@ impl Shell {
             }
             "unset" => {
                 for a in args {
-                    self.env.remove(a);
-                }
-                return 0;
-            }
-            "set" => {
-                let mut i = 0;
-                while i < args.len() {
-                    match args[i].as_str() {
-                        "-e" => self.errexit = true,
-                        "+e" => self.errexit = false,
-                        "-o" if i + 1 < args.len() => {
-                            if args[i + 1] == "pipefail" {
-                                self.pipefail = true;
-                            } else if args[i + 1] == "errexit" {
-                                self.errexit = true;
-                            }
-                            i += 1;
-                        }
-                        "+o" if i + 1 < args.len() => {
-                            if args[i + 1] == "pipefail" {
-                                self.pipefail = false;
-                            } else if args[i + 1] == "errexit" {
-                                self.errexit = false;
-                            }
-                            i += 1;
-                        }
-                        _ => {}
+                    if let Some((name, Some(index))) = a.strip_suffix(']').and_then(|s| s.split_once('[')).map(|(name, i)| (name, i.parse::<usize>().ok())) {
+                        if let Some(items) = self.arrays.get_mut(name) { items.remove(&index); }
+                    } else {
+                        self.env.remove(a);
+                        self.arrays.remove(a);
                     }
-                    i += 1;
                 }
                 return 0;
             }
+            "set" => return self.options(args, stderr),
+            "read" => return self.read_line(args, stdin, stderr),
+            "trap" => return self.trap(args, stdout, stderr),
+            "kill" => return self.interrupt(args, stdin, stdout, stderr),
             "eval" => {
                 let code_str = args.join(" ");
                 return self.eval(&code_str, stdin, stdout, stderr);
@@ -803,18 +799,17 @@ impl Shell {
             }
             "sh" | "bash" => {
                 if args.first().map(String::as_str) == Some("-c") && args.len() >= 2 {
-                    let mut sub = self.clone();
-                    sub.exit_requested = None;
-                    return sub.eval(&args[1], stdin, stdout, stderr);
+                    let mut sub = Self::new(self.cwd.clone(), self.env.clone(), args.get(3..).unwrap_or_default().to_vec());
+                    sub.arg0 = args.get(2).cloned().unwrap_or_else(|| cmd.into());
+                    return sub.run_script(&args[1], &stdin[self.input_offset..], stdout, stderr);
                 }
                 if let Some(script_path) = args.first() {
                     let abs = coreutils::resolve_path(&self.cwd, script_path);
                     match fs::read_to_string(&abs) {
                         Ok(src) => {
-                            let mut sub = self.clone();
-                            sub.exit_requested = None;
-                            sub.pos_args = args[1..].to_vec();
-                            return sub.eval(&src, stdin, stdout, stderr);
+                            let mut sub = Self::new(self.cwd.clone(), self.env.clone(), args[1..].to_vec());
+                            sub.arg0 = script_path.clone();
+                            return sub.run_script(&src, &stdin[self.input_offset..], stdout, stderr);
                         }
                         Err(e) => {
                             let _ = writeln!(stderr, "sh: {script_path}: {e}");
@@ -848,6 +843,7 @@ impl Shell {
             return final_rc;
         }
 
+        let stdin = stdin.get(self.input_offset..).unwrap_or_default();
         // 2. Native Chronolog CLI & CAS-native Git
         if cmd == "chronolog" {
             return chronolog_cli::run(args, &self.cwd, &self.env, stdin, stdout, stderr);
@@ -930,7 +926,7 @@ impl Shell {
         let mut i = 0;
         let mut in_single = false;
         let mut in_double = false;
-        while i < chars.len() {
+        while i < chars.len() && self.exit_requested.is_none() {
             let c = chars[i];
             if c == '\'' && !in_double {
                 in_single = !in_single;
@@ -970,18 +966,16 @@ impl Shell {
                     i = if j + 2 <= chars.len() { j + 2 } else { chars.len() };
                 } else if i + 1 < chars.len() && chars[i + 1] == '(' {
                     // Command substitution $(...)
-                    let mut depth = 1;
-                    let mut j = i + 2;
-                    while j < chars.len() && depth > 0 {
-                        if chars[j] == '(' { depth += 1; }
-                        else if chars[j] == ')' { depth -= 1; }
-                        if depth > 0 { j += 1; }
-                    }
-                    let inner: String = chars[i + 2..j].iter().collect();
-                    let mut sub = self.clone();
-                    sub.exit_requested = None;
+                    let tail: String = chars[i + 1..].iter().collect();
+                    let Some(end) = syntax::close_paren(tail.as_bytes(), 0) else {
+                        self.exit_requested = Some(2);
+                        return out;
+                    };
+                    let inner = &tail[1..end];
+                    let j = i + 2 + inner.chars().count();
+                    let mut sub = self.child();
                     let mut sub_out = Vec::new();
-                    let _ = sub.eval(&inner, stdin, &mut sub_out, stderr);
+                    self.substitution_status = Some(sub.run_script(inner, stdin, &mut sub_out, stderr));
                     let s = String::from_utf8_lossy(&sub_out);
                     out.push_str(s.trim_end_matches(&['\n', '\r'][..]));
                     i = if j < chars.len() { j + 1 } else { j };
@@ -991,12 +985,7 @@ impl Shell {
                         j += 1;
                     }
                     let expr: String = chars[i + 2..j].iter().collect();
-                    let val = if let Some((name, default)) = expr.split_once(":-") {
-                        let v = self.lookup_var(name);
-                        if v.is_empty() { default.to_string() } else { v }
-                    } else {
-                        self.lookup_var(&expr)
-                    };
+                    let val = self.parameter(&expr, stdin, stderr);
                     out.push_str(&val);
                     i = if j < chars.len() { j + 1 } else { j };
                 } else if i + 1 < chars.len() {
@@ -1010,13 +999,8 @@ impl Shell {
                     } else if next == '@' || next == '*' {
                         out.push_str(&self.pos_args.join(" "));
                         i += 2;
-                    } else if next.is_ascii_digit() {
-                        let idx = (next as usize) - ('0' as usize);
-                        if idx > 0 {
-                            if let Some(a) = self.pos_args.get(idx - 1) {
-                                out.push_str(a);
-                            }
-                        }
+                    } else if next.is_ascii_digit() || next == '$' {
+                        out.push_str(&self.parameter(&next.to_string(), stdin, stderr));
                         i += 2;
                     } else if next.is_ascii_alphabetic() || next == '_' {
                         let mut j = i + 1;
@@ -1024,7 +1008,7 @@ impl Shell {
                             j += 1;
                         }
                         let name: String = chars[i + 1..j].iter().collect();
-                        out.push_str(&self.lookup_var(&name));
+                        out.push_str(&self.parameter(&name, stdin, stderr));
                         i = j;
                     } else {
                         out.push('$');
@@ -1043,6 +1027,16 @@ impl Shell {
     }
 
     fn expand_word(&mut self, raw: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> Vec<String> {
+        let quoted = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(raw);
+        if matches!(quoted, "$@" | "${@}") {
+            return self.pos_args.clone();
+        }
+        if let Some(name) = quoted.strip_prefix("${").and_then(|s| s.strip_suffix("[@]}")).filter(|s| builtins::identifier(s)) {
+            if let Some(array) = self.arrays.get(name) {
+                return array.values().cloned().collect();
+            }
+            return self.env.get(name).cloned().into_iter().collect();
+        }
         let was_quoted = raw.contains('\'') || raw.contains('"');
         let expanded = self.expand_single(raw, stdin, stderr);
         if !was_quoted && (expanded.contains('*') || expanded.contains('?')) {
@@ -1071,14 +1065,14 @@ impl Shell {
                 }
             }
         }
-        self.env.get(name).cloned().unwrap_or_default()
+        self.env.get(name).or_else(|| self.arrays.get(name)?.get(&0)).cloned().unwrap_or_default()
     }
 
     fn expand_heredoc(&mut self, body: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> String {
         let mut out = String::new();
         let chars: Vec<char> = body.chars().collect();
         let mut i = 0;
-        while i < chars.len() {
+        while i < chars.len() && self.exit_requested.is_none() {
             let c = chars[i];
             if c == '\\' && i + 1 < chars.len() && matches!(chars[i + 1], '$' | '\\' | '`') {
                 out.push(chars[i + 1]);
@@ -1097,30 +1091,29 @@ impl Shell {
                     out.push_str(&eval_arith(&expr, |name| self.lookup_var(name)).to_string());
                     i = (j + 2).min(chars.len());
                 } else if i + 1 < chars.len() && chars[i + 1] == '(' {
-                    let mut depth = 1;
-                    let mut j = i + 2;
-                    while j < chars.len() && depth > 0 {
-                        if chars[j] == '(' { depth += 1; } else if chars[j] == ')' { depth -= 1; }
-                        if depth > 0 { j += 1; }
-                    }
-                    let inner: String = chars[i + 2..j].iter().collect();
-                    let mut sub = self.clone();
-                    sub.exit_requested = None;
+                    let tail: String = chars[i + 1..].iter().collect();
+                    let Some(end) = syntax::close_paren(tail.as_bytes(), 0) else {
+                        self.exit_requested = Some(2);
+                        return out;
+                    };
+                    let inner = &tail[1..end];
+                    let j = i + 2 + inner.chars().count();
+                    let mut sub = self.child();
                     let mut sub_out = Vec::new();
-                    let _ = sub.eval(&inner, stdin, &mut sub_out, stderr);
+                    self.substitution_status = Some(sub.run_script(inner, stdin, &mut sub_out, stderr));
                     out.push_str(String::from_utf8_lossy(&sub_out).trim_end_matches(&['\n', '\r'][..]));
                     i = (j + 1).min(chars.len());
                 } else if i + 1 < chars.len() && chars[i + 1] == '{' {
                     let mut j = i + 2;
                     while j < chars.len() && chars[j] != '}' { j += 1; }
                     let name: String = chars[i + 2..j].iter().collect();
-                    out.push_str(&self.lookup_var(&name));
+                    out.push_str(&self.parameter(&name, stdin, stderr));
                     i = (j + 1).min(chars.len());
                 } else if i + 1 < chars.len() && (chars[i + 1].is_ascii_alphabetic() || chars[i + 1] == '_') {
                     let mut j = i + 1;
                     while j < chars.len() && (chars[j].is_ascii_alphanumeric() || chars[j] == '_') { j += 1; }
                     let name: String = chars[i + 1..j].iter().collect();
-                    out.push_str(&self.lookup_var(&name));
+                    out.push_str(&self.parameter(&name, stdin, stderr));
                     i = j;
                 } else {
                     out.push('$');
@@ -1362,6 +1355,9 @@ fn split_assignment(word: &str) -> Option<(&str, &str)> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Token {
     Word(String),
+    Group(String),
+    Process(String),
+    Invalid,
     Pipe,
     AndIf,
     OrIf,
@@ -1477,6 +1473,16 @@ fn tokenize(input: &str) -> Vec<Token> {
             }
             continue;
         }
+        if b == b'(' || input[i..].starts_with("<(") {
+            let open = i + usize::from(b == b'<');
+            let Some(close) = syntax::close_paren(bytes, open) else {
+                return vec![Token::Invalid];
+            };
+            let script = input[open + 1..close].to_string();
+            tokens.push(if b == b'<' { Token::Process(script) } else { Token::Group(script) });
+            i = close + 1;
+            continue;
+        }
         if b == b'<' {
             if i + 1 < bytes.len() && bytes[i + 1] == b'<' {
                 i += 2;
@@ -1509,32 +1515,30 @@ fn tokenize(input: &str) -> Vec<Token> {
         let start = i;
         let mut in_single = false;
         let mut in_double = false;
-        let mut sub_depth = 0usize;
+
         while i < bytes.len() {
             let c = bytes[i];
             if c == b'\\' && !in_single && i + 1 < bytes.len() {
                 i += 2;
                 continue;
             }
-            if c == b'\'' && !in_double && sub_depth == 0 {
+            if c == b'\'' && !in_double {
                 in_single = !in_single;
                 i += 1;
                 continue;
             }
-            if c == b'"' && !in_single && sub_depth == 0 {
+            if c == b'"' && !in_single {
                 in_double = !in_double;
                 i += 1;
                 continue;
             }
-            if !in_single && c == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'(' {
-                sub_depth += 1;
-                i += 2;
-                continue;
-            }
-            if sub_depth > 0 {
-                if c == b'(' { sub_depth += 1; }
-                else if c == b')' { sub_depth -= 1; }
-                i += 1;
+            if !in_single && c == b'(' && i > start &&
+                (bytes[i - 1] == b'$' || (bytes[i - 1] == b'=' && !in_double))
+            {
+                let Some(close) = syntax::close_paren(bytes, i) else {
+                    return vec![Token::Invalid];
+                };
+                i = close + 1;
                 continue;
             }
             if !in_single && !in_double {
@@ -1544,6 +1548,7 @@ fn tokenize(input: &str) -> Vec<Token> {
             }
             i += 1;
         }
+        if start == i || in_single || in_double { return vec![Token::Invalid]; }
         tokens.push(Token::Word(input[start..i].to_string()));
     }
     tokens
@@ -1552,16 +1557,6 @@ fn tokenize(input: &str) -> Vec<Token> {
 fn skip_newlines(tokens: &[Token], pos: &mut usize) {
     while *pos < tokens.len() && matches!(tokens[*pos], Token::Newline) {
         *pos += 1;
-    }
-}
-
-fn skip_pipeline(tokens: &[Token], pos: &mut usize, stop_words: &[&str]) {
-    while *pos < tokens.len() {
-        match &tokens[*pos] {
-            Token::AndIf | Token::OrIf | Token::Semi | Token::Newline => break,
-            Token::Word(w) if stop_words.contains(&w.as_str()) => break,
-            _ => *pos += 1,
-        }
     }
 }
 
@@ -1581,3 +1576,6 @@ fn skip_compound_body(tokens: &[Token], pos: &mut usize, stop_words: &[&str]) {
         *pos += 1;
     }
 }
+
+#[cfg(test)]
+mod tests;

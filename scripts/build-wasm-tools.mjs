@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Rebuild the locked WASI command suite with normalized compiler source paths.
-// node scripts/build-wasm-tools.mjs [--check] [chronolog-shell|jq|wasm-tools|rg|fd ...]
+// node scripts/build-wasm-tools.mjs [--check] [chronolog-shell|jq|wasm-tools|rg|fd|py|tendril-build ...]
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
@@ -15,11 +15,13 @@ const tools = new Map([
   ['wasm-tools', 'chronolog-wat'],
   ['rg', 'chronolog-search'],
   ['fd', 'chronolog-search'],
+  ['tendril-build', 'chronolog-build'],
+  ['py', 'chronolog-py'],
 ])
 const args = process.argv.slice(2)
 const check = args.includes('--check')
 const names = args.filter(name => name !== '--check')
-if (names.length === 0) names.push(...tools.keys())
+if (names.length === 0) names.push('chronolog-shell', 'jq', 'wasm-tools', 'rg', 'fd')
 for (const name of names) if (!tools.has(name)) throw new Error('Unknown artifact ' + name)
 const channel = readFileSync(resolve(root, 'rust-toolchain.toml'), 'utf8').match(/^channel\s*=\s*"([^"]+)"/mu)?.[1]
 const version = execFileSync('rustc', ['--version'], { cwd, encoding: 'utf8' }).split(' ')[1]

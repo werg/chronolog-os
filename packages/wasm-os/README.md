@@ -4,7 +4,7 @@ Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Tur
 
 ## Included Wasm Runtimes & Tools (`artifacts/`)
 
-- **`chronolog-shell.wasm`** (~1.3 MiB): POSIX/bash shell, 35+ coreutils (`awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`), CAS-native `git`, and in-shell `chronolog {sql,exec,query,source,cas,fetch,pkg,env,proc,utc}` CLI.
+- **`chronolog-shell.wasm`** (~1.3 MiB): POSIX/bash shell, 35+ coreutils (`awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`), CAS-native `git`, and in-shell `chronolog {sql,exec,query,source,cas,fetch,preview,pkg,env,proc,utc}` CLI.
 - **`js.wasm`** (717 KiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node-compat shim and native `chronolog.*` bindings.
 - **`jq.wasm`** (949 KiB): Full `jq` JSON processor (`jaq`).
 - **`rg.wasm`** (551 KiB) & **`fd.wasm`** (530 KiB): Deterministic `.gitignore`-aware code search & file finder (`--json`, globs, context).
@@ -13,6 +13,11 @@ Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Tur
 - **`tree-sitter.wasm`** (4.2 MiB): Multi-language parser, outliner, and query engine (TS/JS, Python, Rust, Go, C, JSON).
 - **`wasm-tools.wasm`** (1.3 MiB): Bytecode Alliance WAT/Wasm compiler & validator.
 - **`py.wasm`** (7.9 MiB): RustPython runtime with `import chronolog` and PyPI wheel `sys.meta_path` loader (plus optional pinned CPython 3.13 WASI support via `@chronolog/wasm-os/cpython`).
+
+The host needs the matching `@chronolog/peer-session` runtime. In this
+checkout, `npm ci` installs the exact revision in `vendor/chronolog/PIN.json`.
+Install `binaryen@123.0.0` when compiling a new Asyncify program. Loading the
+precompiled TTY and Canvas2D examples needs no compiler.
 
 ## Quick Start
 
@@ -47,6 +52,13 @@ console.log(res.result.stdout)
 | `@chronolog/wasm-os/http` | Effect-mediated allowlisted HTTPS egress & secret projection |
 | `@chronolog/wasm-os/jets` | Zero-config `enableAutoJets()` & `createAutoJetRegistry()` |
 | `@chronolog/wasm-os/offload` | Non-blocking `attest: 'deferred'` zero-trust compute offloading |
+| `@chronolog/wasm-os/core` | Sign, verify and resolve trusted Core preset locks |
+| `@chronolog/wasm-os/install-built` | Install digest-approved WASI commands from a public drive |
+| `@chronolog/wasm-os/preview` | Verify staged branch outputs and construct a preview tree |
+
+See the [sandbox guide](../../docs/AGENTIC_SANDBOX_GUIDE.md) for CPython,
+mediated HTTP, preview publication and compute pools. The [specialty
+toolchains](../specialty/README.md) are built separately.
 
 ## CLI
 

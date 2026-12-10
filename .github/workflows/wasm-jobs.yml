@@ -15,6 +15,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run chronolog:check
+      - run: node scripts/check-wasm-os-package.mjs
       - run: npm run check:wasm-apps
       - run: npm run test:native-checkpoints
       - run: npm run test:wasm-apps
@@ -64,3 +65,29 @@ jobs:
           node --test --test-concurrency=2
           tests/recurring-page-fault.test.mjs tests/reactor-resume.test.mjs
           tests/vm-*.test.mjs tests/riscv-jet-parity.test.mjs
+
+  native-wasi-engine:
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm run build --prefix packages/wasi-jet
+      - run: node --test tests/wasi-jet.test.mjs
+      - name: Compare shell, jq and Tree-sitter across portable, native and restarted engines
+        run: node scripts/benchmark-wasi-jet.mjs --persistent-cache --output timings.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasi-jet-timings-${{ matrix.runner }}-${{ github.sha }}
+          path: timings.json
+          if-no-files-found: error

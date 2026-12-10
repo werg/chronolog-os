@@ -1,0 +1,32 @@
+diff --git a/libsrc/_wasm/unistd/getcwd.c b/libsrc/_wasm/unistd/getcwd.c
+index 08215ab..3583d93 100644
+--- a/libsrc/_wasm/unistd/getcwd.c
++++ b/libsrc/_wasm/unistd/getcwd.c
+@@ -7 +7 @@
+-char __cwd[PATH_MAX] = ".";
++char __cwd[PATH_MAX] = "/mnt";
+diff --git a/src/wcc/wcc.c b/src/wcc/wcc.c
+index 2efda48..474a2ce 100644
+--- a/src/wcc/wcc.c
++++ b/src/wcc/wcc.c
+@@ -166,0 +167 @@ static const char *output_wasm_obj(const char *src, const char *ofn, Options *op
++#ifdef __wasm
+@@ -167,0 +169,3 @@ static const char *output_wasm_obj(const char *src, const char *ofn, Options *op
++#else
++    char template[] = "xcc-XXXXXX.o";
++#endif
+@@ -199 +203,10 @@ int compile_csource(const char *src, const char *ofn, Vector *obj_files, Options
+-    ppout = tmpfile();
++#ifdef __wasm
++    ppout = fopen("/tmp/cc-pp", "w+b");
++#else
++    {
++      char tmp[] = "cc-pp-XXXXXX";
++      int fd = mkstemp(tmp);
++      ppout = fd < 0 ? NULL : fdopen(fd, "w+b");
++      remove(tmp);
++    }
++#endif
+@@ -698 +711 @@ int main(int argc, char *argv[]) {
+-  const char *root = "/usr";
++  const char *root = "/pkg/wcc/lib";

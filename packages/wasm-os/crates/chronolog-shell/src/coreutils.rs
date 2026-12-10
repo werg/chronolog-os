@@ -112,7 +112,7 @@ pub fn try_run(
             }
             status
         }
-        "diff" => cmd_diff(args, cwd, stdout, stderr),
+        "diff" => cmd_diff(args, cwd, stdin, stdout, stderr),
         "patch" => crate::patch::patch(args, cwd, stdin, stderr),
         "sha256sum" => cmd_hashsum(true, args, cwd, stdin, stdout, stderr),
         "sha1sum" => cmd_hashsum(false, args, cwd, stdin, stdout, stderr),
@@ -202,6 +202,7 @@ fn cmd_printf(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i3
     }
     let fmt = args[0].as_bytes();
     let mut arg_idx = 1;
+    let mut last_arg = arg_idx;
     let mut i = 0;
     while i < fmt.len() {
         if fmt[i] == b'\\' && i + 1 < fmt.len() {
@@ -261,6 +262,11 @@ fn cmd_printf(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i3
         } else {
             stdout.push(fmt[i]);
             i += 1;
+        }
+        // POSIX printf reuses the format until all arguments are consumed.
+        if i == fmt.len() && arg_idx != last_arg && arg_idx < args.len() {
+            i = 0;
+            last_arg = arg_idx;
         }
     }
     0
@@ -1290,30 +1296,36 @@ fn cmd_test(cmd: &str, args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 
     2
 }
 
-fn cmd_diff(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let files: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
-    if files.len() < 2 {
-        let _ = writeln!(stderr, "diff: missing file operand");
+fn cmd_diff(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let mut files = Vec::new();
+    let mut opts = true;
+    for arg in args {
+        match arg.as_str() {
+            "--" if opts => opts = false,
+            "-u" | "--unified" if opts => continue,
+            flag if opts && flag.starts_with('-') && flag != "-" => {
+                let _ = writeln!(stderr, "diff: unsupported option {flag}");
+                return 2;
+            }
+            path => files.push(path),
+        }
+    }
+    let [old, new] = files.as_slice() else {
+        let _ = writeln!(stderr, "usage: diff [-u] [--] old new");
         return 2;
-    }
-    let a = match fs::read_to_string(resolve_path(cwd, files[0])) {
-        Ok(s) => s,
-        Err(e) => {
-            let _ = writeln!(stderr, "diff: {}: {e}", files[0]);
-            return 2;
-        }
     };
-    let b = match fs::read_to_string(resolve_path(cwd, files[1])) {
-        Ok(s) => s,
-        Err(e) => {
-            let _ = writeln!(stderr, "diff: {}: {e}", files[1]);
-            return 2;
+    let mut read = |path: &str| {
+        if path == "-" {
+            return Some(stdin.to_vec());
         }
+        fs::read(resolve_path(cwd, path)).map_err(|e| {
+            let _ = writeln!(stderr, "diff: {path}: {e}");
+        }).ok()
     };
-    if a == b {
-        return 0;
-    }
-    crate::patch::diff(files[0], files[1], a.as_bytes(), b.as_bytes(), stdout);
+    let Some(a) = read(old) else { return 2; };
+    let Some(b) = read(new) else { return 2; };
+    if a == b { return 0; }
+    crate::patch::diff(old, new, &a, &b, stdout);
     1
 }
 

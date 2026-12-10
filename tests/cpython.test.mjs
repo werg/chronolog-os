@@ -97,3 +97,43 @@ test('a locked CPython command reads CSV and commits JSON to the signed drive', 
   assert.equal(read.result?.exitCode, 0, read.result?.stderr ?? read.code)
   assert.deepEqual(JSON.parse(read.result.stdout), { ids: ['a,b', 'c'], qty: 7 })
 })
+
+test('pinned Python preset imports libraries and runs pytest on a guest file', {
+  timeout: 240000,
+  skip: process.env.CHRONOLOG_PYTHON_LIBS !== '1' && 'set CHRONOLOG_PYTHON_LIBS=1 and install Python 3.13',
+}, async () => {
+  const { ENV_PRESETS } = await import('../packages/wasm-os/src/env.mjs')
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 })
+  const fetchFn = async url => {
+    if (url === CPYTHON_WASI.url && file) return new Response(await readFile(file))
+    if (process.env.CHRONOLOG_WHEEL_CACHE) {
+      return new Response(await readFile(process.env.CHRONOLOG_WHEEL_CACHE + '/' + new URL(url).pathname.split('/').at(-1)))
+    }
+    return fetch(url)
+  }
+  const lock = await lockEnv(ENV_PRESETS.python, { cas, fetchFn, cpython: { precompile: true } })
+  const packages = Object.fromEntries(Object.entries(lock.packages).map(([name, pkg]) => [name, pkg.ref]))
+  const code = [
+    'import yaml, jinja2, pytest, sympy',
+    'assert sympy.sqrt(4) == 2',
+    'assert yaml.safe_load("x: 7") == {"x": 7}',
+    'assert jinja2.Template("hello {{ name }}").render(name="world") == "hello world"',
+    'with open("/tmp/test_guest.py", "w") as f: f.write("def test_guest(): assert 3 + 4 == 7\\n")',
+    'raise SystemExit(pytest.main(["-q", "/tmp/test_guest.py"]))',
+  ].join('\n')
+  const result = await executeWasiProcV3({
+    cas, partition: 'public', context: {}, inputs: { args: ['python3', '-c', code], env: { PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1' } },
+    descriptor: {
+      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3,
+      packages, maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 18_000_000_000,
+    },
+  })
+  assert.equal(result.output.exitCode, 0, JSON.stringify(result.output).slice(-2000))
+  assert.match(result.output.stdout, /1 passed/u)
+})
+
+test('direct install and signed release use the same ten Python source digests', async () => {
+  const { default: pins } = await import('../packages/wasm-os/src/python-libs.json', { with: { type: 'json' } })
+  const { default: build } = await import('../packages/core/python-sources.json', { with: { type: 'json' } })
+  assert.deepEqual(Object.fromEntries(pins.map(({ name, version, url, sha256 }) => [name, { version, url, sha256 }])), build)
+})
