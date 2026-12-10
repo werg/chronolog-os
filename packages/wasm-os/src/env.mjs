@@ -33,6 +33,8 @@ export const ENV_PRESETS = Object.freeze({
     packages: {
       js: 'starter:js',
       jq: 'starter:jq',
+      rg: 'starter:rg',
+      fd: 'starter:fd',
       'tendril-build': 'starter:tendril-build',
       oxc: 'starter:tendril-build',
       ast: 'starter:tendril-build',
@@ -68,6 +70,8 @@ export const ENV_PRESETS = Object.freeze({
       js: 'starter:js',
       sqlite3: 'starter:sqlite3',
       'wasm-tools': 'starter:wasm-tools',
+      rg: 'starter:rg',
+      fd: 'starter:fd',
       python3: 'starter:python3',
       'tree-sitter': 'starter:tree-sitter',
       jq: 'starter:jq',

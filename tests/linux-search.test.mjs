@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
+import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
+
+test('rg.wasm, fd.wasm (.gitignore, --json, context, globs) and in-shell chronolog pkg|env|proc CLI', async () => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const alice = createLogIdentity({ accountId: 'alice' })
+  const genesis = await createLog(host, {
+    creator: alice,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/search', 'procs'], order: 'arrival' }],
+  })
+  const app = await LogApplicationSession.open({
+    genesis,
+    identity: alice,
+    host,
+    store: new MemoryBytesStore(),
+    syncIntervalMs: 0,
+    derive: { policy: { mode: 'execute' }, attest: true },
+  })
+
+  try {
+    await app.sync()
+    const std = await seedStandardModules(app.cas)
+    await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })
+    await app.sync()
+
+    const os = await createOs(app, { name: 'search', domain: 'os', drive: 'vfs' })
+    await app.session.bindTopic({
+      domain: 'os',
+      topic: 'procs',
+      module: std['chronolog/proc-tree'],
+      imports: std,
+      config: { derive: { descriptors: [os.descriptor] } },
+    })
+    await app.sync()
+    await installStarterPackages(app, { name: 'search', domain: 'os', packages: ['rg', 'fd', 'jq'] })
+
+    // Seed a repo with .gitignore, nested dirs, and code files
+    const seed = await runOnOs(app, {
+      name: 'search',
+      cmd: `
+set -e
+mkdir -p /mnt/repo/src /mnt/repo/dist /mnt/repo/logs
+cat <<'EOF' > /mnt/repo/.gitignore
+dist/
+*.log
+EOF
+cat <<'EOF' > /mnt/repo/src/alpha.ts
+export function computeScore(x: number) {
+  const bonus = 10;
+  return x + bonus;
+}
+EOF
+cat <<'EOF' > /mnt/repo/src/beta.rs
+fn helper() -> i32 { 42 }
+// TODO: optimize bonus path
+EOF
+cat <<'EOF' > /mnt/repo/dist/ignored.ts
+const bonus = 999;
+EOF
+cat <<'EOF' > /mnt/repo/logs/debug.log
+bonus in ignored log
+EOF
+`,
+    })
+    assert.equal(seed.result?.exitCode, 0, seed.result?.stderr)
+
+    // 1. rg respects .gitignore and skips dist/ + *.log, supports --json
+    const rgJson = await runOnOs(app, {
+      name: 'search',
+      cwd: '/mnt/repo',
+      cmd: 'rg --json bonus .',
+    })
+    assert.equal(rgJson.result?.exitCode, 0, rgJson.result?.stderr)
+    const events = rgJson.result.stdout.trim().split('\n').map(l => JSON.parse(l))
+    assert.equal(events.length, 3)
+    assert.deepEqual(events.map(e => e.data.path.text), ['src/alpha.ts', 'src/alpha.ts', 'src/beta.rs'])
+    assert.equal(events[0].data.line_number, 2)
+    assert.equal(events[0].data.submatches[0].match.text, 'bonus')
+
+    // 2. rg -C 1 context + -g glob filtering + --no-ignore
+    const rgCtx = await runOnOs(app, {
+      name: 'search',
+      cwd: '/mnt/repo',
+      cmd: `rg -C 1 -g '*.ts' bonus .`,
+    })
+    assert.equal(rgCtx.result?.exitCode, 0, rgCtx.result?.stderr)
+    assert.ok(rgCtx.result.stdout.includes('src/alpha.ts-1-export function computeScore'))
+    assert.ok(rgCtx.result.stdout.includes('src/alpha.ts:2:  const bonus = 10;'))
+    assert.ok(!rgCtx.result.stdout.includes('beta.rs'))
+
+    const rgAll = await runOnOs(app, {
+      name: 'search',
+      cwd: '/mnt/repo',
+      cmd: 'rg --no-ignore -l bonus .',
+    })
+    assert.equal(rgAll.result?.exitCode, 0, rgAll.result?.stderr)
+    assert.deepEqual(rgAll.result.stdout.trim().split('\n'), ['dist/ignored.ts', 'logs/debug.log', 'src/alpha.ts', 'src/beta.rs'])
+
+    // 3. fd respects .gitignore, -e extension filter, -t f, --json
+    const fdTs = await runOnOs(app, {
+      name: 'search',
+      cwd: '/mnt/repo',
+      cmd: 'fd -t f -e ts --json',
+    })
+    assert.equal(fdTs.result?.exitCode, 0, fdTs.result?.stderr)
+    const fdParsed = JSON.parse(fdTs.result.stdout)
+    assert.deepEqual(fdParsed, [{ path: 'src/alpha.ts', type: 'file' }])
+
+    // 4. In-shell `chronolog pkg`, `chronolog env`, and `chronolog proc`
+    const pkgList = await runOnOs(app, { name: 'search', cmd: 'chronolog pkg list --json' })
+    assert.equal(pkgList.result?.exitCode, 0, pkgList.result?.stderr)
+    const pkgs = JSON.parse(pkgList.result.stdout)
+    assert.ok(pkgs.rg?.startsWith('cas:sha256-'))
+    assert.ok(pkgs.fd?.startsWith('cas:sha256-'))
+
+    const pkgInfo = await runOnOs(app, { name: 'search', cmd: 'chronolog pkg info rg' })
+    assert.equal(pkgInfo.result?.exitCode, 0, pkgInfo.result?.stderr)
+    assert.equal(JSON.parse(pkgInfo.result.stdout).mount, '/pkg/rg')
+
+    const envOut = await runOnOs(app, { name: 'search', cwd: '/mnt/repo', cmd: 'chronolog env --json' })
+    assert.equal(envOut.result?.exitCode, 0, envOut.result?.stderr)
+    const envJson = JSON.parse(envOut.result.stdout)
+    assert.equal(envJson.cwd, '/mnt/repo')
+    assert.ok(envJson.packages.fd)
+
+    const procOut = await runOnOs(app, { name: 'search', cmd: 'chronolog proc describe' })
+    assert.equal(procOut.result?.exitCode, 0, procOut.result?.stderr)
+    assert.equal(JSON.parse(procOut.result.stdout).format, 'chronolog-tool/v1')
+  } finally {
+    await app.close()
+  }
+})

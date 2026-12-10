@@ -7,18 +7,29 @@
 //!   chronolog source [--topic <topic>] <summary|refs|resolve|log> [args...]
 //!   chronolog cas <get|put> ...
 //!   chronolog fetch <https-url> [--id <id>] [--secret secret:<name>]
+//!   chronolog pkg [list|info <name>] [--json]
+//!   chronolog env [--json]
+//!   chronolog proc [ps|list|describe] [--topic <procs>]
 //!   chronolog utc
 
 use chronolog_proc_sdk as sdk;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub fn run(args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn run(
+    args: &[String],
+    cwd: &str,
+    env: &BTreeMap<String, String>,
+    stdin: &[u8],
+    stdout: &mut Vec<u8>,
+    stderr: &mut Vec<u8>,
+) -> i32 {
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
         let _ = writeln!(
             stdout,
-            "usage: chronolog <sql|exec|query|source|cas|fetch|utc> [args...]"
+            "usage: chronolog <sql|exec|query|source|cas|fetch|pkg|env|proc|utc> [args...]"
         );
         return 0;
     }
@@ -28,6 +39,9 @@ pub fn run(args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec
         "query" => cmd_query(&args[1..], stdout, stderr),
         "source" => cmd_source(&args[1..], stdout, stderr),
         "cas" => cmd_cas(&args[1..], stdin, stdout, stderr),
+        "pkg" => cmd_pkg(&args[1..], env, stdout, stderr),
+        "env" => cmd_env(&args[1..], cwd, env, stdout),
+        "proc" => cmd_proc(&args[1..], stdout, stderr),
         "fetch" => match stage_fetch(&args[1..]) {
             Ok(id) => {
                 let _ = writeln!(stdout, "{id}");
@@ -351,4 +365,122 @@ fn stage_fetch(args: &[String]) -> Result<String, String> {
     fs::create_dir_all(REQUESTS).map_err(|e| e.to_string())?;
     fs::write(path, data).map_err(|e| e.to_string())?;
     Ok(id)
+}
+
+fn installed_packages_map(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Some(raw) = env.get("CHRONOLOG_PACKAGES") else {
+        return out;
+    };
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) {
+        for (k, v) in map {
+            if let Some(s) = v.as_str() {
+                out.insert(k, s.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn cmd_pkg(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let json_mode = args.iter().any(|a| a == "--json" || a == "-j");
+    let pos: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| *a != "--json" && *a != "-j")
+        .collect();
+    let sub = pos.first().copied().unwrap_or("list");
+    let pkgs = installed_packages_map(env);
+
+    match sub {
+        "list" | "ls" => {
+            if json_mode {
+                let _ = writeln!(stdout, "{}", serde_json::to_string(&pkgs).unwrap_or_default());
+            } else {
+                for (name, cas_ref) in &pkgs {
+                    let _ = writeln!(stdout, "{name}\t{cas_ref}");
+                }
+            }
+            0
+        }
+        "info" => {
+            let Some(name) = pos.get(1) else {
+                let _ = writeln!(stderr, "chronolog pkg info: missing package name");
+                return 2;
+            };
+            let Some(cas_ref) = pkgs.get(*name) else {
+                let _ = writeln!(stderr, "chronolog pkg info: package not installed: {name}");
+                return 1;
+            };
+            let lib_dir = format!("/pkg/{name}/lib");
+            let has_lib = std::fs::metadata(&lib_dir).map(|m| m.is_dir()).unwrap_or(false);
+            let manifest = std::fs::read_to_string(format!("/pkg/{name}/manifest.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+            let info = json!({
+                "name": name,
+                "ref": cas_ref,
+                "mount": format!("/pkg/{name}"),
+                "hasLib": has_lib,
+                "manifest": manifest,
+            });
+            let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&info).unwrap_or_default());
+            0
+        }
+        other => {
+            let _ = writeln!(stderr, "chronolog pkg: unknown subcommand: {other} (use list|info)");
+            2
+        }
+    }
+}
+
+fn cmd_env(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
+    let json_mode = args.iter().any(|a| a == "--json" || a == "-j");
+    let pkgs = installed_packages_map(env);
+    if json_mode {
+        let obj = json!({
+            "cwd": cwd,
+            "packages": pkgs,
+            "env": env,
+        });
+        let _ = writeln!(stdout, "{}", serde_json::to_string(&obj).unwrap_or_default());
+    } else {
+        let _ = writeln!(stdout, "cwd: {cwd}");
+        let _ = writeln!(stdout, "packages ({}): {}", pkgs.len(), pkgs.keys().cloned().collect::<Vec<_>>().join(", "));
+    }
+    0
+}
+
+fn cmd_proc(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let mut topic = "procs".to_string();
+    let mut pos = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if (args[i] == "--topic" || args[i] == "-t") && i + 1 < args.len() {
+            topic = args[i + 1].clone();
+            i += 2;
+        } else {
+            pos.push(args[i].as_str());
+            i += 1;
+        }
+    }
+    let sub = pos.first().copied().unwrap_or("ps");
+    let query = match sub {
+        "ps" | "list" | "tree" => json!({ "query": "tree", "arguments": {} }),
+        "describe" => json!({ "query": "describe", "arguments": {} }),
+        other => {
+            let _ = writeln!(stderr, "chronolog proc: unknown subcommand: {other} (use ps|list|describe)");
+            return 2;
+        }
+    };
+    match sdk::query_topic(&topic, &query) {
+        Ok(val) => {
+            let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&val).unwrap_or_default());
+            0
+        }
+        Err(e) => {
+            let _ = writeln!(stderr, "chronolog proc: {e}");
+            1
+        }
+    }
 }

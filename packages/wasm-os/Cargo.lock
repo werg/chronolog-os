@@ -466,6 +466,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chronolog-search"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "chronolog-shell"
 version = "0.1.0"
 dependencies = [

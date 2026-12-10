@@ -1,0 +1,166 @@
+//! `fd.wasm` (`/pkg/fd`): deterministic `.gitignore`-aware file & directory finder for Chronolog `wasi-proc-v3`.
+
+mod ignore;
+
+use ignore::{glob_to_regex, walk_root, WalkOptions};
+use regex::{Regex, RegexBuilder};
+use serde_json::json;
+use std::env;
+use std::io::{self, Write};
+use std::path::Path;
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let mut glob_mode = false;
+    let mut full_path = false;
+    let mut hidden = false;
+    let mut no_ignore = false;
+    let mut json_mode = false;
+    let mut ignore_case: Option<bool> = None;
+    let mut max_depth: Option<usize> = None;
+    let mut want_file = false;
+    let mut want_dir = false;
+    let mut extensions: Vec<String> = Vec::new();
+    let mut excludes: Vec<Regex> = Vec::new();
+    let mut pattern: Option<String> = None;
+    let mut roots: Vec<String> = Vec::new();
+
+    let mut i = 0;
+    let mut end_opts = false;
+    while i < args.len() {
+        let a = &args[i];
+        if !end_opts && a == "--" {
+            end_opts = true;
+            i += 1;
+            continue;
+        }
+        if !end_opts && a.starts_with('-') && a.len() > 1 {
+            match a.as_str() {
+                "-h" | "--help" => {
+                    println!("usage: fd [OPTIONS] [PATTERN] [PATH...]");
+                    return;
+                }
+                "-g" | "--glob" => glob_mode = true,
+                "-p" | "--full-path" => full_path = true,
+                "-H" | "--hidden" => hidden = true,
+                "-I" | "--no-ignore" => no_ignore = true,
+                "--json" => json_mode = true,
+                "-i" | "--ignore-case" => ignore_case = Some(true),
+                "-s" | "--case-sensitive" => ignore_case = Some(false),
+                "-d" | "--max-depth" if i + 1 < args.len() => {
+                    i += 1;
+                    max_depth = args[i].parse::<usize>().ok();
+                }
+                "-e" | "--extension" if i + 1 < args.len() => {
+                    i += 1;
+                    extensions.push(args[i].trim_start_matches('.').to_ascii_lowercase());
+                }
+                "-t" | "--type" if i + 1 < args.len() => {
+                    i += 1;
+                    match args[i].as_str() {
+                        "f" | "file" => want_file = true,
+                        "d" | "directory" | "dir" => want_dir = true,
+                        _ => {}
+                    }
+                }
+                "-E" | "--exclude" if i + 1 < args.len() => {
+                    i += 1;
+                    let pat = args[i].as_str();
+                    if let Some(re) = glob_to_regex(pat, pat.starts_with('/')) {
+                        excludes.push(re);
+                    }
+                }
+                other => {
+                    eprintln!("fd: unknown flag {other}");
+                    std::process::exit(2);
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if pattern.is_none() {
+            pattern = Some(a.clone());
+        } else {
+            roots.push(a.clone());
+        }
+        i += 1;
+    }
+
+    if roots.is_empty() {
+        roots.push(".".to_string());
+    }
+
+    let matcher: Option<Regex> = if let Some(pat) = &pattern {
+        let smart_ci = ignore_case.unwrap_or_else(|| !pat.chars().any(|c| c.is_uppercase()));
+        if glob_mode {
+            glob_to_regex(pat, pat.starts_with('/'))
+        } else {
+            match RegexBuilder::new(pat).case_insensitive(smart_ci).build() {
+                Ok(r) => Some(r),
+                Err(e) => {
+                    eprintln!("fd: invalid regex: {e}");
+                    std::process::exit(2);
+                }
+            }
+        }
+    } else {
+        None
+    };
+
+    let walk_opts = WalkOptions {
+        hidden,
+        no_ignore,
+        max_depth,
+    };
+    let mut stdout = io::stdout().lock();
+    let mut json_entries = Vec::new();
+
+    for root in &roots {
+        for ent in walk_root(root, &walk_opts) {
+            if (want_file || want_dir) && ((ent.is_dir && !want_dir) || (!ent.is_dir && !want_file)) {
+                continue;
+            }
+            if excludes.iter().any(|re| re.is_match(&ent.rel_path)) {
+                continue;
+            }
+            if !extensions.is_empty() {
+                if ent.is_dir {
+                    continue;
+                }
+                let ext = Path::new(&ent.rel_path)
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if !extensions.contains(&ext) {
+                    continue;
+                }
+            }
+            if let Some(re) = &matcher {
+                let target = if full_path {
+                    ent.rel_path.as_str()
+                } else {
+                    Path::new(&ent.rel_path)
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(&ent.rel_path)
+                };
+                if !re.is_match(target) {
+                    continue;
+                }
+            }
+            if json_mode {
+                json_entries.push(json!({
+                    "path": ent.display_path,
+                    "type": if ent.is_dir { "dir" } else { "file" }
+                }));
+            } else {
+                let _ = writeln!(stdout, "{}", ent.display_path);
+            }
+        }
+    }
+
+    if json_mode {
+        let _ = writeln!(stdout, "{}", serde_json::to_string(&json_entries).unwrap_or_default());
+    }
+}
