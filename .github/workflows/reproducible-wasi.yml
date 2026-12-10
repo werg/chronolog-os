@@ -17,7 +17,8 @@ on:
       - 'scripts/build-*.mjs'
       - 'scripts/build-cc.py'
       - 'scripts/package_notices.py'
-      - 'tests/specialty-cc.test.mjs'
+      - 'tests/specialty*.test.mjs'
+      - 'tests/core-*.test.mjs'
       - 'scripts/verify-wasi-builds.mjs'
       - 'tests/reproducible-wasi.test.mjs'
       - '.github/workflows/reproducible-wasi.yml'
@@ -75,12 +76,13 @@ jobs:
       - name: Prepare pinned Python libraries and interpreter
         run: |
           node packages/core/python.mjs python
-          (cd python && sha256sum *.zip > SHA256SUMS)
+          (cd python && sha256sum *.zip cpython.wasm > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: python-${{ matrix.runner }}-${{ github.sha }}
           path: |
             python/*.zip
+            python/cpython.wasm
             python/SHA256SUMS
           if-no-files-found: error
 
