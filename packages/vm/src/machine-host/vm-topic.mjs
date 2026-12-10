@@ -78,7 +78,7 @@ export const FIRST_UID = 1001
 export const RESULTS_KEPT = 32
 const DEFAULT_MAX_CYCLES = 20_000_000_000
 const SESSION_RE = /^[A-Za-z0-9_.-]{1,64}$/u
-const WRITE_TOPIC_RE = /^db(\/[A-Za-z0-9_.-]+)?$/u
+const WRITE_TOPIC_RE = /^(?:db|source)(\/[A-Za-z0-9_.-]+)?$/u
 const MAX_WRITES = 16
 const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/u
 /** Names the image's own accounts and groups hold (Alpine's, and execd's shared group). */

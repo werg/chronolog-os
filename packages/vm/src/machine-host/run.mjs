@@ -12,43 +12,6 @@ import { decodeVsock, ExecCall, refuse } from './exec.mjs'
 import { NinePServer } from './server.mjs'
 
 /**
- * Run as root before a command (`/bin/sh -c USERS_SCRIPT users <user:uid:principal>...`): the users
- * listed, the first being the one the command runs as, are exactly the Chronolog-keyed accounts
- * (GECOS `chronolog=`) in `/etc/passwd` (in the shared group, home `/home/<user>`), and nobody else
- * holds their names or uids. A folded run lists only its own user: the machine's other users are
- * looked up through `chronolog nscd`, one at a time, so a command depends only on those it looks
- * up. With the drive mounted at /mnt, `/home` is the drive's (a bind mount), so homes outlive
- * the run; the user's own home is made when it has none.
- */
-export const USERS_SCRIPT = `set -e
-me="\${1%%:*}"
-list=/run/chronolog-users
-: > "$list"
-for u in "$@"; do echo "$u" >> "$list"; done
-grep -q '^chronolog:' /etc/group || echo 'chronolog:x:1000:' >> /etc/group
-awk -F: -v L="$list" 'BEGIN { while ((getline l < L) > 0) { split(l, f, ":"); n[f[1]] = 1; u[f[2]] = 1 } }
-  !($5 ~ /chronolog=/ || ($1 in n) || ($3 in u))' /etc/passwd > /etc/passwd.new
-while IFS=: read -r name uid principal; do
-  echo "$name:x:$uid:1000:,chronolog=$principal:/home/$name:/bin/bash" >> /etc/passwd.new
-done < "$list"
-mv /etc/passwd.new /etc/passwd
-if [ -f /etc/shadow ]; then
-  awk -F: 'NR == FNR { p[$1] = 1; next } ($1 in p)' /etc/passwd /etc/shadow > /etc/shadow.new
-  while IFS=: read -r name uid principal; do
-    grep -q "^$name:" /etc/shadow.new || echo "$name:!:0:0:99999:7:::" >> /etc/shadow.new
-  done < "$list"
-  mv /etc/shadow.new /etc/shadow
-fi
-if grep -q ' /mnt 9p ' /proc/mounts; then
-  [ -d "/mnt/home/$me" ] || mkdir -p "/mnt/home/$me"
-  grep -q ' /home ' /proc/mounts || { mkdir -p /home; mount --bind /mnt/home /home; }
-  if command -v chronolog >/dev/null; then chronolog nscd || true; fi
-elif [ ! -d "/home/$me" ]; then
-  mkdir -p "/home/$me"; chown "$me:chronolog" "/home/$me"
-fi
-`
-
-/**
  * Where a command's caches go unless it says otherwise: the run's own memory (`/tmp`), never the
  * drive. A home is on the drive, so a cache under `~` would land in the log, cost every replica its
  * bytes, and make a command depend on another's cache writes. A session keeps its /tmp, so its
@@ -97,29 +60,18 @@ export function runCommand({ machine, drive, users = [], log = null, device = nu
     ...(command.argv ? { argv: command.argv } : { cmd: command.cmd ?? '' }),
     env: { ...cacheEnv(user), ...command.env },
     ...(command.cwd ? { cwd: command.cwd } : {}),
-    ...(user ? { user } : {}),
+    ...(command.account ? { account: { user: command.account.user, uid: command.account.uid, principal: command.account.principal } } : {}),
     ...(command.stdin ? { stdinB64: command.stdin } : {}),
     timeoutMs: command.timeoutMs ?? 600_000,
   })
-  if (user !== null) {
-    const a = command.account
-    begin({ op: 'exec', argv: ['/bin/sh', '-c', USERS_SCRIPT, 'users', `${a.user}:${a.uid}:${a.principal}`], env: {}, timeoutMs: 60_000 })
-  } else {
-    begin(execRequest())
-  }
+  begin(execRequest())
 
   const start = machine.step(0, 0).cycles
   let last = null
   for (;;) {
     while (rx.length > 0) machine.vsockPush(rx.shift())
     const current = calls[calls.length - 1]
-    if (current.done) {
-      if (user !== null && calls.length === 1 && !current.error && current.answer?.ok && current.answer.exitCode === 0) {
-        begin(execRequest())
-        continue
-      }
-      if (last !== null && last.kind === 'wfi' && rx.length === 0) break
-    }
+    if (current.done && last !== null && last.kind === 'wfi' && rx.length === 0) break
     const used = (last?.cycles ?? start) - start
     if (used >= maxCycles) return { rejected: 'out_of_fuel', cycles: used, users: server.users.reads }
     let advance = 0
@@ -151,10 +103,6 @@ export function runCommand({ machine, drive, users = [], log = null, device = nu
   const final = calls[calls.length - 1]
   let result
   if (final.error) result = { exitCode: 125, stdout: '', stderr: `chronolog: ${final.error.message}\n` }
-  else if (user !== null && calls.length === 1 && final.answer?.ok) {
-    // The users could not be set up: the command never ran
-    result = { exitCode: 125, stdout: '', stderr: `chronolog: users: ${utf8Decode(base64Decode(final.answer.stderrB64 ?? ''))}` }
-  }
   else if (!final.answer?.ok) result = { exitCode: 125, stdout: '', stderr: `chronolog: ${final.answer?.error ?? 'failed'}\n` }
   else {
     result = {

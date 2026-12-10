@@ -1,8 +1,8 @@
-"""Chronolog from inside Linux: the log's SQL database, topic queries, signing and effects.
+"""Chronolog from inside a shared machine's command: the log's SQL database, topic queries, and time.
 
 Everything goes through the control files the host serves at /mnt/chronolog (set CHRONOLOG_MOUNT
-to move it). The SQL database is the log's `db` topic: SQLite whose every committed transaction is
-a signed Chronolog operation, so it is replicated, versioned and rewindable with the machine.
+to move it). Reads see the state as the command's fact sees it; writes to declared topics (`db`,
+`db/<name>`) are staged and applied atomically with the command in the same fact.
 
     import chronolog
 
@@ -12,16 +12,11 @@ a signed Chronolog operation, so it is replicated, versioned and rewindable with
         print(task["id"], task["title"])
     n = chronolog.sql_value("SELECT COUNT(*) FROM tasks")
 
-    with chronolog.transaction() as tx:          # one atomic operation, or nothing
+    with chronolog.transaction() as tx:          # one atomic batch
         tx.require("SELECT done = 0 FROM tasks WHERE id = ?", "t1", code="already_done")
         tx.execute("UPDATE tasks SET done = 1 WHERE id = ?", "t1")
-        tx.execute("INSERT INTO log (msg) VALUES (?)", "t1 done")
 
-Reads see the state at the moment they run, including this machine's own file writes. A write that
-would fail (a constraint, a missing table, a failed `require`) is dry-run first and raises
-`ChronologError` without leaving anything in the log.
-
-From the shell, the `chronolog` command does the same:  chronolog sql "SELECT * FROM tasks".
+From the shell, the `chronolog` command does the same: `chronolog sql "SELECT * FROM tasks"`.
 This module imports only json/os/contextlib: Python's start-up is slow enough in an emulated guest.
 """
 
@@ -34,12 +29,9 @@ import os
 __all__ = [
     "ChronologError",
     "Transaction",
-    "effect",
     "execute",
-    "intent",
     "query",
     "schema",
-    "sign",
     "sql",
     "sql_one",
     "sql_rows",
@@ -47,7 +39,6 @@ __all__ = [
     "tables",
     "transaction",
     "utc",
-    "who",
 ]
 
 
@@ -75,13 +66,12 @@ def _control(*parts: str) -> str:
 
 
 def _rpc_raw(path: str, payload: bytes) -> dict:
-    # One open file is one conversation: write the request, read the answer from the start.
+    # One open file is one conversation: write the request, read the answer from where the write ended.
     fd = os.open(path, os.O_RDWR)
     try:
         view = memoryview(payload)
         while view:
             view = view[os.write(fd, view):]
-        os.lseek(fd, 0, os.SEEK_SET)
         chunks = []
         while True:
             chunk = os.read(fd, 65536)
@@ -113,7 +103,6 @@ def _json_param(value):
 
 
 def _params(params: tuple) -> list:
-    # sql("... WHERE a = ? AND b = ?", 1, 2) and sql("...", [1, 2]) both work.
     if len(params) == 1 and isinstance(params[0], (list, tuple)):
         return list(params[0])
     return list(params)
@@ -122,8 +111,6 @@ def _params(params: tuple) -> list:
 def _db(db: str | None) -> dict:
     return {} if db is None else {"db": db}
 
-
-# --- SQL ------------------------------------------------------------------------------------
 
 def sql_rows(statement: str, *params, db: str | None = None) -> tuple[list[str], list[list]]:
     """Run one read-only statement: `(columns, rows)` with each row a list."""
@@ -149,22 +136,18 @@ def sql_value(statement: str, *params, db: str | None = None):
     return rows[0][0] if rows and rows[0] else None
 
 
-def execute(statement: str, *params, db: str | None = None, dry_run: bool = False) -> dict:
-    """Run one write (or a `;`-separated script without params) as its own atomic operation.
-
-    Returns `{"opId": ..., "dbRoot": ...}`. With `dry_run`, checks it without writing (`opId` is None).
-    """
-    with transaction(db=db, dry_run=dry_run) as tx:
+def execute(statement: str, *params, db: str | None = None) -> dict:
+    """Stage one write (or a `;`-separated script without params) for this command's fact."""
+    with transaction(db=db) as tx:
         tx.execute(statement, *params)
     return tx.result
 
 
 class Transaction:
-    """Statements and guards collected in Python, then committed as ONE signed operation."""
+    """Statements and guards collected in Python, then staged for this command's fact."""
 
-    def __init__(self, db: str | None = None, dry_run: bool = False):
+    def __init__(self, db: str | None = None):
         self.db = db
-        self.dry_run = dry_run
         self.statements: list[dict] = []
         self.preconditions: list[dict] = []
         self.postconditions: list[dict] = []
@@ -189,13 +172,13 @@ class Transaction:
             return self.result
         if not self.statements and not self.preconditions:
             raise ChronologError("sql:invalid", "the transaction has no statements")
-        request = {"statements": self.statements, "dryRun": self.dry_run, **_db(self.db)}
+        request = {"statements": self.statements, **_db(self.db)}
         if self.preconditions:
             request["preconditions"] = self.preconditions
         if self.postconditions:
             request["postconditions"] = self.postconditions
         answer = _rpc(("db", "exec"), request)
-        self.result = {"opId": answer.get("opId"), "dbRoot": answer.get("dbRoot")}
+        self.result = {"opId": answer.get("opId"), "staged": answer.get("staged", True)}
         return self.result
 
 
@@ -207,9 +190,9 @@ def _guard(statement: str, params: tuple, code: str | None) -> dict:
 
 
 @contextlib.contextmanager
-def transaction(db: str | None = None, dry_run: bool = False):
-    """`with chronolog.transaction() as tx:` commits on success; an exception inside sends nothing."""
-    tx = Transaction(db=db, dry_run=dry_run)
+def transaction(db: str | None = None):
+    """`with chronolog.transaction() as tx:` stages on success; an exception inside sends nothing."""
+    tx = Transaction(db=db)
     yield tx
     tx.commit()
 
@@ -224,41 +207,13 @@ def schema(table: str | None = None, db: str | None = None) -> list[str]:
     return [r["sql"] for r in sql(f"SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_%' ESCAPE '\\' {where} ORDER BY type DESC, name", params, db=db)]
 
 
-# --- The rest of the control plane ----------------------------------------------------------
-
 def query(topic: str, request=None):
     """Ask any topic of this machine's log (`query("vfs", {"query": "stat", "arguments": {"path": "/x"}})`)."""
     return _rpc(("log", "query"), {"topic": topic, "query": request})["value"]
 
 
-def intent() -> dict:
-    with open(_control("intent")) as f:
-        return json.loads(f.read())
-
-
 def utc() -> tuple[int, str]:
-    """The host's wall clock: `(epoch_seconds, iso8601)`."""
+    """The command's time (its fact's): `(epoch_seconds, iso8601)`."""
     with open(_control("utc")) as f:
         epoch, iso = f.read().split()
     return int(epoch), iso
-
-
-def sign(message: str, purpose: str = "guest-cli") -> dict:
-    """Have the host sign `message` (its key never enters the VM); domain-separated by `purpose`."""
-    return _rpc(("secrets", "sign"), {"message": message, "purpose": purpose})
-
-
-def effect(destination: str, payload=None) -> dict:
-    return _rpc(("effects", "submit"), {"destination": destination, "payload": payload})
-
-
-def who() -> list[dict]:
-    """Interactive sessions on this machine (from chronolog-execd)."""
-    rows = []
-    directory = "/run/chronolog/sessions"
-    with contextlib.suppress(OSError):
-        for name in sorted(os.listdir(directory)):
-            with contextlib.suppress(OSError, ValueError):
-                with open(os.path.join(directory, name)) as f:
-                    rows.append(json.load(f))
-    return rows
