@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { prepareAutomaticUserProbe } from './kernel-auto-transform.mjs'
@@ -33,7 +33,7 @@ const work = resolve(options['--work'])
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const collect = () => global.gc?.()
 const meterPath = join(resolve(options['--chronolog']), 'tools/prototypes/continuation-work.mjs')
-const ownedPaths = ['kernel-private-preemption-continuation.mjs', 'kernel-auto-host.mjs', 'kernel-auto-config.mjs',
+const ownedPaths = ['kernel-private-preemption-continuation.mjs', 'kernel-auto-host.mjs', 'kernel-auto-state.mjs', 'kernel-auto-config.mjs',
   'kernel-auto-transform.mjs', 'compiler-provenance.mjs']
 const ownedHashes = Object.fromEntries(await Promise.all(ownedPaths.map(async path => [path, hash(await readFile(new URL(path, import.meta.url)))])))
 const assertUnchanged = async () => {
@@ -53,7 +53,11 @@ const saveSeed = async name => {
   await writeFile(path, bytes)
   seeds[name] = { path, sha256: hash(bytes) }
 }
-const loadSeed = name => readFile(seeds[name].path, 'utf8')
+const loadSeed = async name => {
+  const text = await readFile(seeds[name].path, 'utf8')
+  assert.equal(hash(text), seeds[name].sha256, 'Changed predecessor checkpoint')
+  return text
+}
 const release = () => { holder.machine = null; collect() }
 const step = (configuration, allowance) => {
   const outcome = holder.machine.advance({ maxFuel: configuration.execution.policy.maxFuel, quantumFuel: allowance })
@@ -77,6 +81,7 @@ const coldStep = async (configuration, name, allowance) => {
 }
 
 try {
+  await rm(join(work, 'private-preemption-continuation-result.json'), { force: true })
   const buildBytes = await readFile(join(work, 'private-preemption-fixture-result.json'))
   const build = JSON.parse(buildBytes)
   assert.equal(build.format, 'chronolog-linux-private-preemption-fixture/v1')
@@ -99,6 +104,7 @@ try {
   }
   checkCompiler()
   const prepared = await prepareAutomaticUserProbe(work, options['--binaryen'], options['--compiler'], { fixture: 'private-preemption' })
+  assert.equal(prepared.manifest.fixture.buildResultSha256, hash(buildBytes), 'Fixture record changed during preparation')
   await assertUnchanged()
   const { createContinuationWorkMeter } = await import(pathToFileURL(meterPath).href)
   const execution = {
@@ -311,12 +317,8 @@ try {
     let text = stringifyUserProbe(damaged)
     damaged = null
     collect()
-    holder.machine = createAutomaticUserMachine(configuration, text)
+    assert.throws(() => createAutomaticUserMachine(configuration, text), /AUTOMATIC_MACHINE_SNAPSHOT_/)
     text = null
-    const failed = holder.machine.advance({ maxFuel: execution.policy.maxFuel, quantumFuel: 3072 })
-    assert.equal(failed.status, 'failed')
-    assert.equal(failed.successor, null)
-    assert.throws(() => holder.machine.snapshot(), /FAILED_NO_SUCCESSOR/)
     release()
   }
   await rejectCorrupt((_snapshot, task) => { task.frames = task.frames.filter(frame => frame.descriptor.kind !== 'preemption') })
@@ -344,6 +346,15 @@ try {
     'The disabled control must receive at least the successful reference user work')
   release()
 
+  phase = 'checking multiple targets crossed at a single paid user poll'
+  const dense = { ...configuration, execution: { ...execution, userWorkFrontiers: [1, 2, 3] } }
+  bootPrefix(dense)
+  const denseCut = step(dense, unpausedAllowance)
+  assert.deepEqual(denseCut.frontiers?.map(item => item.targetUserFuel), [1, 2, 3])
+  assert.ok(denseCut.frontiers.every(item => item.userFuel === denseCut.frontiers[0].userFuel))
+  await coldStep(dense, 'denseCut', 4096)
+  release()
+
   phase = 'exhausting the hard cap after the verified finite prefix'
   process.stderr.write(`${phase}\n`)
   const largestObserved = maximumSuccessfulTransitionFuel
@@ -362,6 +373,7 @@ try {
   assert.throws(() => holder.machine.advance({ maxFuel: hardCap, quantumFuel: 1 }), /FAILED_NO_SUCCESSOR/)
   release()
   holder.machine = createAutomaticUserMachine(hard, await loadSeed('beforeHardFailure'))
+  assert.equal(hash(holder.machine.snapshot()), seeds.beforeHardFailure.sha256, 'Retry did not restore the exact predecessor')
   step(hard, 8192)
   assert.equal(hash(await loadSeed('beforeHardFailure')), seeds.beforeHardFailure.sha256)
   release()
@@ -373,7 +385,7 @@ try {
     implementation: ownedHashes, workMeterSha256: execution.implementationSha256,
     fixtureBuildSha256: hash(buildBytes), fixtureBuild: build, compilerProvenance, prepared: prepared.manifest,
     policy: execution.policy, userWorkFrontiers: execution.userWorkFrontiers,
-    prefixSteps, reference, sequence, schedules, counterfactual,
+    prefixSteps, reference, sequence, schedules, counterfactual, denseCut: denseCut.frontiers,
     restoredTransitions, seeds: Object.fromEntries(Object.entries(seeds).map(([name, seed]) => [name, { sha256: seed.sha256 }])),
     hardFailure: { hardCap, largestObservedTransitionFuel: largestObserved, status: failure.status,
       error: failure.error, successor: failure.successor, preservedPredecessorColdRetry: true },
