@@ -13,6 +13,7 @@
 
 use crate::{chronolog_cli, coreutils, git};
 use chronolog_proc_sdk as sdk;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -230,7 +231,7 @@ impl Shell {
             return if negate { if rc == 0 { 1 } else { 0 } } else { rc };
         }
 
-        let mut cur_in = stdin.to_vec();
+        let mut cur_in = Cow::Borrowed(stdin);
         let mut final_rc = 0;
         let mut any_fail = 0;
         for (idx, stage) in stages.iter().enumerate() {
@@ -241,7 +242,7 @@ impl Shell {
                 any_fail = rc;
             }
             final_rc = rc;
-            cur_in = stage_out;
+            cur_in = Cow::Owned(stage_out);
         }
         let rc = if self.pipefail && any_fail != 0 { any_fail } else { final_rc };
         if negate { if rc == 0 { 1 } else { 0 } } else { rc }
@@ -596,19 +597,19 @@ impl Shell {
         }
 
         // Prepare input/output buffers according to redirections
-        let effective_in: Vec<u8> = if let Some((body, expand)) = heredoc_in {
+        let effective_in = if let Some((body, expand)) = heredoc_in {
             if expand {
-                self.expand_heredoc(&body, stdin, stderr).into_bytes()
+                Cow::Owned(self.expand_heredoc(&body, stdin, stderr).into_bytes())
             } else {
-                body.into_bytes()
+                Cow::Owned(body.into_bytes())
             }
         } else if let Some(ref in_file) = redir_in {
             if in_file == "/dev/null" {
-                Vec::new()
+                Cow::Borrowed(&[][..])
             } else {
                 let abs = coreutils::resolve_path(&self.cwd, in_file);
                 match fs::read(&abs) {
-                    Ok(b) => b,
+                    Ok(b) => Cow::Owned(b),
                     Err(e) => {
                         let _ = writeln!(stderr, "sh: {in_file}: {e}");
                         return 1;
@@ -616,7 +617,7 @@ impl Shell {
                 }
             }
         } else {
-            stdin.to_vec()
+            Cow::Borrowed(stdin)
         };
 
         let mut local_out = Vec::new();
@@ -628,9 +629,14 @@ impl Shell {
             saved_env.push((k.clone(), self.env.insert(k.clone(), v.clone())));
         }
 
-        let cmd = argv[0].clone();
-        let args = &argv[1..];
-        let rc = self.dispatch(&cmd, args, &effective_in, &mut local_out, &mut local_err);
+        // Most commands can append directly to the next pipeline buffer.
+        // Only isolate outputs that will be redirected or combined.
+        let direct = redir_out.is_none() && redir_err.is_none() && !out_to_err && !err_to_out;
+        let rc = if direct {
+            self.dispatch(&argv[0], &argv[1..], &effective_in, stdout, stderr)
+        } else {
+            self.dispatch(&argv[0], &argv[1..], &effective_in, &mut local_out, &mut local_err)
+        };
 
         // Restore prefix env assignments
         for (k, prev) in saved_env {
@@ -639,6 +645,8 @@ impl Shell {
                 None => { self.env.remove(&k); }
             }
         }
+
+        if direct { return rc; }
 
         // Route stdout/stderr according to redirections
         if err_to_out {

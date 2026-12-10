@@ -275,6 +275,10 @@ fn cmd_cat(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stder
             files.push(a.clone());
         }
     }
+    if !number && files.is_empty() {
+        stdout.extend_from_slice(stdin);
+        return 0;
+    }
     let data = match read_inputs(&files, cwd, stdin, stderr, "cat") {
         Ok(b) => b,
         Err(rc) => return rc,
@@ -619,17 +623,20 @@ fn cmd_wc(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr
         show_w = true;
         show_c = true;
     }
-    let data = match read_inputs(&files, cwd, stdin, stderr, "wc") {
-        Ok(b) => b,
-        Err(rc) => return rc,
+    let contents;
+    let data = if files.is_empty() {
+        stdin
+    } else {
+        contents = match read_inputs(&files, cwd, stdin, stderr, "wc") {
+            Ok(b) => b,
+            Err(rc) => return rc,
+        };
+        &contents[..]
     };
-    let lines = data.iter().filter(|&&b| b == b'\n').count();
-    let words = String::from_utf8_lossy(&data).split_whitespace().count();
-    let bytes = data.len();
     let mut parts = Vec::new();
-    if show_l { parts.push(lines.to_string()); }
-    if show_w { parts.push(words.to_string()); }
-    if show_c { parts.push(bytes.to_string()); }
+    if show_l { parts.push(data.iter().filter(|&&b| b == b'\n').count().to_string()); }
+    if show_w { parts.push(String::from_utf8_lossy(data).split_whitespace().count().to_string()); }
+    if show_c { parts.push(data.len().to_string()); }
     let _ = writeln!(stdout, "{}", parts.join(" "));
     0
 }
