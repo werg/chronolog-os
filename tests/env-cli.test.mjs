@@ -52,7 +52,7 @@ test('resolve unrevoked range with provenance and count each trusted auditor onc
     logId: 'log:core', cas, sync: async () => { syncs++ },
     query: async (topic, { query, arguments: { name, version } }) => {
       if (query === 'versions') return ['1.0.0', '1.10.0', '1.2.9', '1.9.0', '2.0.0'].map(v =>
-        ({ version: v, runtime, name, revoked: v === '1.10.0' }))
+        ({ version: v, runtime, name, pkgRef: ref, drvRef, revoked: v === '1.10.0' }))
       return { name, version, publisher: 'p', runtime, pkgRef: ref, drvRef, attestations: [audit, audit] }
     },
   }
@@ -141,4 +141,26 @@ test('host-only OCI routes preserve content and lock provenance for both import 
     route.repository = invalid
     await assert.rejects(lock(), /OCI_MIRROR_INVALID/)
   }
+})
+
+test('channel ranges recheck the selected package and derivation across registry pages', async () => {
+  const cas = store()
+  const { ref: pkgRef } = await importLibraryTreeToCas(cas, { name: 'lib', files: { module: '1' } })
+  const drvRef = 'cas:sha256-' + 'd'.repeat(64)
+  const release = { name: 'lib', version: '1.999.0', pkgRef, drvRef, runtime: 'wasi-proc-v3', publisher: 'p' }
+  const versions = [...Array.from({ length: 100 }, (_, i) => '1.' + i + '.0'), release.version].sort()
+  const manifest = { format, packages: { lib: 'core:lib@^1' } }
+  const lock = entry => lockEnv(manifest, {
+    cas: store(),
+    channels: { core: { cas, query: async (topic, { query, arguments: args }) => {
+      if (query === 'versions') return versions.filter(v => v > args.after).slice(0, args.limit)
+        .map(version => ({ ...release, version, revoked: false }))
+      assert.equal(args.version, release.version)
+      return entry
+    } } },
+  })
+  assert.equal((await lock(release)).packages.lib.ref, pkgRef)
+  await assert.rejects(lock(null), /ENV_RELEASE_MISMATCH/)
+  await assert.rejects(lock({ ...release, pkgRef: drvRef }), /ENV_RELEASE_MISMATCH/)
+  await assert.rejects(lock({ ...release, drvRef: null }), /ENV_RELEASE_MISMATCH/)
 })
