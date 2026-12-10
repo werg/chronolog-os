@@ -64,6 +64,20 @@ Width or height preserves aspect ratio. The input SVG and each font file
 are individually capped at 8 MiB. The output is capped at 8,388,608 pixels.
 Fuel, memory, and VFS limits in the selected runtime still apply.
 
+## DOT diagrams with Graphviz
+
+Use `nix build .#dot`, or run `node scripts/build-dot.mjs` with Node 24,
+Python 3, curl and the locked npm dependencies. For offline use pass
+the pinned wasi-graphviz v0.1.7 `graphviz.wasm` as the sole argument.
+The command reads up to 1 MiB of DOT on stdin and writes SVG on stdout.
+
+```sh
+echo 'digraph { source -> report }' | dot -Tsvg > chart.svg
+```
+
+Keep `dot.lib.zip` with the executable. The included notices identify
+Graphviz 16.1.3, its WASI adapter, their source trees and license.
+
 ## JavaScript, TypeScript, JSON and CSS with Biome
 
 The CLI uses Biome 0.5.7 parsers and formatters on explicit UTF-8 files
@@ -131,9 +145,11 @@ Pass `--archive local.tgz` to use the same build offline. The compiler and
 linker come from the upstream Preview 1 multi-call executable. The Zig
 driver is built here. The upstream JS component runtime is unused.
 
-Install the driver as `cc`, the compiler as `llvm`, and attach the
-unpacked `cc.lib.zip` files to the driver's immutable `libRoot`. Both
-mount names matter. The compiler is about 71 MiB before compression, so
+Install the driver as `cc` and the compiler as `llvm`. Attach each
+unpacked library to its own immutable `libRoot`. The `cc.lib.zip` archive
+contains the sysroot and notices. Both that archive and `llvm.lib.zip`
+include `THIRD_PARTY_NOTICES.txt` for independently distributed packages.
+Both mount names matter. The compiler is about 71 MiB before compression, so
 it only belongs in an opt-in environment. Commands run under the normal
 guest fuel, memory and VFS limits. C++ headers can consume significant
 fuel. The driver supports one translation unit, C or C++ based on the

@@ -10,13 +10,15 @@ let
 in pkgs.runCommand "chronolog-cc" {
   nativeBuildInputs = [ pkgs.python3 pkgs.gnutar pkgs.xz ];
 } ''
-  mkdir -p scripts packages/specialty/cc "$TMPDIR/zig"
+  mkdir -p scripts packages/specialty/cc packages/specialty/notices "$TMPDIR/zig"
   cp ${../../../scripts/build-cc.py} scripts/build-cc.py
+  cp ${../../../scripts/package_notices.py} scripts/package_notices.py
+  cp ${../notices/llvm.txt} packages/specialty/notices/llvm.txt
   cp ${./main.zig} packages/specialty/cc/main.zig
   tar -xJf ${zig} -C "$TMPDIR/zig" --strip-components=1
   export ZIG="$TMPDIR/zig/zig"
   export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global"
   export ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
   python3 scripts/build-cc.py --archive ${compiler} --output "$out"
-  (cd "$out" && sha256sum cc.wasm llvm.wasm cc.lib.zip > SHA256SUMS)
+  (cd "$out" && sha256sum cc.wasm llvm.wasm cc.lib.zip llvm.lib.zip > SHA256SUMS)
 ''

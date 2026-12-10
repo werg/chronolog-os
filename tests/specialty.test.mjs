@@ -6,6 +6,7 @@ import test from 'node:test'
 import { relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
+import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
 import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.mjs'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
@@ -37,7 +38,9 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
     const name = 'dev'
     await createOs(app, { name, maxFuel: pkgName === 'typst' ? 2_000_000_000 : undefined })
     const root = new URL('./' + pkgName + '-lib/', path)
-    const libFiles = existsSync(root) ? Object.fromEntries(readdirSync(root, { recursive: true, withFileTypes: true })
+    const libFiles = pkgName === 'dot'
+      ? extractZipEntries(readFileSync(new URL('./dot.lib.zip', path)))
+      : existsSync(root) ? Object.fromEntries(readdirSync(root, { recursive: true, withFileTypes: true })
       .filter(item => item.isFile()).map(item => {
         const file = resolve(item.parentPath, item.name)
         return [relative(fileURLToPath(root), file).split(sep).join('/'), readFileSync(file)]
@@ -66,6 +69,9 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
       await installOsPackageFromVfs(app, build)
       assert.equal(await run('hello'), 'Hello from C\n')
     } else if (pkgName === 'dot') {
+      const notice = await run('cat /pkg/dot/lib/THIRD_PARTY_NOTICES.txt')
+      assert.match(notice, /Eclipse Public License - v 2\.0/u)
+      assert.match(notice, /graphviz\/graphviz\/-\/tree\/16\.1\.3/u)
       const cmd = "echo 'digraph { app -> gateway }' | dot -Tsvg"
       const svg = await run(cmd)
       assert.match(svg, /<svg/u)

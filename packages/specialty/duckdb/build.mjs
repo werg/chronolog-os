@@ -57,7 +57,7 @@ async function compile() {
   const sysroot = join(work, 'sysroot')
   const sdk = join(artifacts, 'cc.lib.zip')
   // CI supplies the independently verified SDK digest across zlib versions.
-  checked(sdk, process.env.DUCKDB_SDK_SHA256 ?? '70b988a8866ba4ab6c0a185c04fe0ceadff03d46c9761b4170c879636ba9fd9c')
+  checked(sdk, process.env.DUCKDB_SDK_SHA256 ?? '50e04cfc32b73e822b47da42d94658dd32b130526bcba7ec36097adbaa842e3b')
   execFileSync('unzip', ['-q', sdk, '-d', sysroot])
   function invoke(args) {
     const wasi = new WASI({ version: 'preview1', returnOnExit: true, args, env: { PWD: '/mnt' },

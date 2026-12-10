@@ -12,6 +12,8 @@ import tempfile
 import urllib.request
 import zipfile
 
+from package_notices import add_notices, write_notices
+
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "packages" / "specialty"
 URL = "https://registry.npmjs.org/@yowasp/clang/-/clang-22.0.0-git20695-13.tgz"
@@ -22,6 +24,7 @@ def sysroot(archive: bytes, dest: Path):
     # No host paths, permissions, timestamps or platform-specific resource files.
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as resources, \
             zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as output:
+        add_notices(output, "llvm")
         names = set()
         for item in sorted(resources, key=lambda entry: entry.name):
             if item.isdir():
@@ -64,7 +67,8 @@ def build():
             # wrappers would create a second host environment in the guest.
             (work / "llvm.wasm").write_bytes(package.extractfile("package/gen/llvm.core.wasm").read())
             sysroot(package.extractfile("package/gen/llvm-resources.tar").read(), work / "cc.lib.zip")
-        for file in ("cc.wasm", "llvm.wasm", "cc.lib.zip"):
+        write_notices(work, "llvm")
+        for file in ("cc.wasm", "llvm.wasm", "cc.lib.zip", "llvm.lib.zip"):
             (work / file).replace(args.output / file)
             print(hashlib.sha256((args.output / file).read_bytes()).hexdigest(), file, sep="  ")
 

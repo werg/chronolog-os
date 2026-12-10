@@ -20,9 +20,13 @@ test('cc uses guest Clang and LLD to build runnable WASI commands from C and C++
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const packages = {}
   for (const name of ['llvm', 'cc']) {
+    const libFiles = extractZipEntries(readFileSync(path(name + '.lib.zip')))
+    const notices = Buffer.from(libFiles['THIRD_PARTY_NOTICES.txt']).toString()
+    assert.match(notices, /Apache License/u)
+    assert.match(notices, /musl as a whole/u)
     const pkg = await putWasiToolPackage(cas, {
       name, wasmBytes: readFileSync(path(name + '.wasm')),
-      libFiles: name === 'cc' ? extractZipEntries(readFileSync(path('cc.lib.zip'))) : null,
+      libFiles,
     })
     packages[name] = pkg.ref
   }
