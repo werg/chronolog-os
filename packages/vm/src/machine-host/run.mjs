@@ -166,3 +166,80 @@ export function runCommand({ machine, drive, users = [], log = null, device = nu
   if (user) result.user = user
   return { result, device: { ninep: server.exportState(), nextPort }, cycles: (last?.cycles ?? start) - start, users: server.users.reads }
 }
+
+/** What the image's init prints on the console once Alpine is up and `chronolog-execd` is starting. */
+export const READY_MARKER = 'CHRONOLOG_ALPINE_READY'
+/** Guest cycles between attempts to reach `chronolog-execd` while it is still binding its port. */
+const EXECD_RETRY_CYCLES = 20_000_000
+const CONSOLE_KEPT = 8192
+
+/**
+ * Boot a fresh machine (opened with `open({ boot })`) to the point every command starts from: Linux
+ * up, the drive mounted, `chronolog-execd` answering. Steps it, serving 9P from the drive and
+ * refusing vsock connections, until the console says `READY_MARKER`; then asks execd for a ping,
+ * again every `EXECD_RETRY_CYCLES` until it answers; then runs on to the first quiet moment, so
+ * the checkpoint is idle. Deterministic like a command: guest time moves only by its own cycles.
+ * Returns `{ result, device, cycles, users }` (`result.stdout`: the console's last bytes) or
+ * `{ rejected, cycles, console }`.
+ */
+export function bootMachine({ machine, drive, users = [], log = null, timeMs, maxCycles }) {
+  const server = new NinePServer({ drive, timeMs, state: null, users, log })
+  let nextPort = FIRST_PORT
+  const rx = []
+  const send = pkt => { rx.push(pkt) }
+  let call = null
+  let callAt = 0
+  let console = ''
+  let ready = false
+  const start = machine.step(0, 0).cycles
+  let last = null
+  const used = () => (last?.cycles ?? start) - start
+  for (;;) {
+    while (rx.length > 0) machine.vsockPush(rx.shift())
+    const out = machine.uart()
+    if (out.byteLength > 0) {
+      console = (console + utf8Decode(out)).slice(-CONSOLE_KEPT)
+      if (!ready && console.includes(READY_MARKER)) ready = true
+    }
+    if (ready) {
+      const now = last?.cycles ?? start
+      if (call !== null && call.done && !call.error && call.answer?.ok) {
+        if (last !== null && last.kind === 'wfi' && rx.length === 0) break
+      } else if (call === null || (call.done && now - callAt >= EXECD_RETRY_CYCLES) || (!call.done && now - callAt >= 4 * EXECD_RETRY_CYCLES)) {
+        call = new ExecCall({ localPort: nextPort, request: { op: 'ping' }, send })
+        callAt = now
+        nextPort += 1
+      }
+    }
+    if (used() >= maxCycles) return { rejected: ready ? 'execd_unreachable' : 'boot_out_of_fuel', cycles: used(), console }
+    let advance = 0
+    if (last !== null && last.kind === 'wfi') {
+      const wake = last.wakeAtMtime
+      advance = wake !== null && wake !== undefined && wake > last.mtime ? wake : last.mtime + IDLE_TICK
+    }
+    const res = machine.step(Math.min(STEP_CYCLES, maxCycles - used()), advance)
+    last = res
+    if (res.kind === 'virtioMmio9p') {
+      machine.complete9p(server.handleFrame(machine.read9p()))
+      last = { ...res, kind: 'io' }
+    } else if (res.kind === 'virtioMmioVsock') {
+      for (const raw of machine.vsockDrain()) {
+        const p = decodeVsock(raw)
+        if (p === null || p.type !== 1) continue
+        if (call !== null && p.dstPort === call.localPort && p.srcPort === 2000 && !call.done) call.onPacket(p)
+        else if (call === null || p.dstPort !== call.localPort) refuse(p, send)
+      }
+      last = { ...res, kind: 'io' }
+    } else if (res.kind === 'halted' || res.kind === 'fatal') {
+      return { rejected: `boot_${res.kind}`, cycles: used(), console }
+    }
+  }
+  const code = server.flush()
+  if (code !== null) return { rejected: `drive:${code}`, cycles: used(), console }
+  return {
+    result: { exitCode: 0, stdout: console, stderr: '' },
+    device: { ninep: server.exportState(), nextPort },
+    cycles: used(),
+    users: server.users.reads,
+  }
+}

@@ -2,8 +2,11 @@
 //! (`machine-host/vm-topic.mjs`). It sleeps as state and wakes only for a command, which every
 //! replica folds: from the submitter's attestation when it trusts the submitter, or by running it.
 //!
-//!   const m = await createMachine(app, { name: 'build', checkpointRoot })   // a booted machine's checkpoint
+//!   const m = await createMachine(app, { name: 'build' })                    // Linux booted in a derivation
 //!   const r = await runOnMachine(app, { name: 'build', cmd: 'make test' })   // { operationId, result }
+//!
+//! Linux runs only in these derivations: the image itself is made by one (`boot`), from the kernel
+//! and initrd in the content store.
 //!
 //! A command runs on the machine's image as the signer's own account and reads and writes the
 //! shared drive; `session` continues a computation in memory (see `vm-topic.mjs`). Who a device
@@ -17,13 +20,11 @@ import {
   seedStandardModules, seedStandardPackages,
 } from '@chronolog/materializer'
 import { MerklePageFile, putPackageDag } from '@chronolog/records'
-import { getCasBlob, readMachineCheckpoint } from '../../riscv-core/ts/index.mjs'
+import { encodeBootBundle, linuxBootArtifacts } from '../../riscv-core/ts/boot.mjs'
 import { REACTOR_WASM_PATH } from '../../riscv-core/ts/reactor.mjs'
-import { fromBridgeState } from './machine-host/server.mjs'
 
 const HOST_DIR = resolve(import.meta.dirname, 'machine-host')
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
-const FIRST_PORT = 40_000
 const MACHINE_RAM_BYTES = 1 << 30
 const MACHINE_FUEL = 1_000_000_000
 
@@ -34,23 +35,26 @@ export function machineTopic(name) {
 }
 
 /**
- * A machine checkpoint (`TendrilMachine.checkpoint().checkpointRoot`) as the state a shared machine
- * starts from (`chronolog-machine/v1`): its device snapshot as a page file, its RAM pages, and the
- * 9P server's open files.
+ * The boot bundle of the Linux this checkout builds (`artifacts/linux`, `npm run build:linux:*` and
+ * `build:alpine:*`): firmware, kernel, initrd and arguments, as the `boot` command takes them.
+ * Returns `{ bytes, profile }`.
  */
-export async function machineFromCheckpoint(cas, checkpointRoot) {
-  const manifest = await readMachineCheckpoint({ cas, checkpointRoot })
-  const snap = await getCasBlob(cas, manifest.deviceSnapRoot)
-  const file = new MerklePageFile({ dbRoot: null, cas, partition: 'public', pageSize: 65536, onMissingCas: h => { throw new Error(`VM_CHECKPOINT_MISSING:${h}`) } })
-  file.writeFrom(0, snap)
-  return {
-    format: 'chronolog-machine/v1',
-    snapshot: `cas:sha256-${file.commit()}`,
-    ramRoot: `cas:sha256-${manifest.ramRoot}`,
-    ramSize: manifest.ramSize,
-    profile: 1,
-    device: { ninep: fromBridgeState(manifest.bridgeState, h => Buffer.from(h, 'hex').toString('base64')), nextPort: FIRST_PORT },
-  }
+export function linuxBootBundle({ arch = 'riscv64', linuxDir = undefined, initrdFile = null, bootargs = null } = {}) {
+  const a = linuxBootArtifacts({ arch, linuxDir, initrdFile })
+  const bytes = encodeBootBundle({
+    fwJump: a.fwPath ? new Uint8Array(readFileSync(a.fwPath)) : new Uint8Array(0),
+    kernelImage: new Uint8Array(readFileSync(a.imgPath)),
+    initrd: new Uint8Array(readFileSync(a.initrdPath)),
+    bootargs: bootargs ?? a.bootargs,
+  })
+  return { bytes, profile: a.profileId }
+}
+
+/** A boot bundle as the page file `boot` reads (`cas:sha256-` reference). */
+export async function putBootBundle(cas, bytes) {
+  const file = new MerklePageFile({ dbRoot: null, cas, partition: 'public', pageSize: 65536, onMissingCas: h => { throw new Error(`VM_BOOT_BUNDLE_MISSING:${h}`) } })
+  file.writeFrom(0, bytes)
+  return `cas:sha256-${file.commit()}`
 }
 
 const installed = new WeakMap()
@@ -83,9 +87,9 @@ export function installMachineHost(cas) {
   return done
 }
 
-/** The `vm/<name>` topic's state as a binding starts it: `machine` (`chronolog-machine/v1`) is the image. */
+/** The `vm/<name>` topic's state as a binding starts it: `machine` (`chronolog-machine/v1`) is the image; null until `boot` makes one. */
 export function vmTopicState(machine, { drive = 'vfs' } = {}) {
-  if (machine?.format !== 'chronolog-machine/v1') throw new Error('VM_MACHINE_INVALID')
+  if (machine !== null && machine?.format !== 'chronolog-machine/v1') throw new Error('VM_MACHINE_INVALID')
   return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: 1001, sessions: {}, commands: 0, results: [], driveOutput: null, staged: null }
 }
 
@@ -112,24 +116,41 @@ export function vmTopicConfig(descriptor, { owners = null, claimedAccounts = fal
 }
 
 /**
- * Bind and start the shared machine `name` from a booted machine's checkpoint. The topic lives in
- * the drive's domain (`domain`, `drive`), so a command and its drive writes are one atomic fact.
- * The machine is the binding's initial state; the binding declares what it names (descriptor,
- * emulator, host, the machine's pages), and the session publishes it with it. `owners` gates every
- * command (`vmTopicConfig`).
+ * Bind the shared machine `name` and make its image: the topic lives in the drive's domain
+ * (`domain`, `drive`), so a command and its drive writes are one atomic fact; then a `boot` command
+ * (an administrator's) boots `boot` (`linuxBootBundle()` by default) in a derivation this device
+ * runs and attests. The binding declares what it names (descriptor, emulator, host), and the boot's
+ * fact its bundle. `owners` gates every command (`vmTopicConfig`).
  */
-export async function createMachine(app, { name, checkpointRoot, domain = 'os', drive = 'vfs', owners = null, claimedAccounts = false, accountsFrom = null }) {
+export async function createMachine(app, { name, boot = null, ramSize = 256 * 1024 * 1024, domain = 'os', drive = 'vfs', owners = null, claimedAccounts = false, accountsFrom = null }) {
   const topic = machineTopic(name)
   const { descriptor, module, imports } = await installMachineHost(app.cas)
-  const machine = await machineFromCheckpoint(app.cas, checkpointRoot)
   const bound = await app.session.bindTopic({
     domain, topic, module, imports,
     config: vmTopicConfig(descriptor, { owners, claimedAccounts, accountsFrom }),
-    initialState: vmTopicState(machine, { drive }),
+    initialState: vmTopicState(null, { drive }),
   })
   if (!bound.ok) throw new Error(`VM_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
-  await app.sync()
+  await bootMachine(app, { name, boot, ramSize })
   return { topic, state: await app.query(topic, null) }
+}
+
+/**
+ * Make (or remake) the shared machine `name`'s image by booting `boot` (`{ bytes, profile }`, as
+ * `linuxBootBundle` gives it) in a derivation. Every session ends. An administrator's.
+ */
+export async function bootMachine(app, { name, boot = null, ramSize = 256 * 1024 * 1024, maxCycles = null }) {
+  const topic = machineTopic(name)
+  const { bytes, profile } = boot ?? linuxBootBundle()
+  const bundle = await putBootBundle(app.cas, bytes)
+  const op = await app.submit({
+    updates: [{ topic, command: 'boot', input: { bundle, ramSize, profile, ...(maxCycles !== null ? { maxCycles } : {}) } }],
+    content: [bundle.slice('cas:sha256-'.length)],
+    attest: true,
+  })
+  const done = await op.materialized()
+  if (done.outcome !== 'accepted') throw new Error(`VM_BOOT_FAILED:${done.rejectionCode ?? 'refused'}`)
+  await app.sync()
 }
 
 /**

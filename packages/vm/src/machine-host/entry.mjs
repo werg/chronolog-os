@@ -11,6 +11,11 @@
 //!   writes it staged for other topics (`writes`, only of `inputs.writes`), or `{ rejected }`; `reads`
 //!   is what it read of the drive, which users it looked up, and what it asked the log (the
 //!   descriptor `queriesLog`: `ctx.query` is the asking reducer's view, see `log-port.mjs`).
+//! - `derive({ inputs: { boot: { bundle, ramSize?, profile? }, ... } })`: make a machine instead of
+//!   restoring one: boot the bundle (firmware, kernel, initrd, arguments; a page file in the store)
+//!   on a fresh machine until Linux is up with the drive mounted and `chronolog-execd` answering
+//!   (`bootMachine`), and give that machine as the output. How every image is made: Linux never
+//!   runs anywhere but in a derivation.
 //! - `query(context, { query: 'valid', reads })`: whether a context agrees with everything a run
 //!   read, so the run's output is what running it in that context gives.
 
@@ -18,7 +23,7 @@ import { open } from 'chronolog:machine'
 import { sha256 } from 'chronolog:crypto'
 import { vfsComponent } from 'chronolog/vfs'
 import { Drive, readsHold } from './drive.mjs'
-import { runCommand } from './run.mjs'
+import { bootMachine, runCommand } from './run.mjs'
 import { userReadsHold } from './server.mjs'
 import { LogPort, logReadsHold } from './log-port.mjs'
 
@@ -27,6 +32,7 @@ const digest = s => sha256(s)
 
 /** One machine command (see the module comment). */
 export function runMachine({ inputs, context, emulator }, ctx) {
+  if (inputs.boot) return bootImage({ inputs, context, emulator }, ctx)
   const from = inputs.machine
   const m = open({ emulator, snapshot: from.snapshot, ramRoot: from.ramRoot, ramSize: from.ramSize, profile: from.profile ?? 1 })
   try {
@@ -42,6 +48,32 @@ export function runMachine({ inputs, context, emulator }, ctx) {
         result: out.result,
         commands: drive.commands,
         writes: log.staged,
+        cycles: out.cycles,
+      },
+      reads,
+    }
+  } finally {
+    m.close()
+  }
+}
+
+/** A fresh machine booted from `inputs.boot` (see the module comment). */
+function bootImage({ inputs, context, emulator }, ctx) {
+  const { bundle, ramSize = 256 * 1024 * 1024, profile = 1 } = inputs.boot
+  const m = open({ emulator, boot: bundle, ramSize, profile })
+  try {
+    const drive = new Drive({ vfs: vfsComponent, state: context.drive, digest, author: inputs.author, timeMs: inputs.timeMs, opId: inputs.opId })
+    const log = new LogPort({ query: (topic, input) => ctx.query(topic, input), writes: [], digest })
+    const out = bootMachine({ machine: m, drive, users: context.users, log, timeMs: inputs.timeMs, maxCycles: inputs.maxCycles })
+    const reads = { ...drive.readSet(), users: out.users ?? [], log: log.reads }
+    if (out.rejected !== undefined) return { output: { rejected: out.rejected, cycles: out.cycles, console: out.console }, reads }
+    const roots = m.checkpoint()
+    return {
+      output: {
+        machine: { format: MACHINE_STATE_FORMAT, snapshot: roots.snapshot, ramRoot: roots.ramRoot, ramSize, profile, device: out.device },
+        result: out.result,
+        commands: drive.commands,
+        writes: {},
         cycles: out.cycles,
       },
       reads,
