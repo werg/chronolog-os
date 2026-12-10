@@ -1,7 +1,7 @@
 import { QuickJsSandbox } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogApplicationSession, LogService, LogSession } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
-import { bindOsTopics, getSqliteDriver } from '../packages/os-runtime/src/db.mjs'
+import { bindOsTopics, osBuiltins } from '../packages/os-runtime/src/db.mjs'
 
 const TEST_TOPICS = ['vfs', 'proc/1', 'proc/2', 'db']
 
@@ -17,7 +17,7 @@ export async function createOsTestSession({ host: existingHost, identity: existi
     })
 
     const setupCas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-    const sandbox = new QuickJsSandbox({ sqliteDriver: await getSqliteDriver() })
+    const sandbox = new QuickJsSandbox({ builtins: osBuiltins() })
     const setup = new LogSession({
       logId: genesis.logId,
       identity,
@@ -36,7 +36,7 @@ export async function createOsTestSession({ host: existingHost, identity: existi
     host,
     store: new MemoryBytesStore(),
     syncIntervalMs: 0,
-    sqliteDriver: await getSqliteDriver(),
+    builtins: osBuiltins(),
   })
   await app.sync()
   return { host, identity, genesis, app }

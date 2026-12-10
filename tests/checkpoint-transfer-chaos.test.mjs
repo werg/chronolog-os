@@ -151,7 +151,8 @@ for (const profile of ['rv64gc-lp64d', 'aarch64']) {
         const victim = rng.pick(leaves)
         const [key] = (await dstBytes.keys()).filter(k => k.endsWith(victim))
         const rotten = Uint8Array.from(await dstBytes.get(key))
-        rotten[rotten.length - 1 - rng.int(PAGE)] ^= 1 << rng.int(8)
+        // The store may hold the page compressed (a body shorter than the page): rot any byte of it
+        rotten[rng.int(rotten.length)] ^= 1 << rng.int(8)
         await dstBytes.put(key, rotten)
         const cold = new ContentAddressedStore({ store: dstBytes })
         const d = await newJet()

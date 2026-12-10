@@ -8,7 +8,7 @@
 //! Errors are `SqlError`s with a short `code` and SQLite's own message.
 
 import { seedStandardModules } from '@chronolog/materializer'
-import { createSqliteCasDriver } from '@chronolog/peer-session/log-service'
+import { createBuiltinRuntime, machineProvider, sqliteProvider } from '@chronolog/peer-session/log-service'
 
 export const DEFAULT_SQL_TOPIC = 'db'
 
@@ -25,11 +25,14 @@ export function osTopicModule(topic) {
   throw new Error(`OS_TOPIC_UNKNOWN:${topic} (expected vfs, proc/<pid>, db or db/<name>)`)
 }
 
-let driverPromise = null
-/** One SQLite-CAS driver per process (the WASM compiles once, about 20 ms). */
-export function getSqliteDriver() {
-  driverPromise ??= createSqliteCasDriver()
-  return driverPromise
+let builtins = null
+/**
+ * The process's heavy builtins (`chronolog:sqlite`, `chronolog:machine`): one runtime, so each loads
+ * and compiles once, the first time a call needs it. Give it to every sandbox (`QuickJsSandbox({ builtins })`).
+ */
+export function osBuiltins() {
+  builtins ??= createBuiltinRuntime({ providers: [sqliteProvider(), machineProvider()] })
+  return builtins
 }
 
 /** Bind every topic to its standard module through a `LogSession` that may bind (the log's creator). */
