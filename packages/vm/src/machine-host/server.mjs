@@ -1,6 +1,6 @@
 //! The machine's 9P2000.L file server over a `Drive`, synchronous, for a folded machine command.
 //!
-//! The same model as the live bridge (`virtio-9p/src/bridge.mjs`): writes stage in an overlay that
+//! Writes stage in an overlay that
 //! is applied to the drive as vfs commands when the command ends (or before a directory rename,
 //! which the vfs component performs itself); reads come from the overlay, else from the drive as
 //! the command found it. Open-unlinked files (orphans), fids and locks outlive the command: they are

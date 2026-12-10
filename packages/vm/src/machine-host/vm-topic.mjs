@@ -67,7 +67,7 @@
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
 
-/** The principal a guest account records for an id (packages/sandbox `guestPrincipal`). */
+/** The principal a Linux user records for an id: the id when Linux can store it, else its hash. */
 export function guestPrincipal(id) {
   const text = String(id)
   return /^[A-Za-z0-9_.-]{1,128}$/u.test(text) ? text : `sha256-${sha256(text)}`

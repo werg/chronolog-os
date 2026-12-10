@@ -1,7 +1,7 @@
 //! SQL as text, with no dependencies: what a database answer looks like to a person or a program
 //! (`renderRows`), which statements only read (`isReadStatement`), and SQLite's errors as short codes
-//! (`SqlError`, `sqlErrorFrom`). The host's `/chronolog/db/*` files (live machines, `os-runtime/db.mjs`)
-//! and a shared machine's (`server.mjs`, inside the machine host) answer through it alike.
+//! (`SqlError`, `sqlErrorFrom`). The host's SQL helpers (`os-runtime/db.mjs`) and a shared machine's
+//! `/chronolog/db/*` files (`log-port.mjs`, inside the machine host) answer through it alike.
 
 export class SqlError extends Error {
   constructor(code, message) {

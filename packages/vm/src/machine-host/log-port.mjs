@@ -10,8 +10,7 @@
 //!   keeps them for its fact, whose `applyFrom` part on each topic applies them, all or none. A
 //!   command writes only the topics it declares (`writes`), since each needs its part in the fact.
 //!   A read of a topic after this command wrote it is refused: it would not see the write.
-//! - Everything a live machine has besides (signing, effects, live messages, other machines) is
-//!   refused with `chronolog:not_in_a_run`: a command's output may depend on nothing else.
+//! A command's output depends on nothing else: there are no other control files.
 
 import { utf8Decode, utf8Encode } from './bytes.mjs'
 import { isReadStatement, renderRows, ROW_FORMATS, SqlError, sqlErrorFrom } from './sql-text.mjs'
@@ -20,11 +19,6 @@ import { isReadStatement, renderRows, ROW_FORMATS, SqlError, sqlErrorFrom } from
 export const CONTROL_FILES = Object.freeze({
   log: ['query'],
   db: ['exec', 'query', 'sql'],
-  secrets: ['sign'],
-  effects: ['submit'],
-  ipc: ['done', 'push', 'recv', 'send', 'take'],
-  vm: ['request', 'result'],
-  svc: ['list', 'offer', 'withdraw'],
 })
 
 export const isControlPath = path => {
@@ -93,9 +87,7 @@ export class LogPort {
       if (out.error !== undefined) return refusal(out.error.includes('UNKNOWN_TOPIC') ? 'UNKNOWN_TOPIC' : 'QUERY_FAILED', out.error)
       return reply({ ok: true, value: out.value })
     }
-    if (path.startsWith('/chronolog/db/')) return this.#sql(path, req)
-    const what = path.slice('/chronolog/'.length)
-    return refusal('chronolog:not_in_a_run', `${what} is a live machine's: a shared machine's command reads the log (query, sql) and writes the topics it declares`)
+    return this.#sql(path, req)
   }
 
   #sql(path, req) {

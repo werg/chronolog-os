@@ -17,7 +17,7 @@ import { NinePServer } from './server.mjs'
  * (GECOS `chronolog=`) in `/etc/passwd` (in the shared group, home `/home/<user>`), and nobody else
  * holds their names or uids. A folded run lists only its own user: the machine's other users are
  * looked up through `chronolog nscd`, one at a time, so a command depends only on those it looks
- * up. A live machine may list them all. With the drive mounted at /mnt, `/home` is the drive's (a bind mount), so homes outlive
+ * up. With the drive mounted at /mnt, `/home` is the drive's (a bind mount), so homes outlive
  * the run; the user's own home is made when it has none.
  */
 export const USERS_SCRIPT = `set -e
