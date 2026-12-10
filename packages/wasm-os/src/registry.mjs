@@ -26,6 +26,7 @@ export async function putWasiToolPackage(cas, {
   libRoot = null,
   env = null,
   description = null,
+  schema = null,
 } = {}) {
   const entryPath = `bin/${binName ?? name}.wasm`
   let binRef = wasmRef
@@ -49,6 +50,7 @@ export async function putWasiToolPackage(cas, {
       bin: { [binName ?? name]: entryPath },
       ...(resolvedLibRoot !== null ? { libRoot: resolvedLibRoot } : {}),
       ...(env !== null && Object.keys(env).length > 0 ? { env } : {}),
+      ...(schema !== null ? { schema } : {}),
       ...(description !== null ? { description } : {}),
     },
   }, 'public')
@@ -102,6 +104,7 @@ export async function publishRegistryPackage(app, {
       libRoot,
       env,
       description: description || null,
+      schema,
     })
     resolvedPkgRef = stored.ref
   }
