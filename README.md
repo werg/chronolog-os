@@ -150,6 +150,13 @@ can advance multiple deterministic steps. Each checkpoint can be restored on a
 fresh executor. This profile covers a pinned workload; the existing RISC-V
 and ARM guests still provide general Linux compatibility.
 
+The [signed reentry test](docs/WASM_NATIVE_REENTRY_REDUCER.md) starts at two
+difficult cuts, inside nested signal handlers and between installing a new
+executable and unwinding the old image. It checks one authorized transition
+against an independent execution and a fresh log reader. Run
+`npm run test:native-checkpoints` for the small local fixture. The Linux
+workflow builds both kernels from source.
+
 ```sh
 npm ci --ignore-scripts
 npm run check:wasm-apps

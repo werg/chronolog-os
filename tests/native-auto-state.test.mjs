@@ -187,6 +187,7 @@ test('snapshot admission: bound a parked syscall, its wake token and notifier to
     'phantom notifier': s => { s.tasks[0].completion.notifierTaskId = 55 },
     'wake without a matching queue': s => { s.host.trace.at(-1).address += 4 },
     'misaligned parked address': s => { s.tasks[0].pending.address++; s.host.trace.at(-3).address++ },
+    'non-numeric parked address': s => { s.tasks[0].pending.address = s.host.trace.at(-3).address = 80n },
     'granting a timeout to an infinite wait': s => { s.tasks[0].pending.deadlineNs = 0n },
   })
 })
@@ -231,8 +232,23 @@ test('snapshot admission: nested signal interruption preserves both task reserva
     }) }) } }
   state.host.frontiers = { next: 2, userFuel: 130n, lastPollFuel: 126n }
   assert.deepEqual(admit(state, config), state)
+  const missingReservation = { ...config.execution, createMeter: () => {
+    const meter = config.execution.createMeter()
+    return { ...meter, task: id => ({ ...meter.task(id), reservations: meter.task(id).reservations.slice(0, 1) }) }
+  } }
+  assert.throws(() => admit(state, { ...config, execution: missingReservation }), /SNAPSHOT_PREEMPTION_RESERVATIONS/u)
   for (const mutate of [
     s => s.tasks[0].preemption.reverse(),
+    s => { s.tasks[0].preemption[1] = null },
+    s => {
+      s.machineStats.lastTransition.fuelUsed = s.lastUsage.fuelUsed = s.lastUsage.quantumFuelUsed = 0
+      for (const kind of Object.keys(s.lastUsage.byKind)) s.lastUsage.byKind[kind] = 0
+    },
+    s => {
+      const bytes = Buffer.from(s.memories[0].bytes, 'base64')
+      bytes.writeUInt32LE(2, s.tasks[0].taskAddress + 32)
+      s.memories[0].bytes = encoded(bytes)
+    },
     s => { s.tasks[0].preemption[1].execCount++ },
     s => { s.tasks[0].frames[2].descriptor.sig = 80; s.host.trace[8].frame.descriptor.sig = 80 },
     s => { s.tasks[0].frames[2].descriptor.imageId++; s.host.trace[8].frame.descriptor.imageId++ },
@@ -325,6 +341,17 @@ test('snapshot admission: execve preserves the retiring syscall until an atomic 
   host.frameSerial++
   host.hostCalls = host.trace.length
   assert.deepEqual(admit(snapshot, config), snapshot)
+  // A fresh scheduling entry is due at this user poll. Check a synthetic
+  // USER-context word independently of the executable generation.
+  const due = { ...config, execution: { ...config.execution, createMeter: () => ({
+    snapshot: () => snapshot.work, task: id => ({ completedSlices: 0n, preemptionRequested: id === task.id }),
+  }) } }
+  assert.throws(() => admit(snapshot, due), /SNAPSHOT_USER_CONTEXT/u)
+  const ready = structuredClone(snapshot)
+  const kernel = Buffer.from(ready.memories[0].bytes, 'base64')
+  kernel[task.taskAddress + 36] = 1
+  ready.memories[0].bytes = encoded(kernel)
+  assert.deepEqual(admit(ready, due), ready)
   refuses(snapshot, {
     'wrong retired image': s => { s.host.trace.at(-2).oldImageId++ },
     'wrong staged memory': s => { s.host.trace.at(-2).memoryId = old.id },

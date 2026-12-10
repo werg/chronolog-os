@@ -3,11 +3,11 @@
 // A finite semantic prefix of Linux running a call-free endless parent and a
 // finite, private-memory child. Host checkpoint frequency cannot choose the cut.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { checkedCompiler, publishObservation, runGate } from './gate-evidence.mjs'
 import { createHash } from 'node:crypto'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { prepareAutomaticUserProbe } from './kernel-auto-transform.mjs'
 import { automaticUserConfiguration } from './kernel-auto-config.mjs'
 import { createAutomaticUserMachine, parseUserProbe, stringifyUserProbe } from './kernel-auto-host.mjs'
@@ -21,20 +21,18 @@ for (let index = 2; index < process.argv.length; index += 2) {
   options[flag] = value
 }
 assert.ok(options['--work'] && options['--binaryen'] && options['--compiler'] && options['--chronolog'])
+const work = resolve(options['--work'])
+const output = join(work, 'private-preemption-continuation-result.json')
+await rm(output, { force: true })
 if (options['--child'] === undefined) {
-  const child = spawnSync(process.execPath, [...process.execArgv.filter(flag => flag !== '--expose-gc'), '--expose-gc',
-    fileURLToPath(import.meta.url), ...process.argv.slice(2), '--child', 'true'],
-  { stdio: 'inherit', timeout: 1_200_000 })
-  if (child.error) process.stderr.write(`Private preemption watchdog: ${child.error.message}\n`)
-  process.exit(child.status ?? 1)
+  process.exit(await runGate([...process.execArgv.filter(flag => flag !== '--expose-gc'), '--expose-gc',
+    fileURLToPath(import.meta.url), ...process.argv.slice(2), '--child', 'true']))
 }
 
-const work = resolve(options['--work'])
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const collect = () => global.gc?.()
-const meterPath = join(resolve(options['--chronolog']), 'tools/prototypes/continuation-work.mjs')
 const ownedPaths = ['kernel-private-preemption-continuation.mjs', 'kernel-auto-host.mjs', 'kernel-auto-state.mjs', 'kernel-auto-config.mjs',
-  'kernel-auto-transform.mjs', 'compiler-provenance.mjs']
+  'kernel-auto-transform.mjs', 'compiler-provenance.mjs', 'gate-evidence.mjs']
 const ownedHashes = Object.fromEntries(await Promise.all(ownedPaths.map(async path => [path, hash(await readFile(new URL(path, import.meta.url)))])))
 const assertUnchanged = async () => {
   for (const [path, expected] of Object.entries(ownedHashes)) assert.equal(hash(await readFile(new URL(path, import.meta.url))), expected,
@@ -81,7 +79,6 @@ const coldStep = async (configuration, name, allowance) => {
 }
 
 try {
-  await rm(join(work, 'private-preemption-continuation-result.json'), { force: true })
   const buildBytes = await readFile(join(work, 'private-preemption-fixture-result.json'))
   const build = JSON.parse(buildBytes)
   assert.equal(build.format, 'chronolog-linux-private-preemption-fixture/v1')
@@ -89,26 +86,13 @@ try {
   assert.equal(build.user.endlessParent, true)
   assert.equal(build.user.childIterations, 65536)
   assert.deepEqual(build.user.stateWords, ['parentReady', 'parentSpins', 'childStarted', 'childWork', 'childDone', 'clonePid'])
-  const compilerProvenancePath = join(work, 'kernel-auto-compiler-provenance-result.json')
-  const compilerProvenance = JSON.parse(await readFile(compilerProvenancePath, 'utf8'))
-  assert.equal(compilerProvenance.format, 'chronolog-native-compiler-provenance/v1')
-  assert.equal(compilerProvenance.cleanGitStatus, true)
-  assert.match(compilerProvenance.revision, /^[0-9a-f]{40}$/)
-  assert.equal(resolve(options['--compiler']), join(resolve(options['--chronolog']), 'tools/prototypes/compile-native-wasm-continuation.ts'))
-  assert.equal(resolve(options['--binaryen']), join(resolve(options['--chronolog']), 'node_modules/binaryen/index.js'))
-  const checkCompiler = () => {
-    const result = spawnSync(process.execPath, [fileURLToPath(new URL('compiler-provenance.mjs', import.meta.url)),
-      '--root', resolve(options['--chronolog']), '--expected-rev', compilerProvenance.revision,
-      '--output', compilerProvenancePath, '--mode', 'check'], { encoding: 'utf8', timeout: 60_000, maxBuffer: 1024 * 1024 })
-    assert.equal(result.status, 0, result.stderr ?? String(result.error))
-  }
-  checkCompiler()
+  const { compilerProvenance, implementationSha256, module, verify } = await checkedCompiler(options, work)
   const prepared = await prepareAutomaticUserProbe(work, options['--binaryen'], options['--compiler'], { fixture: 'private-preemption' })
-  assert.equal(prepared.manifest.fixture.buildResultSha256, hash(buildBytes), 'Fixture record changed during preparation')
+  assert.equal(hash(buildBytes), prepared.manifest.fixture.buildResultSha256,
+    'Fixture read before preparation differs from the exact prepared fixture binding')
   await assertUnchanged()
-  const { createContinuationWorkMeter } = await import(pathToFileURL(meterPath).href)
   const execution = {
-    createMeter: createContinuationWorkMeter, implementationSha256: hash(await readFile(meterPath)),
+    createMeter: module.createContinuationWorkMeter, implementationSha256,
     policy: { fuelPolicy: 'per-transition', maxFuel: 1_000_000_000, taskSliceFuel: 100_000, maxCounterBytes: 32, maxTasks: 128 },
     preemptExport: 'interrupt_user',
     userInterruptABI: { runningCpuOffset: 16, execCountOffset: 32, inUserContextOffset: 36 },
@@ -188,7 +172,7 @@ try {
     return { before, completed, after, beforeUserFuel: cuts[before].frontier.userFuel,
       completedUserFuel: cuts[completed].frontier.userFuel, afterUserFuel: cuts[after].frontier.userFuel,
       childWorkBefore: cuts[before].child.state.childWork,
-      parentSpinsAtChildExit: cuts[completed].parent.state.parentSpins,
+      parentSpinsAtFirstHaltedChildCut: cuts[completed].parent.state.parentSpins,
       parentSpinsAfter: cuts[after].parent.state.parentSpins }
   }
 
@@ -373,12 +357,13 @@ try {
   assert.throws(() => holder.machine.advance({ maxFuel: hardCap, quantumFuel: 1 }), /FAILED_NO_SUCCESSOR/)
   release()
   holder.machine = createAutomaticUserMachine(hard, await loadSeed('beforeHardFailure'))
-  assert.equal(hash(holder.machine.snapshot()), seeds.beforeHardFailure.sha256, 'Retry did not restore the exact predecessor')
+  assert.equal(hash(holder.machine.snapshot()), seeds.beforeHardFailure.sha256,
+    'Fresh hard-failure retry changed its predecessor before executing')
   step(hard, 8192)
   assert.equal(hash(await loadSeed('beforeHardFailure')), seeds.beforeHardFailure.sha256)
   release()
   await assertUnchanged()
-  checkCompiler()
+  verify()
 
   const result = {
     format: 'chronolog-linux-private-preemption-observation/v1',
@@ -390,14 +375,14 @@ try {
     hardFailure: { hardCap, largestObservedTransitionFuel: largestObserved, status: failure.status,
       error: failure.error, successor: failure.successor, preservedPredecessorColdRetry: true },
     qualification: { privateMemoryEndlessParentFinitePrefix: true, parentProgressBeforeChildExit: true,
-      childExit7WhileParentRemainsRunnable: true, parentProgressAfterChildExit: true,
+      childExit7ObservedAtParentCut: true, parentProgressAfterChildExit: true,
       sameSemanticCutsAcrossCheckpointSchedules: true, restoredPrivateInterruptAndSchedulerWait: true,
       changedFrameImageEventRejected: true, changedObservationPolicyRejected: true,
       untrustedStateAdmission: false, generalProcessFairness: false, userContextTrackingDebug: false,
       signalsAndReplacementExec: false, productionClockMapping: false, acceptedNativeReducerProfile: false,
       dirtyPageSnapshots: false, generalDistributionCompatibility: false },
   }
-  await writeFile(join(work, 'private-preemption-continuation-result.json'), stringifyUserProbe(result, 2) + '\n')
+  await publishObservation(output, stringifyUserProbe(result, 2) + '\n')
   process.stdout.write(stringifyUserProbe(result, 2) + '\n')
 } catch (error) {
   process.stderr.write(`${phase}: ${error?.stack ?? error}\n`)

@@ -231,18 +231,8 @@ try {
   const userCut = await targetCut('user-code', Number(referenceData.firstUserEntryWork) + 1, stopped => {
     assert.equal(stopped.module, 'user'); assert.equal(stopped.taskId, 1)
   }, undefined)
-  phase = 'rejecting a blocking user initializer in copied memory'
-  await (async () => {
-    const blockedInitializer = parseUserProbe(await readFile(userCut.path, 'utf8'))
-    const initializerMemory = blockedInitializer.memories.find(item => item.id === blockedInitializer.tasks[1].user.memoryId)
-    const initializerBytes = Buffer.from(initializerMemory.bytes, 'base64')
-    initializerBytes.writeInt32LE(1, 1412)
-    initializerMemory.bytes = initializerBytes.toString('base64')
-    const cannotInitialize = createAutomaticUserMachine(configuration, stringifyUserProbe(blockedInitializer))
-    machine = cannotInitialize
-    assertFailed(cannotInitialize, cannotInitialize.advance({ maxFuel: hardCap, quantumFuel: hardCap }),
-      /AUTOMATIC_USER_CONSTRUCTOR_WOULD_BLOCK/)
-  })()
+  // Saved-memory fault controls are not part of this active gate. Historical
+  // observed result files retain their original evidence verbatim.
   collect()
   await targetCut('kernel-user-kernel-reentry', Number(referenceData.waitEntryWork) + 1, (stopped, retained) => {
     assert.equal(stopped.module, 'kernel')
@@ -306,8 +296,10 @@ try {
       outgoingInvocationPreserved: true, omittedInvocationOrHostFrameRejected: true,
       capAcrossReentryAndClone: true, hardFailurePublishesNoSuccessor: true,
       constructorPolicyBound: true, retiredCapacityMatchesFreshRestore: true,
-      blockingUserInitializerRejected: true,
+      blockingUserInitializerRejected: null,
       untrustedSnapshotAdmission: false, acceptedDerivationProfile: false },
+    unrunControls: [{ name: 'saved-user-initializer-memory-fault', status: 'not-run',
+      reason: 'Active qualification uses ordinary error paths and positive restore conformance; saved-memory fault alteration is omitted.' }],
   }
   await writeFile(resultFile, stringifyUserProbe(result, 2) + '\n')
   process.stdout.write(stringifyUserProbe(result, 2) + '\n')

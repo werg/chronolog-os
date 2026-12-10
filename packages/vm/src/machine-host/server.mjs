@@ -38,8 +38,28 @@ function qidOf(entry) {
   }
 }
 
-/** Every account may read and write every drive file (see the live bridge's `guestMode`). */
-function guestMode(kind, mode, writable) {
+/** The shared group every user is in (execd's `chronolog`). */
+export const SHARED_GID = 1000
+
+/**
+ * Who owns a drive path (`{ uid, gid, strict }`; `homes`: user name -> uid), and whether its own
+ * mode bits hold (`strict`; otherwise every user may write: `guestMode`). Every view of the drive
+ * that reports owners uses this rule. `/home/<user>` and everything under it
+ * is that user's, `/home` and a home nobody has are root's, all under their stored modes, so Linux
+ * itself refuses a write into someone else's home. Everything else is root's and open to every user.
+ */
+export function driveOwner(path, homes) {
+  if (path === '/home') return { uid: 0, gid: 0, strict: true }
+  if (path.startsWith('/home/')) {
+    const user = path.slice(6).split('/', 1)[0]
+    const uid = homes.get(user)
+    return uid === undefined ? { uid: 0, gid: 0, strict: true } : { uid, gid: SHARED_GID, strict: true }
+  }
+  return { uid: 0, gid: 0, strict: false }
+}
+
+/** Every account may read and write every drive file outside the homes (see the live bridge's `guestMode`). */
+export function guestMode(kind, mode, writable) {
   if (!writable) return mode
   if (kind === 'dir') return mode | 0o777
   if (kind === 'symlink') return mode
@@ -74,8 +94,10 @@ const SYNTH_UTC_INO = 0x7000_0000_0000_0002n
 const isSynth = p => p === SYNTH_DIR || p.startsWith(SYNTH_DIR + '/')
 
 export class NinePServer {
-  constructor({ drive, timeMs, state = null }) {
+  /** `homes`: user name -> uid, the users whose `/home/<user>` is theirs (see `ownerOf`). */
+  constructor({ drive, timeMs, state = null, homes = new Map() }) {
     this.drive = drive
+    this.homes = homes
     this.timeMs = timeMs
     this.fids = new Map()
     this.orphans = new Map()
@@ -326,10 +348,14 @@ export class NinePServer {
         const st = this.#stat(f.path)
         if (!st) return err(P9_ERRNO.ENOENT)
         const modeType = st.kind === 'dir' ? 0o040000 : st.kind === 'symlink' ? 0o120000 : 0o100000
+        const owner = driveOwner(f.path, this.homes)
+        const stored = st.mode ?? (st.kind === 'dir' ? 0o755 : 0o644)
         return encodeP9Message({
           type: P9_TYPE.Rgetattr, tag: req.tag,
           qid: qidOf(st),
-          mode: modeType | guestMode(st.kind, st.mode ?? (st.kind === 'dir' ? 0o755 : 0o644), !isSynth(f.path)),
+          mode: modeType | (owner.strict ? stored & 0o7777 : guestMode(st.kind, stored, !isSynth(f.path))),
+          uid: owner.uid,
+          gid: owner.gid,
           size: BigInt(Number(st.size ?? 0)),
           mtimeSec: BigInt(Math.floor((st.updatedAtMs ?? 0) / 1000)),
         })

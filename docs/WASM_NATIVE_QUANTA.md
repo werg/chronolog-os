@@ -79,8 +79,9 @@ with the outstanding scheduling obligation intact. The upstream poll has no
 arguments: the adapter accounts for the observed shared-fuel delta, and a
 resumable scheduling frame binds task, image generation, event number, user-work
 position and dispatch phase. Rewind through an outer frame reenters the recorded
-inner operation before resolving its actual leaf. Qualification of received
-control-stack images remains a separate admission gate.
+inner operation before resolving its actual leaf. The
+[received-state admission contract](WASM_NATIVE_ADMISSION.md) checks the
+conditional image before reconstruction. It cannot establish ancestry.
 
 ## Logical user preemption
 
@@ -98,9 +99,13 @@ kernel-mode handler after entering USER context.
 Only a user-code safe point may request this entry. A kernel safe point can
 checkpoint the whole machine while locks or interrupt state are live; it does
 not independently switch tasks. The injected entry is represented by a
-resumable `preemption` host frame. The task's slice is acknowledged only in the
-frame's completed-return postlude. Unwinding, parking in the scheduler or
-restoring a checkpoint cannot execute that postlude prematurely.
+resumable `preemption` host frame. In the original shared and private preemption
+profiles its completed-return postlude acknowledges the task's slice. The
+[nested-signal profiles](WASM_NATIVE_REENTRY.md) can instead reach a user
+handler before the outer interruption returns. They acknowledge that same
+slice once at this first real user boundary and retain the outer frame while
+handler work runs. Unwinding, parking or restoring a checkpoint cannot itself
+acknowledge a slice.
 
 The adapter binds the kernel's compile-time-asserted task layout. Before a fresh
 interrupt it checks the actual USER-context byte, current task and logical CPU
@@ -129,7 +134,7 @@ Use the pinned SDK and baseline build documented in
 as specified in the [experiment README](../experiments/linux-wasm/README.md).
 Both the native compiler and shared work helper must come from that checkout.
 The helper is an explicitly hashed experimental source dependency. It does not silently replace any of the
-clean vendored packages used by the bounded `wasi-proc-v1` job lane.
+clean vendored packages used by the bounded `wasi-proc-v2` job lane.
 
 Run the automatic checkpoint gate against the existing source-built kernel and
 raw C fixture using the source-pinned upstream compiler:
@@ -188,31 +193,32 @@ claiming a result.
 
 ## Remaining qualification
 
-The runtime still trusts its content-pinned transform and internally generated
-state inventory. Parsing, allocation and constructor work happen outside a
-qualified untrusted-state admission layer. Declared restoration charges alone
-do not establish a hard bound on an adversarial decoder, compiler, host memory
-allocation or physical execution time. Native code generation is an offline
-build operation, not a replicated transition.
+The runtime still trusts its content-pinned transform and compiler inventories.
+The [bounded snapshot decoder](WASM_NATIVE_ADMISSION.md) checks the conditional
+state inventory before constructing Wasm instances. Declared restoration charges
+alone do not establish a hard bound on host memory allocation or physical
+execution time. Native code generation remains an offline build operation.
 
 The fixtures have explicit image, host-operation, task-count and stack limits,
 retain diagnostic traces and copy full state images. They are unsuitable as an
-unbounded production service in this form. Dirty-page publication, bounded CAS
-hydration and serialization, image lifecycle/garbage collection and received
-snapshot validation remain separate gates.
+unbounded production service in this form. The [paged checkpoint codec](WASM_NATIVE_CHECKPOINT_PAGES.md)
+deduplicates unchanged pages on publication and checks bounds during cold
+hydration. It still scans the complete image. Dirty-store tracking and a
+production image-retention policy remain separate gates.
 
 The additional [private-memory finite-prefix gate](WASM_PRIVATE_PREEMPTION.md)
 now demonstrates parent progress before child completion, the child's real Linux
 exit and subsequent progress by the endless parent, at identical semantic cuts
 across machine budgets and exact cold successors. This establishes that finite
-sequence, not arbitrary process fairness or progress of every runnable process. The effective kernel
-configuration still has user context tracking disabled. A build with actual
-architecture support and forced USER tracking plus applicable IRQ/RCU/entry
-checks remains necessary; source-level boundary repairs alone do not qualify it.
+sequence, not arbitrary process fairness or progress of every runnable process.
+That original preemption build has user context tracking disabled. The separate
+[tracked-entry and reentry gate](WASM_NATIVE_REENTRY.md) enables USER tracking,
+checks actual IRQ/RCU state and exercises nested signal callbacks and distinct
+executable images. These are fixed, source-pinned applications.
 
-Signal handling, user-originated replacement exec, general thread stacks/TLS,
-dynamic tables or modules, arbitrary segment/drop state, devices, external I/O
-and a full POSIX application closure are not qualified by these fixtures.
+General signal and exec semantics, thread stacks/TLS, dynamic tables or modules,
+arbitrary segment/drop state, devices, external I/O and a full POSIX application
+closure remain outside these fixtures.
 The fixture clock has a fixed epoch and advances one millisecond per kernel
 clock read. Selecting the production relationship between logical CPU work,
 guest monotonic time, timers and admitted external clock observations remains

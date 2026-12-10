@@ -3,11 +3,11 @@
 // Run Linux timer delivery, nested callbacks and fatal default action on the
 // tracking-enabled kernel. Signals and syscall results come from Linux.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { checkedCompiler, checkedContextKernel, publishObservation, runGate } from './gate-evidence.mjs'
 import { createHash } from 'node:crypto'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { prepareAutomaticUserProbe } from './kernel-auto-transform.mjs'
 import { automaticUserConfiguration } from './kernel-auto-config.mjs'
 import { createAutomaticUserMachine, parseUserProbe, stringifyUserProbe } from './kernel-auto-host.mjs'
@@ -21,20 +21,18 @@ for (let index = 2; index < process.argv.length; index += 2) {
   options[flag] = value
 }
 assert.ok(options['--work'] && options['--binaryen'] && options['--compiler'] && options['--chronolog'])
+const work = resolve(options['--work'])
+const output = join(work, 'signal-continuation-result.json')
+await rm(output, { force: true })
 if (options['--child'] === undefined) {
-  const child = spawnSync(process.execPath, [...process.execArgv.filter(flag => flag !== '--expose-gc'), '--expose-gc',
-    fileURLToPath(import.meta.url), ...process.argv.slice(2), '--child', 'true'],
-  { stdio: 'inherit', timeout: 1_200_000 })
-  if (child.error) process.stderr.write(`Signal watchdog: ${child.error.message}\n`)
-  process.exit(child.status ?? 1)
+  process.exit(await runGate([...process.execArgv.filter(flag => flag !== '--expose-gc'), '--expose-gc',
+    fileURLToPath(import.meta.url), ...process.argv.slice(2), '--child', 'true']))
 }
 
-const work = resolve(options['--work'])
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const collect = () => global.gc?.()
-const meterPath = join(resolve(options['--chronolog']), 'tools/prototypes/continuation-work.mjs')
 const ownedPaths = ['kernel-signal-continuation.mjs', 'kernel-auto-host.mjs', 'kernel-auto-state.mjs', 'kernel-auto-config.mjs',
-  'kernel-auto-transform.mjs', 'compiler-provenance.mjs', 'kernel-signal-binding.mjs', 'kernel-context-fixture.mjs']
+  'kernel-auto-transform.mjs', 'compiler-provenance.mjs', 'gate-evidence.mjs', 'kernel-signal-binding.mjs', 'kernel-context-fixture.mjs']
 const ownedHashes = Object.fromEntries(await Promise.all(ownedPaths.map(async path => [path, hash(await readFile(new URL(path, import.meta.url)))])))
 const assertUnchanged = async () => {
   for (const [path, expected] of Object.entries(ownedHashes)) assert.equal(hash(await readFile(new URL(path, import.meta.url))), expected,
@@ -44,31 +42,15 @@ const assertUnchanged = async () => {
 let machine
 const release = () => { machine = null; collect() }
 try {
-  const output = join(work, 'signal-continuation-result.json')
-  await rm(output, { force: true })
   const buildBytes = await readFile(join(work, 'signal-fixture-result.json'))
   const fixture = JSON.parse(buildBytes)
   assert.equal(fixture.format, 'chronolog-linux-wasm-signal-fixture/v1')
-  const compilerProvenancePath = join(work, 'kernel-auto-compiler-provenance-result.json')
-  const compilerProvenance = JSON.parse(await readFile(compilerProvenancePath, 'utf8'))
-  assert.equal(compilerProvenance.format, 'chronolog-native-compiler-provenance/v1')
-  assert.equal(compilerProvenance.cleanGitStatus, true)
-  assert.match(compilerProvenance.revision, /^[0-9a-f]{40}$/)
-  assert.equal(resolve(options['--compiler']), join(resolve(options['--chronolog']), 'tools/prototypes/compile-native-wasm-continuation.ts'))
-  assert.equal(resolve(options['--binaryen']), join(resolve(options['--chronolog']), 'node_modules/binaryen/index.js'))
-  const checkCompiler = () => {
-    const result = spawnSync(process.execPath, [fileURLToPath(new URL('compiler-provenance.mjs', import.meta.url)),
-      '--root', resolve(options['--chronolog']), '--expected-rev', compilerProvenance.revision,
-      '--output', compilerProvenancePath, '--mode', 'check'], { encoding: 'utf8', timeout: 60_000, maxBuffer: 1024 * 1024 })
-    assert.equal(result.status, 0, result.stderr ?? String(result.error))
-  }
-  checkCompiler()
+  const { compilerProvenance, implementationSha256, module, verify } = await checkedCompiler(options, work)
   const prepared = await prepareAutomaticUserProbe(work, options['--binaryen'], options['--compiler'], { fixture: 'signal' })
   assert.equal(prepared.manifest.fixture.buildResultSha256, hash(buildBytes), 'Fixture record changed during preparation')
   await assertUnchanged()
-  const { createInterruptWorkMeter } = await import(pathToFileURL(meterPath).href)
   const execution = {
-    createMeter: createInterruptWorkMeter, implementationSha256: hash(await readFile(meterPath)),
+    createMeter: module.createInterruptWorkMeter, implementationSha256,
     policy: { fuelPolicy: 'per-transition', maxFuel: 1_000_000_000, taskSliceFuel: 50_000, maxCounterBytes: 32, maxTasks: 128 },
     preemptExport: 'interrupt_user', signalCallbacks: true,
     userInterruptABI: { runningCpuOffset: 16, execCountOffset: 32, inUserContextOffset: 36 },
@@ -193,7 +175,7 @@ try {
   function rejectChanged(text, change, error) {
     let saved = parseUserProbe(text)
     const task = saved.tasks.find(item => item.id === saved.host.activeInvocation.taskId)
-    change(task)
+    change(task, saved)
     const damaged = stringifyUserProbe(saved)
     saved = null
     collect()
@@ -226,6 +208,10 @@ try {
       assert.equal(task.preemption.length, 2)
       nestedInterrupt = task.preemption
       rejectChanged(predecessor, task => { task.preemption.pop() }, /SNAPSHOT_PREEMPTION_FRAMES/)
+      collect()
+      rejectChanged(predecessor, (task, saved) => {
+        saved.work.tasks.find(item => item.id === task.id).reservations.pop()
+      }, /SNAPSHOT_(?:METER|PREEMPTION_RESERVATIONS)/)
       collect()
       result = coldStep('nested-irq', large, predecessor)
     } else if (index === 5) result = coldStep('before-alarm-return', large, predecessor)
@@ -331,7 +317,7 @@ try {
   release()
 
   await assertUnchanged()
-  checkCompiler()
+  verify()
   // Re-bind the C sources, both patches, build records, program bytes and
   // independent inventories; do not trust only the cache metadata.
   const checked = await prepareAutomaticUserProbe(work, options['--binaryen'], options['--compiler'],
@@ -344,7 +330,7 @@ try {
   const result = {
     format: 'chronolog-linux-wasm-signal-observation/v1',
     implementation: ownedHashes, compilerProvenance, workMeterSha256: execution.implementationSha256,
-    contextKernel: JSON.parse(await readFile(join(work, 'context-kernel-result.json'))),
+    contextKernel: await checkedContextKernel(work, checked.manifest.fixture),
     fixture: prepared.manifest.fixture, manifestSha256: hash(JSON.stringify(prepared.manifest)), programs,
     policy: execution.policy, userWorkFrontiers: execution.userWorkFrontiers, reference, nestedInterrupt, cold,
     alternate: { predecessor: seed.digest, schedule, transitions, replay }, control, disabledTransitions,
@@ -353,7 +339,7 @@ try {
       damagedHandlerAndInterruptionRejected: true, alternateHostScheduleMatched: true,
       arbitrarySignals: false, replacementExec: false, productionClockMapping: false, acceptedNativeReducerProfile: false },
   }
-  await writeFile(output, stringifyUserProbe(result, 2) + '\n')
+  await publishObservation(output, stringifyUserProbe(result, 2) + '\n')
   process.stdout.write(stringifyUserProbe(result, 2) + '\n')
 } catch (error) {
   process.stderr.write(String(error?.stack ?? error) + '\n')

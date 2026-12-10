@@ -463,7 +463,8 @@ tracking is part of qualification, because the current configuration can mask
 incorrect user/kernel transitions. A separately pinned
 [kernel entry patch now builds](../experiments/linux-wasm/preemption-kernel-observed-result.json)
 and exports `interrupt_user`, with source/tree/tool provenance and reviewed entry
-ordering. Its current configuration has user context tracking disabled.
+ordering. That original build has user context tracking disabled; the later
+debug profiles use separate source and artifact identities.
 
 The [shared-memory CPU-loop runtime gate](../experiments/linux-wasm/preemption-observed-result.json)
 now passes against that exact reviewed kernel. A callback-cloned child spins
@@ -488,9 +489,19 @@ work but completes the child before the parent starts, correctly failing this
 ordered progress predicate. Changed frames/images/events and a genuine hard-cap
 failure publish no successor.
 
-Forced USER/IRQ/RCU debug checks, nested signals, replacement exec and arbitrary
-thread stacks remain open. The fixture clock advances on kernel reads; the
-production work/time/input-cut relationship is still P3. P1/P2 remain active.
+The [tracked-entry and reentry gates](WASM_NATIVE_REENTRY.md) now pass against
+two separately built kernels. Effective forced USER tracking, IRQ and RCU
+assertions run through real timer delivery and two nested handlers. In one
+program both handlers return; in another, Linux installs a different executable
+from the inner handler and retires the old user, syscall, signal and interruption
+frames. Five signal and seven exec cold successors agree byte for byte, including
+the period with both images installed. All 11 signal and 35 exec guest cuts
+agree across three machine checkpoint schedules. Adjacent work targets crossed
+by a single paid poll share that same checkpoint.
+
+General signal delivery, arbitrary executables and thread/TLS stacks remain open.
+The fixture clock advances on kernel reads; the production work/time/input-cut
+relationship is still P3. P1/P2 remain active.
 The [runtime contract](WASM_NATIVE_QUANTA.md) records the shared-ledger,
 complete-frame, cost and authority boundaries in detail.
 
@@ -594,10 +605,35 @@ recorded explicitly. Checked items below describe observed implemented behavior.
 | P7 | Distribution dependency closure and substantial package ports | High, broad | Target feature coverage after the ABI is fixed | Source-built dependencies, package manager/install scripts, selected daemons and reproducible image conformance |
 | P8 | Remaining application policy, optimizations and release gates | Bounded after the earlier decisions | Workload-dependent priorities and deployment scope | Confidential-input tests, representative benchmarks, feature matrix and clean release reproduction |
 
+The [signed checkpoint gate](WASM_NATIVE_REENTRY_REDUCER.md) connects P1 and
+P5 at two specific cuts. It independently reconstructs the seed and checks
+one signed transition against both a retained machine and a cold reader.
+The next cases, in order of uncertainty, are as follows.
+
+1. Replace an executable repeatedly or exit from nested callbacks while
+   sharing memory. Account for every retired frame and reservation, and
+   compare retained and restored successors after each change.
+2. Admit a new external input or wakeup at an exact logical cut. Demonstrate
+   that replay, cancellation and a fork cannot repeat a released effect.
+3. Bound the cost of page admission, hydration and capture. Compare dirty
+   tracking with a full scan at every supported interruption point.
+4. Recover runnable chains after restart. Exercise duplicate workers and
+   waiting tasks before expanding the userspace and package matrix.
+
 ### P1 — portable suspension and continuation/Fuel contract — active
 
 Remaining work stays ahead of completed experiments, in descending uncertainty:
 
+- [ ] Extend transparent logical preemption beyond the fixed shared-memory,
+  private-process, nested-handler and distinct-executable fixtures. Qualify
+  general signal actions, exit during callbacks and arbitrary task stacks while
+  preserving non-syscall register origin and return-to-user semantics.
+- [ ] Qualify repeated executable replacement, general loaders and shared-memory
+  image lifetimes under the same task-slice and machine resource policies.
+- [x] Apply [bounded snapshot admission](WASM_NATIVE_ADMISSION.md) and
+  [complete paged restoration](WASM_NATIVE_CHECKPOINT_PAGES.md) to the two
+  locked signal/exec fixtures before allocating received guest resources.
+  This establishes local shape and consistency, not predecessor authority.
 - [x] Force USER context tracking and RCU diagnostics in the source-built
   [Linux signal probe](WASM_SIGNALS.md). Reenter user code through nested
   handlers, restore the masks on return and preserve callback work across
@@ -605,9 +641,6 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
 - [x] In a [private child](WASM_EXEC.md), replace the active image via Linux
   execve, retiring both old frames without resetting work. Resume before and
   after installation and verify arguments, file offsets, CLOEXEC and wait status.
-- [ ] Extend to exec from a signal handler, alternate images, shared address
-  spaces, and exit during callbacks. Define how abandoned kernel shadow frames
-  and reservations retire without counting fabricated interrupt returns.
 - [x] Independently inventory the prepared binaries and admit the pinned
   fixture checkpoints before guest allocation. Check capacity, live aliases,
   active calls, ownership, wait tokens, pending results and work history.
@@ -654,8 +687,8 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
 - [x] Share the hard semantic fuel cap across kernel/user contexts, host work,
   original constructors and private clone; preserve per-task user work and slice
   remainders. Reject cap exhaustion without a successor, changed constructor
-  policy and a copied initializer that would block. This does not claim exec or
-  transparent guest preemption support.
+  policy and missing invocation metadata. The copied-initializer memory
+  control belongs to the historical observation; the current run omits it.
 - [x] Reproduce the entire automatic observation on a fresh Ubuntu runner,
   including prepared modules and selected fresh-instance snapshot hashes; retain
   [the exact CI revision and evidence](../experiments/linux-wasm/automatic-ci-observed-result.json).
@@ -675,7 +708,8 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   different soft schedules, including original globals and persistent depth.
   Acknowledge each interrupt only on its once-only real return.
 - [x] Reject missing interrupt frames, changed host/kernel image generations,
-  duplicate events and invalid USER context. A budget-matched dispatch-disabled
+  duplicate events and missing host metadata. The historical kernel memory
+  mutation checks are not run by the current gate. A budget-matched dispatch-disabled
   control stalls. Actual aggregate hard-cap exhaustion after valid execution
   publishes no successor, poisons the candidate and preserves a retryable seed.
 - [x] Qualify private-memory CPU-only child progress after an endless parent has
@@ -684,13 +718,24 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   schedules; compare 11 complete guest cuts and seven exact cold successors.
   Reject the interruption-disabled control by the ordered progress predicate,
   rather than final markers that can pass without interrupting the parent.
+- [x] Execute effective forced USER tracking and IRQ/RCU boundary assertions in
+  the [pinned debug profiles](WASM_NATIVE_REENTRY.md). Deliver nested SIGALRM and
+  SIGUSR1 handlers, issue syscalls and preempt handler CPU work. Match 11 semantic
+  cuts and five complete cold successors, then resume the interrupted main loop.
+- [x] Preserve both generations through Linux `execve` from a nested signal
+  handler. Retire all old frames and the unreferenced private memory together,
+  restore root stack/depth, and preserve the same task's work account. Match 35
+  semantic cuts and seven complete cold successors, including installation
+  and execution of the distinct replacement module.
+- [x] Group adjacent targets at their first reaching paid poll, preserve the
+  entire group through cold reconstruction and resume without double charging.
 
 ### P2 — direct Linux kernel and process ABI — active
 
 - [ ] Replace the selected port's live worker stacks with the P1 state contract;
   eliminate implicit host scheduling/time/device observations from transitions.
-- [ ] Finish TLS, function-pointer, signal, exec and continuation semantics for
-  the selected static wasm32 Linux ABI, including nested kernel/user callbacks.
+- [ ] Finish TLS, function-pointer and continuation semantics for the selected
+  static wasm32 Linux ABI beyond the fixed nested callback and exec profiles.
 - [ ] Establish fork/exec/wait or documented alternatives, descriptors, pipes,
   poll, signals, mmap/TLS and dynamic linking to the selected compatibility target.
 - [ ] Boot the source-built kernel and an actual Wasm BusyBox shell **through
@@ -706,8 +751,12 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   musl program using `posix_spawn` to run the existing filter source unchanged.
 - [x] Run the pinned raw C `/init` on one executor through real VFS operations,
   child creation/exit and `wait4`, replacing clone-copy worker transport with a
-  coherent direct copy. Separate fixtures cover signal delivery, private exec
-  and a fixed `CLONE_VM` handshake. General thread stacks remain open.
+  coherent direct copy. The separate fixed `CLONE_VM` handshake also passes;
+  general shared-memory thread stacks remain open.
+- [x] Exercise Linux signal registration and timer delivery, callbacks issuing
+  nested syscalls, and `execve` of a distinct pinned static application in a
+  private child. Verify replacement marker, PID, real exit status 7 and later
+  progress by the still-runnable parent.
 - [x] Reproduce the exact source-built kernel on a fresh Ubuntu CI host, boot
   both native application profiles, and pass all five continuation gates through
   automatic kernel/user restoration; retain build records and logs.
@@ -743,7 +792,11 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   blob trees. Check alignment across trace growth, a one-page write, exact
   wire reconstruction, root links and bounded part sizes. Count reused pages
   in the real Linux reducer gate. This still scans and hashes the full image.
-- [ ] Establish complete-state snapshots before optimizing them.
+- [x] [Round-trip complete states](WASM_NATIVE_CHECKPOINT_PAGES.md) for
+  nested signal handlers and simultaneously live old/new exec images. Both
+  3,072-unit cold successors reuse every image page except five; writing the
+  identical successor a second time creates zero new nodes.
+- [ ] Extend complete-state snapshots beyond these two fixed profiles.
 - [ ] Add direct-store dirty tracking or engine support; verify against full scans.
 - [ ] Make demand faults retryable/resumable at the selected safe boundaries.
 - [ ] Bound snapshot/serialization/CAS work as well as guest instructions.
@@ -754,7 +807,12 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
 - [x] Integrate the selected signal fixture with the standard evaluator and
   `chronolog:derive`. Verify the entire bounded prefix from an independently
   reconstructed boot seed and reject a skipped edge and stale commands.
-- [ ] Expose finite-prefix evaluation with bounded traversal and verified memo reuse.
+- [x] Add the [signed reentry reducer](WASM_NATIVE_REENTRY_REDUCER.md) with
+  a fast Asyncify test and separate source-built signal and exec checks.
+  Each descriptor authorizes one checkpoint and one nominal interval.
+- [x] [Upstream finite prefixes](https://github.com/werg/chronolog/pull/33):
+  bound traversal to 256 steps, re-execute received tails from a locally
+  accepted seed and schedule fair rounds over already discovered chains.
 - [ ] Discover admitted runnable work after startup and drive it without requiring
   a new client request, fact or ephemeral message for each quantum.
 - [ ] Define and test runnable/waiting/terminal states, input consumption, wake
