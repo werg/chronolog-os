@@ -125,6 +125,14 @@ test('HTTP v2 witnesses a large response, reads it through CAS and refuses uncer
   await assert.rejects(readHttpBody(app, { ...a, sha256: '0'.repeat(64) }), /HTTP_BODY_MISMATCH/)
   assert.deepEqual(await releaseHttpRequest(app, opts), a)
   assert.equal(calls, 1)
+  // 4 KiB inline plus the witness key exceeds the default JSON encoder's
+  // 8 KiB limit. Compare the final envelope with the reducer's 16 KiB limit.
+  await stage('--id edge -X GET')
+  const edge = await releaseHttpRequest(app, {
+    id: 'edge', approve: () => true, fetchFn: async () => new Response(Buffer.alloc(4096, 99)),
+  })
+  assert.equal(verifyHttpReceipt(edge, binding), true)
+  assert.equal((await readHttpBody(app, edge)).length, 4096)
   await stage('--id failed -X PUT --body-ref ' + a.bodyRef)
   const retry = {
     id: 'failed', approve: () => true,
