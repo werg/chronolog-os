@@ -7,6 +7,7 @@
 
 import { seedStandardModules } from '@chronolog/materializer'
 import { parseCasRef, putBlobDag, putPackageDag, putTreeDag, casRef } from '@chronolog/records'
+import { ensurePackages } from './converge.mjs'
 import { installOsPackage } from './os.mjs'
 
 export const PACKAGE_REGISTRY_FORMAT = 'chronolog/registry'
@@ -165,17 +166,15 @@ export async function installFromRegistry(targetApp, {
     },
   })
   if (!entry) throw new Error(`REGISTRY_PACKAGE_NOT_FOUND:${pkgName}${version ? `@${version}` : ''}`)
-  if (entry.revoked) throw new Error(`REGISTRY_PACKAGE_REVOKED:${pkgName}@${entry.version}`)
+  if (entry.revoked || entry.attestations?.some(a => a.kind === 'audit' && a.verdict === 'revoked')) throw new Error(`REGISTRY_PACKAGE_REVOKED:${pkgName}@${entry.version}`)
   const normalized = { ...entry, ref: entry.pkgRef, publisherKey: entry.publisher }
   if (typeof verifyPublisher === 'string' && entry.publisher !== verifyPublisher) {
     throw new Error(`REGISTRY_PUBLISHER_UNTRUSTED:${entry.publisher}`)
   }
-  if (typeof verifyPublisher === 'function' && !verifyPublisher(normalized)) {
+  if (typeof verifyPublisher === 'function' && await verifyPublisher(normalized) !== true) {
     throw new Error(`REGISTRY_PUBLISHER_UNTRUSTED:${entry.publisher}`)
   }
-  const rootHash = parseCasRef(entry.pkgRef)
-  const subgraph = await registryApp.cas.collectSubgraph([rootHash], { allowedPartition: 'public' })
-  await targetApp.cas.putManyVerified(subgraph)
+  await ensurePackages(targetApp.cas, [entry.pkgRef], registryApp.cas)
   const installed = await installOsPackage(targetApp, {
     name: osName,
     pkgName: targetPkgName ?? pkgName,

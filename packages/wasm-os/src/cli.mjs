@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+import { readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises'
+import { parseArgs } from 'node:util'
+import { resolve, dirname } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { ContentAddressedStore } from '@chronolog/records'
+import { NativeBytesStore } from '@chronolog/records/native'
+import { ENV_PRESETS, lockEnv, diffEnv, applyEnv } from './env.mjs'
+
+const help = `chronolog env init [--preset web|python|data|systems|full|minimal]
+chronolog env lock [--session host.mjs]
+chronolog env diff|apply --session host.mjs [--os dev] [--prune]
+chronolog pkg import <oci://...|pypi:name==version|npm:name@range> --name mount
+Options: --manifest path --lock path --store path`
+const encode = value => JSON.stringify(value, null, 2) + '\n'
+const json = async path => JSON.parse(await readFile(path, 'utf8'))
+
+export async function runCli(args, { openSession } = {}) {
+  const { values, positionals } = parseArgs({
+    args, allowPositionals: true,
+    options: {
+      preset: { type: 'string', default: 'web' }, os: { type: 'string', default: 'dev' },
+      session: { type: 'string' }, name: { type: 'string' }, prune: { type: 'boolean' },
+      manifest: { type: 'string', default: 'chronolog.env.json' },
+      lock: { type: 'string', default: 'chronolog.lock.json' },
+      store: { type: 'string', default: '.chronolog/packages.sqlite' },
+      help: { type: 'boolean' },
+    },
+  })
+  if (values.help) return help
+  const [group, action, spec] = positionals
+  if (group === 'env' && positionals.length === 2 && action === 'init') {
+    if (!Object.hasOwn(ENV_PRESETS, values.preset)) throw new Error('ENV_PRESET_INVALID')
+    await writeFile(values.manifest, encode(ENV_PRESETS[values.preset]), { flag: 'wx' })
+    return { manifest: values.manifest }
+  }
+  const importing = group === 'pkg' && action === 'import' && values.name && spec && positionals.length === 3
+  if (!importing && (group !== 'env' || !['lock', 'diff', 'apply'].includes(action) || positionals.length !== 2)) throw new Error(help)
+  // Only an explicit host argument may load code. Neither the manifest nor the
+  // lock can select a session provider or access the host signing identity.
+  if (values.session) openSession = (await import(pathToFileURL(resolve(values.session)).href)).openSession
+  if (values.session && typeof openSession !== 'function') throw new Error('ENV_SESSION_INVALID')
+  const owner = await openSession?.()
+  let store
+  try {
+    if (action === 'diff' || action === 'apply') {
+      if (!owner?.app) throw new Error('ENV_SESSION_REQUIRED')
+      const options = { lock: await json(values.lock), osName: values.os, prune: values.prune === true }
+      await owner.app.sync?.()
+      if (action === 'diff') return await diffEnv(owner.app, options)
+      store = await NativeBytesStore.open(resolve(values.store))
+      return await applyEnv(owner.app, { ...options, sourceCas: new ContentAddressedStore({ store }) })
+    }
+    await mkdir(dirname(resolve(values.store)), { recursive: true })
+    store = await NativeBytesStore.open(resolve(values.store))
+    const cas = new ContentAddressedStore({ store })
+    const manifest = importing ? { format: 'chronolog-env/v1', packages: { [values.name]: spec } } : await json(values.manifest)
+    const lock = await lockEnv(manifest, { cas, channels: owner?.channels, verifyPublishers: owner?.verifyPublishers })
+    if (importing) return lock.packages[values.name]
+    const tmp = values.lock + '.' + globalThis.crypto.randomUUID()
+    try {
+      await writeFile(tmp, encode(lock), { flag: 'wx' })
+      await rename(tmp, values.lock)
+    } finally {
+      await rm(tmp, { force: true })
+    }
+    return lock
+  } finally {
+    await store?.close()
+    await owner?.close?.()
+  }
+}
+
+if (import.meta.main) {
+  try {
+    const result = await runCli(process.argv.slice(2))
+    process.stdout.write(typeof result === 'string' ? result + '\n' : encode(result))
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = 1
+  }
+}
