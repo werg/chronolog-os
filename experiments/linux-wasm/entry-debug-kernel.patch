@@ -1,0 +1,578 @@
+diff --git a/arch/wasm/Kconfig b/arch/wasm/Kconfig
+index b6f1490a7..0cc981b66 100644
+--- a/arch/wasm/Kconfig
++++ b/arch/wasm/Kconfig
+@@ -10,6 +10,12 @@ config WASM
+ 	select GENERIC_CPU_DEVICES
+ 	select GENERIC_CSUM
+ 	select GENERIC_ENTRY
++	select HAVE_CONTEXT_TRACKING_USER
++	select HAVE_CONTEXT_TRACKING_USER_OFFSTACK
++	select CONTEXT_TRACKING_USER
++	select CONTEXT_TRACKING_USER_FORCE
++	select DEBUG_KERNEL
++	select RCU_EQS_DEBUG
+ 	select GENERIC_HWEIGHT
+ 	select GENERIC_IRQ_MIGRATION
+ 	select GENERIC_IRQ_PROBE
+@@ -24,6 +30,10 @@ config WASM
+ 	select SMP
+ 	select THREAD_INFO_IN_TASK
+ 
++config DEBUG_ENTRY
++	bool
++	default y
++
+ config CMDLINE
+ 	string "Kernel command string to append"
+ 	default ""
+diff --git a/arch/wasm/include/asm/thread_info.h b/arch/wasm/include/asm/thread_info.h
+index 7470abdb3..abca5564a 100644
+--- a/arch/wasm/include/asm/thread_info.h
++++ b/arch/wasm/include/asm/thread_info.h
+@@ -33,6 +33,8 @@ struct thread_info {
+ 	const struct kernel_siginfo *active_siginfo;
+ 	/* Counts execs that replaced this task's user instance. */
+ 	unsigned int exec_count;
++	/* Actual entry state; pt_regs describes the saved interruption origin. */
++	bool in_user_context;
+ };
+ 
+ #ifndef current_thread_info
+@@ -49,6 +51,7 @@ struct thread_info {
+ 		.context_mm = NULL,                  \
+ 		.tp_value = U32_MAX,                 \
+ 		.active_siginfo = NULL,              \
++		.in_user_context = false,             \
+ 	}
+ 
+ #include <asm-generic/thread_info_tif.h>
+diff --git a/arch/wasm/include/asm/user_entry.h b/arch/wasm/include/asm/user_entry.h
+new file mode 100644
+index 000000000..40fbb3143
+--- /dev/null
++++ b/arch/wasm/include/asm/user_entry.h
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef _WASM_USER_ENTRY_H
++#define _WASM_USER_ENTRY_H
++
++struct pt_regs;
++
++/* A user interrupt has no syscall to restart. */
++#define WASM_NOT_SYSCALL (-1L)
++
++/* Pair these with the corresponding generic entry/exit helpers. */
++void wasm_prepare_user_entry(struct pt_regs *regs);
++void wasm_finish_user_exit(struct pt_regs *regs);
++void wasm_debug_kernel_entry(struct pt_regs *regs, bool irqs_off);
++void wasm_debug_signal_enter(void);
++void wasm_debug_signal_leave(void);
++
++#endif
+diff --git a/arch/wasm/kernel/irq.c b/arch/wasm/kernel/irq.c
+index 82f520daf..31ce5a589 100644
+--- a/arch/wasm/kernel/irq.c
++++ b/arch/wasm/kernel/irq.c
+@@ -1,6 +1,12 @@
++#include <asm/globals.h>
+ #include <asm/smp.h>
++#include <asm/user_entry.h>
++#include <asm/wasm_imports.h>
+ #include <asm/timex.h>
++#include <linux/build_bug.h>
+ #include <linux/cpu.h>
++#include <linux/context_tracking.h>
++#include <linux/entry-common.h>
+ #include <linux/bitops.h>
+ #include <linux/hardirq.h>
+ #include <linux/init.h>
+@@ -8,6 +14,9 @@
+ #include <linux/irqchip.h>
+ #include <linux/irqdomain.h>
+ #include <linux/processor.h>
++#include <linux/ptrace.h>
++#include <linux/rcupdate.h>
++#include <linux/sched.h>
+ 
+ /*
+  * Two-level pending bitmap. A wasm atomic wait can only watch a single
+@@ -19,10 +28,73 @@ struct pending_irqs {
+ 	atomic64_t words[NR_IRQS / 64];
+ };
+ 
++/* The experimental host validates these fields before user dispatch. */
++static_assert(offsetof(struct thread_info, running_cpu) == 16);
++static_assert(offsetof(struct thread_info, exec_count) == 32);
++static_assert(offsetof(struct thread_info, in_user_context) == 36);
++static_assert(sizeof(((struct thread_info *)0)->in_user_context) == 1);
++
+ static DEFINE_PER_CPU(unsigned long, irqflags);
+ static DEFINE_PER_CPU(struct pending_irqs, irq_pending);
+ static DEFINE_PER_CPU(u64, timer_deadline_ns);
+ 
++/* The debug lane has a separately pinned source/configuration/output identity.
++ * These checks execute against the actual per-CPU state, without lockdep stubs.
++ * The addresses allow the qualification gate to corrupt the real saved state
++ * independently and verify that each class of invariant traps on cold entry.
++ */
++static_assert(IS_ENABLED(CONFIG_CONTEXT_TRACKING_USER));
++static_assert(IS_ENABLED(CONFIG_CONTEXT_TRACKING_USER_FORCE));
++static_assert(IS_ENABLED(CONFIG_CONTEXT_TRACKING_IDLE));
++static_assert(IS_ENABLED(CONFIG_RCU_EQS_DEBUG));
++static_assert(IS_ENABLED(CONFIG_DEBUG_ENTRY));
++static struct {
++	u32 magic, features, user_entries, kernel_entries, user_exits;
++	u32 interrupt_entries, interrupt_returns, irq_entries, irq_returns;
++	u32 signal_entries, signal_returns, signal_depth, maximum_signal_depth;
++	u32 context_state_address, irq_flags_address, rcu_watching_mask;
++} entry_debug = { .magic = 0x57444247, .features = 7 };
++
++__attribute__((export_name("entry_debug_address"))) unsigned long
++wasm_entry_debug_address(void)
++{
++	return (unsigned long)&entry_debug;
++}
++
++static noinstr void record_entry_debug_addresses(void)
++{
++	entry_debug.context_state_address = (u32)this_cpu_ptr(&context_tracking.state);
++	entry_debug.irq_flags_address = (u32)this_cpu_ptr(&irqflags);
++	entry_debug.rcu_watching_mask = CT_RCU_WATCHING;
++}
++
++noinstr void wasm_debug_kernel_entry(struct pt_regs *regs, bool irqs_off)
++{
++	BUG_ON(current_thread_info()->in_user_context || !user_mode(regs));
++	BUG_ON(!context_tracking_enabled_this_cpu());
++	BUG_ON(__ct_state() != CT_STATE_KERNEL || !(ct_rcu_watching() & CT_RCU_WATCHING));
++	BUG_ON(!!irqs_disabled() != irqs_off || in_interrupt());
++	entry_debug.kernel_entries++;
++}
++
++noinstr void wasm_debug_signal_enter(void)
++{
++	BUG_ON(__ct_state() != CT_STATE_KERNEL || !(ct_rcu_watching() & CT_RCU_WATCHING));
++	BUG_ON(irqs_disabled() || in_interrupt());
++	entry_debug.signal_entries++;
++	entry_debug.signal_depth++;
++	if (entry_debug.signal_depth > entry_debug.maximum_signal_depth)
++		entry_debug.maximum_signal_depth = entry_debug.signal_depth;
++}
++
++noinstr void wasm_debug_signal_leave(void)
++{
++	BUG_ON(__ct_state() != CT_STATE_KERNEL || !(ct_rcu_watching() & CT_RCU_WATCHING));
++	BUG_ON(irqs_disabled() || in_interrupt() || !entry_debug.signal_depth);
++	entry_debug.signal_returns++;
++	entry_debug.signal_depth--;
++}
++
+ /* delivery target per hwirq, maintained by wasm_irq_set_affinity */
+ static u32 irq_target[NR_IRQS];
+ 
+@@ -89,18 +161,24 @@ void __cpuidle arch_cpu_idle(void)
+  * is delivered on the way back to user space. Cooperative-only: a task that
+  * never re-enters the kernel still cannot be preempted.
+  */
+-void wasm_timer_check(void)
++static void pend_expired_timer(void)
+ {
+-	unsigned long flags;
+-	u64 deadline;
++	u64 deadline = __this_cpu_read(timer_deadline_ns);
+ 
+-	local_irq_save(flags);
+-	deadline = __this_cpu_read(timer_deadline_ns);
++	BUG_ON(!irqs_disabled());
+ 	if (deadline &&
+ 	    (s64)(wasm_kernel_get_now_nsec() - deadline) >= 0) {
+ 		__this_cpu_write(timer_deadline_ns, 0);
+ 		pend_irq(this_cpu_ptr(&irq_pending), TIMER_IRQ);
+ 	}
++}
++
++void wasm_timer_check(void)
++{
++	unsigned long flags;
++
++	local_irq_save(flags);
++	pend_expired_timer();
+ 	local_irq_restore(flags);
+ }
+ 
+@@ -124,17 +202,27 @@ void cpu_relax(void)
+ 	local_irq_restore(flags);
+ }
+ 
+-static void run_irq(irq_hw_number_t hwirq)
++static void run_irq(irq_hw_number_t hwirq, struct pt_regs *regs,
++		    bool entered_from_user)
+ {
+-	static struct pt_regs dummy;
+ 	unsigned long flags;
+-	struct pt_regs *old_regs = set_irq_regs((struct pt_regs *)&dummy);
++	struct pt_regs *old_regs = set_irq_regs(regs);
+ 
+-	/* interrupt handlers need to run with interrupts disabled */
++	/* The explicit user entry has already established RCU watching. */
+ 	local_irq_save(flags);
+-	irq_enter();
++	if (entered_from_user)
++		irq_enter_rcu();
++	else
++		irq_enter();
++	BUG_ON(!in_hardirq() || !irqs_disabled() || !(ct_rcu_watching() & CT_RCU_WATCHING));
++	entry_debug.irq_entries++;
+ 	generic_handle_domain_irq(NULL, hwirq);
+-	irq_exit();
++	if (entered_from_user)
++		irq_exit_rcu();
++	else
++		irq_exit();
++	BUG_ON(in_hardirq() || !irqs_disabled());
++	entry_debug.irq_returns++;
+ 	set_irq_regs(old_regs);
+ 	local_irq_restore(flags);
+ }
+@@ -144,7 +232,7 @@ unsigned long arch_local_save_flags(void)
+ 	return __this_cpu_read(irqflags);
+ }
+ 
+-static void run_irqs(void)
++static void run_irqs(struct pt_regs *regs, bool entered_from_user)
+ {
+ 	struct pending_irqs *p = this_cpu_ptr(&irq_pending);
+ 	u64 summary = atomic64_xchg(&p->summary, 0);
+@@ -159,7 +247,7 @@ static void run_irqs(void)
+ 			int bit = __ffs64(pending);
+ 
+ 			pending &= pending - 1;
+-			run_irq(word * 64 + bit);
++			run_irq(word * 64 + bit, regs, entered_from_user);
+ 		}
+ 	}
+ }
+@@ -183,11 +271,87 @@ trigger_irq(irq_hw_number_t irq)
+ 
+ void arch_local_irq_restore(unsigned long flags)
+ {
++	static struct pt_regs kernel_regs;
++
+ 	if (flags == ARCH_IRQ_ENABLED && !in_interrupt())
+-		run_irqs();
++		run_irqs(&kernel_regs, false);
+ 	__this_cpu_write(irqflags, flags);
+ }
+ 
++noinstr void wasm_prepare_user_entry(struct pt_regs *regs)
++{
++	struct thread_info *ti = current_thread_info();
++
++	BUG_ON(!ti->in_user_context || !user_mode(regs));
++	BUG_ON(!context_tracking_enabled_this_cpu());
++	BUG_ON(__ct_state() != CT_STATE_USER || (ct_rcu_watching() & CT_RCU_WATCHING));
++	BUG_ON(irqs_disabled());
++	record_entry_debug_addresses();
++	entry_debug.user_entries++;
++	BUG_ON(in_interrupt());
++	BUG_ON(atomic_read(&ti->running_cpu) != get_current_cpu());
++	local_irq_disable();
++	ti->in_user_context = false;
++}
++
++noinstr void wasm_finish_user_exit(struct pt_regs *regs)
++{
++	struct thread_info *ti = current_thread_info();
++
++	BUG_ON(ti->in_user_context || !user_mode(regs));
++	BUG_ON(!context_tracking_enabled_this_cpu());
++	BUG_ON(__ct_state() != CT_STATE_USER || (ct_rcu_watching() & CT_RCU_WATCHING));
++	record_entry_debug_addresses();
++	entry_debug.user_exits++;
++	BUG_ON(in_interrupt() || !irqs_disabled());
++	BUG_ON(atomic_read(&ti->running_cpu) != get_current_cpu());
++	ti->in_user_context = true;
++	/*
++	 * Generic exit has already entered USER context. A normal IRQ enable
++	 * would run pending handlers here with kernel-mode regs. The single
++	 * executor instead delivers them at the next explicit user entry.
++	 */
++	__this_cpu_write(irqflags, ARCH_IRQ_ENABLED);
++}
++
++/*
++ * Called only by a user-module safepoint in the canonical single executor.
++ * It may schedule and suspend; return means this same task/image is running
++ * again. The host must preserve its dispatch frame across that suspension.
++ */
++__attribute__((export_name("interrupt_user"))) noinstr void
++wasm_interrupt_user(void)
++{
++	struct thread_info *ti = current_thread_info();
++	struct pt_regs *regs = current_pt_regs();
++	struct pt_regs saved_regs = *regs;
++	unsigned int exec_count = READ_ONCE(ti->exec_count);
++
++	*regs = (struct pt_regs) {
++		.syscall_nr = WASM_NOT_SYSCALL,
++		.restart_syscall_nr = WASM_NOT_SYSCALL,
++		.user_mode = 1,
++	};
++	wasm_prepare_user_entry(regs);
++	irqentry_enter_from_user_mode(regs);
++	wasm_debug_kernel_entry(regs, true);
++	entry_debug.interrupt_entries++;
++	instrumentation_begin();
++	/* Preserve the port's quiescent-state fallback without calling it
++	 * from a USER extended quiescent state in tracking-enabled builds. */
++	if (!IS_ENABLED(CONFIG_CONTEXT_TRACKING_USER))
++		rcu_note_context_switch(false);
++	pend_expired_timer();
++	run_irqs(regs, true);
++	instrumentation_end();
++	irqentry_exit_to_user_mode(regs);
++	if (unlikely(READ_ONCE(ti->exec_count) != exec_count))
++		wasm_user_unwind();
++	*regs = saved_regs;
++	wasm_finish_user_exit(regs);
++	entry_debug.interrupt_returns++;
++}
++
+ #ifdef CONFIG_SMP
+ static int wasm_irq_set_affinity(struct irq_data *data,
+ 				 const struct cpumask *dest, bool force)
+diff --git a/arch/wasm/kernel/process.c b/arch/wasm/kernel/process.c
+index 38e03e1f4..32d2c3b46 100644
+--- a/arch/wasm/kernel/process.c
++++ b/arch/wasm/kernel/process.c
+@@ -2,6 +2,7 @@
+ #include <asm/globals.h>
+ #include <asm/remote_vm.h>
+ #include <asm/sysmem.h>
++#include <asm/user_entry.h>
+ #include <asm/wasm_imports.h>
+ #include <linux/entry-common.h>
+ #include <linux/sched.h>
+@@ -20,6 +21,7 @@ int arch_dup_task_struct(struct task_struct *dst, struct task_struct *src)
+ 	atomic_set(&task_thread_info(dst)->running_cpu, WASM_CPU_PARKED);
+ 	task_thread_info(dst)->context_mm = NULL;
+ 	task_thread_info(dst)->active_siginfo = NULL;
++	task_thread_info(dst)->in_user_context = false;
+ 	return 0;
+ }
+ 
+@@ -102,9 +104,10 @@ struct task_struct *__switch_to(struct task_struct *from,
+ 	return prev;
+ }
+ 
+-static void noinline_for_stack task_entry_inner(struct task_bootstrap_args *args)
++static noinstr void task_entry_inner(struct task_bootstrap_args *args)
+ {
+ 	struct task_struct *task = args->task;
++	struct pt_regs *regs = task_pt_regs(task);
+ 	int (*fn)(void *) = args->fn;
+ 	int fn_ret;
+ 	void *fn_arg = args->fn_arg;
+@@ -112,6 +115,7 @@ static void noinline_for_stack task_entry_inner(struct task_bootstrap_args *args
+ 	struct task_struct *prev;
+ 	int cpu, ret;
+ 
++	instrumentation_begin();
+ 	// early_printk("                       waiting cpu=%i task=%p in entry\n",
+ 	// 	     atomic_read(&info->running_cpu), task);
+ 
+@@ -158,9 +162,24 @@ static void noinline_for_stack task_entry_inner(struct task_bootstrap_args *args
+ 
+ 	// callback returns when the kernel thread execs a process
+ 	fn_ret = fn(fn_arg);
+-
++	instrumentation_end();
++
++	/* Initial exec and callback-clone entry share the same user boundary. */
++	*regs = (struct pt_regs) {
++		.syscall_nr = WASM_NOT_SYSCALL,
++		.restart_syscall_nr = WASM_NOT_SYSCALL,
++		.user_mode = 1,
++	};
++	local_irq_disable();
++	irqentry_exit_to_user_mode(regs);
++	wasm_finish_user_exit(regs);
+ 	wasm_user_call();
+ 
++	wasm_prepare_user_entry(regs);
++	enter_from_user_mode(regs);
++	wasm_debug_kernel_entry(regs, true);
++	instrumentation_begin();
++
+ 	// if we're here, either the thread returned from its entrypoint without exiting,
+ 	// or its entrypoint threw an error (likely either an `unreachable` instruction being
+ 	// executed, or an out of range memory access.)
+diff --git a/arch/wasm/kernel/signal.c b/arch/wasm/kernel/signal.c
+index bd4672185..ab5417301 100644
+--- a/arch/wasm/kernel/signal.c
++++ b/arch/wasm/kernel/signal.c
+@@ -1,5 +1,6 @@
+ #include <asm/wasm_imports.h>
+ #include <asm/unistd.h>
++#include <asm/user_entry.h>
+ #include <linux/entry-common.h>
+ #include <linux/errno.h>
+ #include <linux/signal.h>
+@@ -9,7 +10,9 @@ static void syscall_restart(struct pt_regs *regs, bool handler,
+ 			    const struct k_sigaction *ka)
+ {
+ 	/* Recompute the decision for each pass through the signal-exit loop. */
+-	regs->restart_syscall_nr = -1;
++	regs->restart_syscall_nr = WASM_NOT_SYSCALL;
++	if (regs->syscall_nr < 0)
++		return;
+ 
+ 	switch (regs->syscall_return) {
+ 	case -ERESTARTNOHAND:
+@@ -36,20 +39,29 @@ static void syscall_restart(struct pt_regs *regs, bool handler,
+ 	}
+ }
+ 
+-static void call_signal_handler(struct ksignal *ksig, struct pt_regs *regs)
++static noinstr void call_signal_handler(struct ksignal *ksig,
++				       struct pt_regs *regs)
+ {
+ 	const struct sigaction *sa = &ksig->ka.sa;
+ 	struct thread_info *ti = current_thread_info();
+ 	struct pt_regs saved_regs = *regs;
++	const kernel_siginfo_t *previous = ti->active_siginfo;
++	bool siginfo = sa->sa_flags & SA_SIGINFO;
+ 	sigset_t saved_mask = current->blocked;
+ 	int failed = 0;
+ 
++	instrumentation_begin();
++
+ 	/*
+ 	 * wasm invokes the userspace handler synchronously. Mirror the mask setup
+ 	 * normally performed before returning through a userspace signal frame,
+ 	 * then restore it in place of rt_sigreturn when the callback returns.
+ 	 */
++	wasm_debug_signal_enter();
+ 	signal_setup_done(0, ksig, 0);
++	if (siginfo)
++		ti->active_siginfo = &ksig->info;
++	instrumentation_end();
+ 
+ 	/*
+ 	 * The callback runs userspace code before the outer syscall exit has
+@@ -59,24 +71,24 @@ static void call_signal_handler(struct ksignal *ksig, struct pt_regs *regs)
+ 	local_irq_disable();
+ 	regs->user_mode = 1;
+ 	exit_to_user_mode();
+-	local_irq_enable();
+-
+-	if (sa->sa_flags & SA_SIGINFO) {
+-		const kernel_siginfo_t *previous = ti->active_siginfo;
++	wasm_finish_user_exit(regs);
+ 
+-		ti->active_siginfo = &ksig->info;
++	if (siginfo) {
+ 		failed = wasm_user_call_siginfo_handler(
+ 			(uintptr_t)sa->sa_restorer, (uintptr_t)sa->sa_handler,
+ 			ksig->sig);
+-		ti->active_siginfo = previous;
+ 	} else {
+ 		wasm_user_call_signal_handler((uintptr_t)sa->sa_handler,
+ 					      ksig->sig);
+ 	}
+ 
+-	local_irq_disable();
++	wasm_prepare_user_entry(regs);
+ 	enter_from_user_mode(regs);
++	wasm_debug_kernel_entry(regs, true);
++	instrumentation_begin();
+ 	local_irq_enable();
++	if (siginfo)
++		ti->active_siginfo = previous;
+ 
+ 	/*
+ 	 * A synchronous handler can make nested syscalls, which use the same
+@@ -85,8 +97,10 @@ static void call_signal_handler(struct ksignal *ksig, struct pt_regs *regs)
+ 	 */
+ 	*regs = saved_regs;
+ 	set_current_blocked(&saved_mask);
++	wasm_debug_signal_leave();
+ 	if (failed)
+ 		force_sigsegv(ksig->sig);
++	instrumentation_end();
+ }
+ 
+ __attribute__((export_name("copy_siginfo"))) int
+diff --git a/arch/wasm/kernel/syscall.c b/arch/wasm/kernel/syscall.c
+index 26a6e5f6b..f41e4ea6f 100644
+--- a/arch/wasm/kernel/syscall.c
++++ b/arch/wasm/kernel/syscall.c
+@@ -3,6 +3,7 @@
+ #include <linux/syscalls.h>
+ #include <asm/irq.h>
+ #include <asm/remote_vm.h>
++#include <asm/user_entry.h>
+ #include <asm/wasm_imports.h>
+ 
+ #define sys_sigaltstack sys_wasm_sigaltstack
+@@ -21,7 +22,7 @@ syscall_handler_t syscall_table[__NR_syscalls] = {
+ #undef sys_sigaltstack
+ };
+ 
+-static noinline long wasm_do_syscall(long nr, unsigned long arg0,
++static noinstr long wasm_do_syscall(long nr, unsigned long arg0,
+ 				     unsigned long arg1, unsigned long arg2,
+ 				     unsigned long arg3, unsigned long arg4,
+ 				     unsigned long arg5)
+@@ -36,16 +37,21 @@ static noinline long wasm_do_syscall(long nr, unsigned long arg0,
+ 	regs->syscall_args[5] = arg5;
+ 
+ 	for (;;) {
+-		/*
+-		 * WebAssembly has no asynchronous trap from user mode.  Reaching
+-		 * this boundary therefore proves that the CPU passed through a
+-		 * userspace RCU quiescent state.  It also gives the generic entry
+-		 * code the IRQ-disabled state it expects.
+-		 */
+-		local_irq_disable();
+-		rcu_note_context_switch(false);
+-		regs->user_mode = 0;
++		/* Saved regs describe user origin, not current kernel execution. */
++		regs->user_mode = 1;
++		regs->syscall_nr = nr;
++		regs->restart_syscall_nr = WASM_NOT_SYSCALL;
++		wasm_prepare_user_entry(regs);
+ 		nr = syscall_enter_from_user_mode(regs, nr);
++		wasm_debug_kernel_entry(regs, false);
++		instrumentation_begin();
++		if (!IS_ENABLED(CONFIG_CONTEXT_TRACKING_USER)) {
++			unsigned long flags;
++
++			local_irq_save(flags);
++			rcu_note_context_switch(false);
++			local_irq_restore(flags);
++		}
+ 		regs->syscall_nr = nr;
+ 		regs->restart_syscall_nr = -1;
+ 
+@@ -62,8 +68,9 @@ static noinline long wasm_do_syscall(long nr, unsigned long arg0,
+ 		else
+ 			regs->syscall_return = syscall_table[nr](regs);
+ 
++		instrumentation_end();
+ 		syscall_exit_to_user_mode(regs);
+-		regs->user_mode = 1;
++		wasm_finish_user_exit(regs);
+ 
+ 		if (regs->restart_syscall_nr < 0)
+ 			return regs->syscall_return;
+@@ -88,7 +95,7 @@ static noinline long wasm_do_syscall(long nr, unsigned long arg0,
+  * the new image in a fresh worker would retire that stack along with the old
+  * instance.
+  */
+-__attribute__((export_name("syscall"))) long
++__attribute__((export_name("syscall"))) noinstr long
+ wasm_syscall(long nr, unsigned long arg0, unsigned long arg1,
+ 	     unsigned long arg2, unsigned long arg3, unsigned long arg4,
+ 	     unsigned long arg5)

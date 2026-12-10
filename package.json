@@ -30,7 +30,8 @@
     "chronolog:pin": "node scripts/chronolog-pin.mjs",
     "chronolog:check": "node scripts/chronolog-pin.mjs --check",
     "test:wasm-commands": "node --test tests/wasm-command-*.test.mjs",
-    "demo:wasm-command": "node scripts/wasm-command-demo.mjs"
+    "demo:wasm-command": "node scripts/wasm-command-demo.mjs",
+    "test:native-checkpoints": "node --test tests/native-snapshot-admission.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-frontiers.test.mjs"
   },
   "dependencies": {
     "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-g65440d2e.tgz",

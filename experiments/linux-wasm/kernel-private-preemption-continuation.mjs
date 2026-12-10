@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { prepareAutomaticUserProbe } from './kernel-auto-transform.mjs'
@@ -21,6 +21,8 @@ for (let index = 2; index < process.argv.length; index += 2) {
   options[flag] = value
 }
 assert.ok(options['--work'] && options['--binaryen'] && options['--compiler'] && options['--chronolog'])
+// A failed child must not leave a previous successful result looking current.
+await rm(join(resolve(options['--work']), 'private-preemption-continuation-result.json'), { force: true })
 if (options['--child'] === undefined) {
   const child = spawnSync(process.execPath, [...process.execArgv.filter(flag => flag !== '--expose-gc'), '--expose-gc',
     fileURLToPath(import.meta.url), ...process.argv.slice(2), '--child', 'true'],
@@ -99,6 +101,8 @@ try {
   }
   checkCompiler()
   const prepared = await prepareAutomaticUserProbe(work, options['--binaryen'], options['--compiler'], { fixture: 'private-preemption' })
+  assert.equal(hash(buildBytes), prepared.manifest.fixture.buildResultSha256,
+    'Fixture read before preparation differs from the exact prepared fixture binding')
   await assertUnchanged()
   const { createContinuationWorkMeter } = await import(pathToFileURL(meterPath).href)
   const execution = {
@@ -182,7 +186,7 @@ try {
     return { before, completed, after, beforeUserFuel: cuts[before].frontier.userFuel,
       completedUserFuel: cuts[completed].frontier.userFuel, afterUserFuel: cuts[after].frontier.userFuel,
       childWorkBefore: cuts[before].child.state.childWork,
-      parentSpinsAtChildExit: cuts[completed].parent.state.parentSpins,
+      parentSpinsAtFirstHaltedChildCut: cuts[completed].parent.state.parentSpins,
       parentSpinsAfter: cuts[after].parent.state.parentSpins }
   }
 
@@ -311,7 +315,11 @@ try {
     let text = stringifyUserProbe(damaged)
     damaged = null
     collect()
-    holder.machine = createAutomaticUserMachine(configuration, text)
+    try { holder.machine = createAutomaticUserMachine(configuration, text) }
+    catch (error) {
+      assert.match(error.message, /^NATIVE_SNAPSHOT_INVALID:/)
+      text = null; release(); return
+    }
     text = null
     const failed = holder.machine.advance({ maxFuel: execution.policy.maxFuel, quantumFuel: 3072 })
     assert.equal(failed.status, 'failed')
@@ -324,7 +332,7 @@ try {
   await rejectCorrupt((_snapshot, task) => { task.preemption.eventId++ })
   let checkpoint = await loadSeed('beforeUser')
   assert.throws(() => createAutomaticUserMachine({ ...configuration,
-    execution: { ...execution, userWorkFrontiers: [1, ...execution.userWorkFrontiers] } }, checkpoint), /SNAPSHOT_BINDING/)
+    execution: { ...execution, userWorkFrontiers: [1, ...execution.userWorkFrontiers] } }, checkpoint), /SNAPSHOT_BINDING|NATIVE_SNAPSHOT_INVALID:binding/)
 
   phase = 'disabling user interruption while retaining the same semantic work bound'
   process.stderr.write(`${phase}\n`)
@@ -332,7 +340,7 @@ try {
   // policy. Different user loops can round the same target to different polls.
   const disabled = { ...configuration, execution: { ...execution, preemptExport: null,
     userWorkFrontiers: [...execution.userWorkFrontiers.slice(0, -1), Number(last.frontier.userFuel) + 8192] } }
-  assert.throws(() => createAutomaticUserMachine(disabled, checkpoint), /SNAPSHOT_BINDING/)
+  assert.throws(() => createAutomaticUserMachine(disabled, checkpoint), /SNAPSHOT_BINDING|NATIVE_SNAPSHOT_INVALID:binding/)
   checkpoint = null
   collect()
   bootPrefix(disabled)
@@ -362,6 +370,8 @@ try {
   assert.throws(() => holder.machine.advance({ maxFuel: hardCap, quantumFuel: 1 }), /FAILED_NO_SUCCESSOR/)
   release()
   holder.machine = createAutomaticUserMachine(hard, await loadSeed('beforeHardFailure'))
+  assert.equal(hash(holder.machine.snapshot()), seeds.beforeHardFailure.sha256,
+    'Fresh hard-failure retry changed its predecessor before executing')
   step(hard, 8192)
   assert.equal(hash(await loadSeed('beforeHardFailure')), seeds.beforeHardFailure.sha256)
   release()
