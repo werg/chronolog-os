@@ -1,78 +1,169 @@
-# Configuring a Chronolog Agentic Sandbox
+# Configure a Chronolog Wasm sandbox
 
-Every Chronolog log is a complete, deterministic, forkable computer (`os/<name>` + `vfs` + `db` + `source` + `chronolog/proc-tree`). Unlike cloud container/microVM sandboxes (E2B, Daytona, Modal, Vercel), it boots in **0 ms**, runs warm commands in **~12–25 ms**, runs identically in browsers, laptops, Edge workers, and servers, and forks the entire computer (files + SQL + Git + suspended process RAM) in **O(1)**.
+An `os/dev` topic runs a WASI shell against a log drive mounted at `/mnt`.
+Commands can use immutable packages under `/pkg`, a temporary `/tmp` and
+explicitly bound topics for SQL, Git and resident processes. The examples
+below use Node 24 from the root of this repository. The checked-in commands
+work without a Linux image.
 
----
+## Create a manifest and lock it locally
 
-## 1. Quick Start: Declarative `chronolog.env.json` + `chronolog.lock.json`
+```sh
+npm ci --ignore-scripts
+npm run chronolog:check
+npm run chronolog -- env init --preset web
+npm run chronolog -- env lock
+```
 
-Declare your sandbox's tools, channels (signed `chronolog/registry` logs), and topics in one file:
+`init` refuses to overwrite `chronolog.env.json`. Choose `minimal`, `web`,
+`python`, `data`, `systems` or `full`. Review the manifest before resolving
+remote sources. The lock pins exact package references and available
+provenance. Keep the corresponding bytes in `.chronolog/packages.sqlite`
+or another trusted content-addressed store (CAS). A lock alone cannot
+reconstruct missing bytes offline. Use `--manifest`, `--lock` and `--store`
+to select other paths.
+
+For example, save the following as `report.env.json` and run
+`npm run chronolog -- env lock --manifest report.env.json --lock report.lock.json`.
 
 ```json
 {
   "format": "chronolog-env/v1",
   "runtime": "wasm-os",
-  "packages": {
-    "js": "core:quickjs-ng@0.18.0",
-    "jq": "starter:jq",
-    "tendril-build": "starter:tendril-build",
-    "ast": "starter:ast",
-    "python3": "starter:python3"
-  },
-  "topics": ["vfs", "db", "source", "procs"]
+  "packages": { "jq": "starter:jq", "sqlite3": "starter:sqlite3" },
+  "seeds": { "/mnt/work/input.json": "{\"count\":42}\n" },
+  "sql": ["CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY, payload TEXT)"],
+  "policy": { "writes": ["db"], "env": { "PROJECT": "reports" } }
 }
 ```
 
-Resolve and converge any log in code:
+## Review and apply to a log
 
-```js
-import { createOs, runOnOs } from '@chronolog/wasm-os'
-import { ENV_PRESETS, lockEnv, applyEnv } from '@chronolog/wasm-os/env'
+The host supplies a trusted local ES module exporting `async function openSession()`.
+It returns `{ app, close }` for an administrator on the target log. The CLI calls
+`close()` on exit. Bind the drive and create the OS first. The example needs
+`os/dev`, `vfs` and `db` in the same `os` domain. Listing topics in a manifest
+does not create bindings. See the [session setup and rollback test](../tests/env-convergence.test.mjs)
+for a complete in-memory example.
 
-await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs' })
-const lock = await lockEnv(ENV_PRESETS.web, { cas: app.cas })
-await applyEnv(app, { lock, osName: 'dev', domain: 'os' })
-
-const res = await runOnOs(app, { name: 'dev', cmd: 'js -e "console.log(1 + 2)"' })
+```sh
+npm run chronolog -- env diff --session ./host.mjs --os dev --lock report.lock.json
+npm run chronolog -- env apply --session ./host.mjs --os dev --lock report.lock.json
 ```
 
----
+- Review package changes, policy and SQL before applying. Add `--prune` to
+  **both** commands to include removal of unlisted packages.
+- Apply recomputes the diff, verifies missing package nodes and submits one fact
+  with the expected revision. A stale revision or a failed migration rejects
+  the whole fact. Review a new diff before retrying.
+- Seeds only create missing files. The OS remembers the digest of the **last**
+  SQL batch. Make migrations safe to repeat if you switch between locks.
+  An unchanged environment submits nothing.
+- An explicit `policy` replaces the policy. Inferred library paths and a top-level
+  `egress` alone merge into the existing policy. `writes` limits additional
+  write topics such as `db` and `source`. The drive is separate.
+- A `daemons` entry names a resident process and a previously bound
+  `descriptorRef`. New processes start paused. Handle conflicts with existing
+  processes explicitly. Pruning packages leaves processes alone.
 
-## 2. Core Wasm-Native Packages (`/pkg/*`)
+In application code, pass a separate `sourceCas` to `applyEnv` when the
+packages were locked outside the destination app. A simple local example
+with an existing `app` is shown below.
 
-| Mount | Engine / Crate | Size | Capabilities |
-|---|---|---|---|
-| Built-in shell | `chronolog-shell.wasm` (Rust) | 1.0 MiB | POSIX/bash (heredocs, functions, `$((...))`, `case`, globs, pipes, redirects), 35 coreutils, `awk`, `xargs`, `grep -E`/`rg`, `chronolog` CLI, CAS-native `git`, structured `result.cwd`. |
-| `/pkg/js` | **QuickJS-NG v0.18.0** (C → `wasm32-wasip1`) | **709 KiB** | Full ES2023+ & microtasks, `console`, `process`, `fs`, `path`, `TextEncoder`/`TextDecoder`, native `chronolog.{sql,exec,query,readFile,writeFile,readdir,exists,sha256}`. |
-| `/pkg/jq` | **`jaq`** (Rust → `wasm32-wasip1`) | **951 KiB** | Full `jq` filter language (`-r`, `-c`, `-n`, `-s`, `-e`, `--arg`, `--argjson`). |
-| `/pkg/tendril-build` (`/pkg/oxc`, `/pkg/ast`) | **Oxc** (Rust → `wasm32-wasip1`) | **2.3 MiB** | `page` (zero-`node_modules` Tendriller page builder w/ CAS importmap), `transpile`/`bundle` (TS/TSX/JSX → ES2022 + minify), `lint` (AST reducer determinism linter + builtin detector), `ast` (LSP-grade symbol outliner), `check` (syntax+semantic diagnostics). |
-| `/pkg/python3` | **RustPython** (or **CPython 3.12 WASI** via CAS `libRoot`) | 7.9 MiB | Python 3 with `import chronolog` + pure-Python PyPI wheels mounted read-only under `/pkg/<wheel>/lib`. |
+```js
+import { ENV_PRESETS, lockEnv, diffEnv, applyEnv } from './packages/wasm-os/src/env.mjs'
+import { runOnOs } from './packages/wasm-os/src/os.mjs'
 
----
+const lock = await lockEnv(ENV_PRESETS.web, { cas: app.cas })
+const plan = await diffEnv(app, { lock })
+if (plan.changed) await applyEnv(app, { lock })
+const { result } = await runOnOs(app, { name: 'dev', cmd: 'js -e "console.log(1 + 2)"' })
+console.log(result.stdout)
+```
 
-## 3. Unified Package Schema (`chronolog-pkg/v1`) & Registry Channels (`chronolog/registry`)
+## Choose packages
 
-Every `/pkg/<name>` tool uses the exact same `chronolog-pkg/v1` CAS DAG format as Chronolog reducers (`runtime: 'wasi-proc-v3'`), adding optional `tool: { bin, libRoot, env, description }`:
-- **`tool.libRoot`**: An immutable `chronolog-tree/v1` mounted read-only at `/pkg/<name>/lib/...` (demand-paged out of CAS — zero bytes copied into checkpoints!).
-- **`tool.env`**: Default environment variables merged automatically when spawning the tool (e.g. `PYTHONHOME`, `PYTHONPATH`).
-- **Signed Channels (`chronolog/registry`)**: Publish packages into a `chronolog/registry` log (`createPackageRegistry`, `publishRegistryPackage`, `searchRegistry` via FTS5, `installFromRegistry` with publisher verification).
+| Source or command | What to expect |
+| --- | --- |
+| `starter:js`, `starter:node` | QuickJS-NG with relative ESM, mapped bare imports and a text-oriented subset of Node APIs. |
+| `starter:jq` | JSON filters via jaq. |
+| `starter:tendril-build`, `starter:oxc`, `starter:ast` | Oxc page builds, transforms, diagnostics and outlines. Aliases reuse the binary. |
+| `starter:tree-sitter` | Syntax checks, outlines, queries and capture replacements for Python, Rust, Go, C, JavaScript, TypeScript and JSON. |
+| `starter:sqlite3` | Batch SQL, JSON, CSV, FTS5 and RTree on SQLite files up to 8 MiB. These files live on the drive separately from the log's SQL topic. |
+| `starter:wasm-tools` | Parse WAT, print and validate core Wasm. |
+| `starter:python3` | RustPython with the Chronolog bridge. See below for CPython. |
+| `cas:sha256-…` | An existing WASI package root. Its graph must be available at apply time. |
 
----
+The shell also supports `patch -p1`, `git apply --check`, `git apply --3way`,
+`cmp`, `comm`, `realpath`, `tar`, `gzip` and `zstd`. See the
+[shell examples](../tests/linux-shell.test.mjs) and
+[Tree-sitter examples](../tests/linux-tree-sitter.test.mjs).
 
-## 4. Upstream Ecosystem Importers
+For a signed channel, supply `channels` in the host session and use
+`env lock --session ./host.mjs`. Declare channels in lookup order with
+`name`, `logId` and optionally `publisher`, `auditors` and `auditQuorum`.
+A spec like `core:tool@^1` selects the highest compatible unrevoked WASI
+release from `core`. A bare `tool@^1` searches the declared channels in
+order. Range queries require a registry with `packages.versions`. Check
+the [registry upgrade instructions](https://github.com/werg/chronolog/blob/codex/wasi-demand-paging/docs/PACKAGES_AND_DERIVATIONS.md)
+before upgrading an existing log.
 
-- **PyPI pure-Python wheels (`py3-none-any.whl`)**: `importPyPiWheelToCas(cas, { name, version, wheelBytes, expectedSha256 })` unpacks the wheel into a verified CAS `chronolog-tree/v1` mounted read-only at `/pkg/<name>/lib` (zero `pip` runtime mutation!).
-- **OCI 1.1 Wasm artifacts (`oci://ghcr.io/...`, `wkg`)**: `importOciWasmToCas(cas, { imageRef })` fetches the Wasm layer, verifies its exact SHA-256 digest, and stores it as a `chronolog-pkg/v1`.
-- **CAS SDK / npm library trees**: `importLibraryTreeToCas(cas, { name, version, files })` mounts shared JS/TS assets (such as Tendriller's pre-bundled runtime importmap) read-only at `/pkg/<name>/lib`.
+Remote imports run during locking. `npm:name@range` verifies the tarball
+integrity and maps supported ESM entries. CommonJS-only libraries remain
+data. `pypi:name==version` selects a pure Python wheel and checks SHA-256.
+`oci://registry.example/org/tool@sha256:…` verifies the manifest and the
+single Wasm layer. To inspect one import without writing a lock, use
+`npm run chronolog -- pkg import npm:is-number@7.0.0 --name is-number`.
 
----
+## Run CPython with a pinned standard library
 
-## 5. Forking, Resident Daemons, Cross-Log Pure Cache & Offloading
+Set `packages.python3` to `"cpython:3.13.17"` in the manifest.
+Use the [pinned SDK 24 archive](https://github.com/brettcannon/cpython-wasi-build/releases/download/v3.13.17/python-3.13.17-wasi_sdk-24.zip).
+The builder checks the archive digest before opening it. The optional
+`--precompile` flag requires `python3.13` on the host and records its version.
+Use it for larger imports under the normal 500 million operation shell limit.
 
-- **Fork the Entire Computer (`@chronolog/wasm-os/fork`)**: `forkComputer(app)` clones VFS + SQL + Git + suspended `proc-tree` continuations in O(1); inspect `fork.diff()`, then `fork.publish()` or `fork.discard()`.
-- **Sleep-at-Zero-Cost Resident Daemons (`@chronolog/wasm-os/proc-tree`)**: `bindProcTree`, `spawnProc`, `deliverToProc`, `signalProc`, `forkProc`, `createProcTreeDriver` — WASI+Asyncify daemons consume 0 CPU between inbox deliveries or deadlines.
-- **Cross-Log Pure Build Cache**: Pass `pure: true` to `runOnOs` for pure tool/build commands; identical inputs across completely independent logs hit Chronolog's global `wasi-proc-v3` memo with 0 Wasm instantiations.
-- **Zero-Trust Compute Offloading (`@chronolog/wasm-os/offload`)**: Lightweight `claims-only` clients enqueue commands with `attest: 'deferred', wait: false` (~2 ms, 0 Wasm executions), fast executors (`createComputeExecutor`) fold once in global order and publish signed claims, and verifiers audit on demand via `queryFinal()`.
+```sh
+npm run chronolog -- env lock --cpython-zip ./python.zip --precompile
+CPYTHON_WASI_ZIP=./python.zip CPYTHON_PRECOMPILE=1 node --test tests/cpython.test.mjs
+```
+
+The test runs a CSV report on a real log, re-applies the lock and reads the
+resulting JSON from a later shell command. The CPython `chronolog` module
+offers file helpers. The RustPython bridge also supports SQL and log queries.
+
+## Preview changes and review network requests
+
+`forkComputer(app)` creates an isolated branch. Run commands with `fork.run`,
+review `fork.diff()`, then call `fork.publish()` or `fork.discard()`.
+Use [the process helpers](../packages/wasm-os/src/proc-tree.mjs) for resident
+process delivery and stepping.
+
+The guest command `chronolog fetch https://api.example.org/items --id items`
+only stages a GET. The host binds `http/dev` and `effects` with
+`bindHttpEffects`, sets `egress: { mode: 'outbox', allow: ['api.example.org'] }`
+and reviews the payload through `releaseHttpRequest`. The signed receipt appears
+at `/mnt/.chronolog/responses/items.json`. Responses are limited to 16 KiB.
+A crash after the GET can cause a retry. See the [mocked host integration](../tests/http.test.mjs).
+
+## Rebuild the checked-in tools
+
+Run `npm run test:sandbox` to exercise the shipped tools. For local rebuilds
+use Rust 1.94.1 with `wasm32-wasip1`, Zig 0.14.1, curl, tar and unzip.
+The following checks rebuild in temporary or ignored target directories
+and compare the resulting bytes with the checked-in commands.
+
+```sh
+node scripts/build-wasm-tools.mjs --check
+node scripts/build-quickjs-wasi.mjs --check
+node scripts/build-sqlite-wasi.mjs --check
+node scripts/build-tree-sitter.mjs --check
+```
+
+Omit `--check` to update the corresponding artifacts. The Rust script covers
+the shell, jaq and Wasm tools. On Linux, `nix build .#wasm-tools` builds
+this same subset with locked inputs. `npm run build:wasm-os:all` also builds
+Oxc and RustPython with Cargo.
 
 ## Reproduce the shell comparison
 
