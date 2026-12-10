@@ -49,6 +49,7 @@ export async function runCli(args, { openSession } = {}) {
       const options = { lock: await json(values.lock), osName: values.os, prune: values.prune === true }
       await owner.app.sync?.()
       if (action === 'diff') return await diffEnv(owner.app, options)
+      await mkdir(dirname(resolve(values.store)), { recursive: true })
       store = await NativeBytesStore.open(resolve(values.store))
       return await applyEnv(owner.app, { ...options, sourceCas: new ContentAddressedStore({ store }) })
     }

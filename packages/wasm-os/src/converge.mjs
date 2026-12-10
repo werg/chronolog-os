@@ -56,7 +56,13 @@ export async function diffEnv(app, { lock, osName = 'dev', prune = false } = {})
     packages[name] = { ref, ...(description != null ? { description } : {}), ...(schema != null ? { schema } : {}) }
   }
   const input = { packages, remove, expected, expectedRevision: current.envRevision }
-  if (lock.policy !== undefined && normalize(lock.policy) !== normalize(current.policy)) input.policy = lock.policy
+  if (lock.policy !== undefined) {
+    const desired = lock.mergePolicy === true ? {
+      ...current.policy, ...lock.policy,
+      ...(lock.policy.env ? { env: { ...current.policy?.env, ...lock.policy.env } } : {}),
+    } : lock.policy
+    if (normalize(desired) !== normalize(current.policy)) input.policy = desired
+  }
   // Initialization data never overwrites user files. The reducer checks expectedVersion
   // in the VFS so a concurrent creation aborts the whole operation.
   const seeds = {}

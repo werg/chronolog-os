@@ -90,3 +90,13 @@ test('npm chooses compatible stable releases, verifies tarball SRI and ignores s
   dist.integrity = 'sha512-aaaa'
   await assert.rejects(lockEnv(manifest, { cas: store(), fetchFn }), /NPM_INTEGRITY_MISMATCH/)
 })
+
+test('inferred library paths retain the configured environment and ceilings', async () => {
+  const { diffEnv } = await import('../packages/wasm-os/src/converge.mjs')
+  const policy = { writes: [], maxFuel: 100, env: { LANG: 'C' } }
+  const app = { query: async () => ({ envRevision: 1, policy }) }
+  const lock = await lockEnv({ format, egress: { mode: 'outbox', allow: ['example.com'] } }, { cas: store() })
+  lock.policy.env = { PYTHONPATH: '/pkg/example/lib' }
+  const diff = await diffEnv(app, { lock })
+  assert.deepEqual(diff.updates[0].input.policy, { ...policy, egress: lock.policy.egress, env: { ...policy.env, ...lock.policy.env } })
+})
