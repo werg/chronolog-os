@@ -6,6 +6,8 @@ import semver from 'semver'
 import { putPackageDag, putTreeDag } from '@chronolog/records'
 
 const maxSize = 64 * 1024 * 1024
+const maxNpmPackages = 64
+const maxNpmAttempts = 128
 const hash = (bytes, algo = 'sha256', format = 'hex') => createHash(algo).update(bytes).digest(format)
 
 export async function download(url, fetchFn, limit = maxSize) {
@@ -46,6 +48,13 @@ export async function importNpmTarballToCas(cas, { name, version, archive, integ
   }
   const pkg = JSON.parse(files['package.json']?.toString() ?? 'null')
   if (pkg?.name !== name || pkg.version !== version) throw new Error('NPM_PACKAGE_MISMATCH')
+  // Trust dependency declarations only from the integrity-checked package.json.
+  // An optional dependency overrides a regular declaration of the same name.
+  const declared = pkg.dependencies ?? {}
+  if (typeof declared !== 'object' || Array.isArray(declared)) throw new Error('NPM_INVALID_DEPENDENCIES:' + name)
+  const dependencies = Object.fromEntries(Object.keys(declared).sort()
+    .filter(dep => !Object.hasOwn(pkg.optionalDependencies ?? {}, dep))
+    .map(dep => [dep, declared[dep]]))
   const tree = await putTreeDag(cas, files, 'public')
   const stored = await putPackageDag(cas, {
     name, version, runtime: 'wasi-proc-v3', files: { 'package.json': files['package.json'] },
@@ -58,20 +67,88 @@ export async function importNpmTarballToCas(cas, { name, version, archive, integ
   const entry = typeof target === 'string' ? target.replace(/^\.\//u, '') : null
   const esm = entry && Object.hasOwn(files, entry) &&
     (entry.endsWith('.mjs') || (entry.endsWith('.js') && (pkg.type === 'module' || pkg.module === target)))
-  return { ...stored, ...(esm ? { entry } : {}), libRoot: tree.ref, integrity, sha256: hash(archive), fileCount: count }
+  return { ...stored, dependencies, ...(esm ? { entry } : {}), libRoot: tree.ref, integrity, sha256: hash(archive), fileCount: count }
 }
 
-export async function resolveNpm(cas, name, range, fetchFn) {
+function validateRequest(name, range) {
   if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/u.test(name)) throw new Error('NPM_INVALID_NAME')
-  const index = JSON.parse(await download('https://registry.npmjs.org/' + encodeURIComponent(name), fetchFn, 16 * 1024 * 1024))
-  const version = semver.maxSatisfying(Object.keys(index.versions), range)
-  if (!version) throw new Error('NPM_VERSION_MISSING:' + name)
-  const { tarball, integrity } = index.versions[version].dist
+  if (typeof range !== 'string' || !range.trim() || !semver.validRange(range)) throw new Error('NPM_INVALID_RANGE:' + name)
+}
+
+async function fetchRelease(cas, name, version, dist, fetchFn) {
+  const { tarball, integrity } = dist
   const url = new URL(tarball)
   if (url.origin !== 'https://registry.npmjs.org' || url.username || url.password) throw new Error('NPM_INVALID_URL')
   const archive = await download(url.href, fetchFn)
-  const stored = await importNpmTarballToCas(cas, { name, version, archive, integrity })
-  return { version, ...(stored.entry ? { entry: stored.entry } : {}), ref: stored.ref, sha256: stored.sha256, integrity, url: url.href }
+  const { entry, ref, sha256, dependencies } = await importNpmTarballToCas(cas, { name, version, archive, integrity })
+  return {
+    version, ...(entry ? { entry } : {}), ref, sha256, integrity, url: url.href,
+    ...(Object.keys(dependencies).length ? { dependencies } : {}),
+  }
+}
+
+// QuickJS has one bare import map per environment. Resolve a single version per
+// name, trying lower candidates when a later edge narrows a range. Never retry
+// a failed download or integrity check as a different version.
+export async function resolveNpmGraph(cas, requests, fetchFn) {
+  const indexes = new Map()
+  const releases = new Map()
+  const roots = new Map()
+  for (const { name, range } of requests) {
+    validateRequest(name, range)
+    if (!roots.has(name)) roots.set(name, [])
+    roots.get(name).push(range)
+  }
+
+  let attempts = 0
+  let conflict
+  async function select(selected, constraints) {
+    if (constraints.size > maxNpmPackages) throw new Error('NPM_GRAPH_LIMIT')
+    const name = [...constraints.keys()].find(key => !selected.has(key))
+    if (name === undefined) return selected
+    if (!indexes.has(name)) {
+      if (indexes.size >= maxNpmPackages) throw new Error('NPM_GRAPH_LIMIT')
+      const url = 'https://registry.npmjs.org/' + encodeURIComponent(name)
+      const { versions } = JSON.parse(await download(url, fetchFn, 16 * 1024 * 1024))
+      indexes.set(name, Object.fromEntries(Object.entries(versions).map(([v, data]) => [v, data.dist])))
+    }
+    const versions = indexes.get(name)
+    const ranges = constraints.get(name)
+    const candidates = Object.keys(versions)
+      .filter(v => ranges.every(r => semver.satisfies(v, r)))
+      .sort((a, b) => semver.rcompare(a, b) || (a < b ? -1 : a > b ? 1 : 0))
+    if (!candidates.length) conflict = name
+    for (const version of candidates) {
+      if (++attempts > maxNpmAttempts) throw new Error('NPM_GRAPH_LIMIT')
+      const key = name + '@' + version
+      if (!releases.has(key)) releases.set(key, await fetchRelease(cas, name, version, versions[version], fetchFn))
+      const item = releases.get(key)
+      const next = new Map(selected).set(name, item)
+      const required = new Map(constraints)
+      let compatible = true
+      for (const [dep, range] of Object.entries(item.dependencies ?? {})) {
+        validateRequest(dep, range)
+        if (next.has(dep) && !semver.satisfies(next.get(dep).version, range)) {
+          conflict = dep
+          compatible = false
+          break
+        }
+        required.set(dep, [...(required.get(dep) ?? []), range])
+        if (required.size > maxNpmPackages) throw new Error('NPM_GRAPH_LIMIT')
+      }
+      if (!compatible) continue
+      const solution = await select(next, required)
+      if (solution) return solution
+    }
+    return null
+  }
+  const solution = await select(new Map(), roots)
+  if (!solution) throw new Error('NPM_VERSION_MISSING:' + conflict)
+  return solution
+}
+
+export async function resolveNpm(cas, name, range, fetchFn) {
+  return (await resolveNpmGraph(cas, [{ name, range }], fetchFn)).get(name)
 }
 
 export async function resolveWheel(name, version, fetchFn) {

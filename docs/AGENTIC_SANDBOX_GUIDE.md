@@ -115,6 +115,24 @@ data. `pypi:name==version` selects a pure Python wheel and checks SHA-256.
 single Wasm layer. To inspect one import without writing a lock, use
 `npm run chronolog -- pkg import npm:is-number@7.0.0 --name is-number`.
 
+### Lock an npm dependency graph
+
+For example, a manifest with `"libraries": { "npm": { "strip-ansi": "7.1.0" } }`
+also locks `ansi-regex`. Each entry records the exact version, URL, integrity,
+archive hash and package root. Required dependency ranges come from the
+verified tarball. Apply transfers all selected packages without contacting npm.
+
+QuickJS uses one version per bare name. The resolver tries compatible versions
+in descending order, revisiting earlier choices when a later dependency
+narrows a range. It stops at 64 names or 128 candidate selections. An
+incompatible graph fails the lock. Scoped `@org/lib` mounts at `org-lib`.
+If this collides with another mount, set an explicit alias in `packages`,
+for example `"math": "npm:@org/lib@^1"`.
+
+The resolver follows regular semver dependencies only. It skips development,
+peer and optional dependencies, rejects file and Git ranges, and runs no
+install scripts. Libraries must have compatible ESM entry points to execute.
+
 ## Run CPython with a pinned standard library
 
 Set `packages.python3` to `"cpython:3.13.17"` in the manifest.
