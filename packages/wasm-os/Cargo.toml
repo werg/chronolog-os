@@ -7,6 +7,7 @@ members = [
     "crates/chronolog-wat",
     "crates/chronolog-build",
     "crates/chronolog-search",
+    "crates/chronolog-interactive",
 ]
 resolver = "2"
 

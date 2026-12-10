@@ -1,0 +1,14 @@
+[package]
+name = "chronolog-interactive"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Interactive Asyncify WASI TUI and Canvas2D display-list apps for chronolog/proc-tree"
+
+[[bin]]
+name = "tui-repl"
+path = "src/bin/tui_repl.rs"
+
+[[bin]]
+name = "canvas-paint"
+path = "src/bin/canvas_paint.rs"
