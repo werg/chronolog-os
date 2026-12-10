@@ -10,5 +10,17 @@ name = "tui-repl"
 path = "src/bin/tui_repl.rs"
 
 [[bin]]
+name = "tui-edit"
+path = "src/bin/tui_edit.rs"
+
+[[bin]]
 name = "canvas-paint"
 path = "src/bin/canvas_paint.rs"
+
+[[bin]]
+name = "data-explorer"
+path = "src/bin/data_explorer.rs"
+
+[[bin]]
+name = "life-sim"
+path = "src/bin/life_sim.rs"

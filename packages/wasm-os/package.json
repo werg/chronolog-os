@@ -1,6 +1,6 @@
 {
   "name": "@chronolog/wasm-os",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "license": "MIT",
   "description": "Standalone Chronolog-native Wasm OS reducer (os/<name> on wasi-proc-v3): 1 MiB Rust shell+coreutils+CAS-native git, /pkg/{js,jq,rg,fd,python3,sqlite3,tree-sitter,wasm-tools,tendril-build}, declarative chronolog.env.json, and zero-config jets",
@@ -62,8 +62,14 @@
     "artifacts/tree-sitter.wasm",
     "artifacts/tui-repl.continuation.wasm",
     "artifacts/tui-repl.continuation.json",
+    "artifacts/tui-edit.continuation.wasm",
+    "artifacts/tui-edit.continuation.json",
     "artifacts/canvas-paint.continuation.wasm",
-    "artifacts/canvas-paint.continuation.json"
+    "artifacts/canvas-paint.continuation.json",
+    "artifacts/data-explorer.continuation.wasm",
+    "artifacts/data-explorer.continuation.json",
+    "artifacts/life-sim.continuation.wasm",
+    "artifacts/life-sim.continuation.json"
   ],
   "peerDependencies": {
     "@chronolog/peer-session": ">=0.2.1-0",

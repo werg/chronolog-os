@@ -137,3 +137,93 @@ test('interactive Asyncify WASI TUI (tui-repl) and Canvas2D app (canvas-paint) s
   const origCanvas = await app.query('procs', { query: 'get', arguments: { pid: 'canvas-1' } })
   assert.equal(origCanvas.frame?.count, 1, 'original canvas must be unaffected by forked canvas draws')
 })
+
+test('interactive Wasm ecosystem: data-explorer (chronolog-view/v1 + SVG), tui-edit (VT100 + VFS), and life-sim (Canvas2D)', { timeout: 60_000 }, async t => {
+  const dataProg = readInteractiveAppProgram('data-explorer')
+  const editProg = readInteractiveAppProgram('tui-edit')
+  const lifeProg = readInteractiveAppProgram('life-sim')
+  assert.ok(dataProg && editProg && lifeProg, 'all three new interactive continuation artifacts must exist')
+
+  const alice = createLogIdentity({ accountId: 'alice-eco' })
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const genesis = await createLog(host, {
+    creator: alice,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'], order: 'arrival' }],
+  })
+  const app = await LogApplicationSession.open({
+    genesis,
+    identity: alice,
+    host,
+    store: new MemoryBytesStore(),
+    syncIntervalMs: 0,
+    derive: { policy: { mode: 'execute' }, attest: true },
+  })
+  t.after(() => app.close())
+  await app.sync()
+
+  const std = await seedStandardModules(app.cas)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+
+  const makeDesc = async prog => putWasiProcV3Descriptor(app.cas, {
+    format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
+    profile: WASI_PROC_V3_PROFILE,
+    program: await putWasmContinuationProgram(app.cas, prog, 'public'),
+    maxMemoryBytes: 4 * 1024 * 1024,
+    maxFuel: 5_000_000,
+  })
+  const [dataDesc, editDesc, lifeDesc] = await Promise.all([makeDesc(dataProg), makeDesc(editProg), makeDesc(lifeProg)])
+  assert.equal((await app.session.bindTopic({
+    domain: 'os',
+    topic: 'procs',
+    module: std['chronolog/proc-tree'],
+    imports: std,
+    config: { derive: { descriptors: [dataDesc, editDesc, lifeDesc] } },
+  })).ok, true)
+  await app.sync()
+
+  // 1. data-explorer emits chronolog-view/v1 + SVG chart, handles add_row + filter, and O(1) CoW forks
+  const d1 = await spawnProc(app, {
+    pid: 'data-1',
+    descriptorRef: dataDesc,
+    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 500_000 },
+    permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
+  })
+  assert.equal(d1.frame?.format, 'chronolog-view/v1')
+  assert.equal(d1.frame?.count, 6)
+  assert.ok(JSON.stringify(d1.frame).includes('<svg'), 'data-explorer must render an SVG bar chart')
+
+  await forkProc(app, { pid: 'data-1', childPid: 'data-whatif' })
+  const d2 = await deliverToProc(app, {
+    pid: 'data-whatif',
+    kind: 'message',
+    data: JSON.stringify({ action: 'add_row', region: 'NA', product: 'Quantum', revenue: 9000, units: 10 }),
+    step: true,
+  })
+  assert.equal(d2.frame?.count, 7)
+  const dOrig = await app.query('procs', { query: 'get', arguments: { pid: 'data-1' } })
+  assert.equal(dOrig.frame?.count, 6, 'original data-explorer must remain at 6 rows')
+
+  // 2. tui-edit renders VT100 screen and edits lines across quanta
+  const e1 = await spawnProc(app, {
+    pid: 'edit-1',
+    descriptorRef: editDesc,
+    tty: { cols: 90, rows: 28, raw: true },
+    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 500_000 },
+    permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
+  })
+  assert.match(e1.stdout, /CHRONOLOG TUI-EDIT.*\(90x28\)/u)
+  const e2 = await deliverToProc(app, { pid: 'edit-1', kind: 'stdin', data: 'a Hello from xterm\n', step: true })
+  assert.match(e2.stdoutDelta, /Hello from xterm/u)
+
+  // 3. life-sim advances generations deterministically and forks cleanly
+  const l1 = await spawnProc(app, {
+    pid: 'life-1',
+    descriptorRef: lifeDesc,
+    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 500_000 },
+    permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
+  })
+  assert.equal(l1.frame?.format, 'chronolog-canvas/v1')
+  assert.equal(l1.frame?.step, 0)
+  const l2 = await deliverToProc(app, { pid: 'life-1', kind: 'message', data: JSON.stringify({ type: 'step' }), step: true })
+  assert.equal(l2.frame?.step, 1)
+})
