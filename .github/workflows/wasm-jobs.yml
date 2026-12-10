@@ -84,3 +84,10 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build --prefix packages/wasi-jet
       - run: node --test tests/wasi-jet.test.mjs
+      - name: Compare full native and portable executions on shell and jq
+        run: node scripts/benchmark-wasi-jet.mjs --output timings.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasi-jet-timings-${{ matrix.runner }}-${{ github.sha }}
+          path: timings.json
+          if-no-files-found: error
