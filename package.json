@@ -32,7 +32,7 @@
     "chronolog": "node packages/wasm-os/src/cli.mjs",
     "build:wasm-os:tools": "node scripts/build-wasm-tools.mjs",
     "pack:wasm-os": "mkdir -p dist && npm pack --pack-destination dist ./packages/wasm-os",
-    "test:sandbox": "node --test --test-concurrency=2 tests/wasm-os.test.mjs tests/unlocks.test.mjs tests/env-*.test.mjs tests/linux-*.test.mjs tests/http.test.mjs tests/cpython.test.mjs",
+    "test:sandbox": "node --test --test-concurrency=2 tests/wasm-os.test.mjs tests/unlocks.test.mjs tests/env-*.test.mjs tests/core-*.test.mjs tests/linux-*.test.mjs tests/http*.test.mjs tests/cpython.test.mjs",
     "build:wasm-os:sqlite": "node scripts/build-sqlite-wasi.mjs",
     "build:wasm-os:tree-sitter": "node scripts/build-tree-sitter.mjs"
   },

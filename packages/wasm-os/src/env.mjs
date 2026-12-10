@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
 import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { pythonPackages, putPythonLibrary } from './python-libs.mjs'
 import { assertMount } from './converge.mjs'
 export { diffEnv, applyEnv } from './converge.mjs'
 import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.mjs'
@@ -52,7 +53,8 @@ export const ENV_PRESETS = Object.freeze({
     format: ENV_MANIFEST_FORMAT,
     runtime: 'wasm-os',
     packages: {
-      python3: 'starter:python3',
+      python3: 'cpython:3.13.17',
+      ...pythonPackages,
       'tree-sitter': 'starter:tree-sitter',
       jq: 'starter:jq',
       ast: 'starter:tendril-build',
@@ -333,12 +335,19 @@ export async function lockEnv(manifest, {
   const lockedPackages = {}
   const starters = new Map()
   for (const [mountName, spec] of Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    if (spec.startsWith('python-lib:')) {
+      lockedPackages[mountName] = await putPythonLibrary(cas, mountName, spec, fetchFn, cpython?.precompile)
+      python.push('/pkg/' + mountName + '/lib')
+      continue
+    }
     if (spec.startsWith('cpython:')) {
       const { CPYTHON_WASI, putCPythonWasiPackage } = await import('./cpython.mjs')
       if (mountName !== 'python3' || spec !== 'cpython:' + CPYTHON_WASI.version) throw new Error('ENV_CPYTHON_SPEC_INVALID')
-      if (!cpython?.archive) throw new Error('ENV_CPYTHON_ARCHIVE_REQUIRED')
+      const { download } = await import('./imports.mjs')
+      const archive = cpython?.archive ?? await download(CPYTHON_WASI.url, (url, options) =>
+        fetchFn(url, { ...options, redirect: 'follow' }))
       const pkg = await putCPythonWasiPackage(cas, {
-        ...cpython, libraries: Object.keys(specs).filter(key => String(specs[key]).startsWith('pypi:')),
+        ...cpython, archive, libraries: Object.keys(specs).filter(key => /^(?:pypi|python-lib):/u.test(specs[key])).sort(),
       })
       lockedPackages[mountName] = {
         ref: pkg.ref, source: spec, version: CPYTHON_WASI.version, sha256: CPYTHON_WASI.sha256,
