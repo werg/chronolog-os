@@ -1,0 +1,112 @@
+name: Reproducible WASI commands
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'flake.*'
+      - 'rust-toolchain.toml'
+      - 'packages/specialty/**'
+      - 'packages/wasm-os/crates/**'
+      - 'packages/wasm-os/Cargo.*'
+      - 'packages/wasm-os/*.nix'
+      - 'scripts/build-*.mjs'
+      - 'scripts/verify-wasi-builds.mjs'
+      - 'tests/reproducible-wasi.test.mjs'
+      - '.github/workflows/reproducible-wasi.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-22.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - name: Build locally on each runner, with no shared outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir commands
+          for package in wasm-tools c-tools specialty dot; do
+            output=$(nix build --no-write-lock-file --print-out-paths --no-link \
+              --max-jobs 1 --cores 2 --print-build-logs ".#$package")
+            (cd "$output" && sha256sum --check SHA256SUMS)
+            for file in "$output"/*.wasm; do
+              test ! -e "commands/${file##*/}"
+              cp "$file" commands/
+            done
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wasi-${{ matrix.runner }}-${{ github.sha }}
+          path: commands
+          if-no-files-found: error
+          retention-days: 5
+
+  verify:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: wasi-ubuntu-24.04-${{ github.sha }}
+          path: first
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: wasi-ubuntu-22.04-${{ github.sha }}
+          path: second
+      - name: Require a byte-identical and complete command set
+        run: |
+          node --test tests/reproducible-wasi.test.mjs
+          node scripts/verify-wasi-builds.mjs first second verified
+      - name: Exercise the verified builds in the log
+        run: |
+          npm ci --ignore-scripts
+          mkdir -p packages/specialty/artifacts
+          cp verified/{resvg,ruff,dot}.wasm packages/specialty/artifacts/
+          for file in packages/wasm-os/artifacts/*.wasm; do
+            cp "verified/${file##*/}" "$file"
+          done
+          node --test packages/specialty/test.mjs tests/specialty.test.mjs
+          npm run test:sandbox
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wasi-verified-${{ github.sha }}
+          path: verified
+          if-no-files-found: error
+          retention-days: 30
+
+  provenance:
+    needs: verify
+    if: github.repository == 'werg/chronolog-os' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/wasm-os-v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: wasi-verified-${{ github.sha }}
+          path: verified
+      - run: cd verified && sha256sum --check SHA256SUMS
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: 'verified/*'
