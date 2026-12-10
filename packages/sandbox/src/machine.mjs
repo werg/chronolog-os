@@ -113,6 +113,7 @@ export class TendrilMachine extends EventEmitter {
     onEffectSubmit = null,
     db = {},
     display = true,
+    driveHomes = null,
   }) {
     super()
     this.id = id
@@ -143,6 +144,12 @@ export class TendrilMachine extends EventEmitter {
       onSpawnChild,
       onEffectSubmit,
       db,
+      /**
+       * The users whose `/home/<user>` on the drive is theirs (`driveHomes()`: user name -> uid, or
+       * null), asked on every stat: the guest sees those homes as their users' under their stored
+       * modes, so Linux refuses a write into someone else's home, as on a shared machine's runs.
+       */
+      homes: driveHomes,
     })
     // a 9P request that failed host-side is the guest's EIO; report it to whoever listens
     this.bridge.onError = (error, req) => { if (this.listenerCount('bridgeError') > 0) this.emit('bridgeError', error, req) }

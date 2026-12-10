@@ -1,0 +1,128 @@
+{
+  "format": "chronolog-linux-wasm-entry-exec-source/v1",
+  "status": "experimental-not-qualified-for-general-use",
+  "baseSourceLock": "source-lock.json",
+  "baseSourceLockSha256": "a914b05e1cd5e04c67cb688148ccaf2127ce00d5df584e713709a5eb18ef03a5",
+  "kernel": {
+    "url": "https://github.com/tombl/linux.git",
+    "commit": "9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5",
+    "baseTree": "d84246d41b1cccef24bbf3840f96a3aad8993c77",
+    "patchedTree": "3156d67f9c8e82d9e5e70b0eedb4e6b8d138f4b5"
+  },
+  "patch": {
+    "file": "entry-exec-kernel.patch",
+    "sha256": "b9f401b38aeae433eed4a1019ff0e628da426b79681e46d0947ec78635289403",
+    "files": [
+      {
+        "path": "arch/wasm/Kconfig",
+        "baseSha256": "a949ad1529557bcb38f3d0dcd80493cbb7ed8e3f5627f23d31f0b1a8b8f0ab07",
+        "patchedSha256": "58715278680e09da561c227ef913d2fd82a1b9c256494ca59229e94149f34fc7"
+      },
+      {
+        "path": "arch/wasm/include/asm/thread_info.h",
+        "baseSha256": "6fc7a98046c3ecfc9d83b0ccff23bb43d89752744b7d528cb7cb63b552792087",
+        "patchedSha256": "40950ed20e8f2f7f71f60fec85cf76f10cde086e52fe9000c5a86cc5bcce0ce3"
+      },
+      {
+        "path": "arch/wasm/include/asm/user_entry.h",
+        "baseSha256": null,
+        "patchedSha256": "860d8d9faf9ac6f3cf5cd36ff99f38451e2faae52187eaa7390ce4c9ffb5cb16"
+      },
+      {
+        "path": "arch/wasm/kernel/irq.c",
+        "baseSha256": "e6fa30870b530ffc6ca82c42b98a71cb6b69f8e92138a2da7534bdbace71fa7c",
+        "patchedSha256": "c3e840115099b1c20c3910b4866f964157d03466b6c1899c53e065ce27564a3e"
+      },
+      {
+        "path": "arch/wasm/kernel/process.c",
+        "baseSha256": "9230c07e03a0833b386824e0b133c98d99aa153409affe74ac833636bd98a6c5",
+        "patchedSha256": "ebd1b6c0aa61520011df13ac6def53ed12580d4ec4407363c4643d41cd49e4e9"
+      },
+      {
+        "path": "arch/wasm/kernel/signal.c",
+        "baseSha256": "603be601a31b5ce32132f39acaf9335a8d685b16311c0d4efa1b9e05a4b29ed8",
+        "patchedSha256": "b92a82e0185a356fba9ed308cb63c1a5f8a96f920ba23ebd2971f669bed116aa"
+      },
+      {
+        "path": "arch/wasm/kernel/syscall.c",
+        "baseSha256": "efb3dd9977a0b4b27a1436142dff83c554d33b9929f9dc48a67845d6c47f8435",
+        "patchedSha256": "b7725d0a74e5531b3adaff88c178ce2f0f6139f85e2df0f024df63560e5458b4"
+      }
+    ]
+  },
+  "abi": {
+    "interruptExport": "interrupt_user",
+    "signature": "() -> ()",
+    "dispatch": "canonical single executor, active user module only",
+    "blocking": "may suspend in real Linux scheduling; returns to the same task and image",
+    "nonSyscallNumber": -1,
+    "unsupportedFirstGate": [
+      "kernel preemption",
+      "multiple logical CPUs"
+    ],
+    "threadInfo": {
+      "runningCpu": {
+        "offset": 16,
+        "type": "i32"
+      },
+      "execCount": {
+        "offset": 32,
+        "type": "u32"
+      },
+      "inUserContext": {
+        "offset": 36,
+        "type": "u8",
+        "size": 1
+      },
+      "verifiedBy": "compile-time static assertions in the pinned patch",
+      "debugSignalDepth": {
+        "offset": 40,
+        "type": "u32"
+      },
+      "debugInterruptDepth": {
+        "offset": 44,
+        "type": "u32"
+      }
+    },
+    "debugState": {
+      "addressExport": "entry_debug_address",
+      "wordCount": 19,
+      "fields": [
+        "magic",
+        "features",
+        "userEntries",
+        "kernelEntries",
+        "userExits",
+        "interruptEntries",
+        "interruptReturns",
+        "irqEntries",
+        "irqReturns",
+        "signalEntries",
+        "signalReturns",
+        "signalDepth",
+        "maximumSignalDepth",
+        "contextStateAddress",
+        "irqFlagsAddress",
+        "rcuWatchingMask",
+        "execRetirements",
+        "retiredSignalFrames",
+        "retiredInterruptFrames"
+      ]
+    }
+  },
+  "configuration": {
+    "base": "defconfig",
+    "userContextTrackingQualified": false,
+    "localVersion": "-chronolog-entry-exec",
+    "required": [
+      "HAVE_CONTEXT_TRACKING_USER",
+      "HAVE_CONTEXT_TRACKING_USER_OFFSTACK",
+      "CONTEXT_TRACKING_USER",
+      "CONTEXT_TRACKING_USER_FORCE",
+      "CONTEXT_TRACKING_IDLE",
+      "DEBUG_KERNEL",
+      "DEBUG_ENTRY",
+      "RCU_EQS_DEBUG"
+    ]
+  }
+}

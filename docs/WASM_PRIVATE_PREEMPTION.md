@@ -38,6 +38,13 @@ delivering a due scheduling interruption. Such a stop does not advance virtual
 time, inject a guest event, acknowledge a task slice, or require a log fact.
 The next transition resumes that exact paid poll.
 
+If several closely spaced frontiers are reached by one poll, the observation
+names the entire ordered group in `frontier.reached` and advances the cursor
+past that group before saving the state. The
+[adapter regression](../experiments/linux-reentry/kernel-frontier-regression.mjs)
+exercises this case with a cold rewind. The widely spaced private-process
+fixture below reaches one frontier per poll.
+
 The soft machine allowance still controls how frequently an executor checkpoints.
 It cannot change the user-work frontiers. The gate compares complete guest
 projections, original mutable globals, pending host frames, task identities,
@@ -61,13 +68,18 @@ suspension remains enabled in that control.
 | Passed observation | Result |
 | --- | --- |
 | Parent advances before child completion | At 300,003 user-work units, the parent is spinning and the child has completed 26,664 of its 65,536 increments. |
-| Child exits while parent remains runnable | At 1,200,006 units the child has entered Linux `exit(7)` and halted; the parent's counter is 88,550. |
+| First cut observing a halted child | At 1,200,006 units the child has entered Linux `exit(7)` and halted. The parent's counter is 88,550. |
 | Parent advances afterward | At 1,800,006 units its counter is 163,550; at the final cut it is 563,550. |
 | Real Linux interruptions | 49 entries and 49 completed returns: 45 for the parent and 4 for the child. |
 | Checkpoint-independent prefixes | All 11 complete guest cuts agree under schedules producing 11, 114 and 117 machine pauses. |
 | Fresh executors | Seven selected complete successors match exactly, including nested IRQ and parked scheduler frames. |
 | Interruption disabled | 5,008,198 user-work units versus the positive run's 5,000,006. The child finishes **before** the parent starts spinning, so the complete ordering predicate fails even though both final markers exist. |
 | Hard resource failure | A separately bound 62,636,178-unit cap exhausts with no successor; its preserved predecessor resumes in a fresh executor. |
+
+The parent's counter is sampled at the first declared semantic cut that observes
+the child halted. It is not a measurement at the exact exit instruction. Current
+results name that field `parentSpinsAtFirstHaltedChildCut`; the historical
+observation remains unchanged.
 
 The [local runtime measurement](../experiments/linux-wasm/private-preemption-runtime-observed-result.json)
 records 468.262 seconds after prepared artifacts were cached, with a maximum
@@ -108,15 +120,21 @@ node experiments/linux-wasm/kernel-private-preemption-continuation.mjs \
 
 The gate checks that the compiler checkout and consumed files remain unchanged
 and writes `private-preemption-continuation-result.json` in the work directory.
+It removes any earlier result before launching its child, and binds the fixture
+bytes read at startup to the exact fixture digest in the prepared manifest.
+The ordinary hard-fuel retry also checks the freshly reconstructed predecessor's
+complete snapshot digest before executing its next quantum.
 Selected full checkpoint images also stay in that directory. The result records
 each semantic cut and the passed assertions; a generated result must not be
 replaced with an expected or hand-written observation.
 
 ## Qualification boundary
 
-This is a finite fixture over audited source and internally generated snapshots.
-It does not establish fairness for arbitrary processes, forced user-context
-tracking or IRQ/RCU debug checks, general thread/TLS stacks, signals, replacement
-exec, received-state admission, a production CPU-work/clock mapping, dirty-page
-snapshots, an accepted native reducer profile, or distribution compatibility.
-Those remain separate gates in the [native Linux plan](WASM_PLAN.md).
+This finite fixture establishes the recorded progress ordering for the pinned
+private processes. The [reentry gate](WASM_NATIVE_REENTRY.md) covers dedicated
+forced user-context tracking, IRQ/RCU checks, nested signals and a distinct
+replacement application. The [snapshot decoder](WASM_NATIVE_ADMISSION.md) and
+[paged CAS check](WASM_NATIVE_CHECKPOINT_PAGES.md) have separate contracts.
+Fairness for arbitrary processes, general thread/TLS stacks, a production
+CPU-work/clock mapping, dirty-store capture, accepted native execution and
+distribution compatibility remain separate gates in the [native Linux plan](WASM_PLAN.md).

@@ -63,8 +63,8 @@ under its restored mask.
 The [gate](../experiments/linux-wasm/kernel-signal-continuation.mjs) compares
 the complete predecessor and successor bytes of retained versus fresh
 instances inside each callback, inside a nested interrupt and before returning
-to the main loop. It also rejects a changed active signal, a missing interrupt
-reservation, a wrong trusted predecessor digest and a different execution
+to the main loop. It separately rejects a changed active signal, a missing task
+preemption entry, a missing meter reservation, a wrong predecessor digest and a different execution
 policy. A second run starts at the armed checkpoint with a different sequence
 of executor allowances. At fixed *guest user work* it must reproduce the
 whole guest projection, task account balances, kernel/user/host work, trace

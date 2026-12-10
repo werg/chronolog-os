@@ -1,0 +1,91 @@
+{
+  "format": "chronolog-native-checkpoint-pages-result/v1",
+  "status": "passed",
+  "fixture": "exec-reentry",
+  "implementation": {
+    "kernel-checkpoint-pages.mjs": "bf93be191dab0665293a5504b014ce4c1c8bbe4b39f43bf534c7c6005f8e035c",
+    "kernel-checkpoint-cas.mjs": "bd30717ee275adf46107cd66256a137f921045af45e59a2d137ab7a59c489825",
+    "kernel-snapshot-admission.mjs": "6bcc4d1b754fe48a16a8022739baa5b8c9cea98c2190d16d7e26c7a04fdbd84e",
+    "kernel-auto-host.mjs": "b7abcb36d076399fc176eaf9283301a15e4bb287434d607abd31e5cf28a7df19",
+    "kernel-auto-transform.mjs": "671a273e223085389105c85830f8eed1178718f66562960a2bdc10f2545d268f",
+    "kernel-auto-config.mjs": "24625160920a34a5e4c5b6f615125b3b224d0f40ecad9a573ab1f857ec864863",
+    "../../vendor/chronolog/PIN.json": "0e422a74af46bbda757f653e3f73b90e79fb75ed83d0d647c68f7167549128cc",
+    "../../package-lock.json": "0d529b37027ae365e3200387d76165be602fdbec46bc85b6342bbb4c0603aeac",
+    "../../package.json": "ff3b39f57dd32df8201d2531f8f85bf9108ba84fd2d2e9d15666b6120a1d8f49"
+  },
+  "programs": {
+    "kernel": "e8622427fbd0bbb5be7a86cdd8137a61831db639ec1b62e42f2864fa8ba89ff1",
+    "user": "40ae2462494be850e295892eef7fbc63225d2be276b398e5178e36160ca8a4a2",
+    "replacement": "27af704892959bdc4fbe03181f0e11fcb289fc2dedd39e9ebbe805b1b057191e"
+  },
+  "preparedManifestSha256": "1c4d0db24437bf6fc4342f5604f8f8191ff060a050721b87b3b5b6485a7e43a2",
+  "workMeterSha256": "c639c41da2207a7ff6132acc1fc716467e1dadd7250c305140ca61929717691f",
+  "nodeVersion": "v24.22.3",
+  "checkpoint": "exec-reentry-installedImage-checkpoint.json",
+  "request": {
+    "maxFuel": 1000000000,
+    "quantumFuel": 3072
+  },
+  "inventory": {
+    "tasks": 27,
+    "memories": 4,
+    "maximumNestedSignalFrames": 2,
+    "replacements": [
+      {
+        "taskId": 26,
+        "user": {
+          "imageId": 2,
+          "memoryId": "user:2",
+          "entry": {
+            "kind": "callback",
+            "fn": 3,
+            "arg": 42
+          },
+          "program": "user"
+        },
+        "replacement": {
+          "imageId": 3,
+          "memoryId": "user:3",
+          "entry": {
+            "kind": "start"
+          },
+          "program": "replacement"
+        }
+      }
+    ]
+  },
+  "binding": "6ef8562c533508573bf8dbb2f51f20c306826b58babf9d553aa333b591d43501",
+  "snapshotBytes": 71063462,
+  "snapshotSha256": "9b0f4ff06103067bc41083b7ddc4efbdeb7a2083d32020ceed348b4472a8a6a7",
+  "successorSha256": "f783938f0c38ba028431dbbe40a3980ad46fbb10ac87a1621178ad37a601a0a3",
+  "predecessor": {
+    "ref": "cas:sha256-34cbfe6bf9ddbdcd6a68ef420d64c3eae2d34f830237d290c535fe668074fb40",
+    "imageBytes": 45481984,
+    "pages": 854,
+    "imagePagesWritten": 209,
+    "nodesWritten": 406
+  },
+  "successor": {
+    "ref": "cas:sha256-ffd8938c4a611dcf56f912edec4bdf35fda64db0e2e77293df9bccca9682dc04",
+    "imageBytes": 45481984,
+    "pages": 854,
+    "imagePagesWritten": 5,
+    "nodesWritten": 12
+  },
+  "repeatedWrites": 0,
+  "retainedGraph": {
+    "nodes": 418,
+    "payloadBytes": 24688206
+  },
+  "checks": {
+    "exactCanonicalRoundTrip": true,
+    "exactColdSuccessor": true,
+    "predecessorUnchanged": true,
+    "unchangedPagesReused": true,
+    "completeGraphLinks": true,
+    "fullImageScan": true,
+    "dirtyPageCapture": false,
+    "independentAncestryClaim": false,
+    "savedKernelFaultControlsRun": false
+  }
+}

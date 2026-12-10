@@ -137,9 +137,10 @@ function validateInstance(state, code, suspended) {
 
 function validateAtomic(wait, kernelBytes, serial) {
   shape(wait, ['kind', 'token', 'width', 'address', 'expected', 'timeoutNs', 'deadlineNs'], 'WAIT')
-  check(wait.kind === 'atomic' && [4, 8].includes(wait.width) && wait.address % wait.width === 0, 'WAIT')
+  check(wait.kind === 'atomic' && [4, 8].includes(wait.width), 'WAIT')
   integer(wait.token, 1, serial, 'WAIT_TOKEN')
   integer(wait.address, 0, kernelBytes - wait.width, 'WAIT_ADDRESS')
+  check(wait.address % wait.width === 0, 'WAIT_ADDRESS')
   const signed = n => check(typeof n === 'bigint' && BigInt.asIntN(64, n) === n, 'WAIT_I64')
   if (wait.width === 4) i32(wait.expected)
   else signed(wait.expected)
@@ -501,9 +502,10 @@ function verifyUsage(snapshot, execution, boot) {
       cost += BigInt(amount)
     }
     const { kernel, user, host: hostCost } = lastUsage.byKind
+    const priorCost = BigInt(work.cumulativeFuelUsed) - cost
     check(last.maxFuel === execution.policy.maxFuel && lastUsage.transitionIndex === BigInt(stats.transitions) &&
       lastUsage.cumulativeFuelUsed === BigInt(work.cumulativeFuelUsed) &&
-      lastUsage.cumulativeFuelUsed <= BigInt(last.maxFuel) * BigInt(stats.transitions) &&
+      priorCost >= 0n && priorCost <= BigInt(last.maxFuel) * BigInt(stats.transitions - 1) &&
       lastUsage.fuelUsed === last.fuelUsed && cost === BigInt(last.fuelUsed) &&
       lastUsage.quantumFuelUsed === kernel + user + hostCost, 'USAGE')
   }
@@ -526,10 +528,6 @@ function verifyEvents(task, state, execution, meter, kernel, programs) {
   check(events.length === paired.length, 'PREEMPTION_FRAMES')
   const account = meter.task(task.id)
   check(account.completedSlices === state.slices, 'PREEMPTION_RETURNS')
-  if (execution.signalCallbacks) {
-    check(same(events.map(({ eventId, userFuel }) => ({ eventId, userFuel })), account.reservations),
-      'PREEMPTION_RESERVATIONS')
-  }
   for (const [index, event] of events.entries()) {
     checkEvent(event, task.user, task.id)
     const { kind, phase, taskId, ...binding } = paired[index].descriptor
@@ -539,6 +537,10 @@ function verifyEvents(task, state, execution, meter, kernel, programs) {
       check(account.preemptionRequested && event.eventId === account.completedSlices + 1n &&
         event.userFuel === account.userFuelUsed, 'PREEMPTION_ACCOUNTING')
     }
+  }
+  if (execution.signalCallbacks) {
+    check(same(events.map(({ eventId, userFuel }) => ({ eventId, userFuel })), account.reservations),
+      'PREEMPTION_RESERVATIONS')
   }
   if (execution.preemptExport && task.pending?.module === 'user' && account.preemptionRequested) {
     const abi = execution.userInterruptABI

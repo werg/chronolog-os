@@ -16,6 +16,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run chronolog:check
       - run: npm run check:wasm-apps
+      - run: npm run test:native-checkpoints
       - run: npm run test:wasm-jobs
       - run: npm run demo:wasm-job -- --mode count --text 'hello direct Wasm'
       - run: npm run test:wasm-commands

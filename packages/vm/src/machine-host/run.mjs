@@ -11,6 +11,40 @@ import { base64Decode, utf8Decode } from './bytes.mjs'
 import { decodeVsock, ExecCall, refuse } from './exec.mjs'
 import { NinePServer } from './server.mjs'
 
+/**
+ * Run as root before a command (`/bin/sh -c USERS_SCRIPT users <me> <user:uid:principal>...`): the
+ * machine's users become exactly the topic's. Every Chronolog-keyed account (GECOS `chronolog=`) and
+ * any account holding a listed name or uid gives way to the list; each listed user is in the shared
+ * group with home `/home/<user>`. With the drive mounted at /mnt, `/home` is the drive's (a bind
+ * mount), so homes outlive the run; the signer's own home is made when it has none.
+ */
+export const USERS_SCRIPT = `set -e
+me="$1"; shift
+grep -q '^chronolog:' /etc/group || echo 'chronolog:x:1000:' >> /etc/group
+list=/run/chronolog-users
+: > "$list"
+for u in "$@"; do echo "$u" >> "$list"; done
+awk -F: -v L="$list" 'BEGIN { while ((getline l < L) > 0) { split(l, f, ":"); n[f[1]] = 1; u[f[2]] = 1 } }
+  !($5 ~ /chronolog=/ || ($1 in n) || ($3 in u))' /etc/passwd > /etc/passwd.new
+while IFS=: read -r name uid principal; do
+  echo "$name:x:$uid:1000:,chronolog=$principal:/home/$name:/bin/bash" >> /etc/passwd.new
+done < "$list"
+mv /etc/passwd.new /etc/passwd
+if [ -f /etc/shadow ]; then
+  awk -F: 'NR == FNR { p[$1] = 1; next } ($1 in p)' /etc/passwd /etc/shadow > /etc/shadow.new
+  while IFS=: read -r name uid principal; do
+    grep -q "^$name:" /etc/shadow.new || echo "$name:!:0:0:99999:7:::" >> /etc/shadow.new
+  done < "$list"
+  mv /etc/shadow.new /etc/shadow
+fi
+if grep -q ' /mnt 9p ' /proc/mounts; then
+  [ -d "/mnt/home/$me" ] || mkdir -p "/mnt/home/$me"
+  grep -q ' /home ' /proc/mounts || { mkdir -p /home; mount --bind /mnt/home /home; }
+elif [ ! -d "/home/$me" ]; then
+  mkdir -p "/home/$me"; chown "$me:chronolog" "/home/$me"
+fi
+`
+
 const STEP_CYCLES = 10_000_000
 const IDLE_TICK = 50_000
 const FIRST_PORT = 40_000
@@ -18,16 +52,19 @@ const FIRST_PORT = 40_000
 /**
  * `machine`: an open `chronolog:machine` (step, read9p, complete9p, vsockPush, vsockDrain).
  * `device`: what the last command left (`{ ninep, nextPort }`) or null.
- * `command`: `{ argv | cmd, stdin?, cwd?, env?, user?, account?: { principal, name?, displayName? }, timeoutMs? }`.
+ * `command`: `{ argv | cmd, stdin?, cwd?, env?, timeoutMs?, account?: { principal, user, uid }, accounts?: [{ principal, user, uid }] }`:
+ * with `account`, the machine first gets exactly `accounts` as its users (`USERS_SCRIPT`), and the
+ * command runs as `account.user`.
  * Returns `{ result, device, cycles }` or `{ rejected, cycles }`.
  */
 export function runCommand({ machine, drive, device = null, command, timeMs, maxCycles }) {
-  const server = new NinePServer({ drive, timeMs, state: device?.ninep ?? null })
+  const accounts = command.accounts ?? []
+  const server = new NinePServer({ drive, timeMs, state: device?.ninep ?? null, homes: new Map(accounts.map(a => [a.user, a.uid])) })
   let nextPort = device?.nextPort ?? FIRST_PORT
   const rx = []
   const send = pkt => { rx.push(pkt) }
   const calls = []
-  let user = command.user ?? null
+  const user = command.account?.user ?? null
   const begin = request => {
     const call = new ExecCall({ localPort: nextPort, request, send })
     nextPort = nextPort >= 60_000 ? FIRST_PORT : nextPort + 1
@@ -42,9 +79,8 @@ export function runCommand({ machine, drive, device = null, command, timeMs, max
     ...(command.stdin ? { stdinB64: command.stdin } : {}),
     timeoutMs: command.timeoutMs ?? 600_000,
   })
-  if (command.account) {
-    const a = command.account
-    begin({ op: 'account', principal: a.principal, ...(a.name ? { name: a.name } : {}), ...(a.displayName ? { displayName: a.displayName } : {}) })
+  if (user !== null) {
+    begin({ op: 'exec', argv: ['/bin/sh', '-c', USERS_SCRIPT, 'users', user, ...accounts.map(a => `${a.user}:${a.uid}:${a.principal}`)], env: {}, timeoutMs: 60_000 })
   } else {
     begin(execRequest())
   }
@@ -55,8 +91,7 @@ export function runCommand({ machine, drive, device = null, command, timeMs, max
     while (rx.length > 0) machine.vsockPush(rx.shift())
     const current = calls[calls.length - 1]
     if (current.done) {
-      if (command.account && calls.length === 1 && !current.error && current.answer?.ok) {
-        user = current.answer.user
+      if (user !== null && calls.length === 1 && !current.error && current.answer?.ok && current.answer.exitCode === 0) {
         begin(execRequest())
         continue
       }
@@ -93,6 +128,10 @@ export function runCommand({ machine, drive, device = null, command, timeMs, max
   const final = calls[calls.length - 1]
   let result
   if (final.error) result = { exitCode: 125, stdout: '', stderr: `chronolog: ${final.error.message}\n` }
+  else if (user !== null && calls.length === 1 && final.answer?.ok) {
+    // The users could not be set up: the command never ran
+    result = { exitCode: 125, stdout: '', stderr: `chronolog: users: ${utf8Decode(base64Decode(final.answer.stderrB64 ?? ''))}` }
+  }
   else if (!final.answer?.ok) result = { exitCode: 125, stdout: '', stderr: `chronolog: ${final.answer?.error ?? 'failed'}\n` }
   else {
     result = {

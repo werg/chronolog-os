@@ -15,18 +15,38 @@
 //!   (the command is refused if another got there first). For preconditions on the drive, add a
 //!   `vfs` `checkReadSet` part to the same fact.
 //!
+//! One machine, many people: everyone who writes runs as their own Linux user, the same one on every
+//! device and in every run. The topic keeps the users (`accounts`: principal -> `{ user, uid }`, in
+//! log order, uids from `FIRST_UID`), and every run's machine has exactly these users; a home is
+//! `/home/<user>` on the drive, so it outlives the run and is the same in every session. A signer's
+//! principal is its account (`tx.account`: a member's devices and a signed-in guest share it), else
+//! its key (`signerPrincipal`).
+//!
+//! The binding's initial state (`vmTopicState` in `machines.mjs`) holds the image every command
+//! starts from (a `chronolog-machine/v1` state) and the drive's topic.
+//!
 //! Commands:
-//! - `init { machine, drive? }`: the image every command starts from (a `chronolog-machine/v1` state).
+//! - `account { name }`: take the Linux user `name` for the signer (runs nothing). Refused when the
+//!   signer has one (`vm:already_has_account`), the name is not a login name or is the system's
+//!   (`vm:invalid_name`), or someone has it (`vm:name_taken`).
 //! - `run { command, session?, requires?: { step }, maxCycles? }`: one command
-//!   (`{ cmd | argv, stdin? (base64), cwd?, env?, timeoutMs?, name? }`; nothing else), run as the
-//!   signer's own Linux account: its principal is the fact's author (`guestPrincipal`, as desktops
-//!   name it), so no member can act as another. `name` only suggests the account's login name when
-//!   it is first created. A command past its cycle budget is rejected and changes nothing. The last
-//!   `RESULTS_KEPT` results stay readable by the request's id (`query { query: 'result', operationId }`:
-//!   the fact's `commandId`).
+//!   (`{ cmd | argv, stdin? (base64), cwd?, env?, timeoutMs?, name? }`; nothing else), as the signer's
+//!   user. A signer without one gets one first, named after `name` (`name2`, `name3`... when taken),
+//!   unless the binding says users are claimed (`vm:no_account`). A command past its cycle budget
+//!   is rejected and changes nothing. The last `RESULTS_KEPT` results stay in the state, a shared
+//!   transcript: who ran what, when, and what it printed; one is readable by its request's id
+//!   (`query { query: 'result', operationId }`: the fact's `commandId`).
 //! - `promote { session }`: the session's machine becomes the image (say, after installing packages).
 //! - `image { machine }`: replace the image.
 //! - `end { session }`: drop a session.
+//!
+//! Binding config (`vmTopicConfig`): `derive.descriptors` (the machine host); optionally `owners`,
+//! who may write at all (`[{ account } | { key }]`: a signer's account, or its key as lowercase hex;
+//! anyone else is refused, `vm:not_owner`; without it, anyone who may write the topic may run,
+//! replace the image and end sessions); `accounts: 'claimed'`, so that only `account` makes a
+//! user (`run` never does); or `accountsFrom: 'vm/<other>'`, a machine of the same domain whose users
+//! this one has (it keeps none: `account` is refused, `vm:accounts_elsewhere`, and a signer without
+//! a user there is refused, `vm:no_account`), so every machine of a log agrees who uid 1001 is.
 
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
@@ -38,15 +58,57 @@ export function guestPrincipal(id) {
 }
 
 export const VM_TOPIC_FORMAT = 'chronolog-vm/v2'
+export const FIRST_UID = 1001
+export const RESULTS_KEPT = 32
 const DEFAULT_MAX_CYCLES = 20_000_000_000
 const SESSION_RE = /^[A-Za-z0-9_.-]{1,64}$/u
-export const RESULTS_KEPT = 32
+const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/u
+/** Names the image's own accounts and groups hold (Alpine's, and execd's shared group). */
+const SYSTEM_NAMES = new Set(['root', 'bin', 'daemon', 'adm', 'lp', 'sync', 'shutdown', 'halt', 'mail', 'news', 'uucp', 'operator', 'man', 'postmaster', 'cron', 'ftp', 'sshd', 'at', 'squid', 'xfs', 'games', 'cyrus', 'vpopmail', 'ntp', 'smmsp', 'guest', 'nobody', 'chronolog', 'messagebus', 'polkitd', 'www-data', 'nginx', 'postgres', 'redis', 'git'])
 
 const COMMAND_FIELDS = new Set(['cmd', 'argv', 'stdin', 'cwd', 'env', 'timeoutMs', 'name'])
 const isStringMap = v => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(x => typeof x === 'string')
 
-/** The command as the machine runs it: only the fields a member may choose, as the signer's account. */
-function commandOf(c, author) {
+/** The principal of the Linux user a fact's signer runs as (see the module doc). */
+export function signerPrincipal(tx) {
+  return guestPrincipal(typeof tx.account === 'string' && tx.account !== '' ? tx.account : tx.author)
+}
+
+/** Whether the binding lets this fact's signer write (`config.owners`; absent: everyone). */
+function mayWrite(tx, ctx) {
+  const owners = ctx.config?.owners
+  if (owners === undefined) return true
+  if (!Array.isArray(owners)) return false
+  const key = String(tx.author).toLowerCase()
+  return owners.some(o => !!o && typeof o === 'object' &&
+    ((typeof o.account === 'string' && typeof tx.account === 'string' && o.account === tx.account) ||
+     (typeof o.key === 'string' && o.key.toLowerCase() === key)))
+}
+
+const isUserName = name => typeof name === 'string' && USER_RE.test(name) && !SYSTEM_NAMES.has(name)
+const userTaken = (accounts, name) => Object.values(accounts).some(a => a.user === name)
+
+/** `accounts` with a user for `principal` named `name`, or a refusal code. */
+function addAccount(state, principal, name) {
+  if (state.accounts[principal] !== undefined) return 'vm:already_has_account'
+  if (!isUserName(name)) return 'vm:invalid_name'
+  if (userTaken(state.accounts, name)) return 'vm:name_taken'
+  return { accounts: { ...state.accounts, [principal]: { user: name, uid: state.nextUid } }, nextUid: state.nextUid + 1 }
+}
+
+/** The first free user name after `suggested` (`name2`, `name3`...; `user` when it is no login name). */
+function freeName(accounts, suggested) {
+  const base = isUserName(suggested) ? suggested : 'user'
+  if (!userTaken(accounts, base)) return base
+  for (let n = 2; ; n++) {
+    const suffix = String(n)
+    const candidate = base.slice(0, 32 - suffix.length) + suffix
+    if (!userTaken(accounts, candidate)) return candidate
+  }
+}
+
+/** The command as the machine runs it: only the fields a member may choose. */
+function commandOf(c) {
   if (!c || typeof c !== 'object' || Object.keys(c).some(k => !COMMAND_FIELDS.has(k))) return null
   const argv = Array.isArray(c.argv) && c.argv.length > 0 && c.argv.every(a => typeof a === 'string') ? c.argv : null
   if (argv === null && typeof c.cmd !== 'string') return null
@@ -59,7 +121,6 @@ function commandOf(c, author) {
     ...(c.cwd !== undefined ? { cwd: c.cwd } : {}),
     ...(c.env !== undefined ? { env: c.env } : {}),
     ...(c.timeoutMs !== undefined ? { timeoutMs: c.timeoutMs } : {}),
-    account: { principal: guestPrincipal(author), ...(c.name !== undefined ? { name: c.name } : {}) },
   }
 }
 
@@ -73,7 +134,7 @@ const isMachine = m => !!m && typeof m === 'object' && m.format === 'chronolog-m
 function run(state, input, tx, ctx) {
   const fn = descriptorOf(ctx)
   if (fn === null) return { ok: false, code: 'vm:no_descriptor' }
-  const command = commandOf(input.command, tx.author)
+  const command = commandOf(input.command)
   if (command === null) return { ok: false, code: 'vm:invalid_command' }
   const session = input.session ?? null
   if (session !== null && !(typeof session === 'string' && SESSION_RE.test(session))) return { ok: false, code: 'vm:invalid_session' }
@@ -83,37 +144,70 @@ function run(state, input, tx, ctx) {
     if (session === null) return { ok: false, code: 'vm:invalid_requires' }
     if (requires.step !== (current?.step ?? 0)) return { ok: false, code: 'vm:precondition_failed' }
   }
+  const principal = signerPrincipal(tx)
+  const shared = sharedAccounts(ctx)
+  let { accounts, nextUid } = shared ?? state
+  if (accounts[principal] === undefined) {
+    if (shared !== null || ctx.config?.accounts === 'claimed') return { ok: false, code: 'vm:no_account' }
+    const added = addAccount(state, principal, freeName(accounts, input.command.name))
+    ;({ accounts, nextUid } = added)
+  }
+  const account = accounts[principal]
   const maxCycles = Number.isSafeInteger(input.maxCycles) && input.maxCycles > 0 ? Math.min(input.maxCycles, DEFAULT_MAX_CYCLES) : DEFAULT_MAX_CYCLES
   const out = derive({
     fn,
-    inputs: { machine: current?.machine ?? state.image, command, timeMs: tx.authorTimestampMs, author: tx.author, opId: tx.opId, maxCycles, keep: session !== null },
+    inputs: {
+      machine: current?.machine ?? state.image,
+      command: { ...command, account: { principal, ...account }, accounts: usersOf(accounts) },
+      timeMs: tx.authorTimestampMs, author: tx.author, opId: tx.opId, maxCycles, keep: session !== null,
+    },
     context: ctx.topic(state.drive),
   })
   if (out.rejected !== undefined) return { ok: false, code: `vm:${out.rejected}` }
   const sessions = session === null ? state.sessions : { ...state.sessions, [session]: { machine: out.machine, step: (current?.step ?? 0) + 1 } }
+  const ran = { ...(command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }), ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) }
   return {
     ok: true,
     state: {
       ...state,
+      ...(shared === null ? { accounts, nextUid } : {}),
       sessions,
       commands: state.commands + 1,
-      results: [...state.results, { operationId: tx.operationId, session, result: out.result, cycles: out.cycles }].slice(-RESULTS_KEPT),
+      results: [...state.results, {
+        operationId: tx.operationId, session, principal, user: account.user, command: ran, timeMs: tx.authorTimestampMs,
+        result: out.result, cycles: out.cycles,
+      }].slice(-RESULTS_KEPT),
       driveOutput: { opId: tx.opId, commands: out.commands },
     },
   }
+}
+
+/** The users of the machine `config.accountsFrom` names (`{ accounts, nextUid }`), or null when this one keeps its own. */
+function sharedAccounts(ctx) {
+  const from = ctx.config?.accountsFrom
+  if (from === undefined) return null
+  const other = typeof from === 'string' ? ctx.topic(from) : undefined
+  return other?.format === VM_TOPIC_FORMAT ? { accounts: other.accounts, nextUid: other.nextUid } : { accounts: {}, nextUid: FIRST_UID }
+}
+
+/** Every user, as each run's machine gets them: `[{ principal, user, uid }]` by uid. */
+function usersOf(accounts) {
+  return Object.entries(accounts).map(([principal, a]) => ({ principal, user: a.user, uid: a.uid })).sort((a, b) => a.uid - b.uid)
 }
 
 export default {
   reduce(state, tx, ctx) {
     const input = tx.payload && typeof tx.payload === 'object' ? tx.payload : {}
     const action = typeof tx.intent === 'string' ? tx.intent : input.action
-    if (action === 'init') {
-      if (state !== null && state !== undefined) return { ok: false, code: 'vm:already_initialized' }
-      if (!isMachine(input.machine)) return { ok: false, code: 'vm:invalid_machine' }
-      return { ok: true, state: { format: VM_TOPIC_FORMAT, drive: typeof input.drive === 'string' ? input.drive : 'vfs', image: input.machine, sessions: {}, commands: 0, results: [], driveOutput: null } }
-    }
-    if (state === null || state === undefined) return { ok: false, code: 'vm:not_initialized' }
+    if (!mayWrite(tx, ctx)) return { ok: false, code: 'vm:not_owner' }
+    if (state?.format !== VM_TOPIC_FORMAT) return { ok: false, code: 'vm:not_initialized' }
     if (action === 'run') return run(state, input, tx, ctx)
+    if (action === 'account') {
+      if (ctx.config?.accountsFrom !== undefined) return { ok: false, code: 'vm:accounts_elsewhere' }
+      const added = addAccount(state, signerPrincipal(tx), input.name)
+      if (typeof added === 'string') return { ok: false, code: added }
+      return { ok: true, state: { ...state, ...added, driveOutput: null } }
+    }
     if (action === 'image') {
       if (!isMachine(input.machine)) return { ok: false, code: 'vm:invalid_machine' }
       return { ok: true, state: { ...state, image: input.machine, driveOutput: null } }
@@ -128,6 +222,7 @@ export default {
   },
   query(state, q) {
     if (q && q.query === 'result') return state?.results.find(r => r.operationId === q.operationId) ?? null
+    if (q && q.query === 'account') return state?.accounts[guestPrincipal(q.principal)] ?? null
     return state ?? null
   },
 }

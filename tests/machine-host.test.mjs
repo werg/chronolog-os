@@ -114,7 +114,7 @@ test('machine host: a command against a drive value, run twice from one checkpoi
     await boot.close()
 
     const drive0 = { entries: { '/input.txt': { kind: 'file', ino: 5, version: 1, path: '/input.txt', mode: 0o644, updatedAtMs: 1, base64: Buffer.from('from the drive\n').toString('base64'), size: 15 } }, nextIno: 10 }
-    const command = { cmd: 'set -e; whoami; cat /mnt/input.txt; mkdir -p /mnt/out; echo made > /mnt/out/made.txt; ls /mnt; cat /mnt/chronolog/utc', account: { principal: 'carol', name: 'carol' } }
+    const command = { cmd: 'set -e; whoami; cat /mnt/input.txt; mkdir -p /mnt/out; echo made > /mnt/out/made.txt; ls /mnt; cat /mnt/chronolog/utc', account: { principal: 'carol', user: 'carol', uid: 1001 }, accounts: [{ principal: 'carol', user: 'carol', uid: 1001 }] }
     const runs = []
     let trace = null
     for (let i = 0; i < 2; i++) {
@@ -136,7 +136,7 @@ test('machine host: a command against a drive value, run twice from one checkpoi
     assert.equal(lines[1], 'from the drive')
     assert.ok(lines.includes('input.txt') && lines.includes('out'))
     assert.ok(a.out.result.stdout.includes('2025-12-06T05:46:40.000Z'), 'the drive clock is the command time')
-    assert.deepEqual(a.commands.map(c => [c.command, c.arguments.path]), [['mkdir', '/out'], ['writeFile', '/out/made.txt']])
+    assert.deepEqual(a.commands.map(c => [c.command, c.arguments.path]), [['mkdir', '/out'], ['mkdir', '/home'], ['mkdir', '/home/carol'], ['writeFile', '/out/made.txt']], 'the user\'s home is made on the drive')
     assert.ok(Object.hasOwn(a.reads.entries, '/input.txt'), 'the file it read is in the read set')
     assert.deepEqual(b.out, a.out)
     assert.deepEqual(b.commands, a.commands)

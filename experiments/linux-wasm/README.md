@@ -235,6 +235,15 @@ normalized guest instructions and 32,522,964 from semantic host operations.
 | Per-task work | Parent: 1,920 user units, 30 slices and no remainder. Child: 431 units, 6 slices and remainder 47. Original user constructors are included; reconstruction is excluded. |
 | Negative controls | Missing active invocation/host frame, changed constructor bound, a blocking copied initializer, and hard-cap exhaustion across reentry/clone reject. A failed attempt cannot serialize a successor. |
 
+This table describes the preserved historical observation. The current gate keeps
+ordinary control-metadata refusal, exact cold restoration and declared hard-fuel
+exhaustion. Its saved-initializer byte-alteration control is not run; current
+results record `blockingUserInitializerRejected: null` and an explicit
+`unrunControls` entry. The [bounded admission contract](../../docs/WASM_NATIVE_ADMISSION.md)
+can reject incomplete metadata before constructing an instance, so the current
+gate also accepts the exact `NATIVE_SNAPSHOT_INVALID` refusal at that earlier
+boundary. Historical observation files remain unchanged.
+
 All kernel/user instances share one imported hard fuel ledger; each task shares
 a depth ledger across reentry. A new constructor spends the remaining hard
 budget, with its own ceiling. Reconstructing an existing checkpoint gets bounded
@@ -305,10 +314,10 @@ The [observed build](preemption-kernel-observed-result.json) produced a
 `d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c`.
 The module exports `interrupt_user`; source cleanliness and embedded section
 inputs were checked before publication. A fresh source/SDK/output build reproduced
-this kernel exactly for the runtime gate below. The observed configuration has
-user context tracking disabled; forced-tracking debug execution and general
-signal/exec behavior still need qualification. This kernel remains separate from
-the unpatched baseline artifact and its earlier CI evidence.
+this kernel exactly for the runtime gate below. This original configuration
+has user context tracking disabled. The [forced-tracking kernels](../../docs/WASM_NATIVE_REENTRY.md)
+have their own source locks and output identities, separate from this kernel
+and the unpatched baseline artifact.
 
 ## Schedule CPU-only user code through real Linux interruptions
 
@@ -364,10 +373,19 @@ against the successful reference's 200,114 and stayed stalled. The separate
 successfully retried its predecessor. Source and prepared-module hashes, complete
 build records, runtime policies and each qualification flag are included.
 
+That observation is historical. The current logical-preemption gate does not run
+the controls that altered saved kernel USER-context or `exec_count` bytes. Its
+results record both controls as `null` with explicit `unrunControls` entries.
+Ordinary event/frame metadata refusal, positive restore/schedule equivalence,
+the separately bound dispatch-disabled policy, and declared hard-fuel exhaustion
+remain active. No current qualification claim depends on those unrun saved-memory
+controls, and the historical JSON record is preserved verbatim.
+
 These are finite, source-audited experiments. The shared-memory handshake by
 itself does not establish the stronger private-memory endless-parent sequence;
-the following gate covers that finite case. Forced context tracking,
-signals, replacement exec, general pthread/TLS stacks or received-state admission.
+the following gate covers that finite case. Forced context tracking, signal
+callbacks, replacement exec and conditional state admission have their own
+gates. General pthread/TLS stacks remain outside these fixtures.
 The clock advances deterministically on kernel clock reads; production clock and
 input-admission semantics remain P3 work. Full images and bounded diagnostic
 traces remain P4 work. The [runtime contract](../../docs/WASM_NATIVE_QUANTA.md)
@@ -413,9 +431,10 @@ node experiments/linux-wasm/kernel-private-preemption-continuation.mjs \
 ```
 
 The fixture's full images remain generated artifacts, and the result identifies
-all source/compiler inputs. Received-state admission, forced context tracking,
-signals, replacement exec and a production native reducer profile remain
-separate qualification gates.
+all source/compiler inputs. The [conditional snapshot decoder](../../docs/WASM_NATIVE_ADMISSION.md)
+and [source-built reentry gate](../../docs/WASM_NATIVE_REENTRY.md) have their own
+qualification boundaries. This private-process fixture does not grant a
+production native reducer profile.
 
 The [passed observation](private-preemption-observed-result.json) records 49 real
 Linux interruption entries and completed returns, seven exact cold successors,
@@ -443,6 +462,29 @@ It advances three native steps through two commands and replays them on a new
 peer with an empty content store. The
 [observed result](kernel-step-observed-result.json) records each invocation
 and successor, including binary page reuse across nested signal returns.
+
+## Force tracked user entry, deliver nested signals, and replace the image
+
+The [source-build and execution instructions](../../docs/WASM_NATIVE_REENTRY.md)
+cover two isolated kernel variants and the independently compiled applications.
+`entry-debug` enables forced user tracking, IRQ and RCU entry checks. Its ordinary
+Linux timer signal interrupts a call-free loop; a nested handler makes a syscall,
+does enough work to be preempted itself, then returns through the outer handler.
+`entry-exec` qualifies a distinct `execve` target invoked inside a nested handler.
+Both image generations must survive a checkpoint between installation and unwind;
+the replacement keeps its PID and task-work ledger and exits through Linux.
+
+The kernel and application builds live here. The [reentry execution harness](../linux-reentry/kernel-reentry-continuation.mjs)
+and its source-bound observations live in the sibling `linux-reentry` directory.
+Use separate `--work` directories for these source gates. Each runs the small
+real-Asyncify frontier regression, compares complete guest projections under
+three checkpoint schedules, and compares exact retained/cold successors.
+The [isolated workflow](../../.github/workflows/linux-wasm-reentry.yml) also
+stores the selected nested-signal and installed-image checkpoints in ordinary
+Chronolog CAS and checks exact successors after [paged hydration](../../docs/WASM_NATIVE_CHECKPOINT_PAGES.md).
+This work uses fixed modules and immutable boot inputs. General signal ABI,
+arbitrary imported executables, and the production clock and effect policy are
+separate decisions.
 
 ## Artifact and source boundary
 
@@ -510,6 +552,15 @@ architecture document.
 | `kernel-preemption-build.mjs` | Fresh source/SDK/output build with exact patched-tree and artifact validation. |
 | `preemption-kernel-observed-result.json` | Build and opcode inventory evidence, explicitly without executed preemption. |
 | `preemption-kernel-NOTICE.md`, `licenses/` | Kernel patch licensing and verbatim upstream license texts. |
+| `entry-{debug,exec}-source-lock.json`, `entry-{debug,exec}-kernel.patch` | Separate forced USER/IRQ/RCU and per-task exec-retirement source identities. |
+| `kernel-entry-{debug,exec}-build.mjs`, `entry-{debug,exec}-kernel-observed-result.json` | Fresh SDK/source builds and effective Kconfig, artifact and opcode evidence. |
+| `signal-reentry-probe.c`, `exec-reentry-probe.c`, `exec-replacement-probe.c` | Native Linux handlers, nested syscalls, distinct-code exec and replacement exit. |
+| `kernel-{signal,exec}-reentry-fixture.mjs`, `../linux-reentry/kernel-{signal,exec}-reentry-binding.mjs` | Compile, package and bind the exact programs, kernel, boot helpers and source identities. |
+| [Frontier regression](../linux-reentry/kernel-frontier-regression.mjs) | Real asynchronous suspension and cold rewind with adjacent targets reached by a single paid poll. |
+| [Reentry gate](../linux-reentry/kernel-reentry-continuation.mjs), `../linux-reentry/{signal,exec}-reentry-observed-result.json` | Positive schedule, debug-state, reentry and exact cold-successor evidence. |
+| [Snapshot admission](../linux-reentry/kernel-snapshot-admission.mjs) | Strict bounded received-state inventory before Wasm reconstruction. |
+| `../linux-reentry/kernel-checkpoint-{cas,pages}.mjs` | Canonical paged CAS persistence and source-built positive hydration checks. |
+| `entry-reentry-NOTICE.md` | Patch licensing and exact source correspondence for the two new kernels. |
 
 The boot host intentionally uses the upstream worker runtime. Its live clock,
 randomness, native worker stacks, and asynchronous device completion are why the

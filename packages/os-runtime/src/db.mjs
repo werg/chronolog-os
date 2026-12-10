@@ -8,8 +8,7 @@
 //! Errors are `SqlError`s with a short `code` and SQLite's own message.
 
 import { seedStandardModules } from '@chronolog/materializer'
-import { createBuiltinRuntime, sqliteProvider } from '@chronolog/peer-session'
-import { machineProvider } from '@chronolog/peer-session/kernel'
+import { createBuiltinRuntime, machineProvider, sqliteProvider } from '@chronolog/peer-session/log-service'
 
 export const DEFAULT_SQL_TOPIC = 'db'
 
@@ -26,16 +25,21 @@ export function osTopicModule(topic) {
   throw new Error(`OS_TOPIC_UNKNOWN:${topic} (expected vfs, proc/<pid>, db or db/<name>)`)
 }
 
-let builtinRuntime = null
-/** Share lazy builtin code across this process's OS sessions; constructing it loads no SQLite. */
-export function getOsBuiltinRuntime() {
-  builtinRuntime ??= createBuiltinRuntime({ providers: [sqliteProvider(), machineProvider()] })
-  return builtinRuntime
+let builtins = null
+/**
+ * The process's heavy builtins (`chronolog:sqlite`, `chronolog:machine`): one runtime, so each loads
+ * and compiles once, the first time a call needs it. Give it to every sandbox (`QuickJsSandbox({ builtins })`).
+ */
+export function osBuiltins() {
+  builtins ??= createBuiltinRuntime({ providers: [sqliteProvider(), machineProvider()] })
+  return builtins
 }
 
-/** Compatibility accessor for callers that explicitly need the SQLite driver now. */
+// Both API names share the same lazy runtime across durable and sandbox sessions.
+export const getOsBuiltinRuntime = osBuiltins
+
 export function getSqliteDriver() {
-  return getOsBuiltinRuntime().load('chronolog:sqlite')
+  return osBuiltins().load('chronolog:sqlite')
 }
 
 /** Bind every topic to its standard module through a `LogSession` that may bind (the log's creator). */

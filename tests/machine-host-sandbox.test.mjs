@@ -48,7 +48,7 @@ test('machine host in the sandbox: one command on the canonical machine against 
         context: drive,
         inputs: {
           machine,
-          command: { cmd: 'set -e; whoami; cat /mnt/input.txt; echo made > /mnt/made.txt; ls /mnt', account: { principal: 'dave', name: 'dave' } },
+          command: { cmd: 'set -e; whoami; cat /mnt/input.txt; echo made > /mnt/made.txt; ls /mnt', account: { principal: 'dave', user: 'dave', uid: 1001 }, accounts: [{ principal: 'dave', user: 'dave', uid: 1001 }] },
           timeMs: T,
           maxCycles: 20_000_000_000,
           author: 'c'.repeat(64),
@@ -78,7 +78,7 @@ test('machine host in the sandbox: one command on the canonical machine against 
     const [a, b] = runs
     assert.equal(a.result.exitCode, 0, JSON.stringify(a))
     assert.deepEqual(a.result.stdout.split('\n').slice(0, 2), ['dave', 'from the log'])
-    assert.deepEqual(a.commands.map(c => [c.command, c.arguments.path]), [['writeFile', '/made.txt']])
+    assert.deepEqual(a.commands.map(c => [c.command, c.arguments.path]), [['mkdir', '/home'], ['mkdir', '/home/dave'], ['writeFile', '/made.txt']], 'the user\'s home is made on the drive')
     assert.ok(Object.hasOwn(a.reads.entries, '/input.txt'))
     assert.deepEqual(b, a)
   } finally {

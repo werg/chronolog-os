@@ -451,5 +451,16 @@ Queues are `queue/<name>` topics on the log; channels are `ipc/<name>` live sign
 
 ### The drive and accounts
 
-The drive keeps no Unix owners and the log's writer role decides who may write, so every account of every machine may read and write every file: the drive reports write permission to all (directories `0777`, files `0666`; executable bits and read-only layers are kept).
+A shared machine is one computer with many users. Each person is one Linux user on every device: the user belongs to their account (a member's devices and a signed-in guest share it), and the topic numbers users in log order, so `alice` is uid 1001 in every run, session and replica.
+
+```js
+import { claimMachineAccount, createMachine } from './packages/vm/src/machines.mjs'
+
+await createMachine(app, { name: 'commons', checkpointRoot, owners: null, claimedAccounts: true })
+await claimMachineAccount(app, { name: 'commons', user: 'ada' })   // { user: 'ada', uid: 1001 }; refused if taken
+```
+
+Without `claimedAccounts`, a signer's first command takes a user named after `command.name` (`runOnMachine({ accountName })`; `ada2` when `ada` is taken). With it, only `claimMachineAccount` makes one. `owners: [{ account } | { key }]` limits who may use the machine at all.
+
+Homes live on the drive: `/home/<user>` in the guest is `/mnt/home/<user>`, so files there outlive the run and every user sees every home. The shared machine's drive reports each home as its user's (directories `0755`, files as stored), so Linux refuses a write into someone else's home. `/home` and the rest of the drive are root's. Outside the homes the log's writer role decides who may write, so every user may read and write every file: the drive reports write permission to all (directories `0777`, files `0666`; executable bits and read-only layers are kept).
 
