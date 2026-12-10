@@ -14,3 +14,4 @@ artifacts/
 *.tgz
 !vendor/chronolog/*.tgz
 /.chronolog/
+packages/wasi-jet/target/
