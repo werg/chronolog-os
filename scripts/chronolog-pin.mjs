@@ -93,7 +93,7 @@ function buildFromLocal(chronologDir, { rev, allowDirty }) {
     try { run('git', ['worktree', 'remove', '--force', wt], { cwd: repo }) } catch { rmSync(wt, { recursive: true, force: true }) }
   }
   try {
-    run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], { cwd: wt, stdio: 'inherit' })
+    run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline', '--ignore-scripts'], { cwd: wt, stdio: 'inherit' })
     run('node', ['tools/package-standalone.mjs', '--all', '--output', 'artifacts/standalone'], { cwd: wt, stdio: 'inherit' })
     run('node', ['tools/package-authority.mjs'], { cwd: wt, stdio: 'inherit' })
     run('node', ['tools/package-peer-session.mjs'], { cwd: wt, stdio: 'inherit' })
