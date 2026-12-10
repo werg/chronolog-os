@@ -3,6 +3,7 @@
 // Alternate across independent OS descriptors on the same VFS and report
 // warm timings, retaining the deterministic fuel measurement.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
@@ -27,8 +28,12 @@ try {
   const imports = await seedStandardModules(app.cas)
   assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok, true)
   await app.sync()
-  for (const name of names) await createOs(app, { name, shellWasmBytes: readFileSync(programs[name]) })
-  const samples = Object.fromEntries(names.map(name => [name, { millis: [], usage: null }]))
+  const samples = {}
+  for (const name of names) {
+    const shellWasmBytes = readFileSync(programs[name])
+    await createOs(app, { name, shellWasmBytes })
+    samples[name] = { millis: [], sha256: createHash('sha256').update(shellWasmBytes).digest('hex') }
+  }
   const stdin = 'line\n'.repeat(3000)
   const cmd = Array(48).fill('cat | cat | wc -c').join('; ')
   for (let round = 0; round < 13; round++) {
@@ -38,15 +43,19 @@ try {
       const millis = performance.now() - start
       assert.equal(op.result?.exitCode, 0, op.result?.stderr ?? op.code)
       assert.equal(op.result.stdout, (String(stdin.length) + '\n').repeat(48))
-      if (round >= 2) {
-        samples[name].millis.push(millis)
-        samples[name].usage = op.result.usage
-      }
+      assert.ok(op.result.usage?.wasmOps > 0, 'missing Wasm metering for ' + name)
+      const sample = samples[name]
+      sample.usage ??= op.result.usage
+      assert.deepEqual(op.result.usage, sample.usage, 'inconsistent metering for ' + name)
+      if (round >= 2) sample.millis.push(millis)
     }
   }
   for (const [name, sample] of Object.entries(samples)) {
     const ordered = sample.millis.toSorted((a, b) => a - b)
-    console.log(JSON.stringify({ name, samples: ordered.length, medianMs: ordered[ordered.length >> 1], usage: sample.usage }))
+    console.log(JSON.stringify({
+      name, sha256: sample.sha256, node: process.version, samples: ordered.length,
+      medianMs: ordered[ordered.length >> 1], usage: sample.usage,
+    }))
   }
 } finally {
   await app.close()

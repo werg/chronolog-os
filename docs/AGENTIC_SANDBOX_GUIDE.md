@@ -73,3 +73,31 @@ Every `/pkg/<name>` tool uses the exact same `chronolog-pkg/v1` CAS DAG format a
 - **Sleep-at-Zero-Cost Resident Daemons (`@chronolog/wasm-os/proc-tree`)**: `bindProcTree`, `spawnProc`, `deliverToProc`, `signalProc`, `forkProc`, `createProcTreeDriver` — WASI+Asyncify daemons consume 0 CPU between inbox deliveries or deadlines.
 - **Cross-Log Pure Build Cache**: Pass `pure: true` to `runOnOs` for pure tool/build commands; identical inputs across completely independent logs hit Chronolog's global `wasi-proc-v3` memo with 0 Wasm instantiations.
 - **Zero-Trust Compute Offloading (`@chronolog/wasm-os/offload`)**: Lightweight `claims-only` clients enqueue commands with `attest: 'deferred', wait: false` (~2 ms, 0 Wasm executions), fast executors (`createComputeExecutor`) fold once in global order and publish signed claims, and verifiers audit on demand via `queryFinal()`.
+
+## Reproduce the shell comparison
+
+Run from the repository root with Node 24 and the PR base commit available locally.
+
+```sh
+npm ci --ignore-scripts
+npm run chronolog:check
+baseline=$(mktemp)
+git show 2157aec73302697a6decddc449bbbbf9161657fa:packages/wasm-os/artifacts/chronolog-shell.wasm > "$baseline"
+node scripts/bench-shell.mjs "$baseline"
+rm "$baseline"
+```
+
+The benchmark runs 48 `cat | cat | wc -c` pipelines per invocation on 15,000 bytes
+of stdin. Two OS descriptors share a VFS and the same Chronolog runtime. Each
+round alternates which descriptor runs first. The harness checks all 48 outputs
+and identical metering across two warmups and eleven timed calls per binary.
+
+| Shell revision | Wasm operations per invocation | Median ms, run 1 | Median ms, run 2 |
+| --- | ---: | ---: | ---: |
+| Base `2157aec7` | 97,656,603 | 63.0 | 62.2 |
+| PR `f18a68b2` | 2,001,158 | 48.0 | 36.4 |
+
+These are two local runs on Node 24.22.3 with the vendored `ae61b210` runtime.
+The timings include ephemeral host simulation and vary with machine load.
+The operation counts apply to this pipeline workload. Each JSON line includes
+the SHA-256 of the shell bytes used in that run.
