@@ -2,6 +2,8 @@
 members = [
     "crates/chronolog-proc-sdk",
     "crates/chronolog-shell",
+    "crates/chronolog-js",
+    "crates/chronolog-py",
 ]
 resolver = "2"
 

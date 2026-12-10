@@ -4,6 +4,7 @@
 //! instance over WASI `/mnt`, `/pkg`, `/tmp` and in-memory pipeline buffers.
 
 use chronolog_proc_sdk as sdk;
+use regex::RegexBuilder;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -67,6 +68,8 @@ pub fn try_run(
         "tail" => cmd_tail(args, cwd, stdin, stdout, stderr),
         "wc" => cmd_wc(args, cwd, stdin, stdout, stderr),
         "grep" => cmd_grep(args, cwd, stdin, stdout, stderr),
+        "rg" => cmd_rg(args, cwd, stdin, stdout, stderr),
+        "awk" => crate::awk::run(args, cwd, stdin, stdout, stderr),
         "sort" => cmd_sort(args, cwd, stdin, stdout, stderr),
         "uniq" => cmd_uniq(args, cwd, stdin, stdout, stderr),
         "tr" => cmd_tr(args, stdin, stdout, stderr),
@@ -631,14 +634,119 @@ fn cmd_wc(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr
     0
 }
 
+fn grep_search_bytes(
+    data: &[u8],
+    prefix: Option<&str>,
+    pattern: &str,
+    fixed: bool,
+    ignore_case: bool,
+    invert: bool,
+    count_only: bool,
+    line_num: bool,
+    only_matching: bool,
+    files_with_matches: bool,
+    quiet: bool,
+    stdout: &mut Vec<u8>,
+    stderr: &mut Vec<u8>,
+) -> Result<usize, i32> {
+    let re = if !fixed {
+        match RegexBuilder::new(pattern).case_insensitive(ignore_case).build() {
+            Ok(r) => Some(r),
+            Err(e) => {
+                let _ = writeln!(stderr, "grep: invalid regex '{pattern}': {e}");
+                return Err(2);
+            }
+        }
+    } else {
+        None
+    };
+    let pat_lower = if ignore_case { pattern.to_lowercase() } else { pattern.to_string() };
+    let text = String::from_utf8_lossy(data);
+    let mut matched = 0usize;
+    for (idx, line) in text.lines().enumerate() {
+        let hit = if let Some(ref r) = re {
+            r.is_match(line)
+        } else if ignore_case {
+            line.to_lowercase().contains(&pat_lower)
+        } else {
+            line.contains(pattern)
+        };
+        let ok = if invert { !hit } else { hit };
+        if ok {
+            matched += 1;
+            if files_with_matches {
+                if !quiet {
+                    if let Some(p) = prefix {
+                        let _ = writeln!(stdout, "{p}");
+                    }
+                }
+                return Ok(matched);
+            }
+            if !quiet && !count_only {
+                if only_matching {
+                    if let Some(ref r) = re {
+                        for m in r.find_iter(line) {
+                            if let Some(p) = prefix { let _ = write!(stdout, "{p}:"); }
+                            if line_num { let _ = write!(stdout, "{}:", idx + 1); }
+                            let _ = writeln!(stdout, "{}", m.as_str());
+                        }
+                    } else {
+                        if let Some(p) = prefix { let _ = write!(stdout, "{p}:"); }
+                        if line_num { let _ = write!(stdout, "{}:", idx + 1); }
+                        let _ = writeln!(stdout, "{pattern}");
+                    }
+                } else {
+                    if let Some(p) = prefix { let _ = write!(stdout, "{p}:"); }
+                    if line_num { let _ = write!(stdout, "{}:", idx + 1); }
+                    let _ = writeln!(stdout, "{line}");
+                }
+            }
+        }
+    }
+    if count_only && !quiet {
+        if let Some(p) = prefix { let _ = write!(stdout, "{p}:"); }
+        let _ = writeln!(stdout, "{matched}");
+    }
+    Ok(matched)
+}
+
+fn collect_search_files(display: &str, abs: &str, skip_git: bool, out: &mut Vec<(String, String)>) {
+    let Ok(md) = fs::metadata(abs) else { return };
+    if md.is_dir() {
+        if let Ok(rd) = fs::read_dir(abs) {
+            let mut names: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            for n in names {
+                if skip_git && n == ".git" { continue; }
+                let nd = if display == "." { n.clone() } else if display == "/" { format!("/{n}") } else { format!("{display}/{n}") };
+                let na = if abs == "/" { format!("/{n}") } else { format!("{abs}/{n}") };
+                collect_search_files(&nd, &na, skip_git, out);
+            }
+        }
+    } else {
+        out.push((display.to_string(), abs.to_string()));
+    }
+}
+
 fn cmd_grep(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let mut ignore_case = false;
     let mut invert = false;
     let mut count_only = false;
     let mut line_num = false;
     let mut quiet = false;
+    let mut fixed = false;
+    let mut only_matching = false;
+    let mut files_with_matches = false;
+    let mut recursive = false;
     let mut positional = Vec::new();
-    for a in args {
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "-e" && i + 1 < args.len() {
+            positional.insert(0, args[i + 1].clone());
+            i += 2;
+            continue;
+        }
         if a.starts_with('-') && a.len() > 1 {
             for c in a[1..].chars() {
                 match c {
@@ -647,7 +755,74 @@ fn cmd_grep(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stde
                     'c' => count_only = true,
                     'n' => line_num = true,
                     'q' => quiet = true,
-                    'E' | 'F' => {}
+                    'F' => fixed = true,
+                    'E' => fixed = false,
+                    'o' => only_matching = true,
+                    'l' => files_with_matches = true,
+                    'r' | 'R' => recursive = true,
+                    _ => {}
+                }
+            }
+        } else {
+            positional.push(a.clone());
+        }
+        i += 1;
+    }
+    if positional.is_empty() {
+        let _ = writeln!(stderr, "grep: missing pattern");
+        return 2;
+    }
+    let pattern = positional.remove(0);
+    if positional.is_empty() && !recursive {
+        return match grep_search_bytes(stdin, None, &pattern, fixed, ignore_case, invert, count_only, line_num, only_matching, files_with_matches, quiet, stdout, stderr) {
+            Ok(n) => if n > 0 { 0 } else { 1 },
+            Err(rc) => rc,
+        };
+    }
+    let targets = if positional.is_empty() { vec![".".to_string()] } else { positional };
+    let mut files: Vec<(String, String)> = Vec::new();
+    for t in &targets {
+        let abs = resolve_path(cwd, t);
+        if recursive {
+            collect_search_files(t, &abs, false, &mut files);
+        } else {
+            files.push((t.clone(), abs));
+        }
+    }
+    let multi = files.len() > 1 || recursive;
+    let mut total = 0usize;
+    for (disp, abs) in files {
+        match fs::read(&abs) {
+            Ok(bytes) => {
+                let pfx = if multi || files_with_matches { Some(disp.as_str()) } else { None };
+                match grep_search_bytes(&bytes, pfx, &pattern, fixed, ignore_case, invert, count_only, line_num, only_matching, files_with_matches, quiet, stdout, stderr) {
+                    Ok(n) => total += n,
+                    Err(rc) => return rc,
+                }
+            }
+            Err(e) => {
+                let _ = writeln!(stderr, "grep: {disp}: {e}");
+                return 2;
+            }
+        }
+    }
+    if total > 0 { 0 } else { 1 }
+}
+
+fn cmd_rg(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let mut ignore_case = false;
+    let mut fixed = false;
+    let mut files_only = false;
+    let mut count_only = false;
+    let mut positional = Vec::new();
+    for a in args {
+        if a.starts_with('-') && a.len() > 1 {
+            for c in a[1..].chars() {
+                match c {
+                    'i' => ignore_case = true,
+                    'F' => fixed = true,
+                    'l' => files_only = true,
+                    'c' => count_only = true,
                     _ => {}
                 }
             }
@@ -656,36 +831,32 @@ fn cmd_grep(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stde
         }
     }
     if positional.is_empty() {
-        let _ = writeln!(stderr, "grep: missing pattern");
+        let _ = writeln!(stderr, "rg: missing pattern");
         return 2;
     }
     let pattern = positional.remove(0);
-    let pat_cmp = if ignore_case { pattern.to_lowercase() } else { pattern.clone() };
-    let data = match read_inputs(&positional, cwd, stdin, stderr, "grep") {
-        Ok(b) => b,
-        Err(rc) => return rc,
-    };
-    let text = String::from_utf8_lossy(&data);
-    let mut matched = 0usize;
-    for (idx, line) in text.lines().enumerate() {
-        let hay = if ignore_case { line.to_lowercase() } else { line.to_string() };
-        let hit = hay.contains(&pat_cmp);
-        let ok = if invert { !hit } else { hit };
-        if ok {
-            matched += 1;
-            if !quiet && !count_only {
-                if line_num {
-                    let _ = writeln!(stdout, "{}:{line}", idx + 1);
-                } else {
-                    let _ = writeln!(stdout, "{line}");
-                }
+    if positional.is_empty() && !stdin.is_empty() {
+        return match grep_search_bytes(stdin, None, &pattern, fixed, ignore_case, false, count_only, true, false, files_only, false, stdout, stderr) {
+            Ok(n) => if n > 0 { 0 } else { 1 },
+            Err(rc) => rc,
+        };
+    }
+    let roots = if positional.is_empty() { vec![".".to_string()] } else { positional };
+    let mut files = Vec::new();
+    for r in roots {
+        let abs = resolve_path(cwd, &r);
+        collect_search_files(&r, &abs, true, &mut files);
+    }
+    let mut total = 0usize;
+    for (disp, abs) in files {
+        if let Ok(bytes) = fs::read(&abs) {
+            match grep_search_bytes(&bytes, Some(&disp), &pattern, fixed, ignore_case, false, count_only, true, false, files_only, false, stdout, stderr) {
+                Ok(n) => total += n,
+                Err(rc) => return rc,
             }
         }
     }
-    if count_only && !quiet {
-        let _ = writeln!(stdout, "{matched}");
-    }
-    if matched > 0 { 0 } else { 1 }
+    if total > 0 { 0 } else { 1 }
 }
 
 fn cmd_sort(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
@@ -1294,9 +1465,18 @@ fn cmd_sed(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stder
         if parts.len() >= 2 {
             let from = parts[0];
             let to = parts[1];
-            let global = parts.get(2).map(|f| f.contains('g')).unwrap_or(false);
+            let flags = parts.get(2).copied().unwrap_or("");
+            let global = flags.contains('g');
+            let icase = flags.contains('i');
+            let re = RegexBuilder::new(from).case_insensitive(icase).build().ok();
             for line in text.lines() {
-                let replaced = if global {
+                let replaced = if let Some(ref r) = re {
+                    if global {
+                        r.replace_all(line, to).into_owned()
+                    } else {
+                        r.replace(line, to).into_owned()
+                    }
+                } else if global {
                     line.replace(from, to)
                 } else {
                     line.replacen(from, to, 1)
@@ -1387,10 +1567,10 @@ fn cmd_date(stdout: &mut Vec<u8>) -> i32 {
 fn cmd_which(args: &[String], stdout: &mut Vec<u8>) -> i32 {
     let builtins = [
         "echo", "printf", "pwd", "true", "false", "cat", "ls", "mkdir", "rm", "rmdir", "touch",
-        "cp", "mv", "head", "tail", "wc", "grep", "sort", "uniq", "tr", "cut", "tee", "find",
-        "stat", "uname", "whoami", "env", "test", "[", "diff", "sha256sum", "sha1sum", "base64",
-        "sleep", "basename", "dirname", "seq", "rev", "sed", "jq", "date", "which", "chronolog",
-        "git", "cd", "export", "unset", "set", "exit",
+        "cp", "mv", "head", "tail", "wc", "grep", "rg", "awk", "xargs", "sort", "uniq", "tr",
+        "cut", "tee", "find", "stat", "uname", "whoami", "env", "test", "[", "diff", "sha256sum",
+        "sha1sum", "base64", "sleep", "basename", "dirname", "seq", "rev", "sed", "jq", "date",
+        "which", "chronolog", "git", "cd", "export", "unset", "set", "exit", "eval", "return", "local",
     ];
     let mut rc = 0;
     for a in args {

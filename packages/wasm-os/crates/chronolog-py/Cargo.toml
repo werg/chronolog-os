@@ -1,0 +1,15 @@
+[package]
+name = "chronolog-py"
+version = "0.1.0"
+edition = "2021"
+description = "Chronolog-native Wasm Python 3 runtime (/pkg/python3) powered by RustPython + chronolog_proc"
+publish = false
+
+[[bin]]
+name = "py"
+path = "src/main.rs"
+
+[dependencies]
+chronolog-proc-sdk = { path = "../chronolog-proc-sdk" }
+rustpython-vm = { version = "0.5.0", default-features = false, features = ["compiler", "stdio", "host_env"] }
+serde_json = "1"

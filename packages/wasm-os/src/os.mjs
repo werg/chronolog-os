@@ -14,7 +14,7 @@ import {
   WASI_PROC_V3_DESCRIPTOR_FORMAT,
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/materializer'
-import { casRef, putPackageDag } from '@chronolog/records'
+import { casRef, putBlobDag, putPackageDag } from '@chronolog/records'
 
 export const SHELL_WASM_PATH = resolve(import.meta.dirname, '..', 'artifacts', 'chronolog-shell.wasm')
 const OS_TOPIC_PATH = resolve(import.meta.dirname, 'os-topic.mjs')
@@ -42,7 +42,7 @@ export async function installOsHost(cas, { packages = null, shellWasmBytes = nul
   }
   const promise = (async () => {
     const wasmBytes = shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH))
-    const shellHash = await cas.put(wasmBytes, [], 'public')
+    const { hash: shellHash } = await putBlobDag(cas, wasmBytes, 'public')
     const shellRef = casRef(shellHash)
     const descriptor = await putWasiProcV3Descriptor(cas, {
       format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
@@ -144,7 +144,7 @@ export async function installOsPackage(app, {
   let pkgRef = ref
   if (pkgRef === null) {
     if (!(wasmBytes instanceof Uint8Array)) throw new Error('OS_PACKAGE_BYTES_OR_REF_REQUIRED')
-    const hash = await app.cas.put(wasmBytes, [], 'public')
+    const { hash } = await putBlobDag(app.cas, wasmBytes, 'public')
     pkgRef = casRef(hash)
   }
   const hash = pkgRef.slice('cas:sha256-'.length)
@@ -212,12 +212,12 @@ export async function runOnOs(app, {
     if (done.outcome !== 'accepted') rejectionCode = done.rejectionCode ?? 'os:refused'
     await app.sync()
   } else {
-    // LogBranch preview mode ("try locally" before publish!)
+    // Fast local LogBranch preview mode: read result directly from preview.states[topic] (zero extra QuickJS query!)
     const preview = await app.submit({ operationId: id, updates })
     if (!preview.accepted) {
       rejectionCode = preview.outcomes?.[0]?.reason ?? 'os:refused'
     } else {
-      const st = await app.query(topic, null)
+      const st = preview.states?.[topic] ?? await app.query(topic, null)
       const last = st?.results?.find(r => r.operationId === id) ?? st?.results?.at(-1) ?? null
       if (last !== null) return { operationId: last.operationId ?? id, result: last.result }
     }

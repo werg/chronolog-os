@@ -9,5 +9,7 @@ artifacts/
 !packages/wasm-apps/artifacts/chronolog-filter.wasm
 !packages/wasm-os/artifacts/
 !packages/wasm-os/artifacts/chronolog-shell.wasm
+!packages/wasm-os/artifacts/js.wasm
+!packages/wasm-os/artifacts/py.wasm
 *.tgz
 !vendor/chronolog/*.tgz
