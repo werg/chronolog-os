@@ -22,6 +22,19 @@ jobs:
       - run: node --test tests/machine-drive-reads.test.mjs tests/machine-host-sandbox.test.mjs
       - run: node --test tests/native-auto-state.test.mjs tests/native-linux-step-state.test.mjs
       - run: node --test tests/sql-db.test.mjs
+      - uses: actions/setup-python@v5
+        if: github.event_name == 'pull_request'
+        with:
+          python-version: '3.13'
+      - name: Run pinned CPython WASI through the shell and signed VFS
+        if: github.event_name == 'pull_request'
+        env:
+          CPYTHON_WASI_ZIP: ${{ runner.temp }}/python-wasi.zip
+          CPYTHON_PRECOMPILE: '1'
+        run: |
+          url=$(node --input-type=module -e "import { CPYTHON_WASI } from './packages/wasm-os/src/cpython.mjs'; console.log(CPYTHON_WASI.url)")
+          curl --fail --location --retry 3 --max-time 120 "$url" -o "$CPYTHON_WASI_ZIP"
+          node --test tests/cpython.test.mjs
 
   riscv-replay:
     # Check the interpreter on both sides of the WASI boundary. Linux boots
