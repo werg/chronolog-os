@@ -144,10 +144,11 @@ commands are folded against the ordered VFS state, computed through the existing
 An earlier edit to an input causes recomputation; an unrelated edit can reuse the
 same execution claim.
 
-Existing RISC-V and ARM guests provide Linux compatibility. The real direct-Wasm
-Linux kernel remains in the source-built continuation and preemption gates;
-general Unix processes and an accepted native Linux reducer profile remain work
-in progress.
+The [experimental Linux reducer](docs/WASM_LINUX_REDUCER.md) runs a source-built
+Wasm kernel and native C userspace inside that same fold. One signed command
+can advance multiple deterministic steps. Each checkpoint can be restored on a
+fresh executor. This profile covers a pinned workload; the existing RISC-V
+and ARM guests still provide general Linux compatibility.
 
 ```sh
 npm ci --ignore-scripts

@@ -35,10 +35,12 @@ atomic fact. Chronolog's derivation table, claim policy and verification barrier
 remain authoritative. The original captured-job API remains useful for explicit
 immutable jobs; it is not the target architecture for a shared OS.
 
-The real direct Linux kernel still needs an accepted continuation profile,
-bounded received-state admission and canonical input/time cuts. Its source-built
-experiments must join the same derivation pipeline after those gates pass.
-Raw host callbacks and a separate OS acceptance journal are not substitutes.
+The [experimental Linux reducer](WASM_LINUX_REDUCER.md) now executes the real
+context-tracking kernel through that same derivation service. A signed command
+authorizes a finite prefix. A new executor can reconstruct each predecessor from
+the content store, and an independent verifier checks the sequence from boot.
+This pinned fixture has no live external inputs. General input/time cuts and
+production qualification of received state are still needed.
 
 ### Architectural decisions from review
 
@@ -704,8 +706,8 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
   musl program using `posix_spawn` to run the existing filter source unchanged.
 - [x] Run the pinned raw C `/init` on one executor through real VFS operations,
   child creation/exit and `wait4`, replacing clone-copy worker transport with a
-  coherent direct copy. Signals, replacement exec and general shared-memory
-  thread stacks remain open; the separate fixed `CLONE_VM` handshake now passes.
+  coherent direct copy. Separate fixtures cover signal delivery, private exec
+  and a fixed `CLONE_VM` handshake. General thread stacks remain open.
 - [x] Reproduce the exact source-built kernel on a fresh Ubuntu CI host, boot
   both native application profiles, and pass all five continuation gates through
   automatic kernel/user restoration; retain build records and logs.
@@ -737,6 +739,10 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
 
 ### P4 — paging and snapshots
 
+- [x] Put guest memories and control stacks in independent 64 KiB Chronolog
+  blob trees. Check alignment across trace growth, a one-page write, exact
+  wire reconstruction, root links and bounded part sizes. Count reused pages
+  in the real Linux reducer gate. This still scans and hashes the full image.
 - [ ] Establish complete-state snapshots before optimizing them.
 - [ ] Add direct-store dirty tracking or engine support; verify against full scans.
 - [ ] Make demand faults retryable/resumable at the selected safe boundaries.
@@ -745,8 +751,9 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
 
 ### P5 — derived progress, finite views and autonomous supervision
 
-- [ ] Integrate the selected continuation format with the existing standard
-  derivation evaluator and independently verify predecessor ancestry.
+- [x] Integrate the selected signal fixture with the standard evaluator and
+  `chronolog:derive`. Verify the entire bounded prefix from an independently
+  reconstructed boot seed and reject a skipped edge and stale commands.
 - [ ] Expose finite-prefix evaluation with bounded traversal and verified memo reuse.
 - [ ] Discover admitted runnable work after startup and drive it without requiring
   a new client request, fact or ephemeral message for each quantum.
