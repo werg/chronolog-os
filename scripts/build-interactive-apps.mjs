@@ -17,7 +17,10 @@ const TARGET_DIR = values.prebuilt ? resolve(values.prebuilt) : resolve(WASM_OS,
 
 const APPS = [
   { name: 'tui-repl', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
+  { name: 'tui-edit', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
   { name: 'canvas-paint', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
+  { name: 'data-explorer', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
+  { name: 'life-sim', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
 ]
 
 if (!values.prebuilt) execFileSync('cargo', [

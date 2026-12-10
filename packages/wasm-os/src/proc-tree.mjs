@@ -22,15 +22,38 @@ const ARTIFACTS_DIR = resolve(import.meta.dirname, '..', 'artifacts')
 export const INTERACTIVE_APPS = Object.freeze({
   'tui-repl': Object.freeze({
     name: 'tui-repl',
+    kind: 'tui',
     wasmPath: resolve(ARTIFACTS_DIR, 'tui-repl.continuation.wasm'),
     manifestPath: resolve(ARTIFACTS_DIR, 'tui-repl.continuation.json'),
     description: 'Interactive ANSI TUI/REPL blocking on WASI fd_read(0) with TTY resize & O(1) fork',
   }),
+  'tui-edit': Object.freeze({
+    name: 'tui-edit',
+    kind: 'tui',
+    wasmPath: resolve(ARTIFACTS_DIR, 'tui-edit.continuation.wasm'),
+    manifestPath: resolve(ARTIFACTS_DIR, 'tui-edit.continuation.json'),
+    description: 'Full-screen VT100 TUI text editor blocking on WASI fd_read(0) with /mnt VFS read/write',
+  }),
   'canvas-paint': Object.freeze({
     name: 'canvas-paint',
+    kind: 'canvas',
     wasmPath: resolve(ARTIFACTS_DIR, 'canvas-paint.continuation.wasm'),
     manifestPath: resolve(ARTIFACTS_DIR, 'canvas-paint.continuation.json'),
     description: 'Multiplayer Canvas2D display-list drawing app using chronolog_proc.present_frame',
+  }),
+  'data-explorer': Object.freeze({
+    name: 'data-explorer',
+    kind: 'view',
+    wasmPath: resolve(ARTIFACTS_DIR, 'data-explorer.continuation.wasm'),
+    manifestPath: resolve(ARTIFACTS_DIR, 'data-explorer.continuation.json'),
+    description: 'Multiplayer Data & CSV Explorer emitting native HTML chronolog-view/v1 + SVG charts',
+  }),
+  'life-sim': Object.freeze({
+    name: 'life-sim',
+    kind: 'canvas',
+    wasmPath: resolve(ARTIFACTS_DIR, 'life-sim.continuation.wasm'),
+    manifestPath: resolve(ARTIFACTS_DIR, 'life-sim.continuation.json'),
+    description: 'Multiplayer deterministic Conway Game of Life (chronolog-canvas/v1) with O(1) fork',
   }),
 })
 

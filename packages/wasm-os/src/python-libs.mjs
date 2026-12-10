@@ -4,13 +4,12 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
-import { extract } from 'tar-stream'
 import pins from './python-libs.json' with { type: 'json' }
-import { download, validMember } from './imports.mjs'
 
 export const pythonPackages = Object.freeze(Object.fromEntries(pins.map(({ name, version }) => [name, 'python-lib:' + version])))
 
 async function pureSource(bytes, pin) {
+  const [{ extract }, { validMember }] = await Promise.all([import('tar-stream'), import('./imports.mjs')])
   const archive = extract()
   archive.end(gunzipSync(bytes, { maxOutputLength: 16 * 1024 * 1024 }))
   const files = Object.create(null)
@@ -50,7 +49,10 @@ sys.stdout.buffer.write(out.getvalue())
 `
 
 export async function putPythonLibrary(cas, name, spec, fetchFn, precompile) {
-  const { extractZipEntries, importLibraryTreeToCas, importPyPiWheelToCas } = await import('./env.mjs')
+  const [{ extractZipEntries, importLibraryTreeToCas, importPyPiWheelToCas }, { download }] = await Promise.all([
+    import('./env.mjs'),
+    import('./imports.mjs'),
+  ])
   const pin = pins.find(x => x.name === name && spec === 'python-lib:' + x.version)
   if (!pin) throw new Error('PYTHON_LIBRARY_UNKNOWN:' + name)
   const { version, url, sha256 } = pin
