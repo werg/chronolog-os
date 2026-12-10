@@ -1,0 +1,167 @@
+name: Native Linux user entry, signals, and exec
+on:
+  push:
+    paths:
+      - 'experiments/linux-reentry/**'
+      - 'experiments/linux-wasm/**'
+      - 'tests/native-checkpoint-cas.test.mjs'
+      - 'tests/native-lifetimes.test.mjs'
+      - 'tests/native-snapshot-admission.test.mjs'
+      - 'tests/native-snapshot-fixture.mjs'
+      - 'tests/native-frontiers.test.mjs'
+      - 'tests/native-reentry-reducer.test.mjs'
+      - 'tests/native-gate-evidence.test.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vendor/chronolog/**'
+      - 'packages/wasm-apps/toolchain.json'
+      - 'scripts/build-wasm-apps.mjs'
+      - '.github/workflows/linux-wasm-reentry.yml'
+  pull_request:
+    paths:
+      - 'experiments/linux-reentry/**'
+      - 'experiments/linux-wasm/**'
+      - 'tests/native-checkpoint-cas.test.mjs'
+      - 'tests/native-lifetimes.test.mjs'
+      - 'tests/native-snapshot-admission.test.mjs'
+      - 'tests/native-snapshot-fixture.mjs'
+      - 'tests/native-frontiers.test.mjs'
+      - 'tests/native-reentry-reducer.test.mjs'
+      - 'tests/native-gate-evidence.test.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vendor/chronolog/**'
+      - 'packages/wasm-apps/toolchain.json'
+      - 'scripts/build-wasm-apps.mjs'
+      - '.github/workflows/linux-wasm-reentry.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-built-reentry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fixture: signal
+            kernel: entry-debug
+            checkpoint: nestedSignals
+          - fixture: exec
+            kernel: entry-exec
+            checkpoint: installedImage
+    env:
+      CHRONOLOG_REENTRY_COMPILER_REV: 4010cb80952972a1b02feabf90fd71a01c7b8d2c
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - name: Install frozen OS dependencies
+        run: npm ci --ignore-scripts
+      - name: Check bounded checkpoint admission and paged storage
+        run: npm run test:native-checkpoints
+      - name: Fetch and verify SDK25
+        run: node scripts/build-wasm-apps.mjs --verify-build --fetch-sdk "$RUNNER_TEMP/wasm-toolchain"
+      - name: Check out the exact native Linux source
+        uses: actions/checkout@v4
+        with:
+          repository: tombl/linux
+          ref: 9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5
+          path: .entry-kernel-source
+          persist-credentials: false
+      - name: Check out the exact native boot-helper source
+        uses: actions/checkout@v4
+        with:
+          repository: tombl/distro
+          ref: 77a4594f5f712d4ed71d99d1d8dea1eb78edb03b
+          path: .entry-runtime-source
+          persist-credentials: false
+      - name: Build the reviewed forced-tracking kernel variant
+        run: >-
+          node experiments/linux-wasm/kernel-${{ matrix.kernel }}-build.mjs
+          --work "$RUNNER_TEMP/native-entry-kernel"
+          --source "$PWD/.entry-kernel-source"
+          --sdk-archive "$RUNNER_TEMP/wasm-toolchain/wasi-sdk-25.0-x86_64-linux.tar.gz"
+      - name: Compile the exact native applications and initramfs
+        run: >-
+          node experiments/linux-wasm/kernel-${{ matrix.fixture }}-reentry-fixture.mjs
+          --work "$RUNNER_TEMP/native-user-reentry"
+          --kernel-work "$RUNNER_TEMP/native-entry-kernel"
+          --runtime-source "$PWD/.entry-runtime-source"
+          --sdk "$RUNNER_TEMP/wasm-toolchain/wasi-sdk-25.0-x86_64-linux"
+      - name: Check out the frozen native continuation compiler
+        uses: actions/checkout@v4
+        with:
+          repository: werg/chronolog
+          ref: ${{ env.CHRONOLOG_REENTRY_COMPILER_REV }}
+          path: .reentry-native-compiler
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.4
+          run_install: false
+      - name: Install the compiler's frozen dependencies
+        working-directory: .reentry-native-compiler
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Record clean compiler provenance
+        id: provenance
+        run: >-
+          node experiments/linux-reentry/compiler-provenance.mjs
+          --root "$PWD/.reentry-native-compiler"
+          --expected-rev "$CHRONOLOG_REENTRY_COMPILER_REV"
+          --output "$RUNNER_TEMP/native-user-reentry/kernel-auto-compiler-provenance-result.json"
+          --mode record
+      - name: Exercise repeated replacement and shared image exit with the frozen work meter
+        run: |
+          CHRONOLOG_WORK_METER="$PWD/.reentry-native-compiler/tools/prototypes/continuation-work.mjs" \
+            node --test tests/native-lifetimes.test.mjs
+      - name: Qualify complete nested reentry and cold successors
+        run: >-
+          node experiments/linux-reentry/kernel-reentry-continuation.mjs
+          --fixture "${{ matrix.fixture }}"
+          --work "$RUNNER_TEMP/native-user-reentry"
+          --binaryen "$PWD/.reentry-native-compiler/node_modules/binaryen/index.js"
+          --compiler "$PWD/.reentry-native-compiler/tools/prototypes/compile-native-wasm-continuation.ts"
+          --chronolog "$PWD/.reentry-native-compiler"
+      - name: Qualify exact paged checkpoint and cold successor
+        run: >-
+          node --max-old-space-size=3072 --expose-gc experiments/linux-reentry/kernel-checkpoint-pages.mjs
+          --fixture "${{ matrix.fixture }}"
+          --work "$RUNNER_TEMP/native-user-reentry"
+          --binaryen "$PWD/.reentry-native-compiler/node_modules/binaryen/index.js"
+          --compiler "$PWD/.reentry-native-compiler/tools/prototypes/compile-native-wasm-continuation.ts"
+          --chronolog "$PWD/.reentry-native-compiler"
+          --checkpoint "$RUNNER_TEMP/native-user-reentry/${{ matrix.fixture }}-reentry-${{ matrix.checkpoint }}-checkpoint.json"
+      - name: Recreate the accepted cut and replay a signed Linux resumption
+        run: >-
+          node --max-old-space-size=3072 --expose-gc experiments/linux-reentry/kernel-reentry-reducer.mjs
+          --fixture "${{ matrix.fixture }}"
+          --work "$RUNNER_TEMP/native-user-reentry"
+          --binaryen "$PWD/.reentry-native-compiler/node_modules/binaryen/index.js"
+          --compiler "$PWD/.reentry-native-compiler/tools/prototypes/compile-native-wasm-continuation.ts"
+          --chronolog "$PWD/.reentry-native-compiler"
+          --checkpoint "$RUNNER_TEMP/native-user-reentry/${{ matrix.fixture }}-reentry-${{ matrix.checkpoint }}-checkpoint.json"
+      - name: Verify the compiler remained unchanged
+        if: always() && steps.provenance.outcome == 'success'
+        run: >-
+          node experiments/linux-reentry/compiler-provenance.mjs
+          --root "$PWD/.reentry-native-compiler"
+          --expected-rev "$CHRONOLOG_REENTRY_COMPILER_REV"
+          --output "$RUNNER_TEMP/native-user-reentry/kernel-auto-compiler-provenance-result.json"
+          --mode check
+      - name: Preserve source and execution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-linux-${{ matrix.fixture }}-reentry-evidence
+          if-no-files-found: warn
+          include-hidden-files: true
+          path: |
+            ${{ runner.temp }}/native-entry-kernel/*-result.json
+            ${{ runner.temp }}/native-entry-kernel/entry-*-build-*/build.log
+            ${{ runner.temp }}/native-entry-kernel/entry-*-build-*/configure.log
+            ${{ runner.temp }}/native-entry-kernel/entry-*-build-*/.config
+            ${{ runner.temp }}/native-user-reentry/*-result.json
+            ${{ runner.temp }}/native-user-reentry/kernel-auto-programs.json

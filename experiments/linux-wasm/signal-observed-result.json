@@ -1,0 +1,989 @@
+{
+  "format": "chronolog-linux-wasm-signal-observation/v1",
+  "implementation": {
+    "kernel-signal-continuation.mjs": "08ae48991827446e597834bd3048b350da8a3ada12109c09570d521d9427f105",
+    "kernel-auto-host.mjs": "7c70057659ec2f2922a9435e1f10a1831feee84e204abbf32c78671d5b1919d6",
+    "kernel-auto-state.mjs": "9f3d50ffaa16cec522495ec69082943b31651d0c50a64e737660f0fd6e11851f",
+    "kernel-auto-config.mjs": "b2d5055c446576e19bd0ce36eb59660f1e7f9a081a4ff066289a93c768a20eb9",
+    "kernel-auto-transform.mjs": "feb85b37e205fc1a25d7517372350f2c1928411b6ba138cfc91424d1096d4b5b",
+    "compiler-provenance.mjs": "a5d081f61b6f00510c3a169b164a8c7a9772b13b729c9b51b009a7659112605a",
+    "kernel-signal-binding.mjs": "bbf9ad558ee44d6022ea36ae166c174695d5653e99436a97a65cfa8835aa7acf",
+    "kernel-context-fixture.mjs": "6eac7dfabe3110ce321a18e98ef77ee03ce40c6dd10d1a7f9c229afa14a7533a"
+  },
+  "compilerProvenance": {
+    "format": "chronolog-native-compiler-provenance/v1",
+    "repository": "https://github.com/werg/chronolog",
+    "revision": "41ab2a51bc6600a7794e0bd9dd0a4dc5233b00bc",
+    "tree": "127d4261b4de8c8ddcc57a5a28c44969df7e4819",
+    "packageManager": "pnpm@10.12.4",
+    "dependencyInstall": "pnpm install --frozen-lockfile --ignore-scripts",
+    "binaryenVersion": "123.0.0",
+    "cleanGitStatus": true,
+    "files": {
+      "pnpm-lock.yaml": {
+        "sha256": "3d7729efb9dd2c55f524739616f6ba414145ddda80833fdf34070f71767bae64",
+        "size": 93673
+      },
+      "tools/prototypes/compile-native-wasm-continuation.ts": {
+        "sha256": "ee48f19db02fdee08ac10fdf75c3d5d3355a58c02fc0edc713321ae3be394d66",
+        "size": 13616
+      },
+      "tools/prototypes/native-program-inventory.mjs": {
+        "sha256": "4807d50083ec1190d79f313efdb685a5bbc6ba985d76a9b70aca8c4845ebbfca",
+        "size": 15953
+      },
+      "tools/prototypes/continuation-work.mjs": {
+        "sha256": "b2c5f3ddfb8162d128b648ea2e7c159daca640e38b1fc2b707543fa21125ad92",
+        "size": 12891
+      },
+      "packages/materializer/src/wasm-instrumentation.ts": {
+        "sha256": "45a671d0ef3974faf338bfdce359f2b3bce6d6a90cbff55d9db5513acfda013a",
+        "size": 38247
+      },
+      "node_modules/binaryen/index.js": {
+        "sha256": "3c003d56ad65c2695964e47931825c6a92d4c55aef628e8e8812f69bb0981d71",
+        "size": 10349992
+      }
+    }
+  },
+  "workMeterSha256": "b2c5f3ddfb8162d128b648ea2e7c159daca640e38b1fc2b707543fa21125ad92",
+  "contextKernel": {
+    "format": "chronolog-linux-wasm-context-kernel/v1",
+    "sourceCommit": "9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5",
+    "contextLockSha256": "706fbaf24f5929b2bc65a20de16d07c014fad890a3ed5510d88d027348fc1aff",
+    "tree": "83c3aa2d0f86a3f8458e79332f270b0bfb116ba5",
+    "patchSha256": "336f17861f182d59cafab17bc103b9994fcf4a25ed5b7ce9e0e698ff73944a24",
+    "recipeSha256": "30ba1e85745845f926327113aff45b216c55c8f060716c8d8b9f774f1206977d",
+    "toolchainSha256": "e0e02d910a27f5600acd18654580cdeb33c556c3acace87d6c64f1a740950157",
+    "normalized": {
+      "SOURCE_DATE_EPOCH": "0",
+      "KBUILD_BUILD_TIMESTAMP": "1970-01-01T00:00:00Z",
+      "KBUILD_BUILD_USER": "chronolog",
+      "KBUILD_BUILD_HOST": "chronolog",
+      "KBUILD_BUILD_VERSION": "1",
+      "LC_ALL": "C",
+      "TZ": "UTC"
+    },
+    "hostCompilerVersion": "gcc (Debian 14.2.0-19) 14.2.0",
+    "makeVersion": "GNU Make 4.4.1",
+    "configuration": {
+      "sha256": "40269e1f5e0d993160151ac8a1454714697658447f89cc028a403d83f8bdd771",
+      "enabled": [
+        "HAVE_CONTEXT_TRACKING_USER",
+        "CONTEXT_TRACKING",
+        "CONTEXT_TRACKING_USER",
+        "CONTEXT_TRACKING_USER_FORCE",
+        "CONTEXT_TRACKING_IDLE",
+        "TREE_RCU",
+        "GENERIC_ENTRY",
+        "GENERIC_IRQ_ENTRY",
+        "TICK_CPU_ACCOUNTING",
+        "DEBUG_KERNEL",
+        "RCU_EQS_DEBUG",
+        "POSIX_TIMERS"
+      ],
+      "optional": {
+        "LOCKDEP": false,
+        "PROVE_RCU": false,
+        "DEBUG_ENTRY": false,
+        "TRACE_IRQFLAGS": false
+      }
+    },
+    "kernel": {
+      "sha256": "456cf340d59cb20f278c1f59814ba81c21a9f3d71d7a696337b0f375efcc553e",
+      "size": 5903468,
+      "sections": {
+        ".linux.sections": "4c8a9579c34ba7a5cbfb249c7c3b9af7507a29b246985af30ba545630aeb7336",
+        ".linux.initramfs": "0735e8cce5a602ba322a266a62f2c3fa6529bfcab819b3ae888d1cec46966afe"
+      }
+    },
+    "auditWords": [
+      "leaveUser",
+      "enterUser",
+      "syscalls",
+      "irqEntries",
+      "irqExits",
+      "hardIrqs",
+      "timerIrqs",
+      "userTicks",
+      "schedules",
+      "signalCalls",
+      "signalReturns"
+    ]
+  },
+  "fixture": {
+    "name": "signal",
+    "format": "chronolog-linux-wasm-signal-fixture/v1",
+    "recipeSha256": "4788fb7726492bd1e6e3536b5c3183e98a95e85bc6e2a8632469de36f6b81fdf",
+    "sourceSha256": "d0947c05d6b8bfbc0e699725f69cf3b1d03fa7581261cecadbec6d661f6ec7b6",
+    "contextLockSha256": "706fbaf24f5929b2bc65a20de16d07c014fad890a3ed5510d88d027348fc1aff",
+    "commonRecipeSha256": "6eac7dfabe3110ce321a18e98ef77ee03ce40c6dd10d1a7f9c229afa14a7533a",
+    "sourceHashes": {
+      "kernel": "456cf340d59cb20f278c1f59814ba81c21a9f3d71d7a696337b0f375efcc553e",
+      "user": "5c17ab46070599658595f2f869c3fa2f97b49547730e3dec2eecc3d894cfec17",
+      "initcpio": "35769893ed9e5d98b1c4460275c25b1169f178c8e597c603fa8e9cdbc58bca3e"
+    },
+    "configurationSha256": "40269e1f5e0d993160151ac8a1454714697658447f89cc028a403d83f8bdd771",
+    "flags": [
+      "--target=wasm32-unknown-unknown",
+      "-std=c11",
+      "-O2",
+      "-g0",
+      "-fno-ident",
+      "-ffreestanding",
+      "-nostdlib",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-matomics",
+      "-mbulk-memory",
+      "-Wl,--no-entry",
+      "-Wl,--import-memory",
+      "-Wl,--shared-memory",
+      "-Wl,--max-memory=16777216",
+      "-Wl,--export-table",
+      "-Wl,--table-base=3",
+      "-Wl,-z,stack-size=65536",
+      "-Wl,--strip-all"
+    ],
+    "auditWords": [
+      "leaveUser",
+      "enterUser",
+      "syscalls",
+      "irqEntries",
+      "irqExits",
+      "hardIrqs",
+      "timerIrqs",
+      "userTicks",
+      "schedules",
+      "signalCalls",
+      "signalReturns"
+    ],
+    "userInitializerAddress": 1096,
+    "stateAddress": 1040,
+    "auditAddress": 1147488,
+    "handlerIterations": 16384,
+    "stateWords": [
+      "childStatus",
+      "armed",
+      "spins",
+      "atAlarm",
+      "alarms",
+      "alarmMask",
+      "users",
+      "userMask",
+      "restoredMask",
+      "handlerWork",
+      "handlerDone",
+      "returned",
+      "finalMask",
+      "after"
+    ],
+    "waitCounts": {
+      "wait32": 26,
+      "wait64": 2,
+      "notify": 2331
+    },
+    "buildSha256": "f1adc97ac53a6f6e59aea4d1132879900afac0d4309d161a9f22f930b3cbcfe4",
+    "buildResultSha256": "a8e628d1cd701ae5f9bd4f8269225eede98a25a1314b19725d12dcd46dfd21b0",
+    "bindingSha256": "bbf9ad558ee44d6022ea36ae166c174695d5653e99436a97a65cfa8835aa7acf"
+  },
+  "manifestSha256": "ddc918d5ab83c3e505e541df6437e3aacf5cbd2d5f099efec19f217c2d25d977",
+  "programs": {
+    "kernel": {
+      "sourceHash": "456cf340d59cb20f278c1f59814ba81c21a9f3d71d7a696337b0f375efcc553e",
+      "normalizedHash": "5fc5a0cc16d27c85a4030161390ef6b251d49901fa468838334e769ff952a660",
+      "sha256": "7d1b6430523046a9592b659567bb74fad2ae9ec13c0392c177a94e35d605d175",
+      "size": 30999610,
+      "inventorySha256": "7a0014ec238a41011bcd145e91ef2532d802033d69efc9e6947c624a2e9e662a"
+    },
+    "user": {
+      "sourceHash": "5c17ab46070599658595f2f869c3fa2f97b49547730e3dec2eecc3d894cfec17",
+      "normalizedHash": "5d7a1f4cc94585ffb5e16431708c30a65c430600e2b5c1260c60ce2df6e444c2",
+      "sha256": "df595f33a86299225af5162945db70d059c8416514f9f4e09094886c1bfbc13f",
+      "size": 7084,
+      "inventorySha256": "e3daaea60df9852270a0894376ea69ef7d27dee05c83ecfd365475bff1d2429c"
+    }
+  },
+  "policy": {
+    "fuelPolicy": "per-transition",
+    "maxFuel": 1000000000,
+    "taskSliceFuel": 50000,
+    "maxCounterBytes": 32,
+    "maxTasks": 128
+  },
+  "userWorkFrontiers": [
+    50000,
+    100100,
+    100175,
+    150040,
+    200000,
+    300000,
+    400000
+  ],
+  "reference": [
+    {
+      "frontier": {
+        "index": 0,
+        "targetUserFuel": 50000,
+        "userFuel": {
+          "bigint": "50006"
+        }
+      },
+      "guestSha256": "277c1d91cdc962d7a03b51c11aaabfd4aed231c9fabd04800da05528e0f1af1e",
+      "kernel": {
+        "leaveUser": 7,
+        "enterUser": 8,
+        "syscalls": 7,
+        "irqEntries": 0,
+        "irqExits": 0,
+        "hardIrqs": 0,
+        "timerIrqs": 0,
+        "userTicks": 0,
+        "schedules": 1324,
+        "signalCalls": 0,
+        "signalReturns": 0
+      },
+      "user": {
+        "childStatus": 15,
+        "armed": 1,
+        "spins": 4528,
+        "atAlarm": 0,
+        "alarms": 0,
+        "alarmMask": 0,
+        "users": 0,
+        "userMask": 0,
+        "restoredMask": 0,
+        "handlerWork": 0,
+        "handlerDone": 0,
+        "returned": 0,
+        "finalMask": 0,
+        "after": 0
+      },
+      "events": {
+        "actions": [],
+        "completed": 0,
+        "reservations": [],
+        "childPid": 26
+      },
+      "work": {
+        "kernelWork": "109866745",
+        "userWork": "50006",
+        "hostWork": "32490264",
+        "tasks": [
+          {
+            "id": 1,
+            "userFuelUsed": "49967",
+            "sliceFuelUsed": "49967",
+            "completedSlices": "0",
+            "reservations": []
+          },
+          {
+            "id": 26,
+            "userFuelUsed": "39",
+            "sliceFuelUsed": "39",
+            "completedSlices": "0",
+            "reservations": []
+          }
+        ]
+      }
+    },
+    {
+      "frontier": {
+        "index": 1,
+        "targetUserFuel": 100100,
+        "userFuel": {
+          "bigint": "100149"
+        }
+      },
+      "guestSha256": "6854bc5c29cf2ab0661061ea8d61aa25b84b837fe1a85080362ff7d8ce7d100f",
+      "kernel": {
+        "leaveUser": 9,
+        "enterUser": 10,
+        "syscalls": 7,
+        "irqEntries": 2,
+        "irqExits": 2,
+        "hardIrqs": 2,
+        "timerIrqs": 2,
+        "userTicks": 2,
+        "schedules": 1326,
+        "signalCalls": 1,
+        "signalReturns": 0
+      },
+      "user": {
+        "childStatus": 15,
+        "armed": 1,
+        "spins": 9077,
+        "atAlarm": 0,
+        "alarms": 0,
+        "alarmMask": 0,
+        "users": 0,
+        "userMask": 0,
+        "restoredMask": 0,
+        "handlerWork": 0,
+        "handlerDone": 0,
+        "returned": 0,
+        "finalMask": 0,
+        "after": 0
+      },
+      "events": {
+        "actions": [
+          "irq:1",
+          "ack:1",
+          "irq:2",
+          "enter:14"
+        ],
+        "completed": 1,
+        "reservations": [
+          {
+            "eventId": "2",
+            "userFuel": "100006"
+          }
+        ],
+        "childPid": 26
+      },
+      "work": {
+        "kernelWork": "109962839",
+        "userWork": "100149",
+        "hostWork": "32492387",
+        "tasks": [
+          {
+            "id": 1,
+            "userFuelUsed": "100110",
+            "sliceFuelUsed": "104",
+            "completedSlices": "1",
+            "reservations": [
+              {
+                "eventId": "2",
+                "userFuel": "100006"
+              }
+            ]
+          },
+          {
+            "id": 26,
+            "userFuelUsed": "39",
+            "sliceFuelUsed": "39",
+            "completedSlices": "0",
+            "reservations": []
+          }
+        ]
+      }
+    },
+    {
+      "frontier": {
+        "index": 2,
+        "targetUserFuel": 100175,
+        "userFuel": {
+          "bigint": "100205"
+        }
+      },
+      "guestSha256": "3d6832ea6fb6ae77cebe5ffee37033ba2f0ac37140a8d5674b89186a077970f7",
+      "kernel": {
+        "leaveUser": 13,
+        "enterUser": 14,
+        "syscalls": 11,
+        "irqEntries": 2,
+        "irqExits": 2,
+        "hardIrqs": 2,
+        "timerIrqs": 2,
+        "userTicks": 2,
+        "schedules": 1328,
+        "signalCalls": 2,
+        "signalReturns": 0
+      },
+      "user": {
+        "childStatus": 15,
+        "armed": 1,
+        "spins": 9077,
+        "atAlarm": 9077,
+        "alarms": 1,
+        "alarmMask": 8192,
+        "users": 0,
+        "userMask": 0,
+        "restoredMask": 0,
+        "handlerWork": 0,
+        "handlerDone": 0,
+        "returned": 0,
+        "finalMask": 0,
+        "after": 0
+      },
+      "events": {
+        "actions": [
+          "irq:1",
+          "ack:1",
+          "irq:2",
+          "enter:14",
+          "enter:10"
+        ],
+        "completed": 1,
+        "reservations": [
+          {
+            "eventId": "2",
+            "userFuel": "100006"
+          }
+        ],
+        "childPid": 26
+      },
+      "work": {
+        "kernelWork": "110109303",
+        "userWork": "100205",
+        "hostWork": "32495257",
+        "tasks": [
+          {
+            "id": 1,
+            "userFuelUsed": "100166",
+            "sliceFuelUsed": "160",
+            "completedSlices": "1",
+            "reservations": [
+              {
+                "eventId": "2",
+                "userFuel": "100006"
+              }
+            ]
+          },
+          {
+            "id": 26,
+            "userFuelUsed": "39",
+            "sliceFuelUsed": "39",
+            "completedSlices": "0",
+            "reservations": []
+          }
+        ]
+      }
+    },
+    {
+      "frontier": {
+        "index": 3,
+        "targetUserFuel": 150040,
+        "userFuel": {
+          "bigint": "150065"
+        }
+      },
+      "guestSha256": "8fe3812ceae2efcc4fb532c10eabb1896b6f5f9ba11dd612d6980039c5134bc9",
+      "kernel": {
+        "leaveUser": 17,
+        "enterUser": 18,
+        "syscalls": 14,
+        "irqEntries": 2,
+        "irqExits": 2,
+        "hardIrqs": 2,
+        "timerIrqs": 2,
+        "userTicks": 2,
+        "schedules": 1328,
+        "signalCalls": 2,
+        "signalReturns": 1
+      },
+      "user": {
+        "childStatus": 15,
+        "armed": 1,
+        "spins": 9077,
+        "atAlarm": 9077,
+        "alarms": 1,
+        "alarmMask": 8192,
+        "users": 1,
+        "userMask": 8704,
+        "restoredMask": 8192,
+        "handlerWork": 6644,
+        "handlerDone": 0,
+        "returned": 0,
+        "finalMask": 0,
+        "after": 0
+      },
+      "events": {
+        "actions": [
+          "irq:1",
+          "ack:1",
+          "irq:2",
+          "enter:14",
+          "enter:10",
+          "leave:10"
+        ],
+        "completed": 1,
+        "reservations": [
+          {
+            "eventId": "2",
+            "userFuel": "100006"
+          }
+        ],
+        "childPid": 26
+      },
+      "work": {
+        "kernelWork": "110164344",
+        "userWork": "150065",
+        "hostWork": "32496076",
+        "tasks": [
+          {
+            "id": 1,
+            "userFuelUsed": "150026",
+            "sliceFuelUsed": "50020",
+            "completedSlices": "1",
+            "reservations": [
+              {
+                "eventId": "2",
+                "userFuel": "100006"
+              }
+            ]
+          },
+          {
+            "id": 26,
+            "userFuelUsed": "39",
+            "sliceFuelUsed": "39",
+            "completedSlices": "0",
+            "reservations": []
+          }
+        ]
+      }
+    },
+    {
+      "frontier": {
+        "index": 4,
+        "targetUserFuel": 200000,
+        "userFuel": {
+          "bigint": "200015"
+        }
+      },
+      "guestSha256": "de5c5886efd2ffb069a814f33866a39c624907de991ad7cbd01183e5124666b1",
+      "kernel": {
+        "leaveUser": 18,
+        "enterUser": 19,
+        "syscalls": 14,
+        "irqEntries": 3,
+        "irqExits": 3,
+        "hardIrqs": 3,
+        "timerIrqs": 3,
+        "userTicks": 3,
+        "schedules": 1328,
+        "signalCalls": 2,
+        "signalReturns": 1
+      },
+      "user": {
+        "childStatus": 15,
+        "armed": 1,
+        "spins": 9077,
+        "atAlarm": 9077,
+        "alarms": 1,
+        "alarmMask": 8192,
+        "users": 1,
+        "userMask": 8704,
+        "restoredMask": 8192,
+        "handlerWork": 13304,
+        "handlerDone": 0,
+        "returned": 0,
+        "finalMask": 0,
+        "after": 0
+      },
+      "events": {
+        "actions": [
+          "irq:1",
+          "ack:1",
+          "irq:2",
+          "enter:14",
+          "enter:10",
+          "leave:10",
+          "irq:3",
+          "ack:3"
+        ],
+        "completed": 2,
+        "reservations": [
+          {
+            "eventId": "2",
+            "userFuel": "100006"
+          }
+        ],
+        "childPid": 26
+      },
+      "work": {
+        "kernelWork": "110187340",
+        "userWork": "200015",
+        "hostWork": "32496483",
+        "tasks": [
+          {
+            "id": 1,
+            "userFuelUsed": "199976",
+            "sliceFuelUsed": "49950",
+            "completedSlices": "2",
+            "reservations": [
+              {
+                "eventId": "2",
+                "userFuel": "100006"
+              }
+            ]
+          },
+          {
+            "id": 26,
+            "userFuelUsed": "39",
+            "sliceFuelUsed": "39",
+            "completedSlices": "0",
+            "reservations": []
+          }
+        ]
+      }
+    },
+    {
+      "frontier": {
+        "index": 5,
+        "targetUserFuel": 300000,
+        "userFuel": {
+          "bigint": "300002"
+        }
+      },
+      "guestSha256": "a105ee3f7d15c1bc0ff3e561870e5d0df4368c465e746e43a75845b8172b0baa",
+      "kernel": {
+        "leaveUser": 22,
+        "enterUser": 23,
+        "syscalls": 15,
+        "irqEntries": 5,
+        "irqExits": 5,
+        "hardIrqs": 3,
+        "timerIrqs": 3,
+        "userTicks": 3,
+        "schedules": 1328,
+        "signalCalls": 2,
+        "signalReturns": 2
+      },
+      "user": {
+        "childStatus": 15,
+        "armed": 1,
+        "spins": 9078,
+        "atAlarm": 9077,
+        "alarms": 1,
+        "alarmMask": 8192,
+        "users": 1,
+        "userMask": 8704,
+        "restoredMask": 8192,
+        "handlerWork": 16384,
+        "handlerDone": 1,
+        "returned": 1,
+        "finalMask": 0,
+        "after": 9610
+      },
+      "events": {
+        "actions": [
+          "irq:1",
+          "ack:1",
+          "irq:2",
+          "enter:14",
+          "enter:10",
+          "leave:10",
+          "irq:3",
+          "ack:3",
+          "irq:4",
+          "ack:4",
+          "leave:14",
+          "ack:2",
+          "irq:5",
+          "ack:5"
+        ],
+        "completed": 5,
+        "reservations": [],
+        "childPid": 26
+      },
+      "work": {
+        "kernelWork": "110234543",
+        "userWork": "300002",
+        "hostWork": "32497117",
+        "tasks": [
+          {
+            "id": 1,
+            "userFuelUsed": "299963",
+            "sliceFuelUsed": "49920",
+            "completedSlices": "5",
+            "reservations": []
+          },
+          {
+            "id": 26,
+            "userFuelUsed": "39",
+            "sliceFuelUsed": "39",
+            "completedSlices": "0",
+            "reservations": []
+          }
+        ]
+      }
+    },
+    {
+      "frontier": {
+        "index": 6,
+        "targetUserFuel": 400000,
+        "userFuel": {
+          "bigint": "400002"
+        }
+      },
+      "guestSha256": "dd63136ae6ea47d4520a85aad47aeb27254ace8e227c2e7b219103f0528c115a",
+      "kernel": {
+        "leaveUser": 24,
+        "enterUser": 25,
+        "syscalls": 15,
+        "irqEntries": 7,
+        "irqExits": 7,
+        "hardIrqs": 4,
+        "timerIrqs": 4,
+        "userTicks": 4,
+        "schedules": 1328,
+        "signalCalls": 2,
+        "signalReturns": 2
+      },
+      "user": {
+        "childStatus": 15,
+        "armed": 1,
+        "spins": 9078,
+        "atAlarm": 9077,
+        "alarms": 1,
+        "alarmMask": 8192,
+        "users": 1,
+        "userMask": 8704,
+        "restoredMask": 8192,
+        "handlerWork": 16384,
+        "handlerDone": 1,
+        "returned": 1,
+        "finalMask": 0,
+        "after": 22110
+      },
+      "events": {
+        "actions": [
+          "irq:1",
+          "ack:1",
+          "irq:2",
+          "enter:14",
+          "enter:10",
+          "leave:10",
+          "irq:3",
+          "ack:3",
+          "irq:4",
+          "ack:4",
+          "leave:14",
+          "ack:2",
+          "irq:5",
+          "ack:5",
+          "irq:6",
+          "ack:6",
+          "irq:7",
+          "ack:7"
+        ],
+        "completed": 7,
+        "reservations": [],
+        "childPid": 26
+      },
+      "work": {
+        "kernelWork": "110265075",
+        "userWork": "400002",
+        "hostWork": "32497588",
+        "tasks": [
+          {
+            "id": 1,
+            "userFuelUsed": "399963",
+            "sliceFuelUsed": "49920",
+            "completedSlices": "7",
+            "reservations": []
+          },
+          {
+            "id": 26,
+            "userFuelUsed": "39",
+            "sliceFuelUsed": "39",
+            "completedSlices": "0",
+            "reservations": []
+          }
+        ]
+      }
+    }
+  ],
+  "nestedInterrupt": [
+    {
+      "eventId": {
+        "bigint": "2"
+      },
+      "imageId": 1,
+      "execCount": 1,
+      "userFuel": {
+        "bigint": "100006"
+      }
+    },
+    {
+      "eventId": {
+        "bigint": "3"
+      },
+      "imageId": 1,
+      "execCount": 1,
+      "userFuel": {
+        "bigint": "150026"
+      }
+    }
+  ],
+  "cold": [
+    {
+      "name": "alarm",
+      "allowance": 900000000,
+      "predecessor": "81813293efd17dab782e17ba1a704bd8a0b56f45fdcfc74492c41770463240e4",
+      "successor": "9c5b4cb5a0c2a939f114b06a186df5ee48a774aca08233ff5b4c52bddccdb993"
+    },
+    {
+      "name": "nested-handler",
+      "allowance": 900000000,
+      "predecessor": "9c5b4cb5a0c2a939f114b06a186df5ee48a774aca08233ff5b4c52bddccdb993",
+      "successor": "7b1f57cdef9c7356cc5247765bb6fa1ac7d37dc12370e3ba5df18bb39b66bbb7"
+    },
+    {
+      "name": "nested-irq",
+      "allowance": 900000000,
+      "predecessor": "0f812a9885d8826993fdac4016c309c610977b2def7b09a6ec8c5f9031827ad2",
+      "successor": "6c68a271bd679585d53ef08ea426028b9d0abf3b3a352772927a6971625bf285"
+    },
+    {
+      "name": "before-alarm-return",
+      "allowance": 900000000,
+      "predecessor": "6c68a271bd679585d53ef08ea426028b9d0abf3b3a352772927a6971625bf285",
+      "successor": "42432fa47806e543f7835ba08fe92f1b1bc9b3bd20a2b0bca110769d848109a0"
+    }
+  ],
+  "alternate": {
+    "predecessor": "fce7a8322d71e658b5c3f4b7dfa6f4fd41e1dff8b34068e1cb90dc33b23be53b",
+    "schedule": [
+      8192,
+      16384,
+      4096
+    ],
+    "transitions": 83,
+    "replay": [
+      {
+        "frontier": {
+          "index": 1,
+          "targetUserFuel": 100100,
+          "userFuel": {
+            "bigint": "100149"
+          }
+        },
+        "guestSha256": "6854bc5c29cf2ab0661061ea8d61aa25b84b837fe1a85080362ff7d8ce7d100f"
+      },
+      {
+        "frontier": {
+          "index": 2,
+          "targetUserFuel": 100175,
+          "userFuel": {
+            "bigint": "100205"
+          }
+        },
+        "guestSha256": "3d6832ea6fb6ae77cebe5ffee37033ba2f0ac37140a8d5674b89186a077970f7"
+      },
+      {
+        "frontier": {
+          "index": 3,
+          "targetUserFuel": 150040,
+          "userFuel": {
+            "bigint": "150065"
+          }
+        },
+        "guestSha256": "8fe3812ceae2efcc4fb532c10eabb1896b6f5f9ba11dd612d6980039c5134bc9"
+      },
+      {
+        "frontier": {
+          "index": 4,
+          "targetUserFuel": 200000,
+          "userFuel": {
+            "bigint": "200015"
+          }
+        },
+        "guestSha256": "de5c5886efd2ffb069a814f33866a39c624907de991ad7cbd01183e5124666b1"
+      },
+      {
+        "frontier": {
+          "index": 5,
+          "targetUserFuel": 300000,
+          "userFuel": {
+            "bigint": "300002"
+          }
+        },
+        "guestSha256": "a105ee3f7d15c1bc0ff3e561870e5d0df4368c465e746e43a75845b8172b0baa"
+      },
+      {
+        "frontier": {
+          "index": 6,
+          "targetUserFuel": 400000,
+          "userFuel": {
+            "bigint": "400002"
+          }
+        },
+        "guestSha256": "dd63136ae6ea47d4520a85aad47aeb27254ace8e227c2e7b219103f0528c115a"
+      }
+    ]
+  },
+  "control": {
+    "frontier": {
+      "index": 1,
+      "targetUserFuel": 410000,
+      "userFuel": {
+        "bigint": "410003"
+      }
+    },
+    "guestSha256": "5bb4ab43fc7fb7cbc4fa9c859eed886a1039009aae025fb6a3d2bde0d10f04db",
+    "kernel": {
+      "leaveUser": 7,
+      "enterUser": 8,
+      "syscalls": 7,
+      "irqEntries": 0,
+      "irqExits": 0,
+      "hardIrqs": 0,
+      "timerIrqs": 0,
+      "userTicks": 0,
+      "schedules": 1324,
+      "signalCalls": 0,
+      "signalReturns": 0
+    },
+    "user": {
+      "childStatus": 15,
+      "armed": 1,
+      "spins": 37255,
+      "atAlarm": 0,
+      "alarms": 0,
+      "alarmMask": 0,
+      "users": 0,
+      "userMask": 0,
+      "restoredMask": 0,
+      "handlerWork": 0,
+      "handlerDone": 0,
+      "returned": 0,
+      "finalMask": 0,
+      "after": 0
+    },
+    "events": {
+      "actions": [],
+      "completed": 0,
+      "reservations": [],
+      "childPid": 26
+    },
+    "work": {
+      "kernelWork": "109866745",
+      "userWork": "410003",
+      "hostWork": "32490264",
+      "tasks": [
+        {
+          "id": 1,
+          "userFuelUsed": "409964",
+          "sliceFuelUsed": "409964",
+          "completedSlices": "0",
+          "reservations": []
+        },
+        {
+          "id": 26,
+          "userFuelUsed": "39",
+          "sliceFuelUsed": "39",
+          "completedSlices": "0",
+          "reservations": []
+        }
+      ]
+    }
+  },
+  "disabledTransitions": 38,
+  "qualification": {
+    "oneLogicalCpu": true,
+    "trackingAndRcuDebug": true,
+    "timerFromCallFreeUserLoop": true,
+    "defaultFatalChildAndWait": true,
+    "nestedHandlerMasksRestored": true,
+    "handlerInterruptResumed": true,
+    "damagedHandlerAndInterruptionRejected": true,
+    "alternateHostScheduleMatched": true,
+    "arbitrarySignals": false,
+    "replacementExec": false,
+    "productionClockMapping": false,
+    "acceptedNativeReducerProfile": false
+  }
+}

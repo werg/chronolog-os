@@ -39,6 +39,13 @@ export function osBuiltins() {
   return builtins
 }
 
+// Both API names share the same lazy runtime across durable and sandbox sessions.
+export const getOsBuiltinRuntime = osBuiltins
+
+export function getSqliteDriver() {
+  return osBuiltins().load('chronolog:sqlite')
+}
+
 /** Bind every topic to its standard module through a `LogSession` that may bind (the log's creator). */
 export async function bindOsTopics(session, cas, topics, { domain = 'os' } = {}) {
   const imports = await seedStandardModules(cas)
@@ -136,4 +143,3 @@ export async function sqlRun(app, { topic = DEFAULT_SQL_TOPIC, sql, params = [],
   }
   return { kind: 'write', ...(await sqlExec(app, { topic, sql, params, dryRun })) }
 }
-

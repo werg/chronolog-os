@@ -53,7 +53,7 @@ try {
   const output = await peer.query('vfs', { query: 'readRange', arguments: { path: '/work/output' } })
   process.stdout.write(Buffer.from(output.base64, 'base64'))
   process.stderr.write(`${JSON.stringify({
-    profile: 'wasi-proc-v1', moduleSha256: manifest.module.sha256,
+    profile: 'wasi-proc-v2', moduleSha256: manifest.module.sha256,
     receiptRef: stat.ref, exitCode: verified.receipt.result.exitCode,
     wasmOps: verified.receipt.result.usage.wasmOps, verifiedByFreshPeer: true,
   }, null, 2)}\n`)

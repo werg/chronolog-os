@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { admitAutomaticSnapshot } from './kernel-auto-state.mjs'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 export const stringifyUserProbe = (value, space) => JSON.stringify(value, (_key, item) => typeof item === 'bigint' ? { bigint: String(item) } : item, space)
@@ -11,18 +12,41 @@ export const parseUserProbe = value => JSON.parse(value, (_key, item) => item?.b
 const clone = value => parseUserProbe(stringifyUserProbe(value))
 const page = 65_536
 const HALT = Symbol('intentional kernel task termination')
-const maximumImageBytes = 64 * 1024 * 1024
+const REPLACE = Symbol('Linux committed a new user image')
 const maximumControlBytes = 160 * 1024 * 1024
 const maxHostCalls = 200_000
 const maxTasks = 128
 const automaticFormat = 'chronolog-native-automatic-machine-probe/v1'
 const adapterSha256 = hash(readFileSync(new URL(import.meta.url)))
+const admissionSha256 = hash(readFileSync(new URL('./kernel-auto-state.mjs', import.meta.url)))
 
-export function createAutomaticUserMachine({ programs, boot, execution }, snapshotText) {
+export function createAutomaticUserMachine({ programs, boot, execution }, snapshotText, expectedSnapshotSha256) {
   const format = execution ? 'chronolog-native-scheduled-machine-probe/v1' : automaticFormat
   const workPolicy = execution ? clone(execution.policy) : null
   const preemptExport = execution?.preemptExport ?? null
   const userInterruptABI = execution?.userInterruptABI ? clone(execution.userInterruptABI) : null
+  const signalCallbacks = execution?.signalCallbacks === true
+  const replacementExec = execution?.replacementExec === true
+  // Exec must retain the old rewind target and the fresh memory until the
+  // nonreturning syscall commits. Charge the entire extra reserved capacity.
+  const maximumImageBytes = (replacementExec ? 80 : 64) * 1024 * 1024
+  assert.ok(execution?.replacementExec === undefined || replacementExec, 'Unsupported exec ABI')
+  if (replacementExec) {
+    assert.equal(preemptExport, 'interrupt_user', 'Replacement needs the audited task layout')
+    assert.ok(!signalCallbacks, 'Exec from a signal requires retiring the interrupted kernel stack')
+  }
+  assert.ok(execution?.signalCallbacks === undefined || signalCallbacks, 'Unsupported signal ABI')
+  if (signalCallbacks) assert.equal(preemptExport, 'interrupt_user', 'Signal callbacks require the audited user boundary')
+  // An audited finite-prefix fixture may name semantic user-work frontiers.
+  // These are part of the machine identity, independent of the executor's
+  // checkpoint allowance. They observe the first paid user poll at or beyond
+  // each frontier without delivering a guest event or advancing guest time.
+  const userWorkFrontiers = execution?.userWorkFrontiers === undefined ? null : clone(execution.userWorkFrontiers)
+  if (userWorkFrontiers !== null) {
+    assert.ok(Array.isArray(userWorkFrontiers) && userWorkFrontiers.length > 0 && userWorkFrontiers.length <= 64)
+    assert.ok(userWorkFrontiers.every((value, index) => Number.isSafeInteger(value) && value > 0 &&
+      (index === 0 || value > userWorkFrontiers[index - 1])), 'User-work frontiers must increase within the bounded inventory')
+  }
   const userInitializerAddress = boot.userInitializerAddress ?? 1412
   assert.equal(programs.kernel.maxMemoryBytes, boot.maximumPages * page)
   assert.equal(programs.user.maxMemoryBytes, 256 * page)
@@ -42,9 +66,10 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     transform: code.transform, maxMemoryBytes: code.maxMemoryBytes, maxFuelDebit: code.maxFuelDebit,
     constructorFuelLimit: code.constructorFuelLimit, stackPages: code.stackPages, stackExport: code.stackExport,
     globals: code.globals, mutable: code.mutable, fuelImport: code.fuelImport, depthImport: code.depthImport,
-    pollImport: code.pollImport, pollEnabledExport: code.pollEnabledExport })
+    pollImport: code.pollImport, pollEnabledExport: code.pollEnabledExport,
+    ...(code.inventory ? { inventory: code.inventory } : {}) })
   const binding = hash(stringifyUserProbe({
-    format, adapterSha256, kernel: programs.kernel.hash, user: programs.user.hash,
+    format, adapterSha256, admissionSha256, kernel: programs.kernel.hash, user: programs.user.hash,
     programSpecs: { kernel: programSpec(programs.kernel), user: programSpec(programs.user) },
     deviceTree: hash(boot.deviceTree), initcpio: hash(boot.initcpio), initramfs: hash(boot.initramfs),
     initialPages: boot.initialPages, initcpioAddress: boot.initcpioAddress,
@@ -53,19 +78,25 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     maximumImageBytes, maximumControlBytes, maxHostCalls, maxTasks, guestSliceFuel: boot.guestSliceFuel,
     userInitializerAddress,
     execution: execution ? { implementationSha256: execution.implementationSha256,
-      policy: workPolicy, preemptExport, userInterruptABI, overheadSchedule: 'chronolog-native-image-work/v1' } : null,
+      policy: workPolicy, preemptExport, userInterruptABI, signalCallbacks, replacementExec,
+      ...(userWorkFrontiers === null ? {} : { userWorkFrontiers }),
+      overheadSchedule: 'chronolog-native-image-work/v1' } : null,
   }))
-  const snapshot = snapshotText === undefined ? undefined : parseUserProbe(snapshotText)
-  if (snapshot) { assert.equal(snapshot.format, format); assert.equal(snapshot.binding, binding, 'AUTOMATIC_MACHINE_SNAPSHOT_BINDING') }
+  assert.ok(snapshotText !== undefined || expectedSnapshotSha256 === undefined, 'Missing expected predecessor')
+  const snapshot = snapshotText === undefined ? undefined : admitAutomaticSnapshot(snapshotText,
+    { format, binding, programs, boot, execution, maximumImageBytes, maximumControlBytes, maxTasks, maxHostCalls },
+    expectedSnapshotSha256)
   const host = snapshot ? snapshot.host : {
     clockReads: 0n, clockAdvanceNs: 0n, waitSerial: 0, frameSerial: 0,
     hostCalls: 0, dispatches: 0, nextMemory: 1, nextImage: 1,
     trace: [], console: [], termination: null,
     activeInvocation: { taskId: -1, kind: 'boot' },
     instructionFuel: 0n, hostFuel: 0n, userWork: {},
+    ...(userWorkFrontiers === null ? {} : { frontiers: { next: 0, userFuel: 0n, lastPollFuel: 0n } }),
     ...(boot.bootTaskAddress == null ? { bootstrapTaskAddress: null } : {}),
   }
   const meter = execution ? execution.createMeter(workPolicy, snapshot?.work) : null
+  if (signalCallbacks) assert.equal(typeof meter.reserveTaskSlice, 'function', 'Signal callbacks require reentrant slices')
   let lastUsage = snapshot?.lastUsage ?? null
   const fuel = new WebAssembly.Global({ value: 'i64', mutable: true }, 0n)
   let transition = null
@@ -128,6 +159,7 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
       state.fuel += debit
       state.slices = state.fuel / BigInt(boot.guestSliceFuel)
       state.remainder = state.fuel % BigInt(boot.guestSliceFuel)
+      if (userWorkFrontiers !== null) host.frontiers.userFuel += debit
     }
   }
   const bytesIn = (memory, pointer, length) => {
@@ -157,7 +189,7 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
   function newTask(id, entry, taskAddress, user) {
     return { id, entry, taskAddress, status: 'new', pending: null, completion: null, frames: [], suspendedInstances: [],
       user, staging: null, pendingImage: null, kernelState: null, userState: null,
-      ...(execution ? { preemption: null } : {}),
+      ...(execution ? { preemption: signalCallbacks ? [] : null } : {}),
       kernel: undefined, userInstance: undefined, depthGlobal: new WebAssembly.Global({ value: 'i32', mutable: true }, 0),
       active: [], frameCursor: 0, yielding: false }
   }
@@ -220,10 +252,20 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     } else if (!resumePreemption) {
       settleInstructions(task, name)
       if (restoring || normalizing) return
-      const shouldYield = meter ? meter.shouldYield() : fuel.value <= transition.threshold
+      let frontier = null
+      if (name === 'user' && userWorkFrontiers !== null) host.frontiers.lastPollFuel = host.frontiers.userFuel
+      while (name === 'user' && userWorkFrontiers !== null && host.frontiers.next < userWorkFrontiers.length &&
+          host.frontiers.userFuel >= BigInt(userWorkFrontiers[host.frontiers.next])) {
+        const index = host.frontiers.next++
+        frontier = { index, targetUserFuel: userWorkFrontiers[index], userFuel: host.frontiers.userFuel }
+        // All targets crossed by the same paid poll observe the same state.
+        ;(transition.frontiers ??= []).push(frontier)
+      }
+      const shouldYield = frontier !== null || (meter ? meter.shouldYield() : fuel.value <= transition.threshold)
       if (shouldYield) {
         const ownerIds = tasks.filter(other => other.status !== 'halted' && word(other.taskAddress + 16) === 0).map(other => other.id)
-        beginUnwind(task, { kind: 'automatic', module: name, active: [...task.active], ownerIds })
+        beginUnwind(task, { kind: 'automatic', module: name, active: [...task.active], ownerIds,
+          ...(frontier === null ? {} : { frontier }) })
         return
       }
     }
@@ -231,26 +273,46 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     const taskWork = meter.task(task.id)
     if (!resumePreemption && !taskWork.preemptionRequested) return
     assert.ok(task.user, 'Only a live user context can request scheduling')
+    let event
     if (!resumePreemption) {
-      assert.equal(task.preemption, null, 'Nested user interruption is not qualified by this fixture')
       const execCount = userInterruptBoundary(task)
-      task.preemption = { eventId: taskWork.completedSlices + 1n,
-        imageId: task.user.imageId, execCount, userFuel: taskWork.userFuelUsed }
+      if (signalCallbacks) {
+        const reserved = meter.reserveTaskSlice(task.id)
+        event = { eventId: reserved.eventId, imageId: task.user.imageId, execCount, userFuel: reserved.userFuel }
+        task.preemption.push(event)
+      } else {
+        assert.equal(task.preemption, null, 'Nested user interruption is not qualified by this fixture')
+        event = task.preemption = { eventId: taskWork.completedSlices + 1n,
+          imageId: task.user.imageId, execCount, userFuel: taskWork.userFuelUsed }
+      }
+    } else if (signalCallbacks) {
+      // Reconstruct outermost first, but acknowledge innermost first.
+      const index = task.frames.slice(0, task.frameCursor).filter(frame => frame.descriptor.kind === 'preemption').length
+      event = task.preemption[index]
+      assert.ok(event, 'Missing suspended interruption')
+      assert.deepEqual(taskWork.reservations[index], { eventId: event.eventId, userFuel: event.userFuel })
+    } else event = task.preemption
+    if (!signalCallbacks) {
+      assert.ok(event && taskWork.preemptionRequested, 'Missing pending scheduling event')
+      assert.equal(event.eventId, taskWork.completedSlices + 1n, 'Scheduling event was already acknowledged')
+      assert.equal(event.userFuel, taskWork.userFuelUsed, 'User work advanced while its scheduling entry was suspended')
     }
-    const event = task.preemption
-    assert.ok(event && taskWork.preemptionRequested, 'Missing pending scheduling event')
-    assert.equal(event.eventId, taskWork.completedSlices + 1n, 'Scheduling event was already acknowledged')
     assert.equal(event.imageId, task.user.imageId, 'Scheduling event changed executable generation')
     assert.equal(event.execCount, word(task.taskAddress + userInterruptABI.execCountOffset) >>> 0,
       'Scheduling event changed kernel executable generation')
-    assert.equal(event.userFuel, taskWork.userFuelUsed, 'User work advanced while its scheduling entry was suspended')
     const entry = task.kernel.exports[preemptExport]
     assert.equal(typeof entry, 'function', 'Pinned user scheduling entry is missing')
     const descriptor = { kind: 'preemption', taskId: task.id, ...event, phase: 'kernel' }
     withFrame(task, descriptor, () => enter(task, 'kernel', () => entry()), (_result, frame) => {
       assert.equal(userInterruptBoundary(task), event.execCount, 'User-interrupt return changed executable generation')
-      meter.acknowledgeTaskSlice(task.id)
-      task.preemption = null
+      if (signalCallbacks) {
+        assert.equal(task.preemption.at(-1), event, 'Out-of-order scheduling return')
+        meter.acknowledgeTaskSlice(task.id, event.eventId)
+        task.preemption.pop()
+      } else {
+        meter.acknowledgeTaskSlice(task.id)
+        task.preemption = null
+      }
       trace({ kind: 'preemption-return', taskId: task.id, frameId: frame.id, eventId: event.eventId })
     })
   }
@@ -381,6 +443,45 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
   }
   function instantiateKernel(task) {
     chargeHost(programs.kernel.stackPages * page, 'kernel-control-state-allocation')
+    const stackExport = programs.kernel.mutable.find(item => item.internal === '__stack_pointer')?.exported
+    const stackPointer = () => task.kernel.exports[stackExport].value >>> 0
+    function callUser() {
+      for (;;) {
+        assert.ok(task.user && task.userInstance)
+        const descriptor = { kind: 'user-entry', imageId: task.user.imageId, entry: clone(task.user.entry) }
+        if (replacementExec) {
+          // During rewind the live globals still describe the interrupted leaf.
+          // Recover the outer call's baseline from the checked entry frame.
+          const saved = task.kernel.exports.asyncify_get_state() === 2 ? task.frames[task.frameCursor].descriptor : null
+          descriptor.baseDepth = saved ? saved.baseDepth : task.depthGlobal.value
+          descriptor.stackPointer = saved ? saved.stackPointer : stackPointer()
+          descriptor.execCount = saved ? saved.execCount : userInterruptBoundary(task)
+        }
+        try {
+          return withFrame(task, descriptor, () => enter(task, 'user', () => task.user.entry.kind === 'start'
+            ? task.userInstance.exports._start()
+            : task.userInstance.exports.__indirect_function_table.get(task.user.entry.fn >>> 0)(task.user.entry.arg)), () => {
+            throw new Error('The pinned raw C entry returned without a kernel exit')
+          })
+        } catch (error) {
+          if (error !== REPLACE) throw error
+          // The kernel export has already left wasm_do_syscall. Neither the
+          // old user frames nor the execve import may receive a return value.
+          assert.deepEqual(task.active, ['kernel'])
+          assert.equal(stackPointer(), descriptor.stackPointer, 'Exec left live kernel shadow frames')
+          const execCount = userInterruptBoundary(task)
+          assert.equal(execCount, descriptor.execCount + 1, 'Exec must advance the Linux image generation once')
+          const { imageId: oldImageId, memoryId: oldMemoryId } = task.user
+          const { imageId, memoryId, entry } = task.pendingImage
+          task.frames = []; task.frameCursor = 0; task.depthGlobal.value = descriptor.baseDepth
+          task.userInstance = undefined; task.userState = null
+          assert.ok(memories.delete(oldMemoryId))
+          task.user = { imageId, memoryId, entry }; task.pendingImage = null
+          instantiateUser(task)
+          trace({ kind: 'exec-replace', taskId: task.id, oldImageId, imageId, oldMemoryId, memoryId, execCount })
+        }
+      }
+    }
     const copy = (data, address, capacity) => {
       assert.ok((capacity >>> 0) >= data.length)
       const destination = bytesIn(kernelMemory, address, data.length)
@@ -402,6 +503,14 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     }
     const perform = (name, args) => {
       const [a, b, c, d, e] = args
+      const replayEntry = name === 'user.call' && task.kernel.exports.asyncify_get_state() === 2 &&
+        task.frameCursor === 0 && task.frames[0]?.descriptor.kind === 'user-entry'
+      if (task.pendingImage?.installed && !replayEntry) {
+        // The original instance is only a rewind target until the nonreturning
+        // syscall leaves. Never route memory access through the retired image.
+        assert.ok(name !== 'kernel.spawn_worker' && (!name.startsWith('user.') || name === 'user.unwind'),
+          'User access while replacing the current image: ' + name)
+      }
       switch (name) {
         case 'boot.get_devicetree': assert.equal(task.id, -1); return a === 0 && b === 0 ? boot.deviceTree.length : copy(boot.deviceTree, a, b)
         case 'boot.get_initramfs': {
@@ -466,20 +575,40 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
           if (task.pendingImage) memories.delete(task.pendingImage.memoryId)
           task.pendingImage = null; task.staging = null; return undefined
         case 'user.instantiate':
-          assert.equal(a, 1, 'Only initial executable installation is supported')
-          assert.ok(task.pendingImage && task.user === null, 'User-originated exec replacement is outside this fixture')
+          assert.equal(a, 1, 'Executable installation requires new memory')
+          assert.ok(task.pendingImage)
+          if (task.user) {
+            assert.ok(replacementExec && task.preemption === null && task.frames.length === 2 &&
+              task.frames[0].descriptor.kind === 'user-entry' && task.frames[1].descriptor.kind === 'syscall' &&
+              task.frames[1].descriptor.args[0] === 221, 'Expected a direct execve syscall')
+            assert.ok(tasks.every(other => other === task || other.user?.memoryId !== task.user.memoryId),
+              'Replacing a shared address space is outside this fixture')
+            task.pendingImage.installed = true
+            return undefined
+          }
           task.user = task.pendingImage; task.pendingImage = null; instantiateUser(task); return undefined
+        case 'user.unwind':
+          assert.ok(replacementExec && task.pendingImage?.installed && !task.yielding && task.pending === null,
+            'Unwind without a committed execve')
+          throw REPLACE
         case 'user.switch_entry':
           assert.ok(task.user); task.user.entry = { kind: 'callback', fn: a, arg: b }; return undefined
-        case 'user.call': {
-          assert.ok(task.user && task.userInstance)
-          const descriptor = { kind: 'user-entry', imageId: task.user.imageId, entry: clone(task.user.entry) }
-          return withFrame(task, descriptor, () => enter(task, 'user', () => task.user.entry.kind === 'start'
-            ? task.userInstance.exports._start()
-            : task.userInstance.exports.__indirect_function_table.get(task.user.entry.fn >>> 0)(task.user.entry.arg)), () => {
-            throw new Error('The pinned raw C entry returned without a kernel exit')
+        case 'user.call_signal_handler': {
+          assert.ok(signalCallbacks && task.user && task.userInstance, 'Signal dispatch is outside this profile')
+          assert.ok(Number.isInteger(b) && b >= 1 && b <= 64, 'Invalid Linux signal number')
+          const imageId = task.user.imageId
+          const descriptor = { kind: 'signal', imageId, fn: a, sig: b }
+          const handler = task.userInstance.exports.__indirect_function_table.get(a >>> 0)
+          assert.equal(typeof handler, 'function', 'Missing user signal callback')
+          assert.equal(handler.length, 1, 'Expected a one-argument signal handler')
+          if (task.kernel.exports.asyncify_get_state() !== 2) userInterruptBoundary(task)
+          return withFrame(task, descriptor, () => enter(task, 'user', () => handler(b)), (_result, frame) => {
+            assert.equal(task.user.imageId, imageId, 'Signal handler returned to another image')
+            userInterruptBoundary(task)
+            trace({ kind: 'signal-return', taskId: task.id, frameId: frame.id, imageId, fn: a, sig: b })
           })
         }
+        case 'user.call': return callUser()
         case 'user.read': return copyUser(false, a, b, c)
         case 'user.write': return copyUser(true, a, b, c)
         case 'user.write_zeroes': {
@@ -524,7 +653,7 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
         assert.ok(task.kernel, 'The audited initializer has no host-service calls')
         // user.call carries a resumable host frame; its return logging would be
         // a postlude and must not run while the call chain is softly unwinding.
-        if (name === 'user.call') return perform(name, args)
+        if (name === 'user.call' || name === 'user.call_signal_handler') return perform(name, args)
         chargeHost(16, name)
         const value = perform(name, args)
         trace({ kind: 'host-call', taskId: task.id, name, args, value: value ?? null })
@@ -558,6 +687,14 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     new Uint8Array(kernelMemory.buffer).set(boot.initcpio, boot.initcpioAddress)
   }
   restoring = false
+
+  if (userWorkFrontiers !== null) {
+    assert.ok(host.frontiers && Number.isSafeInteger(host.frontiers.next) && host.frontiers.next >= 0 &&
+      host.frontiers.next <= userWorkFrontiers.length, 'Invalid semantic frontier inventory')
+    assert.equal(host.frontiers.userFuel, Object.values(host.userWork).reduce((sum, state) => sum + state.fuel, 0n),
+      'Semantic frontier accounting changed during restoration')
+    if (host.frontiers.next > 0) assert.ok(host.frontiers.userFuel >= BigInt(userWorkFrontiers[host.frontiers.next - 1]))
+  }
 
   if (meter && snapshot) {
     const work = meter.snapshot()
@@ -729,14 +866,15 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
             } else {
               assert.equal(task.id, -1, 'Kernel task returned without yielding or exiting')
               assert.equal(tasks.length, 1)
-              main.status = 'returned'; host.activeInvocation = null
+              main.status = 'returned'; main.suspendedInstances = []; host.activeInvocation = null
             }
           } catch (error) {
             if (error !== HALT) throw error
             task.status = 'halted'; task.frames = []; task.suspendedInstances = []; task.pending = null; task.completion = null
             task.kernel = undefined; task.userInstance = undefined
             task.depthGlobal.value = 0
-            if (execution) task.preemption = null
+            if (signalCallbacks) assert.equal(task.preemption.length, 0, 'Cannot discard outstanding interrupts on exit')
+            else if (execution) task.preemption = null
             host.activeInvocation = null
           }
           assert.deepEqual(task.active, [])
@@ -752,9 +890,11 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
         const fuelUsed = Number(transition.initialFuel - fuel.value)
         if (meter) assert.equal(fuelUsed, lastUsage.fuelUsed, 'Shared Wasm and persisted work ledgers diverged')
         machineStats.lastTransition = { maxFuel, quantumFuel, fuelUsed }
+        const frontiers = transition.frontiers
         transition = null
         return { status: host.termination === null ? 'suspended' : 'terminated', fuelUsed, stopped,
-          termination: clone(host.termination), ...(meter ? { usage: lastUsage } : {}) }
+          termination: clone(host.termination), ...(meter ? { usage: lastUsage } : {}),
+          ...(frontiers ? { frontiers: clone(frontiers), ...(frontiers.length === 1 ? { frontier: clone(frontiers[0]) } : {}) } : {}) }
       } catch (error) {
         poison = error instanceof Error ? error.message : String(error)
         if (fuel.value < 0n) poison = `AUTOMATIC_MACHINE_FUEL_EXHAUSTED:${poison}`

@@ -66,9 +66,12 @@ profile must agree wherever they overlap.
 
 | Existing mechanism | What it establishes | What remains to build |
 | --- | --- | --- |
-| [Direct Wasm application fixture](../packages/wasm-apps/README.md) using `wasi-proc-v1` | A real C application can run directly as Wasm with pinned inputs and bytecode fuel limits. | A durable continuation between invocations. |
+| [Reentry host](WASM_NATIVE_REENTRY.md) and [paged states](WASM_NATIVE_CHECKPOINT_PAGES.md) | Real signal and exec images resume at the same paid user frontiers, including callbacks nested inside syscalls. | These measurements still scan whole images. Dirty tracking, restartable demand faults and interactive I/O are separate work. |
+| [Signed reentry](WASM_NATIVE_REENTRY_REDUCER.md) | A writer adopts a bounded prefix from a locally accepted checkpoint. A separate chain and an empty-store reader must reproduce every edge. A settled prefix can release one completion receipt. | Arbitrary images, live input and wakeups, discovery after restart and external sink contracts. |
+| [Upstream continuation chains](https://github.com/werg/chronolog/pull/33) | Immutable definitions, accepted seeds, capped traversal, independent tail replay and fair rounds over known runnable chains. | Discovering work after restart, wake admission and effective authority remain application responsibilities. |
+| [Direct Wasm application fixture](../packages/wasm-apps/README.md) using `wasi-proc-v2` | A real C application can run directly as Wasm with pinned inputs and bytecode fuel limits. | A durable continuation between invocations. |
 | Upstream [`runWasiProcess`][wasi-runner] | Deterministic process inputs, metering, bounded memory, returned output and virtual files. Fuel exhaustion raises `WASI_FUEL_EXHAUSTED`. | A successful resumable quantum boundary. A fuel trap is currently a failed invocation, not a saved execution stack. |
-| Upstream `createWasiProcessRunner` and [`evaluateDerivation`][derivation-evaluator], consumed by [the OS job adapter](../packages/wasm-jobs/src/index.mjs) | The linked upstream work implements registered `wasi-proc-v1` derivations for complete bounded commands, with standard CAS outcomes and independent evaluation. | A resumable quantum profile and finite-prefix continuation-chain evaluation. The bounded command adapter does not preserve a live stack. |
+| Upstream `createWasiProcessRunner` and [`evaluateDerivation`][derivation-evaluator], consumed by [the OS job adapter](../packages/wasm-jobs/src/index.mjs) | The linked upstream work implements registered `wasi-proc-v2` derivations for complete bounded commands, with standard CAS outcomes and independent evaluation. | A resumable quantum profile and finite-prefix continuation-chain evaluation. The bounded command adapter does not preserve a live stack. |
 | The shared machine's run ([`machine-host/run.mjs`](../packages/vm/src/machine-host/run.mjs)) | Inside a derivation, a bounded machine with explicit state (registers, devices, paged RAM) advances until its command is answered, skipping idle time to the next guest timer. | An equivalent portable state representation for directly compiled Wasm programs, and a log-defined scheduler for them. |
 | Upstream [`chronolog/proc`][proc] | Process lifecycle, expected-state guards, continuation fences, and fork descriptors. | Execution verification and queue selection for the proposed quantum profile. The lifecycle reducer accepting a checkpoint reference does not prove that the checkpoint was computed correctly. |
 | Upstream [`createWakeScheduler`][live-runtime] | A host timer multiplexes pending deadlines and fires due callbacks in `(wakeAtMs, id)` order. | Admission of wake observations and durable reconstruction of a native Wasm process's wait state. |
@@ -213,7 +216,7 @@ and cost versions, the continuation ABI, and safe-point placement. Host calls
 must complete into the quantum's tentative state before a yield, or have an
 explicitly serializable partial-operation protocol; a half-performed host effect
 cannot be hidden in a suspended JavaScript call. This is future runtime and
-upstream integration work, not implemented behavior of `wasi-proc-v1`.
+upstream integration work, not implemented behavior of `wasi-proc-v2`.
 
 There is a separate choice of **budget scope**. A bounded command can retain a
 finite lifetime fuel allowance across every resume. An indefinitely running
@@ -496,9 +499,9 @@ Wasm jobs and the existing VM stepping path. Logical quanta make work boundaries
 reproducible; their actual duration and the overhead of persisting each boundary
 are empirical properties of the implementation.
 
-[wasi-runner]: https://github.com/werg/chronolog/blob/eae67d8f1e5affec470e815024e8cfc366f35928/packages/materializer/src/wasi-cas-runner.ts
-[derivation-evaluator]: https://github.com/werg/chronolog/blob/eae67d8f1e5affec470e815024e8cfc366f35928/packages/materializer/src/derivation.ts
-[proc]: https://github.com/werg/chronolog/blob/eae67d8f1e5affec470e815024e8cfc366f35928/packages/materializer/src/std/programs/proc.mjs
-[live-runtime]: https://github.com/werg/chronolog/blob/eae67d8f1e5affec470e815024e8cfc366f35928/packages/peer-session/src/live-runtime.ts
-[interpretation]: https://github.com/werg/chronolog/blob/eae67d8f1e5affec470e815024e8cfc366f35928/docs/INTERPRETATION.md
-[derivations]: https://github.com/werg/chronolog/blob/eae67d8f1e5affec470e815024e8cfc366f35928/docs/DERIVATIONS.md
+[wasi-runner]: https://github.com/werg/chronolog/blob/65440d2e4a51b7a9b41810802d48d7d9e46d2ab6/packages/materializer/src/wasi-cas-runner.ts
+[derivation-evaluator]: https://github.com/werg/chronolog/blob/65440d2e4a51b7a9b41810802d48d7d9e46d2ab6/packages/materializer/src/derivation.ts
+[proc]: https://github.com/werg/chronolog/blob/65440d2e4a51b7a9b41810802d48d7d9e46d2ab6/packages/materializer/src/std/programs/proc.mjs
+[live-runtime]: https://github.com/werg/chronolog/blob/65440d2e4a51b7a9b41810802d48d7d9e46d2ab6/packages/peer-session/src/live-runtime.ts
+[interpretation]: https://github.com/werg/chronolog/blob/65440d2e4a51b7a9b41810802d48d7d9e46d2ab6/docs/INTERPRETATION.md
+[derivations]: https://github.com/werg/chronolog/blob/65440d2e4a51b7a9b41810802d48d7d9e46d2ab6/docs/DERIVATIONS.md

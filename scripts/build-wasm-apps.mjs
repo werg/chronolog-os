@@ -39,7 +39,7 @@ function makeManifest(bytes) {
     format: 'chronolog-wasm-app/v1',
     name: 'chronolog-filter',
     version: '1.0.0',
-    profile: 'wasi-proc-v1',
+    profile: 'wasi-proc-v2',
     abi: 'wasi_snapshot_preview1',
     module: { path: modulePath, sha256: hash(bytes), size: bytes.byteLength },
     source: { path: sourcePath, sha256: hash(readFileSync(join(apps, sourcePath))) },

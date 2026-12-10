@@ -1,0 +1,59 @@
+{
+  "format": "chronolog-wasm-linux-reducer-proof/v1",
+  "descriptor": "cas:sha256-1f54aae3d0e8ae0c9d860b59cfce6a3f44d2986a1516a814438072f82e5f9961",
+  "seed": "cas:sha256-031f35b3d0683596e4f138c87b81c619e9b1d42bf75d8eee705636c183899c49",
+  "steps": [
+    {
+      "derivationRef": "cas:sha256-7596800db74a70739033c4e467668ad3c7df6b105a91bd102039ad3d6455d728",
+      "predecessor": "cas:sha256-031f35b3d0683596e4f138c87b81c619e9b1d42bf75d8eee705636c183899c49",
+      "resultRef": "cas:sha256-d86b43a0f55e5215deb3b949c12e54a9adf0c76e5257df3f895cd8f6fec27cbd"
+    },
+    {
+      "derivationRef": "cas:sha256-71ab60d91021945740d91ea70191ada3df240e9b64f737448597900addeb6f69",
+      "predecessor": "cas:sha256-d86b43a0f55e5215deb3b949c12e54a9adf0c76e5257df3f895cd8f6fec27cbd",
+      "resultRef": "cas:sha256-b5a426bc841964d127cb8afdbc2104f98f300678f034da56dfec42f12a9089ef"
+    },
+    {
+      "derivationRef": "cas:sha256-54f0a786f8d57523d9cefe43ac20b923c56514c31ab93d74a1662715328531ca",
+      "predecessor": "cas:sha256-b5a426bc841964d127cb8afdbc2104f98f300678f034da56dfec42f12a9089ef",
+      "resultRef": "cas:sha256-4154984f59f89042f19e2e5d38d080336615ff826c7ed0fcdeba39a0c161ee62"
+    }
+  ],
+  "first": {
+    "bytes": 68607027,
+    "userFuel": "100205",
+    "signals": [
+      14,
+      10
+    ],
+    "returns": []
+  },
+  "second": {
+    "bytes": 68620894,
+    "userFuel": "400002",
+    "signals": [],
+    "returns": [
+      10,
+      14
+    ]
+  },
+  "third": {
+    "bytes": 68623878,
+    "userFuel": "500002",
+    "signals": [],
+    "returns": [
+      10,
+      14
+    ]
+  },
+  "binaryReuse": {
+    "pages": 666,
+    "presentInPredecessor": 653,
+    "reusedBytes": 42795008
+  },
+  "freshReplay": true,
+  "stalePredecessorRejected": true,
+  "invalidTargetRejected": true,
+  "skippedPredecessorRejected": true,
+  "coldPeerExecutions": 3
+}

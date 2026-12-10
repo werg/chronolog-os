@@ -17,8 +17,8 @@ const MAX_MODULE_BYTES = 4 * 1024 * 1024
 // metadata and canonical blob/tree encoding. Limits cover cached nodes too.
 const JOB_CONTENT_LIMITS = Object.freeze({ maxRoots: 1, maxNodes: 512, maxBytes: 16 * 1024 * 1024, maxEdges: 1024 })
 const holds = new WeakMap()
-const runner = Object.freeze({ profile: 'wasi-proc-v1', source: pin.source, metering: 'bytecode' })
-const derivationRunners = Object.freeze({ 'wasi-proc-v1': Object.freeze({ '*': createWasiProcessRunner() }) })
+const runner = Object.freeze({ profile: 'wasi-proc-v2', source: pin.source, metering: 'bytecode' })
+const derivationRunners = Object.freeze({ 'wasi-proc-v2': Object.freeze({ '*': createWasiProcessRunner() }) })
 
 export const DEFAULT_JOB_LIMITS = Object.freeze({
   maxFuel: 10_000_000,
@@ -89,6 +89,9 @@ function copyBytes(bytes, what) {
 }
 function pathName(raw, absolute) {
   text(raw, 'PATH', 1024)
+  // Only relative guest names enter the CAS tree's 512 UTF-16 unit codec.
+  // Reject unpaired surrogates before TextEncoder can alias distinct names.
+  if (!raw.isWellFormed() || (!absolute && raw.length > 512)) fail('INVALID_PATH')
   const parts = raw.split('/')
   if (absolute ? parts.shift() !== '' : raw.startsWith('/')) fail('INVALID_PATH')
   if (parts.length === 0 || parts.some(p => !p || p === '.' || p === '..' || enc.encode(p).length > 255 || /[\\\u0000-\u001f]/u.test(p))) fail('INVALID_PATH')
@@ -261,7 +264,7 @@ export async function captureWasmJob(options) {
   const expectedHash = options.programHash
   const programHash = await sha256(wasmBytes)
   if (expectedHash !== undefined && expectedHash !== programHash) fail('PROGRAM_HASH_MISMATCH')
-  if (packageManifest !== null && (packageManifest.format !== 'chronolog-wasm-app/v1' || packageManifest.profile !== 'wasi-proc-v1' || packageManifest.abi !== 'wasi_snapshot_preview1' || packageManifest.module?.sha256 !== programHash || packageManifest.module?.size !== wasmBytes.length)) fail('PACKAGE_MISMATCH')
+  if (packageManifest !== null && (packageManifest.format !== 'chronolog-wasm-app/v1' || packageManifest.profile !== 'wasi-proc-v2' || packageManifest.abi !== 'wasi_snapshot_preview1' || packageManifest.module?.sha256 !== programHash || packageManifest.module?.size !== wasmBytes.length)) fail('PACKAGE_MISMATCH')
   await inspectModule(wasmBytes)
   const view = await app.readView()
   try {
@@ -355,7 +358,7 @@ async function loadInvocation(cas, invocationRef) {
   linked(node, invocationLinks(i))
   const wasmBytes = await blobBytes(cas, i.program, MAX_MODULE_BYTES)
   if (await sha256(wasmBytes) !== i.program.sha256) fail('PROGRAM_HASH_MISMATCH')
-  if (i.packageManifest !== null && (i.packageManifest?.format !== 'chronolog-wasm-app/v1' || i.packageManifest.profile !== 'wasi-proc-v1' || i.packageManifest.abi !== 'wasi_snapshot_preview1' || i.packageManifest.module?.sha256 !== i.program.sha256 || i.packageManifest.module?.size !== wasmBytes.length)) fail('PACKAGE_MISMATCH')
+  if (i.packageManifest !== null && (i.packageManifest?.format !== 'chronolog-wasm-app/v1' || i.packageManifest.profile !== 'wasi-proc-v2' || i.packageManifest.abi !== 'wasi_snapshot_preview1' || i.packageManifest.module?.sha256 !== i.program.sha256 || i.packageManifest.module?.size !== wasmBytes.length)) fail('PACKAGE_MISMATCH')
   const stdin = await blobBytes(cas, i.inputs.stdin, i.limits.maxInputBytes)
   let size = stdin.length
   for (const [path, descriptor] of Object.entries(i.inputs.files)) {
@@ -375,7 +378,7 @@ async function processDerivation(cas, invocation) {
   })
   const filesRef = `cas:sha256-${await cas.put(image.bytes, image.links, 'public')}`
   return putDerivationNode(cas, {
-    format: 'chronolog-drv/v2', profile: 'wasi-proc-v1', fn: invocation.program.ref,
+    format: 'chronolog-drv/v2', profile: 'wasi-proc-v2', fn: invocation.program.ref,
     inputs: [{ name: 'files', ref: filesRef }, { name: 'stdin', ref: invocation.inputs.stdin.ref }],
     params: {
       args: invocation.args, env: invocation.env, intentId: invocation.intentId,

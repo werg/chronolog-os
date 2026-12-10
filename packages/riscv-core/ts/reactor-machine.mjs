@@ -15,6 +15,14 @@ const RAM_PAGE_SIZE = 65536
 /** The RAM tree's leaf, as Chronolog's MACHINE_PAGE_SIZE: what is stored, deduplicated and fetched. */
 const RAM_TREE_PAGE_SIZE = 4096
 
+/** The reactor refused this device input without consuming it. Retry the same bytes once the node is held. */
+export class DevicePageMissing extends Error {
+  constructor(hash) {
+    super(`MACHINE_DEVICE_PAGE_MISSING:${hash}`)
+    this.hash = hash
+  }
+}
+
 /**
  * One machine instance. `snapshot` is a device snapshot (RAM excluded; empty for a fresh machine),
  * `ramRoot` the complete RAM image's page root (null: all zero). `usage` counts what the machine
@@ -44,14 +52,16 @@ export class ReactorMachine {
         return 1
       },
       read(_h, offset, ptr, len) {
-        self.usage.pageReads += Math.ceil(len / RAM_PAGE_SIZE)
         // RAM past the end of the image is zero (`readInto` zero-fills); a missing node stops the machine (`pageMissing`)
         try {
           file.readInto(offset >>> 0, self._mem().subarray(ptr, ptr + len))
         } catch (e) {
-          if (e === MISSING) return PAGE_MISSING
-          throw e
+          if (e !== MISSING) throw e
+          if (typeof self.x?.cm_resume !== 'function') throw new Error(`MACHINE_RAM_PAGE_MISSING:${self.missingHash}`)
+          return PAGE_MISSING
         }
+        // A refused read will be retried. Count the delivered page only once.
+        self.usage.pageReads += Math.ceil(len / RAM_PAGE_SIZE)
         return len
       },
       write(_h, offset, ptr, len) {
@@ -133,11 +143,22 @@ export class ReactorMachine {
   }
 
   read9pRequest() { return this._out(this.x.cm_9p_request()) }
-  complete9p(resp) {
-    const rc = this._withInput(resp, (p, n) => this.x.cm_9p_complete(p, n))
-    if (rc !== 0) throw new Error('MACHINE_9P_NOT_PENDING')
+  _deviceResult(rc, failure) {
+    if (rc === PAGE_MISSING && this.missingHash) throw new DevicePageMissing(this.missingHash)
+    if (rc === -3) throw new Error('MACHINE_DEVICE_PAGE_LOST')
+    if (rc !== 0) throw new Error(failure)
   }
-  vsockPushRx(pkt) { this._withInput(pkt, (p, n) => this.x.cm_vsock_push(p, n)) }
+  complete9p(resp) {
+    this.missingHash = null
+    const rc = this._withInput(resp, (p, n) => this.x.cm_9p_complete(p, n))
+    this._deviceResult(rc, 'MACHINE_9P_NOT_PENDING')
+  }
+  vsockPushRx(pkt) {
+    this.missingHash = null
+    const rc = this._withInput(pkt, (p, n) => this.x.cm_vsock_push(p, n))
+    // Reactors predating resumable page faults returned void here.
+    if (rc !== undefined) this._deviceResult(rc, 'MACHINE_VSOCK_PUSH_FAILED')
+  }
   vsockDrainTx() {
     const buf = this._out(this.x.cm_vsock_drain())
     const out = []
@@ -202,4 +223,3 @@ export function withPreloaded(cas, nodes) {
     },
   })
 }
-

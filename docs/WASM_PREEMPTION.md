@@ -1,7 +1,9 @@
 # Transparent logical preemption: native Linux qualification
 
-**Status: the source-built shared-memory CPU-loop gate passed; general entry/debug,
-private endless-parent and signal/exec qualification remain open.** The baseline automatic-continuation experiment
+**The source-built shared-memory and private endless-parent gates passed.**
+The separate [tracked-entry and reentry gate](WASM_NATIVE_REENTRY.md) extends
+the same boundary to nested signal handlers and distinct executable images.
+The baseline automatic-continuation experiment
 establishes bounded execution and portable suspension of the selected kernel and C
 application. The separate source patch compiles and exports `interrupt_user`. The shared
 adapter now drives this entry from persistent logical task slices and preserves its nested
@@ -28,7 +30,7 @@ reproduction of this patched kernel remain open.
 | Patch SHA-256 | `ab10547fb6ae2879d540c10c64fbd1536bce8670952fec35a7ba83cc555878b2` |
 | Kernel SHA-256 | `d7d32fe57c616b51d50317eb165fd64cc8679579e16b30793a7dad1cad55fd3c` |
 | Kernel size | 5,897,157 bytes |
-| Effective user context tracking | Disabled; dedicated debug qualification pending |
+| Effective user context tracking | Disabled in this original build; the [separate debug kernel](WASM_NATIVE_REENTRY.md) enables forced tracking. |
 
 Source review resolved two entry-ordering issues before compilation: the RCU fallback now
 runs with IRQs disabled, and the incoming syscall number/restart state are installed before
@@ -62,10 +64,11 @@ A separately bound dispatch-disabled machine retains automatic pauses but must f
 complete the handshake within a fixed logical-work bound. The source, ABI, fixture and
 result are separate from the stronger private-memory endless-parent gate below.
 
-The runtime remains a conditional executor over audited code and internally produced
-snapshots. It is not an accepted Linux derivation profile or a received-state admission
-API. Signal callbacks, replacement exec and forced context-tracking validation require
-their own gates even though the kernel patch already establishes their intended boundaries.
+The runtime remains a conditional executor over audited code. The
+[received-state admission contract](WASM_NATIVE_ADMISSION.md) verifies a bounded
+state inventory before reconstruction but does not establish the state’s ancestry.
+Signal callbacks, replacement exec and forced context-tracking validation use
+separate [source-pinned profiles](WASM_NATIVE_REENTRY.md).
 
 The [runtime observation](../experiments/linux-wasm/preemption-observed-result.json)
 records the passed gate and exact consumed source/compiler identities:
@@ -78,7 +81,20 @@ records the passed gate and exact consumed source/compiler identities:
 | Fresh restoration | Seven retained/cold successor comparisons matched exactly, including nested interruption and scheduler-wait paths. |
 | Disabled entry | 529,298 user units, exceeding the successful reference's 200,114; the parent-ready/result fields remained zero. |
 | Aggregate hard failure | A separately bound 63,167,642-unit cap supported valid boot/spinning, then failed without a successor. Capture/advance rejected the failed candidate; the saved predecessor resumed successfully. |
-| Corruption controls | Missing frame, changed host image, repeated event, changed kernel exec generation and cleared USER-context byte all rejected. |
+| Historical refusal checks | The original run rejected a missing frame, a changed host image, a repeated event, a changed kernel exec generation and a cleared USER-context byte. |
+
+The current shared-memory gate exercises ordinary frame, event and image
+metadata refusal. Its results explicitly mark the two saved-kernel-memory
+controls as unrun. The original observation is preserved verbatim; the new
+tracked-entry results rely on positive Linux execution.
+
+The subsequent [private-process gate](WASM_PRIVATE_PREEMPTION.md) closes the
+stronger finite-prefix case below. Its parent advances while its private child
+is incomplete, the child exits through Linux, and the parent advances afterward.
+It observes the same 11 semantic user-work cuts under three machine schedules,
+with seven exact cold successors and 49 completed Linux interruption returns.
+The interruption-disabled control fails the complete ordering predicate despite
+receiving more user work. See the [generated observation](../experiments/linux-wasm/private-preemption-observed-result.json).
 
 Different machine schedules legitimately have different image-work totals and
 checkpoint roots. The exact-successor claim uses the same predecessor and allowance;
@@ -88,8 +104,9 @@ the cross-schedule claim uses the complete guest projection and scheduling state
 
 All upstream kernel references below identify the unpatched Tombl/Linux commit
 `9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5`, the source used by the existing probe.
-Descriptions of missing source behavior refer to that base; the separate candidate addresses
-the entry paths, while their runtime qualification remains pending.
+Descriptions of missing source behavior refer to that base. The separate
+candidate addresses the entry paths; the fixed programs above qualify the
+specific runtime paths they execute.
 
 In [the Wasm IRQ implementation][irq], `trigger_irq*` only queues pending bits.
 `wasm_timer_check()` explicitly describes delivery as cooperative: a task that does not
@@ -193,7 +210,8 @@ stack in the same instance.
 
 ## Discriminating finite-prefix fixture
 
-Use the existing raw C Linux ABI and private-memory callback clone. The parent clones one
+The [private C fixture](../experiments/linux-wasm/private-preemption-probe.c) uses
+the raw Linux ABI and private-memory callback clone. The parent clones one
 child, checks the result, then enters an endless unsigned-integer loop that updates a volatile
 counter. After entering that loop it makes **no calls**. The child performs a finite CPU
 workload spanning several logical guest slices, stores an observable completion marker, and
@@ -220,17 +238,23 @@ instruction accounting, interrupt ordering, and resumable frames. Also reject a 
 dispatch frame, changed image generation, duplicate event, and hard-cap failure publishing a
 successor.
 
-## Completion gates and remaining signal/exec work
+## Completion gates and remaining ABI work
 
 The remaining work is ordered by uncertainty, with completed prerequisites last:
 
-- [ ] Extend the implemented resumable user-poll → IRQ → scheduler integration to
+- [x] Extend the implemented resumable user-poll → IRQ → scheduler integration to
   the private-memory endless-parent finite-prefix test and its dispatch-disabled control.
-- [ ] Match that stronger fixture's fixed logical-event prefixes across machine
+- [x] Match that stronger fixture's fixed logical-event prefixes across machine
   budgets and fresh restores, preserving private memory and continued parent progress.
-- [ ] Qualify effective user-context tracking and IRQ/RCU entry checks in a separate
-  debug build; then cover signal reentry and complete exec/exit retirement.
-- [ ] Qualify the complete runtime cost/profile and received-state admission.
+- [x] Qualify effective user-context tracking, IRQ/RCU entry checks, nested
+  signal callbacks and default SIGTERM in a [separate debug build](WASM_SIGNALS.md).
+- [ ] Complete exec/exit retirement for arbitrary supported interruption points.
+- [x] Qualify effective user-context tracking and IRQ/RCU entry checks in
+  [separate debug builds](WASM_NATIVE_REENTRY.md), including nested handler
+  returns and replacement of the old image from inside a handler. The distinct
+  replacement executable exits through Linux and the parent keeps running.
+- [ ] Qualify the complete runtime cost profile and execution ancestry beyond
+  [conditional snapshot admission](WASM_NATIVE_ADMISSION.md).
 - [x] Pin and independently review the kernel entry patch and its complete source tree.
 - [x] Build the separate kernel with the pinned SDK; verify its export, source cleanliness,
   artifact identity and custom sections. Reproduce the exact artifact from fresh source,
@@ -240,30 +264,27 @@ The remaining work is ordered by uncertainty, with completed prerequisites last:
   interruption, with persistent task slices and once-only completed-return postludes.
 - [x] Match seven complete retained/cold successors and two machine-pause schedules,
   including nested interrupt pauses and an actual parked scheduler frame.
-- [x] Reject missing frames, duplicate events, changed host/kernel image generations
-  and invalid USER context. A work-matched dispatch-disabled control remains stalled.
+- [x] Reject missing frames, duplicate events and changed host image generations.
+  A work-matched dispatch-disabled control remains stalled.
 - [x] Exhaust a separately bound aggregate cap after valid progress, reject all
   publication and further use of that candidate, and resume the saved predecessor.
 
-The observed candidate build does not enable user context tracking. Wasm also does not select
-`HAVE_CONTEXT_TRACKING_USER`; adding `CONFIG_CONTEXT_TRACKING_USER_FORCE=y` to a fragment
-alone does not establish support. After implementing the boundaries, qualify a dedicated debug
-configuration with the architecture capability and [forced user tracking][tracking], plus
-applicable RCU/entry checks. Confirm the effective configuration. Lockdep-dependent checks
-require their architecture prerequisites; do not claim they ran when Kconfig removed them.
+The original scheduling kernel does not select `HAVE_CONTEXT_TRACKING_USER`.
+Adding `CONFIG_CONTEXT_TRACKING_USER_FORCE=y` to a fragment alone would not
+establish support. The [signal gate](WASM_SIGNALS.md) builds a distinct
+kernel with the architecture capability and [forced user tracking][tracking].
+It checks the effective configuration, Linux USER/KERNEL and RCU state,
+hard IRQ nesting, user tick accounting, scheduler entry and handler reentry.
+Lockdep-dependent checks are absent on this configuration.
 
-That build must expose incorrect USER/KERNEL transitions, IRQ nesting or flag restoration, RCU
-quiescent-state handling, user tick accounting, and scheduling with an invalid context.
-Passing only the current configuration leaves these assumptions untested. Keep the new debug
-artifact and provenance distinct from the frozen kernel used by earlier evidence.
+The original CPU-loop fixtures still exclude signal delivery and replacement
+exec. The separate signal gate covers timer delivery to a call-free loop,
+nested syscalls and signals, logical interruption of the handler, and default
+termination. Alternate signal stacks, usable saved PC/SP, ptrace and general
+ucontext/rseq support require separate evidence.
 
-The first CPU-loop gate does not close signal or exec semantics. Next tests must cover a timer
-signal during a call-free loop; a handler making nested syscalls; interrupting that handler;
-default termination; and exec from a handler with complete old-generation retirement. The
-current automatic fixture explicitly rejects user-originated exec replacement and lacks signal
-callback imports. Alternate signal stacks, usable saved PC/SP, ptrace, and general
-ucontext/rseq support remain outside this proposal; the pinned architecture cannot silently
-inherit those guarantees from successful callback delivery.
+The [reentry profiles](WASM_NATIVE_REENTRY.md) also exercise replacement of
+a running image from a nested handler with a separate pair of debug kernels.
 
 [irq]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/arch/wasm/kernel/irq.c
 [tick]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/kernel/time/tick-common.c
