@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish @chronolog/wasm-os to npm if this version is not yet on the registry'
+        description: 'Publish the tested npm archive and any enabled Core and GHCR packages'
         type: boolean
         default: true
 
@@ -91,6 +91,9 @@ jobs:
           archives=(dist/chronolog-wasm-os-*.tgz)
           test "${#archives[@]}" -eq 1
           tar -xOzf "${archives[0]}" package/package.json | jq -e '.name == "@chronolog/wasm-os" and .repository.url == "git+https://github.com/werg/chronolog-os.git"' >/dev/null
+      - name: Reject a conflicting npm version before publishing to any destination
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
+        run: node scripts/check-npm-release.mjs dist/chronolog-wasm-os-*.tgz
       - uses: actions/attest-build-provenance@v3
         with:
           subject-path: dist/chronolog-wasm-os-*.tgz
@@ -139,8 +142,12 @@ jobs:
 
           case "$status" in
             200)
-              echo "::warning::Already published: ${name}@${version}; skipping"
-              integrity=$(jq -er '.dist.integrity' existing.json)
+              # Recheck after the shared release gate in case another run published meanwhile.
+              if [[ "$(jq -er '.dist.integrity' existing.json)" != "$integrity" ]]; then
+                echo "::error::Different bytes already published for ${name}@${version}"
+                exit 1
+              fi
+              echo "Identical archive already published for ${name}@${version}"
               ;;
             404)
               flags=()
