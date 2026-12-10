@@ -170,6 +170,22 @@ export async function importPyPiWheelToCas(cas, {
   return { ...pkg, libRoot: tree.ref, sha256: actualSha, fileCount: Object.keys(files).length }
 }
 
+const ociImage = /^(?:oci:\/\/)?([a-zA-Z0-9.-]+(?::\d{1,5})?)\/([a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*)(?::([\w][\w.-]{0,127})|@(sha256:[a-f0-9]{64}))?$/u
+
+// A host-supplied routing table is exhaustive. Keep mirror locations and
+// transports outside the package, its provenance and the guest environment.
+function ociSource(registry, repository, ociMirrors, fetchFn) {
+  if (ociMirrors === undefined) return { base: 'https://' + registry + '/v2/' + repository, fetchFn }
+  const source = registry + '/' + repository
+  const mirror = ociMirrors instanceof Map && ociMirrors.get(source)
+  if (!mirror) throw new Error('OCI_MIRROR_MISSING:' + source)
+  const target = typeof mirror.repository === 'string' && ociImage.exec(mirror.repository)
+  if (!target || target[3] || target[4] || (mirror.fetchFn !== undefined && typeof mirror.fetchFn !== 'function')) {
+    throw new Error('OCI_MIRROR_INVALID:' + source)
+  }
+  return { base: 'https://' + target[1] + '/v2/' + target[2], fetchFn: mirror.fetchFn ?? fetchFn }
+}
+
 /**
  * Ingest an OCI 1.1 WebAssembly artifact (`oci://ghcr.io/org/tool:tag`) into CAS as a
  * `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`), verifying the layer's exact SHA-256 digest.
@@ -178,14 +194,15 @@ export async function importOciWasmToCas(cas, {
   imageRef,
   name = null,
   version = null,
+  ociMirrors,
   fetchFn = globalThis.fetch,
 } = {}) {
-  const match = /^(?:oci:\/\/)?([a-zA-Z0-9.-]+(?::\d{1,5})?)\/([a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*)(?::([\w][\w.-]{0,127})|@(sha256:[a-f0-9]{64}))?$/u.exec(imageRef)
+  const match = ociImage.exec(imageRef)
   if (!match) throw new Error('OCI_REF_INVALID:' + imageRef)
   const [, registry, repository, tag, pinned] = match
-  const base = 'https://' + registry + '/v2/' + repository
+  const { base, fetchFn: request } = ociSource(registry, repository, ociMirrors, fetchFn)
   const bytes = await download(base + '/manifests/' + (pinned ?? tag ?? 'latest'), (url, init) =>
-    fetchFn(url, { ...init, headers: { Accept: 'application/vnd.oci.image.manifest.v1+json' } }), 4 * 1024 * 1024)
+    request(url, { ...init, headers: { Accept: 'application/vnd.oci.image.manifest.v1+json' } }), 4 * 1024 * 1024)
   const manifestDigest = 'sha256:' + sha256Hex(bytes)
   if (pinned && manifestDigest !== pinned) throw new Error('OCI_MANIFEST_DIGEST_MISMATCH')
   const manifest = JSON.parse(bytes)
@@ -195,7 +212,7 @@ export async function importOciWasmToCas(cas, {
   if (manifest.schemaVersion !== 2 || layers.length !== 1 || !/^sha256:[a-f0-9]{64}$/u.test(layer.digest) ||
       !Number.isSafeInteger(layer.size) || layer.size <= 0 || layer.size > 64 * 1024 * 1024) throw new Error('OCI_WASM_LAYER_INVALID')
   const expectedSha = layer.digest.slice('sha256:'.length)
-  const wasmBytes = await download(base + '/blobs/' + layer.digest, fetchFn, layer.size)
+  const wasmBytes = await download(base + '/blobs/' + layer.digest, request, layer.size)
   const actualSha = sha256Hex(wasmBytes)
   if (actualSha !== expectedSha) {
     throw new Error(`OCI_DIGEST_MISMATCH:expected=${expectedSha}:actual=${actualSha}`)
@@ -248,6 +265,7 @@ export async function lockEnv(manifest, {
   channels = {},
   verifyPublishers = {},
   cpython = null,
+  ociMirrors,
   fetchFn = globalThis.fetch,
 } = {}) {
   if (!manifest || manifest.format !== ENV_MANIFEST_FORMAT) {
@@ -339,7 +357,7 @@ export async function lockEnv(manifest, {
       continue
     }
     if (spec.startsWith('oci://')) {
-      const pkg = await importOciWasmToCas(cas, { imageRef: spec, name: mountName, fetchFn })
+      const pkg = await importOciWasmToCas(cas, { imageRef: spec, name: mountName, ociMirrors, fetchFn })
       lockedPackages[mountName] = { ref: pkg.ref, source: spec, digest: pkg.digest, manifestDigest: pkg.manifestDigest, version: pkg.manifest.version }
     } else if (spec.startsWith('pypi:')) {
       const match = /^pypi:([^=]+)==([^=]+)$/u.exec(spec)
