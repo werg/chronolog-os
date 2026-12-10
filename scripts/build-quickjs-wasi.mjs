@@ -1,18 +1,20 @@
 #!/usr/bin/env node
-// Build QuickJS-NG v0.18.0 -> `packages/wasm-os/artifacts/js.wasm` (`wasm32-wasip1`) via `zig cc`.
-// Produces a ~0.9-1.1 MiB full ES2023+ JS runtime with direct `chronolog_proc` bindings and
-// lightweight Node-compat globals (replaces 4.0 MiB Boa; 3-4x smaller, 5-10x faster!).
+// SPDX-License-Identifier: MIT
+// node scripts/build-quickjs-wasi.mjs [--check] with Zig 0.14.1, curl and tar.
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, statSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const QJS_VERSION = 'v0.18.0'
 const CACHE_DIR = join(ROOT, 'packages/wasm-os/target/quickjs-ng-src')
 const MAIN_C = join(ROOT, 'packages/wasm-os/crates/chronolog-js/quickjs_main.c')
 const OUT_WASM = join(ROOT, 'packages/wasm-os/artifacts/js.wasm')
+const tmp = join(CACHE_DIR, 'js.wasm')
 const ZIG = process.env.ZIG || (existsSync(`${process.env.HOME}/.local/bin/zig`) ? `${process.env.HOME}/.local/bin/zig` : 'zig')
+const check = process.argv.includes('--check')
+if (execFileSync(ZIG, ['version'], { encoding: 'utf8' }).trim() !== '0.14.1') throw new Error('Expected Zig 0.14.1')
 
 mkdirSync(CACHE_DIR, { recursive: true })
 const archive = join(CACHE_DIR, QJS_VERSION + '.tar.gz')
@@ -24,10 +26,8 @@ execFileSync('tar', ['-xzf', archive, '--strip-components=1', '-C', CACHE_DIR])
 const shim = readFileSync(join(ROOT, 'packages/wasm-os/crates/chronolog-js/node-shim.js'), 'utf8')
 writeFileSync(join(CACHE_DIR, 'node-shim.h'), 'static const char *NODE_SHIM_JS = ' + JSON.stringify(shim) + ';\n')
 
-mkdirSync(join(ROOT, 'packages/wasm-os/artifacts'), { recursive: true })
-const sources = ['quickjs.c', 'dtoa.c', 'libregexp.c', 'libunicode.c', 'cutils.c']
+const sources = ['quickjs.c', 'dtoa.c', 'libregexp.c', 'libunicode.c']
   .map(f => join(CACHE_DIR, f))
-  .filter(existsSync)
 
 const args = [
   'cc',
@@ -40,11 +40,17 @@ const args = [
   '-I', CACHE_DIR,
   ...sources,
   MAIN_C,
-  '-o', OUT_WASM,
+  '-o', tmp,
 ]
 
-console.log(`Compiling QuickJS-NG (${QJS_VERSION}) -> ${OUT_WASM} via ${ZIG}...`)
 execFileSync(ZIG, args, { stdio: 'inherit' })
-chmodSync(OUT_WASM, 0o755)
-const sizeKiB = (statSync(OUT_WASM).size / 1024).toFixed(1)
-console.log(`Built ${OUT_WASM} (${sizeKiB} KiB)`)
+const bytes = readFileSync(tmp)
+if (!WebAssembly.validate(bytes)) throw new Error('Invalid QuickJS artifact')
+if (check) {
+  if (!existsSync(OUT_WASM) || !bytes.equals(readFileSync(OUT_WASM))) throw new Error('QuickJS artifact mismatch')
+} else {
+  mkdirSync(dirname(OUT_WASM), { recursive: true })
+  copyFileSync(tmp, OUT_WASM)
+  chmodSync(OUT_WASM, 0o755)
+}
+console.log(createHash('sha256').update(bytes).digest('hex') + '  js.wasm')
