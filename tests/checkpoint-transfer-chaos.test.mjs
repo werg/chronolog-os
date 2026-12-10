@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore, decodeCasBody, encodeCasBody } from '@chronolog/records'
 import {
   PersistentNativeRiscvJet,
   restoreMachineCheckpoint,
@@ -150,9 +150,17 @@ for (const profile of ['rv64gc-lp64d', 'aarch64']) {
         }
         const victim = rng.pick(leaves)
         const [key] = (await dstBytes.keys()).filter(k => k.endsWith(victim))
-        const rotten = Uint8Array.from(await dstBytes.get(key))
-        rotten[rotten.length - 1 - rng.int(PAGE)] ^= 1 << rng.int(8)
-        await dstBytes.put(key, rotten)
+        // Physical CAS bodies may be compressed. Indexing PAGE bytes backwards
+        // into that shorter representation can silently write a negative array
+        // property and leave every stored byte intact. Corrupt the decoded page
+        // payload, then store a valid compressed envelope under its old hash.
+        const plain = decodeCasBody(await dstBytes.get(key), PAGE + 1024)
+        assert.ok(plain.length >= PAGE)
+        const rotten = Uint8Array.from(plain)
+        const offset = rotten.length - 1 - rng.int(PAGE)
+        rotten[offset] ^= 1 << rng.int(8)
+        assert.notEqual(rotten[offset], plain[offset], 'the corruption must change a stored page byte')
+        await dstBytes.put(key, encodeCasBody(rotten))
         const cold = new ContentAddressedStore({ store: dstBytes })
         const d = await newJet()
         await assert.rejects(
