@@ -1,7 +1,8 @@
 # Transparent logical preemption: native Linux qualification
 
-**Status: the source-built shared-memory and private endless-parent gates passed;
-general entry/debug and signal/exec qualification remain open.** The baseline automatic-continuation experiment
+**Status: the shared-memory and private endless-parent gates passed. A separate
+[tracking-enabled build](WASM_SIGNALS.md) passed the timer and nested signal
+gate.** The baseline automatic-continuation experiment
 establishes bounded execution and portable suspension of the selected kernel and C
 application. The separate source patch compiles and exports `interrupt_user`. The shared
 adapter now drives this entry from persistent logical task slices and preserves its nested
@@ -237,8 +238,9 @@ The remaining work is ordered by uncertainty, with completed prerequisites last:
   the private-memory endless-parent finite-prefix test and its dispatch-disabled control.
 - [x] Match that stronger fixture's fixed logical-event prefixes across machine
   budgets and fresh restores, preserving private memory and continued parent progress.
-- [ ] Qualify effective user-context tracking and IRQ/RCU entry checks in a separate
-  debug build; then cover signal reentry and complete exec/exit retirement.
+- [x] Qualify effective user-context tracking, IRQ/RCU entry checks, nested
+  signal callbacks and default SIGTERM in a [separate debug build](WASM_SIGNALS.md).
+- [ ] Complete exec/exit retirement for arbitrary supported interruption points.
 - [ ] Qualify the complete runtime cost/profile and received-state admission.
 - [x] Pin and independently review the kernel entry patch and its complete source tree.
 - [x] Build the separate kernel with the pinned SDK; verify its export, source cleanliness,
@@ -254,25 +256,19 @@ The remaining work is ordered by uncertainty, with completed prerequisites last:
 - [x] Exhaust a separately bound aggregate cap after valid progress, reject all
   publication and further use of that candidate, and resume the saved predecessor.
 
-The observed candidate build does not enable user context tracking. Wasm also does not select
-`HAVE_CONTEXT_TRACKING_USER`; adding `CONFIG_CONTEXT_TRACKING_USER_FORCE=y` to a fragment
-alone does not establish support. After implementing the boundaries, qualify a dedicated debug
-configuration with the architecture capability and [forced user tracking][tracking], plus
-applicable RCU/entry checks. Confirm the effective configuration. Lockdep-dependent checks
-require their architecture prerequisites; do not claim they ran when Kconfig removed them.
+The original scheduling kernel does not select `HAVE_CONTEXT_TRACKING_USER`.
+Adding `CONFIG_CONTEXT_TRACKING_USER_FORCE=y` to a fragment alone would not
+establish support. The [signal gate](WASM_SIGNALS.md) builds a distinct
+kernel with the architecture capability and [forced user tracking][tracking].
+It checks the effective configuration, Linux USER/KERNEL and RCU state,
+hard IRQ nesting, user tick accounting, scheduler entry and handler reentry.
+Lockdep-dependent checks are absent on this configuration.
 
-That build must expose incorrect USER/KERNEL transitions, IRQ nesting or flag restoration, RCU
-quiescent-state handling, user tick accounting, and scheduling with an invalid context.
-Passing only the current configuration leaves these assumptions untested. Keep the new debug
-artifact and provenance distinct from the frozen kernel used by earlier evidence.
-
-The first CPU-loop gate does not close signal or exec semantics. Next tests must cover a timer
-signal during a call-free loop; a handler making nested syscalls; interrupting that handler;
-default termination; and exec from a handler with complete old-generation retirement. The
-current automatic fixture explicitly rejects user-originated exec replacement and lacks signal
-callback imports. Alternate signal stacks, usable saved PC/SP, ptrace, and general
-ucontext/rseq support remain outside this proposal; the pinned architecture cannot silently
-inherit those guarantees from successful callback delivery.
+The original CPU-loop fixtures still exclude signal delivery and replacement
+exec. The separate signal gate covers timer delivery to a call-free loop,
+nested syscalls and signals, logical interruption of the handler, and default
+termination. Alternate signal stacks, usable saved PC/SP, ptrace and general
+ucontext/rseq support require separate evidence.
 
 [irq]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/arch/wasm/kernel/irq.c
 [tick]: https://github.com/tombl/linux/blob/9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5/kernel/time/tick-common.c

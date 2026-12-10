@@ -20,8 +20,9 @@ permissions:
 jobs:
   source-build-and-bootstrap:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
+      CHRONOLOG_CONTEXT_COMPILER_REV: 41ab2a51bc6600a7794e0bd9dd0a4dc5233b00bc
       # Experimental source compiler; production vendor packages keep their own pin.
       CHRONOLOG_NATIVE_COMPILER_REV: 10049dc2fda6d65320704ec5a0d404fa96f80014
       # The private-process gate also qualifies the current memory-grow fault check.
@@ -160,6 +161,76 @@ jobs:
           --expected-rev "$CHRONOLOG_NATIVE_COMPILER_REV"
           --output "$RUNNER_TEMP/linux-wasm-spike/kernel-auto-compiler-provenance-result.json"
           --mode check
+      - name: Check out the exact interrupt and inventory compiler
+        uses: actions/checkout@v4
+        with:
+          repository: werg/chronolog
+          ref: ${{ env.CHRONOLOG_CONTEXT_COMPILER_REV }}
+          path: .context-compiler
+          persist-credentials: false
+      - name: Install the context compiler's frozen dependencies
+        working-directory: .context-compiler
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build Linux with forced user context tracking and RCU diagnostics
+        run: >-
+          node experiments/linux-wasm/kernel-context-build.mjs
+          --work "$RUNNER_TEMP/linux-wasm-context"
+          --base-work "$RUNNER_TEMP/linux-wasm-spike"
+          --sdk "$RUNNER_TEMP/wasm-toolchain/wasi-sdk-25.0-x86_64-linux"
+
+      - name: Compile and pin the Linux signal fixture
+        run: >-
+          node experiments/linux-wasm/kernel-signal-fixture.mjs
+          --work "$RUNNER_TEMP/linux-wasm-signal"
+          --kernel-work "$RUNNER_TEMP/linux-wasm-context"
+          --base-work "$RUNNER_TEMP/linux-wasm-spike"
+          --sdk "$RUNNER_TEMP/wasm-toolchain/wasi-sdk-25.0-x86_64-linux"
+      - name: Record the signal compiler inputs
+        id: signal_provenance
+        run: >-
+          node experiments/linux-wasm/compiler-provenance.mjs
+          --root "$PWD/.context-compiler" --expected-rev "$CHRONOLOG_CONTEXT_COMPILER_REV"
+          --output "$RUNNER_TEMP/linux-wasm-signal/kernel-auto-compiler-provenance-result.json" --mode record
+      - name: Verify Linux signal behavior across fresh executors
+        run: >-
+          node experiments/linux-wasm/kernel-signal-continuation.mjs
+          --work "$RUNNER_TEMP/linux-wasm-signal"
+          --binaryen "$PWD/.context-compiler/node_modules/binaryen/index.js"
+          --compiler "$PWD/.context-compiler/tools/prototypes/compile-native-wasm-continuation.ts"
+          --chronolog "$PWD/.context-compiler"
+      - name: Verify the signal compiler stayed clean
+        if: always() && steps.signal_provenance.outcome == 'success'
+        run: >-
+          node experiments/linux-wasm/compiler-provenance.mjs
+          --root "$PWD/.context-compiler" --expected-rev "$CHRONOLOG_CONTEXT_COMPILER_REV"
+          --output "$RUNNER_TEMP/linux-wasm-signal/kernel-auto-compiler-provenance-result.json" --mode check
+
+      - name: Compile and pin the Linux exec fixture
+        run: >-
+          node experiments/linux-wasm/kernel-exec-fixture.mjs
+          --work "$RUNNER_TEMP/linux-wasm-exec"
+          --kernel-work "$RUNNER_TEMP/linux-wasm-context"
+          --base-work "$RUNNER_TEMP/linux-wasm-spike"
+          --sdk "$RUNNER_TEMP/wasm-toolchain/wasi-sdk-25.0-x86_64-linux"
+      - name: Record the exec compiler inputs
+        id: exec_provenance
+        run: >-
+          node experiments/linux-wasm/compiler-provenance.mjs
+          --root "$PWD/.context-compiler" --expected-rev "$CHRONOLOG_CONTEXT_COMPILER_REV"
+          --output "$RUNNER_TEMP/linux-wasm-exec/kernel-auto-compiler-provenance-result.json" --mode record
+      - name: Verify Linux exec behavior across fresh executors
+        run: >-
+          node experiments/linux-wasm/kernel-exec-continuation.mjs
+          --work "$RUNNER_TEMP/linux-wasm-exec"
+          --binaryen "$PWD/.context-compiler/node_modules/binaryen/index.js"
+          --compiler "$PWD/.context-compiler/tools/prototypes/compile-native-wasm-continuation.ts"
+          --chronolog "$PWD/.context-compiler"
+      - name: Verify the exec compiler stayed clean
+        if: always() && steps.exec_provenance.outcome == 'success'
+        run: >-
+          node experiments/linux-wasm/compiler-provenance.mjs
+          --root "$PWD/.context-compiler" --expected-rev "$CHRONOLOG_CONTEXT_COMPILER_REV"
+          --output "$RUNNER_TEMP/linux-wasm-exec/kernel-auto-compiler-provenance-result.json" --mode check
       - name: Preserve source build and execution evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -174,3 +245,6 @@ jobs:
             ${{ runner.temp }}/linux-wasm-preemption/*.log
             ${{ runner.temp }}/linux-wasm-private-preemption/*-result.json
             ${{ runner.temp }}/linux-wasm-private-preemption/*.log
+            ${{ runner.temp }}/linux-wasm-signal/*-result.json
+            ${{ runner.temp }}/linux-wasm-exec/*-result.json
+            ${{ runner.temp }}/linux-wasm-context/*-result.json

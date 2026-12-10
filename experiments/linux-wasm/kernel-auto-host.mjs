@@ -12,7 +12,7 @@ export const parseUserProbe = value => JSON.parse(value, (_key, item) => item?.b
 const clone = value => parseUserProbe(stringifyUserProbe(value))
 const page = 65_536
 const HALT = Symbol('intentional kernel task termination')
-const maximumImageBytes = 64 * 1024 * 1024
+const REPLACE = Symbol('Linux committed a new user image')
 const maximumControlBytes = 160 * 1024 * 1024
 const maxHostCalls = 200_000
 const maxTasks = 128
@@ -26,6 +26,15 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
   const preemptExport = execution?.preemptExport ?? null
   const userInterruptABI = execution?.userInterruptABI ? clone(execution.userInterruptABI) : null
   const signalCallbacks = execution?.signalCallbacks === true
+  const replacementExec = execution?.replacementExec === true
+  // Exec must retain the old rewind target and the fresh memory until the
+  // nonreturning syscall commits. Charge the entire extra reserved capacity.
+  const maximumImageBytes = (replacementExec ? 80 : 64) * 1024 * 1024
+  assert.ok(execution?.replacementExec === undefined || replacementExec, 'Unsupported exec ABI')
+  if (replacementExec) {
+    assert.equal(preemptExport, 'interrupt_user', 'Replacement needs the audited task layout')
+    assert.ok(!signalCallbacks, 'Exec from a signal requires retiring the interrupted kernel stack')
+  }
   assert.ok(execution?.signalCallbacks === undefined || signalCallbacks, 'Unsupported signal ABI')
   if (signalCallbacks) assert.equal(preemptExport, 'interrupt_user', 'Signal callbacks require the audited user boundary')
   // An audited finite-prefix fixture may name semantic user-work frontiers.
@@ -69,7 +78,7 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     maximumImageBytes, maximumControlBytes, maxHostCalls, maxTasks, guestSliceFuel: boot.guestSliceFuel,
     userInitializerAddress,
     execution: execution ? { implementationSha256: execution.implementationSha256,
-      policy: workPolicy, preemptExport, userInterruptABI, signalCallbacks,
+      policy: workPolicy, preemptExport, userInterruptABI, signalCallbacks, replacementExec,
       ...(userWorkFrontiers === null ? {} : { userWorkFrontiers }),
       overheadSchedule: 'chronolog-native-image-work/v1' } : null,
   }))
@@ -434,6 +443,45 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
   }
   function instantiateKernel(task) {
     chargeHost(programs.kernel.stackPages * page, 'kernel-control-state-allocation')
+    const stackExport = programs.kernel.mutable.find(item => item.internal === '__stack_pointer')?.exported
+    const stackPointer = () => task.kernel.exports[stackExport].value >>> 0
+    function callUser() {
+      for (;;) {
+        assert.ok(task.user && task.userInstance)
+        const descriptor = { kind: 'user-entry', imageId: task.user.imageId, entry: clone(task.user.entry) }
+        if (replacementExec) {
+          // During rewind the live globals still describe the interrupted leaf.
+          // Recover the outer call's baseline from the checked entry frame.
+          const saved = task.kernel.exports.asyncify_get_state() === 2 ? task.frames[task.frameCursor].descriptor : null
+          descriptor.baseDepth = saved ? saved.baseDepth : task.depthGlobal.value
+          descriptor.stackPointer = saved ? saved.stackPointer : stackPointer()
+          descriptor.execCount = saved ? saved.execCount : userInterruptBoundary(task)
+        }
+        try {
+          return withFrame(task, descriptor, () => enter(task, 'user', () => task.user.entry.kind === 'start'
+            ? task.userInstance.exports._start()
+            : task.userInstance.exports.__indirect_function_table.get(task.user.entry.fn >>> 0)(task.user.entry.arg)), () => {
+            throw new Error('The pinned raw C entry returned without a kernel exit')
+          })
+        } catch (error) {
+          if (error !== REPLACE) throw error
+          // The kernel export has already left wasm_do_syscall. Neither the
+          // old user frames nor the execve import may receive a return value.
+          assert.deepEqual(task.active, ['kernel'])
+          assert.equal(stackPointer(), descriptor.stackPointer, 'Exec left live kernel shadow frames')
+          const execCount = userInterruptBoundary(task)
+          assert.equal(execCount, descriptor.execCount + 1, 'Exec must advance the Linux image generation once')
+          const { imageId: oldImageId, memoryId: oldMemoryId } = task.user
+          const { imageId, memoryId, entry } = task.pendingImage
+          task.frames = []; task.frameCursor = 0; task.depthGlobal.value = descriptor.baseDepth
+          task.userInstance = undefined; task.userState = null
+          assert.ok(memories.delete(oldMemoryId))
+          task.user = { imageId, memoryId, entry }; task.pendingImage = null
+          instantiateUser(task)
+          trace({ kind: 'exec-replace', taskId: task.id, oldImageId, imageId, oldMemoryId, memoryId, execCount })
+        }
+      }
+    }
     const copy = (data, address, capacity) => {
       assert.ok((capacity >>> 0) >= data.length)
       const destination = bytesIn(kernelMemory, address, data.length)
@@ -455,6 +503,14 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
     }
     const perform = (name, args) => {
       const [a, b, c, d, e] = args
+      const replayEntry = name === 'user.call' && task.kernel.exports.asyncify_get_state() === 2 &&
+        task.frameCursor === 0 && task.frames[0]?.descriptor.kind === 'user-entry'
+      if (task.pendingImage?.installed && !replayEntry) {
+        // The original instance is only a rewind target until the nonreturning
+        // syscall leaves. Never route memory access through the retired image.
+        assert.ok(name !== 'kernel.spawn_worker' && (!name.startsWith('user.') || name === 'user.unwind'),
+          'User access while replacing the current image: ' + name)
+      }
       switch (name) {
         case 'boot.get_devicetree': assert.equal(task.id, -1); return a === 0 && b === 0 ? boot.deviceTree.length : copy(boot.deviceTree, a, b)
         case 'boot.get_initramfs': {
@@ -519,9 +575,22 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
           if (task.pendingImage) memories.delete(task.pendingImage.memoryId)
           task.pendingImage = null; task.staging = null; return undefined
         case 'user.instantiate':
-          assert.equal(a, 1, 'Only initial executable installation is supported')
-          assert.ok(task.pendingImage && task.user === null, 'User-originated exec replacement is outside this fixture')
+          assert.equal(a, 1, 'Executable installation requires new memory')
+          assert.ok(task.pendingImage)
+          if (task.user) {
+            assert.ok(replacementExec && task.preemption === null && task.frames.length === 2 &&
+              task.frames[0].descriptor.kind === 'user-entry' && task.frames[1].descriptor.kind === 'syscall' &&
+              task.frames[1].descriptor.args[0] === 221, 'Expected a direct execve syscall')
+            assert.ok(tasks.every(other => other === task || other.user?.memoryId !== task.user.memoryId),
+              'Replacing a shared address space is outside this fixture')
+            task.pendingImage.installed = true
+            return undefined
+          }
           task.user = task.pendingImage; task.pendingImage = null; instantiateUser(task); return undefined
+        case 'user.unwind':
+          assert.ok(replacementExec && task.pendingImage?.installed && !task.yielding && task.pending === null,
+            'Unwind without a committed execve')
+          throw REPLACE
         case 'user.switch_entry':
           assert.ok(task.user); task.user.entry = { kind: 'callback', fn: a, arg: b }; return undefined
         case 'user.call_signal_handler': {
@@ -539,15 +608,7 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
             trace({ kind: 'signal-return', taskId: task.id, frameId: frame.id, imageId, fn: a, sig: b })
           })
         }
-        case 'user.call': {
-          assert.ok(task.user && task.userInstance)
-          const descriptor = { kind: 'user-entry', imageId: task.user.imageId, entry: clone(task.user.entry) }
-          return withFrame(task, descriptor, () => enter(task, 'user', () => task.user.entry.kind === 'start'
-            ? task.userInstance.exports._start()
-            : task.userInstance.exports.__indirect_function_table.get(task.user.entry.fn >>> 0)(task.user.entry.arg)), () => {
-            throw new Error('The pinned raw C entry returned without a kernel exit')
-          })
-        }
+        case 'user.call': return callUser()
         case 'user.read': return copyUser(false, a, b, c)
         case 'user.write': return copyUser(true, a, b, c)
         case 'user.write_zeroes': {

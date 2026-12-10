@@ -1,0 +1,564 @@
+{
+  "format": "chronolog-linux-wasm-exec-observation/v1",
+  "implementation": {
+    "kernel-exec-continuation.mjs": "63f738a6b79f462abd4fdea69d6038db1224c7414b072185fde284b8d1ac686c",
+    "kernel-auto-host.mjs": "7c70057659ec2f2922a9435e1f10a1831feee84e204abbf32c78671d5b1919d6",
+    "kernel-auto-state.mjs": "9f3d50ffaa16cec522495ec69082943b31651d0c50a64e737660f0fd6e11851f",
+    "kernel-auto-config.mjs": "b2d5055c446576e19bd0ce36eb59660f1e7f9a081a4ff066289a93c768a20eb9",
+    "kernel-auto-transform.mjs": "feb85b37e205fc1a25d7517372350f2c1928411b6ba138cfc91424d1096d4b5b",
+    "compiler-provenance.mjs": "a5d081f61b6f00510c3a169b164a8c7a9772b13b729c9b51b009a7659112605a",
+    "kernel-exec-binding.mjs": "25ee95794c39a330ce0651da79c966157b88655fa343aa340e4222bf970908bd",
+    "kernel-context-fixture.mjs": "6eac7dfabe3110ce321a18e98ef77ee03ce40c6dd10d1a7f9c229afa14a7533a"
+  },
+  "compilerProvenance": {
+    "format": "chronolog-native-compiler-provenance/v1",
+    "repository": "https://github.com/werg/chronolog",
+    "revision": "41ab2a51bc6600a7794e0bd9dd0a4dc5233b00bc",
+    "tree": "127d4261b4de8c8ddcc57a5a28c44969df7e4819",
+    "packageManager": "pnpm@10.12.4",
+    "dependencyInstall": "pnpm install --frozen-lockfile --ignore-scripts",
+    "binaryenVersion": "123.0.0",
+    "cleanGitStatus": true,
+    "files": {
+      "pnpm-lock.yaml": {
+        "sha256": "3d7729efb9dd2c55f524739616f6ba414145ddda80833fdf34070f71767bae64",
+        "size": 93673
+      },
+      "tools/prototypes/compile-native-wasm-continuation.ts": {
+        "sha256": "ee48f19db02fdee08ac10fdf75c3d5d3355a58c02fc0edc713321ae3be394d66",
+        "size": 13616
+      },
+      "tools/prototypes/native-program-inventory.mjs": {
+        "sha256": "4807d50083ec1190d79f313efdb685a5bbc6ba985d76a9b70aca8c4845ebbfca",
+        "size": 15953
+      },
+      "tools/prototypes/continuation-work.mjs": {
+        "sha256": "b2c5f3ddfb8162d128b648ea2e7c159daca640e38b1fc2b707543fa21125ad92",
+        "size": 12891
+      },
+      "packages/materializer/src/wasm-instrumentation.ts": {
+        "sha256": "45a671d0ef3974faf338bfdce359f2b3bce6d6a90cbff55d9db5513acfda013a",
+        "size": 38247
+      },
+      "node_modules/binaryen/index.js": {
+        "sha256": "3c003d56ad65c2695964e47931825c6a92d4c55aef628e8e8812f69bb0981d71",
+        "size": 10349992
+      }
+    }
+  },
+  "workMeterSha256": "b2c5f3ddfb8162d128b648ea2e7c159daca640e38b1fc2b707543fa21125ad92",
+  "contextKernel": {
+    "format": "chronolog-linux-wasm-context-kernel/v1",
+    "sourceCommit": "9e5ee060a4bd6f2ccb5db60e7a2ae881305e40a5",
+    "contextLockSha256": "706fbaf24f5929b2bc65a20de16d07c014fad890a3ed5510d88d027348fc1aff",
+    "tree": "83c3aa2d0f86a3f8458e79332f270b0bfb116ba5",
+    "patchSha256": "336f17861f182d59cafab17bc103b9994fcf4a25ed5b7ce9e0e698ff73944a24",
+    "recipeSha256": "30ba1e85745845f926327113aff45b216c55c8f060716c8d8b9f774f1206977d",
+    "toolchainSha256": "e0e02d910a27f5600acd18654580cdeb33c556c3acace87d6c64f1a740950157",
+    "normalized": {
+      "SOURCE_DATE_EPOCH": "0",
+      "KBUILD_BUILD_TIMESTAMP": "1970-01-01T00:00:00Z",
+      "KBUILD_BUILD_USER": "chronolog",
+      "KBUILD_BUILD_HOST": "chronolog",
+      "KBUILD_BUILD_VERSION": "1",
+      "LC_ALL": "C",
+      "TZ": "UTC"
+    },
+    "hostCompilerVersion": "gcc (Debian 14.2.0-19) 14.2.0",
+    "makeVersion": "GNU Make 4.4.1",
+    "configuration": {
+      "sha256": "40269e1f5e0d993160151ac8a1454714697658447f89cc028a403d83f8bdd771",
+      "enabled": [
+        "HAVE_CONTEXT_TRACKING_USER",
+        "CONTEXT_TRACKING",
+        "CONTEXT_TRACKING_USER",
+        "CONTEXT_TRACKING_USER_FORCE",
+        "CONTEXT_TRACKING_IDLE",
+        "TREE_RCU",
+        "GENERIC_ENTRY",
+        "GENERIC_IRQ_ENTRY",
+        "TICK_CPU_ACCOUNTING",
+        "DEBUG_KERNEL",
+        "RCU_EQS_DEBUG",
+        "POSIX_TIMERS"
+      ],
+      "optional": {
+        "LOCKDEP": false,
+        "PROVE_RCU": false,
+        "DEBUG_ENTRY": false,
+        "TRACE_IRQFLAGS": false
+      }
+    },
+    "kernel": {
+      "sha256": "456cf340d59cb20f278c1f59814ba81c21a9f3d71d7a696337b0f375efcc553e",
+      "size": 5903468,
+      "sections": {
+        ".linux.sections": "4c8a9579c34ba7a5cbfb249c7c3b9af7507a29b246985af30ba545630aeb7336",
+        ".linux.initramfs": "0735e8cce5a602ba322a266a62f2c3fa6529bfcab819b3ae888d1cec46966afe"
+      }
+    },
+    "auditWords": [
+      "leaveUser",
+      "enterUser",
+      "syscalls",
+      "irqEntries",
+      "irqExits",
+      "hardIrqs",
+      "timerIrqs",
+      "userTicks",
+      "schedules",
+      "signalCalls",
+      "signalReturns"
+    ]
+  },
+  "fixture": {
+    "name": "exec",
+    "format": "chronolog-linux-wasm-exec-fixture/v1",
+    "recipeSha256": "660254afcf2146ac5ef4989585c8692219cbf05ddde9d02e3c4238820f887576",
+    "sourceSha256": "b9038b16c87c41077d8b76f32a8c43fc06c20c9187f7ffe7c624c11ca84c4fb2",
+    "contextLockSha256": "706fbaf24f5929b2bc65a20de16d07c014fad890a3ed5510d88d027348fc1aff",
+    "commonRecipeSha256": "6eac7dfabe3110ce321a18e98ef77ee03ce40c6dd10d1a7f9c229afa14a7533a",
+    "sourceHashes": {
+      "kernel": "456cf340d59cb20f278c1f59814ba81c21a9f3d71d7a696337b0f375efcc553e",
+      "user": "53fe684c8367a4e4f3f3822b9d17d28a1d79ef5d91aa28b0d882e4b95ed41ba9",
+      "initcpio": "43b61e70ef0783d41b04daf124ce13e24642c71a6eb302032098aade686956c3"
+    },
+    "configurationSha256": "40269e1f5e0d993160151ac8a1454714697658447f89cc028a403d83f8bdd771",
+    "flags": [
+      "--target=wasm32-unknown-unknown",
+      "-std=c11",
+      "-O2",
+      "-g0",
+      "-fno-ident",
+      "-ffreestanding",
+      "-nostdlib",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-matomics",
+      "-mbulk-memory",
+      "-Wl,--no-entry",
+      "-Wl,--import-memory",
+      "-Wl,--shared-memory",
+      "-Wl,--max-memory=16777216",
+      "-Wl,--export-table",
+      "-Wl,--table-base=3",
+      "-Wl,-z,stack-size=65536",
+      "-Wl,--strip-all"
+    ],
+    "auditWords": [
+      "leaveUser",
+      "enterUser",
+      "syscalls",
+      "irqEntries",
+      "irqExits",
+      "hardIrqs",
+      "timerIrqs",
+      "userTicks",
+      "schedules",
+      "signalCalls",
+      "signalReturns"
+    ],
+    "userInitializerAddress": 1100,
+    "stateAddress": 1072,
+    "auditAddress": 1147488,
+    "workIterations": 16384,
+    "childExitCode": 42,
+    "stateWords": [
+      "parent",
+      "before",
+      "failed",
+      "after",
+      "pid",
+      "childStatus",
+      "done"
+    ],
+    "waitCounts": {
+      "wait32": 26,
+      "wait64": 2,
+      "notify": 2331
+    },
+    "buildSha256": "f1adc97ac53a6f6e59aea4d1132879900afac0d4309d161a9f22f930b3cbcfe4",
+    "buildResultSha256": "156acca6850a6cadd40f9ad552d74c1b2656555fe263c62b37c10be7f171cd5f",
+    "bindingSha256": "25ee95794c39a330ce0651da79c966157b88655fa343aa340e4222bf970908bd"
+  },
+  "manifestSha256": "15edf8821b41b580584a14c4682391bf665f8f20b0d0380d23277d14c6432074",
+  "programs": {
+    "kernel": {
+      "sourceHash": "456cf340d59cb20f278c1f59814ba81c21a9f3d71d7a696337b0f375efcc553e",
+      "normalizedHash": "5fc5a0cc16d27c85a4030161390ef6b251d49901fa468838334e769ff952a660",
+      "sha256": "7d1b6430523046a9592b659567bb74fad2ae9ec13c0392c177a94e35d605d175",
+      "size": 30999610,
+      "inventorySha256": "7a0014ec238a41011bcd145e91ef2532d802033d69efc9e6947c624a2e9e662a"
+    },
+    "user": {
+      "sourceHash": "53fe684c8367a4e4f3f3822b9d17d28a1d79ef5d91aa28b0d882e4b95ed41ba9",
+      "normalizedHash": "426bfd94c12172c4db63d5c7bd35b8d1b9b6ea84fd893dd9b360dfdb29187248",
+      "sha256": "223c92c3355934fe6a64b539e97536ef8aa95f3f8e0f33dc54034e79b24f883e",
+      "size": 10736,
+      "inventorySha256": "78fc87d684e66391cfe7ab70043f2dae56fe8df4932dafb2f76f1e028a949902"
+    }
+  },
+  "policy": {
+    "fuelPolicy": "per-transition",
+    "maxFuel": 1000000000,
+    "taskSliceFuel": 50000,
+    "maxCounterBytes": 32,
+    "maxTasks": 128
+  },
+  "userWorkFrontiers": [
+    100000,
+    200000
+  ],
+  "before": {
+    "parent": {
+      "id": 1,
+      "imageId": 1,
+      "memoryId": "user:1",
+      "entry": {
+        "kind": "start"
+      },
+      "state": {
+        "parent": 1,
+        "before": 0,
+        "failed": 0,
+        "after": 0,
+        "pid": 0,
+        "childStatus": 0,
+        "done": 0
+      }
+    },
+    "child": {
+      "id": 26,
+      "imageId": 2,
+      "memoryId": "user:2",
+      "entry": {
+        "kind": "callback",
+        "fn": 3,
+        "arg": 42
+      },
+      "state": {
+        "parent": 1,
+        "before": 13272,
+        "failed": 1,
+        "after": 0,
+        "pid": 26,
+        "childStatus": 0,
+        "done": 0
+      }
+    },
+    "audit": {
+      "leaveUser": 13,
+      "enterUser": 14,
+      "syscalls": 12,
+      "irqEntries": 1,
+      "irqExits": 1,
+      "hardIrqs": 1,
+      "timerIrqs": 1,
+      "userTicks": 1,
+      "schedules": 1324,
+      "signalCalls": 0,
+      "signalReturns": 0
+    },
+    "guestSha256": "89531bd5b70d0afa59912c54ed22b0026f1304ec8caa82a2ab6b753e240c81fe",
+    "work": {
+      "kernel": "109845845",
+      "user": "100024",
+      "host": "32493408",
+      "tasks": [
+        {
+          "id": 1,
+          "userFuelUsed": "276",
+          "sliceFuelUsed": "276",
+          "completedSlices": "0"
+        },
+        {
+          "id": 26,
+          "userFuelUsed": "99748",
+          "sliceFuelUsed": "49740",
+          "completedSlices": "1"
+        }
+      ]
+    },
+    "paid": {
+      "bigint": "142439277"
+    }
+  },
+  "windows": [
+    {
+      "event": "user.compile_end",
+      "paid": {
+        "bigint": "142694123"
+      },
+      "old": {
+        "imageId": 2,
+        "memoryId": "user:2",
+        "entry": {
+          "kind": "callback",
+          "fn": 3,
+          "arg": 42
+        }
+      },
+      "pending": {
+        "imageId": 3,
+        "memoryId": "user:3",
+        "entry": {
+          "kind": "start"
+        }
+      },
+      "state": {
+        "parent": 1,
+        "before": 16384,
+        "failed": 1,
+        "after": 0,
+        "pid": 26,
+        "childStatus": 0,
+        "done": 0
+      }
+    },
+    {
+      "event": "user.instantiate",
+      "paid": {
+        "bigint": "142717789"
+      },
+      "old": {
+        "imageId": 2,
+        "memoryId": "user:2",
+        "entry": {
+          "kind": "callback",
+          "fn": 3,
+          "arg": 42
+        }
+      },
+      "pending": {
+        "imageId": 3,
+        "memoryId": "user:3",
+        "entry": {
+          "kind": "start"
+        },
+        "installed": true
+      },
+      "state": {
+        "parent": 1,
+        "before": 16384,
+        "failed": 1,
+        "after": 0,
+        "pid": 26,
+        "childStatus": 0,
+        "done": 0
+      }
+    }
+  ],
+  "replacement": {
+    "kind": "exec-replace",
+    "taskId": 26,
+    "oldImageId": 2,
+    "imageId": 3,
+    "oldMemoryId": "user:2",
+    "memoryId": "user:3",
+    "execCount": 2,
+    "work": {
+      "bigint": "142989038"
+    }
+  },
+  "after": {
+    "parent": {
+      "id": 1,
+      "imageId": 1,
+      "memoryId": "user:1",
+      "entry": {
+        "kind": "start"
+      },
+      "state": {
+        "parent": 1,
+        "before": 0,
+        "failed": 0,
+        "after": 0,
+        "pid": 0,
+        "childStatus": 0,
+        "done": 0
+      }
+    },
+    "child": {
+      "id": 26,
+      "imageId": 3,
+      "memoryId": "user:3",
+      "entry": {
+        "kind": "start"
+      },
+      "state": {
+        "parent": 0,
+        "before": 0,
+        "failed": 0,
+        "after": 10112,
+        "pid": 26,
+        "childStatus": 0,
+        "done": 0
+      }
+    },
+    "audit": {
+      "leaveUser": 23,
+      "enterUser": 24,
+      "syscalls": 20,
+      "irqEntries": 3,
+      "irqExits": 3,
+      "hardIrqs": 3,
+      "timerIrqs": 3,
+      "userTicks": 3,
+      "schedules": 1324,
+      "signalCalls": 0,
+      "signalReturns": 0
+    },
+    "guestSha256": "736fce1e558a5e2f8b3b1835d402d745808d42271f496c640d6ce460f8d77375",
+    "work": {
+      "kernel": "110107758",
+      "user": "200001",
+      "host": "32898786",
+      "tasks": [
+        {
+          "id": 1,
+          "userFuelUsed": "276",
+          "sliceFuelUsed": "276",
+          "completedSlices": "0"
+        },
+        {
+          "id": 26,
+          "userFuelUsed": "199725",
+          "sliceFuelUsed": "49680",
+          "completedSlices": "3"
+        }
+      ]
+    },
+    "paid": {
+      "bigint": "143206545"
+    }
+  },
+  "final": {
+    "parent": {
+      "id": 1,
+      "imageId": 1,
+      "memoryId": "user:1",
+      "entry": {
+        "kind": "start"
+      },
+      "state": {
+        "parent": 1,
+        "before": 0,
+        "failed": 0,
+        "after": 0,
+        "pid": 26,
+        "childStatus": 10752,
+        "done": 1
+      }
+    },
+    "child": {
+      "id": 26,
+      "imageId": 3,
+      "memoryId": "user:3",
+      "entry": {
+        "kind": "start"
+      },
+      "state": {
+        "parent": 0,
+        "before": 0,
+        "failed": 0,
+        "after": 16384,
+        "pid": 26,
+        "childStatus": 0,
+        "done": 0
+      }
+    },
+    "audit": {
+      "leaveUser": 28,
+      "enterUser": 28,
+      "syscalls": 24,
+      "irqEntries": 4,
+      "irqExits": 4,
+      "hardIrqs": 3,
+      "timerIrqs": 3,
+      "userTicks": 3,
+      "schedules": 1327,
+      "signalCalls": 0,
+      "signalReturns": 0
+    },
+    "guestSha256": "fab442d5acfc11b5c4248ff2b6226e32333d4d32a6544d944bcd239be57a4d50",
+    "work": {
+      "kernel": "110587520",
+      "user": "247103",
+      "host": "32930884",
+      "tasks": [
+        {
+          "id": 1,
+          "userFuelUsed": "351",
+          "sliceFuelUsed": "351",
+          "completedSlices": "0"
+        },
+        {
+          "id": 26,
+          "userFuelUsed": "246752",
+          "sliceFuelUsed": "46697",
+          "completedSlices": "4"
+        }
+      ]
+    },
+    "paid": {
+      "bigint": "143765507"
+    }
+  },
+  "termination": {
+    "reason": 0,
+    "taskId": 1
+  },
+  "cold": [
+    {
+      "name": "to user.compile_end",
+      "allowance": 254807,
+      "predecessor": "a3daf138b4c0beccb75c8cebe50237981a8a6d7f72b25b042a199cf49104c546",
+      "successor": "d388d9b4f6d300bd4ce4db0f8ae22dd163fe9801a561a360a78b0a76ec55a05b"
+    },
+    {
+      "name": "to user.instantiate",
+      "allowance": 23662,
+      "predecessor": "d388d9b4f6d300bd4ce4db0f8ae22dd163fe9801a561a360a78b0a76ec55a05b",
+      "successor": "4fe38207340160b4880688d333d5a0d4a82e2073fe8755d510416af4d49fe2be"
+    },
+    {
+      "name": "committed exec to replacement loop",
+      "allowance": 900000000,
+      "predecessor": "4fe38207340160b4880688d333d5a0d4a82e2073fe8755d510416af4d49fe2be",
+      "successor": "b9919f951a6c5d35e3072ade9bb69e32ec79f29ae13726b729664d45c03bae6c"
+    },
+    {
+      "name": "new image to wait4 and poweroff",
+      "allowance": 900000000,
+      "predecessor": "b9919f951a6c5d35e3072ade9bb69e32ec79f29ae13726b729664d45c03bae6c",
+      "successor": "779c4f250261bc2fe717ad3f143e762f9581e48fc60d7e4a9bf0b73a7221e156"
+    }
+  ],
+  "alternate": {
+    "predecessor": "a3daf138b4c0beccb75c8cebe50237981a8a6d7f72b25b042a199cf49104c546",
+    "schedule": [
+      65521,
+      4096,
+      101111
+    ],
+    "transitions": 19
+  },
+  "qualification": {
+    "oneLogicalCpu": true,
+    "privateClone": true,
+    "sameImageOnly": true,
+    "missingExecReturns": true,
+    "successfulExecNeverReturns": true,
+    "interruptedBothImages": true,
+    "pidPreserved": true,
+    "closeOnExec": true,
+    "sharedOffset": true,
+    "relocatedArguments": true,
+    "damagedImageRejected": true,
+    "alternateHostScheduleMatched": true,
+    "signalHandlerExec": false,
+    "arbitraryImageExec": false,
+    "acceptedNativeReducerProfile": false
+  }
+}

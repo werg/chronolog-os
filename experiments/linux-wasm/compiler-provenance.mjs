@@ -32,6 +32,8 @@ const files = {}
 for (const path of [
   'pnpm-lock.yaml',
   'tools/prototypes/compile-native-wasm-continuation.ts',
+  ...(git('ls-files', '--', 'tools/prototypes/native-program-inventory.mjs')
+    ? ['tools/prototypes/native-program-inventory.mjs'] : []),
   'tools/prototypes/continuation-work.mjs',
   'packages/materializer/src/wasm-instrumentation.ts',
   'node_modules/binaryen/index.js',
