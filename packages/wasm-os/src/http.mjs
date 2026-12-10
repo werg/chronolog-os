@@ -130,6 +130,22 @@ async function release(app, {
   if (entry && effectPayloadDigest(entry.payload) !== requestDigest) throw new Error('HTTP_ID_CONFLICT')
   if (entry?.receipt) return entry.receipt
   if (entry?.dispatch) throw new Error('HTTP_DISPATCH_UNCERTAIN')
+  if (!entry) {
+    // Completed requests rotate out of the small reducer window. A surviving
+    // VFS file can suppress another dispatch, but only a valid observation
+    // from this gateway may be returned to a suspended caller.
+    const prior = await settled(app, drive, { query: 'readRange', arguments: {
+      path: '/.chronolog/responses/' + id + '.json', encoding: 'utf8', length: 16384,
+    } })
+    if (prior) {
+      let receipt
+      try { if (prior.size <= 16384) receipt = JSON.parse(prior.text) } catch { /* fail closed */ }
+      if (!verifyHttpReceipt(receipt, { signer: app.publicKeyHex, logId: app.logId, payload })) {
+        throw new Error('HTTP_ID_CONFLICT')
+      }
+      return receipt
+    }
+  }
   if (typeof approve !== 'function' || await approve(structuredClone(payload), { pid: proc?.pid ?? null, osName }) !== true) {
     throw new Error('HTTP_APPROVAL_REQUIRED')
   }
@@ -213,7 +229,8 @@ export function createEgressGateway(app, {
     const { drive } = await settled(app, os, { query: 'environment' })
     const domain = app.session.domainOfTopic(os)
     const jobs = []
-    if (procTopic && app.session.domainOfTopic(procTopic) === domain) {
+    if (procTopic && app.session.domainOfTopic(procTopic) === domain &&
+        app.session.bindings().some(binding => binding.topic === procTopic && binding.domain === domain)) {
       const state = await settled(app, procTopic, { query: 'list', arguments: {} })
       for (const proc of Object.values(state?.procs ?? {})) {
         if (proc.status === 'waiting' && proc.httpRequest && proc.waitReason === 'http:' + proc.httpRequest.id) {

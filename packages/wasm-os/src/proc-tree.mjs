@@ -7,13 +7,13 @@
 
 import { createHash } from 'node:crypto'
 import {
+  instrumentWasmModule, WASM_FUEL_GLOBAL_EXPORT,
   putWasiProcV3Descriptor,
   putWasmContinuationProgram,
   seedStandardModules,
   WASI_PROC_V3_DESCRIPTOR_FORMAT,
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
-import * as kernel from '@chronolog/peer-session/kernel'
 
 const PAGE = 65_536
 const PREFIX = '__chronolog_continuation_'
@@ -42,8 +42,6 @@ export async function compileResumableWasm(source, {
   maxCounterBytes = 32,
   allowWasi = true,
 } = {}) {
-  const { instrumentWasmModule, WASM_FUEL_GLOBAL_EXPORT } = kernel.instrumentWasmModule
-    ? kernel : await import('@chronolog/materializer')
   const { default: binaryen } = await import('binaryen')
   const raw = new Uint8Array(source)
   const numeric = (t) => {
