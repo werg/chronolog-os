@@ -14,8 +14,8 @@ npm ci --ignore-scripts
 node --test tests/specialty.test.mjs
 ```
 
-Pass `resvg` or `ruff` to build or check a single command. The first test
-uses Node's WASI implementation and needs only the two built executables.
+Pass `biome`, `resvg` or `ruff` to build or check a single command. The first test
+uses Node's WASI implementation and needs only the built executables.
 The second installs them as `chronolog-pkg/v1` DAGs on an in-memory log
 and exercises the actual shell, VFS, and `wasi-proc-v3` runtime.
 
@@ -40,7 +40,7 @@ ruff check example.py
 ruff check --select I --fix example.py
 ruff format example.py
 ruff format --check example.py
-printf 'x=[1,2]\\n' | ruff format -
+printf 'x=[1,2]\n' | ruff format -
 ```
 
 Formatting and `check --fix` write files in place. With stdin they send
@@ -63,3 +63,23 @@ cat chart.svg | resvg - - > chart.png
 Width or height preserves aspect ratio. The input SVG and each font file
 are individually capped at 8 MiB. The output is capped at 8,388,608 pixels.
 Fuel, memory, and VFS limits in the selected runtime still apply.
+
+## JavaScript, TypeScript, JSON and CSS with Biome
+
+The CLI uses Biome 0.5.7 parsers and formatters on explicit UTF-8 files
+of up to 4 MiB each. JavaScript and TypeScript linting runs the upstream
+`correctness` and `suspicious` rule groups. JSON and CSS have narrower
+syntax-tree checks for repeated key spellings and empty rule blocks.
+No project config or directory traversal is required.
+
+```sh
+biome format --write app.ts style.css
+biome lint app.ts data.json
+biome check app.ts
+echo 'const n=42' | biome format --stdin-file-path example.js
+```
+
+The `format` command reports pending changes by default. Pass `--write`
+to update files in place. The `check` command also runs lint checks.
+With `--stdin-file-path`, the name selects a language and formatted text
+goes to stdout. Diagnostics go to stderr and positions are byte offsets.

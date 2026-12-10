@@ -56,3 +56,24 @@ test('ruff formats, diagnoses and sorts imports', t => {
   run(['check', '--select', 'NOT-A-RULE', '-'], '', 2)
   run(['check', '-'], 'def broken(\n', 1)
 })
+
+test('biome formats JS, TS, JSON and CSS and rejects lint and syntax errors', t => {
+  const run = fixture(t, 'biome')
+  for (const [file, source, pattern] of [
+    ['a.js', 'const n=1', /const n = 1;/u],
+    ['a.ts', 'let n:number=1', /let n: number = 1;/u],
+    ['a.json', '{"n":1}', /"n": 1/u],
+    ['a.css', 'a{color:red}', /color: red/u],
+  ]) {
+    const args = ['format', '--stdin-file-path', file]
+    const formatted = run(args, source)
+    assert.match(formatted.toString(), pattern)
+    assert.deepEqual(run(args, formatted), formatted)
+  }
+  const lint = file => ['lint', '--stdin-file-path', file]
+  run(lint('a.js'), 'debugger;', 1)
+  run(lint('a.ts'), 'export const ok = 42;')
+  run(lint('a.json'), '{"a":1,"a":2}', 1)
+  run(lint('a.css'), 'a {}', 1)
+  run(lint('a.json'), '{oops}', 1)
+})

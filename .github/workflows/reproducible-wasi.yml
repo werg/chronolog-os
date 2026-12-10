@@ -80,7 +80,7 @@ jobs:
         run: |
           npm ci --ignore-scripts
           mkdir -p packages/specialty/artifacts
-          cp verified/{resvg,ruff,dot}.wasm packages/specialty/artifacts/
+          cp verified/{resvg,ruff,dot,biome}.wasm packages/specialty/artifacts/
           for file in packages/wasm-os/artifacts/*.wasm; do
             cp "verified/${file##*/}" "$file"
           done

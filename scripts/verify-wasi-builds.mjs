@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const starter = ['chronolog-shell', 'jq', 'wasm-tools', 'rg', 'fd', 'tendril-build', 'py', 'sqlite3', 'tree-sitter', 'js']
-export const specialty = ['resvg', 'ruff', 'dot']
+export const specialty = ['resvg', 'ruff', 'dot', 'biome']
 export const expectedFiles = [...starter, ...specialty].map(name => name + '.wasm').sort()
 
 function digest(dir, filename) {
