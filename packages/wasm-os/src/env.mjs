@@ -224,7 +224,7 @@ export async function importOciWasmToCas(cas, {
     ['application/vnd.wasm.content.layer.v1+wasm', 'application/wasm', 'application/vnd.module.wasm.content.layer.v1+wasm'].includes(l.mediaType)) : []
   const [layer] = layers
   if (manifest.schemaVersion !== 2 || layers.length !== 1 || !/^sha256:[a-f0-9]{64}$/u.test(layer.digest) ||
-      !Number.isSafeInteger(layer.size) || layer.size <= 0 || layer.size > 64 * 1024 * 1024) throw new Error('OCI_WASM_LAYER_INVALID')
+      !Number.isSafeInteger(layer.size) || layer.size <= 0 || layer.size > 96 * 1024 * 1024) throw new Error('OCI_WASM_LAYER_INVALID')
   const expectedSha = layer.digest.slice('sha256:'.length)
   const wasmBytes = await download(base + '/blobs/' + layer.digest, request, layer.size)
   const actualSha = sha256Hex(wasmBytes)
@@ -232,12 +232,24 @@ export async function importOciWasmToCas(cas, {
     throw new Error(`OCI_DIGEST_MISMATCH:expected=${expectedSha}:actual=${actualSha}`)
   }
   if (wasmBytes.length !== layer.size || !WebAssembly.validate(wasmBytes)) throw new Error('OCI_INVALID_WASM')
+  // The compiler's verified SDK is a second OCI layer. Both descriptors
+  // belong to the same manifest and both digests must match before install.
+  const libs = manifest.layers.filter(l => l.mediaType === 'application/vnd.chronolog.library.v1+zip')
+  let libFiles = null
+  if (libs.length) {
+    const [lib] = libs
+    if (libs.length !== 1 || !/^sha256:[a-f0-9]{64}$/u.test(lib.digest) ||
+        !Number.isSafeInteger(lib.size) || lib.size < 1 || lib.size > 64 * 1024 * 1024) throw new Error('OCI_LIBRARY_INVALID')
+    const zip = await download(base + '/blobs/' + lib.digest, request, lib.size)
+    if (zip.length !== lib.size || 'sha256:' + sha256Hex(zip) !== lib.digest) throw new Error('OCI_LIBRARY_DIGEST_MISMATCH')
+    libFiles = extractZipEntries(zip)
+  }
   const pkgName = name ?? repository.split('/').pop()
   const pkgVer = version ?? tag ?? (pinned ? pinned.slice(7) : 'latest')
   const stored = await putWasiToolPackage(cas, {
     name: pkgName,
     version: pkgVer,
-    wasmBytes,
+    wasmBytes, libFiles,
     description: `OCI Wasm artifact ${imageRef} (sha256:${actualSha.slice(0, 12)})`,
   })
   return { ...stored, sha256: actualSha, digest: layer.digest, manifestDigest }

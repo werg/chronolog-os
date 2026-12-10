@@ -9,7 +9,7 @@ pkgs.stdenv.mkDerivation {
     sha256 = "2080feaf809c0203da90bc986b8a69ada86d66f6c4a65234555dd1fa890362b5";
   };
   patches = [ ./xcc.patch ];
-  nativeBuildInputs = [ pkgs.llvmPackages.llvm ];
+  nativeBuildInputs = [ pkgs.llvmPackages.llvm pkgs.python3 ];
   strictDeps = true;
   dontConfigure = true;
   dontFixup = true;
@@ -23,6 +23,15 @@ pkgs.stdenv.mkDerivation {
     cp cc.wasm "$out/wcc.wasm"
     cp lib/wcrt0.a lib/wlibc.a "$out/wcc-lib/lib/"
     cp -R include LICENSE "$out/wcc-lib/"
-    (cd "$out" && LC_ALL=C find wcc.wasm wcc-lib -type f | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
+    cd "$out"
+    python3 - <<'PYTHON'
+    import pathlib, zipfile
+    root = pathlib.Path("wcc-lib")
+    with zipfile.ZipFile("wcc.lib.zip", "w") as dest:
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                dest.writestr(zipfile.ZipInfo(str(path.relative_to(root))), path.read_bytes())
+    PYTHON
+    sha256sum wcc.wasm wcc.lib.zip > SHA256SUMS
   '';
 }

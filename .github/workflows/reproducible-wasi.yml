@@ -8,6 +8,8 @@ on:
       - 'flake.*'
       - 'rust-toolchain.toml'
       - 'packages/specialty/**'
+      - 'packages/core/**'
+      - 'packages/wasm-os/src/**'
       - 'packages/wasm-os/crates/**'
       - 'packages/wasm-os/Cargo.*'
       - 'packages/wasm-os/*.nix'
@@ -39,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir commands
-          for package in wasm-tools c-tools specialty dot cc; do
+          for package in wasm-tools c-tools specialty dot cc wcc; do
             output=$(nix build --no-write-lock-file --print-out-paths --no-link \
               --max-jobs 1 --cores 2 --print-build-logs ".#$package")
             (cd "$output" && sha256sum --check SHA256SUMS)
@@ -55,6 +57,25 @@ jobs:
           path: commands
           if-no-files-found: error
           retention-days: 5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+      - name: Prepare pinned Python libraries and interpreter
+        run: |
+          npm ci --ignore-scripts
+          node packages/core/python.mjs python
+          (cd python && sha256sum *.zip > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-${{ matrix.runner }}-${{ github.sha }}
+          path: |
+            python/*.zip
+            python/SHA256SUMS
+          if-no-files-found: error
 
   verify:
     needs: build
@@ -75,6 +96,27 @@ jobs:
         with:
           name: wasi-ubuntu-22.04-${{ github.sha }}
           path: second
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-ubuntu-24.04-${{ github.sha }}
+          path: python
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-ubuntu-22.04-${{ github.sha }}
+          path: python-other
+      - name: Compare Python packages and interpreter
+        run: |
+          (cd python && sha256sum --check SHA256SUMS)
+          (cd python-other && sha256sum --check SHA256SUMS)
+          cmp python/SHA256SUMS python-other/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-verified-${{ github.sha }}
+          path: python
+          if-no-files-found: error
       - name: Require a byte-identical and complete command set
         run: |
           node --test tests/reproducible-wasi.test.mjs
@@ -87,10 +129,12 @@ jobs:
           for file in packages/wasm-os/artifacts/*.wasm; do
             cp "verified/${file##*/}" "$file"
           done
-          cp verified/{cc.wasm,cc.lib.zip,llvm.wasm} packages/specialty/artifacts/
+          cp verified/{cc.wasm,cc.lib.zip,llvm.wasm,wcc.wasm} packages/specialty/artifacts/
+          unzip -q verified/wcc.lib.zip -d packages/specialty/artifacts/wcc-lib
           node --test packages/specialty/test.mjs tests/specialty.test.mjs
           node --test tests/specialty-cc.test.mjs
-          npm run test:sandbox
+          CORE_PYTHON_DIR=python npm run test:sandbox
+          node packages/core/release.mjs --verified verified --python python --version 0.0.0-test --presets web,python,systems --out trial-locks
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: wasi-verified-${{ github.sha }}
@@ -111,7 +155,14 @@ jobs:
         with:
           name: wasi-verified-${{ github.sha }}
           path: verified
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-verified-${{ github.sha }}
+          path: python
+      - run: cd python && sha256sum --check SHA256SUMS
       - run: cd verified && sha256sum --check SHA256SUMS
       - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
-          subject-path: 'verified/*'
+          subject-path: |
+            verified/*
+            python/*

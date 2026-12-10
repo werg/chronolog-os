@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { MemoryBytesStore } from '@chronolog/peer-session/kernel'
+import { createPackageRegistry, putWasiToolPackage } from '../wasm-os/src/registry.mjs'
+import { extractZipEntries } from '../wasm-os/src/env.mjs'
+import { buildPython } from './python.mjs'
+import { presets, publishCore } from './publish.mjs'
+import { expectedFiles } from '../../scripts/verify-wasi-builds.mjs'
+
+async function localRegistry() {
+  const identity = createLogIdentity({ accountId: 'test-publisher' })
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const genesis = await createLog(host, {
+    creator: identity,
+    domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'], order: 'arrival' }],
+  })
+  const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0 })
+  await app.sync()
+  await createPackageRegistry(app)
+  return { app, close: () => app.close() }
+}
+
+export async function assemble(cas, { verified, python, version }) {
+  if (!/^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?$/u.test(version)) throw new Error('CORE_VERSION_REQUIRED')
+  const manifest = (await readFile(join(verified, 'SHA256SUMS'), 'utf8')).trim().split('\n')
+  if (manifest.length !== expectedFiles.length) throw new Error('CORE_INCOMPLETE_SET')
+  const bytes = async file => {
+    const value = await readFile(join(verified, file))
+    const digest = createHash('sha256').update(value).digest('hex')
+    if (!manifest.includes(digest + '  ' + file)) throw new Error('CORE_HASH_MISMATCH:' + file)
+    return value
+  }
+  const releases = {}
+  for (const file of expectedFiles.filter(f => f.endsWith('.wasm'))) {
+    const tool = file.slice(0, -5)
+    const wasmBytes = await bytes(file)
+    if (!WebAssembly.validate(wasmBytes)) throw new Error('CORE_INVALID_WASM:' + file)
+    const lib = tool + '.lib.zip'
+    const libFiles = expectedFiles.includes(lib) ? extractZipEntries(await bytes(lib)) : null
+    const names = tool === 'tendril-build' ? [tool, 'oxc', 'ast'] : tool === 'py' ? ['python3'] : [tool]
+    for (const name of names) {
+      const { ref } = await putWasiToolPackage(cas, { name, version, wasmBytes, libFiles })
+      releases[name] = { version, ref }
+    }
+  }
+  if (python) Object.assign(releases, await buildPython(cas, python))
+  return releases
+}
+
+if (import.meta.main) {
+  const { values } = parseArgs({ options: Object.fromEntries(
+    ['verified', 'python', 'version', 'out', 'session', 'presets'].map(k => [k, { type: 'string' }])) })
+  const selected = values.presets?.split(',') ?? Object.keys(presets)
+  if (!selected.length || selected.some(k => !Object.hasOwn(presets, k))) throw new Error('CORE_PRESET_INVALID')
+  const host = values.session ? await (await import(pathToFileURL(resolve(values.session)).href)).openSession() : await localRegistry()
+  try {
+    const { app, mirror, topic = 'packages' } = values.session ? host.core : host
+    if (values.session && (!mirror || app.logId !== host.core.logId || app.publicKeyHex !== host.core.publisher)) {
+      throw new Error('CORE_DESTINATION_UNTRUSTED')
+    }
+    const releases = await assemble(app.cas, values)
+    const { locks, published } = await publishCore(app, { topic, releases, mirror, selected })
+    await mkdir(values.out, { recursive: true })
+    for (const [preset, lock] of Object.entries(locks)) {
+      await writeFile(join(values.out, preset + '.json'), JSON.stringify(lock, null, 2) + '\n')
+    }
+    console.log(JSON.stringify({ local: !values.session, logId: app.logId, published, presets: selected }))
+  } finally { await host.close?.() }
+}
