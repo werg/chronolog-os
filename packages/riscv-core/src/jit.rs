@@ -22,7 +22,7 @@ use cranelift_module::{Linkage, Module};
 use crate::bb_cache::{DecodedOp, OpKind};
 use crate::cpu::{FastTlbEntry, TLB_SIZE};
 
-pub const JIT_COMPILE_THRESHOLD: u32 = 1024;
+pub const JIT_COMPILE_THRESHOLD: u32 = 4096;
 pub const MAX_SUPERBLOCK_BLOCKS: usize = 6;
 const MAX_JIT_FUNCTIONS: usize = 2048;
 

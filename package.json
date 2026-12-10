@@ -7,6 +7,7 @@
   "description": "Native Chronolog OS reducers with deterministic RV64GC/RV32IMA/AArch64 machines, WASI-Proc-v2 commands, and direct-Wasm Linux continuation experiments",
   "scripts": {
     "build:riscv": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --target wasm32-unknown-unknown --manifest-path packages/riscv-core/reactor/Cargo.toml",
+    "build:riscv-jet": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --manifest-path packages/riscv-core/jet/Cargo.toml && cp packages/riscv-core/jet/target/release/libchronolog_riscv_jet.so packages/riscv-core/jet/target/release/chronolog_riscv_jet.node",
     "build:core": "npm run build:riscv",
     "build:wasm-apps": "node scripts/build-wasm-apps.mjs",
     "check:wasm-apps": "node scripts/build-wasm-apps.mjs --check",
@@ -30,15 +31,15 @@
     "test:native-checkpoints": "node --test tests/native-snapshot-admission.test.mjs tests/native-lifetimes.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-frontiers.test.mjs tests/native-gate-evidence.test.mjs tests/native-reentry-reducer.test.mjs"
   },
   "dependencies": {
-    "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-g1fae500c.tgz",
-    "@chronolog/crypto": "file:vendor/chronolog/chronolog-crypto-0.2.1-g1fae500c.tgz",
-    "@chronolog/datalog": "file:vendor/chronolog/chronolog-datalog-0.2.1-g1fae500c.tgz",
-    "@chronolog/derivations": "file:vendor/chronolog/chronolog-derivations-0.2.1-g1fae500c.tgz",
-    "@chronolog/kernel": "file:vendor/chronolog/chronolog-kernel-0.2.1-g1fae500c.tgz",
-    "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-g1fae500c.tgz",
-    "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-g1fae500c.tgz",
-    "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-g1fae500c.tgz",
-    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-g1fae500c.tgz"
+    "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-gffbc5305.tgz",
+    "@chronolog/crypto": "file:vendor/chronolog/chronolog-crypto-0.2.1-gffbc5305.tgz",
+    "@chronolog/datalog": "file:vendor/chronolog/chronolog-datalog-0.2.1-gffbc5305.tgz",
+    "@chronolog/derivations": "file:vendor/chronolog/chronolog-derivations-0.2.1-gffbc5305.tgz",
+    "@chronolog/kernel": "file:vendor/chronolog/chronolog-kernel-0.2.1-gffbc5305.tgz",
+    "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-gffbc5305.tgz",
+    "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-gffbc5305.tgz",
+    "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-gffbc5305.tgz",
+    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-gffbc5305.tgz"
   },
   "devDependencies": {
     "binaryen": "123.0.0"
