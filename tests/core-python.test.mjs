@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: MIT
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
+import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
+import { buildPython } from '../packages/core/python.mjs'
+import { installOsHost } from '../packages/wasm-os/src/os.mjs'
+
+test('larger jobs opt in per binding, without changing cached defaults', async () => {
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const original = await installOsHost(cas)
+  const large = await installOsHost(cas, { maxFuel: 8_000_000_000, maxMemoryBytes: 128 * 1024 * 1024 })
+  assert.notEqual(original.descriptor, large.descriptor)
+  assert.equal((await installOsHost(cas)).descriptor, original.descriptor)
+  await assert.rejects(installOsHost(cas, { maxFuel: 0 }), /OS_INVALID_LIMITS/)
+})
+
+test('Core CPython renders YAML, runs pytest and factors an integer without native extensions', {
+  skip: !process.env.CORE_PYTHON_DIR && 'Run node packages/core/python.mjs <dir> and set CORE_PYTHON_DIR',
+  timeout: 240000,
+}, async () => {
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 })
+  const releases = await buildPython(cas, process.env.CORE_PYTHON_DIR)
+  const packages = Object.fromEntries(Object.entries(releases).map(([name, p]) => [name, p.ref]))
+  packages.python3 = packages.cpython
+  const descriptor = {
+    format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.cpython,
+    packages, maxMemoryBytes: 128 * 1024 * 1024, maxFuel: 8_000_000_000,
+  }
+  for (const [code, expected] of [
+    ["import yaml, jinja2; print(jinja2.Template('{{ n }}').render(yaml.safe_load('n: 7')))", /^7\n$/u],
+    ["import pytest; open('/tmp/test_demo.py','w').write('def test_sum(): assert sum([3,4]) == 7'); raise SystemExit(pytest.main(['-q', '/tmp/test_demo.py']))", /1 passed/u],
+    ['import sympy; print(sympy.factorint(77))', /7: 1, 11: 1/u],
+  ]) {
+    const { output } = await executeWasiProcV3({
+      descriptor, cas, inputs: { args: ['python3', '-c', code] }, partition: 'public', context: {},
+    })
+    assert.equal(output.exitCode, 0, output.stderr)
+    assert.match(output.stdout, expected)
+  }
+})

@@ -87,7 +87,8 @@ exists = os.path.exists
  * Mount the returned ref as python3. Libraries are names of additional /pkg mounts.
  * Set precompile explicitly on builders with python3.13 to cache pure stdlib bytecode.
  */
-export async function putCPythonWasiPackage(cas, { archive, libraries = [], precompile = false } = {}) {
+export async function putCPythonWasiPackage(cas, { archive, libraries = [], precompile = false, name = 'python3' } = {}) {
+  if (!['python3', 'cpython'].includes(name)) throw new Error('CPYTHON_MOUNT_INVALID')
   if (!(archive instanceof Uint8Array) || createHash('sha256').update(archive).digest('hex') !== CPYTHON_WASI.sha256) {
     throw new Error('CPYTHON_ARCHIVE_DIGEST_MISMATCH')
   }
@@ -106,17 +107,18 @@ export async function putCPythonWasiPackage(cas, { archive, libraries = [], prec
   const entry = 'bin/python3.wasm'
   const runtime = 'wasi-proc-v3'
   const pkg = await putPackageDag(cas, {
-    name: 'python3', version: CPYTHON_WASI.version, runtime,
+    name, version: CPYTHON_WASI.version, runtime,
     files: {
       [entry]: wasm, LICENSE: files.LICENSE,
       'source.json': JSON.stringify({ ...CPYTHON_WASI, compiler: compiled?.compiler ?? null }),
     },
     wasm: { entry, abi: runtime },
     tool: {
-      bin: { python3: entry, py: entry },
+      bin: { python3: entry, py: entry, [name]: entry },
       libRoot: tree.ref,
       description: 'CPython 3.13 WASI with immutable standard library and Chronolog file helpers',
       env: {
+        ...(name === 'cpython' ? { PYTEST_ADDOPTS: '-p no:faulthandler -p no:cacheprovider --capture=sys' } : {}),
         PYTHONHOME: '/pkg/python3',
         PYTHONPATH: ['/pkg/python3/lib/python3.13', ...new Set(libraries.map(name => '/pkg/' + name + '/lib'))].join(':'),
         PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', PYTHONUTF8: '1', PYTHONNOUSERSITE: '1',
