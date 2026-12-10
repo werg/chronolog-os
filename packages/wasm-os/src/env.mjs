@@ -44,6 +44,7 @@ export const ENV_PRESETS = Object.freeze({
     runtime: 'wasm-os',
     packages: {
       python3: 'starter:python3',
+      'tree-sitter': 'starter:tree-sitter',
       jq: 'starter:jq',
       ast: 'starter:tendril-build',
     },
@@ -57,7 +58,7 @@ export const ENV_PRESETS = Object.freeze({
   }),
   systems: Object.freeze({
     format: ENV_MANIFEST_FORMAT, runtime: 'wasm-os',
-    packages: { 'wasm-tools': 'starter:wasm-tools', jq: 'starter:jq', ast: 'starter:ast' },
+    packages: { 'wasm-tools': 'starter:wasm-tools', 'tree-sitter': 'starter:tree-sitter', jq: 'starter:jq', ast: 'starter:ast' },
     topics: ['vfs', 'source'],
   }),
   full: Object.freeze({
@@ -68,6 +69,7 @@ export const ENV_PRESETS = Object.freeze({
       sqlite3: 'starter:sqlite3',
       'wasm-tools': 'starter:wasm-tools',
       python3: 'starter:python3',
+      'tree-sitter': 'starter:tree-sitter',
       jq: 'starter:jq',
       'tendril-build': 'starter:tendril-build',
       oxc: 'starter:tendril-build',
