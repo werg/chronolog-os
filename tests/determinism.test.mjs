@@ -16,6 +16,7 @@ test('RV64GC and RV32IMA-soft canonical WASM execution is bit-identical across r
   const wasm = loadCanonicalRiscvWasm()
   const registry = new JetRegistry()
   const nativeJet = createNativeRiscvJet(wasm.hash)
+  assert.equal(nativeJet.profileId, 'wasi-proc-v2')
   registry.register(nativeJet)
 
   const prog = buildUartPrintProgram('HELLO_CHRONOLOG_LINUX\n')

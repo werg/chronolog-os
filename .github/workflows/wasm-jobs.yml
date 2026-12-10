@@ -24,3 +24,32 @@ jobs:
       - run: node --test tests/native-auto-state.test.mjs tests/native-linux-step-state.test.mjs
       - run: node --test tests/os-builtins.test.mjs tests/sql-db.test.mjs
       - run: npm run demo:wasm-command -- --mode count --text 'hello reducer Wasm'
+
+  riscv-replay:
+    # Check the interpreter on both sides of the WASI boundary. Linux boots
+    # that need a kernel or root filesystem have separate source workflows.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run chronolog:check
+      - name: Build the native and WASI interpreters from the same lockfile
+        working-directory: packages/riscv-core
+        run: |
+          rustup target add wasm32-wasip1
+          cargo build --locked --release --no-default-features
+          cargo build --locked --release --no-default-features --target wasm32-wasip1
+          cargo test --locked --release --no-default-features --lib
+      - name: Compare execution, checkpoint transfer, timer claims and replay
+        run: >-
+          node --test --test-concurrency=2
+          tests/auth-flow.test.mjs tests/checkpoint-soundness.test.mjs
+          tests/checkpoint-transfer-chaos.test.mjs tests/determinism.test.mjs
+          tests/milestone3-posix-snapshot.test.mjs tests/p2p-crdt.test.mjs
+          tests/persistent-jet.test.mjs tests/timers-sleep.test.mjs
