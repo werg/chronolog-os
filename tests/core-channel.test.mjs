@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
@@ -56,10 +56,24 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   await assert.rejects(runCli(['env', 'lock', ...args]), /CORE_CHANNEL_REQUIRED/)
   const actual = await runCli(['env', 'lock', ...args], { openSession: () => ({ core }) })
   assert.deepEqual(actual, locks.web.lock)
+  // Even when only the portable lock survives, do not fall back to unsigned installation.
+  await rm(join(dir, 'env'))
+  await assert.rejects(runCli(['env', 'apply', ...args], { openSession: () => ({ app }) }), /CORE_CHANNEL_REQUIRED/)
+  const modified = structuredClone(actual)
+  delete modified.corePreset
+  delete modified.packages.js
+  await writeFile(join(dir, 'lock'), JSON.stringify(modified))
+  await assert.rejects(runCli(['env', 'apply', ...args], {
+    openSession: () => ({ app, core: { ...core, requiredPreset: 'web' } }),
+  }), /CORE_GRAPH_CHANGED/)
+  await writeFile(join(dir, 'lock'), JSON.stringify(actual))
   const op = await app.submit({ domain: 'registry', updates: [{
     topic: 'packages', command: 'revoke', input: { command: 'revoke', arguments: { name: 'js', version: '1.0.0' } },
   }] })
   await app.sync()
   assert.equal((await op.finalized()).outcome, 'accepted')
+  await assert.rejects(runCli(['env', 'apply', ...args], {
+    openSession: () => ({ app, core }),
+  }), /REVOKED|NOT_FOUND/)
   await assert.rejects(resolveCoreLock(locks.web, { ...core, cas }), /REVOKED|NOT_FOUND/)
 })

@@ -72,14 +72,19 @@ export async function runCli(args, { openSession } = {}) {
         if (err.code !== 'ENOENT') throw err
         return {}
       })
-      if (manifest.requireCore && !owner.core) throw new Error('CORE_CHANNEL_REQUIRED')
-      const signed = manifest.corePreset && owner.core
+      // A portable Core lock must keep its trust checks even if the manifest
+      // is missing. A managed host can require a preset independently of both.
+      const preset = owner.core?.requiredPreset ?? options.lock.corePreset ?? manifest.corePreset
+      if ((manifest.requireCore || options.lock.corePreset !== undefined) && (!owner.core || !preset)) {
+        throw new Error('CORE_CHANNEL_REQUIRED')
+      }
+      if (manifest.corePreset !== undefined && manifest.corePreset !== preset) throw new Error('CORE_PRESET_MISMATCH')
+      const signed = preset && owner.core
       if (action === 'diff' && !signed) return await diffEnv(owner.app, options)
       await mkdir(dirname(resolve(values.store)), { recursive: true })
       store = await NativeBytesStore.open(resolve(values.store))
       const sourceCas = new ContentAddressedStore({ store })
       if (signed) {
-        const preset = manifest.corePreset
         const actual = await resolveCoreLock(owner.core.locks?.[preset], { ...owner.core, preset, cas: sourceCas })
         if (!isDeepStrictEqual(actual, options.lock)) throw new Error('CORE_GRAPH_CHANGED')
       }
@@ -95,6 +100,9 @@ export async function runCli(args, { openSession } = {}) {
     } : { precompile: values.precompile === true }
     const { corePreset, requireCore, ...local } = manifest
     const configured = owner?.core
+    if (!importing && configured?.requiredPreset !== undefined && corePreset !== configured.requiredPreset) {
+      throw new Error('CORE_PRESET_MISMATCH')
+    }
     const core = corePreset !== undefined && configured !== undefined
     if (requireCore && !core) throw new Error('CORE_CHANNEL_REQUIRED')
     if (core && (!Object.hasOwn(ENV_PRESETS, corePreset) ||
