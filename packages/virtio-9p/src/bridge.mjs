@@ -115,16 +115,35 @@ function synthIno(path) {
 }
 
 /**
- * The mode a guest sees for a drive entry. The drive keeps no Unix owners (everything reports uid
- * 0) and who may write is the log's writer policy, so every account of every machine may read and
- * write every file: write (and search) bits are granted to all; the stored mode keeps the
- * executable bits and `chmod` still records them. Read-only layers and synthetic files keep theirs.
+ * The mode a guest sees for a drive entry outside the homes (`driveOwner`). The drive keeps no Unix
+ * owners (it reports uid 0) and who may write is the log's writer policy, so every account of every
+ * machine may read and write every file: write (and search) bits are granted to all; the stored
+ * mode keeps the executable bits and `chmod` still records them. Read-only layers and synthetic
+ * files keep theirs.
  */
 function guestMode(kind, mode, writable) {
   if (!writable) return mode
   if (kind === 'dir') return mode | 0o777
   if (kind === 'symlink') return mode
   return mode | 0o666
+}
+
+/** The shared group every machine user is in (packages/vm machine-host `SHARED_GID`). */
+const SHARED_GID = 1000
+
+/**
+ * Who owns a drive path when the machine's users have homes on the drive (`homes`: user name ->
+ * uid): `/home/<user>` and everything under it is that user's and `/home` root's, under their
+ * stored modes (`strict`), so Linux refuses a write into someone else's home; everything else is
+ * root's and open to all (`guestMode`). The same rule as the vm machine host's `driveOwner`.
+ */
+function driveOwner(path, homes) {
+  if (path === '/home') return { uid: 0, gid: 0, strict: true }
+  if (path.startsWith('/home/')) {
+    const uid = homes.get(path.slice(6).split('/', 1)[0])
+    return uid === undefined ? { uid: 0, gid: 0, strict: true } : { uid, gid: SHARED_GID, strict: true }
+  }
+  return { uid: 0, gid: 0, strict: false }
 }
 
 function isSynthPath(path) {
@@ -141,6 +160,7 @@ function applyRangeBytes(existing, offset, chunk) {
 
 export class Virtio9pVfsBridge {
   #app
+  #homes
   /** Shared-machine commands this device started for its guest, by request id, until read. */
   #vmRuns = new Map()
   #vfsTopic
@@ -187,7 +207,9 @@ export class Virtio9pVfsBridge {
     onSpawnChild = null,
     db = {},
     liveControls = true,
+    homes = null,
   }) {
+    this.#homes = typeof homes === 'function' ? homes : homes instanceof Map ? () => homes : null
     this.#app = app
     this.#vfsTopic = vfsTopic
     this.#layers = layers
@@ -1027,11 +1049,16 @@ export class Virtio9pVfsBridge {
         if (!st) return err(P9_ERRNO.ENOENT)
         const modeType = st.kind === 'dir' ? 0o040000 : st.kind === 'symlink' ? 0o120000 : 0o100000
         const size = isSynthPath(f.path) && f.synthResp ? f.synthResp.byteLength : Number(st.size ?? 0)
+        const stored = st.mode ?? (st.kind === 'dir' ? 0o755 : 0o644)
+        const homes = this.#homes?.() ?? null
+        const owner = homes ? driveOwner(f.path, homes) : { uid: 0, gid: 0, strict: false }
         return encodeP9Message({
           type: P9_TYPE.Rgetattr,
           tag: req.tag,
           qid: qidOf(st),
-          mode: modeType | guestMode(st.kind, st.mode ?? (st.kind === 'dir' ? 0o755 : 0o644), !isSynthPath(f.path) && !this.#layers?.isReadOnlyPath(f.path)),
+          mode: modeType | (owner.strict ? stored & 0o7777 : guestMode(st.kind, stored, !isSynthPath(f.path) && !this.#layers?.isReadOnlyPath(f.path))),
+          uid: owner.uid,
+          gid: owner.gid,
           size: BigInt(size),
           mtimeSec: BigInt(Math.floor((st.updatedAtMs ?? 0) / 1000)),
         })

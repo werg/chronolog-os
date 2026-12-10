@@ -100,3 +100,38 @@ test('a request that fails host-side answers the guest EIO and reports the cause
   assert.equal(bridge.lastError.message, 'MISSING_DEPENDENCY:cas/feed')
   await app.close?.()
 })
+
+test('with drive homes, the guest sees each home as its user\'s under its stored modes, the rest open to all', async () => {
+  const { app } = await createOsTestSession()
+  const homes = new Map([['ada', 1001]])
+  const bridge = new Virtio9pVfsBridge({ app, vfsTopic: 'vfs', batchWrites: false, homes: () => homes })
+  try {
+    await app.submit({ updates: [
+      { topic: 'vfs', input: { command: 'mkdir', arguments: { path: '/home/ada', mode: 0o755 } } },
+      { topic: 'vfs', input: { command: 'mkdir', arguments: { path: '/home/bob', mode: 0o755 } } },
+      { topic: 'vfs', input: { command: 'writeFile', arguments: { path: '/home/ada/notes', text: 'mine', mode: 0o644 } } },
+      { topic: 'vfs', input: { command: 'writeFile', arguments: { path: '/shared/x', text: 'ours', mode: 0o644 } } },
+    ] })
+    await app.sync()
+    await call9p(bridge, { type: P9_TYPE.Tversion, tag: 1, msize: 65536, version: '9P2000.L' })
+    await call9p(bridge, { type: P9_TYPE.Tattach, tag: 2, fid: 1 })
+    let fid = 10
+    const attr = async path => {
+      const f = fid++
+      await call9p(bridge, { type: P9_TYPE.Twalk, tag: 3, fid: 1, newfid: f, wnames: path.split('/').filter(Boolean) })
+      const r = await call9p(bridge, { type: P9_TYPE.Tgetattr, tag: 4, fid: f })
+      return { uid: r.uid, gid: r.gid, mode: r.mode & 0o7777 }
+    }
+    assert.deepEqual(await attr('/home'), { uid: 0, gid: 0, mode: 0o755 })
+    assert.deepEqual(await attr('/home/ada'), { uid: 1001, gid: 1000, mode: 0o755 })
+    assert.deepEqual(await attr('/home/ada/notes'), { uid: 1001, gid: 1000, mode: 0o644 })
+    // A home nobody has is root's; outside the homes, everyone writes
+    assert.deepEqual(await attr('/home/bob'), { uid: 0, gid: 0, mode: 0o755 })
+    assert.deepEqual(await attr('/shared/x'), { uid: 0, gid: 0, mode: 0o666 })
+    // A user who arrives later owns their home from then on
+    homes.set('bob', 1002)
+    assert.equal((await attr('/home/bob')).uid, 1002)
+  } finally {
+    await app.close()
+  }
+})
