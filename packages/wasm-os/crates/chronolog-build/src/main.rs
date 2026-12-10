@@ -339,7 +339,12 @@ fn lint_reducer(path: &str, src: &str) -> Value {
     })
 }
 
-fn transpile_source(path: &str, src: &str, minify: bool) -> Result<(String, Vec<String>), String> {
+fn transpile_source(
+    path: &str,
+    src: &str,
+    minify: bool,
+    import_map: &BTreeMap<String, String>,
+) -> Result<(String, Vec<String>), String> {
     let allocator = Allocator::default();
     let st = source_type_for(path);
     let mut parsed = Parser::new(&allocator, src, st).parse();
@@ -348,29 +353,28 @@ fn transpile_source(path: &str, src: &str, minify: bool) -> Result<(String, Vec<
         return Err(errs.join("\n"));
     }
     let mut relative_imports = Vec::new();
+    let mut bare_imports = Vec::new();
+    let mut record_spec = |s: &str| {
+        if s.starts_with("./") || s.starts_with("../") {
+            relative_imports.push(s.to_string());
+        } else if !s.starts_with('/') && !s.contains(':') {
+            bare_imports.push(s.to_string());
+        }
+    };
     for stmt in &parsed.program.body {
         match stmt {
             Statement::ImportDeclaration(imp) => {
                 if imp.import_kind != ImportOrExportKind::Type {
-                    let s = imp.source.value.as_str();
-                    if s.starts_with("./") || s.starts_with("../") {
-                        relative_imports.push(s.to_string());
-                    }
+                    record_spec(imp.source.value.as_str());
                 }
             }
             Statement::ExportNamedDeclaration(exp) => {
                 if let Some(s) = &exp.source {
-                    let sv = s.value.as_str();
-                    if sv.starts_with("./") || sv.starts_with("../") {
-                        relative_imports.push(sv.to_string());
-                    }
+                    record_spec(s.value.as_str());
                 }
             }
             Statement::ExportAllDeclaration(exp) => {
-                let sv = exp.source.value.as_str();
-                if sv.starts_with("./") || sv.starts_with("../") {
-                    relative_imports.push(sv.to_string());
-                }
+                record_spec(exp.source.value.as_str());
             }
             _ => {}
         }
@@ -403,6 +407,14 @@ fn transpile_source(path: &str, src: &str, minify: bool) -> Result<(String, Vec<
                 code = code.replace(&format!("\"{spec}\""), &format!("\"{stem}.mjs\""));
                 code = code.replace(&format!("'{spec}'"), &format!("'{stem}.mjs'"));
             }
+        }
+    }
+    // Rewrite bare specifiers matched by importmap.json (so both main-thread modules AND
+    // Dedicated Web Workers — which do not inherit document <script type="importmap"> — resolve cleanly!)
+    for spec in &bare_imports {
+        if let Some(mapped) = import_map.get(spec) {
+            code = code.replace(&format!("\"{spec}\""), &format!("\"{mapped}\""));
+            code = code.replace(&format!("'{spec}'"), &format!("'{mapped}'"));
         }
     }
     Ok((code, relative_imports))
@@ -468,12 +480,36 @@ fn build_tendriller_page(
         .ok_or_else(|| format!("entry file not found: {page_dir}/{entry_rel}"))?;
     queue.push(entry_abs.clone());
 
+    let (import_map_val, import_map): (Option<Value>, BTreeMap<String, String>) =
+        if let Some(im_path) = importmap_path {
+            let im_raw = fs::read_to_string(im_path).map_err(|e| format!("read importmap {im_path}: {e}"))?;
+            let im_val: Value = serde_json::from_str(&im_raw).map_err(|e| format!("parse importmap: {e}"))?;
+            let mut map = BTreeMap::new();
+            if let Some(obj) = im_val.get("imports").and_then(|v| v.as_object()) {
+                for (k, v) in obj {
+                    if let Some(s) = v.as_str() {
+                        map.insert(k.clone(), s.to_string());
+                    }
+                }
+            }
+            (Some(im_val), map)
+        } else {
+            (None, BTreeMap::new())
+        };
+
     let worker_abs = resolve_local_file(page_dir, worker_rel);
     if let Some(w) = &worker_abs {
         queue.push(w.clone());
     } else if let Some(dom) = resolve_local_file(page_dir, "domain.mjs") {
-        // Auto-generate worker.mjs importing servePageWorker + domain.mjs (exact match with page-derivation.mjs!)
-        let generated = "import { servePageWorker } from '@tendriller/kit/helpers/page-worker';\nimport { definition } from './domain.mjs';\nservePageWorker({ definition });\n";
+        // Auto-generate worker.mjs importing servePageWorker + domain.mjs (rewriting the bare
+        // specifier via import_map because Dedicated Workers do not inherit HTML importmaps!)
+        let worker_helper = import_map
+            .get("@tendriller/kit/helpers/page-worker")
+            .map(String::as_str)
+            .unwrap_or("@tendriller/kit/helpers/page-worker");
+        let generated = format!(
+            "import {{ servePageWorker }} from '{worker_helper}';\nimport {{ definition }} from './domain.mjs';\nservePageWorker({{ definition }});\n"
+        );
         let out_worker = format!("{out_dir}/worker.mjs");
         fs::write(&out_worker, generated.as_bytes()).map_err(|e| format!("write worker.mjs: {e}"))?;
         written.insert(
@@ -498,7 +534,7 @@ fn build_tendriller_page(
             written.insert(rel_out, json!({ "bytes": src.len(), "sha256": sdk::sha256_hex(src.as_bytes()) }));
             continue;
         }
-        let (code, rel_imports) = transpile_source(&abs, &src, minify)?;
+        let (code, rel_imports) = transpile_source(&abs, &src, minify, &import_map)?;
         fs::write(&out_file, code.as_bytes()).map_err(|e| format!("write {out_file}: {e}"))?;
         written.insert(rel_out, json!({ "bytes": code.len(), "sha256": sdk::sha256_hex(code.as_bytes()) }));
         let dir = parent_dir(&abs);
@@ -543,9 +579,7 @@ fn build_tendriller_page(
         let entry_out = output_rel_path(page_dir, &entry_abs);
         format!("<!doctype html><html><head><meta charset=\"utf-8\"></head><body><script type=\"module\" src=\"./{entry_out}\"></script></body></html>\n")
     };
-    if let Some(im_path) = importmap_path {
-        let im_raw = fs::read_to_string(im_path).map_err(|e| format!("read importmap {im_path}: {e}"))?;
-        let im_val: Value = serde_json::from_str(&im_raw).map_err(|e| format!("parse importmap: {e}"))?;
+    if let Some(im_val) = import_map_val {
         let im_tag = format!("<script type=\"importmap\">{}</script>\n", serde_json::to_string(&im_val).unwrap_or_default());
         if let Some(idx) = html.find("<script") {
             html.insert_str(idx, &im_tag);
@@ -715,7 +749,7 @@ fn main() {
                     std::process::exit(1);
                 }
             };
-            match transpile_source(&abs, &src, minify) {
+            match transpile_source(&abs, &src, minify, &BTreeMap::new()) {
                 Ok((code, _)) => {
                     if let Some(out) = out_file {
                         if let Err(e) = fs::write(&out, code.as_bytes()) {
