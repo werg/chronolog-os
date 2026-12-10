@@ -177,36 +177,181 @@ The resolver follows regular semver dependencies only. It skips development,
 peer and optional dependencies, rejects file and Git ranges, and runs no
 install scripts. Libraries must have compatible ESM entry points to execute.
 
-## Run CPython with a pinned standard library
+## Resolve a Core preset
 
-Set `packages.python3` to `"cpython:3.13.17"` in the manifest.
-Use the [pinned SDK 24 archive](https://github.com/brettcannon/cpython-wasi-build/releases/download/v3.13.17/python-3.13.17-wasi_sdk-24.zip).
-The builder checks the archive digest before opening it. The optional
-`--precompile` flag requires `python3.13` on the host and records its version.
-Use it for larger imports under the normal 500 million operation shell limit.
+For a host with an approved Core registry, request a signed preset explicitly.
 
 ```sh
-npm run chronolog -- env lock --cpython-zip ./python.zip --precompile
-CPYTHON_WASI_ZIP=./python.zip CPYTHON_PRECOMPILE=1 node --test tests/cpython.test.mjs
+npm run chronolog -- env init --preset web --channel core
+npm run chronolog -- env lock --session ./host.mjs
+npm run chronolog -- env diff --session ./host.mjs
+npm run chronolog -- env apply --session ./host.mjs
 ```
 
-The test runs a CSV report on a real log, re-applies the lock and reads the
-resulting JSON from a later shell command. The CPython `chronolog` module
-offers file helpers. The RustPython bridge also supports SQL and log queries.
+Return `core: { app, logId, publisher, locks, topic: 'packages' }` alongside
+the target `app` and `close` from the session provider. The nested app is
+the registry session. Configure its expected log ID and publisher from an
+independent trust source. The host checks the preset signature, resolves
+the graph against settled releases and repeats the check on application.
+A modified graph or revoked release fails the operation. See the
+[registry and mirror integration test](../tests/core-channel.test.mjs).
 
-## Preview changes and review network requests
+When the provider has Core configured, an unmodified curated preset uses
+it automatically. `--channel core` requires that provider. For a custom
+manifest, remove the preset markers and review the package sources before
+locking. The default release selection covers web, Python and systems.
+The full signed data preset requires a compatible DuckDB package. The
+local data starter uses SQLite.
 
-`forkComputer(app)` creates an isolated branch. Run commands with `fork.run`,
-review `fork.diff()`, then call `fork.publish()` or `fork.discard()`.
-Use [the process helpers](../packages/wasm-os/src/proc-tree.mjs) for resident
-process delivery and stepping.
+## Run CPython with pinned libraries
 
-The guest command `chronolog fetch https://api.example.org/items --id items`
-only stages a GET. The host binds `http/dev` and `effects` with
-`bindHttpEffects`, sets `egress: { mode: 'outbox', allow: ['api.example.org'] }`
-and reviews the payload through `releaseHttpRequest`. The signed receipt appears
-at `/mnt/.chronolog/responses/items.json`. Responses are limited to 16 KiB.
-A crash after the GET can cause a retry. See the [mocked host integration](../tests/http.test.mjs).
+```sh
+npm run chronolog -- env init --preset python
+npm run chronolog -- env lock --precompile
+```
+
+In a fresh directory, this resolves the pinned CPython 3.13.17 WASI
+archive and ten library distributions, including pytest, PyYAML, Jinja2
+and SymPy. The loader verifies each digest before unpacking. It selects
+pure Python files from the PyYAML and MarkupSafe sources and uses the
+standard library to measure C long width for SymPy on WASI. It never runs
+a package's setup script. To supply a cached interpreter, add
+`--cpython-zip ./python.zip`. For just the standard library use
+`"python3": "cpython:3.13.17"` under `packages`.
+
+The optional `--precompile` needs CPython 3.13 on the build host. Even
+with bytecode, large imports can exceed the default 500 million fuel
+budget. The combined guest test runs with an explicit 18 billion ceiling.
+An operator can set that limit when creating a dedicated OS with
+`createOs(app, { name: 'python', maxFuel: 18_000_000_000 })`. A manifest
+may further lower it. Review resource limits per workload.
+
+```sh
+CPYTHON_WASI_ZIP=./python.zip CHRONOLOG_PYTHON_LIBS=1 CPYTHON_PRECOMPILE=1 node --test tests/cpython.test.mjs
+```
+
+The tests run pytest in the guest, apply a lock twice, and read back a CSV
+report committed to the drive. The CPython bridge includes file helpers.
+The RustPython bridge also supports SQL and log queries.
+
+## Stage a branch preview
+
+In a web environment, run `chronolog preview ./site --branch draft`.
+The command calls `tendril-build`, verifies each output and stages a
+`chronolog-preview/v1` intent for `$publications` under
+`/mnt/.chronolog/previews/draft.json`. It prints the branch route, with
+the origin when `CHRONOLOG_PAGE_URL` is set. This is a prospective URL.
+The host calls `readPreviewTree(app, { branch: 'draft' })` from
+`@chronolog/wasm-os/preview` to verify settled files and obtain a tree
+root. Tendriller's `page_os_preview` handles review and publication. The
+route goes live after the page host accepts the publication. The guest
+cannot select the main branch.
+
+For a private working copy, use `forkComputer(app)`, run commands with
+`fork.run`, review `fork.diff()`, then call `fork.publish()` or
+`fork.discard()`.
+
+## Release a mediated HTTP request
+
+Include the OS, drive, `http/dev` and `effects` in one domain. A guest
+only stages a request. For example, apply this manifest before running
+the command below.
+
+```json
+{
+  "format": "chronolog-env/v1",
+  "egress": {
+    "rules": [
+      { "host": "api.example.org", "methods": ["POST"], "pathPrefix": "/v2/items", "secret": "secret:catalog" }
+    ]
+  }
+}
+```
+
+```sh
+chronolog fetch https://api.example.org/v2/items --id item-42 -X POST --json '{"name":"sample"}' --secret secret:catalog
+```
+
+Bind effects once. The trusted host supplies the credential provider and
+the approval decision. Keep both outside the guest.
+
+```js
+import { bindHttpEffects, createEgressGateway } from '@chronolog/wasm-os/http'
+
+await bindHttpEffects(app, { destinations: ['api.example.org'] })
+const gateway = createEgressGateway(app, {
+  approve: (request, context) => operator.review(request, context),
+  credentials: new Map([['secret:catalog', {
+    hostname: 'api.example.org',
+    header: 'authorization',
+    resolve: ({ signal }) => catalog.currentToken(signal),
+    refresh: ({ signal }) => catalog.refreshToken(signal),
+    fields: ['$.item.id', '$.item.name'],
+  }]]),
+})
+gateway.start()
+// Call gateway.stop() when the host shuts down.
+```
+
+Return a token string or `{ accessToken, expiresAtMs }` from `resolve`.
+An expiring token triggers `refresh`. The gateway accepts Bearer
+authorization and `x-api-key`. A credential binding needs either a
+projection function or selected scalar fields. Use the smallest useful
+projection. Do not place secrets in URLs, guest JSON, CAS uploads or logs.
+The credential echo check cannot recognize arbitrary transformations.
+
+Use `gateway.tick()` for an externally scheduled scan. The gateway
+observes settled files and HTTP waits on bound processes, validates
+policy and commits an ML-DSA-65 observation. A write interrupted after
+dispatch stays uncertain. Reconcile its effect ID with the provider
+before considering a new request. GET may be retried. The signature
+identifies the observing gateway. It does not authenticate the server
+independently of that gateway.
+
+The request envelope fits in 8 KiB. `--body-ref` names a public CAS blob
+with a default 1 MiB upload limit. Responses above 4 KiB, or smaller
+responses whose signature would overfill the envelope, go into domain
+content storage. The response limit defaults to 16 MiB. The receipt at
+`/mnt/.chronolog/responses/item-42.json` contains the digest and either
+inline bytes or a reference. Verify it with `verifyHttpReceipt(receipt,
+{ signer, logId, payload })` against the trusted signer and original
+request before calling `readHttpBody(app, receipt)`. See the
+[public](../tests/http.test.mjs) and [encrypted](../tests/http-private.test.mjs)
+integration tests.
+
+## Run resident processes and deferred workers
+
+Use the [process helpers](../packages/wasm-os/src/proc-tree.mjs) to bind
+an Asyncify program. Pass `capabilities` such as
+`{ vfsAllow: ['/mnt/home/bot/'], topicWrites: [], fuelBudget: 50000 }`
+when spawning a PID. A guest can yield through
+`chronolog_proc.await_http` and consume the signed receipt through
+`read_last_out`. Delivery checks the incarnation, checkpoint and consumed
+step before resuming. The host's next deadline drives scheduled wakeups.
+
+The [offload module](../packages/wasm-os/src/offload.mjs) supports both
+a long-lived session and an on-demand worker pool. Provision each public
+log with a host, genesis and identity authorized to issue claims. Pass only
+the log ID from the queue. Use a durable store per target if repeated
+cold sync costs matter.
+
+```js
+import { createComputePool } from '@chronolog/wasm-os/offload'
+const pool = createComputePool({ targets, concurrency: 4, auditMode: true })
+try {
+  const results = await Promise.all(logIds.map(id => pool.wake(id)))
+  for (const result of results) await operator.reviewStatus(result)
+} finally {
+  await pool.close()
+}
+```
+
+Each worker closes after its sync. The caller owns queue acknowledgements
+and retries. Check status and derivation evidence before acknowledging.
+The pool coalesces duplicate wakes per log and never accepts a signing
+identity from a message. It runs on public logs only. See the
+[optional native engine](../packages/wasi-jet/README.md) for differential
+audit configuration.
 
 ## Rebuild the checked-in tools
 
