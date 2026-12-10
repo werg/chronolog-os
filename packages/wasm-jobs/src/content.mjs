@@ -115,7 +115,7 @@ export function decodeContentRecord(bytes) {
 
 /** An exact relative guest filename; callers cannot smuggle an alias into a file map. */
 export function guestPath(path) {
-  check(typeof path === 'string' && path.length > 0 && utf8Encode(path).length <= 1024 &&
+  check(typeof path === 'string' && path.length > 0 && path.length <= 512 && utf8Encode(path).length <= 1024 &&
     utf8Decode(utf8Encode(path)) === path &&
     !/[\u0000-\u001f\\]/u.test(path) && !path.startsWith('/') &&
     path.split('/').every(p => p !== '' && p !== '.' && p !== '..' && utf8Encode(p).length <= 255))

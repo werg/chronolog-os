@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { extractClaimAssertions } from '@chronolog/derivations'
+import { encodeSignedFact } from '@chronolog/kernel'
 import { seedStandardModules } from '@chronolog/materializer'
 import {
   admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService,
@@ -63,7 +64,29 @@ async function harness(t) {
     assert.ok(bytes)
     return Buffer.from(bytes).toString('utf8')
   }
-  return { app, store, alice, open, writer, write, read, stdout }
+  async function rebase(peer = app) {
+    const before = peer.session.chainTipOf('os').to
+    peer.setOnline(false)
+    try {
+      // Another owner device advances the real log and publishes a signed checkpoint. Install
+      // that later checkpoint on this device, exactly as recovery past retained history does.
+      const publisher = await open(alice)
+      await write(publisher, '/checkpoint-marker', 'checkpoint')
+      const [checkpoint] = await publisher.publishCheckpoint('os')
+      assert.ok(checkpoint?.bundle)
+      const parts = await Promise.all(checkpoint.bundle.refs.map(ref => publisher.content.get(ref)))
+      assert.ok(parts.every(part => part instanceof Uint8Array))
+      const installed = await peer.session.installCheckpoints([
+        { checkpoint, bundle: Buffer.concat(parts) },
+      ], { rebase: new Set(['os']) })
+      assert.deepEqual(installed, { installed: ['os'], refused: [] })
+      assert.ok(peer.session.checkpointBaseOf('os').position > before)
+      return checkpoint
+    } finally {
+      peer.setOnline(true)
+    }
+  }
+  return { app, store, alice, open, writer, write, read, stdout, rebase }
 }
 
 test('Wasm SDK: concurrent, later and durable retries reuse one attested fact', { timeout: 30_000 }, async t => {
@@ -81,7 +104,7 @@ test('Wasm SDK: concurrent, later and durable retries reuse one attested fact', 
   const claims = extractClaimAssertions(signed)
   assert.equal(claims.length, 1, 'the signed execution claim belongs to the same fact as both command parts')
   assert.equal(claims[0].kind, 'execution')
-  assert.equal(claims[0].runtime, 'wasi-proc-v1')
+  assert.equal(claims[0].runtime, 'wasi-proc-v2')
   assert.equal(await h.stdout(h.app, first.result), 'ONE INVOCATION\n')
   assert.equal(await h.read(h.app, '/result'), 'ONE INVOCATION\n')
   assert.equal((await state(h.app)).commands, 1)
@@ -143,7 +166,83 @@ test('Wasm SDK: a changed name on retry reads the original command topic', { tim
   assert.equal(await h.read(h.app, '/wrong-topic'), null)
 })
 
-test('Wasm SDK: an operation ID already used by a non-Wasm command reports a mismatch', { timeout: 30_000 }, async t => {
+test('Wasm SDK: checkpoint rebase recovers the original signed program on a changed-name retry', { timeout: 30_000 }, async t => {
+  const h = await harness(t)
+  await bindWasmCommand(h.app, { name: 'filter2', wasmBytes: PROGRAM })
+  const first = await runWasmCommand(h.app, { name: 'filter', args: ARGS, stdin: 'before checkpoint\n',
+    outputs: { stdout: '/result' }, operationId: 'sdk-rebased-name' })
+  assert.equal(first.result?.exitCode, 0, JSON.stringify(first))
+  const original = (await h.app.exportHistory({ factIds: [first.factId] })).facts[0].fact
+  await h.rebase()
+  assert.equal(h.app.session.settledCommand('os', first.factId), undefined,
+    'the checkpoint clears settled command metadata without erasing the retained signed fact')
+  assert.deepEqual(encodeSignedFact((await h.app.exportHistory({ factIds: [first.factId] })).facts[0].fact),
+    encodeSignedFact(original))
+  assert.equal(h.app.session.isSettled('os', first.factId), true)
+  assert.equal((await (await h.app.operations.get(first.operationId)).inspect()).materialized, null,
+    'the checkpoint intentionally omits individual outcomes, so finalized() cannot recover this write')
+  const before = await h.app.query('vfs', { query: 'treeRoot', arguments: {} })
+  const changed = { name: 'filter2', args: ['chronolog-filter', '--count'],
+    stdin: 'different invocation', outputs: { stdout: '/wrong-topic' }, operationId: first.operationId,
+    signal: AbortSignal.timeout(10_000) }
+  assert.deepEqual(await runWasmCommand(h.app, changed), first)
+  assert.equal((await state(h.app)).commands, 1)
+  assert.equal(await h.app.query('wasm/filter2', null), null)
+  assert.equal(facts(h.app).length, 0, 'the retry authors no new fact after the checkpoint')
+  assert.equal(await h.app.query('vfs', { query: 'treeRoot', arguments: {} }), before)
+  assert.equal(await h.read(h.app, '/result'), 'BEFORE CHECKPOINT\n')
+  assert.equal(await h.read(h.app, '/wrong-topic'), null)
+  await h.app.close()
+  const reopened = await h.open(h.alice, h.store)
+  assert.equal(reopened.session.settledCommand('os', first.factId), undefined)
+  assert.deepEqual(await runWasmCommand(reopened, changed), first, 'checkpoint and exact retry survive a durable reopen')
+})
+
+test('Wasm SDK: unavailable original evidence after rebase is explicit, and host faults propagate', { timeout: 30_000 }, async t => {
+  const h = await harness(t)
+  const options = { name: 'filter', args: ARGS, stdin: 'original\n',
+    outputs: { stdout: '/result' }, operationId: 'sdk-rebased-unavailable', signal: AbortSignal.timeout(20_000) }
+  const first = await runWasmCommand(h.app, options)
+  assert.equal(first.result?.exitCode, 0, JSON.stringify(first))
+  const invalid = { ...options, args: [1], operationId: 'sdk-rebased-rejected' }
+  const rejected = await runWasmCommand(h.app, invalid)
+  assert.equal(rejected.code, 'wasm:invalid_input')
+  const checkpoint = await h.rebase()
+  assert.equal(h.app.session.settledCommand('os', first.factId), undefined)
+  assert.deepEqual(await runWasmCommand(h.app, invalid), { ...rejected, code: 'wasm:operation_unknown' },
+    'an absent result after rebase cannot prove original acceptance or a specific rejection')
+  const history = await h.app.exportHistory({ factIds: [first.factId] })
+  const before = await state(h.app)
+  const unknown = { operationId: first.operationId, factId: first.factId, result: null, code: 'wasm:operation_unknown' }
+  // Fault injection is limited to the export boundary; settlement, rebasing, the durable
+  // operation index and result state above all come from the real application and log.
+  for (const [description, exported] of [
+    ['unavailable fact', async () => { throw Object.assign(new Error('fact not retained'), { code: 'LOG_HISTORY_NOT_HELD' }) }],
+    ['missing exact fact', async () => ({ ...history, facts: [] })],
+    ['another signed fact', async () => ({ ...history, facts: [{ domain: 'os', fact: checkpoint.claim, settled: null }] })],
+    ['another domain', async () => ({ ...history, facts: history.facts.map(record => ({ ...record, domain: 'other' })) })],
+  ]) {
+    const mocked = t.mock.method(h.app, 'exportHistory', exported)
+    try {
+      assert.deepEqual(await runWasmCommand(h.app, options), unknown, description)
+    } finally {
+      mocked.mock.restore()
+    }
+  }
+  const failure = new RangeError('device history store failed')
+  const mocked = t.mock.method(h.app, 'exportHistory', async () => { throw failure })
+  try {
+    await assert.rejects(() => runWasmCommand(h.app, options), error => error === failure)
+  } finally {
+    mocked.mock.restore()
+  }
+  assert.deepEqual(await state(h.app), before)
+  assert.equal(facts(h.app).length, 0)
+  assert.equal(await h.read(h.app, '/result'), 'ORIGINAL\n')
+  assert.deepEqual(await runWasmCommand(h.app, options), first, 'restored evidence recovers the same durable result')
+})
+
+test('Wasm SDK: a non-Wasm operation still reports a mismatch after checkpoint rebase', { timeout: 30_000 }, async t => {
   const h = await harness(t)
   const operationId = 'sdk-non-wasm'
   const original = await h.app.submit({ operationId, updates: [
@@ -151,10 +250,14 @@ test('Wasm SDK: an operation ID already used by a non-Wasm command reports a mis
   ] })
   await h.app.sync()
   assert.equal((await original.finalized()).outcome, 'accepted')
+  const options = { name: 'filter', args: ARGS, stdin: 'must not run',
+    outputs: { stdout: '/wrong-operation' }, operationId, signal: AbortSignal.timeout(10_000) }
+  const expected = { operationId, factId: original.id, result: null, code: 'wasm:operation_mismatch' }
+  assert.deepEqual(await runWasmCommand(h.app, options), expected)
+  await h.rebase()
+  assert.equal(h.app.session.settledCommand('os', original.id), undefined)
   const before = await h.app.query('vfs', { query: 'treeRoot', arguments: {} })
-  const result = await runWasmCommand(h.app, { name: 'filter', args: ARGS, stdin: 'must not run',
-    outputs: { stdout: '/wrong-operation' }, operationId })
-  assert.deepEqual(result, { operationId, factId: original.id, result: null, code: 'wasm:operation_mismatch' })
+  assert.deepEqual(await runWasmCommand(h.app, options), expected)
   assert.equal(await state(h.app), null)
   assert.equal(facts(h.app).length, 0)
   assert.equal(await h.app.query('vfs', { query: 'treeRoot', arguments: {} }), before)

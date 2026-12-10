@@ -13,6 +13,27 @@ compiled directly to Wasm now use it through
 kernel remains in the explicitly qualified native continuation experiments.
 WASI command support does not establish a general native Linux process ABI.
 
+## Explicit process-profile upgrade
+
+New commands and captured jobs use `wasi-proc-v2`. The hardened runtime checks
+guest memory ranges, losslessly records the environment and bounds the complete
+output metadata envelope. Some invalid memory accesses previously succeeded by
+silently truncating a read or write, so this is a new execution identity rather
+than a silent change to `wasi-proc-v1`.
+
+The descriptor, standard derivation and result **format** versions are unchanged;
+their execution profile/runtime tag is v2. The filter's source, Wasm bytes,
+compiler and flags are unchanged and have been rebuilt byte for byte. Valid
+program output and fuel accounting remain compatible, but descriptor, derivation
+and claim identities necessarily change with the profile.
+
+The new runner refuses v1. Retained v1 facts and receipts remain original history
+and require their separately pinned legacy runtime for independent replay. They
+are never relabeled, re-signed or reauthored automatically. Install a new v2
+descriptor and update an application binding through its normal authorized
+upgrade/checkpoint policy. Do not mix v1 and v2 hosts under the same execution
+identity or reuse an old operation ID for a different invocation.
+
 ## What a command means
 
 The log retains a command's arguments, environment, input paths and selected
@@ -20,7 +41,7 @@ output paths. It does not retain an instruction to adopt whatever memory or
 filesystem happened to be present on the author's machine.
 
 During the fold, the Wasm reducer reads each named source file through the pinned
-VFS, stores its exact bytes as content, and asks for a `wasi-proc-v1` derivation.
+VFS, stores its exact bytes as content, and asks for a `wasi-proc-v2` derivation.
 The descriptor pins the program and its memory and fuel ceilings. Its inputs pin
 the complete file image, stdin, argv, environment, intent identity and logical
 time. There are no ambient files, host credentials or network calls.
@@ -116,10 +137,17 @@ An operation ID already assigned to an accepted non-Wasm command returns
 `wasm:operation_mismatch`.
 An optional `signal` stops waiting without cancelling an already authored fact.
 
-The reducer retains the most recent 32 command results. A successful old retry
-whose result has aged out returns `wasm:result_unavailable`; it remains the same
-accepted write and does not author another command. The filesystem retains the selected
-published bytes independently of that result window.
+The reducer retains the most recent 32 command results. If acceptance is still
+known but the result has aged out, a retry returns `wasm:result_unavailable`.
+It does not author another command. The filesystem retains the selected published
+bytes independently of that result window.
+
+A checkpoint rebase can discard individual outcomes while retaining signed facts.
+For a known settled ID, the SDK recovers the original topic from that exact signed
+fact, even if the caller changed the program name. It checks the final result's
+fact ID, intent ID and author against the signed write. If the fact or matching
+result is unavailable, the retry returns `wasm:operation_unknown`: an evicted
+success and an earlier rejection can no longer be distinguished.
 
 Defaults are 10,000,000 process fuel units, 16 MiB guest memory, a 1 MiB aggregate
 input payload, a 1 MiB selected publication payload, and 32 mounted files.
@@ -150,7 +178,7 @@ the folded command state.
 
 An executing replica computes the result. A replica using the log session's
 `trust` or `claims-only` policy can use a qualifying signed execution claim.
-Claims include the actual `wasi-proc-v1` runtime identity; a claim for a different
+Claims include the actual `wasi-proc-v2` runtime identity; a claim for a different
 execution profile cannot satisfy the request.
 
 This reuses Chronolog's existing dispute, equivocation and independent

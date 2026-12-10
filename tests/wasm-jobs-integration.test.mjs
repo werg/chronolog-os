@@ -94,6 +94,21 @@ async function casBytes(cas, ref) {
 
 const resultPaths = ['/work/out.txt', '/work/err.txt', '/jobs/result.json']
 
+test('the v2 job runner refuses legacy profile identities without publishing outputs', async () => {
+  const session = await setupJobSession()
+  try {
+    const captured = await capture(session.app)
+    assert.equal(captured.invocation.runner.profile, 'wasi-proc-v2')
+    const node = await session.app.cas.get(casHash(captured.invocationRef), 'public')
+    const legacy = { ...captured.invocation, runner: { ...captured.invocation.runner, profile: 'wasi-proc-v1' } }
+    const legacyRef = `cas:sha256-${await session.app.cas.put(utf8(canonicalJobJson(legacy)), node.links, 'public')}`
+    const before = await snapshot(session.app, resultPaths)
+    await assert.rejects(executeWasmJob({ cas: session.app.cas, invocationRef: legacyRef }), /WASM_JOB_PROFILE_MISMATCH/)
+    assert.deepEqual(await snapshot(session.app, resultPaths), before)
+    await assert.rejects(capture(session.app, { packageManifest: { ...manifest, profile: 'wasi-proc-v1' } }), /WASM_JOB_PACKAGE_MISMATCH/)
+  } finally { await session.app.close() }
+})
+
 test('a real C job publishes one atomic result and a fresh peer reexecutes its complete CAS closure', async () => {
   const session = await setupJobSession()
   const { app, host, identity, genesis } = session
@@ -117,7 +132,7 @@ test('a real C job publishes one atomic result and a fresh peer reexecutes its c
     assert.deepEqual(verified.receipt, executed.receipt)
     const standard = await evaluateDerivation({
       cas: app.cas, drvRefOrHash: executed.receipt.derivationRef,
-      runners: { 'wasi-proc-v1': { '*': createWasiProcessRunner() } },
+      runners: { 'wasi-proc-v2': { '*': createWasiProcessRunner() } },
     })
     assert.equal(standard.outputRef, executed.receipt.outputRef, 'ordinary upstream derivation evaluation reproduces the OS result')
     const result = await readWasiProcessResultNode(app.cas, standard.outputRef, 'public')
@@ -412,7 +427,7 @@ test('a different valid standard derivation cannot replace the captured invocati
     }, 'public')
     const evaluated = await evaluateDerivation({
       cas: app.cas, drvRefOrHash: changed.ref,
-      runners: { 'wasi-proc-v1': { '*': createWasiProcessRunner() } },
+      runners: { 'wasi-proc-v2': { '*': createWasiProcessRunner() } },
     })
     assert.equal(evaluated.outputRef, executed.receipt.outputRef, 'this C command does not observe the changed random seed')
     const forged = { ...executed.receipt, derivationRef: changed.ref }

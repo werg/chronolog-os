@@ -1,5 +1,6 @@
 //! Install a direct-Wasm program as an ordinary reducer and author commands on its topic.
 import { readFileSync } from 'node:fs'
+import { computeFactId, computeIntentId, verifySignedFact } from '@chronolog/kernel'
 import {
   WASI_PROCESS_DESCRIPTOR_FORMAT, WASI_PROCESS_PROFILE, putWasiProcessDescriptor,
   seedStandardPackages,
@@ -108,8 +109,11 @@ export async function bindWasmCommand(app, { name, wasmBytes, domain = 'os', dri
  * operationId has the application's durable first-write-wins retry semantics on this device:
  * retry in the original public domain to retrieve the stored command, even if its name or
  * supplied arguments changed. Results are read by that exact signed fact after settlement and
- * verification. An accepted non-Wasm operation returns wasm:operation_mismatch. The reducer
- * retains 32 results; an older successful retry returns wasm:result_unavailable without authoring again.
+ * verification. A checkpoint rebase discards per-fact outcomes. For a compacted operation,
+ * the retained signed fact and its exact final result must agree; missing evidence returns
+ * wasm:operation_unknown because acceptance and rejection can no longer be distinguished.
+ * A non-Wasm operation returns wasm:operation_mismatch. The reducer retains 32 results;
+ * a known accepted operation whose result was evicted returns wasm:result_unavailable.
  * Pure execution may repeat during independent verification or replay of the original fact.
  * signal can stop waiting for settlement; it does not cancel an already authored command.
  */
@@ -139,28 +143,49 @@ export async function runWasmCommand(app, {
   await app.sync()
   const identity = { operationId: operation.operationId, factId: operation.id }
   if (signal?.aborted) throw new Error('ABORTED')
-  let final = await operation.finalized({ signal })
-  if (final.outcome === 'rejected') return { ...identity, result: null, code: final.rejectionCode ?? 'wasm:rejected' }
-  // The operation ID belongs to the original stored write, including its program. Older
-  // metadata may have been compacted; retain the requested topic for the bounded result lookup.
-  let resultTopic = topic
-  const settled = app.session.settledCommand(domain, operation.id)
-  if (settled !== undefined) {
-    const original = settled.parts.find(part => part.kind === 'command')
-    if (original?.command !== 'run' || typeof original.topic !== 'string' ||
-        !original.topic.startsWith('wasm/') || !NAME.test(original.topic.slice(5))) {
-      return { ...identity, result: null, code: 'wasm:operation_mismatch' }
-    }
-    resultTopic = original.topic
+  // Checkpoints preserve the settled IDs known to this device, but omit their per-fact
+  // outcomes. finalized() cannot resolve for those earlier facts. Never skip it for a
+  // provisional write or for a settled command that the current fold can still verify.
+  let parts = app.session.settledCommand(domain, operation.id)?.parts
+  const compacted = parts === undefined && app.session.checkpointBaseOf(domain) !== undefined &&
+    app.session.isSettled(domain, operation.id)
+  if (!compacted) {
+    const final = await operation.finalized({ signal })
+    if (final.outcome === 'rejected') return { ...identity, result: null, code: final.rejectionCode ?? 'wasm:rejected' }
+    parts ??= app.session.settledCommand(domain, operation.id)?.parts
   }
+  const unknown = { ...identity, result: null, code: 'wasm:operation_unknown' }
+  let retained
+  if (parts === undefined) {
+    try {
+      const history = await app.exportHistory({ factIds: [operation.id] })
+      retained = history.facts.find(({ domain: held, fact }) => held === domain &&
+        verifySignedFact(fact) && computeFactId(fact) === operation.id)?.fact
+    } catch (error) {
+      if (error?.code !== 'LOG_HISTORY_NOT_HELD') throw error
+    }
+    if (signal?.aborted) throw new Error('ABORTED')
+    if (retained === undefined) return unknown
+    parts = retained.parts
+  }
+  const original = parts.find(part => part.kind === 'command')
+  if (original?.command !== 'run' || typeof original.topic !== 'string' ||
+      !original.topic.startsWith('wasm/') || !NAME.test(original.topic.slice(5))) {
+    return { ...identity, result: null, code: 'wasm:operation_mismatch' }
+  }
+  const resultTopic = original.topic
   // A final query verifies any trusted claims before releasing their outputs. Verification can
   // overturn a claim and refold this command, so inspect its settled outcome again afterwards.
   const read = await app.session.queryFinal(domain, resultTopic, { query: 'result', factId: operation.id })
   if (signal?.aborted) throw new Error('ABORTED')
-  final = await operation.finalized({ signal })
-  if (final.outcome === 'rejected') return { ...identity, result: null, code: final.rejectionCode ?? 'wasm:rejected' }
+  if (!compacted) {
+    const final = await operation.finalized({ signal })
+    if (final.outcome === 'rejected') return { ...identity, result: null, code: final.rejectionCode ?? 'wasm:rejected' }
+  }
   if (read.kind !== 'final') return { ...identity, result: null, code: 'wasm:pending', reason: read.reason }
   const found = read.value
+  if (compacted && (found?.factId !== operation.id || found.opId !== computeIntentId(retained) ||
+      found.author !== Buffer.from(retained.author).toString('hex'))) return unknown
   return found === null
     ? { ...identity, result: null, code: 'wasm:result_unavailable' }
     : { ...identity, intentId: found.opId, result: found.result }

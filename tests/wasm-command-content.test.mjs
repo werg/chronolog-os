@@ -149,3 +149,22 @@ test('portable content: guest paths reject aliases, traversal and invalid refere
   }
   for (const value of ['hash', 'cas:sha256-' + 'A'.repeat(64), 'cas:sha256-' + '1'.repeat(63), null]) invalid(() => contentHash(value))
 })
+
+test('portable content: tree paths share the upstream 512-unit boundary before publication', async () => {
+  const cas = makeCas()
+  const blob = await putBlobDag(cas, Uint8Array.of(42), 'public')
+  const accepted = 'a'.repeat(255) + '/' + 'b'.repeat(254) + '/c'
+  const refused = 'a'.repeat(255) + '/' + 'b'.repeat(255) + '/c'
+  assert.equal(accepted.length, 512)
+  assert.equal(refused.length, 513)
+  const codec = content(cas, { maxBytes: 0, maxFiles: 1 })
+  const treeRef = codec.putTree({ [accepted]: ref(blob.hash) })
+  const tree = cas.getSync(contentHash(treeRef), 'public')
+  assert.deepEqual(decodeTreeNode(tree.bytes).entries, { [accepted]: ref(blob.hash) })
+  let writes = 0
+  const checked = createReducerContent({ get() { throw new Error('unexpected read') },
+    put() { writes++; throw new Error('unexpected write') } }, { maxBytes: 0, maxFiles: 1 })
+  invalid(() => checked.putTree({ [refused]: ref(blob.hash) }))
+  assert.equal(writes, 0)
+  assert.throws(() => encodeTreeNode({ format: 'chronolog-tree/v1', entries: { [refused]: ref(blob.hash) } }))
+})

@@ -29,7 +29,7 @@ writes. The native reducer is the application, not an external controller that
 copies a host-produced machine image into state.
 
 The [direct-Wasm command reducer](NATIVE_REDUCERS.md) brings the existing
-`wasi-proc-v1` execution profile onto this same path. It reads ordered input
+`wasi-proc-v2` execution profile onto this same path. It reads ordered input
 files, calls a pinned descriptor, and stages its selected outputs for the same
 atomic fact. Chronolog's derivation table, claim policy and verification barriers
 remain authoritative. The original captured-job API remains useful for explicit
@@ -198,7 +198,7 @@ The first version deliberately supports public VFS topics. It rejects private
 labels rather than promoting confidential input hashes to public CAS. Encrypted
 job graphs require a separate scoped-input and salted-derivation implementation.
 
-Execution uses the standard `wasi-proc-v1` derivation adapter and its canonical
+Execution uses the standard `wasi-proc-v2` derivation adapter and its canonical
 sovereign bytecode-metered runner. Receipts link both the standard derivation and
 its structured result; the OS verifies those identities against the captured
 invocation. There is no
@@ -780,7 +780,7 @@ Remaining work stays ahead of completed experiments, in descending uncertainty:
 - [x] Keep OS components and build recipes in this monorepo.
 - [x] Build a genuine reproducible C/wasi-libc application with provenance.
 - [x] Capture immutable public VFS inputs and bind the complete invocation.
-- [x] Run standard deterministic `wasi-proc-v1` derivations with resource limits.
+- [x] Run standard deterministic `wasi-proc-v2` derivations with resource limits.
 - [x] Independently replay receipts and reject substituted/forged results.
 - [x] Atomically publish guarded outputs and a retained receipt, with safe retries.
 - [x] Integrate explicit accepted-publication effect release with host policy.

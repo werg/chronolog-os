@@ -56,7 +56,7 @@ try {
   const output = await peer.query('vfs', { query: 'readRange', arguments: { path: '/work/output' } })
   process.stdout.write(Buffer.from(output.base64, 'base64'))
   process.stderr.write(JSON.stringify({
-    topic: 'wasm/filter', profile: 'wasi-proc-v1',
+    topic: 'wasm/filter', profile: 'wasi-proc-v2',
     operationId: invocation.operationId, exitCode: invocation.result.exitCode,
     derivationRef: invocation.result.derivationRef, resultRef: invocation.result.resultRef,
     wasmOps: invocation.result.usage.wasmOps, coldReplicaAgrees: true,
