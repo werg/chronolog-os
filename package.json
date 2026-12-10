@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "description": "Linux-on-Chronolog: deterministic P2P CRDT RV64GC/RV32IMA/AArch64 + WASI-Proc-v1 OS built purely as an external consumer of @chronolog/*",
+  "description": "Native Chronolog OS reducers with deterministic RV64GC/RV32IMA/AArch64 machines, WASI-Proc-v2 commands, and direct-Wasm Linux continuation experiments",
   "scripts": {
     "build:riscv": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --target wasm32-unknown-unknown --manifest-path packages/riscv-core/reactor/Cargo.toml",
     "build:core": "npm run build:riscv",
@@ -24,7 +24,10 @@
     "test": "node --test tests/*.test.mjs",
     "test:chaos": "node --test tests/vfs-crdt-chaos.test.mjs",
     "chronolog:pin": "node scripts/chronolog-pin.mjs",
-    "chronolog:check": "node scripts/chronolog-pin.mjs --check"
+    "chronolog:check": "node scripts/chronolog-pin.mjs --check",
+    "test:wasm-commands": "node --test tests/wasm-command-*.test.mjs",
+    "demo:wasm-command": "node scripts/wasm-command-demo.mjs",
+    "test:native-checkpoints": "node --test tests/native-snapshot-admission.test.mjs tests/native-lifetimes.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-frontiers.test.mjs tests/native-gate-evidence.test.mjs tests/native-reentry-reducer.test.mjs"
   },
   "dependencies": {
     "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-gf82657fb.tgz",

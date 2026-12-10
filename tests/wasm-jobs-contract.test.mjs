@@ -87,6 +87,28 @@ test('invalid program identity, ambiguous paths, unsupported imports and unsafe 
   } finally { await app.close() }
 })
 
+test('capture enforces byte limits for drive paths and the CAS tree limit for guest names', async () => {
+  const { app } = await createOsTestSession()
+  let captured
+  try {
+    const segment = '🙂'.repeat(63) + 'abc' // 255 UTF-8 bytes
+    const drive = ('/' + segment).repeat(4) // 1024 bytes including the first slash
+    const guest = ['a'.repeat(255), 'b'.repeat(254), 'c'].join('/') // 512 UTF-16 code units
+    const output = (name, path) => options(app, { outputs: { files: { [name]: path } } })
+    captured = await captureWasmJob(output(guest, drive))
+    assert.equal(captured.invocation.publication.outputs.files[guest], drive)
+    for (const [name, path] of [
+      [guest + 'x', drive], [segment + 'x', drive], ['\ud800', drive],
+      [guest, drive.slice(0, -1) + '/x'], [guest, '/' + segment + 'x'], [guest, '/\udfff'],
+    ]) {
+      await assert.rejects(captureWasmJob(output(name, path)), /WASM_JOB_INVALID_PATH/u)
+    }
+  } finally {
+    await captured?.release()
+    await app.close()
+  }
+})
+
 test('hard fuel and output limits cannot produce a receipt or change the log', async () => {
   const { app } = await createOsTestSession()
   const captures = []

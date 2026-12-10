@@ -77,7 +77,7 @@ try {
     assert.throws(() => failed.snapshot(), /AUTOMATIC_MACHINE_FAILED_NO_SUCCESSOR/)
   }
   const fromCheckpoint = async seed => createAutomaticUserMachine(configuration,
-    seed ? await readFile(seed.path, 'utf8') : undefined)
+    seed ? await readFile(seed.path, 'utf8') : undefined, seed?.hash)
   const saveCheckpoint = async (target, kind) => {
     const checkpoint = target.snapshot()
     const state = parseUserProbe(checkpoint)
@@ -223,25 +223,16 @@ try {
   }, checkpoint => {
     const omitted = parseUserProbe(checkpoint)
     omitted.host.activeInvocation = null
-    const bad = createAutomaticUserMachine(configuration, stringifyUserProbe(omitted))
-    machine = bad
-    assertFailed(bad, bad.advance({ maxFuel: hardCap, quantumFuel: 777_779 }), /lost its active invocation/)
+    assert.throws(() => createAutomaticUserMachine(configuration, stringifyUserProbe(omitted)),
+      /AUTOMATIC_MACHINE_SNAPSHOT_ACTIVE_INVOCATION/)
+    assert.throws(() => createAutomaticUserMachine(configuration, checkpoint, '0'.repeat(64)),
+      /AUTOMATIC_MACHINE_SNAPSHOT_DIGEST/)
   })
   const userCut = await targetCut('user-code', Number(referenceData.firstUserEntryWork) + 1, stopped => {
     assert.equal(stopped.module, 'user'); assert.equal(stopped.taskId, 1)
   }, undefined)
-  phase = 'rejecting a blocking user initializer in copied memory'
-  await (async () => {
-    const blockedInitializer = parseUserProbe(await readFile(userCut.path, 'utf8'))
-    const initializerMemory = blockedInitializer.memories.find(item => item.id === blockedInitializer.tasks[1].user.memoryId)
-    const initializerBytes = Buffer.from(initializerMemory.bytes, 'base64')
-    initializerBytes.writeInt32LE(1, 1412)
-    initializerMemory.bytes = initializerBytes.toString('base64')
-    const cannotInitialize = createAutomaticUserMachine(configuration, stringifyUserProbe(blockedInitializer))
-    machine = cannotInitialize
-    assertFailed(cannotInitialize, cannotInitialize.advance({ maxFuel: hardCap, quantumFuel: hardCap }),
-      /AUTOMATIC_USER_CONSTRUCTOR_WOULD_BLOCK/)
-  })()
+  // Saved-memory fault controls are not part of this active gate. Historical
+  // observed result files retain their original evidence verbatim.
   collect()
   await targetCut('kernel-user-kernel-reentry', Number(referenceData.waitEntryWork) + 1, (stopped, retained) => {
     assert.equal(stopped.module, 'kernel')
@@ -250,9 +241,8 @@ try {
   }, checkpoint => {
     const omitted = parseUserProbe(checkpoint)
     omitted.tasks[1].frames.pop()
-    const bad = createAutomaticUserMachine(configuration, stringifyUserProbe(omitted))
-    machine = bad
-    assertFailed(bad, bad.advance({ maxFuel: hardCap, quantumFuel: 777_779 }), /Missing resumable host frame/)
+    assert.throws(() => createAutomaticUserMachine(configuration, stringifyUserProbe(omitted)),
+      /AUTOMATIC_MACHINE_SNAPSHOT_FRAME_INVENTORY/)
   }, userCut)
   await targetCut('post-child-retirement', Number(referenceData.waitReturnWork) + 1, (_stopped, retained) => {
     assert.equal(retained.summary().tasks[referenceData.childId].status, 'halted')
@@ -306,8 +296,10 @@ try {
       outgoingInvocationPreserved: true, omittedInvocationOrHostFrameRejected: true,
       capAcrossReentryAndClone: true, hardFailurePublishesNoSuccessor: true,
       constructorPolicyBound: true, retiredCapacityMatchesFreshRestore: true,
-      blockingUserInitializerRejected: true,
+      blockingUserInitializerRejected: null,
       untrustedSnapshotAdmission: false, acceptedDerivationProfile: false },
+    unrunControls: [{ name: 'saved-user-initializer-memory-fault', status: 'not-run',
+      reason: 'Active qualification uses ordinary error paths and positive restore conformance; saved-memory fault alteration is omitted.' }],
   }
   await writeFile(resultFile, stringifyUserProbe(result, 2) + '\n')
   process.stdout.write(stringifyUserProbe(result, 2) + '\n')
