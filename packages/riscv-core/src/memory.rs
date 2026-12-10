@@ -29,6 +29,17 @@ extern "C" {
     fn chronolog_pages_close(handle: i32) -> i32;
 }
 
+/// Native host callbacks mirroring `chronolog_pages` imports so the Cranelift JIT jet uses the
+/// exact same `MerklePageFile` demand-paging, `PAGE_MISSING`, and fuel metering as `reactor.wasm`.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug)]
+pub struct NativePagesHost {
+    pub ctx: *mut core::ffi::c_void,
+    pub read: unsafe extern "C" fn(ctx: *mut core::ffi::c_void, offset: i32, dest_ptr: *mut u8, length: i32) -> i32,
+    pub write: unsafe extern "C" fn(ctx: *mut core::ffi::c_void, offset: i32, src_ptr: *const u8, length: i32) -> i32,
+    pub commit: unsafe extern "C" fn(ctx: *mut core::ffi::c_void, out_hash_ptr: *mut u8) -> i32,
+}
+
 #[derive(Clone, Debug)]
 pub struct PagedMemory {
     pub ram_size: u64,
@@ -41,8 +52,10 @@ pub struct PagedMemory {
     allocated_count: usize,
     /// Bumped whenever dirty bits are cleared or pages are replaced, so cached TLB host pointers re-mark dirty safely.
     pub write_epoch: u32,
-    /// Optional `chronolog_pages` host handle (active on `wasm32` when page-backed).
+    /// Optional `chronolog_pages` host handle (active on `wasm32`, or `Some(1)` when `native_pages` is attached).
     pages_handle: Option<i32>,
+    #[cfg(not(target_arch = "wasm32"))]
+    native_pages: Option<NativePagesHost>,
     /// A page the host did not hold when an access needed it (`chronolog_pages_read` answered
     /// `PAGE_MISSING`). The access failed without changing anything; the machine stops so the host
     /// can fetch the page and resume. The host clears it before each call.
@@ -92,6 +105,8 @@ impl PagedMemory {
             allocated_count: 0,
             write_epoch: 1,
             pages_handle: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            native_pages: None,
             missing: None,
             probing: false,
         }
@@ -130,6 +145,21 @@ impl PagedMemory {
         Err("CHRONOLOG_PAGES_WASM_ONLY")
     }
 
+    /// Attach a native `chronolog_pages` callback host (used by the Cranelift JIT N-API jet).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn attach_native_pages(&mut self, host: NativePagesHost) {
+        self.native_pages = Some(host);
+        self.pages_handle = Some(1);
+    }
+
+    /// Update the per-call context pointer for `native_pages` callbacks.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_native_pages_ctx(&mut self, ctx: *mut core::ffi::c_void) {
+        if let Some(ref mut host) = self.native_pages {
+            host.ctx = ctx;
+        }
+    }
+
     /// Flush only dirty 64 KiB pages into `chronolog_pages` and return the 64-byte Merkle root hex.
     #[cfg(target_arch = "wasm32")]
     pub fn commit_chronolog_pages(&mut self) -> Result<Option<[u8; 64]>, &'static str> {
@@ -163,7 +193,30 @@ impl PagedMemory {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn commit_chronolog_pages(&mut self) -> Result<Option<[u8; 64]>, &'static str> {
-        Ok(None)
+        let Some(host) = self.native_pages else {
+            return Ok(None);
+        };
+        let dirty = self.dirty_page_indices();
+        for p_idx in dirty {
+            if let Some(page) = self.pages.get(p_idx as usize).and_then(|o| o.as_deref()) {
+                let offset = (p_idx as i32)
+                    .checked_mul(PAGE_SIZE as i32)
+                    .ok_or("PAGE_OFFSET_OVERFLOW")?;
+                let rc = unsafe { (host.write)(host.ctx, offset, page.as_ptr(), PAGE_SIZE as i32) };
+                if rc < 0 {
+                    return Err("CHRONOLOG_PAGES_WRITE_FAILED");
+                }
+            }
+        }
+        let mut root_buf = [0u8; 64];
+        let len = unsafe { (host.commit)(host.ctx, root_buf.as_mut_ptr()) };
+        if len != 64 {
+            return Err("CHRONOLOG_PAGES_COMMIT_FAILED");
+        }
+        self.clear_dirty();
+        self.pages_handle = None;
+        self.native_pages = None;
+        Ok(Some(root_buf))
     }
 
     #[inline(always)]
@@ -200,6 +253,19 @@ impl PagedMemory {
                 let rc = unsafe {
                     chronolog_pages_read(h, offset, buf.as_mut_ptr(), PAGE_SIZE as i32)
                 };
+                if rc == PAGE_MISSING {
+                    self.missing = Some(p_idx as u32);
+                    return false;
+                }
+                if rc < 0 {
+                    buf.fill(0);
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(host) = self.native_pages {
+            if let Some(offset) = (p_idx as i32).checked_mul(PAGE_SIZE as i32) {
+                let rc = unsafe { (host.read)(host.ctx, offset, buf.as_mut_ptr(), PAGE_SIZE as i32) };
                 if rc == PAGE_MISSING {
                     self.missing = Some(p_idx as u32);
                     return false;

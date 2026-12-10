@@ -1813,6 +1813,8 @@ impl RiscvMachine {
                             let paddr = self.bb_cache[slot].tag_paddr;
                             let mode_u8 = self.bb_cache[slot].tag_mode;
                             let region = self.collect_superblock(entry_pc, paddr);
+                            // A superblock cut short by a missing page is only shorter; clear any speculative miss
+                            self.mem.missing = None;
                             let eng = self.jit.get_or_insert_with(crate::jit::JitEngine::new);
                             if eng.is_enabled() && !region.is_empty() {
                                 match eng.compile_superblock(&region, paddr, mode_u8) {
