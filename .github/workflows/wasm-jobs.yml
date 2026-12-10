@@ -20,7 +20,7 @@ jobs:
       - run: npm run test:wasm-jobs
       - run: npm run demo:wasm-job -- --mode count --text 'hello direct Wasm'
       - run: npm run test:wasm-commands
-      - run: node --test tests/machine-drive-reads.test.mjs
+      - run: node --test tests/machine-drive-reads.test.mjs tests/live-machine-retry.test.mjs
       - run: node --test tests/native-auto-state.test.mjs tests/native-linux-step-state.test.mjs
       - run: node --test tests/os-builtins.test.mjs tests/sql-db.test.mjs
       - run: npm run demo:wasm-command -- --mode count --text 'hello reducer Wasm'
@@ -39,7 +39,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run chronolog:check
-      - name: Build the native and WASI interpreters from the same lockfile
+      - name: Build the native and WASI interpreters and the Wasm reactor
         working-directory: packages/riscv-core
         run: |
           rustup target add wasm32-wasip1 wasm32-unknown-unknown
@@ -54,4 +54,4 @@ jobs:
           tests/auth-flow.test.mjs tests/checkpoint-soundness.test.mjs
           tests/checkpoint-transfer-chaos.test.mjs tests/determinism.test.mjs
           tests/milestone3-posix-snapshot.test.mjs tests/p2p-crdt.test.mjs
-          tests/persistent-jet.test.mjs tests/recurring-page-fault.test.mjs tests/timers-sleep.test.mjs
+          tests/persistent-jet.test.mjs tests/recurring-page-fault.test.mjs tests/reactor-resume.test.mjs tests/timers-sleep.test.mjs

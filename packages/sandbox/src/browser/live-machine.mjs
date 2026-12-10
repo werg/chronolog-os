@@ -14,7 +14,7 @@
 //! `node:crypto`, see `bundle.mjs`) as well as in Node.
 
 import { MerklePageFile } from '@chronolog/records'
-import { ReactorMachine, preloadRamTree } from '../../../riscv-core/ts/reactor-machine.mjs'
+import { DevicePageMissing, ReactorMachine, preloadRamTree } from '../../../riscv-core/ts/reactor-machine.mjs'
 import { Virtio9pVfsBridge } from '../../../virtio-9p/src/bridge.mjs'
 import { USERS_SCRIPT } from '../../../vm/src/machine-host/run.mjs'
 import { VsockHostMux } from '../vsock-mux.mjs'
@@ -169,9 +169,14 @@ export class LiveMachine {
     this.cas = heldCas(casBase, this.nodes)
     const file = new MerklePageFile({ dbRoot: snapRoot, cas: this.cas, partition: 'public', pageSize: PAGE_SIZE, onMissingCas: h => { throw new Error(`LIVE_MACHINE_SNAPSHOT_MISSING:${h}`) } })
     const snapshot = file.readRange(0, file.byteLength)
+    // Opening a page file reads its manifest synchronously, before a step can fault.
+    const ramRoot = bare(this.image.ramRoot)
+    if (this.state !== 'restoring') return
+    if (ramRoot) await this._fetch(ramRoot)
+    if (this.state !== 'restoring') return
     this.m = new ReactorMachine({
       cas: this.cas,
-      ramRoot: bare(this.image.ramRoot),
+      ramRoot,
       snapshot,
       profile: this.image.profile ?? 1,
       ramSize: this.image.ramSize ?? 256 * 1024 * 1024,
@@ -214,15 +219,31 @@ export class LiveMachine {
     if (out.length > 0) this.onOutput?.(concat(out))
   }
 
+  /** Retry only delivery to guest memory. The bridge may already have signed a drive write. */
+  async _deliver(send) {
+    while (this.state === 'running') {
+      try {
+        send()
+        return true
+      } catch (error) {
+        if (!(error instanceof DevicePageMissing) || this.nodes.has(error.hash)) throw error
+        await this._fetch(error.hash)
+      }
+    }
+    return false
+  }
+
   /** One slice, resumed across page faults: the stop the slice ended on. */
   async _slice(advanceMtime) {
     const start = this.m.x.cm_cycles()
     let res = this.m.step({ maxCycles: SLICE_CYCLES, advanceMtime })
     while (res.stop.kind === 'pageMissing') {
-      await this._fetch(res.stop.hash)
       const used = res.mcycle - start
-      const left = BigInt(SLICE_CYCLES) > used ? BigInt(SLICE_CYCLES) - used : 1n
-      res = this.m.resume({ maxCycles: left })
+      if (used < 0n || used >= BigInt(SLICE_CYCLES)) throw new Error('LIVE_MACHINE_INVALID_CYCLE_COUNT')
+      if (!res.stop.hash || this.nodes.has(res.stop.hash)) throw new Error('LIVE_MACHINE_STALLED_PAGE_FAULT')
+      await this._fetch(res.stop.hash)
+      if (this.state !== 'running') return null
+      res = this.m.resume({ maxCycles: BigInt(SLICE_CYCLES) - used })
     }
     this.usage.cycles = res.mcycle
     return res
@@ -234,7 +255,12 @@ export class LiveMachine {
     let last = null
     try {
       while (this.state === 'running') {
-        while (this._rx.length > 0) this.m.vsockPushRx(this._rx.shift())
+        while (this._rx.length > 0) {
+          const packet = this._rx[0]
+          if (!await this._deliver(() => this.m.vsockPushRx(packet))) return
+          this._rx.shift()
+        }
+        if (this.state !== 'running') return
         if (this._input.length > 0) { this.m.pushConsole(concat(this._input)); this._input = [] }
         let advanceMtime = 0n
         if (last?.stop.kind === 'wfi') {
@@ -242,12 +268,13 @@ export class LiveMachine {
           advanceMtime = target && target > last.mtime ? target : last.mtime + 50_000n
         }
         const res = await this._slice(advanceMtime)
+        if (this.state !== 'running') return
         last = res
         this._emitOutput()
         const kind = res.stop.kind
         if (kind === 'virtioMmio9p') {
           const resp = await this.bridge.handleFrame(this.m.read9pRequest())
-          this.m.complete9p(resp)
+          if (!await this._deliver(() => this.m.complete9p(resp))) return
           last = null
           continue
         }
@@ -277,6 +304,7 @@ export class LiveMachine {
         await sleep(0)
       }
     } catch (error) {
+      if (this.state === 'closed') return
       this.fault = error
       this._setState('faulted', String(error?.message ?? error))
     } finally {
