@@ -20,7 +20,22 @@ chronolog_proc imports, including the original JS errors used for CAS faults.
 It handles Preview 1 integer imports. Unsupported shapes fall back to the
 portable engine. Asyncify continuations stay on the canonical path.
 
+For reuse across Node restarts, point `CHRONOLOG_WASI_CACHE_DIR` at an
+existing absolute directory controlled by the service account. Set it before
+the first execution. The engine checks for an actual directory with no group
+or other access on Unix. An unset variable leaves persistent caching off.
+
+```sh
+install -d -m 700 "$HOME/.cache/chronolog-wasmtime"
+export CHRONOLOG_WASI_CACHE_DIR="$HOME/.cache/chronolog-wasmtime"
+```
+
+Wasmtime manages compiled code compatibility for this directory. Keep it
+private to the trusted host. Never populate it from user-supplied files,
+mirrors or guest storage. A cross-process integration test starts two Node
+processes against a fresh cache and checks a cold miss followed by a hit,
+both audited against canonical execution.
+
 The current bridge copies guest memory on host calls. Expect overhead for
-large memories and I/O-heavy programs. This package has no persistent native
-code cache or published prebuilt binaries yet. Benchmark each workload before
-reducing audit sampling.
+large memories and I/O-heavy programs. This package has no published
+prebuilt binaries yet. Benchmark each workload before reducing audit sampling.
