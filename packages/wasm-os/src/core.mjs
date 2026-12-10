@@ -24,9 +24,22 @@ export async function signCoreLock(app, { preset, versions, topic = 'packages' }
   return { ...body, signature: Buffer.from(signMLDSA65Sync(app.identity.signingSeed, signingBytes(body))).toString('hex') }
 }
 
-async function resolve(app, manifest, topic, cas) {
+async function resolve(app, manifest, topic, cas, mirror) {
+  // A metadata-only registry replica can still serve a trusted preset.
+  // The channel resolver checks publisher and revocation before requesting
+  // bytes. ensurePackages verifies the bytes of every node against its hash.
+  const sourceCas = mirror ? {
+    async getRaw(hash, partition) {
+      if (partition !== 'public') throw new Error('CORE_PUBLIC_NODE_REQUIRED')
+      const local = await app.cas.getRaw(hash, partition)
+      if (local) return local
+      const node = await mirror.fetchNode(hash)
+      if (!node || node.hash !== hash) throw new Error('CORE_MIRROR_NODE_MISSING')
+      return node.bytes
+    },
+  } : app.cas
   const source = {
-    logId: app.logId, cas: app.cas,
+    logId: app.logId, cas: sourceCas,
     sync: () => app.sync(),
     async query(name, query) {
       const view = await app.session.queryFinal(app.session.domainOfTopic(name), name, query)
@@ -49,10 +62,10 @@ export function verifyCoreLock(signed, { publisher, logId, preset, topic = 'pack
 }
 
 /** Recheck revocation and release refs at use time, even on local CAS hits. */
-export async function resolveCoreLock(signed, { app, cas, publisher, logId, preset, topic = 'packages' }) {
+export async function resolveCoreLock(signed, { app, cas, mirror, publisher, logId, preset, topic = 'packages' }) {
   const { manifest, lock } = verifyCoreLock(structuredClone(signed), { publisher, logId, preset, topic })
   if (app.logId !== logId) throw new Error('CORE_LOG_MISMATCH')
-  const actual = { ...await resolve(app, manifest, topic, cas), corePreset: preset }
+  const actual = { ...await resolve(app, manifest, topic, cas, mirror), corePreset: preset }
   if (encode(lock) !== encode(actual)) throw new Error('CORE_GRAPH_CHANGED')
   return actual
 }

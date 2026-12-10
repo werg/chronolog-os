@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/peer-session/kernel'
+import { createBytesStoreCasMirrorStore, createCasMirrorClient, createCasMirrorHandler } from '@chronolog/peer-session/mirror'
 import { presets, publishCore } from '../packages/core/publish.mjs'
 import { putWasiToolPackage, createPackageRegistry } from '../packages/wasm-os/src/registry.mjs'
 import { resolveCoreLock, verifyCoreLock } from '../packages/wasm-os/src/core.mjs'
@@ -31,6 +32,17 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   }
   await assert.rejects(publishCore(app, { releases }), /CORE_PACKAGE_MISSING/)
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const handler = createCasMirrorHandler({
+    store: createBytesStoreCasMirrorStore(new MemoryBytesStore()), allowWrites: true,
+  })
+  let downloads = 0
+  const client = createCasMirrorClient('https://mirror.example', {
+    fetch(url, init) {
+      const request = new Request(url, init)
+      if (request.method === 'GET') downloads++
+      return handler(request)
+    },
+  })
   const seen = new Set()
   const mirror = { async pushSubgraph(root, nodes) {
     assert.equal(root, nodes[0].hash)
@@ -39,7 +51,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
       seen.add(hash)
       await cas.putRaw(hash, bytes, 'public')
     }
-    return true
+    return client.pushSubgraph(root, nodes)
   } }
   const { locks, published } = await publishCore(app, { releases, mirror, selected: ['web'] })
   assert.deepEqual(published, presets.web)
@@ -47,6 +59,18 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   assert.ok(await cas.get(parseCasRef(locks.web.lock.packages.js.ref), 'public'))
   assert.deepEqual((await publishCore(app, { releases, selected: ['web'] })).published, [])
   const core = { app, locks, publisher: app.publicKeyHex, logId: app.logId, preset: 'web' }
+  const empty = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const replica = {
+    ...core, cas: empty(), mirror: client,
+    app: { session: app.session, logId: app.logId, cas: empty(), sync: () => app.sync() },
+  }
+  await assert.rejects(resolveCoreLock(locks.web, {
+    ...replica, cas: empty(), mirror: { fetchNode: async hash => ({ hash, bytes: new Uint8Array([0]) }) },
+  }), /HASH|DIGEST|MISMATCH/)
+  assert.deepEqual(await resolveCoreLock(locks.web, replica), locks.web.lock)
+  assert.equal(downloads, seen.size)
+  assert.deepEqual(await resolveCoreLock(locks.web, replica), locks.web.lock)
+  assert.equal(downloads, seen.size)
   assert.throws(() => verifyCoreLock(locks.web, { ...core, logId: 'elsewhere' }), /UNTRUSTED/)
   const changed = structuredClone(locks.web)
   delete changed.lock.packages.jq
