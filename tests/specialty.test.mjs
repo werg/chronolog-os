@@ -35,7 +35,7 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
     assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
     await app.sync()
     const name = 'dev'
-    await createOs(app, { name })
+    await createOs(app, { name, maxFuel: pkgName === 'typst' ? 2_000_000_000 : undefined })
     const root = new URL('./' + pkgName + '-lib/', path)
     const libFiles = existsSync(root) ? Object.fromEntries(readdirSync(root, { recursive: true, withFileTypes: true })
       .filter(item => item.isFile()).map(item => {
