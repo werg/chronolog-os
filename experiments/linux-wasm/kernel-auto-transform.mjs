@@ -5,8 +5,6 @@ import { createHash } from 'node:crypto'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { bindSignalReentryFixture, signalReentryPins } from './kernel-signal-reentry-binding.mjs'
-import { bindExecReentryFixture, execReentryPins } from './kernel-exec-reentry-binding.mjs'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const pins = {
@@ -127,8 +125,7 @@ const limits = {
 export async function prepareAutomaticUserProbe(work, binaryenPath, compilerPath, {
   cacheOnly = false, fixture = 'native-user',
 } = {}) {
-  assert.ok(['native-user', 'logical-preemption', 'private-preemption', 'signal-reentry', 'exec-reentry'].includes(fixture),
-    'Unknown audited native fixture')
+  assert.ok(['native-user', 'logical-preemption', 'private-preemption'].includes(fixture), 'Unknown audited native fixture')
   work = resolve(work)
   binaryenPath = resolve(binaryenPath)
   compilerPath = resolve(compilerPath)
@@ -139,14 +136,11 @@ export async function prepareAutomaticUserProbe(work, binaryenPath, compilerPath
     kernel: new Uint8Array(await readFile(join(work, 'kernel-build/vmlinux.wasm'))),
     user: new Uint8Array(await readFile(join(work, 'probe.wasm'))),
     initcpio: new Uint8Array(await readFile(join(work, 'initramfs.cpio'))),
-    ...(fixture === 'exec-reentry' ? { replacement: new Uint8Array(await readFile(join(work, 'replacement.wasm'))) } : {}),
   }
-  const sourceHashes = fixture === 'native-user' ? pins : fixture === 'private-preemption' ? privatePreemptionPins
-    : fixture === 'signal-reentry' ? signalReentryPins : fixture === 'exec-reentry' ? execReentryPins : preemptionPins
+  const sourceHashes = fixture === 'native-user' ? pins : fixture === 'private-preemption' ? privatePreemptionPins : preemptionPins
   for (const [name, bytes] of Object.entries(source)) assert.equal(hash(bytes), sourceHashes[name], `Changed ${name} fixture requires a new audit`)
   const fixtureBinding = fixture === 'native-user' ? { name: fixture, userInitializerAddress: 1412 }
-    : fixture === 'signal-reentry' ? await bindSignalReentryFixture(work, source)
-      : fixture === 'exec-reentry' ? await bindExecReentryFixture(work, source) : await bindPreemptionFixture(work, source, fixture)
+    : await bindPreemptionFixture(work, source, fixture)
   const binaryenHash = hash(await readFile(binaryenPath))
   const recipeHash = hash(await readFile(fileURLToPath(import.meta.url)))
   const canonicalRoot = join(compilerRoot, 'packages/canonical/src')
@@ -176,7 +170,7 @@ export async function prepareAutomaticUserProbe(work, binaryenPath, compilerPath
     let compiler
     try { compiler = await import(pathToFileURL(compilerPath).href) } finally { await unregister() }
     const programs = {}
-    for (const name of ['kernel', 'user', ...(fixture === 'exec-reentry' ? ['replacement'] : [])]) {
+    for (const name of ['kernel', 'user']) {
       let module = binaryen.readBinary(source[name])
       module.setFeatures(binaryen.Features.All)
       if (name === 'kernel') {
@@ -232,12 +226,12 @@ export async function prepareAutomaticUserProbe(work, binaryenPath, compilerPath
       const normalizedHash = hash(normalized)
       await writeFile(join(work, `kernel-auto-${name}-normalized.wasm`), normalized)
       await writeFile(join(work, `kernel-auto-${name}-compile-options.json`), JSON.stringify({
-        expectedSourceHash: normalizedHash, originalGlobals: mutable, ...limits[name === 'replacement' ? 'user' : name],
+        expectedSourceHash: normalizedHash, originalGlobals: mutable, ...limits[name],
       }, null, 2) + '\n')
       let compiled
       try {
         compiled = await compiler.compilePinnedNativeWasmContinuation(normalized, {
-          expectedSourceHash: normalizedHash, originalGlobals: mutable, ...limits[name === 'replacement' ? 'user' : name],
+          expectedSourceHash: normalizedHash, originalGlobals: mutable, ...limits[name],
         }, { onStage: stage => process.stdout.write(`Preparing ${name}: ${stage}\n`) })
       } catch (error) { throw new Error(`Native ${name} compiler: ${String(error)}`, { cause: error }) }
       const { bytes, ...metadata } = compiled

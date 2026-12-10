@@ -77,7 +77,7 @@ try {
     assert.throws(() => failed.snapshot(), /AUTOMATIC_MACHINE_FAILED_NO_SUCCESSOR/)
   }
   const fromCheckpoint = async seed => createAutomaticUserMachine(configuration,
-    seed ? await readFile(seed.path, 'utf8') : undefined)
+    seed ? await readFile(seed.path, 'utf8') : undefined, seed?.hash)
   const saveCheckpoint = async (target, kind) => {
     const checkpoint = target.snapshot()
     const state = parseUserProbe(checkpoint)
@@ -189,7 +189,7 @@ try {
       const changed = { ...configuration, programs: { ...prepared.programs,
         kernel: { ...prepared.programs.kernel, constructorFuelLimit: prepared.programs.kernel.constructorFuelLimit + 1 } } }
       const bytes = await readFile(checkpoint.path, 'utf8')
-      assert.throws(() => createAutomaticUserMachine(changed, bytes), /AUTOMATIC_MACHINE_SNAPSHOT_BINDING|NATIVE_SNAPSHOT_INVALID:binding/)
+      assert.throws(() => createAutomaticUserMachine(changed, bytes), /AUTOMATIC_MACHINE_SNAPSHOT_BINDING/)
     }
     global.gc()
     if (negative) {
@@ -223,11 +223,10 @@ try {
   }, checkpoint => {
     const omitted = parseUserProbe(checkpoint)
     omitted.host.activeInvocation = null
-    let bad
-    try { bad = createAutomaticUserMachine(configuration, stringifyUserProbe(omitted)) }
-    catch (error) { assert.match(error.message, /^NATIVE_SNAPSHOT_INVALID:/); return }
-    machine = bad
-    assertFailed(bad, bad.advance({ maxFuel: hardCap, quantumFuel: 777_779 }), /lost its active invocation/)
+    assert.throws(() => createAutomaticUserMachine(configuration, stringifyUserProbe(omitted)),
+      /AUTOMATIC_MACHINE_SNAPSHOT_ACTIVE_INVOCATION/)
+    assert.throws(() => createAutomaticUserMachine(configuration, checkpoint, '0'.repeat(64)),
+      /AUTOMATIC_MACHINE_SNAPSHOT_DIGEST/)
   })
   const userCut = await targetCut('user-code', Number(referenceData.firstUserEntryWork) + 1, stopped => {
     assert.equal(stopped.module, 'user'); assert.equal(stopped.taskId, 1)
@@ -242,11 +241,8 @@ try {
   }, checkpoint => {
     const omitted = parseUserProbe(checkpoint)
     omitted.tasks[1].frames.pop()
-    let bad
-    try { bad = createAutomaticUserMachine(configuration, stringifyUserProbe(omitted)) }
-    catch (error) { assert.match(error.message, /^NATIVE_SNAPSHOT_INVALID:/); return }
-    machine = bad
-    assertFailed(bad, bad.advance({ maxFuel: hardCap, quantumFuel: 777_779 }), /Missing resumable host frame/)
+    assert.throws(() => createAutomaticUserMachine(configuration, stringifyUserProbe(omitted)),
+      /AUTOMATIC_MACHINE_SNAPSHOT_FRAME_INVENTORY/)
   }, userCut)
   await targetCut('post-child-retirement', Number(referenceData.waitReturnWork) + 1, (_stopped, retained) => {
     assert.equal(retained.summary().tasks[referenceData.childId].status, 'halted')

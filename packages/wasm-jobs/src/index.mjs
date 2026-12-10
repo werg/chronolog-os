@@ -89,6 +89,9 @@ function copyBytes(bytes, what) {
 }
 function pathName(raw, absolute) {
   text(raw, 'PATH', 1024)
+  // Only relative guest names enter the CAS tree's 512 UTF-16 unit codec.
+  // Reject unpaired surrogates before TextEncoder can alias distinct names.
+  if (!raw.isWellFormed() || (!absolute && raw.length > 512)) fail('INVALID_PATH')
   const parts = raw.split('/')
   if (absolute ? parts.shift() !== '' : raw.startsWith('/')) fail('INVALID_PATH')
   if (parts.length === 0 || parts.some(p => !p || p === '.' || p === '..' || enc.encode(p).length > 255 || /[\\\u0000-\u001f]/u.test(p))) fail('INVALID_PATH')

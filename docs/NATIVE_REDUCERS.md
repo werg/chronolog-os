@@ -97,8 +97,10 @@ const { operationId, result, code } = await runWasmCommand(app, {
 ~~~
 
 `stdin` can instead supply text or bytes. Supplying both `stdin` and `stdinPath`
-is rejected. Guest file paths must be relative and normalized; drive paths must
-be absolute. Overlapping publication destinations are refused.
+is rejected. Guest paths must be relative and normalized, and fit the CAS tree
+limit of 512 UTF-16 code units. Drive paths must be absolute. Both allow at most
+1,024 UTF-8 bytes per path (including the leading slash on the drive) and 255
+bytes per component. Overlapping publication destinations are refused.
 
 The `drive` option defaults to `vfs` for both installation and invocation. If a
 command is bound to another drive, pass that same `drive` to `runWasmCommand`.

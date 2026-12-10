@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { canonicalJson } from '@chronolog/protocol'
 import { ContentAddressedStore, MemoryBytesStore, CasMissingNodeError, casRef, parseCasRef } from '@chronolog/records'
-import { createAutomaticUserMachine, parseUserProbe, stringifyUserProbe } from '../experiments/linux-wasm/kernel-auto-host.mjs'
-import { putNativeCheckpoint, readNativeCheckpoint, NATIVE_CHECKPOINT_PAGE_BYTES } from '../experiments/linux-wasm/kernel-checkpoint-cas.mjs'
+import { createAutomaticUserMachine, parseUserProbe, stringifyUserProbe } from '../experiments/linux-reentry/kernel-auto-host.mjs'
+import { putNativeCheckpoint, readNativeCheckpoint, NATIVE_CHECKPOINT_PAGE_BYTES } from '../experiments/linux-reentry/kernel-checkpoint-cas.mjs'
 import { nativeSnapshotFixture } from './native-snapshot-fixture.mjs'
 
 const PAGE = NATIVE_CHECKPOINT_PAGE_BYTES
