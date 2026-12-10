@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Optional integration gate. Run scripts/build-specialty.mjs first.
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
+import { relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createHash } from 'node:crypto'
+import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.mjs'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import { createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.mjs'
 
-for (const pkgName of ['resvg', 'ruff', 'dot', 'biome']) {
+for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc']) {
   const path = new URL('../packages/specialty/artifacts/' + pkgName + '.wasm', import.meta.url)
   test(`${pkgName} runs as a lazy package in the WASI shell`, {
     skip: !existsSync(path) && 'run node scripts/build-specialty.mjs first',
@@ -32,14 +36,29 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome']) {
     await app.sync()
     const name = 'dev'
     await createOs(app, { name })
-    const { ref } = await putWasiToolPackage(app.cas, { name: pkgName, wasmBytes: readFileSync(path) })
+    const root = new URL('./' + pkgName + '-lib/', path)
+    const libFiles = existsSync(root) ? Object.fromEntries(readdirSync(root, { recursive: true, withFileTypes: true })
+      .filter(item => item.isFile()).map(item => {
+        const file = resolve(item.parentPath, item.name)
+        return [relative(fileURLToPath(root), file).split(sep).join('/'), readFileSync(file)]
+      })) : null
+    const { ref } = await putWasiToolPackage(app.cas, { name: pkgName, wasmBytes: readFileSync(path), libFiles })
     await installOsPackage(app, { name, pkgName, ref })
     const run = async (cmd, exit = 0) => {
       const r = await runOnOs(app, { name, cmd })
       assert.equal(r.result?.exitCode, exit, [cmd, r.code, r.result?.stderr].join(' '))
       return r.result.stdout
     }
-    if (pkgName === 'dot') {
+    if (pkgName === 'wcc') {
+      await run(`printf '#include <stdio.h>\\nint main(void) { puts("Hello from C"); return 0; }\\n' > hello.c`)
+      await run('wcc hello.c -o hello.wasm')
+      const file = await app.query('vfs', { query: 'readRange', arguments: { path: '/hello.wasm', length: 65536 } })
+      const sha256 = createHash('sha256').update(Buffer.from(file.base64, 'base64')).digest('hex')
+      const build = { name, path: '/mnt/hello.wasm', pkgName: 'hello', sha256 }
+      await assert.rejects(installOsPackageFromVfs(app, { ...build, sha256: '0'.repeat(64) }), /DIGEST_MISMATCH/u)
+      await installOsPackageFromVfs(app, build)
+      assert.equal(await run('hello'), 'Hello from C\n')
+    } else if (pkgName === 'dot') {
       const cmd = "echo 'digraph { app -> gateway }' | dot -Tsvg"
       const svg = await run(cmd)
       assert.match(svg, /<svg/u)
