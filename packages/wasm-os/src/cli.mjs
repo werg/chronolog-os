@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 import { readFile, writeFile, mkdir, rename, rm } from 'node:fs/promises'
-import { parseArgs } from 'node:util'
+import { parseArgs, isDeepStrictEqual } from 'node:util'
 import { resolve, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ContentAddressedStore } from '@chronolog/peer-session/kernel'
 import { NativeBytesStore } from '@chronolog/peer-session/native'
 import { publishLockedStarter } from './registry.mjs'
+import { resolveCoreLock } from './core.mjs'
 import { ENV_PRESETS, lockEnv, diffEnv, applyEnv } from './env.mjs'
 
-const help = `chronolog env init [--preset web|python|data|systems|full|minimal]
+const help = `chronolog env init [--preset web|python|data|systems|full|minimal] [--channel core]
 chronolog env lock [--session host.mjs] [--cpython-zip python.zip [--precompile]]
 chronolog env diff|apply --session host.mjs [--os dev] [--prune]
 chronolog pkg import <oci://...|pypi:name==version|npm:name@range> --name mount [--session host.mjs]
@@ -35,7 +36,15 @@ export async function runCli(args, { openSession } = {}) {
   const [group, action, spec] = positionals
   if (group === 'env' && positionals.length === 2 && action === 'init') {
     if (!Object.hasOwn(ENV_PRESETS, values.preset)) throw new Error('ENV_PRESET_INVALID')
-    await writeFile(values.manifest, encode(ENV_PRESETS[values.preset]), { flag: 'wx' })
+    const starter = ENV_PRESETS[values.preset]
+    const curated = ['web', 'python', 'data', 'systems'].includes(values.preset)
+    if (values.channel && (!curated || values.channel !== 'core')) throw new Error('CORE_PRESET_INVALID')
+    // Keep the starter available offline. A configured host can resolve the
+    // signed replacement for an unmodified preset during env lock.
+    const manifest = curated ? {
+      ...starter, corePreset: values.preset, ...(values.channel ? { requireCore: true } : {}),
+    } : starter
+    await writeFile(values.manifest, encode(manifest), { flag: 'wx' })
     return { manifest: values.manifest }
   }
   const importing = group === 'pkg' && action === 'import' && values.name && spec && positionals.length === 3
@@ -59,10 +68,23 @@ export async function runCli(args, { openSession } = {}) {
       if (!owner?.app) throw new Error('ENV_SESSION_REQUIRED')
       const options = { lock: await json(values.lock), osName: values.os, prune: values.prune === true }
       await owner.app.sync?.()
-      if (action === 'diff') return await diffEnv(owner.app, options)
+      const manifest = await json(values.manifest).catch(err => {
+        if (err.code !== 'ENOENT') throw err
+        return {}
+      })
+      if (manifest.requireCore && !owner.core) throw new Error('CORE_CHANNEL_REQUIRED')
+      const signed = manifest.corePreset && owner.core
+      if (action === 'diff' && !signed) return await diffEnv(owner.app, options)
       await mkdir(dirname(resolve(values.store)), { recursive: true })
       store = await NativeBytesStore.open(resolve(values.store))
-      return await applyEnv(owner.app, { ...options, sourceCas: new ContentAddressedStore({ store }) })
+      const sourceCas = new ContentAddressedStore({ store })
+      if (signed) {
+        const preset = manifest.corePreset
+        const actual = await resolveCoreLock(owner.core.locks?.[preset], { ...owner.core, preset, cas: sourceCas })
+        if (!isDeepStrictEqual(actual, options.lock)) throw new Error('CORE_GRAPH_CHANGED')
+      }
+      if (action === 'diff') return await diffEnv(owner.app, options)
+      return await applyEnv(owner.app, { ...options, sourceCas })
     }
     await mkdir(dirname(resolve(values.store)), { recursive: true })
     store = await NativeBytesStore.open(resolve(values.store))
@@ -71,7 +93,17 @@ export async function runCli(args, { openSession } = {}) {
     const cpython = values['cpython-zip'] ? {
       archive: await readFile(values['cpython-zip']), precompile: values.precompile === true,
     } : null
-    const lock = await lockEnv(manifest, {
+    const { corePreset, requireCore, ...local } = manifest
+    const configured = owner?.core
+    const core = corePreset !== undefined && configured !== undefined
+    if (requireCore && !core) throw new Error('CORE_CHANNEL_REQUIRED')
+    if (core && (!Object.hasOwn(ENV_PRESETS, corePreset) ||
+        !isDeepStrictEqual(local, ENV_PRESETS[corePreset]))) {
+      throw new Error('CORE_PRESET_MODIFIED: remove corePreset and requireCore to lock a custom manifest')
+    }
+    const lock = core ? await resolveCoreLock(configured.locks?.[corePreset], {
+      ...configured, preset: corePreset, cas,
+    }) : await lockEnv(local, {
       cas, cpython, channels: owner?.channels, verifyPublishers: owner?.verifyPublishers, ociMirrors: owner?.ociMirrors,
     })
     if (importing) return lock.packages[values.name]
