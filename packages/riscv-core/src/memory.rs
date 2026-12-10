@@ -39,7 +39,18 @@ pub struct PagedMemory {
     pub write_epoch: u32,
     /// Optional `chronolog_pages` host handle (active on `wasm32` when page-backed).
     pages_handle: Option<i32>,
+    /// A page the host did not hold when an access needed it (`chronolog_pages_read` answered
+    /// `PAGE_MISSING`). The access failed without changing anything; the machine stops so the host
+    /// can fetch the page and resume. The host clears it before each call.
+    pub missing: Option<u32>,
+    /// Probing: accesses load the pages they need (failing on a missing one) but writes change
+    /// nothing. A device operation runs once like this on a copy of its device before it runs for
+    /// real, so a missing page stops it before it has changed anything.
+    pub probing: bool,
 }
+
+/// `chronolog_pages_read`'s answer for a page the host does not hold yet.
+pub const PAGE_MISSING: i32 = -2;
 
 #[inline]
 fn hash_page_64k(page: &[u8; PAGE_SIZE]) -> u64 {
@@ -77,6 +88,8 @@ impl PagedMemory {
             allocated_count: 0,
             write_epoch: 1,
             pages_handle: None,
+            missing: None,
+            probing: false,
         }
     }
 
@@ -158,16 +171,23 @@ impl PagedMemory {
     }
 
     /// Ensure page `p_idx` is loaded in memory (demand-fetching from `chronolog_pages` if attached).
+    /// `None`: the host does not hold the page yet (`missing` names it).
     #[inline]
-    fn ensure_page_loaded(&mut self, p_idx: usize) -> &mut [u8; PAGE_SIZE] {
-        if self.pages[p_idx].is_none() {
-            self.allocate_page_cold(p_idx);
+    fn ensure_page_loaded(&mut self, p_idx: usize) -> Option<&mut [u8; PAGE_SIZE]> {
+        if self.pages[p_idx].is_none() && !self.allocate_page_cold(p_idx) {
+            return None;
         }
-        self.pages[p_idx].as_deref_mut().unwrap()
+        self.pages[p_idx].as_deref_mut()
+    }
+
+    /// Whether RAM pages come from the host (`chronolog_pages`), so an access may find one missing.
+    #[inline]
+    pub fn paged(&self) -> bool {
+        self.pages_handle.is_some()
     }
 
     #[cold]
-    fn allocate_page_cold(&mut self, p_idx: usize) {
+    fn allocate_page_cold(&mut self, p_idx: usize) -> bool {
         #[allow(unused_mut)]
         let mut buf = Box::new([0u8; PAGE_SIZE]);
         #[cfg(target_arch = "wasm32")]
@@ -176,6 +196,10 @@ impl PagedMemory {
                 let rc = unsafe {
                     chronolog_pages_read(h, offset, buf.as_mut_ptr(), PAGE_SIZE as i32)
                 };
+                if rc == PAGE_MISSING {
+                    self.missing = Some(p_idx as u32);
+                    return false;
+                }
                 if rc < 0 {
                     buf.fill(0);
                 }
@@ -184,19 +208,30 @@ impl PagedMemory {
         self.pages[p_idx] = Some(buf);
         self.allocated_count += 1;
         self.mark_digest_dirty(p_idx);
+        true
     }
 
     pub fn load_bytes(&mut self, addr: u64, data: &[u8]) -> Result<(), ()> {
         if !self.in_ram(addr, data.len() as u64) {
             return Err(());
         }
-        let mut off = (addr - RAM_BASE) as usize;
+        let start = (addr - RAM_BASE) as usize;
+        if !data.is_empty() {
+            // Every page first: a missing one fails the write before any byte of it lands
+            for p_idx in (start >> PAGE_SHIFT)..=((start + data.len() - 1) >> PAGE_SHIFT) {
+                self.ensure_page_loaded(p_idx).ok_or(())?;
+            }
+        }
+        if self.probing {
+            return Ok(());
+        }
+        let mut off = start;
         let mut rem = data;
         while !rem.is_empty() {
             let p_idx = off >> PAGE_SHIFT;
             let p_off = off & (PAGE_SIZE - 1);
             let take = (PAGE_SIZE - p_off).min(rem.len());
-            let page = self.ensure_page_loaded(p_idx);
+            let page = self.ensure_page_loaded(p_idx).ok_or(())?;
             page[p_off..p_off + take].copy_from_slice(&rem[..take]);
             self.mark_dirty(p_idx);
             off += take;
@@ -218,7 +253,7 @@ impl PagedMemory {
             if let Some(page) = self.pages[p_idx].as_deref() {
                 dst[..take].copy_from_slice(&page[p_off..p_off + take]);
             } else if self.pages_handle.is_some() {
-                let page = self.ensure_page_loaded(p_idx);
+                let page = self.ensure_page_loaded(p_idx).ok_or(())?;
                 dst[..take].copy_from_slice(&page[p_off..p_off + take]);
             } else {
                 dst[..take].fill(0);
@@ -240,7 +275,7 @@ impl PagedMemory {
         if let Some(page) = self.pages[p_idx].as_deref() {
             Ok(page[p_off])
         } else if self.pages_handle.is_some() {
-            Ok(self.ensure_page_loaded(p_idx)[p_off])
+            Ok(self.ensure_page_loaded(p_idx).ok_or(())?[p_off])
         } else {
             Ok(0)
         }
@@ -256,7 +291,7 @@ impl PagedMemory {
                 if let Some(page) = self.pages[p_idx].as_deref() {
                     return Ok(u16::from_le_bytes([page[p_off], page[p_off + 1]]));
                 } else if self.pages_handle.is_some() {
-                    let page = self.ensure_page_loaded(p_idx);
+                    let page = self.ensure_page_loaded(p_idx).ok_or(())?;
                     return Ok(u16::from_le_bytes([page[p_off], page[p_off + 1]]));
                 } else {
                     return Ok(0);
@@ -278,7 +313,7 @@ impl PagedMemory {
                 if let Some(page) = self.pages[p_idx].as_deref() {
                     return Ok(u32::from_le_bytes(page[p_off..p_off + 4].try_into().unwrap()));
                 } else if self.pages_handle.is_some() {
-                    let page = self.ensure_page_loaded(p_idx);
+                    let page = self.ensure_page_loaded(p_idx).ok_or(())?;
                     return Ok(u32::from_le_bytes(page[p_off..p_off + 4].try_into().unwrap()));
                 } else {
                     return Ok(0);
@@ -300,7 +335,7 @@ impl PagedMemory {
                 if let Some(page) = self.pages[p_idx].as_deref() {
                     return Ok(u64::from_le_bytes(page[p_off..p_off + 8].try_into().unwrap()));
                 } else if self.pages_handle.is_some() {
-                    let page = self.ensure_page_loaded(p_idx);
+                    let page = self.ensure_page_loaded(p_idx).ok_or(())?;
                     return Ok(u64::from_le_bytes(page[p_off..p_off + 8].try_into().unwrap()));
                 } else {
                     return Ok(0);
@@ -320,7 +355,11 @@ impl PagedMemory {
         }
         let p_idx = (rel as usize) >> PAGE_SHIFT;
         let p_off = (rel as usize) & (PAGE_SIZE - 1);
-        let page = self.ensure_page_loaded(p_idx);
+        let probing = self.probing;
+        let page = self.ensure_page_loaded(p_idx).ok_or(())?;
+        if probing {
+            return Ok(());
+        }
         page[p_off] = val;
         self.mark_dirty(p_idx);
         Ok(())
@@ -333,7 +372,11 @@ impl PagedMemory {
             let p_off = (rel as usize) & (PAGE_SIZE - 1);
             if p_off <= PAGE_SIZE - 2 {
                 let p_idx = (rel as usize) >> PAGE_SHIFT;
-                let page = self.ensure_page_loaded(p_idx);
+                let probing = self.probing;
+                let page = self.ensure_page_loaded(p_idx).ok_or(())?;
+                if probing {
+                    return Ok(());
+                }
                 page[p_off..p_off + 2].copy_from_slice(&val.to_le_bytes());
                 self.mark_dirty(p_idx);
                 return Ok(());
@@ -349,7 +392,11 @@ impl PagedMemory {
             let p_off = (rel as usize) & (PAGE_SIZE - 1);
             if p_off <= PAGE_SIZE - 4 {
                 let p_idx = (rel as usize) >> PAGE_SHIFT;
-                let page = self.ensure_page_loaded(p_idx);
+                let probing = self.probing;
+                let page = self.ensure_page_loaded(p_idx).ok_or(())?;
+                if probing {
+                    return Ok(());
+                }
                 page[p_off..p_off + 4].copy_from_slice(&val.to_le_bytes());
                 self.mark_dirty(p_idx);
                 return Ok(());
@@ -365,7 +412,11 @@ impl PagedMemory {
             let p_off = (rel as usize) & (PAGE_SIZE - 1);
             if p_off <= PAGE_SIZE - 8 {
                 let p_idx = (rel as usize) >> PAGE_SHIFT;
-                let page = self.ensure_page_loaded(p_idx);
+                let probing = self.probing;
+                let page = self.ensure_page_loaded(p_idx).ok_or(())?;
+                if probing {
+                    return Ok(());
+                }
                 page[p_off..p_off + 8].copy_from_slice(&val.to_le_bytes());
                 self.mark_dirty(p_idx);
                 return Ok(());
@@ -421,7 +472,7 @@ impl PagedMemory {
         // Demand-load like every other write path: with `chronolog_pages` attached (canonical WASM
         // resuming from a `ramRoot`), a non-resident page holds committed data, not zeros. Zero-filling
         // here wiped the whole 64 KiB page on the first fast-path store after a stateless resume.
-        self.ensure_page_loaded(p_idx);
+        self.ensure_page_loaded(p_idx)?;
         self.mark_dirty(p_idx);
         let sub_off = (off & (PAGE_SIZE - 1)) & !0xfffusize;
         self.pages[p_idx].as_deref_mut().map(|p| unsafe { p.as_mut_ptr().add(sub_off) })
