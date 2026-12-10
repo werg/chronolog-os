@@ -147,16 +147,19 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     assert.match(r1.result.stdout, /user=alice count=3/u)
     assert.match(r1.result.stdout, /\/mnt\/notes\/sorted\.txt/u)
 
-    // Warm command latency check (should be well under 100ms!)
+    // Warm command latency check (should be well under 500ms!) + Tendriller Commons WRAP compatibility check!
     const tWarm = Date.now()
+    const WRAP = 'export XDG_CACHE_HOME=/tmp/.cache PIP_NO_CACHE_DIR=1 npm_config_cache=/tmp/.npm; cd "$2" 2>/dev/null || cd /mnt; eval "$1"; s=$?; printf "\\036%s" "$PWD"; exit $s'
     const rWarm = await runOnOs(submitter, {
       name: 'dev',
-      cmd: 'cat /mnt/notes/sorted.txt | grep alpha',
+      argv: ['/bin/sh', '-c', WRAP, 'commons', 'cd /mnt/notes && cat sorted.txt | grep alpha', '/mnt'],
     })
     const warmMs = Date.now() - tWarm
-    console.log(`# warm shell + VFS read: ${warmMs} ms`)
-    assert.equal(rWarm.result?.exitCode, 0)
-    assert.equal(rWarm.result?.stdout.trim(), 'alpha')
+    console.log(`# warm shell + VFS read (Tendriller WRAP): ${warmMs} ms`)
+    assert.equal(rWarm.result?.exitCode, 0, rWarm.result?.stderr)
+    const [outBody, outCwd] = rWarm.result.stdout.split('\x1e')
+    assert.equal(outBody.trim(), 'alpha')
+    assert.equal(outCwd, '/mnt/notes')
     assert.ok(warmMs < 500, `expected fast warm command, got ${warmMs} ms`)
 
     // 3. Direct chronolog_proc SQL writes & reads (atomic db.applyFrom)

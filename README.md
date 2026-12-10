@@ -62,13 +62,16 @@ one instruction at a time.
 
 | Package | What it does |
 | :--- | :--- |
-| [`packages/riscv-core`](packages/riscv-core) | The deterministic RV64GC and ARMv8-A cores and devices, compiled to the canonical emulator reactor (`reactor/`, wasm32). `ts/boot.mjs` packs a kernel, initramfs and boot arguments into a boot bundle; `ts/reactor.mjs` loads the reactor in Node. |
-| [`packages/vm`](packages/vm) | Shared machines: the `vm/<name>` topic reducer (`machine-host/vm-topic.mjs`), the device host that runs inside the derivation (9P server over the drive, `chronolog-execd` conversation, control files answered from the log), and the host API (`machines.mjs`). |
+| [`packages/wasm-os`](packages/wasm-os) | Svelte Chronolog-native Wasm OS (`os/<name>` on `wasi-proc-v3`): 467 KiB Rust shell + coreutils + `chronolog` CLI + CAS-native `git`, zero boot, hot `/pkg/<name>` install, and `chronolog-tool/v1`. |
+| [`packages/riscv-core`](packages/riscv-core) | The deterministic RV64GC and ARMv8-A cores and devices, compiled to the canonical emulator reactor (`reactor/`, wasm32) plus optional native Cranelift N-API jet (`jet/`). `ts/boot.mjs` packs a kernel, initramfs and boot arguments into a boot bundle; `ts/reactor.mjs` loads the reactor in Node. |
+| [`packages/vm`](packages/vm) | Compatibility shared Linux machines: the `vm/<name>` topic reducer (`machine-host/vm-topic.mjs`), the device host that runs inside the derivation (9P server over the drive, `chronolog-execd` conversation, control files answered from the log), and the host API (`machines.mjs`). |
 | [`packages/linux-image`](packages/linux-image) | Reproducible Linux 6.6.75 and Alpine 3.21 rootfs builds, `chronolog-execd`, and the guest `chronolog` command (`sql`, `query`, `utc`, `nscd`). |
 | [`packages/os-runtime`](packages/os-runtime) | Host helpers for the log's SQL topics (`db.mjs`), guest effects and byte utilities. |
-| [`packages/wasm-jobs`](packages/wasm-jobs) | Bounded Wasm (not Linux) jobs over the drive, via Chronolog's `wasi-proc-v1` derivations. |
 
 ## Documentation
 
+- **[`docs/PROCESS_REDUCERS.md`](docs/PROCESS_REDUCERS.md)**: svelte Wasm OS (`os/<name>`), resumable Merkle-paged continuations (`proc/<id>`), O(1) CoW fork, unified `chronolog-tool/v1`, and RV64 compatibility VM (`vm/<name>`).
+- **[`docs/CPOSIX.md`](docs/CPOSIX.md)**: `cposix/v1` deterministic Chronolog-native POSIX semantics.
+- **[`docs/JETS.md`](docs/JETS.md)**: `JetRegistry`, `chronolog-jet-manifest/v1`, differential quarantine, and native jets (Cranelift RV64GC, crypto, zlib, VFS, SQLite).
 - **[`docs/GUIDE.md`](docs/GUIDE.md)**: shared machines, users and homes, sessions, and the log from inside a command (`chronolog sql`, `chronolog query`).
 - **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**: the machine platform, checkpoints, and how a command becomes one attested fact.

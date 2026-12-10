@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "description": "Native Chronolog OS reducers with deterministic RV64GC/RV32IMA/AArch64 machines, WASI-Proc-v2 commands, and direct-Wasm Linux continuation experiments",
+  "description": "Chronolog-native Wasm OS reducers (os/<name> on wasi-proc-v3), resumable continuations, and Cranelift-jetted RV64GC/AArch64 compatibility machines",
   "scripts": {
     "build:riscv": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --target wasm32-unknown-unknown --manifest-path packages/riscv-core/reactor/Cargo.toml",
     "build:riscv-jet": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --manifest-path packages/riscv-core/jet/Cargo.toml && cp packages/riscv-core/jet/target/release/libchronolog_riscv_jet.so packages/riscv-core/jet/target/release/chronolog_riscv_jet.node",
@@ -13,8 +13,7 @@
     "build:wasm-apps": "node scripts/build-wasm-apps.mjs",
     "check:wasm-apps": "node scripts/build-wasm-apps.mjs --check",
     "test:wasm-apps": "node --test packages/wasm-apps/tests/*.test.mjs",
-    "test:wasm-jobs": "node --test tests/wasm-jobs-*.test.mjs packages/wasm-apps/tests/*.test.mjs",
-    "demo:wasm-job": "node scripts/wasm-job-demo.mjs",
+    "test:wasm-os": "node --test tests/wasm-os.test.mjs",
     "build:builder-image": "docker build -t chronolog-linux-builder -f packages/linux-image/Dockerfile.builder packages/linux-image",
     "build:linux:riscv64": "docker run --rm -e JOBS -v $PWD/artifacts/linux:/out -v $PWD/packages/linux-image:/scripts:ro chronolog-linux-builder bash /scripts/build-linux-artifacts.sh",
     "build:linux:arm64": "docker run --rm -e JOBS -v $PWD/artifacts/linux:/out -v $PWD/packages/linux-image:/scripts:ro chronolog-linux-builder bash /scripts/build-linux-arm64.sh",
@@ -27,20 +26,18 @@
     "test:chaos": "node --test tests/vfs-crdt-chaos.test.mjs",
     "chronolog:pin": "node scripts/chronolog-pin.mjs",
     "chronolog:check": "node scripts/chronolog-pin.mjs --check",
-    "test:wasm-commands": "node --test tests/wasm-command-*.test.mjs",
-    "demo:wasm-command": "node scripts/wasm-command-demo.mjs",
     "test:native-checkpoints": "node --test tests/native-snapshot-admission.test.mjs tests/native-lifetimes.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-frontiers.test.mjs tests/native-gate-evidence.test.mjs tests/native-reentry-reducer.test.mjs"
   },
   "dependencies": {
-    "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-g56dcc541.tgz",
-    "@chronolog/crypto": "file:vendor/chronolog/chronolog-crypto-0.2.1-g56dcc541.tgz",
-    "@chronolog/datalog": "file:vendor/chronolog/chronolog-datalog-0.2.1-g56dcc541.tgz",
-    "@chronolog/derivations": "file:vendor/chronolog/chronolog-derivations-0.2.1-g56dcc541.tgz",
-    "@chronolog/kernel": "file:vendor/chronolog/chronolog-kernel-0.2.1-g56dcc541.tgz",
-    "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-g56dcc541.tgz",
-    "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-g56dcc541.tgz",
-    "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-g56dcc541.tgz",
-    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-g56dcc541.tgz"
+    "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-g07cabcbd.tgz",
+    "@chronolog/crypto": "file:vendor/chronolog/chronolog-crypto-0.2.1-g07cabcbd.tgz",
+    "@chronolog/datalog": "file:vendor/chronolog/chronolog-datalog-0.2.1-g07cabcbd.tgz",
+    "@chronolog/derivations": "file:vendor/chronolog/chronolog-derivations-0.2.1-g07cabcbd.tgz",
+    "@chronolog/kernel": "file:vendor/chronolog/chronolog-kernel-0.2.1-g07cabcbd.tgz",
+    "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-g07cabcbd.tgz",
+    "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-g07cabcbd.tgz",
+    "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-g07cabcbd.tgz",
+    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-g07cabcbd.tgz"
   },
   "devDependencies": {
     "binaryen": "123.0.0"

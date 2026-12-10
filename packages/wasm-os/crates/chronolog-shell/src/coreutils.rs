@@ -185,6 +185,21 @@ fn cmd_printf(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i3
                 b't' => stdout.push(b'\t'),
                 b'r' => stdout.push(b'\r'),
                 b'\\' => stdout.push(b'\\'),
+                b'0'..=b'7' => {
+                    let mut val: u8 = 0;
+                    let mut digits = 0;
+                    let start_zero = fmt[i] == b'0';
+                    if start_zero {
+                        i += 1;
+                    }
+                    while i < fmt.len() && digits < 3 && (b'0'..=b'7').contains(&fmt[i]) {
+                        val = val.wrapping_mul(8).wrapping_add(fmt[i] - b'0');
+                        i += 1;
+                        digits += 1;
+                    }
+                    stdout.push(val);
+                    continue;
+                }
                 other => {
                     stdout.push(b'\\');
                     stdout.push(other);

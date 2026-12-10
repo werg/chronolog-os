@@ -42,7 +42,8 @@ fn main() {
         let prog = args[0].rsplit('/').next().unwrap_or(&args[0]);
         if matches!(prog, "sh" | "bash" | "chronolog-shell") {
             if args.len() >= 3 && args[1] == "-c" {
-                sh.pos_args = args[3..].to_vec();
+                // POSIX sh -c script [arg0 [arg1 ...]]: args[3] is $0, args[4..] are $1, $2, ...
+                sh.pos_args = if args.len() > 4 { args[4..].to_vec() } else { Vec::new() };
                 sh.eval(&args[2], &stdin_bytes, &mut stdout_buf, &mut stderr_buf)
             } else if args.len() >= 2 && !args[1].starts_with('-') {
                 let abs = coreutils::resolve_path(&sh.cwd, &args[1]);
