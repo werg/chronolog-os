@@ -273,6 +273,7 @@ export async function lockEnv(manifest, {
     }
   }
   const python = []
+  const modules = Object.create(null)
   const lockedPackages = {}
   const starters = new Map()
   for (const [mountName, spec] of Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
@@ -323,12 +324,14 @@ export async function lockEnv(manifest, {
       const at = spec.lastIndexOf('@')
       if (at <= 4) throw new Error('NPM_VERSION_REQUIRED')
       const item = await resolveNpm(cas, spec.slice(4, at), spec.slice(at + 1), fetchFn)
+      if (item.entry) modules[spec.slice(4, at)] = '/pkg/' + mountName + '/lib/' + item.entry
       lockedPackages[mountName] = { source: spec, ...item }
     } else {
       lockedPackages[mountName] = await resolveChannel(spec)
     }
   }
   const policy = { ...manifest.policy, ...(manifest.egress !== undefined ? { egress: manifest.egress } : {}) }
+  if (Object.keys(modules).length) policy.env = { ...policy.env, CHRONOLOG_JS_MODULES: JSON.stringify(modules) }
   if (python.length) policy.env = { ...policy.env, PYTHONPATH: [...python, policy.env?.PYTHONPATH].filter(Boolean).join(':') }
   return {
     format: ENV_LOCK_FORMAT,

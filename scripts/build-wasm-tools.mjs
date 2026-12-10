@@ -20,7 +20,7 @@ const version = execFileSync('rustc', ['--version'], { cwd, encoding: 'utf8' }).
 if (!channel || version !== channel) throw new Error(`Expected rustc ${channel}, got ${version}`)
 
 const target = 'wasm32-wasip1'
-const flags = ['--locked', '--target', target, ...names.flatMap(name => ['-p', tools.get(name)])]
+const flags = ['--locked', '--target', target, ...[...tools.values()].flatMap(crate => ['-p', crate])]
 // Resolve this subset first, so a fresh registry cache has a source directory.
 execFileSync('cargo', ['tree', ...flags], { cwd, stdio: ['ignore', 'ignore', 'inherit'] })
 const registry = resolve(process.env.CARGO_HOME ?? resolve(homedir(), '.cargo'), 'registry/src')

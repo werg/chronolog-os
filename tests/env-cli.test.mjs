@@ -86,6 +86,7 @@ test('npm chooses compatible stable releases, verifies tarball SRI and ignores s
   const result = await lockEnv(manifest, { cas: store(), fetchFn })
   assert.equal(result.packages['scope-lib'].version, version)
   assert.equal(result.packages['scope-lib'].integrity, dist.integrity)
+  assert.deepEqual(JSON.parse(result.policy.env.CHRONOLOG_JS_MODULES), { '@scope/lib': '/pkg/scope-lib/lib/index.mjs' })
   dist.integrity = 'sha512-aaaa'
   await assert.rejects(lockEnv(manifest, { cas: store(), fetchFn }), /NPM_INTEGRITY_MISMATCH/)
 })
