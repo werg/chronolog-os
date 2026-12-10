@@ -47,6 +47,12 @@ export const STARTER_PACKAGES = Object.freeze({
     wasmPath: resolve(ARTIFACTS_DIR, 'py.wasm'),
     description: 'Alias for python3 (RustPython WASI runtime)',
   }),
+  'wasm-tools': Object.freeze({
+    name: 'wasm-tools',
+    version: '1.264.0',
+    wasmPath: resolve(ARTIFACTS_DIR, 'wasm-tools.wasm'),
+    description: 'Compile WAT, print and validate core Wasm modules with Bytecode Alliance tooling',
+  }),
   filter: Object.freeze({
     name: 'filter',
     wasmPath: FILTER_WASM_PATH,
@@ -79,7 +85,7 @@ export async function installStarterPackages(app, {
     if (bytes === null) throw new Error(`OS_STARTER_PACKAGE_NOT_BUILT:${pkgName}:${spec.wasmPath}`)
     const stored = await putWasiToolPackage(app.cas, {
       name: pkgName,
-      version: '0.1.0',
+      version: spec.version ?? '0.1.0',
       wasmBytes: bytes,
       binName: pkgName,
       description: spec.description,
