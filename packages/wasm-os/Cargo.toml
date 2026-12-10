@@ -5,6 +5,7 @@ members = [
     "crates/chronolog-js",
     "crates/chronolog-py",
     "crates/chronolog-jq",
+    "crates/chronolog-wat",
     "crates/chronolog-build",
 ]
 resolver = "2"

@@ -8,9 +8,9 @@
   "scripts": {
     "build:riscv": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --target wasm32-unknown-unknown --manifest-path packages/riscv-core/reactor/Cargo.toml",
     "build:riscv-jet": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --manifest-path packages/riscv-core/jet/Cargo.toml && cp packages/riscv-core/jet/target/release/libchronolog_riscv_jet.so packages/riscv-core/jet/target/release/chronolog_riscv_jet.node",
-    "build:wasm-os": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --target wasm32-wasip1 -p chronolog-shell --manifest-path packages/wasm-os/Cargo.toml && mkdir -p packages/wasm-os/artifacts && cp packages/wasm-os/target/wasm32-wasip1/release/chronolog-shell.wasm packages/wasm-os/artifacts/chronolog-shell.wasm",
+    "build:wasm-os": "node scripts/build-wasm-tools.mjs chronolog-shell",
     "build:wasm-os:js": "node scripts/build-quickjs-wasi.mjs",
-    "build:wasm-os:all": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --target wasm32-wasip1 -p chronolog-shell -p chronolog-jq -p chronolog-build -p chronolog-py --manifest-path packages/wasm-os/Cargo.toml && mkdir -p packages/wasm-os/artifacts && cp packages/wasm-os/target/wasm32-wasip1/release/chronolog-shell.wasm packages/wasm-os/artifacts/chronolog-shell.wasm && cp packages/wasm-os/target/wasm32-wasip1/release/jq.wasm packages/wasm-os/artifacts/jq.wasm && cp packages/wasm-os/target/wasm32-wasip1/release/tendril-build.wasm packages/wasm-os/artifacts/tendril-build.wasm && cp packages/wasm-os/target/wasm32-wasip1/release/py.wasm packages/wasm-os/artifacts/py.wasm && node scripts/build-quickjs-wasi.mjs",
+    "build:wasm-os:all": "npm run build:wasm-os:tools && cargo build --locked --release --target wasm32-wasip1 -p chronolog-build -p chronolog-py --manifest-path packages/wasm-os/Cargo.toml && cp packages/wasm-os/target/wasm32-wasip1/release/tendril-build.wasm packages/wasm-os/target/wasm32-wasip1/release/py.wasm packages/wasm-os/artifacts/ && node scripts/build-quickjs-wasi.mjs",
     "build:core": "npm run build:riscv && npm run build:wasm-os",
     "build:wasm-apps": "node scripts/build-wasm-apps.mjs",
     "check:wasm-apps": "node scripts/build-wasm-apps.mjs --check",
@@ -29,7 +29,9 @@
     "chronolog:pin": "node scripts/chronolog-pin.mjs",
     "chronolog:check": "node scripts/chronolog-pin.mjs --check",
     "test:native-checkpoints": "node --test tests/native-snapshot-admission.test.mjs tests/native-lifetimes.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-frontiers.test.mjs tests/native-gate-evidence.test.mjs tests/native-reentry-reducer.test.mjs",
-    "chronolog": "node packages/wasm-os/src/cli.mjs"
+    "chronolog": "node packages/wasm-os/src/cli.mjs",
+    "build:wasm-os:tools": "node scripts/build-wasm-tools.mjs",
+    "test:sandbox": "node --test --test-concurrency=2 tests/wasm-os.test.mjs tests/unlocks.test.mjs tests/env-*.test.mjs tests/linux-*.test.mjs tests/http.test.mjs"
   },
   "dependencies": {
     "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-gdff1b9e7.tgz",

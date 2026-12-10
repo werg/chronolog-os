@@ -296,7 +296,7 @@ export async function lockEnv(manifest, {
       }
       const stored = await putWasiToolPackage(cas, {
         name: mountName,
-        version: '0.1.0',
+        version: info.version ?? '0.1.0',
         wasmRef,
         binName: mountName,
         description: info.description,
@@ -304,7 +304,7 @@ export async function lockEnv(manifest, {
       lockedPackages[mountName] = {
         ref: stored.ref,
         source: spec,
-        version: '0.1.0',
+        version: info.version ?? '0.1.0',
         description: info.description,
       }
       continue
