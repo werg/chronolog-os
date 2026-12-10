@@ -33,4 +33,17 @@ test('run Linux tooling in the actual WASI shell over the VFS', async t => {
   assert.equal(await run('printf "%s" hello | cat > msg && cat < msg | cat'), 'hello')
   assert.equal(await run('set -o pipefail && false | true', '', 1), '')
   assert.equal(await run('sh -c "echo err >&2" 2> log && cat log'), 'err\n')
+
+  const url = 'https://api.example.org/resource'
+  const request = `chronolog fetch ${url} --secret secret:github`
+  const id = (await run(request)).trim()
+  assert.match(id, /^[a-f0-9]{64}$/u)
+  assert.deepEqual(JSON.parse(await run(`cat .chronolog/requests/${id}.json`)), {
+    format: 'chronolog-http/v1', url, secret: 'secret:github', id,
+  })
+  assert.equal((await run(request)).trim(), id)
+  await run(`chronolog fetch ${url}/other --id ${id}`, '', 1)
+  await run(`chronolog fetch ${url} --id ../escape`, '', 1)
+  await run('chronolog fetch https://name:password@example.org', '', 1)
+  await run(`chronolog fetch ${url} --secret plain`, '', 1)
 })

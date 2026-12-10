@@ -6,6 +6,7 @@
 //!   chronolog query <topic> [json-query]
 //!   chronolog source [--topic <topic>] <summary|refs|resolve|log> [args...]
 //!   chronolog cas <get|put> ...
+//!   chronolog fetch <https-url> [--id <id>] [--secret secret:<name>]
 //!   chronolog utc
 
 use chronolog_proc_sdk as sdk;
@@ -17,7 +18,7 @@ pub fn run(args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
         let _ = writeln!(
             stdout,
-            "usage: chronolog <sql|exec|query|source|cas|utc> [args...]"
+            "usage: chronolog <sql|exec|query|source|cas|fetch|utc> [args...]"
         );
         return 0;
     }
@@ -27,6 +28,16 @@ pub fn run(args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec
         "query" => cmd_query(&args[1..], stdout, stderr),
         "source" => cmd_source(&args[1..], stdout, stderr),
         "cas" => cmd_cas(&args[1..], stdin, stdout, stderr),
+        "fetch" => match stage_fetch(&args[1..]) {
+            Ok(id) => {
+                let _ = writeln!(stdout, "{id}");
+                0
+            }
+            Err(msg) => {
+                let _ = writeln!(stderr, "chronolog fetch: {msg}");
+                1
+            }
+        },
         "utc" => cmd_utc(stdout),
         other => {
             let _ = writeln!(stderr, "chronolog: unknown subcommand: {other}");
@@ -287,4 +298,57 @@ fn cmd_utc(stdout: &mut Vec<u8>) -> i32 {
         .unwrap_or(0);
     let _ = writeln!(stdout, "{secs}");
     0
+}
+
+// Stage an intent only. The host must independently authorize the URL and
+// logical handle, even if a request was created by other means in the VFS.
+fn stage_fetch(args: &[String]) -> Result<String, String> {
+    use std::fs;
+    const REQUESTS: &str = "/mnt/.chronolog/requests";
+    const USAGE: &str = "usage: chronolog fetch <https-url> [--id <id>] [--secret secret:<name>]";
+    fn valid_name(s: &str) -> bool {
+        s.len() <= 64
+            && s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+    }
+
+    let mut args = args.iter().map(String::as_str);
+    let url = args.next().ok_or(USAGE)?;
+    let host = url.strip_prefix("https://").ok_or(USAGE)?.split(['/', '?']).next().unwrap_or("");
+    if host.is_empty() || host.contains('@') || url.len() > 4096 || url.contains(['#', '\\'])
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(USAGE.into());
+    }
+    let mut id = None;
+    let mut secret = None;
+    while let Some(opt) = args.next() {
+        let value = args.next().ok_or(USAGE)?;
+        match opt {
+            "--id" if id.is_none() && valid_name(value) => id = Some(value.to_owned()),
+            "--secret" if secret.is_none() && value.strip_prefix("secret:").is_some_and(valid_name) => {
+                secret = Some(value);
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
+
+    let mut request = json!({ "format": "chronolog-http/v1", "url": url });
+    if let Some(handle) = secret {
+        request["secret"] = json!(handle);
+    }
+    let id = id.unwrap_or_else(|| sdk::sha256_hex(request.to_string().as_bytes()));
+    if !valid_name(&id) { return Err("cannot hash request".into()); }
+    request["id"] = json!(id);
+    let path = format!("{REQUESTS}/{id}.json");
+    let data = request.to_string();
+    match fs::read_to_string(&path) {
+        Ok(old) if old == data => return Ok(id),
+        Ok(_) => return Err("request id already in use".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    fs::create_dir_all(REQUESTS).map_err(|e| e.to_string())?;
+    fs::write(path, data).map_err(|e| e.to_string())?;
+    Ok(id)
 }
