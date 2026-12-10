@@ -1,0 +1,12 @@
+{
+  "name": "@chronolog/wasi-jet",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "description": "Optional local Wasmtime engine for Chronolog wasi-proc-v3",
+  "exports": "./index.mjs",
+  "files": ["index.mjs", "*.node", "README.md"],
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}

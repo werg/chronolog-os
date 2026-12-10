@@ -1,0 +1,17 @@
+[package]
+name = "chronolog-typst"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "typst"
+path = "src/main.rs"
+
+[dependencies]
+typst = "=0.13.1"
+typst-pdf = "=0.13.1"
+typst-render = "=0.13.1"
+typst-svg = "=0.13.1"

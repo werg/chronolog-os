@@ -29,6 +29,19 @@ function validateLock(lock) {
   }
 }
 
+// Compare the normalized grants the reducer persists, ignoring inherited
+// ceilings on fields the manifest leaves unspecified.
+function daemonGrantsMatch(grants, requested) {
+  if (requested === undefined) return true
+  if (!object(requested)) return false
+  return Object.entries(requested).every(([key, value]) => {
+    if (key === 'fuelBudget') return grants?.fuelBudget === value
+    if (!['vfsAllow', 'topicWrites'].includes(key) || !Array.isArray(value)) return false
+    const entries = value.map(v => key === 'vfsAllow' && typeof v === 'string' && v.endsWith('/') ? v.slice(0, -1) : v)
+    return normalize(grants?.[key]) === normalize([...new Set(entries)].sort())
+  })
+}
+
 async function migrationId(sql) {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(sql)))
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
@@ -91,6 +104,7 @@ export async function diffEnv(app, { lock, osName = 'dev', prune = false } = {})
     const proc = await app.query('procs', { query: 'get', arguments: { pid } })
     if (proc) {
       if (proc.descriptorRef !== spec.descriptorRef || proc.lifecycle !== 'resident' ||
+          !daemonGrantsMatch(proc.capabilities, spec.capabilities) ||
           Object.entries(spec.permissions ?? {}).some(([k, v]) => normalize(proc.permissions[k]) !== normalize(v)) ||
           normalize(proc.argv) !== normalize(spec.argv ?? [pid]) || normalize(proc.env) !== normalize(spec.env ?? {}) ||
           ['exited', 'killed'].includes(proc.status)) throw new Error('ENV_DAEMON_CONFLICT:' + pid)
@@ -99,6 +113,7 @@ export async function diffEnv(app, { lock, osName = 'dev', prune = false } = {})
     // The proc-tree binding enforces its descriptor list. Start paused so the first
     // quantum cannot stage VFS writes before the drive has applied its seed files.
     add('procs', 'spawn', { pid, lifecycle: 'resident', descriptorRef: spec.descriptorRef,
+      ...(spec.capabilities !== undefined ? { capabilities: spec.capabilities } : {}),
       permissions: spec.permissions ?? {}, argv: spec.argv ?? [pid], env: spec.env ?? {}, runFirstQuantum: false })
   }
   const changed = keys(expected).length > 0 || input.policy !== undefined || updates.length > 1

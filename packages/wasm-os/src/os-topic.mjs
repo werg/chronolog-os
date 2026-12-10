@@ -107,14 +107,26 @@ function commandOf(c) {
   }
 }
 
-function validPolicy(policy) {
+function validPolicy(policy, limit = DEFAULT_MAX_FUEL) {
   if (!isObject(policy) || Object.keys(policy).some(k => !['maxFuel', 'writes', 'egress', 'env'].includes(k))) return false
   const { maxFuel, writes, egress, env } = policy
-  if (maxFuel !== undefined && (!Number.isSafeInteger(maxFuel) || maxFuel < 1 || maxFuel > DEFAULT_MAX_FUEL)) return false
+  if (maxFuel !== undefined && (!Number.isSafeInteger(maxFuel) || maxFuel < 1 || maxFuel > limit)) return false
   if (writesOf(writes) === null) return false
   if (env !== undefined && (!isStringMap(env) || Object.keys(env).some(k => !/^[A-Za-z_][A-Za-z_0-9]*$/u.test(k)))) return false
-  if (egress !== undefined && (!isObject(egress) || egress.mode !== 'outbox' || !Array.isArray(egress.allow) ||
-    !egress.allow.every(host => typeof host === 'string' && /^[a-z0-9.-]{1,253}$/u.test(host)))) return false
+  if (egress !== undefined) {
+    const host = h => typeof h === 'string' && /^[a-z0-9.-]{1,253}$/u.test(h)
+    if (!isObject(egress) || (egress.mode ?? 'outbox') !== 'outbox' ||
+        Object.keys(egress).some(k => !['mode', 'allow', 'rules'].includes(k))) return false
+    if (egress.rules === undefined) return egress.mode === 'outbox' && Array.isArray(egress.allow) && egress.allow.every(host)
+    if (egress.allow !== undefined || !Array.isArray(egress.rules) || egress.rules.length > 256) return false
+    return egress.rules.every(r => isObject(r) && host(r.host) &&
+      Object.keys(r).every(k => ['host', 'methods', 'pathPrefix', 'secret'].includes(k)) &&
+      Array.isArray(r.methods) && r.methods.length > 0 && r.methods.length <= 5 &&
+      r.methods.every(m => ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(m)) &&
+      typeof r.pathPrefix === 'string' && /^\/[A-Za-z0-9._~/-]{0,1023}$/u.test(r.pathPrefix) &&
+      !r.pathPrefix.split('/').some(part => part === '.' || part === '..') &&
+      (r.secret === undefined || (typeof r.secret === 'string' && /^secret:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(r.secret))))
+  }
   return true
 }
 
@@ -128,7 +140,7 @@ function applyEnvironment(state, input, tx, ctx) {
   const names = [...Object.keys(add), ...remove]
   if (new Set(names).size !== names.length || !names.every(isMount)) return { ok: false, code: 'os:invalid_package_name' }
   if (names.some(name => (state.packages?.[name]?.ref ?? null) !== expected[name])) return { ok: false, code: 'os:stale_package' }
-  if (policy !== undefined && !validPolicy(policy)) return { ok: false, code: 'os:invalid_policy' }
+  if (policy !== undefined && !validPolicy(policy, ctx.config?.maxFuel)) return { ok: false, code: 'os:invalid_policy' }
   if (input.expectedRevision !== undefined && input.expectedRevision !== (state.envRevision ?? 0)) {
     return { ok: false, code: 'os:stale_environment' }
   }
@@ -206,7 +218,7 @@ function runCommand(state, input, tx, ctx) {
         ...(command.env ?? {}),
       }
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
-  const ceiling = state.policy?.maxFuel ?? DEFAULT_MAX_FUEL
+  const ceiling = state.policy?.maxFuel ?? ctx.config?.maxFuel ?? DEFAULT_MAX_FUEL
   const maxFuel = Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
   const out = derive({
@@ -218,6 +230,8 @@ function runCommand(state, input, tx, ctx) {
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
       ...(writes.length > 0 ? { writes } : {}),
       ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
+      // Clang distinguishes mounted headers by inode. Commit this ABI choice to the derivation.
+      ...(pkgRefs.llvm ? { packageInodes: 'path-v1' } : {}),
       timeMs: pureMode ? 0 : tx.authorTimestampMs,
       intentId: pureMode ? '0'.repeat(64) : tx.opId,
       maxFuel,

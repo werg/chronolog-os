@@ -1,0 +1,183 @@
+name: Reproducible WASI commands
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'flake.*'
+      - 'rust-toolchain.toml'
+      - 'packages/specialty/**'
+      - 'packages/core/**'
+      - 'packages/wasm-os/src/**'
+      - 'packages/wasm-os/crates/**'
+      - 'packages/wasm-os/artifacts/*.continuation.*'
+      - 'packages/wasm-os/Cargo.*'
+      - 'packages/wasm-os/*.nix'
+      - 'scripts/build-*.mjs'
+      - 'scripts/build-cc.py'
+      - 'scripts/package_notices.py'
+      - 'tests/specialty*.test.mjs'
+      - 'tests/core-*.test.mjs'
+      - 'scripts/verify-wasi-builds.mjs'
+      - 'tests/reproducible-wasi.test.mjs'
+      - '.github/workflows/reproducible-wasi.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-22.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - name: Build locally on each runner, with no shared outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir commands
+          for package in wasm-tools c-tools specialty dot cc wcc; do
+            output=$(nix build --no-write-lock-file --print-out-paths --no-link \
+              --max-jobs 1 --cores 2 --print-build-logs ".#$package")
+            (cd "$output" && sha256sum --check SHA256SUMS)
+            if [[ "$package" == wasm-tools ]]; then
+              cp -R "$output/interactive" interactive
+            fi
+            shopt -s nullglob
+            for file in "$output"/*.wasm "$output"/*.lib.zip; do
+              test ! -e "commands/${file##*/}"
+              cp "$file" commands/
+            done
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wasi-${{ matrix.runner }}-${{ github.sha }}
+          path: commands
+          if-no-files-found: error
+          retention-days: 5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+      - run: npm ci --ignore-scripts
+      - name: Compare both interactive applications and manifests with their checked-in bytes
+        run: node scripts/build-interactive-apps.mjs --check --prebuilt interactive
+      - name: Prepare pinned Python libraries and interpreter
+        run: |
+          node packages/core/python.mjs python
+          (cd python && sha256sum *.zip cpython.wasm > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-${{ matrix.runner }}-${{ github.sha }}
+          path: |
+            python/*.zip
+            python/cpython.wasm
+            python/SHA256SUMS
+          if-no-files-found: error
+
+  verify:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: wasi-ubuntu-24.04-${{ github.sha }}
+          path: first
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: wasi-ubuntu-22.04-${{ github.sha }}
+          path: second
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-ubuntu-24.04-${{ github.sha }}
+          path: python
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-ubuntu-22.04-${{ github.sha }}
+          path: python-other
+      - name: Compare Python packages and interpreter
+        run: |
+          (cd python && sha256sum --check SHA256SUMS)
+          (cd python-other && sha256sum --check SHA256SUMS)
+          cmp python/SHA256SUMS python-other/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-verified-${{ github.sha }}
+          path: python
+          if-no-files-found: error
+      - name: Require a byte-identical and complete command set
+        run: |
+          node --test tests/reproducible-wasi.test.mjs
+          node scripts/verify-wasi-builds.mjs first second verified
+      - name: Exercise the verified builds in the log
+        run: |
+          npm ci --ignore-scripts
+          mkdir -p packages/specialty/artifacts
+          cp verified/{resvg,ruff,dot,biome,typst}.wasm packages/specialty/artifacts/
+          for file in packages/wasm-os/artifacts/*.wasm; do
+            [[ "$file" == *.continuation.wasm ]] && continue
+            cp "verified/${file##*/}" "$file"
+          done
+          cp verified/{cc.wasm,cc.lib.zip,llvm.wasm,llvm.lib.zip,dot.lib.zip,wcc.wasm} packages/specialty/artifacts/
+          unzip -q verified/wcc.lib.zip -d packages/specialty/artifacts/wcc-lib
+          unzip -q verified/typst.lib.zip -d packages/specialty/artifacts/typst-lib
+          node --test packages/specialty/test.mjs tests/specialty.test.mjs
+          node --test tests/specialty-cc.test.mjs
+          node packages/specialty/duckdb/build.mjs --test-native
+          DUCKDB_SDK_SHA256=$(sha256sum verified/cc.lib.zip | cut -d' ' -f1) \
+            node packages/specialty/duckdb/build.mjs --object
+          echo '64bae1456eebe4adbebb426f2b0504a62d2021c4e4b26fa7d529b8a5e3403217  packages/specialty/artifacts/duckdb-cli.o' | sha256sum -c -
+          CORE_PYTHON_DIR=python npm run test:sandbox
+          node packages/core/release.mjs --verified verified --python python --version 0.0.0-test --presets web,python,systems --out trial-locks
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wasi-verified-${{ github.sha }}
+          path: verified
+          if-no-files-found: error
+          retention-days: 30
+
+  provenance:
+    needs: verify
+    if: github.repository == 'werg/chronolog-os' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/wasm-os-v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: wasi-verified-${{ github.sha }}
+          path: verified
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-verified-${{ github.sha }}
+          path: python
+      - run: cd python && sha256sum --check SHA256SUMS
+      - run: cd verified && sha256sum --check SHA256SUMS
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: |
+            verified/*
+            python/*

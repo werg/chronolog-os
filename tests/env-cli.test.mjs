@@ -164,3 +164,19 @@ test('channel ranges recheck the selected package and derivation across registry
   await assert.rejects(lock({ ...release, pkgRef: drvRef }), /ENV_RELEASE_MISMATCH/)
   await assert.rejects(lock({ ...release, drvRef: null }), /ENV_RELEASE_MISMATCH/)
 })
+
+test('OCI command with a library rejects a modified or duplicate sysroot', async () => {
+  const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex')
+  const wasm = Buffer.from('0061736d01000000', 'hex')
+  const archive = Buffer.from('invalid')
+  const bin = { digest: digest(wasm), size: wasm.length, mediaType: 'application/vnd.wasm.content.layer.v1+wasm' }
+  const lib = { digest: digest('content'), size: archive.length, mediaType: 'application/vnd.chronolog.library.v1+zip' }
+  const layers = [bin, lib]
+  const request = () => lockEnv({ format, packages: { cc: 'oci://mirror.example/core/cc:1' } }, {
+    cas: store(), fetchFn: url => new Response(url.includes('/manifests/') ? JSON.stringify({ schemaVersion: 2, layers })
+      : url.endsWith(bin.digest) ? wasm : archive),
+  })
+  await assert.rejects(request(), /OCI_LIBRARY_DIGEST_MISMATCH/)
+  layers.push(lib)
+  await assert.rejects(request(), /OCI_LIBRARY_INVALID/)
+})

@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT
+// Check the candidate before any destination receives this version.
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+
+export async function checkNpmRelease(archive, fetchFn = fetch) {
+  const manifest = execFileSync('tar', ['-xOzf', archive, 'package/package.json'], { encoding: 'utf8' })
+  const { name, version } = JSON.parse(manifest)
+  if (name !== '@chronolog/wasm-os' || typeof version !== 'string' ||
+      !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/u.test(version)) throw new Error('Invalid Wasm OS release identity')
+  const integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64')
+  const response = await fetchFn('https://registry.npmjs.org/@chronolog%2fwasm-os/' + version, {
+    redirect: 'error', signal: AbortSignal.timeout(30000),
+  })
+  if (response.status === 404) return { name, version, integrity, published: false }
+  if (response.status !== 200) throw new Error('Unexpected npm registry status ' + response.status)
+  const published = await response.json()
+  if (published.name !== name || published.version !== version || published.dist?.integrity !== integrity) {
+    throw new Error('Different archive already published for ' + name + '@' + version + '. Use a new version.')
+  }
+  return { name, version, integrity, published: true }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.length !== 3) throw new Error('Expected a single Wasm OS archive')
+  console.log(JSON.stringify(await checkNpmRelease(process.argv[2])))
+}

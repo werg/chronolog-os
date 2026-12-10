@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
 import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { pythonPackages, putPythonLibrary } from './python-libs.mjs'
 import { assertMount } from './converge.mjs'
 export { diffEnv, applyEnv } from './converge.mjs'
 import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.mjs'
@@ -52,7 +53,8 @@ export const ENV_PRESETS = Object.freeze({
     format: ENV_MANIFEST_FORMAT,
     runtime: 'wasm-os',
     packages: {
-      python3: 'starter:python3',
+      python3: 'cpython:3.13.17',
+      ...pythonPackages,
       'tree-sitter': 'starter:tree-sitter',
       jq: 'starter:jq',
       ast: 'starter:tendril-build',
@@ -222,7 +224,7 @@ export async function importOciWasmToCas(cas, {
     ['application/vnd.wasm.content.layer.v1+wasm', 'application/wasm', 'application/vnd.module.wasm.content.layer.v1+wasm'].includes(l.mediaType)) : []
   const [layer] = layers
   if (manifest.schemaVersion !== 2 || layers.length !== 1 || !/^sha256:[a-f0-9]{64}$/u.test(layer.digest) ||
-      !Number.isSafeInteger(layer.size) || layer.size <= 0 || layer.size > 64 * 1024 * 1024) throw new Error('OCI_WASM_LAYER_INVALID')
+      !Number.isSafeInteger(layer.size) || layer.size <= 0 || layer.size > 96 * 1024 * 1024) throw new Error('OCI_WASM_LAYER_INVALID')
   const expectedSha = layer.digest.slice('sha256:'.length)
   const wasmBytes = await download(base + '/blobs/' + layer.digest, request, layer.size)
   const actualSha = sha256Hex(wasmBytes)
@@ -230,12 +232,36 @@ export async function importOciWasmToCas(cas, {
     throw new Error(`OCI_DIGEST_MISMATCH:expected=${expectedSha}:actual=${actualSha}`)
   }
   if (wasmBytes.length !== layer.size || !WebAssembly.validate(wasmBytes)) throw new Error('OCI_INVALID_WASM')
+  // The compiler's verified SDK is a second OCI layer. Both descriptors
+  // belong to the same manifest and both digests must match before install.
+  const stdlib = 'application/vnd.chronolog.cpython.stdlib.v1+zip'
+  const libs = manifest.layers.filter(l => l.mediaType === 'application/vnd.chronolog.library.v1+zip' || l.mediaType === stdlib)
+  let libFiles = null
+  if (libs.length) {
+    const [lib] = libs
+    if (libs.length !== 1 || !/^sha256:[a-f0-9]{64}$/u.test(lib.digest) ||
+        !Number.isSafeInteger(lib.size) || lib.size < 1 || lib.size > 64 * 1024 * 1024) throw new Error('OCI_LIBRARY_INVALID')
+    const zip = await download(base + '/blobs/' + lib.digest, request, lib.size)
+    if (zip.length !== lib.size || 'sha256:' + sha256Hex(zip) !== lib.digest) throw new Error('OCI_LIBRARY_DIGEST_MISMATCH')
+    libFiles = extractZipEntries(zip)
+  }
   const pkgName = name ?? repository.split('/').pop()
+  let env = null
+  if (libs[0]?.mediaType === stdlib) {
+    assertMount(pkgName)
+    if (!libFiles['python3.13/encodings/__init__.py'] || !libFiles.LICENSE) throw new Error('OCI_STDLIB_INVALID')
+    // Only fixed runtime settings are inferred. No environment variables
+    // or commands are accepted from the remote registry configuration.
+    env = {
+      PYTHONHOME: '/pkg/' + pkgName, PYTHONPATH: '/pkg/' + pkgName + '/lib/python3.13',
+      PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', PYTHONUTF8: '1', PYTHONNOUSERSITE: '1',
+    }
+  }
   const pkgVer = version ?? tag ?? (pinned ? pinned.slice(7) : 'latest')
   const stored = await putWasiToolPackage(cas, {
     name: pkgName,
     version: pkgVer,
-    wasmBytes,
+    wasmBytes, libFiles, env,
     description: `OCI Wasm artifact ${imageRef} (sha256:${actualSha.slice(0, 12)})`,
   })
   return { ...stored, sha256: actualSha, digest: layer.digest, manifestDigest }
@@ -333,12 +359,19 @@ export async function lockEnv(manifest, {
   const lockedPackages = {}
   const starters = new Map()
   for (const [mountName, spec] of Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    if (spec.startsWith('python-lib:')) {
+      lockedPackages[mountName] = await putPythonLibrary(cas, mountName, spec, fetchFn, cpython?.precompile)
+      python.push('/pkg/' + mountName + '/lib')
+      continue
+    }
     if (spec.startsWith('cpython:')) {
       const { CPYTHON_WASI, putCPythonWasiPackage } = await import('./cpython.mjs')
       if (mountName !== 'python3' || spec !== 'cpython:' + CPYTHON_WASI.version) throw new Error('ENV_CPYTHON_SPEC_INVALID')
-      if (!cpython?.archive) throw new Error('ENV_CPYTHON_ARCHIVE_REQUIRED')
+      const { download } = await import('./imports.mjs')
+      const archive = cpython?.archive ?? await download(CPYTHON_WASI.url, (url, options) =>
+        fetchFn(url, { ...options, redirect: 'follow' }))
       const pkg = await putCPythonWasiPackage(cas, {
-        ...cpython, libraries: Object.keys(specs).filter(key => String(specs[key]).startsWith('pypi:')),
+        ...cpython, archive, libraries: Object.keys(specs).filter(key => /^(?:pypi|python-lib):/u.test(specs[key])).sort(),
       })
       lockedPackages[mountName] = {
         ref: pkg.ref, source: spec, version: CPYTHON_WASI.version, sha256: CPYTHON_WASI.sha256,

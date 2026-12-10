@@ -7,6 +7,7 @@
 //   - Core Wasm-native packages: QuickJS-NG `js.wasm` (709 KiB), `jaq` `jq.wasm` (951 KiB),
 //     Oxc `tendril-build.wasm` (`page`, `transpile`, `lint`, `ast`, `check`)!
 
+import { readPreviewTree } from '../packages/wasm-os/src/preview.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -299,6 +300,34 @@ EOF
     assert.ok(distHtml.result.stdout.includes('/_runtime/browser-owner.mjs'))
     assert.ok(distHtml.result.stdout.includes('./helper.mjs'), 'relative .ts import must be rewritten to .mjs')
     assert.ok(!distHtml.result.stdout.includes(': string'), 'TypeScript types must be stripped')
+
+    const preview = await runOnOs(app, {
+      name: 'dev', cmd: 'chronolog preview /mnt/myapp --branch review-1',
+      env: { CHRONOLOG_PAGE_URL: 'https://example.org/' },
+    })
+    assert.equal(preview.result?.exitCode, 0, preview.result?.stderr)
+    assert.equal(preview.result.stdout.trim(), 'https://example.org/~review-1/')
+    const manifestRead = await runOnOs(app, { name: 'dev', cmd: 'cat .chronolog/previews/review-1.json' })
+    const intent = JSON.parse(manifestRead.result.stdout)
+    assert.equal(intent.format, 'chronolog-preview/v1')
+    assert.equal(intent.topic, '$publications')
+    assert.equal(intent.outDir, '/.chronolog/preview-output/review-1')
+    assert.equal(intent.branch, 'review-1')
+    const index = await runOnOs(app, { name: 'dev', cmd: `cat /mnt${intent.outDir}/index.html` })
+    assert.match(index.result.stdout, /importmap/u)
+    assert.equal(createHash('sha256').update(index.result.stdout).digest('hex'), intent.files['index.html'].sha256)
+    const tree = await readPreviewTree(app, { branch: 'review-1' })
+    assert.match(tree.treeRoot, /^cas:sha256-[a-f0-9]{64}$/u)
+    assert.equal(Buffer.from(tree.files['index.html']).toString(), index.result.stdout)
+    const queryOnly = { query: (...args) => app.query(...args) }
+    assert.equal((await readPreviewTree(queryOnly, { branch: 'review-1' })).treeRoot, tree.treeRoot)
+    await runOnOs(app, { name: 'dev', cmd: 'echo changed > /mnt/.chronolog/preview-output/review-1/index.html' })
+    await assert.rejects(readPreviewTree(app, { branch: 'review-1' }), /PREVIEW_FILE_CHANGED/u)
+    for (const branch of ['../escape', 'main', 'nested/name']) {
+      const bad = await runOnOs(app, { name: 'dev', cmd: `chronolog preview /mnt/myapp --branch ${branch}` })
+      assert.equal(bad.result?.exitCode, 1)
+      assert.match(bad.result.stderr, /invalid preview branch/u)
+    }
 
     // 7. PyPI pure-Python wheel importer -> mount read-only at `/pkg/myutil/lib` and import from `/pkg/python3`!
     const whlBytes = buildTestZip([
