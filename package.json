@@ -27,15 +27,15 @@
     "chronolog:check": "node scripts/chronolog-pin.mjs --check"
   },
   "dependencies": {
-    "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-g48e3708f.tgz",
-    "@chronolog/crypto": "file:vendor/chronolog/chronolog-crypto-0.2.1-g48e3708f.tgz",
-    "@chronolog/datalog": "file:vendor/chronolog/chronolog-datalog-0.2.1-g48e3708f.tgz",
-    "@chronolog/derivations": "file:vendor/chronolog/chronolog-derivations-0.2.1-g48e3708f.tgz",
-    "@chronolog/kernel": "file:vendor/chronolog/chronolog-kernel-0.2.1-g48e3708f.tgz",
-    "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-g48e3708f.tgz",
-    "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-g48e3708f.tgz",
-    "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-g48e3708f.tgz",
-    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-g48e3708f.tgz"
+    "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-gf82657fb.tgz",
+    "@chronolog/crypto": "file:vendor/chronolog/chronolog-crypto-0.2.1-gf82657fb.tgz",
+    "@chronolog/datalog": "file:vendor/chronolog/chronolog-datalog-0.2.1-gf82657fb.tgz",
+    "@chronolog/derivations": "file:vendor/chronolog/chronolog-derivations-0.2.1-gf82657fb.tgz",
+    "@chronolog/kernel": "file:vendor/chronolog/chronolog-kernel-0.2.1-gf82657fb.tgz",
+    "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-gf82657fb.tgz",
+    "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-gf82657fb.tgz",
+    "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-gf82657fb.tgz",
+    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-gf82657fb.tgz"
   },
   "devDependencies": {
     "binaryen": "123.0.0"

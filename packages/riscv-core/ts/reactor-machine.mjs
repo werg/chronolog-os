@@ -10,7 +10,10 @@ const STOP_KINDS = ['cycles', 'wfi', 'virtio9p', 'halted', 'fatal', 'virtioMmio9
 /** `chronolog_pages_read`'s answer for a page the store does not hold yet: the machine stops (`pageMissing`). */
 const PAGE_MISSING = -2
 const MISSING = Symbol('missing')
-const PAGE_SIZE = 65536
+/** The emulator's RAM page: the unit RAM is handed over in. */
+const RAM_PAGE_SIZE = 65536
+/** The RAM tree's leaf, as Chronolog's MACHINE_PAGE_SIZE: what is stored, deduplicated and fetched. */
+const RAM_TREE_PAGE_SIZE = 4096
 
 /**
  * One machine instance. `snapshot` is a device snapshot (RAM excluded; empty for a fresh machine),
@@ -32,7 +35,7 @@ export class ReactorMachine {
           dbRoot: ramRoot,
           cas,
           partition,
-          pageSize: PAGE_SIZE,
+          pageSize: RAM_TREE_PAGE_SIZE,
           onMissingCas: h => {
             self.missingHash = h
             throw MISSING
@@ -41,7 +44,7 @@ export class ReactorMachine {
         return 1
       },
       read(_h, offset, ptr, len) {
-        self.usage.pageReads += Math.ceil(len / PAGE_SIZE)
+        self.usage.pageReads += Math.ceil(len / RAM_PAGE_SIZE)
         // RAM past the end of the image is zero (`readInto` zero-fills); a missing node stops the machine (`pageMissing`)
         try {
           file.readInto(offset >>> 0, self._mem().subarray(ptr, ptr + len))
@@ -52,7 +55,7 @@ export class ReactorMachine {
         return len
       },
       write(_h, offset, ptr, len) {
-        self.usage.pageWrites += Math.ceil(len / PAGE_SIZE)
+        self.usage.pageWrites += Math.ceil(len / RAM_PAGE_SIZE)
         file.writeFrom(offset >>> 0, self._mem().subarray(ptr, ptr + len))
         return len
       },

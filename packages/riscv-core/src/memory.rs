@@ -7,7 +7,11 @@
 //! - On `wasm32-wasip1`, attaches directly to Chronolog's `chronolog_pages` (`MerklePageFile`) host imports.
 
 pub const RAM_BASE: u64 = 0x8000_0000;
-pub const PAGE_SIZE: usize = 65_536; // 64 KiB Merkle page size
+/// RAM's page in the emulator: allocation, dirty tracking and the unit RAM moves in.
+pub const PAGE_SIZE: usize = 65_536;
+/// The leaf of the `chronolog_pages` file RAM is committed to: RAM moves in `PAGE_SIZE` pages, but is
+/// stored as 4 KiB leaves, so a page whose few words changed adds only the pieces that changed.
+pub const MERKLE_PAGE_SIZE: usize = 4096;
 pub const PAGE_SHIFT: u32 = 16;
 
 #[cfg(target_arch = "wasm32")]
@@ -113,7 +117,7 @@ impl PagedMemory {
     /// Attach this RAM instance to `chronolog_pages` slot `slot_index` (`-1` for fresh empty file).
     #[cfg(target_arch = "wasm32")]
     pub fn attach_chronolog_pages(&mut self, slot_index: i32) -> Result<i32, &'static str> {
-        let h = unsafe { chronolog_pages_open(slot_index, PAGE_SIZE as i32) };
+        let h = unsafe { chronolog_pages_open(slot_index, MERKLE_PAGE_SIZE as i32) };
         if h <= 0 {
             return Err("CHRONOLOG_PAGES_OPEN_FAILED");
         }
