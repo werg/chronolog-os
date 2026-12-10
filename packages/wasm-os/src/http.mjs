@@ -11,7 +11,7 @@ import { authorizeHttp, validId, credentialHeaders, casRefPattern } from './http
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const inFlight = new WeakMap()
 const limit = 16 * 1024 * 1024
-const witness = body => Buffer.from('chronolog/http/witness/v1:' + canonicalJson(body))
+const witness = body => Buffer.from('chronolog/http/witness/v1:' + canonicalJson(body, 16384))
 
 export async function bindHttpEffects(app, { osName = 'dev', destinations, topic = 'effects' }) {
   const source = 'http/' + osName
@@ -182,7 +182,7 @@ async function release(app, {
     headers: auth ? {} : { 'content-type': (response.headers.get('content-type') ?? '').slice(0, 256) },
   }
   if (body.length <= 4096) receipt.base64 = body.toString('base64')
-  if (body.length > 4096 || Buffer.byteLength(canonicalJson(receipt)) + 6650 > 16384) {
+  if (body.length > 4096 || Buffer.byteLength(canonicalJson(receipt, 16384)) + 6650 > 16384) {
     delete receipt.base64
     const content = await app.content.put(body, label === 'public' ? { visibility: 'public', signal }
       : { visibility: 'private', group: label, deduplicate: true, signal })
