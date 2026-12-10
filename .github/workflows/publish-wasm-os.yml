@@ -1,0 +1,187 @@
+name: Publish @chronolog/wasm-os
+
+on:
+  push:
+    branches: [main]
+    tags: ['wasm-os-v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish @chronolog/wasm-os to npm if this version is not yet on the registry'
+        type: boolean
+        default: true
+
+concurrency:
+  group: publish-wasm-os-${{ github.event_name }}-${{ github.ref }}
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  release-plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      publish: ${{ steps.version.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          fetch-depth: 0
+      - id: version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          manifest="packages/wasm-os/package.json"
+          if ! git cat-file -e "$BEFORE:$manifest" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BEFORE" || true
+          fi
+          old=$(git show "$BEFORE:$manifest" 2>/dev/null | jq -er .version || echo "")
+          new=$(jq -er .version "$manifest")
+          if [[ "$old" != "$new" ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  build-and-verify:
+    needs: release-plan
+    if: needs.release-plan.outputs.publish == 'true' || startsWith(github.ref, 'refs/tags/wasm-os-v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run chronolog:check
+      - run: npm run test:sandbox
+      - run: npm run test:wasm-apps
+      - name: Pack @chronolog/wasm-os archive
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          npm run pack:wasm-os
+          archives=(dist/chronolog-wasm-os-*.tgz)
+          test "${#archives[@]}" -eq 1
+          tar -xOzf "${archives[0]}" package/package.json | jq -e '.name == "@chronolog/wasm-os" and .repository.url == "git+https://github.com/werg/chronolog-os.git"' >/dev/null
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/chronolog-wasm-os-*.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasm-os-release-${{ github.sha }}
+          path: dist/chronolog-wasm-os-*.tgz
+          if-no-files-found: error
+          retention-days: 90
+
+  publish-npm:
+    needs: [release-plan, build-and-verify]
+    if: (needs.release-plan.outputs.publish == 'true' || startsWith(github.ref, 'refs/tags/wasm-os-v') || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.repository == 'werg/chronolog-os'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.publish.outputs.version }}
+      integrity: ${{ steps.publish.outputs.integrity }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: wasm-os-release-${{ github.sha }}
+          path: dist
+      - name: Publish tested archive using GitHub OIDC Trusted Publishing
+        id: publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          npm install --global npm@11.15.0 --ignore-scripts --registry=https://registry.npmjs.org
+
+          archives=(dist/chronolog-wasm-os-*.tgz)
+          test "${#archives[@]}" -eq 1
+          archive="${archives[0]}"
+          name=$(tar -xOzf "$archive" package/package.json | jq -er .name)
+          version=$(tar -xOzf "$archive" package/package.json | jq -er .version)
+          integrity="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
+          encoded="${name//\//%2f}"
+          url="https://registry.npmjs.org/${encoded}/${version}"
+          status=$(curl --silent --show-error --retry 3 --output existing.json --write-out '%{http_code}' "$url")
+
+          case "$status" in
+            200)
+              echo "::warning::Already published: ${name}@${version}; skipping"
+              integrity=$(jq -er '.dist.integrity' existing.json)
+              ;;
+            404)
+              flags=()
+              if [[ "$version" == *-* ]]; then flags+=(--tag next); fi
+              echo "Publishing ${name}@${version} via OIDC"
+              if ! npm publish "$archive" --access public "${flags[@]}" --registry=https://registry.npmjs.org; then
+                echo "::error::Failed to publish ${name}@${version} via OIDC. Ensure Trusted Publisher (werg/chronolog-os -> publish-wasm-os.yml) is configured for @chronolog/wasm-os on npmjs.com."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "Unexpected registry status $status for ${name}@${version}"
+              exit 1
+              ;;
+          esac
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "integrity=$integrity" >> "$GITHUB_OUTPUT"
+
+  verify-registry:
+    needs: publish-npm
+    runs-on: ubuntu-24.04
+    permissions: {}
+    env:
+      WASM_OS_VERSION: ${{ needs.publish-npm.outputs.version }}
+      EXPECTED_INTEGRITY: ${{ needs.publish-npm.outputs.integrity }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install @chronolog/wasm-os from public npm and run smoke check
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          spec="@chronolog/wasm-os@${WASM_OS_VERSION}"
+          seen=""
+          for delay in 1 2 4 8 16 32; do
+            if seen=$(npm view "$spec" dist.integrity --prefer-online --registry=https://registry.npmjs.org); then
+              break
+            fi
+            sleep "$delay"
+          done
+          test -n "$seen"
+          test "$seen" = "$EXPECTED_INTEGRITY"
+
+          mkdir consumer && cd consumer
+          npm init -y
+          npm install --registry=https://registry.npmjs.org "$spec" @chronolog/peer-session
+          node --input-type=module -e '
+            import assert from "node:assert/strict"
+            import { existsSync } from "node:fs"
+            import { SHELL_WASM_PATH, osTopic } from "@chronolog/wasm-os"
+            import { readStarterPackageBytes, STARTER_PACKAGES } from "@chronolog/wasm-os/packages"
+            assert.equal(osTopic("dev"), "os/dev")
+            assert.ok(existsSync(SHELL_WASM_PATH))
+            for (const name of ["js", "jq", "rg", "fd", "tendril-build", "sqlite3", "tree-sitter", "wasm-tools", "python3"]) {
+              assert.ok(STARTER_PACKAGES[name], `missing spec ${name}`)
+              const bytes = readStarterPackageBytes(name)
+              assert.ok(bytes && WebAssembly.validate(bytes), `invalid wasm for ${name}`)
+            }
+            console.log("Consumer smoke check passed for @chronolog/wasm-os@" + process.env.WASM_OS_VERSION)
+          '

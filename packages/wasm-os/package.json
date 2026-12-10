@@ -4,6 +4,30 @@
   "type": "module",
   "license": "MIT",
   "description": "Standalone Chronolog-native Wasm OS reducer (os/<name> on wasi-proc-v3): 1 MiB Rust shell+coreutils+CAS-native git, /pkg/{js,jq,rg,fd,python3,sqlite3,tree-sitter,wasm-tools,tendril-build}, declarative chronolog.env.json, and zero-config jets",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/werg/chronolog-os.git",
+    "directory": "packages/wasm-os"
+  },
+  "homepage": "https://github.com/werg/chronolog-os#readme",
+  "bugs": {
+    "url": "https://github.com/werg/chronolog-os/issues"
+  },
+  "keywords": [
+    "chronolog",
+    "wasm",
+    "wasi",
+    "os",
+    "sandbox",
+    "agent",
+    "crdt",
+    "shell",
+    "quickjs",
+    "oxc"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     ".": "./src/os.mjs",
     "./browser": "./src/os-browser.mjs",
