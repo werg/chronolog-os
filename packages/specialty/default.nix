@@ -18,6 +18,7 @@ in pkgs.stdenv.mkDerivation {
       ../../scripts/build-specialty.mjs
       ./Cargo.toml
       ./Cargo.lock
+      ./biome
       ./resvg
       ./ruff
       ./test.mjs

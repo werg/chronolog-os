@@ -9,7 +9,7 @@ import { seedStandardModules } from '@chronolog/materializer'
 import { createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.mjs'
 
-for (const pkgName of ['resvg', 'ruff', 'dot']) {
+for (const pkgName of ['resvg', 'ruff', 'dot', 'biome']) {
   const path = new URL('../packages/specialty/artifacts/' + pkgName + '.wasm', import.meta.url)
   test(`${pkgName} runs as a lazy package in the WASI shell`, {
     skip: !existsSync(path) && 'run node scripts/build-specialty.mjs first',
@@ -46,6 +46,10 @@ for (const pkgName of ['resvg', 'ruff', 'dot']) {
       assert.match(svg, /<title>gateway<\/title>/u)
       assert.equal(await run(cmd), svg)
       await run("echo 'broken' | dot", 1)
+    } else if (pkgName === 'biome') {
+      assert.equal(await run('echo "let n:number=1" > a.ts && biome format --write a.ts && cat a.ts'), 'let n: number = 1;\n')
+      await run('echo "debugger;" | biome lint --stdin-file-path example.js', 1)
+      await run('echo "{bad}" | biome format --stdin-file-path example.json', 1)
     } else if (pkgName === 'ruff') {
       assert.equal(await run('echo "x=[1,2]" > a.py && ruff format a.py && cat a.py'), 'x = [1, 2]\n')
       assert.match(await run('echo "import os" | ruff check -', 1), /F401/u)

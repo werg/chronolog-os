@@ -1,0 +1,26 @@
+[package]
+name = "chronolog-biome"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "biome"
+path = "src/main.rs"
+
+[dependencies]
+biome_analyze = "=0.5.7"
+biome_css_formatter = "=0.5.7"
+biome_css_parser = "=0.5.7"
+biome_css_syntax = "=0.5.7"
+biome_diagnostics = "=0.5.7"
+biome_js_analyze = "=0.5.7"
+biome_js_formatter = "=0.5.7"
+biome_js_parser = "=0.5.7"
+biome_js_syntax = "=0.5.7"
+biome_json_formatter = "=0.5.7"
+biome_json_parser = "=0.5.7"
+biome_json_syntax = "=0.5.7"
+biome_rowan = "=0.5.7"

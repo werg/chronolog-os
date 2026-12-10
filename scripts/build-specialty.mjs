@@ -10,7 +10,7 @@ const root = resolve(import.meta.dirname, '..')
 const cwd = resolve(root, 'packages/specialty')
 const target = 'wasm32-wasip1'
 const dir = resolve(cwd, 'artifacts')
-const supported = ['resvg', 'ruff']
+const supported = ['resvg', 'ruff', 'biome']
 const args = process.argv.slice(2)
 const check = args.includes('--check')
 const names = args.filter(n => n !== '--check')
@@ -20,18 +20,20 @@ const channel = readFileSync(resolve(root, 'rust-toolchain.toml'), 'utf8').match
 const compiler = execFileSync('rustc', ['--version'], { cwd, encoding: 'utf8' }).split(' ')[1]
 if (compiler !== channel) throw new Error(`Expected rustc ${channel}, got ${compiler}`)
 
-const flags = ['--locked', '--target', target, ...names.flatMap(n => ['-p', 'chronolog-' + n])]
-execFileSync('cargo', ['tree', ...flags], { cwd, stdio: ['ignore', 'ignore', 'inherit'] })
+const flags = ['--locked', '--target', target]
+execFileSync('cargo', ['tree', ...flags, ...names.flatMap(n => ['-p', 'chronolog-' + n])], { cwd, stdio: ['ignore', 'ignore', 'inherit'] })
 const registry = resolve(process.env.CARGO_HOME ?? resolve(homedir(), '.cargo'), 'registry/src')
 const sources = process.env.CHRONOLOG_CARGO_VENDOR
   ? [resolve(process.env.CHRONOLOG_CARGO_VENDOR)]
   : readdirSync(registry).sort().map(name => resolve(registry, name))
 const rustflags = [...sources.map(path => `--remap-path-prefix=${path}=/cargo/src`), `--remap-path-prefix=${cwd}=/workspace`]
 const env = { ...process.env, CARGO_ENCODED_RUSTFLAGS: rustflags.join('\x1f'), SOURCE_DATE_EPOCH: '1' }
-execFileSync('cargo', ['build', '--release', ...flags], { cwd, env, stdio: 'inherit' })
 const targetDir = resolve(cwd, env.CARGO_TARGET_DIR ?? 'target')
 if (!check) mkdirSync(dir, { recursive: true })
 for (const name of names) {
+  // Cargo unifies transitive features across packages built in the same
+  // invocation. Keep hashes independent of which other tools were selected.
+  execFileSync('cargo', ['build', '--release', ...flags, '-p', 'chronolog-' + name], { cwd, env, stdio: 'inherit' })
   const file = name + '.wasm'
   const bytes = readFileSync(resolve(targetDir, target, 'release', file))
   const mod = new WebAssembly.Module(bytes)
