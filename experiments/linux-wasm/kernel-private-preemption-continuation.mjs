@@ -35,7 +35,7 @@ const work = resolve(options['--work'])
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const collect = () => global.gc?.()
 const meterPath = join(resolve(options['--chronolog']), 'tools/prototypes/continuation-work.mjs')
-const ownedPaths = ['kernel-private-preemption-continuation.mjs', 'kernel-auto-host.mjs', 'kernel-auto-config.mjs',
+const ownedPaths = ['kernel-private-preemption-continuation.mjs', 'kernel-auto-host.mjs', 'kernel-auto-state.mjs', 'kernel-auto-config.mjs',
   'kernel-auto-transform.mjs', 'compiler-provenance.mjs']
 const ownedHashes = Object.fromEntries(await Promise.all(ownedPaths.map(async path => [path, hash(await readFile(new URL(path, import.meta.url)))])))
 const assertUnchanged = async () => {
@@ -55,7 +55,11 @@ const saveSeed = async name => {
   await writeFile(path, bytes)
   seeds[name] = { path, sha256: hash(bytes) }
 }
-const loadSeed = name => readFile(seeds[name].path, 'utf8')
+const loadSeed = async name => {
+  const text = await readFile(seeds[name].path, 'utf8')
+  assert.equal(hash(text), seeds[name].sha256, 'Changed predecessor checkpoint')
+  return text
+}
 const release = () => { holder.machine = null; collect() }
 const step = (configuration, allowance) => {
   const outcome = holder.machine.advance({ maxFuel: configuration.execution.policy.maxFuel, quantumFuel: allowance })
@@ -315,16 +319,8 @@ try {
     let text = stringifyUserProbe(damaged)
     damaged = null
     collect()
-    try { holder.machine = createAutomaticUserMachine(configuration, text) }
-    catch (error) {
-      assert.match(error.message, /^NATIVE_SNAPSHOT_INVALID:/)
-      text = null; release(); return
-    }
+    assert.throws(() => createAutomaticUserMachine(configuration, text), /AUTOMATIC_MACHINE_SNAPSHOT_/)
     text = null
-    const failed = holder.machine.advance({ maxFuel: execution.policy.maxFuel, quantumFuel: 3072 })
-    assert.equal(failed.status, 'failed')
-    assert.equal(failed.successor, null)
-    assert.throws(() => holder.machine.snapshot(), /FAILED_NO_SUCCESSOR/)
     release()
   }
   await rejectCorrupt((_snapshot, task) => { task.frames = task.frames.filter(frame => frame.descriptor.kind !== 'preemption') })
@@ -332,7 +328,7 @@ try {
   await rejectCorrupt((_snapshot, task) => { task.preemption.eventId++ })
   let checkpoint = await loadSeed('beforeUser')
   assert.throws(() => createAutomaticUserMachine({ ...configuration,
-    execution: { ...execution, userWorkFrontiers: [1, ...execution.userWorkFrontiers] } }, checkpoint), /SNAPSHOT_BINDING|NATIVE_SNAPSHOT_INVALID:binding/)
+    execution: { ...execution, userWorkFrontiers: [1, ...execution.userWorkFrontiers] } }, checkpoint), /SNAPSHOT_BINDING/)
 
   phase = 'disabling user interruption while retaining the same semantic work bound'
   process.stderr.write(`${phase}\n`)
@@ -340,7 +336,7 @@ try {
   // policy. Different user loops can round the same target to different polls.
   const disabled = { ...configuration, execution: { ...execution, preemptExport: null,
     userWorkFrontiers: [...execution.userWorkFrontiers.slice(0, -1), Number(last.frontier.userFuel) + 8192] } }
-  assert.throws(() => createAutomaticUserMachine(disabled, checkpoint), /SNAPSHOT_BINDING|NATIVE_SNAPSHOT_INVALID:binding/)
+  assert.throws(() => createAutomaticUserMachine(disabled, checkpoint), /SNAPSHOT_BINDING/)
   checkpoint = null
   collect()
   bootPrefix(disabled)
@@ -350,6 +346,15 @@ try {
   assert.equal(counterfactual.cuts.at(-1).interrupts.entered, 0)
   assert.ok(BigInt(counterfactual.cuts.at(-1).work.byKind.user) >= BigInt(reference.cuts.at(-1).work.byKind.user),
     'The disabled control must receive at least the successful reference user work')
+  release()
+
+  phase = 'checking multiple targets crossed at a single paid user poll'
+  const dense = { ...configuration, execution: { ...execution, userWorkFrontiers: [1, 2, 3] } }
+  bootPrefix(dense)
+  const denseCut = step(dense, unpausedAllowance)
+  assert.deepEqual(denseCut.frontiers?.map(item => item.targetUserFuel), [1, 2, 3])
+  assert.ok(denseCut.frontiers.every(item => item.userFuel === denseCut.frontiers[0].userFuel))
+  await coldStep(dense, 'denseCut', 4096)
   release()
 
   phase = 'exhausting the hard cap after the verified finite prefix'
@@ -383,7 +388,7 @@ try {
     implementation: ownedHashes, workMeterSha256: execution.implementationSha256,
     fixtureBuildSha256: hash(buildBytes), fixtureBuild: build, compilerProvenance, prepared: prepared.manifest,
     policy: execution.policy, userWorkFrontiers: execution.userWorkFrontiers,
-    prefixSteps, reference, sequence, schedules, counterfactual,
+    prefixSteps, reference, sequence, schedules, counterfactual, denseCut: denseCut.frontiers,
     restoredTransitions, seeds: Object.fromEntries(Object.entries(seeds).map(([name, seed]) => [name, { sha256: seed.sha256 }])),
     hardFailure: { hardCap, largestObservedTransitionFuel: largestObserved, status: failure.status,
       error: failure.error, successor: failure.successor, preservedPredecessorColdRetry: true },

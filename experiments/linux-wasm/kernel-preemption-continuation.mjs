@@ -40,11 +40,14 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const collect = () => global.gc?.()
 const recipeSha256 = hash(await readFile(fileURLToPath(import.meta.url)))
 const hostAdapterSha256 = hash(await readFile(new URL('./kernel-auto-host.mjs', import.meta.url)))
+const admissionSha256 = hash(await readFile(new URL('./kernel-auto-state.mjs', import.meta.url)))
 const bootRecipeSha256 = hash(await readFile(new URL('./kernel-auto-config.mjs', import.meta.url)))
 const assertLoadedRecipesUnchanged = async () => {
   assert.equal(hash(await readFile(fileURLToPath(import.meta.url))), recipeSha256, 'Gate recipe changed during execution; rerun')
   assert.equal(hash(await readFile(new URL('./kernel-auto-host.mjs', import.meta.url))), hostAdapterSha256,
     'Host adapter changed after module loading; rerun with the current source')
+  assert.equal(hash(await readFile(new URL('./kernel-auto-state.mjs', import.meta.url))), admissionSha256,
+    'State admission changed after module loading; rerun with the current source')
   assert.equal(hash(await readFile(new URL('./kernel-auto-config.mjs', import.meta.url))), bootRecipeSha256,
     'Boot recipe changed after module loading; rerun with the current source')
 }
@@ -62,7 +65,11 @@ const saveSeed = async (name, machine) => {
   await writeFile(path, text)
   seeds[name] = { path, sha256: hash(text) }
 }
-const loadSeed = name => readFile(seeds[name].path, 'utf8')
+const loadSeed = async name => {
+  const text = await readFile(seeds[name].path, 'utf8')
+  assert.equal(hash(text), seeds[name].sha256, 'Changed predecessor checkpoint')
+  return text
+}
 const hasPreemption = task => task?.frames.some(frame => frame.descriptor.kind === 'preemption')
 // Test-only result normalization. All execution remains in the single standard
 // automatic adapter; an advance may cross several Linux task handoffs.
@@ -341,16 +348,8 @@ try {
     let checkpoint = stringifyUserProbe(corrupted)
     corrupted = null
     collect()
-    let invalid
-    try { invalid = createMachine(configuration, checkpoint) }
-    catch (error) {
-      assert.match(error.message, /^NATIVE_SNAPSHOT_INVALID:/)
-      checkpoint = null; collect(); return
-    }
+    assert.throws(() => createMachine(configuration, checkpoint), /AUTOMATIC_MACHINE_SNAPSHOT_/)
     checkpoint = null
-    assert.throws(() => invalid.step(3072), /frame|checkpoint|Missing|Expected values|automatic|AUTOMATIC|generation|acknowledged|USER|user context/)
-    assert.throws(() => invalid.snapshot(), /Failed machine candidate|FAILED_NO_SUCCESSOR/)
-    invalid = null
     collect()
   }
   await rejectCorruptCheckpoint('preemptKernelPause', (_snapshot, task) => {
@@ -478,7 +477,7 @@ try {
   const result = {
     format: 'chronolog-native-preemption-continuation-probe-result/v1', status: 'passed',
     programManifest: prepared.manifest, fixtureRecordSha256: hash(buildBytes),
-    recipeSha256, hostAdapterSha256, bootRecipeSha256,
+    recipeSha256, hostAdapterSha256, admissionSha256, bootRecipeSha256,
     meterSha256: execution.implementationSha256, policy: execution.policy,
     preemptionExport: execution.preemptExport, userInterruptABI: execution.userInterruptABI,
     scheduling: 'Each persistent slice services a user interrupt; Linux switches tasks when its timer/scheduler requires it.',

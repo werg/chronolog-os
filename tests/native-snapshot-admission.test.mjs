@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { nativeSnapshotFixture as fixture } from './native-snapshot-fixture.mjs'
-import { createAutomaticUserMachine, parseUserProbe, stringifyUserProbe } from '../experiments/linux-wasm/kernel-auto-host.mjs'
-import { admitAutomaticMachineSnapshot, parseBoundedNativeSnapshot } from '../experiments/linux-wasm/kernel-snapshot-admission.mjs'
+import { createAutomaticUserMachine, parseUserProbe, stringifyUserProbe } from '../experiments/linux-reentry/kernel-auto-host.mjs'
+import { admitAutomaticMachineSnapshot, parseBoundedNativeSnapshot } from '../experiments/linux-reentry/kernel-snapshot-admission.mjs'
 
 const PAGE = 65_536
 

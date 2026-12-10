@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { reachedUserWorkFrontier } from '../experiments/linux-wasm/kernel-auto-host.mjs'
+import { reachedUserWorkFrontier } from '../experiments/linux-reentry/kernel-auto-host.mjs'
 
 test('all adjacent frontiers reached by one paid poll observe that same state', () => {
   const targets = [100_000, 100_001, 100_025, 100_026]

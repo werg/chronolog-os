@@ -1,0 +1,115 @@
+diff --git a/arch/wasm/Kconfig b/arch/wasm/Kconfig
+index b6f1490a70fc384c0da66da0f0cedb8bb083cf3f..cd5c0c44f818e742dba22c57e474a7a8fc0b52de 100644
+--- a/arch/wasm/Kconfig
++++ b/arch/wasm/Kconfig
+@@ -23,0 +24,2 @@ config WASM
++	select HAVE_CONTEXT_TRACKING_USER
++	select CONTEXT_TRACKING_USER
+diff --git a/arch/wasm/configs/defconfig b/arch/wasm/configs/defconfig
+index 9092d5a0b174c3437ada0a3f5ac222f703bfdf94..033735058afe2ed9b60ebe45be5534e96ebd77fd 100644
+--- a/arch/wasm/configs/defconfig
++++ b/arch/wasm/configs/defconfig
+@@ -3,0 +4,3 @@ CONFIG_NO_HZ_IDLE=y
++CONFIG_CONTEXT_TRACKING_USER_FORCE=y
++CONFIG_DEBUG_KERNEL=y
++CONFIG_RCU_EQS_DEBUG=y
+diff --git a/arch/wasm/include/asm/user_entry.h b/arch/wasm/include/asm/user_entry.h
+index 2cd26220464969fc187fa124af048aa049977d32..d57b755c09803b7f614dce277946093fcd07edd9 100644
+--- a/arch/wasm/include/asm/user_entry.h
++++ b/arch/wasm/include/asm/user_entry.h
+@@ -13,0 +14,10 @@ void wasm_finish_user_exit(struct pt_regs *regs);
++/* Debug-only, one logical CPU. Counters live inside the canonical image. */
++enum wasm_context_check {
++	WASM_LEAVE_USER, WASM_ENTER_USER, WASM_SYSCALL, WASM_IRQ_ENTRY,
++	WASM_IRQ_EXIT, WASM_HARDIRQ, WASM_TIMER_IRQ, WASM_USER_TICK,
++	WASM_SCHEDULE, WASM_SIGNAL_CALL, WASM_SIGNAL_RETURN,
++	WASM_CONTEXT_CHECKS,
++};
++void wasm_audit_kernel(enum wasm_context_check check);
++unsigned long wasm_context_audit_address(void);
++
+diff --git a/arch/wasm/kernel/irq.c b/arch/wasm/kernel/irq.c
+index 101f5a95308a1a47898ba50efbd6a32f57124584..ddec4ef01ca05f39e68ba8c019afedc70552e5f9 100644
+--- a/arch/wasm/kernel/irq.c
++++ b/arch/wasm/kernel/irq.c
+@@ -6,0 +7 @@
++#include <linux/context_tracking.h>
+@@ -35,0 +37,26 @@ static_assert(sizeof(((struct thread_info *)0)->in_user_context) == 1);
++/* This debug variant runs with exactly one logical CPU. Never infer
++ * context-tracking correctness merely from the architecture's own flag. */
++static volatile u32 context_checks[WASM_CONTEXT_CHECKS];
++
++__attribute__((export_name("context_audit_address"))) unsigned long
++wasm_context_audit_address(void)
++{
++	return (unsigned long)context_checks;
++}
++
++noinstr void wasm_audit_kernel(enum wasm_context_check check)
++{
++	BUG_ON(!context_tracking_enabled_this_cpu());
++	BUG_ON(__ct_state() != CT_STATE_KERNEL || !rcu_is_watching_curr_cpu());
++	BUG_ON(current_thread_info()->in_user_context);
++	context_checks[check]++;
++}
++
++static __always_inline void wasm_audit_user(enum wasm_context_check check)
++{
++	BUG_ON(!context_tracking_enabled_this_cpu());
++	BUG_ON(__ct_state() != CT_STATE_USER || rcu_is_watching_curr_cpu());
++	BUG_ON(in_interrupt() || irqs_disabled());
++	context_checks[check]++;
++}
++
+@@ -151,0 +179 @@ static void run_irq(irq_hw_number_t hwirq, struct pt_regs *regs,
++	u64 user_time = current->utime;
+@@ -158,0 +187,7 @@ static void run_irq(irq_hw_number_t hwirq, struct pt_regs *regs,
++	if (entered_from_user) {
++		BUG_ON(!in_hardirq() || !irqs_disabled());
++		BUG_ON(get_irq_regs() != regs || !user_mode(regs));
++		BUG_ON(regs->syscall_nr != WASM_NOT_SYSCALL);
++		BUG_ON(regs->restart_syscall_nr != WASM_NOT_SYSCALL);
++		wasm_audit_kernel(WASM_HARDIRQ);
++	}
+@@ -159,0 +195,5 @@ static void run_irq(irq_hw_number_t hwirq, struct pt_regs *regs,
++	if (entered_from_user && hwirq == TIMER_IRQ) {
++		wasm_audit_kernel(WASM_TIMER_IRQ);
++		if (current->utime > user_time)
++			wasm_audit_kernel(WASM_USER_TICK);
++	}
+@@ -163,0 +204,2 @@ static void run_irq(irq_hw_number_t hwirq, struct pt_regs *regs,
++	if (entered_from_user)
++		BUG_ON(in_interrupt() || !irqs_disabled());
+@@ -223,0 +266 @@ noinstr void wasm_prepare_user_entry(struct pt_regs *regs)
++	wasm_audit_user(WASM_LEAVE_USER);
+@@ -243,0 +287 @@ noinstr void wasm_finish_user_exit(struct pt_regs *regs)
++	wasm_audit_user(WASM_ENTER_USER);
+@@ -265,0 +310,2 @@ wasm_interrupt_user(void)
++	BUG_ON(!irqs_disabled() || in_interrupt());
++	wasm_audit_kernel(WASM_IRQ_ENTRY);
+@@ -272,0 +319,2 @@ wasm_interrupt_user(void)
++	BUG_ON(!irqs_disabled() || in_interrupt());
++	wasm_audit_kernel(WASM_IRQ_EXIT);
+diff --git a/arch/wasm/kernel/process.c b/arch/wasm/kernel/process.c
+index 5561f78a9023685dd8b1acd00a2022148c0de6ad..b15b12a4ddb5f7b87f0e08434f6a5a2d72c97eea 100644
+--- a/arch/wasm/kernel/process.c
++++ b/arch/wasm/kernel/process.c
+@@ -35,0 +36,2 @@ struct task_struct *__switch_to(struct task_struct *from,
++	wasm_audit_kernel(WASM_SCHEDULE);
++	BUG_ON(!irqs_disabled() || in_interrupt());
+diff --git a/arch/wasm/kernel/signal.c b/arch/wasm/kernel/signal.c
+index bd1fa69bd8b4340624bd554338788364b2ecd1ee..ec8db4c06903210f55b062a6a99ab3393d96ff89 100644
+--- a/arch/wasm/kernel/signal.c
++++ b/arch/wasm/kernel/signal.c
+@@ -60,0 +61 @@ static noinstr void call_signal_handler(struct ksignal *ksig,
++	wasm_audit_kernel(WASM_SIGNAL_CALL);
+@@ -86,0 +88,2 @@ static noinstr void call_signal_handler(struct ksignal *ksig,
++	BUG_ON(!irqs_disabled() || in_interrupt());
++	wasm_audit_kernel(WASM_SIGNAL_RETURN);
+diff --git a/arch/wasm/kernel/syscall.c b/arch/wasm/kernel/syscall.c
+index 6224ce4752421ebb3cc8dee1b9c3dd07b5bf1fed..7591e1068e719360b2c839fcab20d4d12ed41eb5 100644
+--- a/arch/wasm/kernel/syscall.c
++++ b/arch/wasm/kernel/syscall.c
+@@ -46,0 +47,2 @@ static noinstr long wasm_do_syscall(long nr, unsigned long arg0,
++		BUG_ON(irqs_disabled() || in_interrupt());
++		wasm_audit_kernel(WASM_SYSCALL);

@@ -4,9 +4,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-export async function automaticUserConfiguration(prepared, work, execution, {
-  bootTaskAddress = 403520, guestSliceFuel = 64, panicOnWarn = false,
-} = {}) {
+export async function automaticUserConfiguration(prepared, work, execution, { bootTaskAddress = 403520, guestSliceFuel = 64 } = {}) {
   const original = new WebAssembly.Module(prepared.sourceKernel)
   const custom = name => {
     const found = WebAssembly.Module.customSections(original, name)
@@ -24,15 +22,11 @@ export async function automaticUserConfiguration(prepared, work, execution, {
     initialPages: modulePages + Math.ceil(prepared.initcpio.length / 65_536), maximumPages,
     initcpioAddress, initcpio: prepared.initcpio, initramfs: custom('.linux.initramfs'), bootTaskAddress,
     userInitializerAddress: prepared.manifest.fixture?.userInitializerAddress ?? 1412,
-    ...(prepared.manifest.fixture?.replacementInitializerAddress === undefined ? {} : {
-      replacementInitializerAddress: prepared.manifest.fixture.replacementInitializerAddress,
-    }),
     guestSliceFuel,
     clock: { epochNs: 1_000_000_000n, incrementPerReadNs: 1_000_000n },
     deviceTree: generate_devicetree({
       '#address-cells': 1, '#size-cells': 1,
-      chosen: { 'rng-seed': new Uint8Array(64).fill(0x5a),
-        bootargs: `console=hvc0 rdinit=/init panic=-1${panicOnWarn ? ' panic_on_warn=1' : ''}`,
+      chosen: { 'rng-seed': new Uint8Array(64).fill(0x5a), bootargs: 'console=hvc0 rdinit=/init panic=-1',
         ncpus: 1, sections, 'linux,initrd-start': initcpioAddress, 'linux,initrd-end': initcpioAddress + prepared.initcpio.length },
       aliases: {}, memory: { device_type: 'memory', reg: [0, maximumPages * 65_536] },
       'reserved-memory': { '#address-cells': 1, '#size-cells': 1, ranges: undefined },

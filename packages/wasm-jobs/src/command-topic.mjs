@@ -5,7 +5,7 @@ import { derive } from 'chronolog:derive'
 import { get, put } from 'chronolog:cas'
 import { vfsComponent } from 'chronolog/vfs'
 import { base64Decode, base64Encode, utf8Encode } from '../../vm/src/machine-host/bytes.mjs'
-import { createReducerContent, guestPath } from './content.mjs'
+import { createReducerContent, drivePath, guestPath } from './content.mjs'
 
 export const WASM_COMMAND_FORMAT = 'chronolog-wasm-command/v1'
 export const WASM_RESULTS_KEPT = 32
@@ -16,8 +16,7 @@ const check = (ok, code = 'INVALID_INPUT') => { if (!ok) refuse(code) }
 
 function absolute(path) {
   check(typeof path === 'string' && path.startsWith('/'), 'INVALID_PATH')
-  guestPath(path.slice(1))
-  return path
+  return drivePath(path)
 }
 
 function string(value, limit = 4096) {
