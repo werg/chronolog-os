@@ -350,3 +350,55 @@ EOF
     await Promise.all([regApp.close(), app.close()])
   }
 })
+
+test('QuickJS loads relative, Node builtin and CAS-backed ESM modules in a real guest', async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const identity = createLogIdentity({ accountId: 'developer' })
+  const genesis = await createLog(host, {
+    creator: identity,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'], order: 'arrival' }],
+  })
+  const app = await LogApplicationSession.open({
+    genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
+    derive: { policy: { mode: 'execute' }, attest: false },
+  })
+  t.after(() => app.close())
+  await app.sync()
+  const imports = await seedStandardModules(app.cas)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok, true)
+  await app.sync()
+  await createOs(app, { name: 'dev' })
+  const library = await importLibraryTreeToCas(app.cas, {
+    name: 'lib', files: { 'index.mjs': 'export { value } from "./sub.mjs"', 'sub.mjs': 'export const value = "abc"' },
+  })
+  const lock = await lockEnv({
+    format: ENV_MANIFEST_FORMAT,
+    packages: { node: 'starter:node', lib: library.ref },
+    policy: { env: { CHRONOLOG_JS_MODULES: JSON.stringify({ lib: '/pkg/lib/lib/index.mjs' }) } },
+    seeds: {
+      '/mnt/test/sub.mjs': 'export const suffix = "🙌"',
+      '/mnt/test/main.mjs': `
+        import {value} from 'lib'
+        import {suffix} from './sub.mjs'
+        import {Buffer} from 'node:buffer'
+        import {createHash} from 'node:crypto'
+        import {cwd} from 'node:process'
+        import {fileURLToPath,pathToFileURL} from 'node:url'
+        import {readFileSync,writeFileSync} from 'node:fs'
+        import path from 'node:path'
+        const pathName = path.join(cwd(), 'test', '..', 'a b')
+        const file = fileURLToPath(pathToFileURL(pathName))
+        writeFileSync(file, Buffer.from(await Promise.resolve(value+suffix)).toString())
+        console.log(file, readFileSync(file), createHash('sha256').update(value).digest('hex').slice(0, 8))
+      `,
+      '/mnt/test/fail.mjs': 'await Promise.reject(new Error("intentional failure"))',
+    },
+  }, { cas: app.cas })
+  await applyEnv(app, { lock })
+  const { result } = await runOnOs(app, { name: 'dev', cmd: 'node test/main.mjs' })
+  assert.equal(result.exitCode, 0, result.stderr)
+  assert.equal(result.stdout.trim(), '/mnt/a b abc🙌 ba7816bf')
+  const failure = await runOnOs(app, { name: 'dev', cmd: 'node test/fail.mjs' })
+  assert.equal(failure.result.exitCode, 1)
+  assert.match(failure.result.stderr, /intentional failure/)
+})

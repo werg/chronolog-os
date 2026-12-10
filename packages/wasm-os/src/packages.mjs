@@ -15,7 +15,12 @@ export const STARTER_PACKAGES = Object.freeze({
   js: Object.freeze({
     name: 'js',
     wasmPath: resolve(ARTIFACTS_DIR, 'js.wasm'),
-    description: 'ES2023+ JavaScript runtime (QuickJS-NG v0.18.0, ~709 KiB) with Node-compat shim and native chronolog.{sql,exec,query,readFile,writeFile,readdir,exists,sha256}',
+    description: 'ES2023+ JavaScript runtime (QuickJS-NG v0.18.0, ~717 KiB) with Node-compat shim and native chronolog.{sql,exec,query,readFile,writeFile,readdir,exists,sha256}',
+  }),
+  node: Object.freeze({
+    name: 'node',
+    wasmPath: resolve(ARTIFACTS_DIR, 'js.wasm'),
+    description: 'QuickJS-NG with a text-oriented subset of Node APIs and guest ESM imports',
   }),
   jq: Object.freeze({
     name: 'jq',

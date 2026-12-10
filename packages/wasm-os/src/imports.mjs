@@ -51,7 +51,14 @@ export async function importNpmTarballToCas(cas, { name, version, archive, integ
     name, version, runtime: 'wasi-proc-v3', files: { 'package.json': files['package.json'] },
     tool: { libRoot: tree.ref, description: 'npm library ' + name + '@' + version },
   }, 'public')
-  return { ...stored, libRoot: tree.ref, integrity, sha256: hash(archive), fileCount: count }
+  // Prefer explicit import/default exports. Preserve CJS-only packages as data.
+  const root = pkg.exports?.['.'] ?? pkg.exports
+  const target = (typeof root === 'string' ? root : root?.import?.default ?? root?.import ?? root?.default) ??
+    pkg.module ?? pkg.main ?? (files['index.mjs'] ? 'index.mjs' : 'index.js')
+  const entry = typeof target === 'string' ? target.replace(/^\.\//u, '') : null
+  const esm = entry && Object.hasOwn(files, entry) &&
+    (entry.endsWith('.mjs') || (entry.endsWith('.js') && (pkg.type === 'module' || pkg.module === target)))
+  return { ...stored, ...(esm ? { entry } : {}), libRoot: tree.ref, integrity, sha256: hash(archive), fileCount: count }
 }
 
 export async function resolveNpm(cas, name, range, fetchFn) {
@@ -64,13 +71,13 @@ export async function resolveNpm(cas, name, range, fetchFn) {
   if (url.origin !== 'https://registry.npmjs.org' || url.username || url.password) throw new Error('NPM_INVALID_URL')
   const archive = await download(url.href, fetchFn)
   const stored = await importNpmTarballToCas(cas, { name, version, archive, integrity })
-  return { version, ref: stored.ref, sha256: stored.sha256, integrity, url: url.href }
+  return { version, ...(stored.entry ? { entry: stored.entry } : {}), ref: stored.ref, sha256: stored.sha256, integrity, url: url.href }
 }
 
 export async function resolveWheel(name, version, fetchFn) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(name) || !/^[0-9][A-Za-z0-9.+!-]*$/u.test(version)) throw new Error('PYPI_EXACT_VERSION_REQUIRED')
   const metadata = JSON.parse(await download('https://pypi.org/pypi/' + name + '/' + version + '/json', fetchFn, 4194304))
-  const wheel = metadata.urls.find(x => !x.yanked && /-py(?:2\.)?py3-none-any\.whl$|-py3-none-any\.whl$/u.test(x.filename))
+  const wheel = metadata.urls.find(x => !x.yanked && /-(?:py2\.)?py3-none-any\.whl$/u.test(x.filename))
   if (!wheel || !/^[a-f0-9]{64}$/u.test(wheel.digests?.sha256)) throw new Error('PYPI_PURE_WHEEL_MISSING:' + name)
   const url = new URL(wheel.url)
   if (url.origin !== 'https://files.pythonhosted.org' || url.username || url.password) throw new Error('PYPI_INVALID_URL')

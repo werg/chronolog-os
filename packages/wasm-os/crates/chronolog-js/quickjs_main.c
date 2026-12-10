@@ -351,45 +351,55 @@ static JSValue js_process_exit(JSContext *ctx, JSValueConst this_val, int argc, 
     return JS_UNDEFINED;
 }
 
-static const char *NODE_SHIM_JS =
-    "globalThis.fs = {\n"
-    "  readFileSync: (p) => chronolog.readFile(String(p)),\n"
-    "  writeFileSync: (p, d) => chronolog.writeFile(String(p), String(d)),\n"
-    "  readdirSync: (p) => chronolog.readdir(String(p ?? '.')),\n"
-    "  existsSync: (p) => chronolog.exists(String(p)),\n"
-    "};\n"
-    "globalThis.path = {\n"
-    "  sep: '/',\n"
-    "  join: (...parts) => parts.filter(Boolean).join('/').replace(/\\/+/g, '/'),\n"
-    "  basename: (p) => String(p).replace(/\\/+$/, '').split('/').pop() || '',\n"
-    "  dirname: (p) => { const s = String(p).replace(/\\/+$/, ''); const i = s.lastIndexOf('/'); return i < 0 ? '.' : i === 0 ? '/' : s.slice(0, i); },\n"
-    "  extname: (p) => { const b = globalThis.path.basename(p); const i = b.lastIndexOf('.'); return i <= 0 ? '' : b.slice(i); },\n"
-    "};\n"
-    "globalThis.TextEncoder = class TextEncoder {\n"
-    "  encode(s) {\n"
-    "    const str = String(s); const out = [];\n"
-    "    for (let i = 0; i < str.length; i++) {\n"
-    "      let c = str.charCodeAt(i);\n"
-    "      if (c < 0x80) out.push(c);\n"
-    "      else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));\n"
-    "      else out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));\n"
-    "    }\n"
-    "    return new Uint8Array(out);\n"
-    "  }\n"
-    "};\n"
-    "globalThis.TextDecoder = class TextDecoder {\n"
-    "  decode(u8) {\n"
-    "    const b = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8 || 0);\n"
-    "    let s = '';\n"
-    "    for (let i = 0; i < b.length; ) {\n"
-    "      const c = b[i++];\n"
-    "      if (c < 0x80) s += String.fromCharCode(c);\n"
-    "      else if ((c & 0xe0) === 0xc0) s += String.fromCharCode(((c & 0x1f) << 6) | (b[i++] & 0x3f));\n"
-    "      else s += String.fromCharCode(((c & 0x0f) << 12) | ((b[i++] & 0x3f) << 6) | (b[i++] & 0x3f));\n"
-    "    }\n"
-    "    return s;\n"
-    "  }\n"
-    "};\n";
+#include "node-shim.h"
+
+static char *resolve_module(JSContext *ctx, const char *base, const char *name, void *opaque) {
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue resolve = JS_GetPropertyStr(ctx, global, "__modulePath");
+    JSValue args[] = {JS_NewString(ctx, base), JS_NewString(ctx, name)};
+    JSValue val = JS_Call(ctx, resolve, global, 2, args);
+    const char *path = JS_IsException(val) ? NULL : JS_ToCString(ctx, val);
+    char *result = path ? js_strdup(ctx, path) : NULL;
+    if (path) JS_FreeCString(ctx, path);
+    JS_FreeValue(ctx, val);
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, args[1]);
+    JS_FreeValue(ctx, resolve);
+    JS_FreeValue(ctx, global);
+    return result;
+}
+
+static JSModuleDef *load_module(JSContext *ctx, const char *name, void *opaque) {
+    char *file = NULL;
+    const char *src = NULL;
+    size_t len = 0;
+    if (!strcmp(name, "node:fs"))
+        src = "export default fs; export const {readFileSync,writeFileSync,existsSync,readdirSync}=fs";
+    else if (!strcmp(name, "node:path") || !strcmp(name, "node:path/posix"))
+        src = "export default path; export const {normalize,join,resolve,isAbsolute,dirname,basename,extname,sep,delimiter}=path";
+    else if (!strcmp(name, "node:crypto"))
+        src = "export default crypto; export const {createHash}=crypto";
+    else if (!strcmp(name, "node:buffer"))
+        src = "export const Buffer=globalThis.Buffer; export default {Buffer}";
+    else if (!strcmp(name, "node:process"))
+        src = "export default process; export const {argv,env,cwd,exit,platform,arch}=process";
+    else if (!strcmp(name, "node:url"))
+        src = "export function fileURLToPath(u){const s=String(u);if(!s.startsWith('file:///'))throw Error('Expected file URL');return decodeURIComponent(s.slice(7))}"
+              "export function pathToFileURL(p){const href='file://'+path.resolve(p).split('/').map(encodeURIComponent).join('/');return {href,toString:()=>href}}"
+              "export default {fileURLToPath,pathToFileURL}";
+    if (src) len = strlen(src);
+    else if (name[0] == '/') src = file = read_entire_file(name, &len);
+    if (!src) {
+        JS_ThrowReferenceError(ctx, "module not found: %s", name);
+        return NULL;
+    }
+    JSValue val = JS_Eval(ctx, src, len, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    free(file);
+    if (JS_IsException(val)) return NULL;
+    JSModuleDef *module = JS_VALUE_GET_PTR(val);
+    JS_FreeValue(ctx, val);
+    return module;
+}
 
 static void install_globals(JSContext *ctx, int script_argc, char **script_argv) {
     JSValue global = JS_GetGlobalObject(ctx);
@@ -433,12 +443,12 @@ static void install_globals(JSContext *ctx, int script_argc, char **script_argv)
     }
     JS_SetPropertyStr(ctx, proc, "env", env_obj);
     JS_SetPropertyStr(ctx, proc, "exit", JS_NewCFunction(ctx, js_process_exit, "exit", 1));
-    JS_SetPropertyStr(ctx, proc, "cwd", JS_Eval(ctx, "() => (process.env.PWD || '/mnt')", 31, "<cwd>", JS_EVAL_TYPE_GLOBAL));
     JS_SetPropertyStr(ctx, global, "process", proc);
 
     JS_FreeValue(ctx, global);
 
     JSValue shim = JS_Eval(ctx, NODE_SHIM_JS, strlen(NODE_SHIM_JS), "<node-shim>", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(shim)) { fputs("js: shim initialization failed\n", stderr); exit(1); }
     JS_FreeValue(ctx, shim);
 }
 
@@ -487,13 +497,17 @@ int main(int argc, char **argv) {
     JSContext *ctx = JS_NewContext(rt);
     install_globals(ctx, script_argc, script_argv);
 
-    JSValue val = JS_Eval(ctx, code, code_len, filename, JS_EVAL_TYPE_GLOBAL);
+    JS_SetModuleLoaderFunc(rt, resolve_module, load_module, NULL);
+    size_t n = strlen(filename);
+    bool module = (n >= 4 && !strcmp(filename + n - 4, ".mjs")) || JS_DetectModule(code, code_len);
+    char *abs = module ? resolve_path(filename) : NULL;
+    JSValue val = JS_Eval(ctx, code, code_len, abs ? abs : filename, module ? JS_EVAL_TYPE_MODULE : JS_EVAL_TYPE_GLOBAL);
+    free(abs);
     int exit_code = 0;
     if (JS_IsException(val)) {
         dump_error(ctx);
         exit_code = 1;
     }
-    JS_FreeValue(ctx, val);
     /* Drain microtask/Promise jobs deterministically */
     JSContext *job_ctx = NULL;
     for (;;) {
@@ -506,6 +520,18 @@ int main(int argc, char **argv) {
         if (r == 0) break;
     }
 
+    if (module && exit_code == 0) {
+        JSPromiseStateEnum state = JS_PromiseState(ctx, val);
+        if (state == JS_PROMISE_REJECTED) {
+            JS_Throw(ctx, JS_PromiseResult(ctx, val));
+            dump_error(ctx);
+            exit_code = 1;
+        } else if (state == JS_PROMISE_PENDING) {
+            fputs("js: pending top-level await\n", stderr);
+            exit_code = 1;
+        }
+    }
+    JS_FreeValue(ctx, val);
     free(code);
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
