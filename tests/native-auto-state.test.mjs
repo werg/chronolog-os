@@ -77,11 +77,11 @@ function fixture(mode = 2) {
 }
 
 const admit = (value, config = context) => admitAutomaticSnapshot(stringifyUserProbe(value), config)
-const refuses = (example, changes) => {
+const refuses = (example, changes, config = context) => {
   for (const [description, mutate] of Object.entries(changes)) {
     const state = structuredClone(example)
     mutate(state)
-    assert.throws(() => admit(state), /AUTOMATIC_MACHINE_SNAPSHOT_/u, description)
+    assert.throws(() => admit(state, config), /AUTOMATIC_MACHINE_SNAPSHOT_/u, description)
   }
 }
 
@@ -247,4 +247,103 @@ test('snapshot admission: nested signal interruption preserves both task reserva
     mutate(altered)
     assert.throws(() => admit(altered, config), /AUTOMATIC_MACHINE_SNAPSHOT_/u)
   }
+})
+
+test('snapshot admission: execve preserves the retiring syscall until an atomic change of generation', () => {
+  const snapshot = fixture(1)
+  const { host, tasks: [task, child] } = snapshot
+  snapshot.main.preemption = task.preemption = child.preemption = null
+  // Keep the second worker but give it no user context. The old image may
+  // be retired only if there is no other owner of its address space.
+  child.user = null
+  host.trace.at(-1).args[4] = 0
+  const entry = { baseDepth: 2, stackPointer: 4096, execCount: 1 }
+  Object.assign(task.frames[0].descriptor, entry)
+  Object.assign(host.trace[6].frame.descriptor, entry)
+  task.frames[1].descriptor.args[0] = host.trace[7].frame.descriptor.args[0] = 221
+  const replacement = { imageId: 2, memoryId: 'user:2', entry: { kind: 'start' } }
+  task.pendingImage = { ...replacement, installed: true }
+  snapshot.memories.push({ ...snapshot.memories[1], id: replacement.memoryId })
+  host.nextMemory = 3
+  host.trace.push(...host.trace.slice(2, 6).map(call => ({ ...call, work: 10n })))
+  host.hostCalls = host.trace.length
+  host.userWork[0] = { fuel: 60n, slices: 0n, remainder: 60n }
+  snapshot.work = { transitions: '1', cumulativeFuelUsed: '1500',
+    byKind: { kernel: '940', user: '60', host: '500', restore: '0', snapshot: '0' },
+    tasks: [{ id: 0, userFuelUsed: '60' }] }
+  snapshot.lastUsage = { transitionIndex: 1n, fuelUsed: 1500, quantumFuelUsed: 1500, cumulativeFuelUsed: 1500n,
+    byKind: { kernel: 940, user: 60, host: 500, restore: 0, snapshot: 0 } }
+  const config = { ...context, execution: {
+    replacementExec: true, preemptExport: 'interrupt_user', policy: { maxFuel: 2000, taskSliceFuel: 64 },
+    userInterruptABI: { runningCpuOffset: 16, execCountOffset: 32, inUserContextOffset: 36 },
+    createMeter: () => ({ snapshot: () => snapshot.work,
+      task: () => ({ completedSlices: 0n, preemptionRequested: false }) }),
+  } }
+  const setExec = (s, value) => {
+    const kernel = Buffer.from(s.memories[0].bytes, 'base64')
+    kernel.writeUInt32LE(value, task.taskAddress + 32)
+    s.memories[0].bytes = encoded(kernel)
+  }
+  assert.deepEqual(admit(snapshot, config), snapshot, 'right before the Linux generation increment')
+  setExec(snapshot, 2)
+  assert.deepEqual(admit(snapshot, config), snapshot, 'right after the increment with the old frames still live')
+  refuses(snapshot, {
+    'generation skipped': s => setExec(s, 3),
+    'not an execve': s => { s.tasks[0].frames[1].descriptor.args[0] = s.host.trace[7].frame.descriptor.args[0] = 220 },
+    'missing install marker': s => { delete s.tasks[0].pendingImage.installed },
+    'staged memory alias': s => { s.tasks[0].pendingImage.memoryId = 'user:1' },
+    'staged memory already initialized': s => { s.memories[2].bytes = 'B' + s.memories[2].bytes.slice(1) },
+    'old image still shared': s => {
+      s.host.trace[8].args[4] = 1
+      s.tasks[1].user = { ...s.tasks[0].user, imageId: 2 }
+      s.tasks[0].pendingImage.imageId = 3
+      s.host.nextImage = 4
+    },
+    'read of retired memory': s => {
+      s.host.trace.push({ kind: 'host-call', taskId: 0, name: 'user.read', args: [0, 0, 4], value: 0, work: 11n })
+      s.host.hostCalls++
+    },
+    'execve returned into retired code': s => {
+      s.host.trace.push({ kind: 'syscall-return', taskId: 0, frameId: 2, work: 11n,
+        args: s.tasks[0].frames.pop().descriptor.args, result: 0 })
+      s.host.hostCalls++
+      s.tasks[0].pending.active.pop()
+      s.tasks[0].pending.module = 'user'
+    },
+  }, config)
+
+  const old = snapshot.memories.splice(1, 1)[0]
+  const frame = { id: 3, descriptor: { ...task.frames[0].descriptor, imageId: 2, execCount: 2 } }
+  task.user = replacement
+  task.pendingImage = null
+  task.frames = [frame]
+  task.pending.active.pop()
+  task.pending.module = 'user'
+  host.trace.push({ kind: 'exec-replace', taskId: 0, oldImageId: 1, imageId: 2,
+    oldMemoryId: old.id, memoryId: replacement.memoryId, execCount: 2, work: 11n },
+  { kind: 'frame-enter', taskId: 0, frame: structuredClone(frame), work: 12n })
+  host.frameSerial++
+  host.hostCalls = host.trace.length
+  assert.deepEqual(admit(snapshot, config), snapshot)
+  refuses(snapshot, {
+    'wrong retired image': s => { s.host.trace.at(-2).oldImageId++ },
+    'wrong staged memory': s => { s.host.trace.at(-2).memoryId = old.id },
+    'superseded memory still resident': s => { s.memories.splice(1, 0, old) },
+    'stale kernel generation': s => setExec(s, 1),
+    'replacement on different stack': s => {
+      s.tasks[0].frames[0].descriptor.stackPointer = s.host.trace.at(-1).frame.descriptor.stackPointer = 8192
+    },
+    'replacement with different call depth': s => {
+      s.tasks[0].frames[0].descriptor.baseDepth = s.host.trace.at(-1).frame.descriptor.baseDepth = 3
+    },
+    'missing new entry': s => {
+      s.host.trace.pop()
+      s.host.hostCalls--
+      s.host.frameSerial--
+      s.tasks[0].frames = []
+      s.tasks[0].pending.active = ['kernel']
+      s.tasks[0].pending.module = 'kernel'
+      s.tasks[0].suspendedInstances = ['kernel']
+    },
+  }, config)
 })

@@ -162,14 +162,20 @@ function validateTableEntry(program, pointer) {
   integer(pointer, 0, length === undefined ? 0x7fff_ffff : length - 1, 'TABLE_ENTRY')
 }
 
-function validateFrame(frame, taskId, user, active, execution, programs) {
+function validateFrame(frame, taskId, user, active, execution, programs, kernelBytes) {
   shape(frame, ['id', 'descriptor'], 'FRAME')
   const d = frame.descriptor
   check(record(d) && user && d.imageId === user.imageId, 'FRAME_GENERATION')
   switch (d.kind) {
     case 'user-entry':
-      shape(d, ['kind', 'imageId', 'entry'], 'FRAME')
+      shape(d, ['kind', 'imageId', 'entry', ...(execution?.replacementExec ?
+        ['baseDepth', 'stackPointer', 'execCount'] : [])], 'FRAME')
       check(active.length === 1 && same(d.entry, user.entry), 'FRAME_ENTRY')
+      if (execution?.replacementExec) {
+        integer(d.baseDepth, 0, maxDepth, 'ENTRY_DEPTH')
+        integer(d.stackPointer, 1, kernelBytes, 'ENTRY_STACK')
+        integer(d.execCount, 0, 0xffff_ffff, 'EXEC_COUNT')
+      }
       active.push('user')
       break
     case 'syscall':
@@ -202,6 +208,8 @@ function validateFrame(frame, taskId, user, active, execution, programs) {
 // respectively; neither can reuse another instance's executable generation.
 function verifyHistory(snapshot, { execution, boot, maxTasks, programs }, kernelBytes) {
   const { host, tasks } = snapshot
+  const replacementExec = execution?.replacementExec === true
+  let nextEntry = null
   let images = 1, memories = 1, spawned = 0, entered = 0, waits = 0, dispatches = 0
   let clockReads = 0n, advanceNs = 0n, previousWork = 0n, consoleIndex = 0
   let termination = null
@@ -218,6 +226,11 @@ function verifyHistory(snapshot, { execution, boot, maxTasks, programs }, kernel
   const hostCall = (item, state) => {
     const { args: a, name, value } = item
     check(functions.has(name), 'TRACE_CALL')
+    // While Linux leaves execve the old instance still owns its suspended
+    // syscall, but the old address space may no longer be read or cloned.
+    if (state.pendingImage?.installed) {
+      check(!name.startsWith('user.') && name !== 'kernel.spawn_worker', 'REPLACED_ACCESS')
+    }
     array(a, 8, 'TRACE_ARGS')
     a.forEach(i32)
     if (name !== 'kernel.get_now_nsec' && value !== null) i32(value)
@@ -262,7 +275,16 @@ function verifyHistory(snapshot, { execution, boot, maxTasks, programs }, kernel
         state.stagingBytes = null
         break
       case 'user.instantiate':
-        check(state.pendingImage && !state.user && a[0] === 1, 'INSTALL')
+        check(state.pendingImage && same(a, [1]), 'INSTALL')
+        if (state.user) {
+          const [entry, call] = state.frames
+          check(replacementExec && state.frames.length === 2 && entry.descriptor.kind === 'user-entry' &&
+            call.descriptor.kind === 'syscall' && call.descriptor.args[0] === 221, 'EXEC_CALL')
+          check(![...states.values()].some(other => other !== state &&
+            other.user?.memoryId === state.user.memoryId), 'EXEC_SHARED')
+          state.pendingImage.installed = true
+          break
+        }
         state.user = state.pendingImage
         state.pendingImage = null
         break
@@ -278,6 +300,15 @@ function verifyHistory(snapshot, { execution, boot, maxTasks, programs }, kernel
     const { taskId, work, kind } = item
     const state = states.get(taskId)
     check(state && !state.halted, 'TRACE_TASK')
+    if (nextEntry) {
+      check(kind === 'frame-enter' && taskId === nextEntry.taskId &&
+        same(item.frame?.descriptor, nextEntry.descriptor), 'EXEC_ENTRY')
+      nextEntry = null
+    }
+    if (state.pendingImage?.installed) {
+      check(['host-call', 'atomic', 'notify', 'dispatch', 'wait-completed', 'exec-replace'].includes(kind),
+        'EXEC_UNWIND')
+    }
     counter(work)
     check(work >= previousWork && work <= host.instructionFuel + host.hostFuel, 'TRACE_WORK')
     previousWork = work
@@ -295,9 +326,29 @@ function verifyHistory(snapshot, { execution, boot, maxTasks, programs }, kernel
       case 'frame-enter':
         fields('frame')
         check(item.frame?.id === ++entered && state.frames.length < maxDepth, 'FRAME_SERIAL')
-        validateFrame(item.frame, taskId, state.user, state.active, execution, programs)
+        validateFrame(item.frame, taskId, state.user, state.active, execution, programs, kernelBytes)
         state.frames.push(item.frame)
         break
+      case 'exec-replace': {
+        fields('oldImageId', 'imageId', 'oldMemoryId', 'memoryId', 'execCount')
+        const pending = state.pendingImage
+        check(replacementExec && pending?.installed && !state.wait && state.frames.length === 2,
+          'EXEC_UNWIND')
+        const { stackPointer, baseDepth, execCount } = state.frames[0].descriptor
+        check(item.oldImageId === state.user.imageId && item.oldMemoryId === state.user.memoryId &&
+          item.imageId === pending.imageId && item.memoryId === pending.memoryId &&
+          item.execCount === execCount + 1, 'EXEC_GENERATION')
+        // No return postlude runs on the superseded entry or its syscall.
+        // The checkpointable next state starts on the same kernel stack.
+        live.delete(item.oldMemoryId)
+        state.user = { imageId: pending.imageId, memoryId: pending.memoryId, entry: pending.entry }
+        state.pendingImage = null
+        state.frames = []
+        state.active = ['kernel']
+        nextEntry = { taskId, descriptor: { kind: 'user-entry', imageId: item.imageId,
+          entry: pending.entry, stackPointer, baseDepth, execCount: item.execCount } }
+        break
+      }
       case 'syscall-return':
       case 'preemption-return':
       case 'signal-return': {
@@ -371,6 +422,7 @@ function verifyHistory(snapshot, { execution, boot, maxTasks, programs }, kernel
       default: check(false, 'TRACE_KIND')
     }
   }
+  check(nextEntry === null, 'EXEC_ENTRY')
   check(spawned === tasks.length && spawned <= maxTasks && same([...live], snapshot.memories.map(m => m.id)), 'MEMORY_INVENTORY')
   check(host.nextMemory === memories && host.nextImage === images && host.frameSerial === entered &&
     host.waitSerial === waits && host.dispatches === dispatches, 'SERIAL')
@@ -460,6 +512,14 @@ function verifyUsage(snapshot, execution, boot) {
 
 function verifyEvents(task, state, execution, meter, kernel, programs) {
   if (!execution) return
+  if (execution.replacementExec && state.frames.length > 0) {
+    const entry = state.frames[0].descriptor
+    const actual = readAt(kernel, task.taskAddress + execution.userInterruptABI.execCountOffset, 4)
+    // binfmt increments exec_count just after user.instantiate; a kernel
+    // poll can stop on either side of that increment before user.unwind.
+    check(entry.kind === 'user-entry' && (actual === entry.execCount ||
+      (state.pendingImage?.installed && actual === entry.execCount + 1)), 'EXEC_COUNT')
+  }
   const events = execution.signalCallbacks ? task.preemption : task.preemption === null ? [] : [task.preemption]
   array(events, maxDepth, 'PREEMPTION')
   const paired = state.frames.filter(frame => frame.descriptor.kind === 'preemption')
@@ -506,7 +566,9 @@ export function admitAutomaticSnapshot(text, context, expectedHash) {
   check(snapshot.format === format && snapshot.binding === binding &&
     same(snapshot.programs, { kernel: programs.kernel.hash, user: programs.user.hash }), 'BINDING')
   const { memories, host, tasks, main } = snapshot
-  array(memories, maxTasks + 1, 'MEMORIES')
+  // During replacement each task may own its retiring and staged image.
+  // The aggregate maximum allocation remains a separate hard limit.
+  array(memories, maxTasks * (execution?.replacementExec ? 2 : 1) + 1, 'MEMORIES')
   check(memories.length > 0, 'MEMORIES')
   let capacity = 0, bytes = 0, control = 0, previousId = 0
   for (const [index, memory] of memories.entries()) {
@@ -584,6 +646,13 @@ export function admitAutomaticSnapshot(text, context, expectedHash) {
     const state = states.get(task.id)
     if (task.id !== -1) check(state.dispatched === (task.status !== 'new'), 'DISPATCH')
     check(same(task.user, state.user) && same(task.pendingImage, state.pendingImage), 'IMAGE_ALIAS')
+    if (state.pendingImage) {
+      // compile_end allocated fresh zero pages. There is no addressable
+      // instance until the old stack unwinds, even after instantiate(1).
+      // The canonical base64 of zero bytes uses only A and final padding.
+      const staged = memories.find(memory => memory.id === state.pendingImage.memoryId)
+      check(staged?.pages === 2 && !/[^A=]/u.test(staged.bytes), 'STAGED_MEMORY')
+    }
     check((task.status === 'halted') === state.halted && same(task.frames, state.frames), 'FRAME_INVENTORY')
     if (task.staging !== null) {
       const size = encodedSize(task.staging, maxStaging)

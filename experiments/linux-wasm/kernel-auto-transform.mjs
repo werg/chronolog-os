@@ -125,7 +125,7 @@ const limits = {
 export async function prepareAutomaticUserProbe(work, binaryenPath, compilerPath, {
   cacheOnly = false, fixture = 'native-user',
 } = {}) {
-  assert.ok(['native-user', 'logical-preemption', 'private-preemption'].includes(fixture), 'Unknown audited native fixture')
+  assert.ok(['native-user', 'logical-preemption', 'private-preemption', 'signal', 'exec'].includes(fixture), 'Unknown audited native fixture')
   work = resolve(work)
   binaryenPath = resolve(binaryenPath)
   compilerPath = resolve(compilerPath)
@@ -137,10 +137,13 @@ export async function prepareAutomaticUserProbe(work, binaryenPath, compilerPath
     user: new Uint8Array(await readFile(join(work, 'probe.wasm'))),
     initcpio: new Uint8Array(await readFile(join(work, 'initramfs.cpio'))),
   }
-  const sourceHashes = fixture === 'native-user' ? pins : fixture === 'private-preemption' ? privatePreemptionPins : preemptionPins
-  for (const [name, bytes] of Object.entries(source)) assert.equal(hash(bytes), sourceHashes[name], `Changed ${name} fixture requires a new audit`)
   const fixtureBinding = fixture === 'native-user' ? { name: fixture, userInitializerAddress: 1412 }
+    : fixture === 'signal' ? await (await import('./kernel-signal-binding.mjs')).signalFixtureBinding(work, source)
+    : fixture === 'exec' ? await (await import('./kernel-exec-binding.mjs')).execFixtureBinding(work, source)
     : await bindPreemptionFixture(work, source, fixture)
+  const sourceHashes = fixture === 'native-user' ? pins : fixture === 'private-preemption' ? privatePreemptionPins
+    : fixture === 'signal' || fixture === 'exec' ? fixtureBinding.sourceHashes : preemptionPins
+  for (const [name, bytes] of Object.entries(source)) assert.equal(hash(bytes), sourceHashes[name], `Changed ${name} fixture requires a new audit`)
   const binaryenHash = hash(await readFile(binaryenPath))
   const recipeHash = hash(await readFile(fileURLToPath(import.meta.url)))
   const canonicalRoot = join(compilerRoot, 'packages/canonical/src')
@@ -151,6 +154,12 @@ export async function prepareAutomaticUserProbe(work, binaryenPath, compilerPath
     ...['packages/canonical/package.json', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'tsconfig.base.json']
       .map(path => join(compilerRoot, path))]
   const compilerSources = []
+  const inventoryPath = join(compilerRoot, 'tools/prototypes/native-program-inventory.mjs')
+  const hasInventory = (await readdir(dirname(inventoryPath))).includes('native-program-inventory.mjs')
+  if (fixture === 'signal' || fixture === 'exec') {
+    assert.ok(hasInventory, 'Context qualification requires independent prepared-state inventory')
+  }
+  if (hasInventory) compilerPaths.push(inventoryPath)
   for (const path of compilerPaths) compilerSources.push({ path: relative(compilerRoot, path), hash: hash(await readFile(path)) })
   const cachePath = join(work, 'kernel-auto-programs.json')
   let manifest
@@ -189,7 +198,7 @@ export async function prepareAutomaticUserProbe(work, binaryenPath, compilerPath
             counts[kind]++
             return `${indent}(call $chronolog_wait_probe_${kind} (i32.const ${offset ?? 0})`
           })
-        assert.deepEqual(counts, { wait32: 26, wait64: 2, notify: 2331 })
+        assert.deepEqual(counts, fixtureBinding.waitCounts ?? { wait32: 26, wait64: 2, notify: 2331 })
         assert.equal(Object.values(counts).reduce((a, b) => a + b, 0), total)
         module = binaryen.parseText(text)
         module.setFeatures(binaryen.Features.All)
@@ -245,9 +254,21 @@ export async function prepareAutomaticUserProbe(work, binaryenPath, compilerPath
     await writeFile(cachePath, JSON.stringify(manifest, null, 2) + '\n')
   }
   const programs = {}
+  assert.equal(manifest.format, 'chronolog-native-automatic-probe-programs/v1')
+  assert.deepEqual(Object.keys(manifest.programs).sort(), ['kernel', 'user'])
+  const inventory = hasInventory ? await import(pathToFileURL(inventoryPath).href) : null
   for (const [name, metadata] of Object.entries(manifest.programs)) {
+    assert.equal(metadata.file, `kernel-auto-${name}.wasm`, 'Unexpected prepared artifact name')
+    assert.equal(metadata.sourceHash, sourceHashes[name], 'Unexpected prepared source identity')
+    assert.equal(metadata.maxMemoryBytes, limits[name].maxMemoryBytes)
+    assert.equal(metadata.stackPages * 65_536, limits[name].stackMemoryBytes)
+    assert.equal(metadata.constructorFuelLimit, limits[name].constructorFuelLimit)
     const bytes = new Uint8Array(await readFile(join(work, metadata.file)))
     assert.equal(hash(bytes), metadata.hash, 'Corrupt automatic compiler cache')
+    if (inventory) {
+      assert.ok(metadata.inventory, 'Missing prepared state inventory')
+      inventory.validateNativeContinuationInventory(metadata, bytes)
+    }
     programs[name] = { ...metadata, bytes, source: source[name], module: new WebAssembly.Module(bytes) }
   }
   return { manifest, programs, initcpio: source.initcpio, sourceKernel: source.kernel }

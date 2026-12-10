@@ -305,8 +305,10 @@ omitting the saved syscall frame fails. The
 also verifies Linux VFS operations and private parent/child memory.
 
 The automatic experiment below now suspends the selected real kernel/user code.
-Complete user-interrupt/debug qualification, signal/exec and resource semantics,
-and the accepted Chronolog execution profile remain open gates. The port's original atomic
+The [debug kernel and signal gate](WASM_SIGNALS.md) and
+[private exec gate](WASM_EXEC.md) cover specific user interruptions and image
+replacement. General ABI and production resource qualification remain open.
+The port's original atomic
 waits retain worker stacks. `cpus: 1`
 does not remove those stacks, shared kernel state, clocks, or asynchronous
 device activity.
@@ -594,13 +596,20 @@ recorded explicitly. Checked items below describe observed implemented behavior.
 
 Remaining work stays ahead of completed experiments, in descending uncertainty:
 
-- [ ] Complete **transparent logical preemption qualification** beyond the
-  shared-memory handshake and private endless-parent prefix: effective forced
-  USER tracking and IRQ/RCU checks, and signal-handler reentry.
-  Preserve the defined non-syscall register and return-to-user contract.
-- [ ] Extend the implemented persistent task slices and resumable interrupt
-  frames through nested signals and image replacement. Preserve one hard cap
-  through clone and exec, and retire all old-generation frames on replacement.
+- [x] Force USER context tracking and RCU diagnostics in the source-built
+  [Linux signal probe](WASM_SIGNALS.md). Reenter user code through nested
+  handlers, restore the masks on return and preserve callback work across
+  nested timer interrupts, with four byte-exact cold successor comparisons.
+- [x] In a [private child](WASM_EXEC.md), replace the active image via Linux
+  execve, retiring both old frames without resetting work. Resume before and
+  after installation and verify arguments, file offsets, CLOEXEC and wait status.
+- [ ] Extend to exec from a signal handler, alternate images, shared address
+  spaces, and exit during callbacks. Define how abandoned kernel shadow frames
+  and reservations retire without counting fabricated interrupt returns.
+- [x] Independently inventory the prepared binaries and admit the pinned
+  fixture checkpoints before guest allocation. Check capacity, live aliases,
+  active calls, ownership, wait tokens, pending results and work history.
+  The state check alone cannot establish that a predecessor is reachable.
 - [ ] Complete the selected kernel/user state inventory: live frames/operands,
   all memories/globals, tables, segment/drop state, runtime metadata, pending
   compilation/exec/signal state, and host resources. Reject any unsupported state.

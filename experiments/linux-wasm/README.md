@@ -427,6 +427,16 @@ give a false positive, while the ordered predicate correctly fails. A real
 62,636,178-unit hard-cap exhaustion publishes no successor, and the preserved
 predecessor resumes in a fresh executor.
 
+## Reenter userspace and replace a running image
+
+Build the [context-tracking kernel and signal probe](../../docs/WASM_SIGNALS.md)
+from the same baseline and SDK. This variant enables forced user tracking and
+RCU diagnostics. The [private exec probe](../../docs/WASM_EXEC.md) reuses that
+kernel but installs its own C program. Each recipe records its clean compiler,
+checks the transformed binary against its saved-state inventory, and compares
+retained execution with fresh instances. The two probes qualify separate ABIs;
+neither allows a signal handler to replace its process image.
+
 ## Artifact and source boundary
 
 [source-lock.json](source-lock.json) records both candidate source families and
