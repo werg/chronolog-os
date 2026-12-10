@@ -1,0 +1,15 @@
+[package]
+name = "chronolog-ruff"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ruff"
+path = "src/main.rs"
+
+[dependencies]
+ruff_python_formatter = "=0.0.4"
+ruff_linter = "=0.15.21"
