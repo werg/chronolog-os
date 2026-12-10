@@ -52,6 +52,12 @@ export const STARTER_PACKAGES = Object.freeze({
     wasmPath: resolve(ARTIFACTS_DIR, 'py.wasm'),
     description: 'Alias for python3 (RustPython WASI runtime)',
   }),
+  sqlite3: Object.freeze({
+    name: 'sqlite3',
+    version: '3.55.0',
+    wasmPath: resolve(ARTIFACTS_DIR, 'sqlite3.wasm'),
+    description: 'SQLite batch CLI with JSON, CSV, FTS5, RTree and rollback-mode VFS files up to 8 MiB',
+  }),
   'wasm-tools': Object.freeze({
     name: 'wasm-tools',
     version: '1.264.0',
