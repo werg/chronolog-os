@@ -176,7 +176,7 @@ export class NinePServer {
       fids: [...this.fids.entries()].map(([fid, f]) => ({
         fid, path: f.path, open: Boolean(f.open),
         ...(f.orphanId !== undefined ? { orphanId: f.orphanId } : {}),
-        ...(f.ctl !== undefined ? { ctl: { request: base64Encode(f.ctl.request), answer: f.ctl.answer === null ? null : base64Encode(f.ctl.answer) } } : {}),
+        ...(f.ctl !== undefined ? { ctl: { request: base64Encode(f.ctl.request), answer: f.ctl.answer === null ? null : base64Encode(f.ctl.answer), base: f.ctl.base ?? 0 } } : {}),
       })),
       orphans: [...this.orphans.entries()].map(([id, o]) => ({ id, bytes: base64Encode(o.bytes), mode: o.mode, ino: o.ino.toString(), version: o.version, refCount: o.refCount })),
       locks: [...this.locks.entries()],
@@ -190,7 +190,7 @@ export class NinePServer {
     this.fids = new Map(s.fids.map(f => [f.fid, {
       path: f.path, open: f.open,
       ...(f.orphanId !== undefined ? { orphanId: f.orphanId } : {}),
-      ...(f.ctl !== undefined ? { ctl: { request: base64Decode(f.ctl.request), answer: f.ctl.answer === null ? null : base64Decode(f.ctl.answer) } } : {}),
+      ...(f.ctl !== undefined ? { ctl: { request: base64Decode(f.ctl.request), answer: f.ctl.answer === null ? null : base64Decode(f.ctl.answer), base: f.ctl.base ?? 0 } } : {}),
     }]))
     this.orphans = new Map(s.orphans.map(o => [o.id, { bytes: base64Decode(o.bytes), mode: o.mode, ino: BigInt(o.ino), version: o.version, refCount: o.refCount }]))
     this.locks = new Map(s.locks)
@@ -383,10 +383,15 @@ export class NinePServer {
           return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: slice(o.bytes) })
         }
         if (isControlPath(f.path)) {
-          // The answer to what was written, asked once: it stays readable on the fid
-          f.ctl ??= { request: new Uint8Array(0), answer: null }
-          f.ctl.answer ??= this.log.answer(f.path, f.ctl.request) ?? utf8Encode('{"ok":false,"code":"chronolog:bad_request","error":"nothing to answer"}\n')
-          return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: slice(f.ctl.answer) })
+          // The answer to what was written, asked once: it stays readable on the fid, and starts where
+          // its first read started (a reader on the fd it wrote reads on from the end of its request)
+          f.ctl ??= { request: new Uint8Array(0), answer: null, base: 0 }
+          if (f.ctl.answer === null) {
+            f.ctl.answer = this.log.answer(f.path, f.ctl.request) ?? utf8Encode('{"ok":false,"code":"chronolog:bad_request","error":"nothing to answer"}\n')
+            f.ctl.base = offset
+          }
+          const at = Math.max(0, offset - f.ctl.base)
+          return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: f.ctl.answer.subarray(Math.min(at, f.ctl.answer.byteLength), Math.min(at + req.count, f.ctl.answer.byteLength)).slice() })
         }
         if (isSynth(f.path)) {
           const bytes = this.#synthBytes(f.path)
@@ -419,7 +424,7 @@ export class NinePServer {
         }
         if (isControlPath(f.path)) {
           // A new request after an answer starts a new conversation
-          if (f.ctl === undefined || f.ctl.answer !== null) f.ctl = { request: new Uint8Array(0), answer: null }
+          if (f.ctl === undefined || f.ctl.answer !== null) f.ctl = { request: new Uint8Array(0), answer: null, base: 0 }
           f.ctl.request = writeAt(f.ctl.request, f.ctl.request.byteLength, req.data)
           return encodeP9Message({ type: P9_TYPE.Rwrite, tag: req.tag, count: req.data.byteLength })
         }
