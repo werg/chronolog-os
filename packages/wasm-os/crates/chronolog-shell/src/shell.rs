@@ -850,7 +850,7 @@ impl Shell {
 
         // 2. Native Chronolog CLI & CAS-native Git
         if cmd == "chronolog" {
-            return chronolog_cli::run(args, stdin, stdout, stderr);
+            return chronolog_cli::run(args, &self.cwd, &self.env, stdin, stdout, stderr);
         }
         if cmd == "git" {
             return git::run(args, &self.cwd, &self.env, stdin, stdout, stderr);

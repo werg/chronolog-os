@@ -1,0 +1,18 @@
+[package]
+name = "chronolog-search"
+version = "0.1.0"
+edition = "2021"
+description = "Deterministic .gitignore-aware ripgrep (rg.wasm) and fd (fd.wasm) for Chronolog wasi-proc-v3"
+publish = false
+
+[[bin]]
+name = "rg"
+path = "src/rg.rs"
+
+[[bin]]
+name = "fd"
+path = "src/fd.rs"
+
+[dependencies]
+regex = { version = "1", default-features = false, features = ["std", "perf-literal", "unicode-perl"] }
+serde_json = "1"

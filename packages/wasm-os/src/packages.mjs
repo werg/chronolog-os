@@ -70,6 +70,18 @@ export const STARTER_PACKAGES = Object.freeze({
     wasmPath: resolve(ARTIFACTS_DIR, 'wasm-tools.wasm'),
     description: 'Compile WAT, print and validate core Wasm modules with Bytecode Alliance tooling',
   }),
+  rg: Object.freeze({
+    name: 'rg',
+    version: '0.1.0',
+    wasmPath: resolve(ARTIFACTS_DIR, 'rg.wasm'),
+    description: 'Fast deterministic .gitignore-aware regex code search (-i/-n/-l/-c/-C/-g/--json/--files)',
+  }),
+  fd: Object.freeze({
+    name: 'fd',
+    version: '0.1.0',
+    wasmPath: resolve(ARTIFACTS_DIR, 'fd.wasm'),
+    description: 'Fast deterministic .gitignore-aware file and directory finder (-e/-t/-d/-g/-E/-H/--json)',
+  }),
   filter: Object.freeze({
     name: 'filter',
     wasmPath: FILTER_WASM_PATH,
