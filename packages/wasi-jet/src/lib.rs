@@ -9,19 +9,57 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 use wasmtime::{
-    Caller, Config, Engine, Error, ExternType, Func, Instance, Module, Result, Store, Val, ValType,
+    Cache as DiskCache, CacheConfig, Caller, Config, Engine, Error, ExternType, Func, Instance,
+    Module, Result, Store, Val, ValType,
 };
 
 const FUEL: &str = "__chronolog_fuel";
 const DEPTH: &str = "__chronolog_depth";
-static ENGINE: LazyLock<Result<Engine>> =
-    LazyLock::new(|| Engine::new(Config::new().cranelift_nan_canonicalization(true)));
+// Only a trusted operator can select this directory at process startup.
+// Never deserialize native bytes from a log, CAS, guest path or shared mirror.
+static ENGINE: LazyLock<Result<(Engine, Option<DiskCache>)>> = LazyLock::new(|| {
+    let mut config = Config::new();
+    config.cranelift_nan_canonicalization(true);
+    let cache = match std::env::var_os("CHRONOLOG_WASI_CACHE_DIR") {
+        Some(value) => {
+            let path = std::path::PathBuf::from(value);
+            let metadata = path.symlink_metadata()?;
+            if !path.is_absolute() || !metadata.is_dir() {
+                return Err(Error::msg("expected a private absolute cache directory"));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if metadata.permissions().mode() & 0o077 != 0 {
+                    return Err(Error::msg("expected mode 0700 for cache directory"));
+                }
+            }
+            let mut policy = CacheConfig::new();
+            policy.with_directory(path);
+            Some(DiskCache::new(policy)?)
+        }
+        None => None,
+    };
+    config.cache(cache.clone());
+    Ok((Engine::new(&config)?, cache))
+});
+
+#[napi]
+pub fn persistent_cache_hits() -> napi::Result<u32> {
+    let (_, cache) = ENGINE
+        .as_ref()
+        .map_err(|e| napi::Error::from_reason(e.to_string()))?;
+    Ok(cache
+        .as_ref()
+        .map_or(0, |c| c.cache_hits().min(u32::MAX as usize) as u32))
+}
+
 type Cache = VecDeque<([u8; 32], Module)>;
 static MODULES: Mutex<Cache> = Mutex::new(VecDeque::new());
 
 fn compiled(bytes: &[u8]) -> Result<(Module, bool)> {
     let key: [u8; 32] = Sha256::digest(bytes).into();
-    let engine = ENGINE.as_ref().map_err(|e| Error::msg(e.to_string()))?;
+    let (engine, _) = ENGINE.as_ref().map_err(|e| Error::msg(e.to_string()))?;
     let mut cache = MODULES
         .lock()
         .map_err(|_| Error::msg("cache unavailable"))?;

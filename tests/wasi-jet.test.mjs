@@ -55,3 +55,40 @@ test('canonical audit catches a one-bit fuel divergence and quarantines the engi
   assert.equal(jetRegistry.diagnostics().quarantined[0].jetId, jetId)
   assert.equal(jetRegistry.diagnostics().divergences.length, 1)
 })
+
+test('a second Node process reuses a private Wasmtime artifact and rechecks canonical fuel', {
+  skip: !existsSync(native) && 'build the local jet first', timeout: 120000,
+}, async t => {
+  const { execFileSync } = await import('node:child_process')
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'chronolog-wasmtime-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const code = `
+    import { createRequire } from 'node:module'
+    import { readFileSync } from 'node:fs'
+    import { registerJets } from './packages/wasi-jet/index.mjs'
+    import { SHELL_WASM_PATH } from './packages/wasm-os/src/os.mjs'
+    import * as k from '@chronolog/peer-session/kernel'
+    const cas = new k.ContentAddressedStore({ store: new k.MemoryBytesStore() })
+    const { hash } = await k.putBlobDag(cas, readFileSync(SHELL_WASM_PATH), 'public')
+    const jetRegistry = new k.JetRegistry({ auditSampleRate: 1 })
+    registerJets(jetRegistry, { programHashes: [hash] })
+    const descriptor = {
+      format: k.WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: k.casRef(hash),
+      maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 50_000_000,
+    }
+    const result = await k.executeWasiProcV3({
+      cas, descriptor, jetRegistry, inputs: { args: ['sh', '-c', 'echo cache'] }, context: {}, partition: 'public',
+    })
+    const native = createRequire(import.meta.url)('./packages/wasi-jet/wasmtime-' + process.platform + '-' + process.arch + '.node')
+    console.log(JSON.stringify([result.output.stdout, jetRegistry.diagnostics().audits,
+      jetRegistry.diagnostics().divergences.length, native.persistentCacheHits()]))
+  `
+  const run = () => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], {
+    cwd: new URL('../', import.meta.url), env: { ...process.env, CHRONOLOG_WASI_CACHE_DIR: dir }, timeout: 50000,
+  }))
+  assert.deepEqual(run(), ['cache\n', 1, 0, 0])
+  assert.deepEqual(run(), ['cache\n', 1, 0, 1])
+})
