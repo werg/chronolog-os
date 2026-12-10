@@ -38,6 +38,7 @@
     "./proc-tree": "./src/proc-tree.mjs",
     "./registry": "./src/registry.mjs",
     "./core": "./src/core.mjs",
+    "./install-built": "./src/install-built.mjs",
     "./channels": "./src/channels.mjs",
     "./imports": "./src/imports.mjs",
     "./env": "./src/env.mjs",
