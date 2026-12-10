@@ -202,17 +202,18 @@ continuation stacks.
 
 ## How direct Linux fits
 
-The real direct-Wasm Linux continuation work must eventually execute through the
-same pinned derivation service. A permanent external OS scheduler, separate
-adoption journal or a raw host callback registry would recreate the architectural
-split this work is removing.
+The [experimental Linux step reducer](WASM_LINUX_REDUCER.md) uses this same
+service for a source-built, interruptible kernel and C userspace. Its public
+descriptor and its local executor registration must match exactly. A single
+signed operation can advance several steps. The state root is a result of the
+fold, never an arbitrary replacement supplied by the caller.
 
 Its acceptance boundary remains stricter than the bounded command profile:
 
 1. Define canonical finite execution frontiers and input/time cuts independently
    of a host's checkpoint chunks.
-2. Extend the qualified private-process preemption and cold-restoration fixture
-   through effective USER/IRQ/RCU checks, signals and image replacement.
+2. Extend the separate context-tracking, nested signal and image replacement
+   probes to cover exec and exit from inside a handler.
 3. Validate received program/state inventories before allocation or execution,
    while preserving the original predecessor on failure.
 4. Publish changed state pages and retain executors as optional caches with

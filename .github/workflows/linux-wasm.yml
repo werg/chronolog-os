@@ -198,6 +198,11 @@ jobs:
           --binaryen "$PWD/.context-compiler/node_modules/binaryen/index.js"
           --compiler "$PWD/.context-compiler/tools/prototypes/compile-native-wasm-continuation.ts"
           --chronolog "$PWD/.context-compiler"
+      - name: Fold signed Linux steps and verify them independently from boot
+        run: >-
+          node experiments/linux-wasm/kernel-step-gate.mjs
+          --work "$RUNNER_TEMP/linux-wasm-signal"
+          --chronolog "$PWD/.context-compiler"
       - name: Verify the signal compiler stayed clean
         if: always() && steps.signal_provenance.outcome == 'success'
         run: >-
