@@ -1,0 +1,20 @@
+{
+  "name": "@chronolog/wasm-os",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Standalone Chronolog-native Wasm OS reducer (os/<name> on wasi-proc-v3): 1 MiB Rust shell+coreutils+CAS-native git, /pkg/js (Boa), /pkg/python3 (RustPython), and zero-config jets",
+  "exports": {
+    ".": "./src/os.mjs",
+    "./browser": "./src/os-browser.mjs",
+    "./topic": "./src/os-topic.mjs",
+    "./packages": "./src/packages.mjs",
+    "./jets": "./src/jets.mjs"
+  },
+  "files": [
+    "src/",
+    "artifacts/chronolog-shell.wasm",
+    "artifacts/js.wasm",
+    "artifacts/py.wasm"
+  ]
+}

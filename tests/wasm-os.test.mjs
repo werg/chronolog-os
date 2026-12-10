@@ -27,6 +27,8 @@ import {
   installOsPackage,
   runOnOs,
 } from '../packages/wasm-os/src/os.mjs'
+import { installStarterPackages, readStarterPackageBytes } from '../packages/wasm-os/src/packages.mjs'
+import { createAutoJetRegistry } from '../packages/wasm-os/src/jets.mjs'
 
 /** Tiny WASI preview1 filter tool: reads stdin, uppercases ASCII letters, writes to stdout. */
 function buildShoutWasm() {
@@ -286,6 +288,86 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
     const trusterSql = await truster.query('db', { query: 'sql', arguments: { sql: 'SELECT COUNT(*) FROM tasks', params: [] } })
     assert.equal(trusterSql.rows[0][0], 2)
     assert.equal(await truster.cas.get(shellHash, 'public'), null, 'truster must NOT download chronolog-shell.wasm!')
+    // 8. Shell ergonomics: heredocs (<<EOF), functions + local/return, $((...)) arithmetic, case/esac, regex grep -E, rg, awk, xargs!
+    const rBash = await runOnOs(submitter, {
+      name: 'dev',
+      cmd: `
+set -e
+cat <<EOF > /mnt/data.csv
+alice,10
+bob,25
+alice,15
+EOF
+add_pair() {
+  local sum=$(( $1 + $2 ))
+  echo "$sum"
+  return 0
+}
+RES=$(add_pair 17 25)
+case "$RES" in
+  42) KIND=answer ;;
+  *) KIND=other ;;
+esac
+AWK_OUT=$(awk -F, '{ totals[$1] += $2 } END { for (k in totals) print k ":" totals[k] }' /mnt/data.csv | sort)
+GREP_OUT=$(grep -E '^(alice|bob),[0-9]{2}$' /mnt/data.csv | wc -l)
+RG_OUT=$(rg 'bob,25' /mnt/data.csv | wc -l)
+XARGS_OUT=$(printf "a b c\n" | xargs -n 1 echo item)
+echo "RES=$RES KIND=$KIND GREP=$GREP_OUT RG=$RG_OUT"
+echo "$AWK_OUT"
+echo "$XARGS_OUT"
+`,
+    })
+    assert.equal(rBash.result?.exitCode, 0, rBash.result?.stderr)
+    assert.match(rBash.result.stdout, /RES=42 KIND=answer GREP=3 RG=1/u)
+    assert.match(rBash.result.stdout, /alice:25/u)
+    assert.match(rBash.result.stdout, /bob:25/u)
+    assert.match(rBash.result.stdout, /item a/u)
+    assert.match(rBash.result.stdout, /item c/u)
+
+    // 9. Starter /pkg/ runtimes: hot-install /pkg/js (Boa ES2023) & /pkg/python3 (RustPython) with native chronolog_proc!
+    if (readStarterPackageBytes('js') !== null && readStarterPackageBytes('python3') !== null) {
+      await installStarterPackages(submitter, { name: 'dev', packages: ['js', 'python3'] })
+      const rJs = await runOnOs(submitter, {
+        name: 'dev',
+        cmd: `js -e 'const r = JSON.parse(chronolog.sql("SELECT COUNT(*) FROM tasks")); console.log("js_tasks=" + r.rows[0][0] + " sum=" + [1,2,3,4].reduce((a,b)=>a+b,0));'`,
+      })
+      assert.equal(rJs.result?.exitCode, 0, rJs.result?.stderr)
+      assert.equal(rJs.result?.stdout.trim(), 'js_tasks=2 sum=10')
+
+      const rPy = await runOnOs(submitter, {
+        name: 'dev',
+        cmd: `python3 -c 'import chronolog; print("py_sum=" + str(sum(range(101))), "h=" + chronolog.sha256("hi")[:8])'`,
+      })
+      assert.equal(rPy.result?.exitCode, 0, rPy.result?.stderr)
+      assert.match(rPy.result?.stdout.trim(), /^py_sum=5050 h=8f434346$/u)
+    }
+
+    // 10. Warm local app.branch() latency benchmark (interactive terminal feel!)
+    const perfBranch = await submitter.branch({ domain: 'os' })
+    try {
+      // Warmup
+      await runOnOs(perfBranch, { name: 'dev', cmd: 'echo warm' })
+      const times = []
+      for (let i = 0; i < 5; i++) {
+        const t0 = performance.now()
+        const r = await runOnOs(perfBranch, { name: 'dev', cmd: `echo $(( ${i} * 10 + 1 ))` })
+        const dt = performance.now() - t0
+        assert.equal(r.result?.exitCode, 0)
+        assert.equal(r.result?.stdout.trim(), String(i * 10 + 1))
+        times.push(dt)
+      }
+      times.sort((a, b) => a - b)
+      const medianMs = times[Math.floor(times.length / 2)]
+      console.log(`# warm app.branch() shell latency: median=${medianMs.toFixed(1)} ms (samples: ${times.map(t => t.toFixed(1)).join(', ')})`)
+      assert.ok(medianMs < 150, `expected snappy local branch command, got median ${medianMs.toFixed(1)} ms`)
+    } finally {
+      await perfBranch.close()
+    }
+
+    // 11. Zero-config auto jet discovery + session jetDiagnostics()
+    const autoJets = await createAutoJetRegistry({ auditSampleRate: 0.1 })
+    assert.ok(autoJets.hostAbi)
+    assert.equal(autoJets.registry.diagnostics().auditSampleRate, 0.1)
   } finally {
     await submitter.close()
     await truster.close()
