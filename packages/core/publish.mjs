@@ -14,10 +14,24 @@ export const presets = {
 // Traverse public links only. Send bounded batches, sharing a visited set
 // across packages so aliases do not retransmit large binaries or libraries.
 export async function mirrorPackages(cas, mirror, refs) {
+  if (typeof mirror.fetchNode !== 'function' || typeof mirror.pushSubgraph !== 'function') {
+    throw new Error('CORE_MIRROR_CLIENT_REQUIRED')
+  }
   const queue = new Set(refs.map(parseCasRef))
   let batch = [], size = 0
   async function flush() {
     if (batch.length && !await mirror.pushSubgraph(batch[0].hash, batch)) throw new Error('CORE_MIRROR_REFUSED')
+    // An accepted upload is insufficient evidence that a reader can
+    // retrieve every descendant. Bound concurrent reads and retain only
+    // one batch until its bytes have been checked.
+    for (let i = 0; i < batch.length; i += 16) {
+      await Promise.all(batch.slice(i, i + 16).map(async ({ hash, bytes }) => {
+        const node = await mirror.fetchNode(hash)
+        if (node?.hash !== hash || !(node.bytes instanceof Uint8Array) || Buffer.compare(bytes, node.bytes) !== 0) {
+          throw new Error('CORE_MIRROR_READBACK_FAILED:' + hash)
+        }
+      }))
+    }
     batch = []
     size = 0
   }

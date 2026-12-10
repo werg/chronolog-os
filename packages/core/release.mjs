@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { createBytesStoreCasMirrorStore, createCasMirrorClient, createCasMirrorHandler } from '@chronolog/peer-session/mirror'
 import { MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { createPackageRegistry, putWasiToolPackage } from '../wasm-os/src/registry.mjs'
 import { extractZipEntries } from '../wasm-os/src/env.mjs'
@@ -22,7 +23,13 @@ async function localRegistry() {
   const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   await app.sync()
   await createPackageRegistry(app)
-  return { app, close: () => app.close() }
+  const serve = createCasMirrorHandler({
+    store: createBytesStoreCasMirrorStore(new MemoryBytesStore()), allowWrites: true,
+  })
+  const mirror = createCasMirrorClient('https://trial.invalid', {
+    fetch: (url, init) => serve(new Request(url, init)),
+  })
+  return { app, mirror, close: () => app.close() }
 }
 
 export async function assemble(cas, { verified, python, version }) {

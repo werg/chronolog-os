@@ -106,7 +106,8 @@ publishing, turn off the workflow's `publish` input.
   Provision `/etc/chronolog/core-session.mjs` there. Its `openSession()`
   returns `{ core: { app, logId, publisher, topic, mirror }, close }`.
   Use an existing registry with a public packages topic, an authorized
-  publishing session and a mirror client allowed to write public batches.
+  publishing session and a mirror client able to push batches and fetch nodes.
+  The publisher reads back each node before it writes registry facts.
   Keep signing material on the runner. The job checks the destination and
   publisher before assembling packages. The optional
   `CHRONOLOG_CORE_PRESETS` variable defaults to `web,python,systems`.
