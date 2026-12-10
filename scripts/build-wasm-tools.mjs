@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Rebuild the locked WASI command suite with normalized compiler source paths.
-// node scripts/build-wasm-tools.mjs [--check] [chronolog-shell|jq|wasm-tools ...]
+// node scripts/build-wasm-tools.mjs [--check] [chronolog-shell|jq|wasm-tools|rg|fd ...]
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
@@ -9,7 +9,13 @@ import { resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '..')
 const cwd = resolve(root, 'packages/wasm-os')
-const tools = new Map([['chronolog-shell', 'chronolog-shell'], ['jq', 'chronolog-jq'], ['wasm-tools', 'chronolog-wat']])
+const tools = new Map([
+  ['chronolog-shell', 'chronolog-shell'],
+  ['jq', 'chronolog-jq'],
+  ['wasm-tools', 'chronolog-wat'],
+  ['rg', 'chronolog-search'],
+  ['fd', 'chronolog-search'],
+])
 const args = process.argv.slice(2)
 const check = args.includes('--check')
 const names = args.filter(name => name !== '--check')
@@ -20,7 +26,8 @@ const version = execFileSync('rustc', ['--version'], { cwd, encoding: 'utf8' }).
 if (!channel || version !== channel) throw new Error(`Expected rustc ${channel}, got ${version}`)
 
 const target = 'wasm32-wasip1'
-const flags = ['--locked', '--target', target, ...[...tools.values()].flatMap(crate => ['-p', crate])]
+const crates = [...new Set(names.map(name => tools.get(name)))]
+const flags = ['--locked', '--target', target, ...crates.flatMap(crate => ['-p', crate])]
 // Resolve this subset first, so a fresh registry cache has a source directory.
 execFileSync('cargo', ['tree', ...flags], { cwd, stdio: ['ignore', 'ignore', 'inherit'] })
 const registry = resolve(process.env.CARGO_HOME ?? resolve(homedir(), '.cargo'), 'registry/src')

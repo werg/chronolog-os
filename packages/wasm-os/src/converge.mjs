@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Keep this module browser-safe. The lock and all source bytes are supplied by the caller.
-import { decodePackageNode, parseCasRef } from '@chronolog/records'
+import { decodePackageNode, parseCasRef } from '@chronolog/peer-session/kernel'
 
 const object = v => !!v && typeof v === 'object' && !Array.isArray(v)
 const keys = v => Object.keys(v).sort()

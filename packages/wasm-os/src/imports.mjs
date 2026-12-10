@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
 import { extract } from 'tar-stream'
 import semver from 'semver'
-import { putPackageDag, putTreeDag } from '@chronolog/records'
+import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 
 const maxSize = 64 * 1024 * 1024
 const maxNpmPackages = 64

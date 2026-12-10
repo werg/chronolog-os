@@ -2,7 +2,7 @@
 // Host-side builder. No network, toolchain or native imports enter the guest.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { putPackageDag, putTreeDag } from '@chronolog/records'
+import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { extractZipEntries } from './env.mjs'
 
 export const CPYTHON_WASI = Object.freeze({
