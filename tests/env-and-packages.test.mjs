@@ -300,6 +300,27 @@ EOF
     assert.ok(distHtml.result.stdout.includes('./helper.mjs'), 'relative .ts import must be rewritten to .mjs')
     assert.ok(!distHtml.result.stdout.includes(': string'), 'TypeScript types must be stripped')
 
+    const preview = await runOnOs(app, {
+      name: 'dev', cmd: 'chronolog preview /mnt/myapp --branch review-1',
+      env: { CHRONOLOG_PAGE_URL: 'https://example.org/' },
+    })
+    assert.equal(preview.result?.exitCode, 0, preview.result?.stderr)
+    assert.equal(preview.result.stdout.trim(), 'https://example.org/~review-1/')
+    const manifestRead = await runOnOs(app, { name: 'dev', cmd: 'cat .chronolog/previews/review-1.json' })
+    const intent = JSON.parse(manifestRead.result.stdout)
+    assert.equal(intent.format, 'chronolog-preview/v1')
+    assert.equal(intent.topic, '$publications')
+    assert.equal(intent.outDir, '/.chronolog/preview-output/review-1')
+    assert.equal(intent.branch, 'review-1')
+    const index = await runOnOs(app, { name: 'dev', cmd: `cat /mnt${intent.outDir}/index.html` })
+    assert.match(index.result.stdout, /importmap/u)
+    assert.equal(createHash('sha256').update(index.result.stdout).digest('hex'), intent.files['index.html'].sha256)
+    for (const branch of ['../escape', 'main', 'nested/name']) {
+      const bad = await runOnOs(app, { name: 'dev', cmd: `chronolog preview /mnt/myapp --branch ${branch}` })
+      assert.equal(bad.result?.exitCode, 1)
+      assert.match(bad.result.stderr, /invalid preview branch/u)
+    }
+
     // 7. PyPI pure-Python wheel importer -> mount read-only at `/pkg/myutil/lib` and import from `/pkg/python3`!
     const whlBytes = buildTestZip([
       ['myutil/__init__.py', 'def shout(s):\n    return s.upper() + "!"\n'],
