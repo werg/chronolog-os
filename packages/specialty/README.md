@@ -66,9 +66,23 @@ Fuel, memory, and VFS limits in the selected runtime still apply.
 
 ## DOT diagrams with Graphviz
 
-Use `nix build .#dot`, or run `node scripts/build-dot.mjs` with Node 24,
-Python 3, curl and the locked npm dependencies. For offline use pass
-the pinned wasi-graphviz v0.1.7 `graphviz.wasm` as the sole argument.
+Run `nix build .#dot` to cross-compile Graphviz 16.1.3 and the
+wasi-graphviz v0.1.7 C adapter. Nix pins both source archives. The build
+uses only the adapter sources and build scripts from the latter archive.
+
+For a local build use Node 24, the locked npm dependencies, Zig 0.14.1,
+Python 3.12+, Bash, CMake, Make, Bison, Flex and pkg-config. Supply
+[Graphviz](https://gitlab.com/graphviz/graphviz/-/archive/16.1.3/graphviz-16.1.3.tar.gz)
+and [wasi-graphviz](https://codeload.github.com/pablormier/wasi-graphviz/tar.gz/refs/tags/v0.1.7)
+as compressed tarballs. The builder checks their SHA-256 digests.
+
+```sh
+node scripts/build-dot.mjs --from-source graphviz-16.1.3.tar.gz wasi-graphviz-0.1.7.tar.gz
+```
+
+Without `--from-source` the script adapts the upstream binary, either
+from a supplied path or downloaded with curl. This local convenience
+mode has its own digest check and produces a different binary.
 The command reads up to 1 MiB of DOT on stdin and writes SVG on stdout.
 
 ```sh
@@ -187,5 +201,4 @@ the locked Nix builds independently on two runner images. A separate job
 checks the complete output set and compares SHA-256 digests, then tests
 the verified artifacts. Provenance runs for the main branch and release
 tags outside pull requests. Reproducibility covers the local builds and
-packaging. Graphviz and YoWASP's upstream Wasm executables are pinned
-binary inputs.
+packaging. The upstream YoWASP compiler is a pinned binary input.

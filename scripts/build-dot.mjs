@@ -3,15 +3,33 @@
 // No JavaScript imports, Python interpreter or native graphviz on the guest.
 import binaryen from 'binaryen'
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 const url = 'https://github.com/pablormier/wasi-graphviz/releases/download/v0.1.7/graphviz.wasm'
 const hash = '8669ed553e371ca1e5c0f20864235d8998493f3a7182e8d0efd36f12e614d352'
-const bytes = process.argv[2] ? readFileSync(process.argv[2]) :
-  execFileSync('curl', ['--fail', '--location', '--retry', '3', '--max-time', '90', url], { maxBuffer: 1024 * 1024 })
-if (createHash('sha256').update(bytes).digest('hex') !== hash) throw new Error('GRAPHVIZ_HASH_MISMATCH')
+function loadEngine(args) {
+  if (args[0] === '--from-source') {
+    if (args.length !== 3) throw new Error('Expected Graphviz and wasi-graphviz source archives')
+    const script = fileURLToPath(new URL('../packages/specialty/graphviz.py', import.meta.url))
+    const dir = mkdtempSync(join(tmpdir(), 'chronolog-graphviz-'))
+    try {
+      execFileSync('python3', [script, args[1], args[2], dir], { stdio: 'inherit' })
+      return readFileSync(join(dir, 'graphviz.wasm'))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  if (args.length > 1) throw new Error('Expected a single pinned Graphviz module')
+  const bytes = args.length ? readFileSync(args[0]) :
+    execFileSync('curl', ['--fail', '--location', '--retry', '3', '--max-time', '90', url], { maxBuffer: 1024 * 1024 })
+  if (createHash('sha256').update(bytes).digest('hex') !== hash) throw new Error('GRAPHVIZ_HASH_MISMATCH')
+  return bytes
+}
+const bytes = loadEngine(process.argv.slice(2))
 const mod = binaryen.readBinary(bytes)
 mod.setFeatures(binaryen.Features.All)
 const { i32, local } = mod
