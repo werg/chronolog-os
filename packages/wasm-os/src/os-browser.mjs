@@ -101,6 +101,7 @@ export async function runOnOs(app, {
   accountName = null,
   writes = [],
   maxFuel = null,
+  pure = false,
   domain = 'os',
   drive = 'vfs',
   operationId = null,
@@ -121,6 +122,7 @@ export async function runOnOs(app, {
     command,
     ...(writes.length > 0 ? { writes } : {}),
     ...(maxFuel !== null ? { maxFuel } : {}),
+    ...(pure ? { pure: true } : {}),
   }
   const updates = [
     { topic, command: 'run', input: runInput },

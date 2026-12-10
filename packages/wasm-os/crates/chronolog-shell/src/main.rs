@@ -68,6 +68,7 @@ fn main() {
         }
     };
 
+    let _ = fs::write("/tmp/.chronolog_cwd", sh.cwd.as_bytes());
     let _ = io::stdout().write_all(&stdout_buf);
     let _ = io::stderr().write_all(&stderr_buf);
     std::process::exit(code);

@@ -9,7 +9,11 @@
     "./browser": "./src/os-browser.mjs",
     "./topic": "./src/os-topic.mjs",
     "./packages": "./src/packages.mjs",
-    "./jets": "./src/jets.mjs"
+    "./jets": "./src/jets.mjs",
+    "./fork": "./src/fork.mjs",
+    "./proc-tree": "./src/proc-tree.mjs",
+    "./registry": "./src/registry.mjs",
+    "./offload": "./src/offload.mjs"
   },
   "files": [
     "src/",
