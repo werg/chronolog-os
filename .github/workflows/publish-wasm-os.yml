@@ -144,17 +144,18 @@ jobs:
   verify-registry:
     needs: publish-npm
     runs-on: ubuntu-24.04
-    permissions: {}
+    permissions:
+      contents: read
     env:
       WASM_OS_VERSION: ${{ needs.publish-npm.outputs.version }}
       EXPECTED_INTEGRITY: ${{ needs.publish-npm.outputs.integrity }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           package-manager-cache: false
       - name: Install @chronolog/wasm-os from public npm and run smoke check
-        working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
           spec="@chronolog/wasm-os@${WASM_OS_VERSION}"
@@ -168,9 +169,11 @@ jobs:
           test -n "$seen"
           test "$seen" = "$EXPECTED_INTEGRITY"
 
-          mkdir consumer && cd consumer
+          peer_tgz=$(echo "$PWD"/vendor/chronolog/chronolog-peer-session-*.tgz)
+          mkdir -p "${RUNNER_TEMP}/consumer"
+          cd "${RUNNER_TEMP}/consumer"
           npm init -y
-          npm install --registry=https://registry.npmjs.org "$spec" @chronolog/peer-session
+          npm install --registry=https://registry.npmjs.org "$spec" "$peer_tgz"
           node --input-type=module -e '
             import assert from "node:assert/strict"
             import { existsSync } from "node:fs"
