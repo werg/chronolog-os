@@ -1,8 +1,0 @@
-#!/bin/sh
-# A guest user's desktop session on their own display, started by chronolog-execd's `desktop` op
-# as that user, with DISPLAY and XAUTHORITY set. It lasts as long as the display does.
-xrdb -nocpp -merge /etc/X11/Xresources
-xsetroot -solid "#203060" -cursor_name left_ptr
-twm -f /etc/X11/twmrc &
-xterm -geometry 80x24+40+40 &
-wait

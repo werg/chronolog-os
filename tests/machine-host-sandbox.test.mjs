@@ -1,5 +1,6 @@
 //! The machine host inside the reducer sandbox: chronolog:machine (the canonical reactor) and the
-//! real chronolog/vfs, against a booted Linux checkpoint and a drive state from the log.
+//! real chronolog/vfs: Linux booted by the host's own boot derivation, then a command on it against
+//! a drive state from the log.
 
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
@@ -7,9 +8,8 @@ import { resolve } from 'node:path'
 import test from 'node:test'
 import { QuickJsSandbox } from '@chronolog/materializer'
 import { DEFAULT_RUNTIME_MANIFEST } from '@chronolog/protocol'
-import { readMachineCheckpoint } from '../packages/riscv-core/ts/index.mjs'
-import { TendrilMachine } from '../packages/sandbox/src/machine.mjs'
-import { installMachineHost, machineFromCheckpoint } from '../packages/vm/src/machines.mjs'
+import { preloadRamTree } from '../packages/riscv-core/ts/reactor.mjs'
+import { installMachineHost, linuxBootBundle, putBootBundle } from '../packages/vm/src/machines.mjs'
 import { createOsTestSession } from './helpers.mjs'
 
 const LINUX_DIR = resolve(import.meta.dirname, '../artifacts/linux')
@@ -20,21 +20,15 @@ test('machine host in the sandbox: one command on the canonical machine against 
   const { app } = await createOsTestSession()
   try {
     await app.submit({ updates: [{ topic: 'vfs', input: { command: 'writeFile', arguments: { path: '/input.txt', base64: Buffer.from('from the log\n').toString('base64') } } }] }).then(s => s.finalized())
-    const boot = new TendrilMachine({ id: 'sandbox-base', app })
-    await boot.start()
-    const base = await boot.checkpoint({ label: 'base' })
-    await boot.close()
-    // The RAM image must be readable synchronously: walk it into the store's cache
-    const { preloadRamTree } = await import('../packages/riscv-core/ts/reactor.mjs')
-    const ramNodes = await preloadRamTree(app.cas, (await readMachineCheckpoint({ cas: app.cas, checkpointRoot: base.checkpointRoot })).ramRoot)
-
     const cas = app.cas
     const { emulator, host, hostImports: std } = await installMachineHost(cas)
-    const machine = await machineFromCheckpoint(cas, base.checkpointRoot)
     const snapshot = app.session.captureSnapshot()
     const drive = snapshot.domains.get(snapshot.topicToDomain.get('vfs')).states.get('vfs')
     const sandbox = new QuickJsSandbox()
-    const invoke = (store = cas) => sandbox.invoke({
+    const linux = linuxBootBundle({ linuxDir: LINUX_DIR })
+    const bundle = await putBootBundle(cas, linux.bytes)
+    let machine = null
+    const derive = (inputs, store = cas) => sandbox.invoke({
       imports: { ...std, 'chronolog/machine-host': host },
       builtins: DEFAULT_RUNTIME_MANIFEST.builtins,
       machine: { emulators: [emulator], maxRamBytes: 1 << 30 },
@@ -46,14 +40,7 @@ test('machine host in the sandbox: one command on the canonical machine against 
       payload: {
         emulator: `cas:sha256-${emulator}`,
         context: { drive, users: [{ principal: 'dave', user: 'dave', uid: 1001 }] },
-        inputs: {
-          machine,
-          command: { cmd: 'set -e; whoami; cat /mnt/input.txt; echo made > /mnt/made.txt; ls /mnt', account: { principal: 'dave', user: 'dave', uid: 1001 } },
-          timeMs: T,
-          maxCycles: 20_000_000_000,
-          author: 'c'.repeat(64),
-          opId: 'd'.repeat(64),
-        },
+        inputs: { ...inputs, timeMs: T, author: 'c'.repeat(64), opId: 'd'.repeat(64) },
       },
       tx: { logId: 'a'.repeat(64), opId: 'b'.repeat(64), author: 'c'.repeat(64), authorTimestampMs: T, operationId: 'b'.repeat(64) },
       topics: {},
@@ -66,6 +53,20 @@ test('machine host in the sandbox: one command on the canonical machine against 
       maxFuel: 1_000_000_000,
       reportUsage: true,
     })
+    // The image: Linux booted in the same host, as the vm topic's `boot` does
+    let t0 = Date.now()
+    const booted = await derive({ boot: { bundle, profile: linux.profile }, maxCycles: 200_000_000_000 })
+    console.log(`# boot derivation: ${Date.now() - t0} ms`, booted.ok ? JSON.stringify(booted.usage) : `${booted.code} ${booted.detail ?? ''}`)
+    assert.equal(booted.ok, true, booted.ok ? '' : `${booted.code} ${booted.detail ?? ''}`)
+    machine = booted.value.output.machine
+    assert.match(booted.value.output.result.stdout, /CHRONOLOG_ALPINE_READY/u)
+    // The RAM image must be readable synchronously: walk it into the store's cache
+    const ramNodes = await preloadRamTree(cas, machine.ramRoot.replace(/^cas:sha256-/u, ''))
+    const invoke = (store = cas) => derive({
+      machine,
+      command: { cmd: 'set -e; whoami; cat /mnt/input.txt; echo made > /mnt/made.txt; ls /mnt', account: { principal: 'dave', user: 'dave', uid: 1001 } },
+      maxCycles: 20_000_000_000,
+    }, store)
     const runs = []
     const usages = []
     for (let i = 0; i < 2; i++) {

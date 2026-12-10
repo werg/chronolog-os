@@ -6,9 +6,8 @@ set -euo pipefail
 #   + /usr/local/bin/chronolog guest CLI and `import chronolog` (SQL, queries, signing over /mnt/chronolog/*)
 # Zero qemu-user emulation needed: uses Alpine's native `apk --arch "$ARCH" --root`.
 
-# Usage: build-alpine-rootfs.sh [out_dir]   (env ARCH=riscv64|aarch64, default riscv64;
-#        VARIANT=desktop adds the shared X11 desktop: Xorg on /dev/fb0, twm, xterm, xclock, xeyes,
-#        written as alpine-$ARCH-desktop-initramfs.cpio)
+# Usage: build-alpine-rootfs.sh [out_dir]   (env ARCH=riscv64|aarch64, default riscv64)
+# The machine is headless: it only ever runs as a shared machine's commands, in derivations.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OUT_DIR="${1:-$SCRIPT_DIR/../../artifacts/linux}"
 mkdir -p "$OUT_DIR"
@@ -19,12 +18,7 @@ case "$ARCH" in
   arm64) ARCH=aarch64 ;;
   *) echo "unsupported ARCH=$ARCH (riscv64|aarch64)"; exit 2 ;;
 esac
-VARIANT="${VARIANT:-}"
-case "$VARIANT" in
-  ""|desktop) ;;
-  *) echo "unsupported VARIANT=$VARIANT (desktop)"; exit 2 ;;
-esac
-CPIO_NAME="alpine-$ARCH${VARIANT:+-$VARIANT}-initramfs.cpio"
+CPIO_NAME="alpine-$ARCH-initramfs.cpio"
 
 # The guest `chronolog` command: a static musl binary (chronolog-cli/), built on the host with
 # Rust's self-contained musl and rust-lld, so no cross C toolchain is needed.
@@ -37,7 +31,7 @@ PATH="$(dirname "$CARGO"):$PATH" rustup target add "$CLI_TARGET" >/dev/null
 CLI_BIN="$SCRIPT_DIR/chronolog-cli/target/$CLI_TARGET/release/chronolog"
 
 echo "[1/2] Assembling full Alpine 3.21 $ARCH rootfs (python3, git, sqlite, bash, jq, curl, chronolog-execd)..."
-docker run --rm -e ARCH="$ARCH" -e VARIANT="$VARIANT" -e CPIO_NAME="$CPIO_NAME" -v "$OUT_DIR:/out" -v "$SCRIPT_DIR/src:/src:ro" -v "$CLI_BIN:/cli/chronolog:ro" alpine:3.21 sh -c '
+docker run --rm -e ARCH="$ARCH" -e CPIO_NAME="$CPIO_NAME" -v "$OUT_DIR:/out" -v "$SCRIPT_DIR/src:/src:ro" -v "$CLI_BIN:/cli/chronolog:ro" alpine:3.21 sh -c '
 set -euo pipefail
 ROOT=/tmp/alpine-$ARCH
 mkdir -p "$ROOT/etc/apk" "$ROOT/proc" "$ROOT/sys" "$ROOT/dev" "$ROOT/tmp" "$ROOT/mnt" "$ROOT/root" "$ROOT/usr/local/bin"
@@ -67,44 +61,6 @@ for app in mount umount mkdir rmdir ls cat cp mv rm ln chmod chown date hostname
   [ -e "$ROOT/bin/$app" ] || ln -sf /bin/busybox "$ROOT/bin/$app"
 done
 
-if [ "$VARIANT" = desktop ]; then
-  apk --arch "$ARCH" --root "$ROOT" --no-scripts --allow-untrusted \
-    -X https://dl-cdn.alpinelinux.org/alpine/v3.21/main \
-    -X https://dl-cdn.alpinelinux.org/alpine/v3.21/community \
-    add xorg-server xf86-video-fbdev xf86-input-evdev xterm twm xeyes xclock xsetroot xhost xrdb xsel \
-      xauth tigervnc font-dejavu font-misc-misc font-cursor-misc
-  # Neither X server renders with Mesa: drop the GL drivers they drag in (libLLVM alone is 133 MB) and
-  # the modules that would load them (glamor, glx, modesetting); Xvnc gets a stub libGL instead.
-  # Perl only serves the TigerVNC `vncserver` wrapper, unused here.
-  sh /src/desktop/make-gl-stub.sh "$ROOT"
-  rm -rf "$ROOT"/usr/lib/libLLVM* "$ROOT"/usr/lib/libgallium* "$ROOT/usr/lib/gallium-pipe" "$ROOT/usr/lib/dri" \
-    "$ROOT"/usr/lib/libgbm* "$ROOT"/usr/lib/libEGL* "$ROOT"/usr/lib/libglapi* \
-    "$ROOT/usr/share/perl5" "$ROOT/usr/lib/perl5" "$ROOT"/usr/bin/perl* "$ROOT/usr/bin/vncserver" \
-    "$ROOT/usr/bin/x0vncserver" "$ROOT/usr/libexec/vncserver" "$ROOT/usr/libexec/vncsession-start" \
-    "$ROOT/usr/lib/xorg/modules/libglamoregl.so" "$ROOT/usr/lib/xorg/modules/extensions/libglx.so" \
-    "$ROOT/usr/lib/xorg/modules/drivers/modesetting_drv.so" "$ROOT/usr/lib/xorg/modules/input/inputtest_drv.so" \
-    "$ROOT/usr/share/doc" "$ROOT/usr/share/man" "$ROOT/var/cache/apk"/*
-  # Font indexes are text and the fontconfig cache is the same little-endian 64-bit format on every
-  # target, so the tools of this (host-arch) container write them: --no-scripts skipped the package
-  # triggers, and without a cache every Xft client (xclock, xterm -fa) spends minutes indexing fonts.
-  find "$ROOT/usr/share/fonts/dejavu" -name "*.ttf" ! -name DejaVuSans.ttf ! -name DejaVuSans-Bold.ttf \
-    ! -name "DejaVuSansMono*.ttf" -delete
-  # The CJK bitmaps are what xterm finds when it probes for a double-width font for misc-fixed, and
-  # loading one (thousands of glyphs) stalls the X server for minutes on the emulated CPU.
-  rm -f "$ROOT"/usr/share/fonts/misc/12x13ja.pcf.gz "$ROOT"/usr/share/fonts/misc/18x18ja.pcf.gz \
-    "$ROOT"/usr/share/fonts/misc/18x18ko.pcf.gz "$ROOT"/usr/share/fonts/misc/k14.pcf.gz
-  apk add --no-cache fontconfig mkfontscale >/dev/null
-  for d in "$ROOT"/usr/share/fonts/*/; do mkfontscale "$d"; mkfontdir "$d"; done
-  # A cache entry is valid only while its directory mtime matches to the nanosecond, and newc cpio
-  # keeps whole seconds: pin the font tree to a whole-second time first.
-  find "$ROOT/usr/share/fonts" -exec touch -h -d "2000-01-01 00:00:00" {} +
-  fc-cache --sysroot "$ROOT" -f
-  mkdir -p "$ROOT/etc/X11"
-  cp /src/desktop/xorg.conf /src/desktop/twmrc /src/desktop/Xresources "$ROOT/etc/X11/"
-  cp /src/desktop/chronolog-desktop /src/desktop/chronolog-session "$ROOT/usr/local/bin/"
-  chmod 0755 "$ROOT/usr/local/bin/chronolog-desktop" "$ROOT/usr/local/bin/chronolog-session"
-fi
-
 cat << "INIT_EOF" > "$ROOT/init"
 #!/bin/sh
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
@@ -131,10 +87,6 @@ fi
 # Start chronolog-execd (AF_VSOCK port 2000 + /run/chronolog-ssh-agent.sock proxy) in background
 if [ -x /usr/local/bin/chronolog-execd ]; then
   /usr/local/bin/chronolog-execd >/tmp/execd.log 2>&1 &
-fi
-# Desktop variant: bring up the shared X display once execd has shared the GPU and created input devices
-if [ -x /usr/local/bin/chronolog-desktop ]; then
-  /usr/local/bin/chronolog-desktop >/tmp/desktop.log 2>&1 &
 fi
 echo ""
 echo "CHRONOLOG_ALPINE_READY"

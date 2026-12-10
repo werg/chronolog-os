@@ -9,10 +9,6 @@ description = "Deterministic RV64GC/LP64D and RV32IMA-soft machine core for Linu
 name = "chronolog_riscv_core"
 path = "src/lib.rs"
 
-[[bin]]
-name = "chronolog-riscv-wasi"
-path = "src/main.rs"
-
 [features]
 default = ["jit"]
 jit = ["dep:cranelift-codegen", "dep:cranelift-frontend", "dep:cranelift-jit", "dep:cranelift-module", "dep:cranelift-native"]

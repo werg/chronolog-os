@@ -75,14 +75,13 @@ existing `riscv64` or `aarch64` APKs. Its explicit roots are `alpine-baselayout`
 `ca-certificates-bundle`. This is a package installation lane, not a source rebuild
 of every package and dependency for a new architecture.
 
-The [9P bridge](../packages/virtio-9p/src/bridge.mjs) already connects a Linux guest
-to the shared VFS. [SSH](../packages/sandbox/src/ssh-server.mjs) is implemented at
-the host boundary, while the [guest exec daemon](../packages/linux-image/src/chronolog-execd.py)
+The [9P server](../packages/vm/src/machine-host/server.mjs) connects a Linux guest
+to the shared VFS inside a shared machine's run, and the [guest exec daemon](../packages/linux-image/src/chronolog-execd.py)
 uses ordinary Linux subprocesses, threads, PTYs, signals and sockets. The daemon
 cannot simply be compiled to the bounded WASI command profile implemented here.
 
-The [browser worker](../packages/web-desktop/src/wasm-worker.mjs) can retry a whole
-bounded machine step after hydrating missing CAS data. It does not serialize an
+A shared machine's run resumes where it stopped after a missing RAM page arrives
+(resumable faults). It does not serialize an
 arbitrary native Wasm call stack. The [RAM implementation](../packages/riscv-core/src/memory.rs)
 tracks dirty pages through explicit Rust memory access; direct Wasm loads/stores
 would bypass those helpers unless transformed or handled by a different engine.

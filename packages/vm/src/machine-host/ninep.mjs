@@ -1,4 +1,4 @@
-//! The 9P2000.L wire codec (`virtio-9p/src/protocol.mjs`), runnable in the reducer sandbox.
+//! The 9P2000.L wire codec, runnable in the reducer sandbox.
 //! Spec: Linux v9fs 9P2000.L (`include/net/9p/9p.h`).
 
 import { utf8Decode, utf8Encode } from './bytes.mjs'

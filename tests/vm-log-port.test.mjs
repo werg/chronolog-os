@@ -50,10 +50,8 @@ test('log port: writes stage for declared topics only, and a topic it wrote is n
   assert.equal(ask(port, '/chronolog/db/query', { sql: 'SELECT 1' }).code, 'vm:read_after_write')
   assert.equal(ask(port, '/chronolog/db/exec', { db: 'other', sql: 'DELETE FROM t' }).code, 'vm:undeclared_write')
   assert.equal(ask(port, '/chronolog/db/exec', { sql: 'DELETE FROM t', dryRun: true }).code, 'sql:dry_run_unavailable')
-  for (const path of ['/chronolog/secrets/sign', '/chronolog/ipc/send', '/chronolog/vm/request', '/chronolog/effects/submit']) {
-    assert.equal(isControlPath(path), true)
-    assert.equal(ask(port, path, {}).code, 'chronolog:not_in_a_run', path)
-  }
+  // A run has no other way out: no signing, effects, live messages or other machines
+  for (const path of ['/chronolog/secrets/sign', '/chronolog/ipc/send', '/chronolog/vm/request', '/chronolog/effects/submit']) assert.equal(isControlPath(path), false, path)
   assert.equal(isControlPath('/chronolog/users'), false)
   assert.equal(ask(new LogPort({ digest }), '/chronolog/log/query', { topic: 'kv' }).code, 'QUERY_FAILED', 'a run with no log answers nothing')
 })

@@ -6,7 +6,7 @@
   "license": "MIT",
   "description": "Linux-on-Chronolog: deterministic P2P CRDT RV64GC/RV32IMA/AArch64 + WASI-Proc-v1 OS built purely as an external consumer of @chronolog/*",
   "scripts": {
-    "build:riscv": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --manifest-path packages/riscv-core/Cargo.toml && PATH=$HOME/.cargo/bin:$PATH cargo build --release --target wasm32-wasip1 --manifest-path packages/riscv-core/Cargo.toml && PATH=$HOME/.cargo/bin:$PATH cargo build --release --target wasm32-unknown-unknown --manifest-path packages/riscv-core/reactor/Cargo.toml",
+    "build:riscv": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --target wasm32-unknown-unknown --manifest-path packages/riscv-core/reactor/Cargo.toml",
     "build:core": "npm run build:riscv",
     "build:wasm-apps": "node scripts/build-wasm-apps.mjs",
     "check:wasm-apps": "node scripts/build-wasm-apps.mjs --check",
@@ -18,15 +18,11 @@
     "build:linux:arm64": "docker run --rm -e JOBS -v $PWD/artifacts/linux:/out -v $PWD/packages/linux-image:/scripts:ro chronolog-linux-builder bash /scripts/build-linux-arm64.sh",
     "build:alpine:riscv64": "ARCH=riscv64 bash packages/linux-image/build-alpine-rootfs.sh artifacts/linux",
     "build:alpine:arm64": "ARCH=aarch64 bash packages/linux-image/build-alpine-rootfs.sh artifacts/linux",
-    "boot:arm64": "packages/riscv-core/target/release/chronolog-riscv-wasi --boot --arch arm64 --kernel artifacts/linux/Image-arm64 --initrd artifacts/linux/alpine-aarch64-initramfs.cpio",
-    "boot:riscv64": "packages/riscv-core/target/release/chronolog-riscv-wasi --boot --arch riscv64 --fw artifacts/linux/fw_jump.bin --kernel artifacts/linux/Image --initrd artifacts/linux/alpine-riscv64-initramfs.cpio",
     "test:riscv": "PATH=$HOME/.cargo/bin:$PATH cargo test --release --manifest-path packages/riscv-core/Cargo.toml",
-    "test:arm64": "PATH=$HOME/.cargo/bin:$PATH cargo test --release --manifest-path packages/riscv-core/Cargo.toml arm64 && node --test tests/arm64-*.test.mjs",
+    "test:arm64": "PATH=$HOME/.cargo/bin:$PATH cargo test --release --manifest-path packages/riscv-core/Cargo.toml arm64",
     "difftest:arm64": "node scripts/arm64-difftest.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:chaos": "node --test tests/vfs-crdt-chaos.test.mjs tests/checkpoint-transfer-chaos.test.mjs tests/vm-crdt-chaos.test.mjs",
-    "bench": "node tests/bench.mjs",
-    "bench:sandbox": "node tests/sandbox-bench.mjs",
+    "test:chaos": "node --test tests/vfs-crdt-chaos.test.mjs",
     "chronolog:pin": "node scripts/chronolog-pin.mjs",
     "chronolog:check": "node scripts/chronolog-pin.mjs --check"
   },
@@ -39,11 +35,7 @@
     "@chronolog/materializer": "file:vendor/chronolog/chronolog-materializer-0.2.1-g48e3708f.tgz",
     "@chronolog/peer-session": "file:vendor/chronolog/chronolog-peer-session-0.2.1-g48e3708f.tgz",
     "@chronolog/protocol": "file:vendor/chronolog/chronolog-protocol-0.2.1-g48e3708f.tgz",
-    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-g48e3708f.tgz",
-    "@novnc/novnc": "^1.7.0",
-    "@xterm/addon-fit": "^0.11.0",
-    "@xterm/xterm": "^6.0.0",
-    "ws": "^8.23.1"
+    "@chronolog/records": "file:vendor/chronolog/chronolog-records-0.2.1-g48e3708f.tgz"
   },
   "devDependencies": {
     "binaryen": "123.0.0"

@@ -69,9 +69,7 @@ profile must agree wherever they overlap.
 | [Direct Wasm application fixture](../packages/wasm-apps/README.md) using `wasi-proc-v1` | A real C application can run directly as Wasm with pinned inputs and bytecode fuel limits. | A durable continuation between invocations. |
 | Upstream [`runWasiProcess`][wasi-runner] | Deterministic process inputs, metering, bounded memory, returned output and virtual files. Fuel exhaustion raises `WASI_FUEL_EXHAUSTED`. | A successful resumable quantum boundary. A fuel trap is currently a failed invocation, not a saved execution stack. |
 | Upstream `createWasiProcessRunner` and [`evaluateDerivation`][derivation-evaluator], consumed by [the OS job adapter](../packages/wasm-jobs/src/index.mjs) | The linked upstream work implements registered `wasi-proc-v1` derivations for complete bounded commands, with standard CAS outcomes and independent evaluation. | A resumable quantum profile and finite-prefix continuation-chain evaluation. The bounded command adapter does not preserve a live stack. |
-| [`ChronologOsRuntime.runRiscvProcess`](../packages/os-runtime/src/index.mjs) | A RISC-V timer example stores a snapshot, submits `chronolog/proc` `yield`, then submits a fenced `resume`. | A general runnable-process supervisor. This loop handles its WFI timer case and stops on other result kinds; it does not schedule arbitrary native Wasm continuations. |
-| [`stepRiscvMachine`](../packages/riscv-core/ts/index.mjs) and machine snapshots | A bounded CPU step already has an explicit machine state: registers, program counter, devices, and paged RAM. | An equivalent portable state representation for directly compiled Wasm programs. |
-| [`TendrilMachine`](../packages/sandbox/src/machine.mjs) | The interactive VM pump advances bounded machine steps, handles device requests, and parks when idle. | A log-defined scheduler for native Wasm processes. Local `setImmediate` and `setTimeout` pacing do not by themselves define replicated process transitions. |
+| The shared machine's run ([`machine-host/run.mjs`](../packages/vm/src/machine-host/run.mjs)) | Inside a derivation, a bounded machine with explicit state (registers, devices, paged RAM) advances until its command is answered, skipping idle time to the next guest timer. | An equivalent portable state representation for directly compiled Wasm programs, and a log-defined scheduler for them. |
 | Upstream [`chronolog/proc`][proc] | Process lifecycle, expected-state guards, continuation fences, and fork descriptors. | Execution verification and queue selection for the proposed quantum profile. The lifecycle reducer accepting a checkpoint reference does not prove that the checkpoint was computed correctly. |
 | Upstream [`createWakeScheduler`][live-runtime] | A host timer multiplexes pending deadlines and fires due callbacks in `(wakeAtMs, id)` order. | Admission of wake observations and durable reconstruction of a native Wasm process's wait state. |
 
@@ -378,10 +376,9 @@ clock regressions, and periodic timers whose deadlines were missed while hosts
 were offline. Whether missed firings are replayed individually or coalesced is
 application-visible and must be specified. Use explicit time units and bounded
 integer encodings. In particular, RISC-V `mtime` ticks and host milliseconds are
-different quantities: the [sandbox pump](../packages/sandbox/src/machine.mjs)
-uses `GUEST_TIMEBASE_HZ` for conversion. The existing
-[WFI timer test](../tests/timers-sleep.test.mjs) verifies virtual wake progress,
-not a guarantee about real-time delay.
+different quantities: a shared machine's run converts with the guest timebase
+(10 MHz), and its idle skips are virtual wake progress, not a guarantee about
+real-time delay.
 
 When every process is waiting and nothing new has occurred, there is no new
 execution quantum to derive. **Idle intervals require neither durable entries
