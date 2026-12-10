@@ -153,7 +153,7 @@ test('gateway scans the settled outbox and leaves denied requests untouched', as
   await stage('--id denied -X GET')
   let calls = 0
   const gateway = createEgressGateway(app, {
-    procTopic: null, approve: p => p.id === 'visible',
+    approve: p => p.id === 'visible',
     fetchFn: async () => { calls++; return new Response('ok') },
   })
   const result = await gateway.tick()
@@ -202,4 +202,38 @@ test('a suspended guest resumes with the signed observation and performs no gues
   assert.equal(String(await readHttpBody(app, receipt)), 'ok')
   assert.deepEqual((await gateway.tick()).released, [])
   assert.equal(calls, 1)
+})
+
+test('a running file gateway accepts new work with an unbound process topic and ignores a forged response', { timeout: 60000 }, async t => {
+  const { app, stage } = await setup(t)
+  await stage('--id forged -X PATCH')
+  const fake = await runOnOs(app, { name: 'dev', cmd: 'mkdir -p .chronolog/responses && echo "{}" > .chronolog/responses/forged.json' })
+  assert.equal(fake.result.exitCode, 0)
+  let calls = 0
+  const started = Promise.withResolvers()
+  const opts = {
+    approve: () => true,
+    fetchFn: async () => {
+      calls++
+      started.resolve()
+      return new Response('observed')
+    },
+  }
+  await assert.rejects(releaseHttpRequest(app, { ...opts, id: 'forged' }), /HTTP_ID_CONFLICT/)
+  const gateway = createEgressGateway(app, { ...opts, onError: e => started.reject(e) })
+  try {
+    gateway.start()
+    gateway.start()
+    await gateway.tick()
+    assert.equal(calls, 0)
+    await stage('--id background -X DELETE')
+    await started.promise
+    await gateway.tick()
+    const receipt = await releaseHttpRequest(app, { ...opts, id: 'background' })
+    assert.equal(verifyHttpReceipt(receipt, { logId: app.logId, signer: app.publicKeyHex }), true)
+    assert.equal(calls, 1)
+  } finally {
+    gateway.stop()
+    gateway.stop()
+  }
 })
