@@ -5,20 +5,20 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { parse } from 'yaml'
 
 const tests = (...names) => names.map(name => 'tests/' + name + '.test.mjs')
 export const groups = {
   portable: [
     'packages/wasm-apps/tests/filter.test.mjs',
     ...tests(
-      'core-channel', 'core-npm', 'env-and-packages', 'env-cli', 'env-compute-pool',
+      'atomic-rollback', 'core-channel', 'core-npm', 'env-and-packages', 'env-cli', 'env-compute-pool',
       'env-convergence', 'env-npm', 'env-proc-driver', 'env-publish', 'http-policy',
       'http-private', 'http', 'install-built', 'interactive-apps', 'linux-search',
       'linux-shell', 'linux-sqlite', 'linux-tree-sitter', 'linux-wat', 'machine-drive-reads',
       'native-auto-state', 'native-checkpoint-cas', 'native-frontiers', 'native-gate-evidence',
       'native-lifetimes', 'native-linux-step-state', 'native-receipt', 'native-reentry-reducer',
-      'native-replay', 'native-snapshot-admission', 'reproducible-wasi', 'sql-db',
+      'native-replay', 'native-snapshot-admission', 'proc-schedule', 'reproducible-wasi', 'sql-db',
       'unlocks', 'verification', 'wasm-os',
     ),
   ],
@@ -40,10 +40,39 @@ export function checkInventory(files, suites = groups) {
   assert.deepEqual(registered.sort(), discovered.sort(), 'test inventory drift')
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Only count PR workflow steps that can fail the job. A commented command or
+// an informational job cannot satisfy a required test group.
+export function checkWorkflows(workflows) {
+  const commands = []
+  for (const workflow of workflows) {
+    if (!Object.hasOwn(workflow.on ?? {}, 'pull_request')) continue
+    for (const job of Object.values(workflow.jobs)) {
+      if (job['continue-on-error'] || job.if === false) continue
+      for (const step of job.steps ?? []) {
+        if (!step.run || step['continue-on-error'] || step.if === false) continue
+        for (const line of step.run.split('\n')) {
+          const command = line.trim().replace(/^(?:[A-Z_0-9]+=\S+\s+)+/, '')
+          if (command.startsWith('node ') || command.startsWith('npm ')) commands.push(command)
+        }
+      }
+    }
+  }
+  for (const required of [
+    ...Object.keys(groups).map(name => 'node scripts/test-strict.mjs --group ' + name),
+    'npm run verify:inventory', 'npm run test:models', 'npm run test:mutations', 'npm run test:rust',
+    'npm run verify:upstream -- ../chronolog', 'npm run chronolog:check',
+  ]) {
+    assert.ok(commands.some(cmd => cmd === required || cmd.startsWith(required + ' 2>&1 | tee ')),
+      'Missing required PR command ' + required)
+  }
+}
+
+if (import.meta.main) {
   const root = resolve(import.meta.dirname, '..')
   const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' }).split('\0')
   checkInventory(files)
+  checkWorkflows(files.filter(path => /^\.github\/workflows\/.*\.ya?ml$/.test(path))
+    .map(path => parse(readFileSync(resolve(root, path), 'utf8'))))
   for (const [name, entries] of Object.entries(groups)) {
     for (const path of entries) assert.ok(readFileSync(resolve(root, path), 'utf8').trim(), 'empty test ' + path)
     console.log(name, entries.length, 'files')

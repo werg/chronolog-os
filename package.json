@@ -24,8 +24,9 @@
     "test:riscv": "PATH=$HOME/.cargo/bin:$PATH cargo test --release --manifest-path packages/riscv-core/Cargo.toml",
     "test:arm64": "PATH=$HOME/.cargo/bin:$PATH cargo test --release --manifest-path packages/riscv-core/Cargo.toml arm64",
     "difftest:arm64": "node scripts/arm64-difftest.mjs",
-    "test": "node --test tests/*.test.mjs",
-    "test:chaos": "node --test tests/vfs-crdt-chaos.test.mjs",
+    "test": "npm run verify",
+    "test:installed": "node --test tests/*.test.mjs",
+    "test:chaos": "node scripts/test-strict.mjs --group chaos",
     "chronolog:pin": "node scripts/chronolog-pin.mjs",
     "chronolog:check": "node scripts/chronolog-pin.mjs --check",
     "test:native-checkpoints": "node --test tests/native-snapshot-admission.test.mjs tests/native-lifetimes.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-frontiers.test.mjs tests/native-gate-evidence.test.mjs tests/native-reentry-reducer.test.mjs tests/native-replay.test.mjs tests/native-receipt.test.mjs",
@@ -36,7 +37,13 @@
     "test:sandbox": "node --test --test-concurrency=2 tests/wasm-os.test.mjs tests/unlocks.test.mjs tests/interactive-apps.test.mjs tests/env-*.test.mjs tests/core-*.test.mjs tests/linux-*.test.mjs tests/http*.test.mjs tests/cpython.test.mjs",
     "build:wasm-os:sqlite": "node scripts/build-sqlite-wasi.mjs",
     "build:wasm-os:tree-sitter": "node scripts/build-tree-sitter.mjs",
-    "test:models": "node scripts/verify-models.mjs"
+    "test:models": "node scripts/verify-models.mjs",
+    "test:mutations": "node scripts/test-mutations.mjs",
+    "test:portable": "node scripts/test-strict.mjs --group portable",
+    "test:rust": "node scripts/test-rust.mjs",
+    "verify:inventory": "node scripts/verification-inventory.mjs",
+    "verify": "npm run verify:inventory && npm run chronolog:check && npm run check:wasm-apps && node scripts/check-wasm-os-package.mjs && npm run test:models && npm run test:portable && npm run test:chaos && npm run test:mutations",
+    "verify:upstream": "node scripts/verify-upstream.mjs"
   },
   "dependencies": {
     "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-g2bbe76f7.tgz",
@@ -53,6 +60,7 @@
   },
   "devDependencies": {
     "binaryen": "123.0.0",
-    "tla-ts": "0.0.10"
+    "tla-ts": "0.0.10",
+    "yaml": "2.9.1"
   }
 }

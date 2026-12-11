@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: MIT
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { seedStandardModules } from '@chronolog/materializer'
+import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { MemoryBytesStore } from '@chronolog/records'
+import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
+
+async function snapshot(app) {
+  const os = await app.query('os/dev', null)
+  const root = await app.query('vfs', { query: 'treeRoot', arguments: {} })
+  const file = await app.query('vfs', { query: 'readRange', arguments: { path: '/status', encoding: 'utf8' } })
+  const db = await app.query('db', { query: 'sql', arguments: { sql: 'SELECT id FROM jobs ORDER BY id', params: [] } })
+  return { os, root, file, rows: db.rows }
+}
+
+test('a late SQL constraint rolls back an entire shell fact, including staged writes and command results', async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const creator = createLogIdentity()
+  const genesis = await createLog(host, { creator,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db'], order: 'arrival' }] })
+  async function open(identity) {
+    const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
+      syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })
+    t.after(() => app.close())
+    await app.sync()
+    return app
+  }
+  const app = await open(creator)
+  const imports = await seedStandardModules(app.cas)
+  for (const [topic, name] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']]) {
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: imports[name], imports })).ok, true)
+  }
+  await app.sync()
+  await createOs(app, { name: 'dev' })
+
+  // Always submit a signed fact. A local simulation would stop at the first rejection.
+  async function run(operationId, cmd, attest = true) {
+    const { operation } = await runOnOs(app, { name: 'dev', writes: ['db'], operationId, cmd,
+      ephemeral: 'never', wait: false, attest })
+    await app.sync()
+    return operation.finalized({ signal: AbortSignal.timeout(15_000) })
+  }
+  const setup = await run('setup', [
+    'echo pending > /mnt/status',
+    'chronolog sql "CREATE TABLE jobs (id INTEGER PRIMARY KEY)"',
+    'chronolog sql "INSERT INTO jobs VALUES (1)"',
+  ].join(' && '))
+  assert.equal(setup.outcome, 'accepted')
+  const before = await snapshot(app)
+  assert.ok(before.root)
+  assert.equal(before.file.text, 'pending\n')
+  assert.deepEqual(before.rows, [[1]])
+
+  // The drive applies first, then SQL inserts 2 before hitting the duplicate.
+  const command = lastId => [
+    'echo done > /mnt/status',
+    'chronolog sql "INSERT INTO jobs VALUES (2)"',
+    'chronolog sql "INSERT INTO jobs VALUES (' + lastId + ')"',
+  ].join(' && ')
+  for (const attest of [true, 'deferred']) {
+    const failure = await run('conflict-' + attest, command(1), attest)
+    assert.equal(failure.outcome, 'rejected')
+    assert.match(failure.rejectionCode, /^sql:constraint_unique/)
+    assert.deepEqual(await snapshot(app), before)
+  }
+  const replay = await open(createLogIdentity())
+  assert.deepEqual(await snapshot(replay), before)
+
+  const corrected = await run('corrected', command(3))
+  assert.equal(corrected.outcome, 'accepted')
+  const after = await snapshot(app)
+  assert.equal(after.os.commands, before.os.commands + 1)
+  assert.equal(after.os.results.at(-1).operationId, 'corrected')
+  assert.equal(after.os.results.at(-1).result.exitCode, 0)
+  assert.notEqual(after.root, before.root)
+  assert.equal(after.file.text, 'done\n')
+  assert.deepEqual(after.rows, [[1], [2], [3]])
+  // The successful command still holds its staged outputs. A subsequent
+  // operation must never be able to apply either one a second time.
+  for (const [topic, expected] of [['vfs', 'vfs:nothing_to_apply'], ['db', 'sql:nothing_to_apply']]) {
+    const stale = await app.submit({ domain: 'os', operationId: 'reapply-' + topic, updates: [
+      { topic, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'os/dev' } } },
+    ] })
+    await app.sync()
+    const result = await stale.finalized({ signal: AbortSignal.timeout(15_000) })
+    assert.equal(result.outcome, 'rejected')
+    assert.equal(result.rejectionCode, expected)
+    assert.deepEqual(await snapshot(app), after)
+  }
+  await replay.sync()
+  assert.deepEqual(await snapshot(replay), after)
+})
