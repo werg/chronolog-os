@@ -1,0 +1,36 @@
+# Bounded OS model checks
+
+Run `npm ci --ignore-scripts` and `npm run test:models` on Node 24. The pinned
+`tla-ts` checker explores the finite state space of each model with one worker
+and a fixed seed. Each terminal state has an explicit `Done` self-loop.
+Deadlocks elsewhere fail the check.
+
+| Model | Scope | Implementation evidence |
+| --- | --- | --- |
+| NativeReentry | An approved chain of two or three edges, interruption, restore, cancellation and a competing worker. Each accepted edge costs one logical unit. | [Signed reentry tests](../../tests/native-reentry-reducer.test.mjs) |
+| ReceiptDelivery | One proposed completion, settlement or cancellation, repeated release requests, transactional commit, lost replies and reopening. | [Receipt and retry tests](../../tests/native-reentry-reducer.test.mjs) |
+| MachineFact | Two session advances, a competing command, one external edit and an atomic update of the machine, drive and SQL topic. | [Drive read-set checks](../../tests/machine-drive-reads.test.mjs) and [SQL tests](../../tests/sql-db.test.mjs) |
+| ProcessWakeup | Scheduling decisions across six statuses, two steps, inbox and HTTP flags and four deadline cases. | Direct comparison with [listDueProcs](../../packages/wasm-os/src/proc-tree.mjs) for 192 inputs |
+| ReceiptProjection | Release eligibility for three statuses, four sequence numbers and ten payload or context variants. | Direct comparison with [the receipt projection](../../experiments/linux-reentry/kernel-reentry-receipt.mjs) for 120 inputs |
+
+The first three models check protocol rules under explicit assumptions.
+Checkpoint identity, correct guest execution and durable storage are assumed.
+Exactly-once application requires a transactional sink that commits a receipt
+with the effect. Lost requests may repeat indefinitely. The checks establish
+bounded safety and do not establish eventual completion.
+
+For the two direct comparisons, [observations.mjs](observations.mjs) supplies
+the TLC configuration with the actual result for every input tuple. The model
+computes the expected result independently. A missing observation fails the run.
+
+## Changing a model
+
+1. Update the paired `.tla` and `.cfg` files. Include each new invariant in the
+   config and exercise each action from a reachable state.
+2. Add a transition mutation for each invariant in the
+   [runner](../../scripts/verify-models.mjs). The fragment must match once and
+   trigger the named invariant after at least one transition. A parser error,
+   another failed invariant or budget exhaustion fails the control.
+3. Review changes in the reachable state count before updating the expected
+   count. Check the corresponding implementation tests and observations when
+   changing a bound or accepting a new transition.

@@ -28,14 +28,15 @@
     "test:chaos": "node --test tests/vfs-crdt-chaos.test.mjs",
     "chronolog:pin": "node scripts/chronolog-pin.mjs",
     "chronolog:check": "node scripts/chronolog-pin.mjs --check",
-    "test:native-checkpoints": "node --test tests/native-snapshot-admission.test.mjs tests/native-lifetimes.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-frontiers.test.mjs tests/native-gate-evidence.test.mjs tests/native-reentry-reducer.test.mjs",
+    "test:native-checkpoints": "node --test tests/native-snapshot-admission.test.mjs tests/native-lifetimes.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-frontiers.test.mjs tests/native-gate-evidence.test.mjs tests/native-reentry-reducer.test.mjs tests/native-replay.test.mjs tests/native-receipt.test.mjs",
     "chronolog": "node packages/wasm-os/src/cli.mjs",
     "build:wasm-os:tools": "node scripts/build-wasm-tools.mjs",
     "build:wasm-os:interactive": "node scripts/build-interactive-apps.mjs",
     "pack:wasm-os": "mkdir -p dist && npm pack --pack-destination dist ./packages/wasm-os",
     "test:sandbox": "node --test --test-concurrency=2 tests/wasm-os.test.mjs tests/unlocks.test.mjs tests/interactive-apps.test.mjs tests/env-*.test.mjs tests/core-*.test.mjs tests/linux-*.test.mjs tests/http*.test.mjs tests/cpython.test.mjs",
     "build:wasm-os:sqlite": "node scripts/build-sqlite-wasi.mjs",
-    "build:wasm-os:tree-sitter": "node scripts/build-tree-sitter.mjs"
+    "build:wasm-os:tree-sitter": "node scripts/build-tree-sitter.mjs",
+    "test:models": "node scripts/verify-models.mjs"
   },
   "dependencies": {
     "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-g2bbe76f7.tgz",
@@ -51,6 +52,7 @@
     "tar-stream": "3.3.0"
   },
   "devDependencies": {
-    "binaryen": "123.0.0"
+    "binaryen": "123.0.0",
+    "tla-ts": "0.0.10"
   }
 }
