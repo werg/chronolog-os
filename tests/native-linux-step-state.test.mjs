@@ -79,9 +79,11 @@ test('signed Linux runTo prefixes replay independently from boot under the curre
   const binding = await machine.planBinding()
   const runner = machine.continuationRunners[machine.descriptor]
   const descriptor = await readContinuationDescriptor(cas, machine.descriptor)
-  const [one, two] = binding.config.requests
+  const [one, two, three] = binding.config.requests
   await assert.rejects(runner(cas, descriptor, { ...one, predecessor: machine.seed }), /Unapproved Linux boot seed/)
   await assert.rejects(runner(cas, descriptor, { ...two, predecessor: one.predecessor }), /Unapproved Linux predecessor/)
+  await assert.rejects(runner(cas, descriptor, { ...three, predecessor: two.predecessor }), /Unapproved Linux predecessor/)
+  await assert.rejects(runner(cas, descriptor, { ...two, stateRef: machine.seed }), /Unapproved Linux predecessor/)
   await assert.rejects(runner(cas, descriptor, { ...one, sequence: 4 }), /Unexpected Linux cut/)
   const bound = await writer.bindTopic({ domain, topic, ...binding })
   assert.equal(bound.ok, true, JSON.stringify(bound))

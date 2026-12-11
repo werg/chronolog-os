@@ -1,6 +1,7 @@
 name: Native Linux Wasm source and continuation probes
 on:
   push:
+    branches: [main]
     paths:
       - 'experiments/linux-wasm/**'
       - 'vendor/chronolog/**'

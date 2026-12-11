@@ -137,7 +137,7 @@ jobs:
           if-no-files-found: error
       - name: Require a byte-identical and complete command set
         run: |
-          node --test tests/reproducible-wasi.test.mjs
+          node scripts/test-strict.mjs tests/reproducible-wasi.test.mjs
           node scripts/verify-wasi-builds.mjs first second verified
       - name: Exercise the verified builds in the log
         run: |

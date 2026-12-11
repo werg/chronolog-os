@@ -4,6 +4,8 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { join, resolve } from 'node:path'
 import { checkTests } from './test-strict.mjs'
 
+const escapeRegex = RegExp.escape ?? (text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+
 // Use isolated Node subprocesses in a private copy below the project, where
 // imports resolve to the same locked modules as in the regular test suite.
 export async function verifyMutations({ sites, inputs, expected }) {
@@ -18,7 +20,7 @@ export async function verifyMutations({ sites, inputs, expected }) {
       const target = join(cwd, path)
       const source = readFileSync(target, 'utf8')
       const run = () => checkTests([file], {
-        cwd, testNamePatterns: [new RegExp('^' + RegExp.escape(name) + '$')], quiet: true,
+        cwd, testNamePatterns: [new RegExp('^' + escapeRegex(name) + '$')], quiet: true,
       })
       const clean = await run()
       assert.ok(clean.ok && clean.summary.counts.passed === 1,
