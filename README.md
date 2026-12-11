@@ -76,9 +76,8 @@ one instruction at a time.
 | :--- | :--- |
 | [`packages/wasm-os`](packages/wasm-os) | Svelte Chronolog-native Wasm OS (`os/<name>` on `wasi-proc-v3`): Rust shell + coreutils + `chronolog` CLI + CAS-native `git`, zero boot, hot `/pkg/<name>` install, and `chronolog-tool/v1`. |
 | [`packages/riscv-core`](packages/riscv-core) | The deterministic RV64GC and ARMv8-A cores and devices, compiled to the canonical emulator reactor (`reactor/`, wasm32) plus optional native Cranelift N-API jet (`jet/`). `ts/boot.mjs` packs a kernel, initramfs and boot arguments into a boot bundle; `ts/reactor.mjs` loads the reactor in Node. |
-| [`packages/vm`](packages/vm) | Compatibility shared Linux machines: the `vm/<name>` topic reducer (`machine-host/vm-topic.mjs`), the device host that runs inside the derivation (9P server over the drive, `chronolog-execd` conversation, control files answered from the log), and the host API (`machines.mjs`). |
+| [`packages/vm`](packages/vm) | Compatibility shared Linux machines: the `vm/<name>` topic reducer (`machine-host/vm-topic.mjs`), the device host that runs inside the derivation (9P server over the drive, `chronolog-execd` conversation, control files answered from the log), the host API (`machines.mjs`) and the host helpers for the log's SQL topics (`db.mjs`). |
 | [`packages/linux-image`](packages/linux-image) | Reproducible Linux 6.6.75 and Alpine 3.21 rootfs builds, `chronolog-execd`, and the guest `chronolog` command (`sql`, `query`, `utc`, `nscd`). |
-| [`packages/os-runtime`](packages/os-runtime) | Host helpers for the log's SQL topics (`db.mjs`), guest effects and byte utilities. |
 
 ## Documentation
 
