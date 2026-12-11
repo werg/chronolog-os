@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT
+// Node normally accepts skipped tests and treats an empty file as a pass.
+// Use the runner's structured events so test stdout cannot impersonate results.
+import { run } from 'node:test'
+import { resolve, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { groups } from './verification-inventory.mjs'
+
+export async function checkTests(paths, { testNamePatterns, cwd = process.cwd() } = {}) {
+  const files = paths.map(file => resolve(cwd, file))
+  if (!files.length || new Set(files).size !== files.length) throw new Error('Expected distinct test files')
+  const seen = new Set()
+  const failures = []
+  let summary
+  const stream = run({ files, concurrency: files.some(f => groups.linux.concat(groups.specialty).includes(relative(cwd, f))) ? 1 : 2, testNamePatterns })
+  for await (const { type, data } of stream) {
+    if (type === 'test:stdout' || type === 'test:stderr') process.stderr.write(data.message)
+    if (type === 'test:summary' && !data.file) summary = data
+    if (type !== 'test:pass' && type !== 'test:fail') continue
+    const file = resolve(data.entryFile ?? data.file ?? cwd)
+    const label = relative(cwd, file) + ' / ' + data.name
+    if (type === 'test:fail' || data.skip !== undefined || data.todo !== undefined) {
+      const reason = data.details.error?.cause ?? data.details.error ?? data.skip ?? data.todo
+      console.error('FAILED', label, reason)
+      failures.push({ name: data.name, file, reason })
+    } else if (data.details.type === 'test' && !(data.name === file && !data.entryFile)) {
+      seen.add(file)
+      console.log('PASS', label)
+    }
+  }
+  if (!summary) throw new Error('No runner summary')
+  const empty = files.filter(file => !seen.has(file))
+  if (empty.length) console.error('No passing tests in', ...empty)
+  console.log('Test totals', JSON.stringify(summary.counts))
+  return { failures, empty, summary, ok: summary.success && !failures.length && !empty.length }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let files = process.argv.slice(2)
+  if (files[0] === '--group') {
+    if (files.length !== 2 || !Object.hasOwn(groups, files[1])) throw new Error('Expected one known test group')
+    files = groups[files[1]]
+  }
+  if (!(await checkTests(files)).ok) process.exitCode = 1
+}
