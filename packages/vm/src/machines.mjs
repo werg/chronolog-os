@@ -22,8 +22,10 @@ import {
 import { MerklePageFile, putPackageDag } from '@chronolog/records'
 import { encodeBootBundle, linuxBootArtifacts } from '../../riscv-core/ts/boot.mjs'
 import { REACTOR_WASM_PATH } from '../../riscv-core/ts/reactor.mjs'
+import { normalizeAnonymousNamesConfig, normalizeOwnersConfig } from '../../wasm-os/src/accounts.mjs'
 
 const HOST_DIR = resolve(import.meta.dirname, 'machine-host')
+const ACCOUNTS_PATH = resolve(import.meta.dirname, '../../wasm-os/src/accounts.mjs')
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
 const MACHINE_RAM_BYTES = 1 << 30
 const MACHINE_FUEL = 1_000_000_000
@@ -79,7 +81,14 @@ export function installMachineHost(cas) {
         // A command reads the log as its fact sees it (`chronolog query`, `chronolog sql`)
         queriesLog: true,
       })
-      const topic = await putPackageDag(cas, { name: 'chronolog-os/vm-topic', version: '1.0.0', runtime: 'esm-quickjs', files: { 'index.mjs': readFileSync(resolve(HOST_DIR, 'vm-topic.mjs'), 'utf8') }, exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto'] }, 'public')
+      const topic = await putPackageDag(cas, {
+        name: 'chronolog-os/vm-topic',
+        version: '1.0.0',
+        runtime: 'esm-quickjs',
+        files: { 'index.mjs': readFileSync(resolve(HOST_DIR, 'vm-topic.mjs'), 'utf8'), 'accounts.mjs': readFileSync(ACCOUNTS_PATH, 'utf8') },
+        exports: { '.': 'index.mjs' },
+        builtins: ['chronolog:derive', 'chronolog:crypto'],
+      }, 'public')
       return { descriptor, module: topic.ref, imports: await seedStandardModules(cas), emulator, host: host.ref, hostImports }
     })()
     installed.set(cas, done)
@@ -100,17 +109,15 @@ export function vmTopicState(machine, { drive = 'vfs' } = {}) {
  * `account` command (a `run` by a signer without one is refused), never made by a run; or
  * `accountsFrom` (`vm/<other>` in the same domain), whose users this machine has instead of its own.
  */
-export function vmTopicConfig(descriptor, { owners = null, claimedAccounts = false, accountsFrom = null } = {}) {
+export function vmTopicConfig(descriptor, { owners = null, claimedAccounts = false, anonymousNames = 'generated', accountsFrom = null } = {}) {
   if (accountsFrom !== null && (claimedAccounts || typeof accountsFrom !== 'string' || !accountsFrom.startsWith('vm/') || !NAME_RE.test(accountsFrom.slice(3)))) throw new Error('VM_ACCOUNTS_FROM_INVALID')
-  if (owners !== null) {
-    const ok = Array.isArray(owners) && owners.every(o => o && typeof o === 'object' && Object.keys(o).length === 1 &&
-      ((typeof o.account === 'string' && o.account !== '') || (typeof o.key === 'string' && /^[0-9a-fA-F]{64}$/u.test(o.key))))
-    if (!ok) throw new Error('VM_OWNERS_INVALID')
-  }
+  const normalizedOwners = normalizeOwnersConfig(owners, 'VM_OWNERS_INVALID')
+  const anonMode = normalizeAnonymousNamesConfig(anonymousNames, 'VM_ANONYMOUS_NAMES_INVALID')
   return {
     derive: { descriptors: [descriptor] },
-    ...(owners !== null ? { owners: owners.map(o => o.key !== undefined ? { key: o.key.toLowerCase() } : { account: o.account }) } : {}),
+    ...(normalizedOwners !== null ? { owners: normalizedOwners } : {}),
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
+    ...(anonMode !== 'generated' ? { anonymousNames: anonMode } : {}),
     ...(accountsFrom !== null ? { accountsFrom } : {}),
   }
 }
@@ -122,12 +129,12 @@ export function vmTopicConfig(descriptor, { owners = null, claimedAccounts = fal
  * runs and attests. The binding declares what it names (descriptor, emulator, host), and the boot's
  * fact its bundle. `owners` gates every command (`vmTopicConfig`).
  */
-export async function createMachine(app, { name, boot = null, ramSize = 256 * 1024 * 1024, domain = 'os', drive = 'vfs', owners = null, claimedAccounts = false, accountsFrom = null }) {
+export async function createMachine(app, { name, boot = null, ramSize = 256 * 1024 * 1024, domain = 'os', drive = 'vfs', owners = null, claimedAccounts = false, anonymousNames = 'generated', accountsFrom = null }) {
   const topic = machineTopic(name)
   const { descriptor, module, imports } = await installMachineHost(app.cas)
   const bound = await app.session.bindTopic({
     domain, topic, module, imports,
-    config: vmTopicConfig(descriptor, { owners, claimedAccounts, accountsFrom }),
+    config: vmTopicConfig(descriptor, { owners, claimedAccounts, anonymousNames, accountsFrom }),
     initialState: vmTopicState(null, { drive }),
   })
   if (!bound.ok) throw new Error(`VM_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)

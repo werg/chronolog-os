@@ -637,6 +637,31 @@ async function runQuantum(app, {
 }
 
 /**
+ * Whether `createProcTreeDriver` may relay an unauthenticated shared-VFS bus entry
+ * (`/var/run/bus/<pid>.ndjson`) to `proc` without escalating past `proc.permissions`.
+ *
+ * - Signals (`op === 'signal'`) are refused by default (`allowBusSignals = false`) and even
+ *   when opted in are allowed ONLY if `proc.permissions?.signal === 'anyone'`. Authorized
+ *   callers should submit a signed `signalProc` fact directly so `chronolog/proc-tree`
+ *   checks `tx.author` against `proc.permissions.signal`.
+ * - Deliveries (`op === 'send'`) are allowed ONLY when `proc.permissions?.deliver === 'anyone'`,
+ *   or `'writers'` when guests cannot write to `busDrive`.
+ */
+export function canRelayBusAction(proc, op, { allowBusSignals = false, busAllowsGuests = false } = {}) {
+  if (!proc || proc.status === 'exited' || proc.status === 'killed') return false
+  if (op === 'signal') {
+    return allowBusSignals === true && proc.permissions?.signal === 'anyone'
+  }
+  if (op === 'send') {
+    const rule = proc.permissions?.deliver
+    if (rule === 'anyone') return true
+    if (rule === 'writers' && !busAllowsGuests) return true
+    return false
+  }
+  return false
+}
+
+/**
  * Create a reactive sleep-at-zero-cost driver for a `chronolog/proc-tree` topic.
  * Call `tick()` deterministically in tests, or `start()` / `stop()` for a live daemon host.
  * An app with live sync needs no periodic driver timer. Provide pollMs for
@@ -649,6 +674,7 @@ export function createProcTreeDriver(app, {
   watches = [],
   busDir = null,
   busDrive = drive ?? 'vfs',
+  allowBusSignals = false,
   pollMs = typeof app.onChange === 'function' ? null : 200,
   attest = 'deferred',
   now = () => Date.now(),
@@ -694,6 +720,10 @@ export function createProcTreeDriver(app, {
     }
     // 2. Socket-activation `/var/run/bus/<pid>.ndjson` delivery
     if (busDir && busDrive) {
+      const guestWrites = typeof app.guestWrites === 'function'
+        ? app.guestWrites()
+        : (app.session?.authority?.latest().registers?.guestWrites ?? null)
+      const busAllowsGuests = guestWrites !== null && (guestWrites.topics === null || guestWrites.topics.includes(busDrive))
       const listed = await app.query(busDrive, { query: 'readdir', arguments: { path: busDir } }).catch(() => null)
       const entries = Array.isArray(listed?.entries) ? listed.entries : (Array.isArray(listed) ? listed : [])
       for (const entry of entries) {
@@ -701,6 +731,7 @@ export function createProcTreeDriver(app, {
           ? (entry.startsWith('/') ? entry : `${busDir.replace(/\/$/u, '')}/${entry}`)
           : (typeof entry?.path === 'string' ? entry.path : (entry?.name ? `${busDir.replace(/\/$/u, '')}/${entry.name}` : null))
         if (!full || !full.endsWith('.ndjson')) continue
+        const filePid = full.slice(full.lastIndexOf('/') + 1, -'.ndjson'.length)
         const res = await app.query(busDrive, { query: 'readRange', arguments: { path: full, encoding: 'utf8' } }).catch(() => null)
         const text = typeof res?.text === 'string' ? res.text : ''
         const lines = text.split('\n').filter(Boolean)
@@ -710,8 +741,13 @@ export function createProcTreeDriver(app, {
         for (const rawLine of lines.slice(prev)) {
           try {
             const msg = JSON.parse(rawLine)
-            if (msg?.format !== 'chronolog-bus/v1' || typeof msg.pid !== 'string') continue
-            if (msg.op === 'signal') {
+            if (msg?.format !== 'chronolog-bus/v1' || typeof msg.pid !== 'string' || msg.pid !== filePid) continue
+            if (typeof msg.topic === 'string' && msg.topic !== topic) continue
+            const op = msg.op === 'signal' ? 'signal' : msg.op === 'send' ? 'send' : null
+            if (op === null) continue
+            const targetProc = await app.query(topic, { query: 'get', arguments: { pid: msg.pid } }).catch(() => null)
+            if (!canRelayBusAction(targetProc, op, { allowBusSignals, busAllowsGuests })) continue
+            if (op === 'signal') {
               await signalProc(app, { topic, domain, pid: msg.pid, signal: String(msg.payload || 'SIGINT'), attest })
             } else {
               await deliverToProc(app, { topic, domain, pid: msg.pid, kind: 'message', data: String(msg.payload ?? '{}'), attest })

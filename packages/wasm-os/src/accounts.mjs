@@ -1,0 +1,153 @@
+//! Shared account, principal, owner, and anonymous-name rules for `os/<name>` and `vm/<name>`.
+//!
+//! Zero external imports so the exact same module runs inside QuickJS reducer bundles
+//! (`chronolog-os/os-topic`, `chronolog-os/vm-topic`) as well as Node and browser host helpers.
+
+export const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/u
+export const ANON_PREFIX = 'anon-'
+
+export const ANON_ADJECTIVES = Object.freeze([
+  'amber', 'aspen', 'azure', 'birch', 'brisk', 'cedar', 'clear', 'coral',
+  'crisp', 'dusk', 'fern', 'frost', 'glade', 'hazel', 'ivory', 'jade',
+  'larch', 'linden', 'maple', 'meadow', 'misty', 'mossy', 'ochre', 'olive',
+  'pebble', 'pine', 'quiet', 'river', 'sage', 'solar', 'spruce', 'willow',
+])
+
+export const ANON_NOUNS = Object.freeze([
+  'badger', 'beaver', 'crane', 'deer', 'dove', 'falcon', 'finch', 'fox',
+  'gecko', 'hare', 'heron', 'ibis', 'jay', 'koala', 'lark', 'lemur',
+  'lynx', 'marten', 'newt', 'osprey', 'otter', 'owl', 'panda', 'plover',
+  'puffin', 'quail', 'robin', 'seal', 'swift', 'tern', 'vole', 'wren',
+])
+
+export function guestPrincipal(id, sha256) {
+  const text = String(id)
+  return /^[A-Za-z0-9_.-]{1,128}$/u.test(text) ? text : `sha256-${sha256(text)}`
+}
+
+export function signerPrincipal(tx, sha256) {
+  return guestPrincipal(typeof tx.account === 'string' && tx.account !== '' ? tx.account : tx.author, sha256)
+}
+
+export function isAnonymousGuest(tx) {
+  return Boolean(tx?.guest && typeof tx.guest === 'object' && (tx.guest.account === null || tx.guest.account === undefined))
+}
+
+export function identityKind(tx) {
+  if (isAnonymousGuest(tx)) return 'anonymous'
+  return tx?.guest ? 'signed-in' : 'member'
+}
+
+export function isAdmin(tx, ctx) {
+  return typeof ctx?.can !== 'function' || ctx.can('administrator', tx.author) === true
+}
+
+export function mayWrite(tx, ctx) {
+  const owners = ctx.config?.owners
+  if (owners === undefined) return true
+  if (!Array.isArray(owners)) return false
+  const key = String(tx.author).toLowerCase()
+  return owners.some(o => !!o && typeof o === 'object' &&
+    ((typeof o.account === 'string' && typeof tx.account === 'string' && o.account === tx.account) ||
+     (typeof o.key === 'string' && o.key.toLowerCase() === key)))
+}
+
+export function isUserName(name, systemNames, { allowAnonPrefix = false } = {}) {
+  if (typeof name !== 'string' || !USER_RE.test(name) || systemNames.has(name)) return false
+  if (!allowAnonPrefix && name.startsWith(ANON_PREFIX)) return false
+  return true
+}
+
+export function userTaken(accounts, name) {
+  return Object.values(accounts).some(a => a.user === name)
+}
+
+export function friendlyAnonName(accounts, principal, sha256) {
+  const digest = sha256(`chronolog-anon-name/v1:${principal}`)
+  const adj = ANON_ADJECTIVES[parseInt(digest.slice(0, 4), 16) % ANON_ADJECTIVES.length]
+  const noun = ANON_NOUNS[parseInt(digest.slice(4, 8), 16) % ANON_NOUNS.length]
+  const base = `${ANON_PREFIX}${adj}-${noun}`
+  if (!userTaken(accounts, base)) return base
+  for (let n = 2; ; n++) {
+    const suffix = String(n)
+    const candidate = base.slice(0, 32 - suffix.length) + suffix
+    if (!userTaken(accounts, candidate)) return candidate
+  }
+}
+
+export function freeName(accounts, suggested, systemNames) {
+  const base = isUserName(suggested, systemNames) ? suggested : 'user'
+  if (!userTaken(accounts, base)) return base
+  for (let n = 2; ; n++) {
+    const suffix = String(n)
+    const candidate = base.slice(0, 32 - suffix.length) + suffix
+    if (!userTaken(accounts, candidate)) return candidate
+  }
+}
+
+export function addAccount(state, principal, name, systemNames, codePrefix, { allowAnonPrefix = false } = {}) {
+  if (state.accounts[principal] !== undefined) return `${codePrefix}:already_has_account`
+  if (!isUserName(name, systemNames, { allowAnonPrefix })) return `${codePrefix}:invalid_name`
+  if (userTaken(state.accounts, name)) return `${codePrefix}:name_taken`
+  return { accounts: { ...state.accounts, [principal]: { user: name, uid: state.nextUid } }, nextUid: state.nextUid + 1 }
+}
+
+/**
+ * Claim an account via the explicit `account` command.
+ * Anonymous guests are restricted to generated friendly `anon-<adj>-<noun>` names by default
+ * unless the topic binding sets `anonymousNames: 'allow'` (e.g. a public free-for-all OS demo).
+ */
+export function claimAccount(state, tx, ctx, requestedName, { systemNames, codePrefix, sha256 }) {
+  const principal = signerPrincipal(tx, sha256)
+  const restricted = isAnonymousGuest(tx) && ctx.config?.anonymousNames !== 'allow'
+  if (restricted) {
+    if (requestedName !== undefined && requestedName !== null && requestedName !== '') {
+      return { ok: false, code: `${codePrefix}:anonymous_name_restricted` }
+    }
+    const assigned = friendlyAnonName(state.accounts, principal, sha256)
+    const added = addAccount(state, principal, assigned, systemNames, codePrefix, { allowAnonPrefix: true })
+    if (typeof added === 'string') return { ok: false, code: added }
+    return { ok: true, user: assigned, ...added }
+  }
+  const added = addAccount(state, principal, requestedName, systemNames, codePrefix)
+  if (typeof added === 'string') return { ok: false, code: added }
+  return { ok: true, user: requestedName, ...added }
+}
+
+/**
+ * Resolve (or lazily allocate) the Unix account for a `run` command.
+ * Anonymous guests ignore `suggestedName` and receive a deterministic `anon-<adj>-<noun>` name
+ * unless the topic binding opts in with `anonymousNames: 'allow'`.
+ */
+export function resolveAccountForRun(state, tx, ctx, suggestedName, { systemNames, codePrefix, sha256, shared = null }) {
+  const principal = signerPrincipal(tx, sha256)
+  let { accounts, nextUid } = shared ?? state
+  if (accounts[principal] === undefined) {
+    if (shared !== null || ctx.config?.accounts === 'claimed') {
+      return { ok: false, code: `${codePrefix}:no_account` }
+    }
+    const anon = isAnonymousGuest(tx)
+    const allowCustom = !anon || ctx.config?.anonymousNames === 'allow'
+    const chosen = (!allowCustom || (anon && !isUserName(suggestedName, systemNames)))
+      ? friendlyAnonName(accounts, principal, sha256)
+      : freeName(accounts, suggestedName, systemNames)
+    const added = addAccount(state, principal, chosen, systemNames, codePrefix, { allowAnonPrefix: anon })
+    if (typeof added === 'string') return { ok: false, code: added }
+    ;({ accounts, nextUid } = added)
+  }
+  return { ok: true, principal, accounts, nextUid, account: accounts[principal] }
+}
+
+export function normalizeOwnersConfig(owners, errorCode) {
+  if (owners === null || owners === undefined) return null
+  const ok = Array.isArray(owners) && owners.every(o => o && typeof o === 'object' && Object.keys(o).length === 1 &&
+    ((typeof o.account === 'string' && o.account !== '') || (typeof o.key === 'string' && /^[0-9a-fA-F]{64}$/u.test(o.key))))
+  if (!ok) throw new Error(errorCode)
+  return owners.map(o => o.key !== undefined ? { key: o.key.toLowerCase() } : { account: o.account })
+}
+
+export function normalizeAnonymousNamesConfig(anonymousNames, errorCode) {
+  if (anonymousNames === undefined || anonymousNames === 'generated') return 'generated'
+  if (anonymousNames === 'allow') return 'allow'
+  throw new Error(errorCode)
+}

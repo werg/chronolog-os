@@ -3,6 +3,7 @@
 //! Zero process spawn overhead: every core utility runs directly inside the shell Wasm
 //! instance over WASI `/mnt`, `/pkg`, `/tmp` and in-memory pipeline buffers.
 
+use crate::shell::ProcessIdentity;
 use chronolog_proc_sdk as sdk;
 use regex::RegexBuilder;
 use serde_json::Value;
@@ -43,6 +44,7 @@ pub fn try_run(
     args: &[String],
     cwd: &str,
     env: &BTreeMap<String, String>,
+    identity: &ProcessIdentity,
     stdin: &[u8],
     stdout: &mut Vec<u8>,
     stderr: &mut Vec<u8>,
@@ -56,7 +58,7 @@ pub fn try_run(
         }
         "true" | ":" => 0,
         "false" => 1,
-        "cat" => cmd_cat(args, cwd, env, stdin, stdout, stderr),
+        "cat" => cmd_cat(args, cwd, env, identity, stdin, stdout, stderr),
         "ls" => cmd_ls(args, cwd, stdout, stderr),
         "mkdir" => cmd_mkdir(args, cwd, stderr),
         "rm" => cmd_rm(args, cwd, stderr),
@@ -79,16 +81,15 @@ pub fn try_run(
         "stat" => cmd_stat(args, cwd, stdout, stderr),
         "uname" => cmd_uname(args, stdout),
         "whoami" => {
-            let u = env.get("USER").map(String::as_str).unwrap_or("chronolog");
-            let _ = writeln!(stdout, "{u}");
+            let _ = writeln!(stdout, "{}", identity.user);
             0
         }
-        "id" => cmd_id(args, env, stdout),
+        "id" => cmd_id(args, identity, stdout),
         "groups" => {
             let _ = writeln!(stdout, "users");
             0
         }
-        "who" | "w" => cmd_who(env, stdout),
+        "who" | "w" => cmd_who(identity, stdout),
         "mktemp" => cmd_mktemp(args, cwd, stdout, stderr),
         "readlink" => cmd_readlink(args, cwd, stdout, stderr),
         "env" => {
@@ -302,11 +303,11 @@ fn read_inputs(files: &[String], cwd: &str, stdin: &[u8], stderr: &mut Vec<u8>, 
     Ok(out)
 }
 
-pub fn read_virtual_file(abs: &str, cwd: &str, env: &BTreeMap<String, String>) -> Option<Vec<u8>> {
+pub fn read_virtual_file(abs: &str, cwd: &str, env: &BTreeMap<String, String>, identity: &ProcessIdentity) -> Option<Vec<u8>> {
     match abs {
         "/etc/passwd" => {
             let mut out = String::from("root:x:0:0:root:/root:/bin/sh\n");
-            if let Some(raw) = env.get("CHRONOLOG_ACCOUNTS") {
+            if let Some(raw) = identity.accounts_json.as_deref() {
                 if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(raw) {
                     for item in list {
                         let user = item.get("user").and_then(|v| v.as_str()).unwrap_or("user");
@@ -316,14 +317,14 @@ pub fn read_virtual_file(abs: &str, cwd: &str, env: &BTreeMap<String, String>) -
                     return Some(out.into_bytes());
                 }
             }
-            let user = env.get("USER").map(String::as_str).unwrap_or("chronolog");
-            let uid = env.get("UID").map(String::as_str).unwrap_or("1001");
+            let user = identity.user.as_str();
+            let uid = identity.uid.as_str();
             out.push_str(&format!("{user}:x:{uid}:1000:{user}:/mnt/home/{user}:/bin/sh\n"));
             Some(out.into_bytes())
         }
         "/etc/group" => {
             let mut members = Vec::new();
-            if let Some(raw) = env.get("CHRONOLOG_ACCOUNTS") {
+            if let Some(raw) = identity.accounts_json.as_deref() {
                 if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(raw) {
                     for item in list {
                         if let Some(u) = item.get("user").and_then(|v| v.as_str()) {
@@ -333,12 +334,12 @@ pub fn read_virtual_file(abs: &str, cwd: &str, env: &BTreeMap<String, String>) -
                 }
             }
             if members.is_empty() {
-                members.push(env.get("USER").cloned().unwrap_or_else(|| "chronolog".into()));
+                members.push(identity.user.clone());
             }
             Some(format!("wheel:x:10:root\nusers:x:1000:{}\n", members.join(",")).into_bytes())
         }
-        "/proc/self/uid" => Some(format!("{}\n", env.get("UID").map(String::as_str).unwrap_or("1001")).into_bytes()),
-        "/proc/self/user" => Some(format!("{}\n", env.get("USER").map(String::as_str).unwrap_or("chronolog")).into_bytes()),
+        "/proc/self/uid" => Some(format!("{}\n", identity.uid).into_bytes()),
+        "/proc/self/user" => Some(format!("{}\n", identity.user).into_bytes()),
         "/proc/self/cwd" => Some(format!("{cwd}\n").into_bytes()),
         "/proc/self/env" => {
             let mut out = String::new();
@@ -348,11 +349,11 @@ pub fn read_virtual_file(abs: &str, cwd: &str, env: &BTreeMap<String, String>) -
             Some(out.into_bytes())
         }
         "/proc/users" => {
-            if let Some(raw) = env.get("CHRONOLOG_ACCOUNTS") {
+            if let Some(raw) = identity.accounts_json.as_deref() {
                 Some(format!("{raw}\n").into_bytes())
             } else {
-                let user = env.get("USER").map(String::as_str).unwrap_or("chronolog");
-                let uid: u64 = env.get("UID").and_then(|s| s.parse().ok()).unwrap_or(1001);
+                let user = identity.user.as_str();
+                let uid: u64 = identity.uid.parse().unwrap_or(1001);
                 Some(format!("[{{\"user\":\"{user}\",\"uid\":{uid}}}]\n").into_bytes())
             }
         }
@@ -380,7 +381,7 @@ pub fn read_virtual_file(abs: &str, cwd: &str, env: &BTreeMap<String, String>) -
     }
 }
 
-fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity: &ProcessIdentity, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let mut number = false;
     let mut files = Vec::new();
     for a in args {
@@ -403,7 +404,7 @@ fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &[
                 out.extend_from_slice(stdin);
             } else {
                 let p = resolve_path(cwd, f);
-                if let Some(v) = read_virtual_file(&p, cwd, env) {
+                if let Some(v) = read_virtual_file(&p, cwd, env, identity) {
                     out.extend_from_slice(&v);
                 } else {
                     match fs::read(&p) {
@@ -1693,9 +1694,9 @@ fn cmd_date(stdout: &mut Vec<u8>) -> i32 {
     0
 }
 
-fn cmd_id(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
-    let user = env.get("USER").map(String::as_str).unwrap_or("chronolog");
-    let uid = env.get("UID").map(String::as_str).unwrap_or("1001");
+fn cmd_id(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>) -> i32 {
+    let user = identity.user.as_str();
+    let uid = identity.uid.as_str();
     if args.iter().any(|a| a == "-u") {
         let _ = writeln!(stdout, "{uid}");
     } else if args.iter().any(|a| a == "-un") {
@@ -1708,8 +1709,8 @@ fn cmd_id(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>)
     0
 }
 
-fn cmd_who(env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
-    if let Some(raw) = env.get("CHRONOLOG_ACCOUNTS") {
+fn cmd_who(identity: &ProcessIdentity, stdout: &mut Vec<u8>) -> i32 {
+    if let Some(raw) = identity.accounts_json.as_deref() {
         if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(raw) {
             for item in list {
                 let user = item.get("user").and_then(|v| v.as_str()).unwrap_or("user");
@@ -1719,8 +1720,8 @@ fn cmd_who(env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
             return 0;
         }
     }
-    let user = env.get("USER").map(String::as_str).unwrap_or("chronolog");
-    let uid = env.get("UID").map(String::as_str).unwrap_or("1001");
+    let user = identity.user.as_str();
+    let uid = identity.uid.as_str();
     let _ = writeln!(stdout, "{user:<16} uid={uid:<6} pts/0");
     0
 }

@@ -12,6 +12,7 @@ import {
   WASI_PROC_V3_DESCRIPTOR_FORMAT,
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
+import { normalizeAnonymousNamesConfig, normalizeOwnersConfig } from './accounts.mjs'
 
 export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
 
@@ -46,21 +47,24 @@ export function osTopicState({ drive = 'vfs', packages = {} } = {}) {
   }
 }
 
-export function osTopicConfig(descriptor, { owners = null, claimedAccounts = false, maxFuel = DEFAULT_MAX_FUEL } = {}) {
-  if (owners !== null) {
-    const ok = Array.isArray(owners) && owners.every(o => o && typeof o === 'object' && Object.keys(o).length === 1 &&
-      ((typeof o.account === 'string' && o.account !== '') || (typeof o.key === 'string' && /^[0-9a-fA-F]{64}$/u.test(o.key))))
-    if (!ok) throw new Error('OS_OWNERS_INVALID')
-  }
+export function osTopicConfig(descriptor, {
+  owners = null,
+  claimedAccounts = false,
+  anonymousNames = 'generated',
+  maxFuel = DEFAULT_MAX_FUEL,
+} = {}) {
+  const normalizedOwners = normalizeOwnersConfig(owners, 'OS_OWNERS_INVALID')
+  const anonMode = normalizeAnonymousNamesConfig(anonymousNames, 'OS_ANONYMOUS_NAMES_INVALID')
   return {
     derive: { descriptors: [descriptor] },
     ...(maxFuel !== DEFAULT_MAX_FUEL ? { maxFuel } : {}),
-    ...(owners !== null ? { owners: owners.map(o => o.key !== undefined ? { key: o.key.toLowerCase() } : { account: o.account }) } : {}),
+    ...(normalizedOwners !== null ? { owners: normalizedOwners } : {}),
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
+    ...(anonMode !== 'generated' ? { anonymousNames: anonMode } : {}),
   }
 }
 
-export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSource, packages = null,
+export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSource, accountsSource = null, packages = null,
   exceptions, maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
   if (!Number.isSafeInteger(maxFuel) || maxFuel < 1 ||
       !Number.isSafeInteger(maxMemoryBytes) || maxMemoryBytes < 65536 || maxMemoryBytes % 65536) {
@@ -68,6 +72,9 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
   }
   if (exceptions !== undefined && exceptions !== WASI_PROC_V3_EXCEPTIONS_V1) {
     throw new Error('OS_EXCEPTIONS_PROFILE_INVALID')
+  }
+  if (typeof accountsSource !== 'string' && typeof osTopicSource === 'string' && osTopicSource.includes('./accounts.mjs')) {
+    throw new Error('OS_ACCOUNTS_SOURCE_REQUIRED')
   }
   const { hash: shellHash } = await putBlobDag(cas, shellWasmBytes, 'public')
   const shellRef = casRef(shellHash)
@@ -81,11 +88,14 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
     maxMemoryBytes,
     maxFuel,
   })
+  const files = typeof accountsSource === 'string'
+    ? { 'index.mjs': osTopicSource, 'accounts.mjs': accountsSource }
+    : { 'index.mjs': osTopicSource }
   const topicPkg = await putPackageDag(cas, {
     name: 'chronolog-os/os-topic',
     version: '1.0.0',
     runtime: 'esm-quickjs',
-    files: { 'index.mjs': osTopicSource },
+    files,
     exports: { '.': 'index.mjs' },
     builtins: ['chronolog:derive', 'chronolog:crypto'],
   }, 'public')
@@ -110,24 +120,26 @@ export async function createOsFromBytes(app, {
   name,
   shellWasmBytes,
   osTopicSource,
+  accountsSource = null,
   domain = 'os',
   drive = 'vfs',
   owners = null,
   claimedAccounts = false,
+  anonymousNames = 'generated',
   packages = null,
   exceptions,
   maxFuel, maxMemoryBytes,
 } = {}) {
   const topic = osTopic(name)
   const { descriptor, module, imports, shellRef } = await installOsHostFromBytes(app.cas, {
-    shellWasmBytes, osTopicSource, packages, exceptions, maxFuel, maxMemoryBytes,
+    shellWasmBytes, osTopicSource, accountsSource, packages, exceptions, maxFuel, maxMemoryBytes,
   })
   const bound = await app.session.bindTopic({
     domain,
     topic,
     module,
     imports,
-    config: osTopicConfig(descriptor, { owners, claimedAccounts, maxFuel }),
+    config: osTopicConfig(descriptor, { owners, claimedAccounts, anonymousNames, maxFuel }),
     initialState: osTopicState({ drive }),
   })
   if (!bound.ok) throw new Error(`OS_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)

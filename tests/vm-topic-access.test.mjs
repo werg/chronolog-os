@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { vmTopicConfig, vmTopicState } from '../packages/vm/src/machines.mjs'
 
@@ -13,9 +14,11 @@ globalThis.__vmTopicStubs = {
   derive: req => { calls.push(req); return { machine: req.inputs.machine, result: { exitCode: 0 }, cycles: 1, commands: [] } },
   sha256: text => createHash('sha256').update(text).digest('hex'),
 }
+const accountsHref = pathToFileURL(resolve(import.meta.dirname, '../packages/wasm-os/src/accounts.mjs')).href
 const stubbed = source
   .replace("import { derive } from 'chronolog:derive'", 'const { derive } = globalThis.__vmTopicStubs')
   .replace("import { sha256 } from 'chronolog:crypto'", 'const { sha256 } = globalThis.__vmTopicStubs')
+  .replace("from './accounts.mjs'", `from '${accountsHref}'`)
 const { default: vm, signerPrincipal } = await import(`data:text/javascript,${encodeURIComponent(stubbed)}`)
 
 const machine = { format: 'chronolog-machine/v1', snapshot: 'cas:sha256-' + '1'.repeat(64), ramRoot: 'cas:sha256-' + '2'.repeat(64) }
@@ -104,4 +107,34 @@ test('vm topic: accountsFrom gives a machine another machine\'s users and keeps 
   assert.equal(vm.reduce(state, tx(owner, { intent: 'account', payload: { name: 'zed' } }), ctx).code, 'vm:accounts_elsewhere')
   for (const bad of ['commons', 'vm/', 'vm/Bad Name']) assert.throws(() => vmTopicConfig('d', { accountsFrom: bad }), /VM_ACCOUNTS_FROM_INVALID/u, bad)
   assert.throws(() => vmTopicConfig('d', { accountsFrom: 'vm/commons', claimedAccounts: true }), /VM_ACCOUNTS_FROM_INVALID/u)
+})
+
+test('vm topic: anonymous guests get friendly word-list names by default and custom names only when anonymousNames is "allow"', () => {
+  const defaultConfig = vmTopicConfig('cas:sha256-' + '3'.repeat(64))
+  assert.equal(defaultConfig.anonymousNames, undefined)
+  let state = vmTopicState(machine)
+  const anonKey = 'c'.repeat(64)
+  const anonTx = (extra = {}) => tx(anonKey, { guest: { account: null }, ...extra })
+
+  // Anonymous guest cannot claim custom name by default
+  assert.equal(vm.reduce(state, anonTx({ intent: 'account', payload: { name: 'alice' } }), ctxOf(defaultConfig)).code, 'vm:anonymous_name_restricted')
+  // Regular user cannot squat anon-* namespace
+  assert.equal(vm.reduce(state, tx(owner, { intent: 'account', payload: { name: 'anon-amber-otter' } }), ctxOf(defaultConfig)).code, 'vm:invalid_name')
+
+  // Anonymous guest run ignores requested name and receives deterministic friendly anon-<adj>-<noun>
+  calls.length = 0
+  const r = vm.reduce(state, anonTx({ payload: { command: { cmd: 'id', name: 'alice' } } }), ctxOf(defaultConfig))
+  assert.equal(r.ok, true, r.code)
+  const assigned = calls[0].inputs.command.account.user
+  assert.match(assigned, /^anon-[a-z]+-[a-z]+$/u)
+  assert.notEqual(assigned, 'alice')
+
+  // With anonymousNames: 'allow' (public OS demo mode), anonymous guests may pick friendly names
+  const demoConfig = vmTopicConfig('cas:sha256-' + '3'.repeat(64), { anonymousNames: 'allow' })
+  assert.equal(demoConfig.anonymousNames, 'allow')
+  const demoRes = vm.reduce(vmTopicState(machine), anonTx({ intent: 'account', payload: { name: 'alice' } }), ctxOf(demoConfig))
+  assert.equal(demoRes.ok, true, demoRes.code)
+  assert.equal(demoRes.state.accounts[anonKey].user, 'alice')
+
+  assert.throws(() => vmTopicConfig('d', { anonymousNames: 'bogus' }), /VM_ANONYMOUS_NAMES_INVALID/u)
 })
