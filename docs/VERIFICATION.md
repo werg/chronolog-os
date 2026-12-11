@@ -59,13 +59,13 @@ For a new invariant, register the model and configuration in [the model runner](
 
 ### Cross-repository compatibility
 
-Keep a local Chronolog clone and the pnpm version from its package manifest. Supply a commit available in that checkout.
+Keep a local Chronolog clone and the pnpm version from its package manifest. Supply a commit available in that checkout, such as the pinned source commit.
 
 ```sh
-npm run verify:upstream -- ../chronolog 3472c762db58268176d3d28866aa4664c0293d34
+npm run verify:upstream -- ../chronolog "$(node -p "require('./vendor/chronolog/PIN.json').source")"
 ```
 
-The comparison copies tracked OS files into a temporary directory, builds upstream packages in a clean detached worktree, checks provenance and runs the models, portable tests, chaos and portable mutations. It leaves the shipping [pin](../vendor/chronolog/PIN.json) untouched. The [OS workflow](../.github/workflows/os-verification.yml) uses the reviewed comparison revision for PRs. On Mondays it also tests upstream main and runs the longer chaos campaign.
+The comparison copies tracked OS files into a temporary directory, builds upstream packages in a clean detached worktree, checks provenance and runs the models, portable tests, chaos and portable mutations. It leaves the shipping [pin](../vendor/chronolog/PIN.json) untouched. The [OS workflow](../.github/workflows/os-verification.yml) reads the comparison revision from the pin for PRs and pushes, so a pin update moves it too; `npm run verify:inventory` rejects a hard-coded upstream commit that differs from the pin. To test another upstream revision without re-pinning, run the workflow manually with `chronolog_ref`. On Mondays it also tests upstream main and runs the longer chaos campaign.
 
 ## Changing the gates
 
