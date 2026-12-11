@@ -2,12 +2,12 @@
 /**
  * Differential-test the AArch64 core against QEMU, instruction by instruction.
  *
- *   npm run difftest:arm64 -- [--seed N] [--count 40] [--len 400] [--only int,mem,branch,fp,simd] [--keep DIR] [-v]
+ *   npm run difftest:arm64 -- [--host] [--seed N] [--count 40] [--len 400] [--only int,mem,branch,fp,simd] [--keep DIR] [-v]
  *
  * 1. Generates `count` random EL0 programs (seeded, reproducible) from instruction templates, over
  *    register/memory contents rich in edge cases (0, -1, INT_MIN, NaNs, infinities, denormals...),
  *    with a random FPCR (rounding mode / FZ / DN) in half of them.
- * 2. One `chronolog-linux-builder` container assembles, links (text at RAM_BASE, data 1 MiB above),
+ * 2. A `chronolog-linux-builder` container (or local binutils and qemu-user with --host) assembles, links (text at RAM_BASE, data 1 MiB above),
  *    disassembles and runs each under `qemu-aarch64 -cpu neoverse-n1 -one-insn-per-tb -d cpu,fpu`.
  * 3. `arm64_difftest` (Rust) replays each trace against `Arm64Machine`, comparing the full register
  *    file after every instruction and the data region at exit; prints one line per distinct
@@ -27,7 +27,8 @@ const DATA_SIZE = 4096
 
 const { values: opt } = parseArgs({
   options: {
-    seed: { type: 'string', default: String(Date.now() % 1_000_000) },
+    host: { type: 'boolean', default: false },
+    seed: { type: 'string', default: String(1 + Date.now() % 1_000_000) },
     count: { type: 'string', default: '40' },
     len: { type: 'string', default: '400' },
     only: { type: 'string', default: 'int,mem,branch,fp,simd' },
@@ -258,6 +259,10 @@ const cats = opt.only.split(',').map(c => {
   if (!CATS[c]) throw new Error(`unknown category ${c} (int,mem,branch,fp,simd)`)
   return CATS[c]
 })
+for (const name of ['count', 'len', 'seed']) {
+  const value = Number(opt[name])
+  if (!Number.isSafeInteger(value) || value <= 0 || value > 0xffffffff) throw new Error(`invalid ${name}: ${opt[name]}`)
+}
 const work = opt.keep ? resolve(opt.keep) : mkdtempSync(join(tmpdir(), 'arm64-difftest-'))
 const count = Number(opt.count)
 for (let i = 0; i < count; i++) {
@@ -268,19 +273,19 @@ for (let i = 0; i < count; i++) {
 
 const inner = [
   'set -e',
-  'for d in /w/case*; do',
+  'for d in ./case*; do',
   '  aarch64-linux-gnu-as "$d/prog.S" -o "$d/prog.o" 2> "$d/as.err" || { echo "ASSEMBLY FAILED: $d"; head -5 "$d/as.err"; exit 2; }',
   '  aarch64-linux-gnu-ld -static -Ttext=0x80000000 -Tdata=0x80100000 "$d/prog.o" -o "$d/prog"',
   '  aarch64-linux-gnu-objdump -d --no-show-raw-insn "$d/prog" > "$d/prog.dis"',
-  '  qemu-aarch64 -cpu neoverse-n1 -one-insn-per-tb -d cpu,fpu,nochain -D "$d/prog.log" "$d/prog" > "$d/prog.out" || true',
+  '  qemu-aarch64 -cpu neoverse-n1 -one-insn-per-tb -d cpu,fpu,nochain -D "$d/prog.log" "$d/prog" > "$d/prog.out"',
   'done',
-  `chown -R ${process.getuid()}:${process.getgid()} /w`,
+  ...(opt.host ? [] : [`chown -R ${process.getuid()}:${process.getgid()} /w`]),
 ].join('\n')
-const dk = spawnSync('docker', ['run', '--rm', '-v', `${work}:/w`, IMAGE, 'sh', '-c', inner], { stdio: 'inherit' })
-if (dk.status !== 0) process.exit(dk.status ?? 1)
+if (opt.host) execFileSync('sh', ['-c', inner], { cwd: work, stdio: 'inherit' })
+else execFileSync('docker', ['run', '--rm', '-v', `${work}:/w`, '-w', '/w', IMAGE, 'sh', '-c', inner], { stdio: 'inherit' })
 
 const env = { ...process.env, PATH: `${join(homedir(), '.cargo', 'bin')}:${process.env.PATH}` }
-execFileSync('cargo', ['build', '--release', '--quiet', '--bin', 'arm64_difftest', '--manifest-path', join(CORE, 'Cargo.toml')], { stdio: 'inherit', env })
+execFileSync('cargo', ['build', '--locked', '--release', '--no-default-features', '--quiet', '--bin', 'arm64_difftest', '--manifest-path', join(CORE, 'Cargo.toml')], { stdio: 'inherit', env })
 const bin = join(CORE, 'target', 'release', 'arm64_difftest')
 console.log(`seed ${opt.seed}: ${count} programs x ${opt.len} templates [${opt.only}] in ${work}`)
 const res = spawnSync(bin, [...(opt.verbose ? ['-v'] : []), work], { stdio: 'inherit' })
