@@ -10,7 +10,7 @@ export const starter = ['chronolog-shell', 'jq', 'wasm-tools', 'rg', 'fd', 'tend
 export const specialty = ['resvg', 'ruff', 'dot', 'biome', 'cc', 'llvm', 'wcc', 'typst']
 export const expectedFiles = [...starter, ...specialty].map(name => name + '.wasm').concat('cc.lib.zip', 'dot.lib.zip', 'llvm.lib.zip', 'wcc.lib.zip', 'typst.lib.zip').sort()
 
-function digest(dir, filename) {
+function inspect(dir, filename) {
   const path = resolve(dir, filename)
   if (!lstatSync(path).isFile()) throw new Error('Expected a regular file ' + filename)
   const bytes = readFileSync(path)
@@ -21,7 +21,7 @@ function digest(dir, filename) {
       throw new Error('Unexpected command ABI in ' + filename)
     }
   }
-  return createHash('sha256').update(bytes).digest('hex')
+  return { bytes, hash: createHash('sha256').update(bytes).digest('hex') }
 }
 
 export function verifyWasiBuilds(left, right, output) {
@@ -30,11 +30,21 @@ export function verifyWasiBuilds(left, right, output) {
       throw new Error('Unexpected or missing artifacts in ' + dir)
     }
   }
+  const differences = []
   const lines = expectedFiles.map(filename => {
-    const hash = digest(left, filename)
-    if (hash !== digest(right, filename)) throw new Error('Non-reproducible output ' + filename)
-    return hash + '  ' + filename + '\n'
+    const a = inspect(left, filename)
+    const b = inspect(right, filename)
+    if (!a.bytes.equals(b.bytes)) {
+      const common = Math.min(a.bytes.length, b.bytes.length)
+      let offset = 0
+      while (offset < common && a.bytes[offset] === b.bytes[offset]) offset++
+      differences.push(`Non-reproducible output ${filename} at byte offset ${offset}\n` +
+        `  ${left}  ${a.bytes.length} bytes  sha256=${a.hash}\n` +
+        `  ${right}  ${b.bytes.length} bytes  sha256=${b.hash}`)
+    }
+    return a.hash + '  ' + filename + '\n'
   })
+  if (differences.length) throw new Error(differences.join('\n'))
   // Emit nothing on mismatch. A stale release directory cannot be reused.
   mkdirSync(output)
   for (const name of expectedFiles) copyFileSync(resolve(left, name), resolve(output, name))

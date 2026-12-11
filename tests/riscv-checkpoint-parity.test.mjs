@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: MIT
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import test from 'node:test'
+import { JetRegistry, MACHINE_PAGE_SIZE, QuickJsSandbox } from '@chronolog/materializer'
+import { ContentAddressedStore, MemoryBytesStore, MerklePageFile } from '@chronolog/records'
+import { REACTOR_WASM_PATH } from '../packages/riscv-core/ts/reactor.mjs'
+import { registerRiscvMachineJet, RISCV_JET_NODE_PATH } from '../packages/riscv-core/ts/riscv-jet.mjs'
+
+// This reducer runs without firmware. Both engines must go through the actual
+// machine bridge, including checkpoint serialization, page faults and metering.
+const reducer = `
+  import { open } from 'chronolog:machine'
+  export default {
+    reduce(state, tx) {
+      const { emulator, cycles, ramRoot } = tx.payload
+      const m = open({ emulator, ramSize: 1048576, ramRoot, ...state })
+      try {
+        const stop = m.step(cycles, 37)
+        return { ok: true, state: { ...m.checkpoint(), stop } }
+      } finally { m.close() }
+    }
+  }
+`
+const ref = hash => 'cas:sha256-' + hash
+const hashOf = ref => ref.slice('cas:sha256-'.length)
+const pageSize = 65536
+const file = (cas, dbRoot = null) => new MerklePageFile({
+  cas, dbRoot, pageSize: MACHINE_PAGE_SIZE, partition: 'public',
+  onMissingCas: hash => assert.fail('Missing RAM node ' + hash),
+})
+
+test('RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same after cold resume', {
+  skip: (!existsSync(REACTOR_WASM_PATH) || !existsSync(RISCV_JET_NODE_PATH)) && 'build the reactor and RISC-V jet first',
+}, async t => {
+  const store = new MemoryBytesStore()
+  const cas = new ContentAddressedStore({ store })
+  const put = bytes => cas.put(bytes, [], 'public')
+  const emulator = await put(readFileSync(REACTOR_WASM_PATH))
+  const module = await put(new TextEncoder().encode(reducer))
+  const ram = file(cas)
+  // Write the counter before the page that will fault. Replaying the
+  // preceding instructions would produce an incorrect count or meter.
+  const instructions = [
+    0x00020317, // auipc x6, 32      (destination page)
+    0x00010397, // auipc x7, 16      (source page + 4)
+    0x00128293, // addi x5, x5, 1
+    0x00533023, // sd x5, 0(x6)
+    0xffc3b403, // ld x8, -4(x7)
+    0x000044b7, // lui x9, 4         (16,384 iterations)
+    // M-mode memory loops stay interpreted. This arithmetic loop can JIT.
+    0x008282b3, // add x5, x5, x8
+    0xfff48493, // addi x9, x9, -1
+    0xfe049ce3, // bne x9, x0, -8
+    0x0330000f, // fence rw, rw
+    0x00533023, // sd x5, 0(x6)
+  ]
+  const code = Buffer.alloc(instructions.length * 4)
+  instructions.forEach((word, i) => code.writeUInt32LE(word, i * 4))
+  ram.writeFrom(0, code)
+  const data = new Uint8Array(MACHINE_PAGE_SIZE)
+  data[0] = 41
+  ram.writeFrom(pageSize, data)
+  const ramRoot = ram.commit()
+  const missing = await put(data)
+  await cas.looseSettled
+
+  const registry = new JetRegistry()
+  const jet = registerRiscvMachineJet(registry, emulator)
+  assert.ok(jet)
+  let opens = 0, resumes = 0
+  const invoke = jet.invoke
+  jet.invoke = (...args) => {
+    opens++
+    const outcome = invoke(...args)
+    const resume = outcome.value.resume
+    outcome.value.resume = n => { resumes++; return resume(n) }
+    return outcome
+  }
+  const canonical = new QuickJsSandbox({ jetRegistry: registry, auditMode: true })
+  const native = new QuickJsSandbox({ jetRegistry: registry, auditMode: false })
+  t.after(() => { canonical.dispose(); native.dispose() })
+
+  async function run(engine, cycles, prior = null, cache = cas) {
+    const before = opens
+    const r = await engine.invoke({
+      imports: { 'app/loop': ref(module) }, builtins: {},
+      machine: { emulators: [emulator], maxRamBytes: 1 << 20 },
+      moduleSpecifier: 'app/loop', exportName: 'default', method: 'reduce',
+      logId: 'a'.repeat(64),
+      state: prior && { snapshot: prior.snapshot, ramRoot: prior.ramRoot },
+      payload: { emulator: ref(emulator), ramRoot: ref(ramRoot), cycles },
+      tx: { logId: 'a'.repeat(64), opId: 'b'.repeat(64), author: 'c'.repeat(64), authorTimestampMs: 1, operationId: 'b'.repeat(64) },
+      topics: {}, executionState: null, publicOnly: true, cas: cache, casPartition: 'public',
+      readOnly: false, maxMemoryBytes: 32 << 20, maxFuel: 1_000_000, reportUsage: true,
+    })
+    assert.ok(r.ok, r.code + ' ' + r.detail)
+    assert.equal(opens - before, engine === native ? 1 : 0, 'expected engine was invoked')
+    assert.equal(r.value.state.stop.kind, 'cycles')
+    assert.ok(r.usage)
+    return r
+  }
+
+  const total = 6 + 3 * 16_384 + 2 // exceeds the Cranelift compilation threshold
+  const warm = await run(canonical, total)
+  const end = warm.value.state
+  assert.equal(end.stop.cycles, total)
+  const bytes = file(cas, hashOf(end.ramRoot)).readRange(2 * pageSize, 8)
+  assert.equal(Buffer.from(bytes).readBigUInt64LE(), 16_384n * 41n + 1n)
+  assert.deepEqual(await run(native, total), warm, 'warm jet checkpoint and usage')
+
+  for (const engine of [canonical, native]) {
+    const cold = new ContentAddressedStore({ store })
+    async function preload(hash) {
+      if (hash === missing) return
+      const node = await cold.get(hash, 'public')
+      await Promise.all(node.links.map(preload))
+    }
+    await Promise.all([ramRoot, emulator, module].map(preload))
+    assert.equal(cold.getSync(missing, 'public'), null)
+    assert.deepEqual(await run(engine, total, null, cold), warm, 'cold resume checkpoint and usage')
+    assert.ok(cold.getSync(missing, 'public'))
+  }
+  assert.ok(resumes > 0, 'the native resume ABI ran')
+
+  // Cut before and after the first store and inside a hot compiled block.
+  for (const cut of [3, 4, 5, 32_768, total - 1]) {
+    const prefix = await run(canonical, cut)
+    const accelerated = await run(native, cut)
+    assert.deepEqual(accelerated, prefix)
+    const fromNative = await run(canonical, total - cut, accelerated.value.state)
+    const fromWasm = await run(native, total - cut, prefix.value.state)
+    assert.deepEqual(fromWasm, fromNative)
+    assert.deepEqual(fromWasm.value.state, end, 'uninterrupted and restored checkpoints agree at cut ' + cut)
+  }
+})

@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MIT
+// Each test belongs to one required environment. Keep the file list explicit
+// so deleting a test or introducing an unclassified one breaks verification.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { matchesGlob, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const tests = (...names) => names.map(name => 'tests/' + name + '.test.mjs')
+export const groups = {
+  portable: [
+    'packages/wasm-apps/tests/filter.test.mjs',
+    ...tests(
+      'atomic-rollback', 'core-channel', 'core-npm', 'env-and-packages', 'env-cli', 'env-compute-pool',
+      'env-convergence', 'env-npm', 'env-proc-driver', 'env-publish', 'http-policy',
+      'http-private', 'http', 'install-built', 'interactive-apps', 'linux-search',
+      'linux-shell', 'linux-sqlite', 'linux-tree-sitter', 'linux-wat', 'machine-drive-reads',
+      'native-auto-state', 'native-checkpoint-cas', 'native-frontiers', 'native-gate-evidence',
+      'native-lifetimes', 'native-linux-step-state', 'native-receipt', 'native-reentry-reducer',
+      'native-replay', 'native-snapshot-admission', 'proc-schedule', 'reproducible-wasi', 'sql-db',
+      'unlocks', 'verification', 'wasm-os',
+    ),
+  ],
+  chaos: tests('vfs-crdt-chaos'),
+  replay: tests('recurring-page-fault', 'reactor-resume', 'vm-drive-owners', 'vm-log-port',
+    'vm-topic-access', 'riscv-checkpoint-parity'),
+  linux: tests('machine-host-sandbox', 'riscv-jet-parity', 'vm-derive', 'vm-git-source'),
+  jet: tests('wasi-jet'),
+  python: tests('cpython'),
+  'core-python': tests('core-oci', 'core-python'),
+  specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],
+}
+
+export function checkInventory(files, suites = groups) {
+  const registered = Object.values(suites).flat()
+  assert.equal(new Set(registered).size, registered.length, 'duplicate test registration')
+  for (const [name, entries] of Object.entries(suites)) assert.ok(entries.length, 'empty group ' + name)
+  const discovered = files.filter(f => /(?:^|[/.])(?:test|spec)\.[cm]?[jt]sx?$/.test(f))
+  assert.deepEqual(registered.sort(), discovered.sort(), 'test inventory drift')
+}
+
+// Check the PR routes we use here. New conditional routes need explicit
+// review. This is an inventory check, not a shell interpreter.
+export function checkWorkflows(workflows) {
+  const commands = []
+  const required = step => !step['continue-on-error'] && [undefined, true].includes(step.if)
+  for (const workflow of workflows) {
+    if (!Object.hasOwn(workflow.on ?? {}, 'pull_request')) continue
+    const trigger = workflow.on.pull_request ?? {}
+    if (Object.keys(trigger).some(key => key !== 'paths')) continue
+    for (const job of Object.values(workflow.jobs)) {
+      if (!required(job)) continue
+      for (const step of job.steps ?? []) {
+        if (!step.run || !required(step)) continue
+        for (const line of step.run.split('\n')) {
+          const command = line.trim().replace(/^(?:[A-Z_0-9]+=\S+\s+)+/, '')
+          if (/^(node|npm) /.test(command) && !command.includes('||')) commands.push({ command, paths: trigger.paths })
+        }
+      }
+    }
+  }
+  const expect = (program, inputs = [], args = false) => {
+    const found = commands.some(({ command, paths }) => {
+      if (paths && (!inputs.length || !inputs.every(file => paths.some(p => matchesGlob(file, p))))) return false
+      return command === program || command.startsWith(program + ' 2>&1 | tee ') ||
+        (args && command.startsWith(program + ' --'))
+    })
+    assert.ok(found, 'Missing required PR command or trigger for ' + program)
+  }
+  for (const [name, files] of Object.entries(groups)) expect('node scripts/test-strict.mjs --group ' + name, files)
+  for (const command of [
+    'npm run verify:inventory', 'npm run test:models', 'npm run test:mutations', 'npm run test:rust',
+    'npm run verify:upstream -- ../chronolog', 'npm run chronolog:check', 'node scripts/verify-riscv-isa.mjs',
+    'node scripts/test-riscv-mutations.mjs',
+  ]) expect(command)
+  expect('npm run difftest:arm64', [], true)
+  expect('node scripts/verify-wasi-builds.mjs first second verified', ['flake.nix', 'scripts/verify-wasi-builds.mjs'])
+  expect('node experiments/linux-wasm/kernel-step-gate.mjs',
+    ['experiments/linux-wasm/kernel-step.mjs', 'vendor/chronolog/PIN.json'], true)
+  expect('node --max-old-space-size=3072 --expose-gc experiments/linux-reentry/kernel-reentry-reducer.mjs',
+    ['experiments/linux-reentry/kernel-reentry-topic.mjs', 'vendor/chronolog/PIN.json'], true)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // The independent WASI comparison runs the strict launcher before npm ci.
+  // Only the inventory CLI needs the workflow parser.
+  const { parse } = await import('yaml')
+  const root = resolve(import.meta.dirname, '..')
+  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' }).split('\0')
+  checkInventory(files)
+  checkWorkflows(files.filter(path => /^\.github\/workflows\/.*\.ya?ml$/.test(path))
+    .map(path => parse(readFileSync(resolve(root, path), 'utf8'))))
+  for (const [name, entries] of Object.entries(groups)) {
+    for (const path of entries) assert.ok(readFileSync(resolve(root, path), 'utf8').trim(), 'empty test ' + path)
+    console.log(name, entries.length, 'files')
+  }
+}

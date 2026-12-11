@@ -9,7 +9,8 @@ cp /usr/lib/riscv64-linux-gnu/opensbi/generic/fw_jump.bin "$OUT/fw_jump.bin"
 ls -lh "$OUT/fw_jump.bin"
 
 echo "[2/3] Building static RV64GC BusyBox + initramfs..."
-if [ ! -f "$OUT/initramfs.cpio.gz" ]; then
+# Alpine jobs supply their own initrd and need only the firmware and kernel.
+if [ "${SKIP_BUSYBOX:-0}" != 1 ] && [ ! -f "$OUT/initramfs.cpio.gz" ]; then
   mkdir -p /tmp/bb && cd /tmp/bb
   curl -fsSL https://busybox.net/downloads/busybox-1.36.1.tar.bz2 | tar xjf -
   cd busybox-1.36.1
@@ -39,7 +40,9 @@ fi
 echo "[3/3] Building minimal fast-boot RV64GC Linux 6.6 LTS Image..."
 if [ ! -f "$OUT/Image" ] || [ "${FORCE:-0}" = "1" ]; then
   mkdir -p /tmp/linux && cd /tmp/linux
-  curl -fsSL https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.75.tar.xz | tar xJf -
+  curl -fsSL --retry 3 https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.75.tar.xz -o linux-6.6.75.tar.xz
+  echo "f7dfb1fa9716ba139d0b4c8161535816d400dea21d5943f513448429b1790290  linux-6.6.75.tar.xz" | sha256sum -c -
+  tar xJf linux-6.6.75.tar.xz
   cd linux-6.6.75
   make ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- allnoconfig
   cat << 'EOF' > /tmp/chronolog.config

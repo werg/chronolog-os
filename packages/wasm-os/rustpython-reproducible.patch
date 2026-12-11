@@ -1,0 +1,56 @@
+--- a/rustpython-derive-impl-0.5.0/src/compile_bytecode.rs
++++ b/rustpython-derive-impl-0.5.0/src/compile_bytecode.rs
+@@ -366,5 +366,6 @@
+     let code_map = args.source.compile(args.mode, args.module_name, compiler)?;
+
+-    let data = frozen::FrozenLib::encode(code_map.iter().map(|(k, v)| {
++    let modules: std::collections::BTreeMap<_, _> = code_map.into_iter().collect();
++    let data = frozen::FrozenLib::encode(modules.iter().map(|(k, v)| {
+         let v = frozen::FrozenModule {
+             code: frozen::FrozenCodeObject::encode(&v.code),
+--- a/rustpython-derive-impl-0.5.0/src/pyclass.rs
++++ b/rustpython-derive-impl-0.5.0/src/pyclass.rs
+@@ -1395,5 +1395,9 @@
+     fn to_tokens(&self, tokens: &mut TokenStream) {
+         assert!(self.validated, "Call `validate()` before token generation");
+-        let properties = self.map.iter().map(|((name, cfgs), (getter, setter))| {
++        let mut entries: Vec<_> = self.map.iter().collect();
++        entries.sort_by_cached_key(|((name, cfgs), _)| {
++            (name.clone(), quote!(#(#cfgs)*).to_string())
++        });
++        let properties = entries.into_iter().map(|((name, cfgs), (getter, setter))| {
+             let setter = match setter {
+                 Some(setter) => quote_spanned! { setter.span() => .with_set(Self::#setter)},
+@@ -1423,5 +1427,5 @@
+ #[derive(Default)]
+ struct MemberNursery {
+-    map: HashMap<String, MemberNurseryEntry>,
++    map: std::collections::BTreeMap<String, MemberNurseryEntry>,
+     validated: bool,
+ }
+--- a/rustpython-derive-impl-0.5.0/src/pymodule.rs
++++ b/rustpython-derive-impl-0.5.0/src/pymodule.rs
+@@ -682,5 +682,5 @@
+                 vec![py_name]
+             } else {
+-                let mut py_names = HashSet::new();
++                let mut py_names = std::collections::BTreeSet::new();
+                 py_names.insert(py_name);
+                 for attr_index in self.py_attrs.iter().rev() {
+--- a/rustpython-vm-0.5.0/build.rs
++++ b/rustpython-vm-0.5.0/build.rs
+@@ -1,3 +1,2 @@
+-use itertools::Itertools;
+ use std::{env, io::prelude::*, path::PathBuf, process::Command};
+
+@@ -32,8 +31,4 @@
+     let mut f = std::fs::File::create(env_path).unwrap();
+-    write!(
+-        f,
+-        "sysvars! {{ {} }}",
+-        std::env::vars_os().format_with(", ", |(k, v), f| f(&format_args!("{k:?} => {v:?}")))
+-    )
+-    .unwrap();
++    // Keep the target sysconfig defaults without embedding the host environment.
++    f.write_all(b"sysvars! {}").unwrap();
+ }

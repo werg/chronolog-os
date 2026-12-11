@@ -25,10 +25,13 @@ export function checkPageEvidence(recorded, current) {
 
 // The source-build gates run on POSIX. Keep the child, its provenance checker
 // and any running git invocations in one process group owned by this deadline.
-export async function runGate(args, timeout = 1_200_000) {
+export async function runGate(args, timeout = 1_200_000, { preparedMessage } = {}) {
   const grouped = process.platform !== 'win32'
-  const child = spawn(process.execPath, args, { detached: grouped, stdio: 'inherit' })
+  const stdio = preparedMessage ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit'
+  const child = spawn(process.execPath, args, { detached: grouped, stdio })
   let expired = false
+  let prepared = false
+  let cleanupTimer, reaped = false
   const stop = () => {
     try {
       if (grouped) process.kill(-child.pid, 'SIGKILL')
@@ -36,14 +39,26 @@ export async function runGate(args, timeout = 1_200_000) {
     } catch (error) { if (error.code !== 'ESRCH') throw error }
   }
   const timer = setTimeout(() => { expired = true; stop() }, timeout)
+  // The offline compiler can stall during Node worker teardown after it has
+  // flushed and validated both artifacts. Allow normal exit first. Execution
+  // still has to reopen and verify the cache in a separate process.
+  const acknowledge = message => {
+    prepared = message === preparedMessage
+    if (prepared) cleanupTimer = setTimeout(() => { reaped = true; stop() }, 1_000)
+  }
+  if (preparedMessage) child.once('message', acknowledge)
   process.once('SIGTERM', stop)
   process.once('SIGINT', stop)
   try {
-    const [status] = await once(child, 'exit')
+    const [status, signal] = await once(child, 'exit')
     if (expired) throw new Error('Native Linux qualification watchdog expired')
+    if (preparedMessage && !prepared) throw new Error('Missing native preparation acknowledgement')
+    if (reaped && signal === 'SIGKILL') return 0
     return status ?? 1
   } finally {
     clearTimeout(timer)
+    clearTimeout(cleanupTimer)
+    child.off('message', acknowledge)
     process.off('SIGTERM', stop)
     process.off('SIGINT', stop)
   }

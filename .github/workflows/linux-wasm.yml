@@ -1,8 +1,11 @@
 name: Native Linux Wasm source and continuation probes
 on:
   push:
+    branches: [main]
     paths:
       - 'experiments/linux-wasm/**'
+      - 'vendor/chronolog/**'
+      - 'tests/native-linux-step-state.test.mjs'
       - 'packages/wasm-apps/**'
       - 'scripts/build-wasm-apps.mjs'
       - 'package*.json'
@@ -10,11 +13,16 @@ on:
   pull_request:
     paths:
       - 'experiments/linux-wasm/**'
+      - 'vendor/chronolog/**'
+      - 'tests/native-linux-step-state.test.mjs'
       - 'packages/wasm-apps/**'
       - 'scripts/build-wasm-apps.mjs'
       - 'package*.json'
       - '.github/workflows/linux-wasm.yml'
   workflow_dispatch:
+concurrency:
+  group: linux-wasm-source-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -34,6 +42,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - name: Check the signed continuation protocol before building Linux
+        run: node scripts/test-strict.mjs tests/native-linux-step-state.test.mjs
       - name: Fetch verified SDK and reproduce the WASI fixture
         run: node scripts/build-wasm-apps.mjs --verify-build --fetch-sdk "$RUNNER_TEMP/wasm-toolchain"
       - name: Build the pinned native Linux kernel

@@ -5,7 +5,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { QuickJsSandbox, WASM_LINUX_STEP_PROFILE } from '@chronolog/materializer'
+import { QuickJsSandbox, CONTINUATION_PROFILE } from '@chronolog/materializer'
 import { extractClaimAssertions } from '@chronolog/derivations'
 import { blobDagIndex, ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/records'
 import { createLog, createLogIdentity, LogService, LogSession } from '@chronolog/peer-session'
@@ -34,21 +34,21 @@ const execution = {
 }
 const config = await automaticUserConfiguration(prepared, work, execution,
   { bootTaskAddress: null, guestSliceFuel: execution.policy.taskSliceFuel })
-const install = cas => installLinuxStep(cas, config, { quantumFuel: 900_000_000, maxSteps: 3 })
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 const cas = store()
-const machine = await install(cas)
 const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
 const identity = createLogIdentity({ accountId: 'operator' })
 const domain = 'os', topic = 'linux'
 const genesis = await createLog(host, { creator: identity,
   domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic], order: 'arrival' }] })
+const install = cas => installLinuxStep(cas, config, { logId: genesis.logId, topic, quantumFuel: 900_000_000, maxSteps: 3 })
+const machine = await install(cas)
 const sandbox = new QuickJsSandbox()
 const session = new LogSession({ logId: genesis.logId, identity, host, domains: genesis.domains,
-  modules: { cas, sandbox, derive: { policy: { mode: 'execute' }, linuxStepRunners: machine.linuxStepRunners } } })
+  modules: { cas, sandbox, derive: { policy: { mode: 'execute' }, continuationRunners: machine.continuationRunners } } })
 try {
   await session.bootFromHost()
-  const bound = await session.bindTopic({ domain, topic, ...machine.binding })
+  const bound = await session.bindTopic({ domain, topic, ...await machine.planBinding() })
   assert.equal(bound.ok, true, JSON.stringify(bound))
   await session.syncWithHost()
   const submit = (target, predecessor) => session.authorCommand({ domain, topic, command: 'runTo',
@@ -56,7 +56,7 @@ try {
   const written = await submit(2, machine.seed)
   assert.ok(written.provisionalOutcomes.every(item => item.status === 'accepted'), JSON.stringify(written.provisionalOutcomes))
   assert.deepEqual(extractClaimAssertions(written.fact).map(item => item.runtime),
-    [WASM_LINUX_STEP_PROFILE, WASM_LINUX_STEP_PROFILE])
+    [CONTINUATION_PROFILE, CONTINUATION_PROFILE])
   await session.syncWithHost()
   const result = await session.query(domain, topic, null)
   assert.equal(result?.step, 2)
@@ -72,7 +72,7 @@ try {
   assert.deepEqual(await session.query(domain, topic, null), result)
   const continued = await submit(3, result.resultRef)
   assert.ok(continued.provisionalOutcomes.every(item => item.status === 'accepted'), JSON.stringify(continued.provisionalOutcomes))
-  assert.deepEqual(extractClaimAssertions(continued.fact).map(item => item.runtime), [WASM_LINUX_STEP_PROFILE])
+  assert.deepEqual(extractClaimAssertions(continued.fact).map(item => item.runtime), [CONTINUATION_PROFILE])
   await session.syncWithHost()
   const final = await session.query(domain, topic, null)
   assert.equal(final.step, 3)
@@ -110,8 +110,8 @@ try {
   const verifier = await install(independent)
   assert.equal(verifier.seed, machine.seed)
   assert.equal(await independent.get(parseCasRef(final.resultRef), 'public'), null)
-  await assert.rejects(verifier.verifyPrefix(independent, result.steps.slice(1)), /Discontinuous/)
-  assert.equal(await verifier.verifyPrefix(independent, final.steps), final.resultRef)
+  await assert.rejects(verifier.verifyPrefix(result.steps.slice(1)), /Discontinuous/)
+  assert.equal(await verifier.verifyPrefix(final.steps), final.resultRef)
   // A new replica has the audited implementation but no local content or
   // answer cache. The signed executions cannot stand in for its own fold.
   const calls = []
@@ -119,10 +119,10 @@ try {
   try {
     const cold = new LogSession({ logId: genesis.logId, host, domains: genesis.domains,
       identity: createLogIdentity({ accountId: 'reader' }), modules: { cas: store(), sandbox: coldSandbox,
-        derive: { policy: { mode: 'execute' }, linuxStepRunners: {
+        derive: { policy: { mode: 'execute' }, continuationRunners: {
           [machine.descriptor]: async (...args) => {
-            const output = await verifier.linuxStepRunners[machine.descriptor](...args)
-            calls.push(output)
+            const output = await verifier.continuationRunners[machine.descriptor](...args)
+            calls.push(output.stateRef)
             return output
           },
         } } } })
@@ -131,7 +131,7 @@ try {
     assert.deepEqual(await cold.query(domain, topic, null), final)
     assert.deepEqual(calls, final.steps.map(item => item.resultRef))
   } finally { coldSandbox.dispose() }
-  const report = { format: 'chronolog-wasm-linux-reducer-proof/v1', descriptor: machine.descriptor, seed: machine.seed,
+  const report = { format: 'chronolog-wasm-linux-reducer-proof/v2', descriptor: machine.descriptor, seed: machine.seed,
     steps: final.steps, first, second, third, binaryReuse, freshReplay: true, stalePredecessorRejected: true,
     invalidTargetRejected: true, skippedPredecessorRejected: true, coldPeerExecutions: calls.length }
   await writeFile(evidence, JSON.stringify(report, null, 2) + '\n')

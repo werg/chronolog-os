@@ -1,0 +1,69 @@
+name: OS verification
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: os-verification-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  obligations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run verify:inventory
+      - run: npm run test:models
+      - run: npm run test:mutations
+      - name: Recover the VFS ledger after faults and compare cold replicas
+        env:
+          CHAOS_SEEDS: ${{ github.event_name == 'schedule' && '7,31,13,23,91' || '7,31' }}
+          CHAOS_STEPS: ${{ github.event_name == 'schedule' && '100' || '45' }}
+        run: node scripts/test-strict.mjs --group chaos
+
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run test:rust
+
+  compatibility:
+    # PRs have a fixed comparison point. The weekly run also checks for
+    # upstream drift without updating the shipping tarballs.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: os
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: werg/chronolog
+          ref: ${{ github.event_name == 'schedule' && 'main' || '3472c762db58268176d3d28866aa4664c0293d34' }}
+          path: chronolog
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: chronolog/package.json
+      - name: Verify against a clean build of all nine upstream packages
+        working-directory: os
+        run: npm run verify:upstream -- ../chronolog

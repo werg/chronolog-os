@@ -1,6 +1,7 @@
 name: Native Linux user entry, signals, and exec
 on:
   push:
+    branches: [main]
     paths:
       - 'experiments/linux-reentry/**'
       - 'experiments/linux-wasm/**'
@@ -10,6 +11,8 @@ on:
       - 'tests/native-snapshot-fixture.mjs'
       - 'tests/native-frontiers.test.mjs'
       - 'tests/native-reentry-reducer.test.mjs'
+      - 'tests/native-replay.test.mjs'
+      - 'tests/native-receipt.test.mjs'
       - 'tests/native-gate-evidence.test.mjs'
       - 'package.json'
       - 'package-lock.json'
@@ -27,6 +30,8 @@ on:
       - 'tests/native-snapshot-fixture.mjs'
       - 'tests/native-frontiers.test.mjs'
       - 'tests/native-reentry-reducer.test.mjs'
+      - 'tests/native-replay.test.mjs'
+      - 'tests/native-receipt.test.mjs'
       - 'tests/native-gate-evidence.test.mjs'
       - 'package.json'
       - 'package-lock.json'
@@ -35,6 +40,9 @@ on:
       - 'scripts/build-wasm-apps.mjs'
       - '.github/workflows/linux-wasm-reentry.yml'
   workflow_dispatch:
+concurrency:
+  group: linux-reentry-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:

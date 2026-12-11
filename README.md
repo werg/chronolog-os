@@ -43,6 +43,12 @@ const r = await runOnMachine(app, { name: 'commons', cmd: 'uname -a; ls /mnt' })
 r.result // { exitCode, stdout, stderr, user }
 ```
 
+## Verification
+
+Use Node 24 and run `npm ci --ignore-scripts` followed by `npm test`. The
+[verification guide](docs/VERIFICATION.md) maps changes to the additional
+engine, Linux, cross-repository and reproducible build checks.
+
 ## Wasm sandbox
 
 For a shell, package installs and a log drive without building Linux, see the
