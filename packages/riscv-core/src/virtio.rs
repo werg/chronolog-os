@@ -102,6 +102,35 @@ impl VirtQueue {
         Some((readable, writable))
     }
 
+    /// Peek next available descriptor head at `avail_cursor` without mutating queue state.
+    pub fn peek_avail(&self, mem: &mut PagedMemory, avail_cursor: u16) -> Option<u16> {
+        if !self.ready || self.num == 0 {
+            return None;
+        }
+        let avail_idx = mem.read_u16(self.avail_addr.wrapping_add(2)).ok()?;
+        if avail_idx == avail_cursor {
+            return None;
+        }
+        let ring_slot = (avail_cursor as u64) % (self.num as u64);
+        mem.read_u16(self.avail_addr.wrapping_add(4 + ring_slot * 2)).ok()
+    }
+
+    /// Touch the used-ring pages for an upcoming `push_used` without mutating RAM or queue state.
+    pub fn probe_push_used(&self, mem: &mut PagedMemory, used_delta: u16) -> bool {
+        if !self.ready || self.num == 0 {
+            return false;
+        }
+        let Ok(used_idx) = mem.read_u16(self.used_addr.wrapping_add(2)) else {
+            return false;
+        };
+        let slot = (used_idx.wrapping_add(used_delta) as u64) % (self.num as u64);
+        let elem = self.used_addr.wrapping_add(4 + slot * 8);
+        if mem.touch_range(elem, 8).is_err() {
+            return false;
+        }
+        mem.touch_range(self.used_addr.wrapping_add(2), 2).is_ok()
+    }
+
     /// Push completed `(head, total_written)` into the used ring.
     pub fn push_used(&mut self, mem: &mut PagedMemory, head: u16, written: u32) -> bool {
         if !self.ready || self.num == 0 {
@@ -266,6 +295,36 @@ impl VirtioMmio9p {
         }
     }
 
+    /// Touch every guest RAM page `notify` will read without cloning device state or copying bytes.
+    pub fn probe_notify(&self, mem: &mut PagedMemory) {
+        if self.inflight.is_some() {
+            return;
+        }
+        let Some(q) = self.transport.queues.first() else { return; };
+        let Some(head) = q.peek_avail(mem, q.last_avail_idx) else { return; };
+        let Some((readable, _writable)) = q.walk_chain(mem, head) else { return; };
+        for (addr, len) in readable {
+            let _ = mem.touch_range(addr, len as usize);
+        }
+    }
+
+    /// Touch every guest RAM page `complete` will write without cloning device state.
+    pub fn probe_complete(&self, mem: &mut PagedMemory, resp_len: usize) {
+        let Some(req) = self.inflight.as_ref() else { return; };
+        let mut off = 0usize;
+        for &(addr, len) in &req.resp_descs {
+            if off >= resp_len { break; }
+            let take = (len as usize).min(resp_len - off);
+            if mem.touch_range(addr, take).is_err() {
+                return;
+            }
+            off += take;
+        }
+        if let Some(q) = self.transport.queues.first() {
+            q.probe_push_used(mem, 0);
+        }
+    }
+
     pub fn notify(&mut self, mem: &mut PagedMemory) -> bool {
         if self.inflight.is_some() {
             return true;
@@ -320,6 +379,22 @@ impl VirtioMmioRng {
     pub fn new() -> Self {
         Self {
             transport: VirtioMmioTransport::new(4, 0, 1, Vec::new()),
+        }
+    }
+
+    /// Touch every guest RAM page `notify` will read/write without cloning RNG or allocating buffers.
+    pub fn probe_notify(&self, mem: &mut PagedMemory) {
+        let Some(q) = self.transport.queues.first() else { return; };
+        let mut cursor = q.last_avail_idx;
+        let mut used_delta = 0u16;
+        while let Some(head) = q.peek_avail(mem, cursor) {
+            cursor = cursor.wrapping_add(1);
+            let Some((_r, writable)) = q.walk_chain(mem, head) else { break; };
+            for (addr, len) in writable {
+                let _ = mem.touch_range(addr, len as usize);
+            }
+            q.probe_push_used(mem, used_delta);
+            used_delta = used_delta.wrapping_add(1);
         }
     }
 
@@ -569,6 +644,49 @@ impl VirtioMmioConsole {
         self.transport.interrupt_status |= 2; // VIRTIO_MMIO_INT_CONFIG
     }
 
+    /// Touch every guest RAM page `deliver_rx` will read/write without cloning `rx_buf`/`tx_buf`.
+    pub fn probe_deliver_rx(&self, mem: &mut PagedMemory, extra_rx: usize) {
+        let Some(q) = self.transport.queues.first() else { return; };
+        let mut rem = self.rx_buf.len() + extra_rx;
+        let mut cursor = q.last_avail_idx;
+        let mut used_delta = 0u16;
+        while rem > 0 {
+            let Some(head) = q.peek_avail(mem, cursor) else { break; };
+            cursor = cursor.wrapping_add(1);
+            let Some((_r, writable)) = q.walk_chain(mem, head) else { break; };
+            for (addr, len) in writable {
+                if rem == 0 { break; }
+                let take = (len as usize).min(rem);
+                let _ = mem.touch_range(addr, take);
+                rem -= take;
+            }
+            q.probe_push_used(mem, used_delta);
+            used_delta = used_delta.wrapping_add(1);
+        }
+    }
+
+    /// Touch every guest RAM page `notify` will access without cloning console queues.
+    pub fn probe_notify(&self, mem: &mut PagedMemory, queue_idx: u32) {
+        match queue_idx {
+            0 => self.probe_deliver_rx(mem, 0),
+            1 => {
+                let Some(q) = self.transport.queues.get(1) else { return; };
+                let mut cursor = q.last_avail_idx;
+                let mut used_delta = 0u16;
+                while let Some(head) = q.peek_avail(mem, cursor) {
+                    cursor = cursor.wrapping_add(1);
+                    let Some((readable, _w)) = q.walk_chain(mem, head) else { break; };
+                    for (addr, len) in readable {
+                        let _ = mem.touch_range(addr, len as usize);
+                    }
+                    q.probe_push_used(mem, used_delta);
+                    used_delta = used_delta.wrapping_add(1);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Flush queued host -> guest bytes into available `receiveq` (queue 0) descriptors.
     pub fn deliver_rx(&mut self, mem: &mut PagedMemory) -> bool {
         let mut raised = false;
@@ -663,6 +781,64 @@ impl VirtioMmioVsock {
     /// Queue a host -> guest `virtio_vsock_hdr` + payload packet; RW payloads may be any size.
     pub fn push_rx_packet(&mut self, packet: Vec<u8>) {
         self.rx_packets.push_back(packet);
+    }
+
+    /// Touch every guest RAM page `deliver_rx` will read/write without cloning packet queues.
+    pub fn probe_deliver_rx(&self, mem: &mut PagedMemory, extra_pkt: Option<&[u8]>) {
+        let Some(q) = self.transport.queues.first() else { return; };
+        let mut cursor = q.last_avail_idx;
+        let mut used_delta = 0u16;
+        for pkt in self.rx_packets.iter().map(|v| v.as_slice()).chain(extra_pkt) {
+            let is_rw = vsock_op(pkt) == Some(VSOCK_OP_RW);
+            let mut rem_len = pkt.len();
+            loop {
+                let Some(head) = q.peek_avail(mem, cursor) else { return; };
+                cursor = cursor.wrapping_add(1);
+                let Some((_r, writable)) = q.walk_chain(mem, head) else { return; };
+                let capacity: usize = writable.iter().map(|&(_, len)| len as usize).sum();
+                let (send_len, next_rem) = if rem_len > capacity && capacity > VSOCK_HDR_LEN && is_rw {
+                    let take = capacity - VSOCK_HDR_LEN;
+                    (VSOCK_HDR_LEN + take, rem_len - take)
+                } else {
+                    (rem_len, 0)
+                };
+                let mut off = 0usize;
+                for (addr, len) in writable {
+                    if off >= send_len { break; }
+                    let take = (len as usize).min(send_len - off);
+                    let _ = mem.touch_range(addr, take);
+                    off += take;
+                }
+                q.probe_push_used(mem, used_delta);
+                used_delta = used_delta.wrapping_add(1);
+                if next_rem == 0 {
+                    break;
+                }
+                rem_len = next_rem;
+            }
+        }
+    }
+
+    /// Touch every guest RAM page `notify` will access without cloning packet queues.
+    pub fn probe_notify(&self, mem: &mut PagedMemory, queue_idx: u32) {
+        match queue_idx {
+            0 => self.probe_deliver_rx(mem, None),
+            1 => {
+                let Some(q) = self.transport.queues.get(1) else { return; };
+                let mut cursor = q.last_avail_idx;
+                let mut used_delta = 0u16;
+                while let Some(head) = q.peek_avail(mem, cursor) {
+                    cursor = cursor.wrapping_add(1);
+                    let Some((readable, _w)) = q.walk_chain(mem, head) else { break; };
+                    for (addr, len) in readable {
+                        let _ = mem.touch_range(addr, len as usize);
+                    }
+                    q.probe_push_used(mem, used_delta);
+                    used_delta = used_delta.wrapping_add(1);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Deliver queued host -> guest `virtio_vsock_pkt` packets into available `rxq` (queue 0) descriptors.

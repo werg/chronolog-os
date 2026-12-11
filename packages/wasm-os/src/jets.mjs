@@ -7,10 +7,22 @@
 //! `setDefaultJetRegistry(...)`.
 
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { detectHostJetAbi, JetRegistry, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
+import { STARTER_PACKAGES } from './packages.mjs'
+
+const fileHashCache = new Map()
+function cachedFileSha256(path) {
+  if (!existsSync(path)) return null
+  const st = statSync(path)
+  const hit = fileHashCache.get(path)
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.hash
+  const hash = createHash('sha256').update(readFileSync(path)).digest('hex')
+  fileHashCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, hash })
+  return hash
+}
 
 const WASI_JET_DIR = resolve(import.meta.dirname, '..', '..', 'wasi-jet')
 const WASI_JET_MODULE = resolve(WASI_JET_DIR, 'index.mjs')
@@ -37,6 +49,7 @@ export async function createAutoJetRegistry({
   emulatorHash = null,
   wasiProgramHashes,
   autoWasiShell = true,
+  autoWasiTools = autoWasiShell,
   auditSampleRate = 0,
   onDivergence = undefined,
   extraModules = null,
@@ -53,14 +66,13 @@ export async function createAutoJetRegistry({
   // 1. Auto-discover RV64GC Cranelift N-API jet if running on a native Node ABI
   if (hostAbi && hostAbi.startsWith('napi-') && existsSync(DEFAULT_RISCV_JET_MOD)) {
     try {
-      const hash = emulatorHash ?? (existsSync(DEFAULT_REACTOR_WASM)
-        ? createHash('sha256').update(readFileSync(DEFAULT_REACTOR_WASM)).digest('hex')
-        : null)
+      const hash = emulatorHash ?? cachedFileSha256(DEFAULT_REACTOR_WASM)
       if (hash !== null) {
         const mod = await import(pathToFileURL(DEFAULT_RISCV_JET_MOD).href)
-        if (typeof mod.isRiscvJetAvailable === 'function' && mod.isRiscvJetAvailable()) {
-          const jet = mod.registerRiscvJet(registry, hash)
-          loaded.push({ jetId: jet.jetId, version: jet.version, abi: hostAbi, programHash: hash })
+        const registerFn = mod.registerRiscvMachineJet ?? mod.registerRiscvJet
+        if (typeof registerFn === 'function') {
+          const jet = registerFn(registry, hash)
+          if (jet) loaded.push({ jetId: jet.jetId, version: jet.version, abi: hostAbi, programHash: hash })
         }
       }
     } catch (error) {
@@ -70,12 +82,23 @@ export async function createAutoJetRegistry({
 
   if (hostAbi?.startsWith('napi-') && existsSync(WASI_JET_MODULE) && existsSync(WASI_JET_NATIVE)) {
     try {
-      const programHashes = wasiProgramHashes ?? [
-        ...parseEnvJetModules(process.env.CHRONOLOG_WASI_PROGRAMS),
-        ...(autoWasiShell !== false && existsSync(SHELL_WASM_PATH)
-          ? [createHash('sha256').update(readFileSync(SHELL_WASM_PATH)).digest('hex')]
-          : []),
-      ]
+      let programHashes = wasiProgramHashes
+      if (programHashes === undefined) {
+        const hashes = new Set(parseEnvJetModules(process.env.CHRONOLOG_WASI_PROGRAMS))
+        if (autoWasiShell !== false) {
+          const shellHash = cachedFileSha256(SHELL_WASM_PATH)
+          if (shellHash) hashes.add(shellHash)
+        }
+        if (autoWasiTools !== false) {
+          for (const spec of Object.values(STARTER_PACKAGES)) {
+            if (spec?.wasmPath) {
+              const h = cachedFileSha256(spec.wasmPath)
+              if (h) hashes.add(h)
+            }
+          }
+        }
+        programHashes = [...hashes]
+      }
       if (programHashes.length) {
         const { registerJets } = await import(pathToFileURL(WASI_JET_MODULE).href)
         for (const jet of registerJets(registry, { programHashes })) {

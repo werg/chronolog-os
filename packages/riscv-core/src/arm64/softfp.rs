@@ -226,6 +226,8 @@ fn rne(r: Rnd) -> bool {
 
 /// |x| >= 2^-969: products/quotients whose residuals are representable (no underflow).
 const SAFE64: f64 = f64::from_bits((1023 - 969) << 52);
+/// |x| <= 2^900: far enough below f64::MAX that TwoSum intermediates cannot overflow.
+const MAX_SAFE64: f64 = f64::from_bits((1023 + 900) << 52);
 
 #[inline(always)]
 fn fast_add(a: u64, b: u64, t: Fmt) -> Option<(u64, u32)> {
@@ -313,6 +315,113 @@ fn fast_sqrt(a: u64, t: Fmt) -> Option<(u64, u32)> {
         }
         let r = x.sqrt();
         Some((r.to_bits() as u64, if r as f64 * r as f64 != x as f64 { IXC } else { 0 }))
+    } else {
+        None
+    }
+}
+
+#[inline(always)]
+fn fast_fma(c: u64, a: u64, b: u64, t: Fmt) -> Option<(u64, u32)> {
+    if t == D {
+        let (fa, fb, fc) = (f64::from_bits(a), f64::from_bits(b), f64::from_bits(c));
+        if !fa.is_finite() || !fb.is_finite() || !fc.is_finite() || fa == 0.0 || fb == 0.0 {
+            return None;
+        }
+        let r = fa.mul_add(fb, fc);
+        if !r.is_finite() || r.abs() < SAFE64 || r.abs() > MAX_SAFE64 {
+            return None;
+        }
+        let p = fa * fb;
+        if !p.is_finite()
+            || p.abs() < SAFE64
+            || p.abs() > MAX_SAFE64
+            || (fc != 0.0 && (fc.abs() < SAFE64 || fc.abs() > MAX_SAFE64))
+        {
+            return None;
+        }
+        // Exact product residual: fa * fb == p + pe
+        let pe = fa.mul_add(fb, -p);
+        // Exact TwoSum(p, fc): p + fc == s + se
+        let s = p + fc;
+        if !s.is_finite() || s.abs() > MAX_SAFE64 {
+            return None;
+        }
+        let v = s - p;
+        let se = (p - (s - v)) + (fc - v);
+        if s == r {
+            let exact = se == -pe;
+            return Some((r.to_bits(), if exact { 0 } else { IXC }));
+        }
+        let d = s - r;
+        let vd = d - s;
+        let de = (s - (d - vd)) + ((-r) - vd);
+        if de != 0.0 || (d != 0.0 && d.abs() < SAFE64) {
+            return None;
+        }
+        let t1 = d + se;
+        if t1 != 0.0 && t1.abs() < SAFE64 {
+            return None;
+        }
+        let vt = t1 - d;
+        let t2 = (d - (t1 - vt)) + (se - vt);
+        if t2 == 0.0 {
+            let exact = t1 == -pe;
+            return Some((r.to_bits(), if exact { 0 } else { IXC }));
+        }
+        let u1 = t1 + pe;
+        if u1 != 0.0 && u1.abs() < SAFE64 {
+            return None;
+        }
+        let vu = u1 - t1;
+        let u2 = (t1 - (u1 - vu)) + (pe - vu);
+        if u2 == 0.0 {
+            let exact = u1 == -t2;
+            return Some((r.to_bits(), if exact { 0 } else { IXC }));
+        }
+        None
+    } else if t == S {
+        let (a32, b32, c32) = (
+            f32::from_bits(a as u32),
+            f32::from_bits(b as u32),
+            f32::from_bits(c as u32),
+        );
+        if !a32.is_finite() || !b32.is_finite() || !c32.is_finite() || a32 == 0.0 || b32 == 0.0 {
+            return None;
+        }
+        let r = a32.mul_add(b32, c32);
+        if !r.is_finite() || r.abs() < f32::MIN_POSITIVE {
+            return None;
+        }
+        let p = (a32 as f64) * (b32 as f64);
+        let fc = c32 as f64;
+        let s = p + fc;
+        let v = s - p;
+        let e = (p - (s - v)) + (fc - v);
+        let exact = e == 0.0 && s == (r as f64);
+        Some((r.to_bits() as u64, if exact { 0 } else { IXC }))
+    } else {
+        None
+    }
+}
+
+#[inline(always)]
+fn fast_convert(a: u64, from: Fmt, to: Fmt) -> Option<(u64, u32)> {
+    if from == S && to == D {
+        let x = f32::from_bits(a as u32);
+        if x.is_nan() {
+            return None;
+        }
+        Some(((x as f64).to_bits(), 0))
+    } else if from == D && to == S {
+        let x = f64::from_bits(a);
+        if !x.is_finite() || x == 0.0 {
+            return None;
+        }
+        let y = x as f32;
+        if !y.is_finite() || y.abs() < f32::MIN_POSITIVE {
+            return None;
+        }
+        Some((y.to_bits() as u64, if (y as f64) != x { IXC } else { 0 }))
     } else {
         None
     }
@@ -461,6 +570,13 @@ fn sqrt_soft(a: u64, t: Fmt, r: Rnd, fl: &mut u32) -> u64 {
 /// Fused `c + a * b` with one rounding, then scaled by `2^scale` before that rounding
 /// (`scale = -1` gives FRSQRTS's `(3 + a*b) / 2`).
 pub(crate) fn fma(c: u64, a: u64, b: u64, scale: i32, t: Fmt, r: Rnd, fl: &mut u32) -> u64 {
+    if scale == 0 {
+        with_fast!(fast_fma(c, a, b, t), r, fl);
+    }
+    fma_soft(c, a, b, scale, t, r, fl)
+}
+
+fn fma_soft(c: u64, a: u64, b: u64, scale: i32, t: Fmt, r: Rnd, fl: &mut u32) -> u64 {
     let (sa, va) = unpack(a, t);
     let (sb, vb) = unpack(b, t);
     let (sc, vc) = unpack(c, t);
@@ -554,11 +670,37 @@ pub(crate) fn from_int(neg: bool, mag: u128, fbits: u32, t: Fmt, r: Rnd, fl: &mu
     if mag == 0 {
         return 0;
     }
+    if fbits == 0 && rne(r) && mag <= u64::MAX as u128 {
+        let m64 = mag as u64;
+        let span = 64 - m64.leading_zeros() - m64.trailing_zeros();
+        if t == D {
+            let x = if neg { -(m64 as f64) } else { m64 as f64 };
+            if span > 53 {
+                *fl |= IXC;
+            }
+            return x.to_bits();
+        } else if t == S {
+            let x = if neg { -(m64 as f32) } else { m64 as f32 };
+            if span > 24 {
+                *fl |= IXC;
+            }
+            return x.to_bits() as u64;
+        }
+    }
     round(neg, mag, -(fbits as i32), t, r, fl)
 }
 
 /// FPConvert between formats (non-NaN input).
 pub(crate) fn convert(a: u64, from: Fmt, to: Fmt, r: Rnd, fl: &mut u32) -> u64 {
+    if from == S && to == D {
+        let x = f32::from_bits(a as u32);
+        return (x as f64).to_bits();
+    }
+    with_fast!(fast_convert(a, from, to), r, fl);
+    convert_soft(a, from, to, r, fl)
+}
+
+fn convert_soft(a: u64, from: Fmt, to: Fmt, r: Rnd, fl: &mut u32) -> u64 {
     let (s, v) = unpack(a, from);
     match v {
         V::Zero => to.zero(s),
@@ -635,10 +777,14 @@ mod tests {
         let mut seed = 0x0123_4567_89ab_cdefu64;
         let mut hits = 0;
         for i in 0..400_000 {
-            let (a, b) = (interesting(&mut seed), interesting(&mut seed));
-            let (a, b, t) = if i & 1 == 0 { (a, b, D) } else { (a >> 32, b & 0xffff_ffff, S) };
+            let (a, b, c) = (interesting(&mut seed), interesting(&mut seed), interesting(&mut seed));
+            let (a, b, c, t) = if i & 1 == 0 {
+                (a, b, c, D)
+            } else {
+                (a >> 32, b & 0xffff_ffff, c >> 32, S)
+            };
             let nan = |x: u64| (x >> t.f) & t.emax_field() == t.emax_field() && x & t.fmask() != 0;
-            if nan(a) || nan(b) {
+            if nan(a) || nan(b) || nan(c) {
                 continue;
             }
             type Fast = fn(u64, u64, Fmt) -> Option<(u64, u32)>;
@@ -656,6 +802,19 @@ mod tests {
                     let w = soft(a, b, t, RN, &mut fl);
                     assert_eq!((v, f), (w, fl), "{name} {t:?} {a:x} {b:x}");
                 }
+            }
+            if let Some((v, f)) = fast_fma(c, a, b, t) {
+                hits += 1;
+                let mut fl = 0;
+                let w = fma_soft(c, a, b, 0, t, RN, &mut fl);
+                assert_eq!((v, f), (w, fl), "fma {t:?} {c:x} {a:x} {b:x}");
+            }
+            let to = if t == D { S } else { D };
+            if let Some((v, f)) = fast_convert(a, t, to) {
+                hits += 1;
+                let mut fl = 0;
+                let w = convert_soft(a, t, to, RN, &mut fl);
+                assert_eq!((v, f), (w, fl), "cvt {t:?}->{to:?} {a:x}");
             }
         }
         assert!(hits > 300_000, "fast paths barely exercised: {hits}");

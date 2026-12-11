@@ -46,6 +46,8 @@ pub struct PagedMemory {
     pages: Vec<Option<Box<[u8; PAGE_SIZE]>>>,
     dirty_bits: Vec<bool>,
     dirty_list: Vec<u32>,
+    /// 16-bit mask of dirty 4 KiB Merkle subpages inside each 64 KiB RAM page.
+    subpage_dirty: Vec<u16>,
     page_digests: Vec<u64>,
     digest_dirty_bits: Vec<bool>,
     digest_dirty_list: Vec<u32>,
@@ -61,10 +63,6 @@ pub struct PagedMemory {
     /// `PAGE_MISSING`). The access failed without changing anything; the machine stops so the host
     /// can fetch the page and resume. The host clears it before each call.
     pub missing: Option<u32>,
-    /// Probing: accesses load the pages they need (failing on a missing one) but writes change
-    /// nothing. A device operation runs once like this on a copy of its device before it runs for
-    /// real, so a missing page stops it before it has changed anything.
-    pub probing: bool,
 }
 
 /// `chronolog_pages_read`'s answer for a page the host does not hold yet.
@@ -100,6 +98,7 @@ impl PagedMemory {
             pages: vec![None; num_pages],
             dirty_bits: vec![false; num_pages],
             dirty_list: Vec::new(),
+            subpage_dirty: vec![0u16; num_pages],
             page_digests: vec![0; num_pages],
             digest_dirty_bits: vec![false; num_pages],
             digest_dirty_list: Vec::new(),
@@ -110,7 +109,6 @@ impl PagedMemory {
             #[cfg(not(target_arch = "wasm32"))]
             native_pages: None,
             missing: None,
-            probing: false,
         }
     }
 
@@ -123,11 +121,12 @@ impl PagedMemory {
     }
 
     #[inline(always)]
-    fn mark_dirty(&mut self, p_idx: usize) {
+    fn mark_dirty_mask(&mut self, p_idx: usize, sub_mask: u16) {
         if !self.dirty_bits[p_idx] {
             self.dirty_bits[p_idx] = true;
             self.dirty_list.push(p_idx as u32);
         }
+        self.subpage_dirty[p_idx] |= sub_mask;
         self.mark_digest_dirty(p_idx);
     }
 
@@ -162,7 +161,7 @@ impl PagedMemory {
         }
     }
 
-    /// Flush only dirty 64 KiB pages into `chronolog_pages` and return the 64-byte Merkle root hex.
+    /// Flush only dirty 4 KiB Merkle subpage runs into `chronolog_pages` and return the 64-byte Merkle root hex.
     #[cfg(target_arch = "wasm32")]
     pub fn commit_chronolog_pages(&mut self) -> Result<Option<[u8; 64]>, &'static str> {
         let Some(h) = self.pages_handle else {
@@ -171,14 +170,23 @@ impl PagedMemory {
         let dirty = self.dirty_page_indices();
         for p_idx in dirty {
             if let Some(page) = self.pages.get(p_idx as usize).and_then(|o| o.as_deref()) {
-                let offset = (p_idx as i32)
+                let base_off = (p_idx as i32)
                     .checked_mul(PAGE_SIZE as i32)
                     .ok_or("PAGE_OFFSET_OVERFLOW")?;
-                let rc = unsafe {
-                    chronolog_pages_write(h, offset, page.as_ptr(), PAGE_SIZE as i32)
-                };
-                if rc < 0 {
-                    return Err("CHRONOLOG_PAGES_WRITE_FAILED");
+                let mut mask = self.subpage_dirty[p_idx as usize];
+                while mask != 0 {
+                    let start = mask.trailing_zeros() as usize;
+                    let run = (!(mask >> start)).trailing_zeros() as usize;
+                    let byte_off = start * MERKLE_PAGE_SIZE;
+                    let byte_len = run * MERKLE_PAGE_SIZE;
+                    let offset = base_off.checked_add(byte_off as i32).ok_or("PAGE_OFFSET_OVERFLOW")?;
+                    let rc = unsafe {
+                        chronolog_pages_write(h, offset, page.as_ptr().add(byte_off), byte_len as i32)
+                    };
+                    if rc < 0 {
+                        return Err("CHRONOLOG_PAGES_WRITE_FAILED");
+                    }
+                    mask &= !((((1u32 << run) - 1) << start) as u16);
                 }
             }
         }
@@ -201,12 +209,23 @@ impl PagedMemory {
         let dirty = self.dirty_page_indices();
         for p_idx in dirty {
             if let Some(page) = self.pages.get(p_idx as usize).and_then(|o| o.as_deref()) {
-                let offset = (p_idx as i32)
+                let base_off = (p_idx as i32)
                     .checked_mul(PAGE_SIZE as i32)
                     .ok_or("PAGE_OFFSET_OVERFLOW")?;
-                let rc = unsafe { (host.write)(host.ctx, offset, page.as_ptr(), PAGE_SIZE as i32) };
-                if rc < 0 {
-                    return Err("CHRONOLOG_PAGES_WRITE_FAILED");
+                let mut mask = self.subpage_dirty[p_idx as usize];
+                while mask != 0 {
+                    let start = mask.trailing_zeros() as usize;
+                    let run = (!(mask >> start)).trailing_zeros() as usize;
+                    let byte_off = start * MERKLE_PAGE_SIZE;
+                    let byte_len = run * MERKLE_PAGE_SIZE;
+                    let offset = base_off.checked_add(byte_off as i32).ok_or("PAGE_OFFSET_OVERFLOW")?;
+                    let rc = unsafe {
+                        (host.write)(host.ctx, offset, page.as_ptr().add(byte_off), byte_len as i32)
+                    };
+                    if rc < 0 {
+                        return Err("CHRONOLOG_PAGES_WRITE_FAILED");
+                    }
+                    mask &= !((((1u32 << run) - 1) << start) as u16);
                 }
             }
         }
@@ -283,6 +302,23 @@ impl PagedMemory {
         true
     }
 
+    /// Demand-load every 64 KiB RAM page spanning `[addr, addr + len)` without copying or mutating.
+    #[inline]
+    pub fn touch_range(&mut self, addr: u64, len: usize) -> Result<(), ()> {
+        if len == 0 {
+            return Ok(());
+        }
+        if !self.in_ram(addr, len as u64) {
+            return Err(());
+        }
+        let start = (addr - RAM_BASE) as usize;
+        let end = start + len - 1;
+        for p_idx in (start >> PAGE_SHIFT)..=(end >> PAGE_SHIFT) {
+            self.ensure_page_loaded(p_idx).ok_or(())?;
+        }
+        Ok(())
+    }
+
     pub fn load_bytes(&mut self, addr: u64, data: &[u8]) -> Result<(), ()> {
         if !self.in_ram(addr, data.len() as u64) {
             return Err(());
@@ -294,9 +330,6 @@ impl PagedMemory {
                 self.ensure_page_loaded(p_idx).ok_or(())?;
             }
         }
-        if self.probing {
-            return Ok(());
-        }
         let mut off = start;
         let mut rem = data;
         while !rem.is_empty() {
@@ -305,7 +338,10 @@ impl PagedMemory {
             let take = (PAGE_SIZE - p_off).min(rem.len());
             let page = self.ensure_page_loaded(p_idx).ok_or(())?;
             page[p_off..p_off + take].copy_from_slice(&rem[..take]);
-            self.mark_dirty(p_idx);
+            let first_sub = p_off >> 12;
+            let last_sub = (p_off + take - 1) >> 12;
+            let sub_mask = (((1u32 << (last_sub - first_sub + 1)) - 1) << first_sub) as u16;
+            self.mark_dirty_mask(p_idx, sub_mask);
             off += take;
             rem = &rem[take..];
         }
@@ -427,13 +463,9 @@ impl PagedMemory {
         }
         let p_idx = (rel as usize) >> PAGE_SHIFT;
         let p_off = (rel as usize) & (PAGE_SIZE - 1);
-        let probing = self.probing;
         let page = self.ensure_page_loaded(p_idx).ok_or(())?;
-        if probing {
-            return Ok(());
-        }
         page[p_off] = val;
-        self.mark_dirty(p_idx);
+        self.mark_dirty_mask(p_idx, 1u16 << (p_off >> 12));
         Ok(())
     }
 
@@ -444,13 +476,10 @@ impl PagedMemory {
             let p_off = (rel as usize) & (PAGE_SIZE - 1);
             if p_off <= PAGE_SIZE - 2 {
                 let p_idx = (rel as usize) >> PAGE_SHIFT;
-                let probing = self.probing;
                 let page = self.ensure_page_loaded(p_idx).ok_or(())?;
-                if probing {
-                    return Ok(());
-                }
                 page[p_off..p_off + 2].copy_from_slice(&val.to_le_bytes());
-                self.mark_dirty(p_idx);
+                let m = (1u16 << (p_off >> 12)) | (1u16 << ((p_off + 1) >> 12));
+                self.mark_dirty_mask(p_idx, m);
                 return Ok(());
             }
         }
@@ -464,13 +493,10 @@ impl PagedMemory {
             let p_off = (rel as usize) & (PAGE_SIZE - 1);
             if p_off <= PAGE_SIZE - 4 {
                 let p_idx = (rel as usize) >> PAGE_SHIFT;
-                let probing = self.probing;
                 let page = self.ensure_page_loaded(p_idx).ok_or(())?;
-                if probing {
-                    return Ok(());
-                }
                 page[p_off..p_off + 4].copy_from_slice(&val.to_le_bytes());
-                self.mark_dirty(p_idx);
+                let m = (1u16 << (p_off >> 12)) | (1u16 << ((p_off + 3) >> 12));
+                self.mark_dirty_mask(p_idx, m);
                 return Ok(());
             }
         }
@@ -484,13 +510,10 @@ impl PagedMemory {
             let p_off = (rel as usize) & (PAGE_SIZE - 1);
             if p_off <= PAGE_SIZE - 8 {
                 let p_idx = (rel as usize) >> PAGE_SHIFT;
-                let probing = self.probing;
                 let page = self.ensure_page_loaded(p_idx).ok_or(())?;
-                if probing {
-                    return Ok(());
-                }
                 page[p_off..p_off + 8].copy_from_slice(&val.to_le_bytes());
-                self.mark_dirty(p_idx);
+                let m = (1u16 << (p_off >> 12)) | (1u16 << ((p_off + 7) >> 12));
+                self.mark_dirty_mask(p_idx, m);
                 return Ok(());
             }
         }
@@ -506,6 +529,7 @@ impl PagedMemory {
     pub fn clear_dirty(&mut self) {
         for &idx in &self.dirty_list {
             self.dirty_bits[idx as usize] = false;
+            self.subpage_dirty[idx as usize] = 0;
         }
         self.dirty_list.clear();
         self.write_epoch = self.write_epoch.wrapping_add(1);
@@ -545,8 +569,9 @@ impl PagedMemory {
         // resuming from a `ramRoot`), a non-resident page holds committed data, not zeros. Zero-filling
         // here wiped the whole 64 KiB page on the first fast-path store after a stateless resume.
         self.ensure_page_loaded(p_idx)?;
-        self.mark_dirty(p_idx);
-        let sub_off = (off & (PAGE_SIZE - 1)) & !0xfffusize;
+        let p_off = off & (PAGE_SIZE - 1);
+        self.mark_dirty_mask(p_idx, 1u16 << (p_off >> 12));
+        let sub_off = p_off & !0xfffusize;
         self.pages[p_idx].as_deref_mut().map(|p| unsafe { p.as_mut_ptr().add(sub_off) })
     }
 

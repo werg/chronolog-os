@@ -1399,7 +1399,7 @@ fn parse_brace_body(tokens: &[Token], pos: &mut usize) -> Option<Vec<Token>> {
 // --- Recursive-descent integer arithmetic for `$((...))` -----------------------------------------
 
 fn eval_arith<F: Fn(&str) -> String>(expr: &str, lookup: F) -> i64 {
-    let mut toks: Vec<String> = Vec::new();
+    let mut toks: Vec<&str> = Vec::with_capacity(16);
     let b = expr.as_bytes();
     let mut i = 0;
     while i < b.len() {
@@ -1407,13 +1407,13 @@ fn eval_arith<F: Fn(&str) -> String>(expr: &str, lookup: F) -> i64 {
         if i + 1 < b.len() {
             let two = &expr[i..i + 2];
             if matches!(two, "==" | "!=" | "<=" | ">=" | "&&" | "||") {
-                toks.push(two.to_string());
+                toks.push(two);
                 i += 2;
                 continue;
             }
         }
         if matches!(b[i], b'+' | b'-' | b'*' | b'/' | b'%' | b'(' | b')' | b'<' | b'>' | b'!') {
-            toks.push((b[i] as char).to_string());
+            toks.push(&expr[i..i + 1]);
             i += 1;
             continue;
         }
@@ -1422,11 +1422,11 @@ fn eval_arith<F: Fn(&str) -> String>(expr: &str, lookup: F) -> i64 {
             i += 1;
         }
         if i == start { i += 1; continue; }
-        toks.push(expr[start..i].to_string());
+        toks.push(&expr[start..i]);
     }
-    struct P<'a, F: Fn(&str) -> String> { t: Vec<String>, pos: usize, lookup: &'a F }
+    struct P<'a, F: Fn(&str) -> String> { t: Vec<&'a str>, pos: usize, lookup: &'a F }
     impl<'a, F: Fn(&str) -> String> P<'a, F> {
-        fn peek(&self) -> Option<&str> { self.t.get(self.pos).map(String::as_str) }
+        fn peek(&self) -> Option<&'a str> { self.t.get(self.pos).copied() }
         fn eat(&mut self, s: &str) -> bool { if self.peek() == Some(s) { self.pos += 1; true } else { false } }
         fn parse_or(&mut self) -> i64 {
             let mut v = self.parse_and();
@@ -1440,11 +1440,11 @@ fn eval_arith<F: Fn(&str) -> String>(expr: &str, lookup: F) -> i64 {
         }
         fn parse_cmp(&mut self) -> i64 {
             let mut v = self.parse_add();
-            while let Some(op) = self.peek().map(str::to_string) {
-                if !matches!(op.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=") { break; }
+            while let Some(op) = self.peek() {
+                if !matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=") { break; }
                 self.pos += 1;
                 let r = self.parse_add();
-                v = match op.as_str() {
+                v = match op {
                     "==" => i64::from(v == r),
                     "!=" => i64::from(v != r),
                     "<" => i64::from(v < r),
@@ -1484,14 +1484,14 @@ fn eval_arith<F: Fn(&str) -> String>(expr: &str, lookup: F) -> i64 {
                 self.eat(")");
                 return v;
             }
-            let Some(tok) = self.peek().map(str::to_string) else { return 0 };
+            let Some(tok) = self.peek() else { return 0 };
             self.pos += 1;
             if let Some(var) = tok.strip_prefix('$') {
                 (self.lookup)(var).trim().parse::<i64>().unwrap_or(0)
             } else if let Ok(n) = tok.parse::<i64>() {
                 n
             } else {
-                (self.lookup)(&tok).trim().parse::<i64>().unwrap_or(0)
+                (self.lookup)(tok).trim().parse::<i64>().unwrap_or(0)
             }
         }
     }

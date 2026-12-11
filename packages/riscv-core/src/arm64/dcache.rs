@@ -14,7 +14,7 @@
 //! the cache: `arm64-difftest` and the boot determinism tests check that.
 
 use super::exec::{add_with_carry32, add_with_carry64, addsub, decode_logical_imm, extend_reg, logic_flags, mask, shift_reg};
-use super::{host_load, host_store, perm_bit, sext, Acc, Arm64Machine, R, TLB_SIZE};
+use super::{host_load, host_store, sext, Arm64Machine, R, TLB_SIZE};
 
 /// 64 Ki entries x 24 B = 1.5 MiB: a 256 KiB direct-mapped code window (4x fewer conflict
 /// misses than 16 Ki on a Linux boot; a hashed index measured worse).
@@ -86,6 +86,11 @@ pub(super) enum Op {
     LdStReg,
     /// LDP/STP/LDPSW (GPR). a: bytes; b: kind (0 store, 1 load, 2 ldpsw); c: wb; imm: offset
     LdStPair,
+    /// LDR/STR (FP/SIMD) immediate: unsigned offset, unscaled, pre/post-index.
+    /// a: bytes (1..16); b: is_load (0 store, 1 load); c: wb (0 none, 1 post, 2 pre); imm: offset
+    FpLdSt,
+    /// LDP/STP (FP/SIMD) S/D/Q. a: bytes (4/8/16); b: is_load (0 store, 1 load); c: wb; rm: rt2; imm: offset
+    FpLdStPair,
     /// EXTR (and ROR immediate). a: sf; b: lsb
     Extr,
     /// Data processing (1 source: RBIT/REV*/CLZ/CLS). a: sf; b: opcode
@@ -312,96 +317,151 @@ pub(super) fn decode(inst: u32) -> DEntry {
                 }
             }
         }
-        // Loads and stores (general registers only; SIMD&FP use the generic path)
-        0b0100 | 0b0110 | 0b1100 | 0b1110 if (inst >> 26) & 1 == 0 => match (inst >> 27) & 7 {
-            0b111 => {
-                let size = inst >> 30;
-                let opc = (inst >> 22) & 3;
-                let bytes = 1u8 << size;
-                if (inst >> 24) & 1 == 0 && (inst >> 21) & 1 != 0 && (inst >> 10) & 3 == 0 {
-                    // LSE atomics (bits 23:22 are acquire/release, not a load/store opc)
-                    let o3 = (inst >> 15) & 1;
-                    let aopc = (inst >> 12) & 7;
-                    if !(o3 == 1 && aopc != 0) {
-                        d.op = Op::Atomic;
+        // Loads and stores (GPR + FP/SIMD single & pair)
+        0b0100 | 0b0110 | 0b1100 | 0b1110 => {
+            let is_fp = (inst >> 26) & 1 != 0;
+            if is_fp {
+                match (inst >> 27) & 7 {
+                    0b111 => {
+                        let size = inst >> 30;
+                        let opc = (inst >> 22) & 3;
+                        let (bytes, scale) = if (opc & 2) != 0 {
+                            if size != 0 {
+                                return d;
+                            }
+                            (16u8, 4u32)
+                        } else {
+                            (1u8 << size, size)
+                        };
                         d.a = bytes;
-                        d.b = (aopc as u8) | ((o3 as u8) << 3);
+                        d.b = (opc & 1) as u8;
+                        if (inst >> 24) & 1 != 0 {
+                            d.op = Op::FpLdSt;
+                            d.imm = (((inst >> 10) & 0xfff) as u64) << scale;
+                        } else if (inst >> 21) & 1 == 0 {
+                            let imm9 = sext(((inst >> 12) & 0x1ff) as u64, 9);
+                            d.imm = imm9;
+                            d.c = match (inst >> 10) & 3 {
+                                0 => 0,
+                                1 => 1,
+                                3 => 2,
+                                _ => return d,
+                            };
+                            d.op = Op::FpLdSt;
+                        }
                     }
-                    return d;
-                }
-                let kind = match opc {
-                    0 => 0,
-                    1 => 1,
-                    2 if size != 3 => 2,
-                    3 if size < 2 => 3,
-                    _ => return d, // PRFM / unallocated
-                };
-                d.a = bytes;
-                d.b = kind;
-                if (inst >> 24) & 1 != 0 {
-                    d.op = Op::LdSt;
-                    d.imm = (((inst >> 10) & 0xfff) as u64) << size;
-                } else if (inst >> 21) & 1 == 0 {
-                    let imm9 = sext(((inst >> 12) & 0x1ff) as u64, 9);
-                    d.imm = imm9;
-                    d.c = match (inst >> 10) & 3 {
-                        0 => 0,
-                        1 => 1,
-                        3 => 2,
-                        _ => return d, // LDTR/STTR: unprivileged, generic path
-                    };
-                    d.op = Op::LdSt;
-                } else if (inst >> 10) & 3 == 2 {
-                    let option = (inst >> 13) & 7;
-                    if option & 2 == 0 {
-                        return d;
-                    }
-                    d.op = Op::LdStReg;
-                    d.c = (option as u8) | ((((inst >> 12) & 1) as u8) << 3);
-                }
-            }
-            0b001 if (inst >> 24) & 7 == 0 => {
-                let size = inst >> 30;
-                let bytes = 1u8 << size;
-                match ((inst >> 23) & 1, (inst >> 21) & 1) {
-                    (1, 1) => {
-                        d.op = Op::Cas;
-                        d.a = bytes;
-                    }
-                    (1, 0) => {
-                        // LDAR / STLR / LDLAR / STLLR: ordinary single-copy accesses on this core
-                        d.op = Op::LdSt;
+                    0b101 => {
+                        let opc = inst >> 30;
+                        if opc == 3 {
+                            return d;
+                        }
+                        let ty = (inst >> 23) & 3;
+                        let bytes = 4u8 << opc;
+                        d.op = Op::FpLdStPair;
                         d.a = bytes;
                         d.b = ((inst >> 22) & 1) as u8;
-                        d.c = 0;
-                        d.imm = 0;
+                        d.c = match ty {
+                            1 => 1,
+                            3 => 2,
+                            _ => 0,
+                        };
+                        d.rm = ((inst >> 10) & 31) as u8;
+                        d.imm = sext(((inst >> 15) & 0x7f) as u64, 7).wrapping_mul(bytes as u64);
+                    }
+                    _ => {}
+                }
+            } else {
+                match (inst >> 27) & 7 {
+                    0b111 => {
+                        let size = inst >> 30;
+                        let opc = (inst >> 22) & 3;
+                        let bytes = 1u8 << size;
+                        if (inst >> 24) & 1 == 0 && (inst >> 21) & 1 != 0 && (inst >> 10) & 3 == 0 {
+                            // LSE atomics (bits 23:22 are acquire/release, not a load/store opc)
+                            let o3 = (inst >> 15) & 1;
+                            let aopc = (inst >> 12) & 7;
+                            if !(o3 == 1 && aopc != 0) {
+                                d.op = Op::Atomic;
+                                d.a = bytes;
+                                d.b = (aopc as u8) | ((o3 as u8) << 3);
+                            }
+                            return d;
+                        }
+                        let kind = match opc {
+                            0 => 0,
+                            1 => 1,
+                            2 if size != 3 => 2,
+                            3 if size < 2 => 3,
+                            _ => return d, // PRFM / unallocated
+                        };
+                        d.a = bytes;
+                        d.b = kind;
+                        if (inst >> 24) & 1 != 0 {
+                            d.op = Op::LdSt;
+                            d.imm = (((inst >> 10) & 0xfff) as u64) << size;
+                        } else if (inst >> 21) & 1 == 0 {
+                            let imm9 = sext(((inst >> 12) & 0x1ff) as u64, 9);
+                            d.imm = imm9;
+                            d.c = match (inst >> 10) & 3 {
+                                0 => 0,
+                                1 => 1,
+                                3 => 2,
+                                _ => return d, // LDTR/STTR: unprivileged, generic path
+                            };
+                            d.op = Op::LdSt;
+                        } else if (inst >> 10) & 3 == 2 {
+                            let option = (inst >> 13) & 7;
+                            if option & 2 == 0 {
+                                return d;
+                            }
+                            d.op = Op::LdStReg;
+                            d.c = (option as u8) | ((((inst >> 12) & 1) as u8) << 3);
+                        }
+                    }
+                    0b001 if (inst >> 24) & 7 == 0 => {
+                        let size = inst >> 30;
+                        let bytes = 1u8 << size;
+                        match ((inst >> 23) & 1, (inst >> 21) & 1) {
+                            (1, 1) => {
+                                d.op = Op::Cas;
+                                d.a = bytes;
+                            }
+                            (1, 0) => {
+                                // LDAR / STLR / LDLAR / STLLR: ordinary single-copy accesses on this core
+                                d.op = Op::LdSt;
+                                d.a = bytes;
+                                d.b = ((inst >> 22) & 1) as u8;
+                                d.c = 0;
+                                d.imm = 0;
+                            }
+                            _ => {}
+                        }
+                    }
+                    0b101 => {
+                        let opc = inst >> 30;
+                        let ty = (inst >> 23) & 3;
+                        let load = (inst >> 22) & 1 != 0;
+                        let (bytes, kind) = match opc {
+                            0 => (4u8, load as u8),
+                            1 if load => (4, 2),
+                            2 => (8, load as u8),
+                            _ => return d,
+                        };
+                        d.op = Op::LdStPair;
+                        d.a = bytes;
+                        d.b = kind;
+                        d.c = match ty {
+                            1 => 1,
+                            3 => 2,
+                            _ => 0,
+                        };
+                        d.rm = ((inst >> 10) & 31) as u8; // rt2
+                        d.imm = sext(((inst >> 15) & 0x7f) as u64, 7).wrapping_mul(bytes as u64);
                     }
                     _ => {}
                 }
             }
-            0b101 => {
-                let opc = inst >> 30;
-                let ty = (inst >> 23) & 3;
-                let load = (inst >> 22) & 1 != 0;
-                let (bytes, kind) = match opc {
-                    0 => (4u8, load as u8),
-                    1 if load => (4, 2),
-                    2 => (8, load as u8),
-                    _ => return d,
-                };
-                d.op = Op::LdStPair;
-                d.a = bytes;
-                d.b = kind;
-                d.c = match ty {
-                    1 => 1,
-                    3 => 2,
-                    _ => 0,
-                };
-                d.rm = ((inst >> 10) & 31) as u8; // rt2
-                d.imm = sext(((inst >> 15) & 0x7f) as u64, 7).wrapping_mul(bytes as u64);
-            }
-            _ => {}
-        },
+        }
         0b0111 | 0b1111 => {
             d.op = Op::SimdFp;
         }
@@ -411,49 +471,33 @@ pub(super) fn decode(inst: u32) -> DEntry {
 }
 
 impl Arm64Machine {
-    /// Host pointer for a `size`-byte read at `va` if it is a RAM/TLB hit within one page, else null.
+    /// Host pointer for a `size`-byte read at `va` if it is a RAM/FastTLB hit within one page, else null.
     #[inline(always)]
     fn fast_rd(&self, va: u64, size: usize) -> *const u8 {
         let off = (va & 0xfff) as usize;
         if off + size > 0x1000 {
             return core::ptr::null();
         }
-        if !self.mmu_on() {
-            return self
-                .mem
-                .subpage_ptr_read(va)
-                .map_or(core::ptr::null(), |p| unsafe { p.add(off) });
-        }
-        let tva = if (self.tcr & (3 << 37)) != 0 { self.tbi_strip(va) } else { va };
-        let vpn = tva >> 12;
-        let e = &self.tlb[(vpn as usize) & (TLB_SIZE - 1)];
-        if e.gen == self.tlb_gen && e.vpn == vpn && (e.perms & perm_bit(Acc::Read, self.el)) != 0 && e.rd_epoch == self.mem.write_epoch && !e.rd.is_null() {
-            // SAFETY: epoch-validated pointer to a resident 4 KiB RAM page (see `TlbEntry`).
-            unsafe { e.rd.add(off) }
+        let vpn = va >> 12;
+        let ent = self.fast_tlb_read[(vpn as usize) & (TLB_SIZE - 1)];
+        if ent.vpn == vpn && ent.tag == self.fast_tag() {
+            unsafe { (ent.host_ptr as *const u8).add(off) }
         } else {
             core::ptr::null()
         }
     }
 
-    /// Host pointer for a `size`-byte write at `va` if it is a RAM/TLB hit within one page, else null.
+    /// Host pointer for a `size`-byte write at `va` if it is a RAM/FastTLB hit within one page, else null.
     #[inline(always)]
     fn fast_wr(&mut self, va: u64, size: usize) -> *mut u8 {
         let off = (va & 0xfff) as usize;
         if off + size > 0x1000 {
             return core::ptr::null_mut();
         }
-        if !self.mmu_on() {
-            return self
-                .mem
-                .subpage_ptr_write(va)
-                .map_or(core::ptr::null_mut(), |p| unsafe { p.add(off) });
-        }
-        let tva = if (self.tcr & (3 << 37)) != 0 { self.tbi_strip(va) } else { va };
-        let vpn = tva >> 12;
-        let e = &self.tlb[(vpn as usize) & (TLB_SIZE - 1)];
-        if e.gen == self.tlb_gen && e.vpn == vpn && (e.perms & perm_bit(Acc::Write, self.el)) != 0 && e.wr_epoch == self.mem.write_epoch && !e.wr.is_null() {
-            // SAFETY: as above; the page was marked dirty when this pointer was cached this epoch.
-            unsafe { e.wr.add(off) }
+        let vpn = va >> 12;
+        let ent = self.fast_tlb_write[(vpn as usize) & (TLB_SIZE - 1)];
+        if ent.vpn == vpn && ent.tag == self.fast_tag() {
+            unsafe { ent.host_ptr.add(off) }
         } else {
             core::ptr::null_mut()
         }
@@ -740,6 +784,93 @@ impl Arm64Machine {
                     let (a, b) = if d.b == 2 { (sext(a, 32), sext(b, 32)) } else { (a, b) };
                     self.wx(rd, a);
                     self.wx(rm, b);
+                }
+                match d.c {
+                    1 => self.x[rn as usize] = base.wrapping_add(d.imm),
+                    2 => self.x[rn as usize] = addr,
+                    _ => {}
+                }
+            }
+            Op::FpLdSt => {
+                self.check_fp()?;
+                let base = self.xsp(rn);
+                let addr = if d.c == 1 { base } else { base.wrapping_add(d.imm) };
+                let bytes = d.a as usize;
+                if d.b == 0 {
+                    let p = self.fast_wr(addr, bytes);
+                    if p.is_null() {
+                        return self.exec_fallback(inst, pc);
+                    }
+                    let v = self.v[rd as usize];
+                    unsafe {
+                        if bytes == 16 {
+                            host_store(p, 8, v as u64);
+                            host_store(p.add(8), 8, (v >> 64) as u64);
+                        } else {
+                            host_store(p, bytes, v as u64);
+                        }
+                    }
+                } else {
+                    let p = self.fast_rd(addr, bytes);
+                    if p.is_null() {
+                        return self.exec_fallback(inst, pc);
+                    }
+                    let v = unsafe {
+                        if bytes == 16 {
+                            let lo = host_load(p, 8) as u128;
+                            let hi = host_load(p.add(8), 8) as u128;
+                            lo | (hi << 64)
+                        } else {
+                            host_load(p, bytes) as u128
+                        }
+                    };
+                    self.v[rd as usize] = v;
+                }
+                match d.c {
+                    1 => self.x[rn as usize] = base.wrapping_add(d.imm),
+                    2 => self.x[rn as usize] = addr,
+                    _ => {}
+                }
+            }
+            Op::FpLdStPair => {
+                self.check_fp()?;
+                let base = self.xsp(rn);
+                let addr = if d.c == 1 { base } else { base.wrapping_add(d.imm) };
+                let bytes = d.a as usize;
+                if d.b == 0 {
+                    let p = self.fast_wr(addr, 2 * bytes);
+                    if p.is_null() {
+                        return self.exec_fallback(inst, pc);
+                    }
+                    let a = self.v[rd as usize];
+                    let b = self.v[rm as usize];
+                    unsafe {
+                        if bytes == 16 {
+                            host_store(p, 8, a as u64);
+                            host_store(p.add(8), 8, (a >> 64) as u64);
+                            host_store(p.add(16), 8, b as u64);
+                            host_store(p.add(24), 8, (b >> 64) as u64);
+                        } else {
+                            host_store(p, bytes, a as u64);
+                            host_store(p.add(bytes), bytes, b as u64);
+                        }
+                    }
+                } else {
+                    let p = self.fast_rd(addr, 2 * bytes);
+                    if p.is_null() {
+                        return self.exec_fallback(inst, pc);
+                    }
+                    let (a, b) = unsafe {
+                        if bytes == 16 {
+                            let a = (host_load(p, 8) as u128) | ((host_load(p.add(8), 8) as u128) << 64);
+                            let b = (host_load(p.add(16), 8) as u128) | ((host_load(p.add(24), 8) as u128) << 64);
+                            (a, b)
+                        } else {
+                            (host_load(p, bytes) as u128, host_load(p.add(bytes), bytes) as u128)
+                        }
+                    };
+                    self.v[rd as usize] = a;
+                    self.v[rm as usize] = b;
                 }
                 match d.c {
                     1 => self.x[rn as usize] = base.wrapping_add(d.imm),

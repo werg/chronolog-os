@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 napi = { version = "2.16.17", default-features = false, features = ["napi8"] }
 napi-derive = "2.16.13"
 sha2 = "0.10.9"
-wasmtime = { version = "42.0", default-features = false, features = ["std", "runtime", "cranelift", "cache", "gc", "gc-drc"] }
+wasmtime = { version = "42.0", default-features = false, features = ["std", "runtime", "cranelift", "cache", "gc", "gc-drc", "pooling-allocator"] }
 
 [profile.release]
 debug = false

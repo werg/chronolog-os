@@ -17,11 +17,13 @@ pub mod fdt;
 pub mod gic;
 mod dcache;
 mod exec;
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+mod jit;
 mod simd;
 mod softfp;
 pub mod snapshot;
 
-use crate::cpu::StopReason;
+use crate::cpu::{FastTlbEntry, StopReason};
 use crate::devices::{Uart16550, VmGenIdAndRng, IRQ_UART, IRQ_VMGENID, TEST_FINISHER_BASE, UART_BASE, VMGENID_BASE};
 use crate::memory::{PagedMemory, RAM_BASE};
 use crate::virtio::{
@@ -208,6 +210,11 @@ pub struct Arm64Machine {
     pub wfi: bool,
 
     tlb: Box<[TlbEntry; TLB_SIZE]>,
+    fast_tlb_read: Box<[FastTlbEntry; TLB_SIZE]>,
+    fast_tlb_write: Box<[FastTlbEntry; TLB_SIZE]>,
+    exec_page_bits: Vec<u64>,
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    jit: Option<jit::Arm64JitEngine>,
     /// Decoded-instruction cache (derived state: never serialized, validated by instruction word).
     dcache: Box<[dcache::DEntry; dcache::DC_SIZE]>,
     /// Set when an instruction went through the generic `exec` path (which may change translation,
@@ -292,6 +299,11 @@ impl Arm64Machine {
             halted: None,
             wfi: false,
             tlb: Box::new([TlbEntry::default(); TLB_SIZE]),
+            fast_tlb_read: Box::new([FastTlbEntry::default(); TLB_SIZE]),
+            fast_tlb_write: Box::new([FastTlbEntry::default(); TLB_SIZE]),
+            exec_page_bits: vec![0u64; ((ram_size as usize) >> 12).div_ceil(64)],
+            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+            jit: None,
             dcache: vec![dcache::DEntry::EMPTY; dcache::DC_SIZE].into_boxed_slice().try_into().expect("DC_SIZE"),
             fast_break: false,
             tlb_gen: 1,
@@ -582,11 +594,59 @@ impl Arm64Machine {
     // MMU
     // ------------------------------------------------------------------------------------------
 
+    #[inline(always)]
+    pub(crate) fn fast_tag(&self) -> u64 {
+        ((self.mem.write_epoch as u64) << 32)
+            | (((self.tlb_gen & 0x00ff_ffff) as u64) << 8)
+            | ((self.el as u64) << 2)
+            | ((self.mmu_on() as u64) << 1)
+            | 1
+    }
+
+    #[inline(always)]
+    fn is_exec_page(&self, paddr: u64) -> bool {
+        if paddr >= RAM_BASE {
+            let pfn = ((paddr - RAM_BASE) >> 12) as usize;
+            let word = pfn >> 6;
+            if word < self.exec_page_bits.len() {
+                return (self.exec_page_bits[word] & (1u64 << (pfn & 63))) != 0;
+            }
+        }
+        false
+    }
+
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    #[inline(always)]
+    fn mark_exec_page(&mut self, paddr: u64) {
+        if paddr >= RAM_BASE {
+            let pfn = ((paddr - RAM_BASE) >> 12) as usize;
+            let word = pfn >> 6;
+            if word < self.exec_page_bits.len() {
+                let mask = 1u64 << (pfn & 63);
+                if (self.exec_page_bits[word] & mask) == 0 {
+                    self.exec_page_bits[word] |= mask;
+                    self.mem.write_epoch = self.mem.write_epoch.wrapping_add(1);
+                }
+            }
+        }
+    }
+
+    #[cold]
+    fn invalidate_jit(&mut self) {
+        self.exec_page_bits.fill(0);
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        if let Some(ref mut j) = self.jit {
+            j.invalidate_code();
+        }
+    }
+
     #[inline]
     pub fn flush_tlb(&mut self) {
         self.tlb_gen = self.tlb_gen.wrapping_add(1);
-        if self.tlb_gen == 0 {
+        if (self.tlb_gen & 0x00ff_ffff) == 0 {
             self.tlb.fill(TlbEntry::default());
+            self.fast_tlb_read.fill(FastTlbEntry::default());
+            self.fast_tlb_write.fill(FastTlbEntry::default());
             self.tlb_gen = 1;
         }
         self.fetch_gen = 0;
@@ -597,6 +657,12 @@ impl Arm64Machine {
         let slot = (vpn as usize) & (TLB_SIZE - 1);
         if self.tlb[slot].vpn == vpn {
             self.tlb[slot].gen = 0;
+        }
+        if self.fast_tlb_read[slot].vpn == vpn {
+            self.fast_tlb_read[slot].tag = 0;
+        }
+        if self.fast_tlb_write[slot].vpn == vpn {
+            self.fast_tlb_write[slot].tag = 0;
         }
         self.fetch_gen = 0;
     }
@@ -777,6 +843,9 @@ impl Arm64Machine {
     pub(crate) fn bus_write(&mut self, pa: u64, size: usize, val: u64) -> Result<(), ()> {
         let rel = pa.wrapping_sub(RAM_BASE);
         if rel < self.mem.ram_size {
+            if self.is_exec_page(pa) {
+                self.invalidate_jit();
+            }
             return match size {
                 1 => self.mem.write_u8(pa, val as u8),
                 2 => self.mem.write_u16(pa, val as u16),
@@ -921,21 +990,15 @@ impl Arm64Machine {
 
     #[inline(always)]
     pub(crate) fn vread(&mut self, va: u64, size: usize, el: u8) -> R<u64> {
-        if (va & 0xfff) as usize + size <= 0x1000 {
-            if self.mmu_on() {
-                let tva = self.tbi_strip(va);
-                let vpn = tva >> 12;
-                let e = &self.tlb[(vpn as usize) & (TLB_SIZE - 1)];
-                if e.gen == self.tlb_gen
-                    && e.vpn == vpn
-                    && (e.perms & perm_bit(Acc::Read, el)) != 0
-                    && e.rd_epoch == self.mem.write_epoch
-                    && !e.rd.is_null()
-                {
-                    // SAFETY: see `TlbEntry` (epoch-validated pointer to a resident 4 KiB RAM page).
-                    return Ok(unsafe { host_load(e.rd.add((va & 0xfff) as usize), size) });
-                }
+        if (va & 0xfff) as usize + size <= 0x1000 && el == self.el {
+            let vpn = va >> 12;
+            let ent = self.fast_tlb_read[(vpn as usize) & (TLB_SIZE - 1)];
+            if ent.vpn == vpn && ent.tag == self.fast_tag() {
+                return Ok(unsafe { host_load((ent.host_ptr as *const u8).add((va & 0xfff) as usize), size) });
             }
+            return self.vread_slow(va, size, el);
+        }
+        if (va & 0xfff) as usize + size <= 0x1000 {
             return self.vread_slow(va, size, el);
         }
         self.vread_cross(va, size, el)
@@ -945,14 +1008,36 @@ impl Arm64Machine {
     fn vread_slow(&mut self, va: u64, size: usize, el: u8) -> R<u64> {
         let pa = self.translate(va, Acc::Read, el)?;
         let v = self.bus_read(pa, size).map_err(|_| Exc::dabt(va, 0x10, false))?;
-        if self.mmu_on() {
-            let vpn = self.tbi_strip(va) >> 12;
-            let epoch = self.mem.write_epoch;
-            let ptr = self.mem.subpage_ptr_read(pa).unwrap_or(core::ptr::null());
-            let e = &mut self.tlb[(vpn as usize) & (TLB_SIZE - 1)];
-            if e.vpn == vpn && e.gen == self.tlb_gen {
-                e.rd = ptr;
-                e.rd_epoch = epoch;
+        if el == self.el && pa.wrapping_sub(RAM_BASE) < self.mem.ram_size {
+            if let Some(ptr) = self.mem.subpage_ptr_read(pa) {
+                if self.mmu_on() {
+                    let tva = self.tbi_strip(va);
+                    let vpn = tva >> 12;
+                    let slot = (vpn as usize) & (TLB_SIZE - 1);
+                    let epoch = self.mem.write_epoch;
+                    let e = &mut self.tlb[slot];
+                    if e.vpn == vpn && e.gen == self.tlb_gen {
+                        e.rd = ptr;
+                        e.rd_epoch = epoch;
+                        if tva == va {
+                            self.fast_tlb_read[slot] = FastTlbEntry {
+                                vpn,
+                                tag: self.fast_tag(),
+                                host_ptr: ptr as *mut u8,
+                                _pad: 0,
+                            };
+                        }
+                    }
+                } else {
+                    let vpn = va >> 12;
+                    let slot = (vpn as usize) & (TLB_SIZE - 1);
+                    self.fast_tlb_read[slot] = FastTlbEntry {
+                        vpn,
+                        tag: self.fast_tag(),
+                        host_ptr: ptr as *mut u8,
+                        _pad: 0,
+                    };
+                }
             }
         }
         Ok(v)
@@ -972,22 +1057,16 @@ impl Arm64Machine {
 
     #[inline(always)]
     pub(crate) fn vwrite(&mut self, va: u64, size: usize, val: u64, el: u8) -> R<()> {
-        if (va & 0xfff) as usize + size <= 0x1000 {
-            if self.mmu_on() {
-                let tva = self.tbi_strip(va);
-                let vpn = tva >> 12;
-                let e = &self.tlb[(vpn as usize) & (TLB_SIZE - 1)];
-                if e.gen == self.tlb_gen
-                    && e.vpn == vpn
-                    && (e.perms & perm_bit(Acc::Write, el)) != 0
-                    && e.wr_epoch == self.mem.write_epoch
-                    && !e.wr.is_null()
-                {
-                    // SAFETY: see `TlbEntry` (page already marked dirty this epoch).
-                    unsafe { host_store(e.wr.add((va & 0xfff) as usize), size, val) };
-                    return Ok(());
-                }
+        if (va & 0xfff) as usize + size <= 0x1000 && el == self.el {
+            let vpn = va >> 12;
+            let ent = self.fast_tlb_write[(vpn as usize) & (TLB_SIZE - 1)];
+            if ent.vpn == vpn && ent.tag == self.fast_tag() {
+                unsafe { host_store(ent.host_ptr.add((va & 0xfff) as usize), size, val) };
+                return Ok(());
             }
+            return self.vwrite_slow(va, size, val, el);
+        }
+        if (va & 0xfff) as usize + size <= 0x1000 {
             return self.vwrite_slow(va, size, val, el);
         }
         self.vwrite_cross(va, size, val, el)
@@ -997,17 +1076,33 @@ impl Arm64Machine {
     fn vwrite_slow(&mut self, va: u64, size: usize, val: u64, el: u8) -> R<()> {
         let pa = self.translate(va, Acc::Write, el)?;
         self.bus_write(pa, size, val).map_err(|_| Exc::dabt(va, 0x10, true))?;
-        if self.mmu_on() && pa.wrapping_sub(RAM_BASE) < self.mem.ram_size {
-            let vpn = self.tbi_strip(va) >> 12;
-            let ptr = self.mem.subpage_ptr_write(pa).unwrap_or(core::ptr::null_mut());
-            let epoch = self.mem.write_epoch;
-            let e = &mut self.tlb[(vpn as usize) & (TLB_SIZE - 1)];
-            if e.vpn == vpn && e.gen == self.tlb_gen {
-                e.wr = ptr;
-                e.wr_epoch = epoch;
-                // A write may have just allocated this page: refresh the read pointer too.
-                e.rd = ptr;
-                e.rd_epoch = epoch;
+        if el == self.el && pa.wrapping_sub(RAM_BASE) < self.mem.ram_size && !self.is_exec_page(pa) {
+            if let Some(ptr) = self.mem.subpage_ptr_write(pa) {
+                let tag = self.fast_tag();
+                if self.mmu_on() {
+                    let tva = self.tbi_strip(va);
+                    let vpn = tva >> 12;
+                    let slot = (vpn as usize) & (TLB_SIZE - 1);
+                    let epoch = self.mem.write_epoch;
+                    let e = &mut self.tlb[slot];
+                    if e.vpn == vpn && e.gen == self.tlb_gen {
+                        e.wr = ptr;
+                        e.wr_epoch = epoch;
+                        e.rd = ptr;
+                        e.rd_epoch = epoch;
+                        if tva == va {
+                            let fe = FastTlbEntry { vpn, tag, host_ptr: ptr, _pad: 0 };
+                            self.fast_tlb_write[slot] = fe;
+                            self.fast_tlb_read[slot] = fe;
+                        }
+                    }
+                } else {
+                    let vpn = va >> 12;
+                    let slot = (vpn as usize) & (TLB_SIZE - 1);
+                    let fe = FastTlbEntry { vpn, tag, host_ptr: ptr, _pad: 0 };
+                    self.fast_tlb_write[slot] = fe;
+                    self.fast_tlb_read[slot] = fe;
+                }
             }
         }
         Ok(())
@@ -1114,6 +1209,8 @@ impl Arm64Machine {
             return s;
         }
         let mut budget = max_insns;
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        let mut try_jit_pc: u64 = u64::MAX;
         while budget > 0 {
             if self.irq_check_needed || self.cnt >= self.next_timer_deadline {
                 self.irq_check_needed = false;
@@ -1157,7 +1254,96 @@ impl Arm64Machine {
             } else {
                 core::ptr::null()
             };
+
+            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+            if !host.is_null() && limit >= 2 {
+                let paddr = (self.fetch_ppn << 12) | (pc & 0xfff);
+                let el = self.el;
+                let existing = self.jit.as_ref().and_then(|j| j.lookup(pc, paddr, el));
+                let jit_entry = match existing {
+                    Some(slot) if slot != u32::MAX => self.jit.as_ref().and_then(|j| j.get(slot)),
+                    None if pc == try_jit_pc => {
+                        try_jit_pc = u64::MAX;
+                        let region = self.collect_superblock(pc, host);
+                        let eng = self.jit.get_or_insert_with(jit::Arm64JitEngine::new);
+                        if eng.is_enabled() && !region.is_empty() {
+                            let slot = eng.compile_superblock(&region, paddr, el);
+                            let entry = eng.get(slot);
+                            if entry.is_some() {
+                                self.mark_exec_page(paddr);
+                            }
+                            entry
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                if pc == try_jit_pc {
+                    try_jit_pc = u64::MAX;
+                }
+                if let Some((cur_fn, entry_len)) = jit_entry {
+                    if limit >= entry_len as u64 {
+                        let fast_tag = self.fast_tag();
+                        let machine_ptr = self as *mut Arm64Machine;
+                        let mut st = jit::Arm64JitState {
+                            x_ptr: unsafe { (*machine_ptr).x.as_mut_ptr() },
+                            pc: unsafe { (*machine_ptr).pc },
+                            nzcv: unsafe { (*machine_ptr).nzcv as u64 },
+                            fast_read_tlb: unsafe { (*machine_ptr).fast_tlb_read.as_ptr() },
+                            fast_write_tlb: unsafe { (*machine_ptr).fast_tlb_write.as_ptr() },
+                            fast_tag,
+                            machine_ptr: machine_ptr as *mut core::ffi::c_void,
+                        };
+                        let raw_ret = unsafe { cur_fn(&mut st, limit) };
+                        let did_bail = (raw_ret & (1u64 << 63)) != 0;
+                        let executed = raw_ret & !(1u64 << 63);
+                        self.pc = st.pc;
+                        self.nzcv = st.nzcv as u32;
+                        if executed > 0 {
+                            self.cnt = self.cnt.wrapping_add(executed);
+                            self.instret = self.instret.wrapping_add(executed);
+                            budget -= executed;
+                        }
+                        if !did_bail {
+                            continue;
+                        }
+                        if budget == 0 {
+                            break;
+                        }
+                        // Bailed on a specific instruction at `self.pc`: execute it once via canonical path
+                        let bpc = self.pc;
+                        let binst = match self.fetch(bpc) {
+                            Ok(w) => w,
+                            Err(e) => {
+                                self.raise_sync(e, bpc);
+                                budget -= 1;
+                                continue;
+                            }
+                        };
+                        self.cnt = self.cnt.wrapping_add(1);
+                        self.instret = self.instret.wrapping_add(1);
+                        if let Err(e) = self.exec(binst, bpc) {
+                            self.raise_sync(e, bpc);
+                        }
+                        budget -= 1;
+                        if self.need_stop_check {
+                            self.need_stop_check = false;
+                            if let Some(s) = self.pre_stop() {
+                                return s;
+                            }
+                            if self.wfi {
+                                self.irq_check_needed = true;
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+
             let (mut pc, mut inst, mut n, mut synced) = (pc, inst, 0u64, 0u64);
+            #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+            let mut back_edges: u32 = 0;
             let dcache_ptr = self.dcache.as_ptr();
             loop {
                 n += 1;
@@ -1194,6 +1380,14 @@ impl Arm64Machine {
                 let npc = self.pc;
                 if (npc & !0xfff) != page || (npc & 3) != 0 {
                     break;
+                }
+                #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+                if npc <= pc {
+                    back_edges += 1;
+                    if back_edges == 512 {
+                        try_jit_pc = npc;
+                        break;
+                    }
                 }
                 pc = npc;
                 // SAFETY: `host` is this page's pointer, validated above for the current TLB
@@ -1263,6 +1457,182 @@ impl Arm64Machine {
             self.need_stop_check = true;
         }
     }
+
+    #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+    fn collect_superblock(&self, entry_pc: u64, host_page: *const u8) -> Vec<jit::Arm64RegionBlock> {
+        use std::collections::{HashSet, VecDeque};
+        let start_vpn = entry_pc >> 12;
+        let mut seen = HashSet::with_capacity(jit::MAX_SUPERBLOCK_BLOCKS);
+        let mut queue = VecDeque::with_capacity(jit::MAX_SUPERBLOCK_BLOCKS);
+        let mut out = Vec::with_capacity(jit::MAX_SUPERBLOCK_BLOCKS);
+        seen.insert(entry_pc);
+        queue.push_back(entry_pc);
+
+        while let Some(blk_pc) = queue.pop_front() {
+            if out.len() >= jit::MAX_SUPERBLOCK_BLOCKS {
+                break;
+            }
+            if (blk_pc & 3) != 0 || (blk_pc >> 12) != start_vpn {
+                continue;
+            }
+            let mut ops = Vec::with_capacity(16);
+            let mut cur_pc = blk_pc;
+            let mut succs: [Option<u64>; 2] = [None, None];
+            while ops.len() < jit::MAX_BLOCK_INSNS && (cur_pc >> 12) == start_vpn {
+                let word = unsafe { host_load(host_page.add((cur_pc & 0xfff) as usize), 4) } as u32;
+                let d = dcache::decode(word);
+                if !jit::is_jittable_op(&d) {
+                    break;
+                }
+                let term = jit::is_terminator(d.op);
+                ops.push(d);
+                if term {
+                    match d.op {
+                        dcache::Op::B => {
+                            succs[0] = Some(cur_pc.wrapping_add(d.imm));
+                        }
+                        dcache::Op::BCond | dcache::Op::Cbz | dcache::Op::Tbz => {
+                            succs[0] = Some(cur_pc.wrapping_add(d.imm));
+                            succs[1] = Some(cur_pc.wrapping_add(4));
+                        }
+                        _ => {}
+                    }
+                    break;
+                }
+                cur_pc = cur_pc.wrapping_add(4);
+            }
+            if ops.is_empty() {
+                continue;
+            }
+            out.push(jit::Arm64RegionBlock { pc: blk_pc, ops });
+            for s in succs.into_iter().flatten() {
+                if (s >> 12) == start_vpn
+                    && seen.len() < jit::MAX_SUPERBLOCK_BLOCKS
+                    && seen.insert(s)
+                {
+                    queue.push_back(s);
+                }
+            }
+        }
+        out
+    }
+}
+
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+pub(crate) unsafe extern "C" fn arm64_jit_refill_read(
+    machine_ptr: *mut core::ffi::c_void,
+    va: u64,
+) -> *const u8 {
+    let m = unsafe { &mut *(machine_ptr as *mut Arm64Machine) };
+    let el = m.el;
+    let pa = match m.translate(va, Acc::Read, el) {
+        Ok(p) => p,
+        Err(_) => {
+            m.mem.missing = None;
+            return core::ptr::null();
+        }
+    };
+    let page_pa = pa & !0xfff;
+    if !m.mem.in_ram(page_pa, 0x1000) {
+        return core::ptr::null();
+    }
+    let ptr = match m.mem.subpage_ptr_read(page_pa) {
+        Some(p) => p,
+        None => {
+            if m.mem.paged() {
+                if m.mem.read_u8(page_pa).is_err() {
+                    m.mem.missing = None;
+                    return core::ptr::null();
+                }
+                match m.mem.subpage_ptr_read(page_pa) {
+                    Some(p) => p,
+                    None => return core::ptr::null(),
+                }
+            } else {
+                return core::ptr::null();
+            }
+        }
+    };
+    let tag = m.fast_tag();
+    if m.mmu_on() {
+        let tva = m.tbi_strip(va);
+        let vpn = tva >> 12;
+        let slot = (vpn as usize) & (TLB_SIZE - 1);
+        let epoch = m.mem.write_epoch;
+        let e = &mut m.tlb[slot];
+        if e.vpn == vpn && e.gen == m.tlb_gen {
+            e.rd = ptr;
+            e.rd_epoch = epoch;
+            if tva == va {
+                m.fast_tlb_read[slot] = FastTlbEntry {
+                    vpn,
+                    tag,
+                    host_ptr: ptr as *mut u8,
+                    _pad: 0,
+                };
+            }
+        }
+    } else {
+        let vpn = va >> 12;
+        let slot = (vpn as usize) & (TLB_SIZE - 1);
+        m.fast_tlb_read[slot] = FastTlbEntry {
+            vpn,
+            tag,
+            host_ptr: ptr as *mut u8,
+            _pad: 0,
+        };
+    }
+    ptr
+}
+
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+pub(crate) unsafe extern "C" fn arm64_jit_refill_write(
+    machine_ptr: *mut core::ffi::c_void,
+    va: u64,
+) -> *mut u8 {
+    let m = unsafe { &mut *(machine_ptr as *mut Arm64Machine) };
+    let el = m.el;
+    let pa = match m.translate(va, Acc::Write, el) {
+        Ok(p) => p,
+        Err(_) => {
+            m.mem.missing = None;
+            return core::ptr::null_mut();
+        }
+    };
+    let page_pa = pa & !0xfff;
+    if !m.mem.in_ram(page_pa, 0x1000) || m.is_exec_page(page_pa) {
+        return core::ptr::null_mut();
+    }
+    let Some(ptr) = m.mem.subpage_ptr_write(page_pa) else {
+        m.mem.missing = None;
+        return core::ptr::null_mut();
+    };
+    let tag = m.fast_tag();
+    if m.mmu_on() {
+        let tva = m.tbi_strip(va);
+        let vpn = tva >> 12;
+        let slot = (vpn as usize) & (TLB_SIZE - 1);
+        let epoch = m.mem.write_epoch;
+        let e = &mut m.tlb[slot];
+        if e.vpn == vpn && e.gen == m.tlb_gen {
+            e.wr = ptr;
+            e.wr_epoch = epoch;
+            e.rd = ptr;
+            e.rd_epoch = epoch;
+            if tva == va {
+                let fe = FastTlbEntry { vpn, tag, host_ptr: ptr, _pad: 0 };
+                m.fast_tlb_write[slot] = fe;
+                m.fast_tlb_read[slot] = fe;
+            }
+        }
+    } else {
+        let vpn = va >> 12;
+        let slot = (vpn as usize) & (TLB_SIZE - 1);
+        let fe = FastTlbEntry { vpn, tag, host_ptr: ptr, _pad: 0 };
+        m.fast_tlb_write[slot] = fe;
+        m.fast_tlb_read[slot] = fe;
+    }
+    ptr
 }
 
 #[inline(always)]

@@ -363,10 +363,7 @@ impl RiscvMachine {
     pub fn complete_virtio_mmio_9p(&mut self, resp_bytes: &[u8]) -> Result<(), ()> {
         // A missing page (`mem.missing`) fails it before anything changed: complete again once held
         if self.mem.paged() {
-            let mut probe = self.virtio_mmio_9p.clone();
-            self.mem.probing = true;
-            let _ = probe.complete(&mut self.mem, resp_bytes);
-            self.mem.probing = false;
+            self.virtio_mmio_9p.probe_complete(&mut self.mem, resp_bytes.len());
             if self.mem.missing.is_some() {
                 return Err(());
             }
@@ -401,11 +398,7 @@ impl RiscvMachine {
         if !bytes.is_empty() {
             // A missing page (`mem.missing`) refuses the input before anything changed
             if self.mem.paged() {
-                let mut probe = self.virtio_mmio_console.clone();
-                probe.push_rx(bytes);
-                self.mem.probing = true;
-                let _ = probe.deliver_rx(&mut self.mem);
-                self.mem.probing = false;
+                self.virtio_mmio_console.probe_deliver_rx(&mut self.mem, bytes.len());
                 if self.mem.missing.is_some() {
                     return;
                 }
@@ -436,11 +429,7 @@ impl RiscvMachine {
     pub fn push_vsock_rx(&mut self, packet: Vec<u8>) {
         // A missing page (`mem.missing`) refuses the packet before anything changed
         if self.mem.paged() {
-            let mut probe = self.virtio_mmio_vsock.clone();
-            probe.push_rx_packet(packet.clone());
-            self.mem.probing = true;
-            let _ = probe.deliver_rx(&mut self.mem);
-            self.mem.probing = false;
+            self.virtio_mmio_vsock.probe_deliver_rx(&mut self.mem, Some(&packet));
             if self.mem.missing.is_some() {
                 return;
             }
@@ -797,10 +786,7 @@ impl RiscvMachine {
         if paddr >= VIRTIO_MMIO_9P_BASE && paddr < VIRTIO_MMIO_9P_BASE + 0x1000 {
             if self.virtio_mmio_9p.transport.write(paddr - VIRTIO_MMIO_9P_BASE, val).is_some() {
                 if self.mem.paged() {
-                    let mut probe = self.virtio_mmio_9p.clone();
-                    self.mem.probing = true;
-                    let _ = probe.notify(&mut self.mem);
-                    self.mem.probing = false;
+                    self.virtio_mmio_9p.probe_notify(&mut self.mem);
                     if self.mem.missing.is_some() {
                         return Err(());
                     }
@@ -814,11 +800,7 @@ impl RiscvMachine {
         if paddr >= VIRTIO_MMIO_RNG_BASE && paddr < VIRTIO_MMIO_RNG_BASE + 0x1000 {
             if self.virtio_mmio_rng.transport.write(paddr - VIRTIO_MMIO_RNG_BASE, val).is_some() {
                 if self.mem.paged() {
-                    let mut probe = self.virtio_mmio_rng.clone();
-                    let mut rng = self.vmgenid.clone();
-                    self.mem.probing = true;
-                    let _ = probe.notify(&mut self.mem, &mut rng);
-                    self.mem.probing = false;
+                    self.virtio_mmio_rng.probe_notify(&mut self.mem);
                     if self.mem.missing.is_some() {
                         return Err(());
                     }
@@ -840,10 +822,7 @@ impl RiscvMachine {
         if paddr >= VIRTIO_MMIO_CONSOLE_BASE && paddr < VIRTIO_MMIO_CONSOLE_BASE + 0x1000 {
             if let Some(qidx) = self.virtio_mmio_console.transport.write(paddr - VIRTIO_MMIO_CONSOLE_BASE, val) {
                 if self.mem.paged() {
-                    let mut probe = self.virtio_mmio_console.clone();
-                    self.mem.probing = true;
-                    let _ = probe.notify(&mut self.mem, qidx);
-                    self.mem.probing = false;
+                    self.virtio_mmio_console.probe_notify(&mut self.mem, qidx);
                     if self.mem.missing.is_some() {
                         return Err(());
                     }
@@ -857,10 +836,7 @@ impl RiscvMachine {
         if paddr >= VIRTIO_MMIO_VSOCK_BASE && paddr < VIRTIO_MMIO_VSOCK_BASE + 0x1000 {
             if let Some(qidx) = self.virtio_mmio_vsock.transport.write(paddr - VIRTIO_MMIO_VSOCK_BASE, val) {
                 if self.mem.paged() {
-                    let mut probe = self.virtio_mmio_vsock.clone();
-                    self.mem.probing = true;
-                    let _ = probe.notify(&mut self.mem, qidx);
-                    self.mem.probing = false;
+                    self.virtio_mmio_vsock.probe_notify(&mut self.mem, qidx);
                     if self.mem.missing.is_some() {
                         return Err(());
                     }
@@ -1468,176 +1444,176 @@ impl RiscvMachine {
             match op.kind {
                 OpKind::Nop => {}
                 OpKind::Lui => {
-                    if rd != 0 { self.x[rd] = imm64; }
+                    self.x[rd] = imm64;
+                    self.x[0] = 0;
                 }
                 OpKind::Auipc => {
-                    if rd != 0 {
-                        self.x[rd] = cur_pc.wrapping_add(imm64);
-                    }
+                    self.x[rd] = cur_pc.wrapping_add(imm64);
+                    self.x[0] = 0;
                 }
                 OpKind::Addi => {
-                    let v = self.x[rs1].wrapping_add(imm64);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1].wrapping_add(imm64);
+                    self.x[0] = 0;
                 }
                 OpKind::Slli => {
-                    let v = self.x[rs1].wrapping_shl(op.imm as u32);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1].wrapping_shl(op.imm as u32);
+                    self.x[0] = 0;
                 }
                 OpKind::Slti => {
-                    let v = if (self.x[rs1] as i64) < (op.imm as i64) { 1 } else { 0 };
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = if (self.x[rs1] as i64) < (op.imm as i64) { 1 } else { 0 };
+                    self.x[0] = 0;
                 }
                 OpKind::Sltiu => {
-                    let v = if self.x[rs1] < imm64 { 1 } else { 0 };
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = if self.x[rs1] < imm64 { 1 } else { 0 };
+                    self.x[0] = 0;
                 }
                 OpKind::Xori => {
-                    let v = self.x[rs1] ^ imm64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1] ^ imm64;
+                    self.x[0] = 0;
                 }
                 OpKind::Srli => {
-                    let v = self.x[rs1] >> (op.imm as u32);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1] >> (op.imm as u32);
+                    self.x[0] = 0;
                 }
                 OpKind::Srai => {
-                    let v = ((self.x[rs1] as i64) >> (op.imm as u32)) as u64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = ((self.x[rs1] as i64) >> (op.imm as u32)) as u64;
+                    self.x[0] = 0;
                 }
                 OpKind::Ori => {
-                    let v = self.x[rs1] | imm64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1] | imm64;
+                    self.x[0] = 0;
                 }
                 OpKind::Andi => {
-                    let v = self.x[rs1] & imm64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1] & imm64;
+                    self.x[0] = 0;
                 }
                 OpKind::Addiw => {
-                    let v = (self.x[rs1] as u32).wrapping_add(op.imm as u32) as i32 as i64 as u64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = (self.x[rs1] as u32).wrapping_add(op.imm as u32) as i32 as i64 as u64;
+                    self.x[0] = 0;
                 }
                 OpKind::Slliw => {
-                    let v = (self.x[rs1] as u32).wrapping_shl(op.imm as u32) as i32 as i64 as u64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = (self.x[rs1] as u32).wrapping_shl(op.imm as u32) as i32 as i64 as u64;
+                    self.x[0] = 0;
                 }
                 OpKind::Srliw => {
-                    let v = ((self.x[rs1] as u32) >> (op.imm as u32)) as i32 as i64 as u64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = ((self.x[rs1] as u32) >> (op.imm as u32)) as i32 as i64 as u64;
+                    self.x[0] = 0;
                 }
                 OpKind::Sraiw => {
-                    let v = ((self.x[rs1] as i32) >> (op.imm as u32)) as i64 as u64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = ((self.x[rs1] as i32) >> (op.imm as u32)) as i64 as u64;
+                    self.x[0] = 0;
                 }
                 OpKind::Add => {
-                    let v = self.x[rs1].wrapping_add(self.x[rs2]);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1].wrapping_add(self.x[rs2]);
+                    self.x[0] = 0;
                 }
                 OpKind::Sub => {
-                    let v = self.x[rs1].wrapping_sub(self.x[rs2]);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1].wrapping_sub(self.x[rs2]);
+                    self.x[0] = 0;
                 }
                 OpKind::Sll => {
-                    let v = self.x[rs1].wrapping_shl((self.x[rs2] as u32) & 0x3f);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1].wrapping_shl((self.x[rs2] as u32) & 0x3f);
+                    self.x[0] = 0;
                 }
                 OpKind::Slt => {
-                    let v = if (self.x[rs1] as i64) < (self.x[rs2] as i64) { 1 } else { 0 };
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = if (self.x[rs1] as i64) < (self.x[rs2] as i64) { 1 } else { 0 };
+                    self.x[0] = 0;
                 }
                 OpKind::Sltu => {
-                    let v = if self.x[rs1] < self.x[rs2] { 1 } else { 0 };
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = if self.x[rs1] < self.x[rs2] { 1 } else { 0 };
+                    self.x[0] = 0;
                 }
                 OpKind::Xor => {
-                    let v = self.x[rs1] ^ self.x[rs2];
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1] ^ self.x[rs2];
+                    self.x[0] = 0;
                 }
                 OpKind::Srl => {
-                    let v = self.x[rs1] >> ((self.x[rs2] as u32) & 0x3f);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1] >> ((self.x[rs2] as u32) & 0x3f);
+                    self.x[0] = 0;
                 }
                 OpKind::Sra => {
-                    let v = ((self.x[rs1] as i64) >> ((self.x[rs2] as u32) & 0x3f)) as u64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = ((self.x[rs1] as i64) >> ((self.x[rs2] as u32) & 0x3f)) as u64;
+                    self.x[0] = 0;
                 }
                 OpKind::Or => {
-                    let v = self.x[rs1] | self.x[rs2];
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1] | self.x[rs2];
+                    self.x[0] = 0;
                 }
                 OpKind::And => {
-                    let v = self.x[rs1] & self.x[rs2];
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1] & self.x[rs2];
+                    self.x[0] = 0;
                 }
                 OpKind::Addw => {
-                    let v = (self.x[rs1] as u32).wrapping_add(self.x[rs2] as u32) as i32 as i64 as u64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = (self.x[rs1] as u32).wrapping_add(self.x[rs2] as u32) as i32 as i64 as u64;
+                    self.x[0] = 0;
                 }
                 OpKind::Subw => {
-                    let v = (self.x[rs1] as u32).wrapping_sub(self.x[rs2] as u32) as i32 as i64 as u64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = (self.x[rs1] as u32).wrapping_sub(self.x[rs2] as u32) as i32 as i64 as u64;
+                    self.x[0] = 0;
                 }
                 OpKind::Sllw => {
-                    let v = (self.x[rs1] as u32).wrapping_shl((self.x[rs2] as u32) & 0x1f) as i32 as i64 as u64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = (self.x[rs1] as u32).wrapping_shl((self.x[rs2] as u32) & 0x1f) as i32 as i64 as u64;
+                    self.x[0] = 0;
                 }
                 OpKind::Srlw => {
-                    let v = ((self.x[rs1] as u32) >> ((self.x[rs2] as u32) & 0x1f)) as i32 as i64 as u64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = ((self.x[rs1] as u32) >> ((self.x[rs2] as u32) & 0x1f)) as i32 as i64 as u64;
+                    self.x[0] = 0;
                 }
                 OpKind::Sraw => {
-                    let v = ((self.x[rs1] as i32) >> ((self.x[rs2] as u32) & 0x1f)) as i64 as u64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = ((self.x[rs1] as i32) >> ((self.x[rs2] as u32) & 0x1f)) as i64 as u64;
+                    self.x[0] = 0;
                 }
                 OpKind::Mul => {
-                    let v = self.x[rs1].wrapping_mul(self.x[rs2]);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.x[rs1].wrapping_mul(self.x[rs2]);
+                    self.x[0] = 0;
                 }
                 OpKind::Mulh => {
-                    let v = self.exec_muldiv(1, self.x[rs1], self.x[rs2], false);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.exec_muldiv(1, self.x[rs1], self.x[rs2], false);
+                    self.x[0] = 0;
                 }
                 OpKind::Mulhsu => {
-                    let v = self.exec_muldiv(2, self.x[rs1], self.x[rs2], false);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.exec_muldiv(2, self.x[rs1], self.x[rs2], false);
+                    self.x[0] = 0;
                 }
                 OpKind::Mulhu => {
-                    let v = self.exec_muldiv(3, self.x[rs1], self.x[rs2], false);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.exec_muldiv(3, self.x[rs1], self.x[rs2], false);
+                    self.x[0] = 0;
                 }
                 OpKind::Div => {
-                    let v = self.exec_muldiv(4, self.x[rs1], self.x[rs2], false);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.exec_muldiv(4, self.x[rs1], self.x[rs2], false);
+                    self.x[0] = 0;
                 }
                 OpKind::Divu => {
-                    let v = self.exec_muldiv(5, self.x[rs1], self.x[rs2], false);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.exec_muldiv(5, self.x[rs1], self.x[rs2], false);
+                    self.x[0] = 0;
                 }
                 OpKind::Rem => {
-                    let v = self.exec_muldiv(6, self.x[rs1], self.x[rs2], false);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.exec_muldiv(6, self.x[rs1], self.x[rs2], false);
+                    self.x[0] = 0;
                 }
                 OpKind::Remu => {
-                    let v = self.exec_muldiv(7, self.x[rs1], self.x[rs2], false);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.exec_muldiv(7, self.x[rs1], self.x[rs2], false);
+                    self.x[0] = 0;
                 }
                 OpKind::Mulw => {
-                    let v = (self.x[rs1] as u32).wrapping_mul(self.x[rs2] as u32) as i32 as i64 as u64;
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = (self.x[rs1] as u32).wrapping_mul(self.x[rs2] as u32) as i32 as i64 as u64;
+                    self.x[0] = 0;
                 }
                 OpKind::Divw => {
-                    let v = self.exec_muldiv(4, self.x[rs1] as u32 as u64, self.x[rs2] as u32 as u64, true);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.exec_muldiv(4, self.x[rs1] as u32 as u64, self.x[rs2] as u32 as u64, true);
+                    self.x[0] = 0;
                 }
                 OpKind::Divuw => {
-                    let v = self.exec_muldiv(5, self.x[rs1] as u32 as u64, self.x[rs2] as u32 as u64, true);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.exec_muldiv(5, self.x[rs1] as u32 as u64, self.x[rs2] as u32 as u64, true);
+                    self.x[0] = 0;
                 }
                 OpKind::Remw => {
-                    let v = self.exec_muldiv(6, self.x[rs1] as u32 as u64, self.x[rs2] as u32 as u64, true);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.exec_muldiv(6, self.x[rs1] as u32 as u64, self.x[rs2] as u32 as u64, true);
+                    self.x[0] = 0;
                 }
                 OpKind::Remuw => {
-                    let v = self.exec_muldiv(7, self.x[rs1] as u32 as u64, self.x[rs2] as u32 as u64, true);
-                    if rd != 0 { self.x[rd] = v; }
+                    self.x[rd] = self.exec_muldiv(7, self.x[rs1] as u32 as u64, self.x[rs2] as u32 as u64, true);
+                    self.x[0] = 0;
                 }
                 OpKind::Lb | OpKind::Lh | OpKind::Lw | OpKind::Ld | OpKind::Lbu | OpKind::Lhu | OpKind::Lwu => {
                     let addr = self.x[rs1].wrapping_add(imm64);
@@ -1653,7 +1629,8 @@ impl RiscvMachine {
                     };
                     match res {
                         Ok(v) => {
-                            if rd != 0 { self.x[rd] = v; }
+                            self.x[rd] = v;
+                            self.x[0] = 0;
                             if self.irq_check_needed {
                                 self.pc = cur_pc.wrapping_add(inst_len);
                                 return (i + 1) as u64;
@@ -1692,14 +1669,16 @@ impl RiscvMachine {
                 }
                 OpKind::Jal => {
                     let next_pc = cur_pc.wrapping_add(inst_len);
-                    if rd != 0 { self.x[rd] = next_pc; }
+                    self.x[rd] = next_pc;
+                    self.x[0] = 0;
                     self.pc = cur_pc.wrapping_add(imm64);
                     return (i + 1) as u64;
                 }
                 OpKind::Jalr => {
                     let next_pc = cur_pc.wrapping_add(inst_len);
                     let target = self.x[rs1].wrapping_add(imm64) & !1;
-                    if rd != 0 { self.x[rd] = next_pc; }
+                    self.x[rd] = next_pc;
+                    self.x[0] = 0;
                     self.pc = target;
                     return (i + 1) as u64;
                 }
@@ -1819,9 +1798,14 @@ impl RiscvMachine {
                     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
                     {
                         let jit_slot = self.bb_cache[slot].jit_slot;
-                        let jit_fn = if jit_slot > 0 && jit_slot != u32::MAX {
+                        let exec_count = self.bb_cache[slot].exec_count;
+                        let jit_fn = if jit_slot > 0 && jit_slot < crate::jit::JIT_WAIT_STRAIGHT {
                             self.jit.as_ref().and_then(|j| j.get(jit_slot))
-                        } else if jit_slot == 0 && self.bb_cache[slot].exec_count >= crate::jit::JIT_COMPILE_THRESHOLD {
+                        } else if (jit_slot == 0 && exec_count >= crate::jit::JIT_COMPILE_THRESHOLD)
+                            || (jit_slot == crate::jit::JIT_WAIT_STRAIGHT
+                                && exec_count >= crate::jit::JIT_STRAIGHT_THRESHOLD)
+                        {
+                            let allow_straight = jit_slot == crate::jit::JIT_WAIT_STRAIGHT;
                             let entry_pc = self.bb_cache[slot].tag_pc;
                             let paddr = self.bb_cache[slot].tag_paddr;
                             let mode_u8 = self.bb_cache[slot].tag_mode;
@@ -1830,16 +1814,9 @@ impl RiscvMachine {
                             self.mem.missing = None;
                             let eng = self.jit.get_or_insert_with(crate::jit::JitEngine::new);
                             if eng.is_enabled() && !region.is_empty() {
-                                match eng.compile_superblock(&region, paddr, mode_u8) {
-                                    Some(s) => {
-                                        self.bb_cache[slot].jit_slot = s;
-                                        eng.get(s)
-                                    }
-                                    None => {
-                                        self.bb_cache[slot].jit_slot = u32::MAX;
-                                        None
-                                    }
-                                }
+                                let s = eng.compile_superblock(&region, paddr, mode_u8, allow_straight);
+                                self.bb_cache[slot].jit_slot = s;
+                                eng.get(s)
                             } else {
                                 self.bb_cache[slot].jit_slot = u32::MAX;
                                 None
@@ -1849,21 +1826,25 @@ impl RiscvMachine {
                         };
 
                         if let Some(mut cur_fn) = jit_fn {
-                            let mut st = crate::jit::JitState {
-                                x_ptr: self.x.as_mut_ptr(),
-                                pc: self.pc,
-                                fast_read_tlb: self.fast_tlb_read.as_ptr(),
-                                fast_write_tlb: self.fast_tlb_write.as_ptr(),
-                                read_tag: self.fast_read_tag(),
-                                write_tag: self.fast_write_tag(),
-                            };
+                            let read_tag = self.fast_read_tag();
+                            let write_tag = self.fast_write_tag();
                             let cur_mode = self.mode as u8;
+                            let track_stats = self.jit.as_ref().is_some_and(|j| j.stats_enabled);
                             let mut bailed = false;
                             let mut total_exec = 0u64;
                             let mut jit_budget = remaining.min(timer_room);
+                            let machine_ptr = self as *mut RiscvMachine;
+                            let mut st = crate::jit::JitState {
+                                x_ptr: unsafe { (*machine_ptr).x.as_mut_ptr() },
+                                pc: unsafe { (*machine_ptr).pc },
+                                fast_read_tlb: unsafe { (*machine_ptr).fast_tlb_read.as_ptr() },
+                                fast_write_tlb: unsafe { (*machine_ptr).fast_tlb_write.as_ptr() },
+                                read_tag,
+                                write_tag,
+                                machine_ptr: machine_ptr as *mut core::ffi::c_void,
+                            };
                             // Tight inner JIT dispatch loop: chains consecutive JIT-compiled blocks
                             // directly with ZERO outer-loop overhead!
-                            let track_stats = self.jit.as_ref().is_some_and(|j| j.stats_enabled);
                             loop {
                                 let raw_ret = unsafe { cur_fn(&mut st, jit_budget) };
                                 let did_bail = (raw_ret & (1u64 << 63)) != 0;
@@ -1891,7 +1872,7 @@ impl RiscvMachine {
                                     && next_blk.tag_satp == self.satp
                                     && next_blk.tag_mode == cur_mode
                                     && next_blk.jit_slot > 0
-                                    && next_blk.jit_slot != u32::MAX
+                                    && next_blk.jit_slot < crate::jit::JIT_WAIT_STRAIGHT
                                     && jit_budget >= next_blk.len as u64
                                 {
                                     if let Some(nf) = self.jit.as_ref().and_then(|j| j.get(next_blk.jit_slot)) {
@@ -1965,7 +1946,9 @@ impl RiscvMachine {
                                     && remaining >= nlen
                                     && cur_timer_room >= nlen
                                     && (nblk.jit_slot == u32::MAX
-                                        || (nblk.jit_slot == 0 && nblk.exec_count < crate::jit::JIT_COMPILE_THRESHOLD))
+                                        || (nblk.jit_slot == 0 && nblk.exec_count < crate::jit::JIT_COMPILE_THRESHOLD)
+                                        || (nblk.jit_slot == crate::jit::JIT_WAIT_STRAIGHT
+                                            && nblk.exec_count < crate::jit::JIT_STRAIGHT_THRESHOLD))
                                 {
                                     cur_slot = nslot;
                                     continue;
@@ -2991,4 +2974,112 @@ fn expand_rvc(c: u16) -> Option<u32> {
         }
         _ => None,
     }
+}
+
+/// Cold C-ABI helper invoked by Cranelift JIT on a read FastTLB miss.
+/// Translates `vaddr` via Sv39, demand-loads paged RAM if needed, refills `fast_tlb_read`,
+/// and returns the 4 KiB host subpage pointer — or null to bail cleanly to the canonical interpreter
+/// (for MMIO, unallocated zero pages, missing host pages, or page faults).
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+pub(crate) unsafe extern "C" fn rv64_jit_refill_read(
+    machine_ptr: *mut core::ffi::c_void,
+    vaddr: u64,
+) -> *const u8 {
+    let m = unsafe { &mut *(machine_ptr as *mut RiscvMachine) };
+    let rtag = m.fast_read_tag();
+    if rtag == 0 {
+        return core::ptr::null();
+    }
+    let paddr = match m.translate(vaddr, AccessKind::Load) {
+        Ok(p) => p,
+        Err(_) => {
+            m.mem.missing = None;
+            return core::ptr::null();
+        }
+    };
+    let page_paddr = paddr & !0xfff;
+    if !m.mem.in_ram(page_paddr, 0x1000) {
+        return core::ptr::null();
+    }
+    let ptr = match m.mem.subpage_ptr_read(page_paddr) {
+        Some(p) => p,
+        None => {
+            if m.mem.paged() {
+                if m.mem.read_u8(page_paddr).is_err() {
+                    m.mem.missing = None;
+                    return core::ptr::null();
+                }
+                match m.mem.subpage_ptr_read(page_paddr) {
+                    Some(p) => p,
+                    None => return core::ptr::null(),
+                }
+            } else {
+                return core::ptr::null();
+            }
+        }
+    };
+    let vpn = vaddr >> 12;
+    let slot = (vpn as usize) & (TLB_SIZE - 1);
+    if m.tlb[slot].gen == m.tlb_gen && m.tlb[slot].vpn == vpn {
+        m.tlb[slot].host_read_ptr = ptr;
+        m.fast_tlb_read[slot] = FastTlbEntry {
+            vpn,
+            tag: rtag,
+            host_ptr: ptr as *mut u8,
+            _pad: 0,
+        };
+    }
+    ptr
+}
+
+/// Cold C-ABI helper invoked by Cranelift JIT on a write FastTLB miss.
+/// Translates `vaddr` via Sv39 (setting D bit if needed), rejects MMIO and executable pages,
+/// demand-loads & dirties the 64 KiB RAM page, refills `fast_tlb_write` and `fast_tlb_read`,
+/// and returns the 4 KiB host subpage pointer — or null to bail cleanly to the canonical interpreter.
+#[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+pub(crate) unsafe extern "C" fn rv64_jit_refill_write(
+    machine_ptr: *mut core::ffi::c_void,
+    vaddr: u64,
+) -> *mut u8 {
+    let m = unsafe { &mut *(machine_ptr as *mut RiscvMachine) };
+    let wtag = m.fast_write_tag();
+    if wtag == 0 {
+        return core::ptr::null_mut();
+    }
+    let paddr = match m.translate(vaddr, AccessKind::Store) {
+        Ok(p) => p,
+        Err(_) => {
+            m.mem.missing = None;
+            return core::ptr::null_mut();
+        }
+    };
+    let page_paddr = paddr & !0xfff;
+    if !m.mem.in_ram(page_paddr, 0x1000) || m.is_exec_page(page_paddr) {
+        return core::ptr::null_mut();
+    }
+    let Some(wp) = m.mem.subpage_ptr_write(page_paddr) else {
+        m.mem.missing = None;
+        return core::ptr::null_mut();
+    };
+    let vpn = vaddr >> 12;
+    let slot = (vpn as usize) & (TLB_SIZE - 1);
+    if m.tlb[slot].gen == m.tlb_gen && m.tlb[slot].vpn == vpn {
+        m.tlb[slot].host_write_ptr = wp;
+        m.tlb[slot].host_read_ptr = wp as *const u8;
+        m.tlb[slot].write_epoch = m.mem.write_epoch;
+        let rtag = m.fast_read_tag();
+        m.fast_tlb_write[slot] = FastTlbEntry {
+            vpn,
+            tag: wtag,
+            host_ptr: wp,
+            _pad: 0,
+        };
+        m.fast_tlb_read[slot] = FastTlbEntry {
+            vpn,
+            tag: rtag,
+            host_ptr: wp,
+            _pad: 0,
+        };
+    }
+    wp
 }

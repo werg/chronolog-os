@@ -138,3 +138,40 @@ fn bench_interpreter() {
         eprintln!("bench {name}: {} insns in {s:.3}s = {:.1} MIPS", m.instret, m.instret as f64 / s / 1e6);
     }
 }
+
+#[test]
+fn jit_and_interpreter_parity() {
+    // Runs a 2000-iteration ALU+MEM loop (exceeds JIT back-edge threshold of 512) and compares
+    // bit-exact architectural state and ram_digest across stepped vs single-budget execution
+    // (under `--features jit`, the single-budget run compiles and executes via Cranelift JIT
+    // while stepping in small chunks exercises the interpreter path).
+    // 2000 iterations of BENCH_ALU body + BENCH_MEM body (replace initial x0 count with 2000 = 0x7d0)
+    let mut alu_2k = BENCH_ALU.to_vec();
+    alu_2k[0] = 0xd280fa00; // movz x0, #2000
+    let mut mem_2k = BENCH_MEM.to_vec();
+    mem_2k[0] = 0xd280fa00; // movz x0, #2000
+    for prog in [&alu_2k[..], &mem_2k[..]] {
+        let mut a = machine(prog);
+        let mut b = machine(prog);
+        assert_eq!(run(&mut a, 100_000), 0);
+        // Step `b` in 7-insn slices so it never triggers the 512-back-edge JIT compilation
+        let mut exit_b = None;
+        while b.instret < 100_000 {
+            match b.step(7) {
+                StopReason::Halted { exit_code } => {
+                    exit_b = Some(exit_code);
+                    break;
+                }
+                StopReason::CycleBudgetExhausted => {}
+                other => panic!("unexpected stop: {other:?}"),
+            }
+        }
+        assert_eq!(exit_b, Some(0));
+        assert_eq!(a.instret, b.instret);
+        assert_eq!(a.cnt, b.cnt);
+        assert_eq!(a.x, b.x);
+        assert_eq!(a.nzcv, b.nzcv);
+        assert_eq!(serialize_arm64_snapshot(&a), serialize_arm64_snapshot(&b));
+        assert_eq!(a.mem.ram_digest(), b.mem.ram_digest());
+    }
+}

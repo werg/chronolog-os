@@ -6,7 +6,7 @@
 //! compression overhead, and ZERO subprocesses!
 
 use chronolog_proc_sdk as sdk;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::Write;
@@ -72,47 +72,71 @@ impl RepoMeta {
             .to_string()
     }
 
-    fn to_json(&self) -> Value {
-        let mut idx = Map::new();
-        for (path, e) in &self.index {
-            idx.insert(
-                path.clone(),
-                json!({
-                    "mode": e.mode,
-                    "sha": e.sha,
-                    "casHash": e.cas_hash,
-                    "bytes": e.bytes,
-                }),
-            );
+    fn to_json_bytes(&self) -> Result<Vec<u8>, String> {
+        let mut out = Vec::with_capacity(
+            256 + self.index.len() * 160 + self.commits.len() * 512,
+        );
+        let write_str = |out: &mut Vec<u8>, s: &str| -> Result<(), String> {
+            serde_json::to_writer(&mut *out, s).map_err(|e| e.to_string())
+        };
+        let write_str_map = |out: &mut Vec<u8>, m: &BTreeMap<String, String>| -> Result<(), String> {
+            out.push(b'{');
+            for (i, (k, v)) in m.iter().enumerate() {
+                if i > 0 { out.push(b','); }
+                serde_json::to_writer(&mut *out, k).map_err(|e| e.to_string())?;
+                out.push(b':');
+                serde_json::to_writer(&mut *out, v).map_err(|e| e.to_string())?;
+            }
+            out.push(b'}');
+            Ok(())
+        };
+        out.extend_from_slice(br#"{"branches":"#);
+        write_str_map(&mut out, &self.branches)?;
+        out.extend_from_slice(br#","commits":{"#);
+        for (i, (sha, c)) in self.commits.iter().enumerate() {
+            if i > 0 { out.push(b','); }
+            write_str(&mut out, sha)?;
+            out.extend_from_slice(br#":{"author":"#);
+            write_str(&mut out, &c.author)?;
+            let _ = write!(&mut out, r#","bytes":{},"committedAt":{},"files":{},"message":"#, c.bytes, c.committed_at, c.files);
+            write_str(&mut out, &c.message)?;
+            out.extend_from_slice(br#","parents":["#);
+            for (pi, p) in c.parents.iter().enumerate() {
+                if pi > 0 { out.push(b','); }
+                write_str(&mut out, p)?;
+            }
+            out.extend_from_slice(br#"],"raw":"#);
+            write_str(&mut out, &c.raw_b64)?;
+            out.extend_from_slice(br#","sha":"#);
+            write_str(&mut out, &c.sha)?;
+            out.extend_from_slice(br#","treeHash":"#);
+            write_str(&mut out, &c.tree_hash)?;
+            out.extend_from_slice(br#","treeRef":"#);
+            serde_json::to_writer(&mut out, &c.tree_ref).map_err(|e| e.to_string())?;
+            out.extend_from_slice(br#","treeSha":"#);
+            write_str(&mut out, &c.tree_sha)?;
+            out.push(b'}');
         }
-        let mut commits = Map::new();
-        for (sha, c) in &self.commits {
-            commits.insert(
-                sha.clone(),
-                json!({
-                    "sha": c.sha,
-                    "raw": c.raw_b64,
-                    "treeSha": c.tree_sha,
-                    "treeRef": c.tree_ref,
-                    "treeHash": c.tree_hash,
-                    "files": c.files,
-                    "bytes": c.bytes,
-                    "parents": c.parents,
-                    "author": c.author,
-                    "message": c.message,
-                    "committedAt": c.committed_at,
-                }),
-            );
+        out.extend_from_slice(br#"},"config":"#);
+        write_str_map(&mut out, &self.config)?;
+        out.extend_from_slice(br#","format":"chronolog-git-repo/v1","headRef":"#);
+        write_str(&mut out, &self.head_ref)?;
+        out.extend_from_slice(br#","index":{"#);
+        for (i, (path, e)) in self.index.iter().enumerate() {
+            if i > 0 { out.push(b','); }
+            write_str(&mut out, path)?;
+            let _ = write!(&mut out, r#":{{"bytes":{},"casHash":"#, e.bytes);
+            write_str(&mut out, &e.cas_hash)?;
+            out.extend_from_slice(br#","mode":"#);
+            write_str(&mut out, &e.mode)?;
+            out.extend_from_slice(br#","sha":"#);
+            write_str(&mut out, &e.sha)?;
+            out.push(b'}');
         }
-        json!({
-            "format": "chronolog-git-repo/v1",
-            "headRef": self.head_ref,
-            "branches": self.branches,
-            "remotes": self.remotes,
-            "config": self.config,
-            "index": idx,
-            "commits": commits,
-        })
+        out.extend_from_slice(br#"},"remotes":"#);
+        write_str_map(&mut out, &self.remotes)?;
+        out.push(b'}');
+        Ok(out)
     }
 
     fn from_json(v: &Value) -> Result<Self, String> {
@@ -255,13 +279,14 @@ fn save_repo(root: &str, meta: &RepoMeta) -> Result<(), String> {
     let git_dir = format!("{root}/.git");
     fs::create_dir_all(&git_dir).map_err(|e| format!("mkdir {git_dir}: {e}"))?;
     let meta_path = format!("{root}/{REPO_META_FILE}");
-    let bytes = serde_json::to_vec(&meta.to_json()).map_err(|e| e.to_string())?;
+    let bytes = meta.to_json_bytes()?;
     fs::write(&meta_path, bytes).map_err(|e| format!("write {meta_path}: {e}"))?;
     Ok(())
 }
 
 fn git_object_sha(kind: &str, body: &[u8]) -> String {
-    let mut full = format!("{kind} {}\0", body.len()).into_bytes();
+    let mut full = Vec::with_capacity(kind.len() + 24 + body.len());
+    let _ = write!(&mut full, "{kind} {}\0", body.len());
     full.extend_from_slice(body);
     sdk::sha1_hex(&full)
 }
@@ -801,6 +826,13 @@ fn cmd_commit(
             let full = format!("{root}/{rel}");
             if let Ok(bytes) = fs::read(&full) {
                 let sha = git_object_sha("blob", &bytes);
+                if meta
+                    .index
+                    .get(&rel)
+                    .is_some_and(|prev| prev.bytes == bytes.len() && prev.sha == sha)
+                {
+                    continue;
+                }
                 let cas_hash = sdk::cas_write(&bytes, &[])?;
                 stage_bytes(&root, &rel, &bytes)?;
                 meta.index.insert(
@@ -1065,14 +1097,20 @@ fn cmd_checkout(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), 
         .ok_or_else(|| format!("fatal: missing commit {sha}"))?;
     let mut files = BTreeMap::new();
     read_tree_to_map(&commit.tree_sha, &commit.tree_ref, "", &mut files)?;
-    meta.index.clear();
+    let prev_index = std::mem::take(&mut meta.index);
     for (rel, (entry, bytes)) in files {
         let full = format!("{root}/{rel}");
-        if let Some(parent) = Path::new(&full).parent() {
-            let _ = fs::create_dir_all(parent);
+        let unchanged = prev_index
+            .get(&rel)
+            .is_some_and(|p| p.sha == entry.sha && p.bytes == entry.bytes)
+            && fs::read(&full).ok().as_deref() == Some(bytes.as_slice());
+        if !unchanged {
+            if let Some(parent) = Path::new(&full).parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            fs::write(&full, &bytes).map_err(|e| format!("checkout write {full}: {e}"))?;
+            stage_bytes(&root, &rel, &bytes)?;
         }
-        fs::write(&full, &bytes).map_err(|e| format!("checkout write {full}: {e}"))?;
-        stage_bytes(&root, &rel, &bytes)?;
         meta.index.insert(rel, entry);
     }
     meta.head_ref = full_ref;
@@ -1375,14 +1413,20 @@ fn cmd_pull(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), Stri
     if let Some(tip_commit) = meta.commits.get(&tip).cloned() {
         let mut files = BTreeMap::new();
         read_tree_to_map(&tip_commit.tree_sha, &tip_commit.tree_ref, "", &mut files)?;
-        meta.index.clear();
+        let prev_index = std::mem::take(&mut meta.index);
         for (rel, (entry, bytes)) in files {
             let full = format!("{root}/{rel}");
-            if let Some(parent) = Path::new(&full).parent() {
-                let _ = fs::create_dir_all(parent);
+            let unchanged = prev_index
+                .get(&rel)
+                .is_some_and(|p| p.sha == entry.sha && p.bytes == entry.bytes)
+                && fs::read(&full).ok().as_deref() == Some(bytes.as_slice());
+            if !unchanged {
+                if let Some(parent) = Path::new(&full).parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                fs::write(&full, &bytes).map_err(|e| format!("git pull: write {full}: {e}"))?;
+                stage_bytes(&root, &rel, &bytes)?;
             }
-            fs::write(&full, &bytes).map_err(|e| format!("git pull: write {full}: {e}"))?;
-            stage_bytes(&root, &rel, &bytes)?;
             meta.index.insert(rel, entry);
         }
     }
