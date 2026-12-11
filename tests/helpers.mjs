@@ -1,7 +1,7 @@
 import { QuickJsSandbox } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogApplicationSession, LogService, LogSession } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
-import { bindOsTopics, osBuiltins } from '../packages/os-runtime/src/db.mjs'
+import { bindOsTopics, osBuiltins } from '../packages/vm/src/db.mjs'
 
 const TEST_TOPICS = ['vfs', 'proc/1', 'proc/2', 'db']
 

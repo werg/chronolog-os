@@ -109,7 +109,7 @@ only on the image, the command, its time and what it read.
 Host code reaches the same SQL topics:
 
 ```js
-import { sqlExec, sqlQuery } from './packages/os-runtime/src/db.mjs'
+import { sqlExec, sqlQuery } from './packages/vm/src/db.mjs'
 
 await sqlExec(app, { statements: [{ sql: 'INSERT INTO tasks (id, title) VALUES (?, ?)', params: ['h1', 'from the host'] }] })
 const { columns, rows } = await sqlQuery(app, { sql: 'SELECT * FROM tasks' })

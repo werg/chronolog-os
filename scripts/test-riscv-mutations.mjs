@@ -13,7 +13,7 @@ const mutations = [
 ]
 
 await verifyMutations({
-  inputs: ['packages/riscv-core/ts', 'packages/os-runtime/src/bytes.mjs',
+  inputs: ['packages/riscv-core/ts', 'packages/wasm-os/src/bytes.mjs',
     relative(root, REACTOR_WASM_PATH), relative(root, RISCV_JET_NODE_PATH)],
   sites: [[file, name, 'packages/riscv-core/ts/riscv-jet.mjs', mutations]],
   expected: 2,
