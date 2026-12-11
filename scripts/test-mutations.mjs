@@ -8,6 +8,12 @@ const receipt = native + 'reentry-receipt.mjs'
 const scheduler = 'packages/wasm-os/src/proc-tree.mjs'
 const osTopic = 'packages/wasm-os/src/os-topic.mjs'
 const accounts = 'packages/wasm-os/src/accounts.mjs'
+const osBrowser = 'packages/wasm-os/src/os-browser.mjs'
+const procTopic = 'packages/wasm-os/src/proc-tree-topic.mjs'
+const stagedTopic = 'packages/wasm-os/src/staged-topic.mjs'
+const services = 'packages/wasm-os/src/os-services-topic.mjs'
+const packageCheck = 'scripts/check-wasm-os-package.mjs'
+const hardening = 'tests/os-hardening.test.mjs'
 const sites = [
   ['tests/native-replay.test.mjs', 'cold replay preserves bytes, work and ordered cuts, seed 7', host, [
     ['transition.initialFuel - fuel.value)', 'transition.initialFuel - fuel.value + 1n)', 'exact transition charge'],
@@ -45,10 +51,32 @@ const sites = [
     ['!RESERVED_ENV.has(k)', 'true', 'caller must not inject CHRONOLOG_PACKAGES'],
     ['...callerEnv,\n        ...state.policy?.env,\n        USER:', '...state.policy?.env,\n        ...callerEnv,\n        USER:', 'reserved and policy env must not be spoofed'],
   ]],
-  ['tests/os-hardening.test.mjs', 'guests cannot signal or kill another user process via bus or direct signalProc', scheduler, [
-    ["return allowBusSignals === true && proc.permissions?.signal === 'anyone'", 'return true', 'guest bus signal must not kill another user process'],
-    ["if (rule === 'writers' && !busAllowsGuests) return true", "if (rule === 'writers') return true", 'guest bus send must not bypass writers deliver permission'],
-    ['if (!canRelayBusAction(targetProc, op, { allowBusSignals, busAllowsGuests })) continue', '', 'guest bus signal must not kill another user process'],
+  [hardening, 'runOnOs auto simulates and submits a mutating command with one Wasm execution', osBrowser, [
+    ['app.simulate({ updates, operationId: id, authorTimeMs })', 'app.simulate({ updates })', 'one shell execution for simulate plus submit'],
+  ]],
+  [hardening, 'selective user reads preserve an unchanged derivation and invalidate a lookup when that user joins', osTopic, [
+    ['delete env.CHRONOLOG_ACCOUNTS', 'env.CHRONOLOG_ACCOUNTS = JSON.stringify(accounts)', 'unrelated account addition must preserve the derivation key'],
+    ['...(!pureMode ? { accounts } : {})', '...{}', 'shell must resolve the account by both UID and name'],
+  ]],
+  [hardening, 'native OS VFS policy checks direct and staged home/system writes', osBrowser, [
+    ["return { accountsTopic, homePrefix, adminPaths,", 'return { accountsTopic, adminPaths,', 'native policy must prevent cross-home writes'],
+    ["adminPaths = ['/system']", 'adminPaths = []', 'native policy must protect the system path from staged writes'],
+    ['...(maxFileBytes !== undefined ? { maxFileBytes } : {})', '...{}', 'native policy must enforce the configured file size limit'],
+  ]],
+  [hardening, 'signed proc actions enforce writer and owner rules and ignore forged VFS bus entries', procTopic, [
+    ["if (action === 'deliver' && permissions.deliver === 'writers') return denied('deliver')", '', 'direct guest delivery must not use a writer-only permission'],
+    ['&& signalNames.has(input.signal)', '', 'invalid staged signals must not default to SIGTERM'],
+  ]],
+  [hardening, 'applyFrom accepts live signed output but refuses a replay of an earlier staged proc command', stagedTopic, [
+    ['staged?.opId !== tx.opId || ', '', 'an earlier fact cannot replay an already consumed staged proc command'],
+  ]],
+  [hardening, 'anonymous participants get friendly anon word-list names by default and cannot spoof mail or sudo', services, [
+    ["if (args.topic !== ctx.config.accountsTopic) return fail(kind, 'source_denied')", '', 'mail applyFrom may only read its configured signed OS source'],
+    ["if (!isAdmin(tx, ctx)) return fail('sudo', 'admin_only')", '', 'guest must not approve sudo'],
+    ["if (old.status !== 'pending') return fail('sudo', 'already_decided')", '', 'decision must not change after settlement'],
+  ]],
+  ['tests/wasm-os-package.test.mjs', 'artifact verification rejects builder env and credential-shaped bytes without printing them', packageCheck, [
+    ['buildEnv.test(text) || credential.test(text)', 'false', 'credential-bearing artifact must be rejected without disclosing the marker'],
   ]],
   ['tests/os-hardening.test.mjs', 'anonymous participants get friendly anon word-list names by default and cannot spoof mail or sudo', accounts, [
     ["const restricted = isAnonymousGuest(tx) && ctx.config?.anonymousNames !== 'allow'", 'const restricted = false', 'anonymous participant must not claim custom username by default'],
@@ -59,7 +87,8 @@ const sites = [
 await verifyMutations({
   inputs: ['experiments/linux-reentry', 'packages/wasm-os/src',
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
+    'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
   sites,
-  expected: 27,
+  expected: 37,
 })

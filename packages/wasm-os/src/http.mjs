@@ -240,8 +240,11 @@ export function createEgressGateway(app, {
     }
     if (watchFiles) {
       const list = path => settled(app, drive, { query: 'readdir', arguments: { path } })
-      const requests = await list('/.chronolog/requests')
-      const completed = new Set((await list('/.chronolog/responses') ?? []).map(row => row.path.split('/').at(-1)))
+      const [requests, responses] = await Promise.all([
+        list('/.chronolog/requests'),
+        list('/.chronolog/responses'),
+      ])
+      const completed = new Set((responses ?? []).map(row => row.path.split('/').at(-1)))
       for (const row of requests ?? []) {
         const name = row.path.split('/').at(-1)
         const id = name.slice(0, -5)
@@ -289,7 +292,9 @@ export function createEgressGateway(app, {
     })
     return running
   }
-  function schedule() {
+  const relevantTopics = new Set([os, 'http/' + osName, options.effectsTopic ?? 'effects', ...(procTopic ? [procTopic] : [])])
+  function schedule(event) {
+    if (event?.changedTopics && !event.changedTopics.some(t => relevantTopics.has(t) || (watchFiles && t === 'vfs'))) return
     dirty = true
     if (running) return
     queueMicrotask(() => {

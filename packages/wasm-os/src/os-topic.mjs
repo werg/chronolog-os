@@ -21,6 +21,9 @@ import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
 import {
   claimAccount,
+  RESULTS_KEPT,
+  SYSTEM_NAMES,
+  writesOf,
   identityKind,
   isAdmin,
   mayWrite,
@@ -30,21 +33,18 @@ import {
 
 export const OS_TOPIC_FORMAT = 'chronolog-os/v1'
 export const TOOL_CONTRACT_FORMAT = 'chronolog-tool/v1'
-export const FIRST_UID = 1001
-export const RESULTS_KEPT = 32
+export { FIRST_UID, RESULTS_KEPT } from './accounts.mjs'
 
 const DEFAULT_MAX_FUEL = 500_000_000
-const WRITE_TOPIC_RE = /^(?:db|source|procs)(\/[A-Za-z0-9_.-]+)?$/u
+const WRITE_TOPIC_RE = /^(?:db|source|mail|sudo|procs)(\/[A-Za-z0-9_.-]+)?$/u
 const CUSTOM_WRITE_TOPIC_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}(?:\/[A-Za-z0-9_.-]{1,64})*$/u
 const FORBIDDEN_WRITE_TOPIC = t => t === 'vfs' || t === 'effects' || t.startsWith('os/') || t.startsWith('vm/')
-const MAX_WRITES = 16
 const PKG_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/u
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
 const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL', 'CHRONOLOG_IDENTITY'])
 const isMount = name => typeof name === 'string' && PKG_NAME_RE.test(name) &&
   name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
 const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v)
-const SYSTEM_NAMES = new Set(['root', 'bin', 'daemon', 'nobody', 'chronolog', 'git'])
 const COMMAND_FIELDS = new Set(['cmd', 'argv', 'stdin', 'stdinBase64', 'cwd', 'env', 'name'])
 
 const isStringMap = v => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(x => typeof x === 'string')
@@ -66,12 +66,8 @@ function descriptorOf(ctx) {
   return Array.isArray(list) && typeof list[0] === 'string' ? list[0] : null
 }
 
-function writesOf(w, { allowCustom = false } = {}) {
-  if (w === undefined) return []
-  const valid = t => typeof t === 'string' && (allowCustom ? (CUSTOM_WRITE_TOPIC_RE.test(t) && !FORBIDDEN_WRITE_TOPIC(t)) : WRITE_TOPIC_RE.test(t))
-  if (!Array.isArray(w) || w.length > MAX_WRITES || new Set(w).size !== w.length || !w.every(valid)) return null
-  return [...w].sort()
-}
+const standardWriteTopic = t => WRITE_TOPIC_RE.test(t)
+const customWriteTopic = t => CUSTOM_WRITE_TOPIC_RE.test(t) && !FORBIDDEN_WRITE_TOPIC(t)
 
 function commandOf(c) {
   if (!c || typeof c !== 'object' || Object.keys(c).some(k => !COMMAND_FIELDS.has(k))) return null
@@ -96,7 +92,7 @@ function validPolicy(policy, limit = DEFAULT_MAX_FUEL) {
   if (!isObject(policy) || Object.keys(policy).some(k => !['maxFuel', 'writes', 'egress', 'env'].includes(k))) return false
   const { maxFuel, writes, egress, env } = policy
   if (maxFuel !== undefined && (!Number.isSafeInteger(maxFuel) || maxFuel < 1 || maxFuel > limit)) return false
-  if (writesOf(writes, { allowCustom: true }) === null) return false
+  if (writesOf(writes, customWriteTopic) === null) return false
   if (env !== undefined && (!isStringMap(env) || Object.keys(env).some(k => !/^[A-Za-z_][A-Za-z_0-9]*$/u.test(k)))) return false
   if (egress !== undefined) {
     const host = h => typeof h === 'string' && /^[a-z0-9.-]{1,253}$/u.test(h)
@@ -164,7 +160,7 @@ function runCommand(state, input, tx, ctx) {
   const command = commandOf(input.command)
   if (command === null) return { ok: false, code: 'os:invalid_command' }
   const allowCustomWrites = Array.isArray(state.policy?.writes)
-  const writes = writesOf(input.writes, { allowCustom: allowCustomWrites })
+  const writes = writesOf(input.writes, allowCustomWrites ? customWriteTopic : standardWriteTopic)
   if (writes === null) return { ok: false, code: 'os:invalid_writes' }
   if (allowCustomWrites && writes.some(t => !state.policy.writes.includes(t))) return { ok: false, code: 'os:write_denied' }
 
@@ -173,15 +169,19 @@ function runCommand(state, input, tx, ctx) {
   const { principal, accounts, nextUid, account } = resolved
 
   const pkgRefs = {}
-  for (const [k, v] of Object.entries(state.packages || {})) {
-    if (v && typeof v.ref === 'string') pkgRefs[k] = v.ref
+  let hasDynamicPkgs = false
+  if (state.packages) {
+    for (const [k, v] of Object.entries(state.packages)) {
+      if (v && typeof v.ref === 'string') {
+        pkgRefs[k] = v.ref
+        hasDynamicPkgs = true
+      }
+    }
   }
-  const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
 
   const pureMode = input.pure === true
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
   const callerEnv = sanitizeCallerEnv(command.env)
-  const accountsList = pureMode ? null : Object.values(accounts).map(a => ({ user: a.user, uid: a.uid })).sort((a, b) => a.uid - b.uid)
   // Layer order: caller env (lowest, reserved keys stripped) < admin policy.env < system identity & package map (highest).
   const env = pureMode
     ? {
@@ -201,9 +201,9 @@ function runCommand(state, input, tx, ctx) {
         CHRONOLOG_IDENTITY: identityKind(tx),
         PWD: cwd,
         PATH: '/pkg',
-        ...(accountsList && accountsList.length > 0 ? { CHRONOLOG_ACCOUNTS: JSON.stringify(accountsList) } : {}),
         ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
       }
+  delete env.CHRONOLOG_ACCOUNTS
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
   const ceiling = state.policy?.maxFuel ?? ctx.config?.maxFuel ?? DEFAULT_MAX_FUEL
   const maxFuel = Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
@@ -223,7 +223,7 @@ function runCommand(state, input, tx, ctx) {
       intentId: pureMode ? '0'.repeat(64) : tx.opId,
       maxFuel,
     },
-    context: { drive: ctx.topic(state.drive) },
+    context: { drive: ctx.topic(state.drive), ...(!pureMode ? { accounts } : {}) },
   })
   if (out.rejected !== undefined) return { ok: false, code: `os:${out.rejected}` }
 
@@ -313,6 +313,9 @@ export default {
 
   query(state, q) {
     if (!state) return null
+    if (q?.query === 'accountCount') {
+      return { count: Object.keys(state.accounts).length }
+    }
     if (q?.query === 'environment') {
       return { packages: state.packages, policy: state.policy ?? {}, drive: state.drive,
         migration: state.migration ?? null, envRevision: state.envRevision ?? 0 }

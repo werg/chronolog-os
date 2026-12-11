@@ -22,7 +22,7 @@ use oxc_semantic::SemanticBuilder;
 use oxc_span::{GetSpan, SourceType};
 use oxc_transformer::{TransformOptions, Transformer};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -57,15 +57,28 @@ fn parent_dir(path: &str) -> String {
     }
 }
 
-fn line_col(src: &str, offset: usize) -> (usize, usize) {
-    let clamped = offset.min(src.len());
-    let prefix = &src[..clamped];
-    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
-    let col = match prefix.rfind('\n') {
-        Some(i) => clamped - i,
-        None => clamped + 1,
-    };
-    (line, col)
+struct LineIndex {
+    starts: Vec<usize>,
+    len: usize,
+}
+
+impl LineIndex {
+    fn new(src: &str) -> Self {
+        let mut starts = Vec::with_capacity(src.len() / 40 + 2);
+        starts.push(0);
+        for (i, &b) in src.as_bytes().iter().enumerate() {
+            if b == b'\n' {
+                starts.push(i + 1);
+            }
+        }
+        Self { starts, len: src.len() }
+    }
+
+    fn line_col(&self, offset: usize) -> (usize, usize) {
+        let clamped = offset.min(self.len);
+        let idx = self.starts.partition_point(|&s| s <= clamped).saturating_sub(1);
+        (idx + 1, clamped - self.starts[idx] + 1)
+    }
 }
 
 fn source_type_for(path: &str) -> SourceType {
@@ -76,6 +89,7 @@ fn collect_ast_js(path: &str, src: &str) -> Value {
     let allocator = Allocator::default();
     let st = source_type_for(path);
     let parsed = Parser::new(&allocator, src, st).parse();
+    let lines = LineIndex::new(src);
 
     let mut diagnostics: Vec<Value> = parsed
         .errors
@@ -85,7 +99,7 @@ fn collect_ast_js(path: &str, src: &str) -> Value {
                 .labels
                 .as_ref()
                 .and_then(|l| l.first())
-                .map(|l| line_col(src, l.offset()))
+                .map(|l| lines.line_col(l.offset()))
                 .unwrap_or((1, 1));
             json!({ "severity": "error", "message": err.to_string(), "line": line, "column": col })
         })
@@ -96,8 +110,8 @@ fn collect_ast_js(path: &str, src: &str) -> Value {
 
     let push_decl = |decl: &Declaration, exported: bool, symbols: &mut Vec<Value>| {
         let span = decl.span();
-        let (line, _) = line_col(src, span.start as usize);
-        let (end_line, _) = line_col(src, span.end as usize);
+        let (line, _) = lines.line_col(span.start as usize);
+        let (end_line, _) = lines.line_col(span.end as usize);
         match decl {
             Declaration::FunctionDeclaration(f) => {
                 if let Some(id) = &f.id {
@@ -141,7 +155,7 @@ fn collect_ast_js(path: &str, src: &str) -> Value {
                             .collect()
                     })
                     .unwrap_or_default();
-                let (line, _) = line_col(src, imp.span.start as usize);
+                let (line, _) = lines.line_col(imp.span.start as usize);
                 imports.push(json!({
                     "source": imp.source.value.as_str(),
                     "typeOnly": imp.import_kind == ImportOrExportKind::Type,
@@ -154,17 +168,17 @@ fn collect_ast_js(path: &str, src: &str) -> Value {
                     push_decl(decl, true, &mut symbols);
                 }
                 if let Some(source) = &exp.source {
-                    let (line, _) = line_col(src, exp.span.start as usize);
+                    let (line, _) = lines.line_col(exp.span.start as usize);
                     imports.push(json!({ "source": source.value.as_str(), "reexport": true, "line": line }));
                 }
             }
             Statement::ExportDefaultDeclaration(exp) => {
-                let (line, _) = line_col(src, exp.span.start as usize);
-                let (end_line, _) = line_col(src, exp.span.end as usize);
+                let (line, _) = lines.line_col(exp.span.start as usize);
+                let (end_line, _) = lines.line_col(exp.span.end as usize);
                 symbols.push(json!({ "name": "default", "kind": "export-default", "exported": true, "line": line, "endLine": end_line }));
             }
             Statement::ExportAllDeclaration(exp) => {
-                let (line, _) = line_col(src, exp.span.start as usize);
+                let (line, _) = lines.line_col(exp.span.start as usize);
                 imports.push(json!({ "source": exp.source.value.as_str(), "reexport": true, "line": line }));
             }
             _ => {
@@ -182,7 +196,7 @@ fn collect_ast_js(path: &str, src: &str) -> Value {
                 .labels
                 .as_ref()
                 .and_then(|l| l.first())
-                .map(|l| line_col(src, l.offset()))
+                .map(|l| lines.line_col(l.offset()))
                 .unwrap_or((1, 1));
             diagnostics.push(json!({ "severity": "error", "message": err.to_string(), "line": line, "column": col }));
         }
@@ -249,6 +263,7 @@ fn lint_reducer(path: &str, src: &str) -> Value {
     let allocator = Allocator::default();
     let st = source_type_for(path);
     let parsed = Parser::new(&allocator, src, st).parse();
+    let lines = LineIndex::new(src);
     let mut violations: Vec<Value> = Vec::new();
     let mut builtins: BTreeSet<String> = BTreeSet::new();
     let mut imports: BTreeSet<String> = BTreeSet::new();
@@ -258,7 +273,7 @@ fn lint_reducer(path: &str, src: &str) -> Value {
             .labels
             .as_ref()
             .and_then(|l| l.first())
-            .map(|l| line_col(src, l.offset()))
+            .map(|l| lines.line_col(l.offset()))
             .unwrap_or((1, 1));
         violations.push(json!({ "code": "syntax_error", "message": err.to_string(), "line": line, "column": col }));
     }
@@ -274,27 +289,22 @@ fn lint_reducer(path: &str, src: &str) -> Value {
     }
 
     // Walk AST expressions via SemanticBuilder / lightweight identifier + member inspection
-    let forbidden_globals = [
-        ("fetch", "nondeterministic_network"),
-        ("setTimeout", "nondeterministic_timer"),
-        ("setInterval", "nondeterministic_timer"),
-        ("eval", "dynamic_code_eval"),
-        ("Function", "dynamic_code_eval"),
-        ("XMLHttpRequest", "nondeterministic_network"),
-        ("WebSocket", "nondeterministic_network"),
-        ("process", "ambient_host_process"),
-        ("Intl", "locale_dependent_intl"),
-    ];
     let sem = SemanticBuilder::new().build(&parsed.program);
     for node in sem.semantic.nodes().iter() {
         match node.kind() {
             oxc_ast::AstKind::IdentifierReference(ident) => {
                 let name = ident.name.as_str();
-                for (bad, code) in forbidden_globals {
-                    if name == bad {
-                        let (line, col) = line_col(src, ident.span.start as usize);
-                        violations.push(json!({ "code": code, "symbol": name, "line": line, "column": col }));
-                    }
+                let code = match name {
+                    "fetch" | "XMLHttpRequest" | "WebSocket" => Some("nondeterministic_network"),
+                    "setTimeout" | "setInterval" => Some("nondeterministic_timer"),
+                    "eval" | "Function" => Some("dynamic_code_eval"),
+                    "process" => Some("ambient_host_process"),
+                    "Intl" => Some("locale_dependent_intl"),
+                    _ => None,
+                };
+                if let Some(code) = code {
+                    let (line, col) = lines.line_col(ident.span.start as usize);
+                    violations.push(json!({ "code": code, "symbol": name, "line": line, "column": col }));
                 }
             }
             oxc_ast::AstKind::StaticMemberExpression(mem) => {
@@ -308,7 +318,7 @@ fn lint_reducer(path: &str, src: &str) -> Value {
                             | ("crypto", "randomUUID")
                             | ("crypto", "getRandomValues")
                     ) {
-                        let (line, col) = line_col(src, mem.span.start as usize);
+                        let (line, col) = lines.line_col(mem.span.start as usize);
                         violations.push(json!({
                             "code": "nondeterministic_api",
                             "symbol": format!("{}.{}", pair.0, pair.1),
@@ -321,7 +331,7 @@ fn lint_reducer(path: &str, src: &str) -> Value {
             oxc_ast::AstKind::NewExpression(ne) => {
                 if let Expression::Identifier(id) = &ne.callee {
                     if id.name.as_str() == "Date" && ne.arguments.is_empty() {
-                        let (line, col) = line_col(src, ne.span.start as usize);
+                        let (line, col) = lines.line_col(ne.span.start as usize);
                         violations.push(json!({ "code": "nondeterministic_clock", "symbol": "new Date()", "line": line, "column": col }));
                     }
                 }
@@ -339,15 +349,16 @@ fn lint_reducer(path: &str, src: &str) -> Value {
     })
 }
 
-fn transpile_source(
+fn transpile_source_with_allocator(
+    allocator: &mut Allocator,
     path: &str,
     src: &str,
     minify: bool,
     import_map: &BTreeMap<String, String>,
 ) -> Result<(String, Vec<String>), String> {
-    let allocator = Allocator::default();
+    allocator.reset();
     let st = source_type_for(path);
-    let mut parsed = Parser::new(&allocator, src, st).parse();
+    let mut parsed = Parser::new(allocator, src, st).parse();
     if !parsed.errors.is_empty() {
         let errs: Vec<String> = parsed.errors.iter().map(|e| e.to_string()).collect();
         return Err(errs.join("\n"));
@@ -380,32 +391,43 @@ fn transpile_source(
         }
     }
 
-    if st.is_typescript() || st.is_jsx() {
-        let sem = SemanticBuilder::new().build(&parsed.program);
-        let scoping = sem.semantic.into_scoping();
-        let ret = Transformer::new(&allocator, Path::new(path), &TransformOptions::default())
-            .build_with_scoping(scoping, &mut parsed.program);
-        if !ret.errors.is_empty() {
-            let errs: Vec<String> = ret.errors.iter().map(|e| e.to_string()).collect();
-            return Err(errs.join("\n"));
+    let needs_transform = st.is_typescript() || st.is_jsx();
+    let mut code = if !needs_transform && !minify {
+        // Plain JS/ESM without minification: parser already validated syntax and extracted imports.
+        src.to_string()
+    } else {
+        if needs_transform {
+            let sem = SemanticBuilder::new().build(&parsed.program);
+            let scoping = sem.semantic.into_scoping();
+            let ret = Transformer::new(allocator, Path::new(path), &TransformOptions::default())
+                .build_with_scoping(scoping, &mut parsed.program);
+            if !ret.errors.is_empty() {
+                let errs: Vec<String> = ret.errors.iter().map(|e| e.to_string()).collect();
+                return Err(errs.join("\n"));
+            }
         }
-    }
-
-    if minify {
-        Minifier::new(MinifierOptions::default()).minify(&allocator, &mut parsed.program);
-    }
-
-    let codegen_opts = CodegenOptions {
-        minify,
-        ..CodegenOptions::default()
+        if minify {
+            Minifier::new(MinifierOptions::default()).minify(allocator, &mut parsed.program);
+        }
+        let codegen_opts = CodegenOptions {
+            minify,
+            ..CodegenOptions::default()
+        };
+        Codegen::new().with_options(codegen_opts).build(&parsed.program).code
     };
-    let mut code = Codegen::new().with_options(codegen_opts).build(&parsed.program).code;
+
     // Rewrite relative .ts/.tsx/.jsx specifiers to .mjs in emitted output
     for spec in &relative_imports {
         for ext in [".tsx", ".ts", ".jsx"] {
             if let Some(stem) = spec.strip_suffix(ext) {
-                code = code.replace(&format!("\"{spec}\""), &format!("\"{stem}.mjs\""));
-                code = code.replace(&format!("'{spec}'"), &format!("'{stem}.mjs'"));
+                let dq_from = format!("\"{spec}\"");
+                if code.contains(&dq_from) {
+                    code = code.replace(&dq_from, &format!("\"{stem}.mjs\""));
+                }
+                let sq_from = format!("'{spec}'");
+                if code.contains(&sq_from) {
+                    code = code.replace(&sq_from, &format!("'{stem}.mjs'"));
+                }
             }
         }
     }
@@ -413,26 +435,74 @@ fn transpile_source(
     // Dedicated Web Workers — which do not inherit document <script type="importmap"> — resolve cleanly!)
     for spec in &bare_imports {
         if let Some(mapped) = import_map.get(spec) {
-            code = code.replace(&format!("\"{spec}\""), &format!("\"{mapped}\""));
-            code = code.replace(&format!("'{spec}'"), &format!("'{mapped}'"));
+            let dq_from = format!("\"{spec}\"");
+            if code.contains(&dq_from) {
+                code = code.replace(&dq_from, &format!("\"{mapped}\""));
+            }
+            let sq_from = format!("'{spec}'");
+            if code.contains(&sq_from) {
+                code = code.replace(&sq_from, &format!("'{mapped}'"));
+            }
         }
     }
     Ok((code, relative_imports))
 }
 
+fn transpile_source(
+    path: &str,
+    src: &str,
+    minify: bool,
+    import_map: &BTreeMap<String, String>,
+) -> Result<(String, Vec<String>), String> {
+    let mut allocator = Allocator::default();
+    transpile_source_with_allocator(&mut allocator, path, src, minify, import_map)
+}
+
+fn resolve_local_file_cached(
+    cache: &mut HashMap<(String, String), Option<String>>,
+    from_dir: &str,
+    spec: &str,
+) -> Option<String> {
+    let key = (from_dir.to_string(), spec.to_string());
+    if let Some(hit) = cache.get(&key) {
+        return hit.clone();
+    }
+    let resolved = resolve_local_file(from_dir, spec);
+    cache.insert(key, resolved.clone());
+    resolved
+}
+
 fn resolve_local_file(from_dir: &str, spec: &str) -> Option<String> {
     let base = norm_posix(&format!("{from_dir}/{spec}"));
-    for candidate in [
-        base.clone(),
-        format!("{base}.mjs"),
-        format!("{base}.js"),
-        format!("{base}.ts"),
-        format!("{base}.tsx"),
-        format!("{base}.jsx"),
-        format!("{base}/index.mjs"),
-        format!("{base}/index.js"),
-        format!("{base}/index.ts"),
+    if Path::new(&base).is_file() {
+        return Some(base);
+    }
+    // If specifier already carries an explicit known extension, avoid probing 8 extra suffixes.
+    if base.ends_with(".mjs")
+        || base.ends_with(".js")
+        || base.ends_with(".ts")
+        || base.ends_with(".tsx")
+        || base.ends_with(".jsx")
+        || base.ends_with(".json")
+        || base.ends_with(".css")
+        || base.ends_with(".html")
+    {
+        return None;
+    }
+    let mut candidate = String::with_capacity(base.len() + 10);
+    for suffix in [
+        ".mjs",
+        ".js",
+        ".ts",
+        ".tsx",
+        ".jsx",
+        "/index.mjs",
+        "/index.js",
+        "/index.ts",
     ] {
+        candidate.clear();
+        candidate.push_str(&base);
+        candidate.push_str(suffix);
         if Path::new(&candidate).is_file() {
             return Some(candidate);
         }
@@ -471,12 +541,16 @@ fn build_tendriller_page(
     let worker_rel = manifest.get("worker").and_then(|v| v.as_str()).unwrap_or("worker.mjs");
 
     fs::create_dir_all(out_dir).map_err(|e| format!("mkdir {out_dir}: {e}"))?;
+    let mut created_dirs: HashSet<String> = HashSet::new();
+    created_dirs.insert(out_dir.to_string());
+    let mut resolve_cache: HashMap<(String, String), Option<String>> = HashMap::new();
+    let mut allocator = Allocator::default();
 
     let mut queue: Vec<String> = Vec::new();
     let mut visited: BTreeSet<String> = BTreeSet::new();
     let mut written: BTreeMap<String, Value> = BTreeMap::new();
 
-    let entry_abs = resolve_local_file(page_dir, entry_rel)
+    let entry_abs = resolve_local_file_cached(&mut resolve_cache, page_dir, entry_rel)
         .ok_or_else(|| format!("entry file not found: {page_dir}/{entry_rel}"))?;
     queue.push(entry_abs.clone());
 
@@ -497,10 +571,10 @@ fn build_tendriller_page(
             (None, BTreeMap::new())
         };
 
-    let worker_abs = resolve_local_file(page_dir, worker_rel);
+    let worker_abs = resolve_local_file_cached(&mut resolve_cache, page_dir, worker_rel);
     if let Some(w) = &worker_abs {
         queue.push(w.clone());
-    } else if let Some(dom) = resolve_local_file(page_dir, "domain.mjs") {
+    } else if let Some(dom) = resolve_local_file_cached(&mut resolve_cache, page_dir, "domain.mjs") {
         // Auto-generate worker.mjs importing servePageWorker + domain.mjs (rewriting the bare
         // specifier via import_map because Dedicated Workers do not inherit HTML importmaps!)
         let worker_helper = import_map
@@ -526,20 +600,22 @@ fn build_tendriller_page(
         let src = fs::read_to_string(&abs).map_err(|e| format!("read {abs}: {e}"))?;
         let rel_out = output_rel_path(page_dir, &abs);
         let out_file = format!("{out_dir}/{rel_out}");
-        if let Some(parent) = Path::new(&out_file).parent() {
-            let _ = fs::create_dir_all(parent);
+        if let Some(parent) = Path::new(&out_file).parent().and_then(|p| p.to_str()) {
+            if created_dirs.insert(parent.to_string()) {
+                let _ = fs::create_dir_all(parent);
+            }
         }
         if abs.ends_with(".json") || abs.ends_with(".css") || abs.ends_with(".txt") {
             fs::write(&out_file, src.as_bytes()).map_err(|e| format!("write {out_file}: {e}"))?;
             written.insert(rel_out, json!({ "bytes": src.len(), "sha256": sdk::sha256_hex(src.as_bytes()) }));
             continue;
         }
-        let (code, rel_imports) = transpile_source(&abs, &src, minify, &import_map)?;
+        let (code, rel_imports) = transpile_source_with_allocator(&mut allocator, &abs, &src, minify, &import_map)?;
         fs::write(&out_file, code.as_bytes()).map_err(|e| format!("write {out_file}: {e}"))?;
         written.insert(rel_out, json!({ "bytes": code.len(), "sha256": sdk::sha256_hex(code.as_bytes()) }));
         let dir = parent_dir(&abs);
         for spec in rel_imports {
-            if let Some(dep) = resolve_local_file(&dir, &spec) {
+            if let Some(dep) = resolve_local_file_cached(&mut resolve_cache, &dir, &spec) {
                 queue.push(dep);
             }
         }
@@ -553,8 +629,10 @@ fn build_tendriller_page(
                 if Path::new(&src_path).is_file() {
                     let bytes = fs::read(&src_path).map_err(|e| format!("read {src_path}: {e}"))?;
                     let dst = format!("{out_dir}/{}", rel.trim_start_matches('/'));
-                    if let Some(p) = Path::new(&dst).parent() {
-                        let _ = fs::create_dir_all(p);
+                    if let Some(p) = Path::new(&dst).parent().and_then(|p| p.to_str()) {
+                        if created_dirs.insert(p.to_string()) {
+                            let _ = fs::create_dir_all(p);
+                        }
                     }
                     fs::write(&dst, &bytes).map_err(|e| format!("write {dst}: {e}"))?;
                     written.insert(rel.trim_start_matches('/').to_string(), json!({ "bytes": bytes.len(), "sha256": sdk::sha256_hex(&bytes) }));

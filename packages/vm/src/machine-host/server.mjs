@@ -167,8 +167,17 @@ export class NinePServer {
     this.deleted = new Set()
     this.nextSynthIno = 1_000_000n
     this.nextOrphanId = 1
+    this.#mutGen = 0
+    this.#readCache = new Map() // committed path -> Uint8Array (bounded, cleared on flush)
+    this.#readCacheBytes = 0
+    this.#synthUserCache = new Map()
     if (state !== null) this.restoreState(state)
   }
+
+  #mutGen = 0
+  #readCache = null
+  #readCacheBytes = 0
+  #synthUserCache = null
 
   exportState() {
     return {
@@ -211,7 +220,13 @@ export class NinePServer {
   #synthBytes(path) {
     if (path === SYNTH_UTC) return this.#utcPayload()
     const user = this.#synthUser(path)
-    return user === undefined ? null : utf8Encode(passwdLine(user))
+    if (user === undefined) return null
+    let cached = this.#synthUserCache.get(user.uid)
+    if (cached === undefined) {
+      cached = utf8Encode(passwdLine(user))
+      this.#synthUserCache.set(user.uid, cached)
+    }
+    return cached
   }
 
   #synthUser(path) {
@@ -227,7 +242,14 @@ export class NinePServer {
     // A size, as the live share's: a reader that trusts it would read nothing from an empty file
     if (isControlPath(path)) return { kind: 'file', ino: controlIno(path), version: 1, mode: 0o666, size: 4096, updatedAtMs: this.timeMs }
     const user = this.#synthUser(path)
-    if (user !== undefined) return { kind: 'file', ino: USER_FILE_INO + BigInt(user.uid), version: 1, mode: 0o444, size: utf8Encode(passwdLine(user)).byteLength, updatedAtMs: 0 }
+    if (user !== undefined) {
+      let cached = this.#synthUserCache.get(user.uid)
+      if (cached === undefined) {
+        cached = utf8Encode(passwdLine(user))
+        this.#synthUserCache.set(user.uid, cached)
+      }
+      return { kind: 'file', ino: USER_FILE_INO + BigInt(user.uid), version: 1, mode: 0o444, size: cached.byteLength, updatedAtMs: 0 }
+    }
     return null
   }
 
@@ -247,22 +269,36 @@ export class NinePServer {
 
   #committedBytes(path, st) {
     const size = Number(st.size ?? 0)
-    return size === 0 ? new Uint8Array(0) : base64Decode(this.drive.read(path, 0, size))
+    if (size === 0) return new Uint8Array(0)
+    const cached = this.#readCache.get(path)
+    if (cached !== undefined) return cached
+    const bytes = base64Decode(this.drive.read(path, 0, size))
+    if (size <= 262_144) {
+      if (this.#readCacheBytes + size > 4 * 1024 * 1024) {
+        this.#readCache.clear()
+        this.#readCacheBytes = 0
+      }
+      this.#readCache.set(path, bytes)
+      this.#readCacheBytes += size
+    }
+    return bytes
   }
 
   #stage(path) {
     const cur = this.overlay.get(path)
     if (cur !== undefined) return cur
     const st = this.deleted.has(path) ? null : this.drive.stat(path)
-    const bytes = st && st.kind === 'file' ? this.#committedBytes(path, st) : new Uint8Array(0)
+    const bytes = st && st.kind === 'file' ? this.#committedBytes(path, st).slice() : new Uint8Array(0)
     const entry = { kind: 'file', ino: st ? BigInt(st.ino) : this.nextSynthIno++, version: Number(st?.version ?? 1), mode: st?.mode ?? 0o644, bytes, updatedAtMs: this.timeMs }
     this.overlay.set(path, entry)
     this.deleted.delete(path)
+    this.#mutGen += 1
     return entry
   }
 
   /** Apply the overlay to the drive as vfs commands (deletes, dirs, symlinks, files). Null or a rejection code. */
   flush() {
+    if (this.deleted.size === 0 && this.overlay.size === 0) return null
     const cmds = []
     for (const path of [...this.deleted].sort((a, b) => b.length - a.length)) {
       if (this.overlay.has(path)) continue
@@ -282,6 +318,9 @@ export class NinePServer {
     }
     this.overlay.clear()
     this.deleted.clear()
+    this.#readCache.clear()
+    this.#readCacheBytes = 0
+    this.#mutGen += 1
     for (const c of cmds) {
       const code = this.drive.apply(c)
       if (code !== null) return code
@@ -374,6 +413,7 @@ export class NinePServer {
         const entry = { kind: 'file', ino: this.nextSynthIno++, version: 1, mode: (req.mode ?? 0o644) & 0o7777, bytes: new Uint8Array(0), updatedAtMs: this.timeMs }
         this.overlay.set(target, entry)
         this.deleted.delete(target)
+        this.#mutGen += 1
         this.fids.set(req.fid, { path: target, open: true })
         return encodeP9Message({ type: P9_TYPE.Rlcreate, tag: req.tag, qid: qidOf(entry), iounit: 65536 })
       }
@@ -412,8 +452,16 @@ export class NinePServer {
         const st = this.#stat(f.path)
         if (!st) return err(P9_ERRNO.ENOENT)
         if (st.kind === 'dir') return err(P9_ERRNO.EISDIR)
-        const length = Math.min(req.count, Math.max(0, Number(st.size ?? 0) - offset))
-        const data = length === 0 ? new Uint8Array(0) : base64Decode(this.drive.read(f.path, offset, length))
+        const size = Number(st.size ?? 0)
+        const length = Math.min(req.count, Math.max(0, size - offset))
+        let data
+        if (length === 0) {
+          data = new Uint8Array(0)
+        } else if (size <= 262_144) {
+          data = slice(this.#committedBytes(f.path, st))
+        } else {
+          data = base64Decode(this.drive.read(f.path, offset, length))
+        }
         return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data })
       }
 
@@ -529,23 +577,29 @@ export class NinePServer {
       case P9_TYPE.Treaddir: {
         const f = this.fids.get(req.fid)
         if (!f) return err(P9_ERRNO.ENOENT)
-        const byName = new Map()
-        if (isSynth(f.path)) {
-          for (const name of SYNTH_DIRS.get(f.path)?.children ?? []) byName.set(name, this.#statSynth(joinPath(f.path, name)))
+        let children
+        if (f.dirCache && f.dirCache.gen === this.#mutGen && f.dirCache.path === f.path) {
+          children = f.dirCache.children
         } else {
-          const dirGone = this.deleted.has(f.path) && !this.overlay.has(f.path)
-          if (!dirGone) {
-            for (const c of this.drive.readdir(f.path)) {
-              if (this.deleted.has(c.path)) continue
-              byName.set(c.path.slice(c.path.lastIndexOf('/') + 1), c)
+          const byName = new Map()
+          if (isSynth(f.path)) {
+            for (const name of SYNTH_DIRS.get(f.path)?.children ?? []) byName.set(name, this.#statSynth(joinPath(f.path, name)))
+          } else {
+            const dirGone = this.deleted.has(f.path) && !this.overlay.has(f.path)
+            if (!dirGone) {
+              for (const c of this.drive.readdir(f.path)) {
+                if (this.deleted.has(c.path)) continue
+                byName.set(c.path.slice(c.path.lastIndexOf('/') + 1), c)
+              }
             }
+            for (const [p, o] of this.overlay.entries()) {
+              if (p !== '/' && parentDir(p) === f.path) byName.set(p.slice(p.lastIndexOf('/') + 1), { kind: o.kind, ino: o.ino, version: o.version })
+            }
+            if (f.path === '/') byName.set('chronolog', this.#statSynth(SYNTH_DIR))
           }
-          for (const [p, o] of this.overlay.entries()) {
-            if (p !== '/' && parentDir(p) === f.path) byName.set(p.slice(p.lastIndexOf('/') + 1), { kind: o.kind, ino: o.ino, version: o.version })
-          }
-          if (f.path === '/') byName.set('chronolog', this.#statSynth(SYNTH_DIR))
+          children = [...byName.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          f.dirCache = { gen: this.#mutGen, path: f.path, children }
         }
-        const children = [...byName.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         const entries = []
         let used = 0
         for (let i = Number(req.offset); i < children.length; i++) {
@@ -600,6 +654,7 @@ export class NinePServer {
         const entry = { kind: 'dir', ino: this.nextSynthIno++, version: 1, mode: (req.mode ?? 0o755) & 0o7777, updatedAtMs: this.timeMs }
         this.overlay.set(target, entry)
         this.deleted.delete(target)
+        this.#mutGen += 1
         return encodeP9Message({ type: P9_TYPE.Rmkdir, tag: req.tag, qid: qidOf(entry) })
       }
 
@@ -611,6 +666,7 @@ export class NinePServer {
         const entry = { kind: 'symlink', ino: this.nextSynthIno++, version: 1, mode: 0o777, target: req.symtgt, updatedAtMs: this.timeMs }
         this.overlay.set(target, entry)
         this.deleted.delete(target)
+        this.#mutGen += 1
         return encodeP9Message({ type: P9_TYPE.Rsymlink, tag: req.tag, qid: qidOf(entry) })
       }
 
@@ -637,6 +693,7 @@ export class NinePServer {
         }
         this.overlay.set(dst, { kind: 'file', ino: this.nextSynthIno++, version: 1, mode, bytes, updatedAtMs: this.timeMs })
         this.deleted.delete(dst)
+        this.#mutGen += 1
         return encodeP9Message({ type: P9_TYPE.Rlink, tag: req.tag })
       }
 
@@ -656,11 +713,13 @@ export class NinePServer {
           this.overlay.delete(srcPath)
           this.deleted.add(srcPath)
           this.deleted.delete(dstPath)
+          this.#mutGen += 1
         } else if (st.kind === 'symlink') {
           this.overlay.set(dstPath, { kind: 'symlink', ino: BigInt(st.ino ?? this.nextSynthIno++), version: Number(st.version ?? 1) + 1, mode: 0o777, target: st.target ?? '', updatedAtMs: this.timeMs })
           this.overlay.delete(srcPath)
           this.deleted.add(srcPath)
           this.deleted.delete(dstPath)
+          this.#mutGen += 1
         } else {
           // A directory: apply what is staged, then let the vfs component move the subtree
           const code = this.flush() ?? this.drive.apply({ command: 'move', arguments: { from: srcPath, to: dstPath, overwrite: true } })
@@ -691,6 +750,7 @@ export class NinePServer {
         }
         this.overlay.delete(target)
         this.deleted.add(target)
+        this.#mutGen += 1
         // Staged children of a removed directory go with it
         for (const p of [...this.overlay.keys()]) if (p.startsWith(target + '/')) this.overlay.delete(p)
         return encodeP9Message({ type: P9_TYPE.Runlinkat, tag: req.tag })

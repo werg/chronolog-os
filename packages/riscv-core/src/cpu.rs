@@ -1302,11 +1302,23 @@ impl RiscvMachine {
         }
         let start_paddr = paddr_base | (start_pc & 0xfff);
         #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-        let cached_jit_slot = self
+        let cached_jit_slot = match self
             .jit
             .as_ref()
             .and_then(|j| j.lookup_paddr(start_pc, start_paddr, self.mode as u8))
-            .unwrap_or(0);
+        {
+            Some((s, 0, _)) => s,
+            Some((s, second_vpn, second_paddr_base)) => {
+                let ok = self
+                    .translate(second_vpn << 12, AccessKind::Fetch)
+                    .ok()
+                    .map(|p| p & !0xfff)
+                    == Some(second_paddr_base);
+                self.mem.missing = None;
+                if ok { s } else { 0 }
+            }
+            None => 0,
+        };
         #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
         let cached_jit_slot = 0u32;
 
@@ -1323,16 +1335,18 @@ impl RiscvMachine {
         count
     }
 
-    /// Collect a connected intra-page superblock of up to `MAX_SUPERBLOCK_BLOCKS` basic blocks
-    /// starting at `entry_pc` (with physical page base `paddr_base = entry_paddr & !0xfff`).
+    /// Collect a connected superblock of up to `MAX_SUPERBLOCK_BLOCKS` basic blocks across up to
+    /// 2 resident 4 KiB pages starting at `entry_pc`. Returns `(blocks, second_vpn, second_paddr_base)`.
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
-    fn collect_superblock(&mut self, entry_pc: u64, entry_paddr: u64) -> Vec<crate::jit::RegionBlock> {
+    fn collect_superblock(&mut self, entry_pc: u64, entry_paddr: u64) -> (Vec<crate::jit::RegionBlock>, u64, u64) {
         use std::collections::{HashSet, VecDeque};
         let start_vpn = entry_pc >> 12;
         let paddr_base = entry_paddr & !0xfff;
         if !self.mem.in_ram(paddr_base, 0x1000) {
-            return Vec::new();
+            return (Vec::new(), 0, 0);
         }
+        let mut second_vpn: u64 = 0;
+        let mut second_paddr_base: u64 = 0;
 
         let mut seen = HashSet::with_capacity(crate::jit::MAX_SUPERBLOCK_BLOCKS);
         let mut queue = VecDeque::with_capacity(crate::jit::MAX_SUPERBLOCK_BLOCKS);
@@ -1344,16 +1358,38 @@ impl RiscvMachine {
             if out.len() >= crate::jit::MAX_SUPERBLOCK_BLOCKS {
                 break;
             }
-            if (blk_pc & 1) != 0 || (blk_pc >> 12) != start_vpn {
+            if (blk_pc & 1) != 0 {
                 continue;
             }
+            let blk_vpn = blk_pc >> 12;
+            let blk_paddr_base = if blk_vpn == start_vpn {
+                paddr_base
+            } else if second_vpn != 0 && blk_vpn == second_vpn {
+                second_paddr_base
+            } else if second_vpn == 0 && blk_vpn != 0 {
+                let Ok(p) = self.translate(blk_pc, AccessKind::Fetch) else {
+                    self.mem.missing = None;
+                    continue;
+                };
+                let pb = p & !0xfff;
+                if !self.mem.in_ram(pb, 0x1000) || self.mem.subpage_ptr_read(pb).is_none() {
+                    continue;
+                }
+                self.mark_exec_page(pb);
+                second_vpn = blk_vpn;
+                second_paddr_base = pb;
+                pb
+            } else {
+                continue;
+            };
+
             let mut ops = Vec::with_capacity(16);
             let mut cur_pc = blk_pc;
             let mut succs: [Option<u64>; 2] = [None, None];
 
-            while ops.len() < MAX_BLOCK_OPS && (cur_pc >> 12) == start_vpn {
+            while ops.len() < MAX_BLOCK_OPS && (cur_pc >> 12) == blk_vpn {
                 let page_off = cur_pc & 0xfff;
-                let paddr = paddr_base | page_off;
+                let paddr = blk_paddr_base | page_off;
                 let (inst, inst_len): (u32, u8) = if page_off <= 0xffc {
                     let Ok(word) = self.mem.read_u32(paddr) else { break };
                     if (word & 3) == 3 {
@@ -1405,15 +1441,23 @@ impl RiscvMachine {
                 continue;
             }
             let byte_len = cur_pc - blk_pc;
+            let ended_at_page = !ops.last().unwrap().kind.is_terminator() && (cur_pc >> 12) != blk_vpn;
+            if ended_at_page {
+                succs[0] = Some(cur_pc);
+            }
             out.push(crate::jit::RegionBlock { pc: blk_pc, ops, byte_len });
 
             for s in succs.into_iter().flatten() {
-                if (s >> 12) == start_vpn && seen.len() < crate::jit::MAX_SUPERBLOCK_BLOCKS && seen.insert(s) {
+                let s_vpn = s >> 12;
+                let same_or_second = s_vpn == start_vpn
+                    || (second_vpn != 0 && s_vpn == second_vpn)
+                    || (second_vpn == 0 && s_vpn != 0 && s_vpn.abs_diff(start_vpn) <= 1);
+                if same_or_second && seen.len() < crate::jit::MAX_SUPERBLOCK_BLOCKS && seen.insert(s) {
                     queue.push_back(s);
                 }
             }
         }
-        out
+        (out, second_vpn, second_paddr_base)
     }
 
     /// Execute a cached decoded basic block at `slot` ZERO-COPY directly from `self.bb_cache`.
@@ -1809,12 +1853,12 @@ impl RiscvMachine {
                             let entry_pc = self.bb_cache[slot].tag_pc;
                             let paddr = self.bb_cache[slot].tag_paddr;
                             let mode_u8 = self.bb_cache[slot].tag_mode;
-                            let region = self.collect_superblock(entry_pc, paddr);
+                            let (region, second_vpn, second_paddr_base) = self.collect_superblock(entry_pc, paddr);
                             // A superblock cut short by a missing page is only shorter; clear any speculative miss
                             self.mem.missing = None;
                             let eng = self.jit.get_or_insert_with(crate::jit::JitEngine::new);
                             if eng.is_enabled() && !region.is_empty() {
-                                let s = eng.compile_superblock(&region, paddr, mode_u8, allow_straight);
+                                let s = eng.compile_superblock(&region, paddr, second_vpn, second_paddr_base, mode_u8, allow_straight);
                                 self.bb_cache[slot].jit_slot = s;
                                 eng.get(s)
                             } else {
@@ -1829,6 +1873,11 @@ impl RiscvMachine {
                             let read_tag = self.fast_read_tag();
                             let write_tag = self.fast_write_tag();
                             let cur_mode = self.mode as u8;
+                            let cur_satp = self.satp;
+                            let gen_mode = ((self.bb_gen as u64) << 8) | (cur_mode as u64);
+                            if let Some(ref mut eng) = self.jit {
+                                eng.insert_chain(pc, cur_satp, gen_mode, blk_len as u64, cur_fn);
+                            }
                             let track_stats = self.jit.as_ref().is_some_and(|j| j.stats_enabled);
                             let mut bailed = false;
                             let mut total_exec = 0u64;
@@ -1844,7 +1893,7 @@ impl RiscvMachine {
                                 machine_ptr: machine_ptr as *mut core::ffi::c_void,
                             };
                             // Tight inner JIT dispatch loop: chains consecutive JIT-compiled blocks
-                            // directly with ZERO outer-loop overhead!
+                            // via compact L1-friendly chain cache with ZERO outer-loop overhead!
                             loop {
                                 let raw_ret = unsafe { cur_fn(&mut st, jit_budget) };
                                 let did_bail = (raw_ret & (1u64 << 63)) != 0;
@@ -1864,20 +1913,34 @@ impl RiscvMachine {
                                     bailed = true;
                                     break;
                                 }
-                                // Chain directly into the next JIT-compiled block if already hot in cache!
+                                // 1. Fast L1-cache probe: direct-mapped chain table (no bb_cache / funcs chase!)
+                                if let Some(nf) = self
+                                    .jit
+                                    .as_ref()
+                                    .and_then(|j| j.lookup_chain(st.pc, cur_satp, gen_mode, jit_budget))
+                                {
+                                    cur_fn = nf;
+                                    continue;
+                                }
+                                // 2. Fallback to bb_cache and populate chain table for next transition
                                 let next_slot = ((st.pc >> 1) as usize) & (BB_CACHE_SIZE - 1);
                                 let next_blk = &self.bb_cache[next_slot];
                                 if next_blk.gen == self.bb_gen
                                     && next_blk.tag_pc == st.pc
-                                    && next_blk.tag_satp == self.satp
+                                    && next_blk.tag_satp == cur_satp
                                     && next_blk.tag_mode == cur_mode
                                     && next_blk.jit_slot > 0
                                     && next_blk.jit_slot < crate::jit::JIT_WAIT_STRAIGHT
                                     && jit_budget >= next_blk.len as u64
                                 {
-                                    if let Some(nf) = self.jit.as_ref().and_then(|j| j.get(next_blk.jit_slot)) {
-                                        cur_fn = nf;
-                                        continue;
+                                    let nlen = next_blk.len as u64;
+                                    let nslot = next_blk.jit_slot;
+                                    if let Some(ref mut eng) = self.jit {
+                                        if let Some(nf) = eng.get(nslot) {
+                                            eng.insert_chain(st.pc, cur_satp, gen_mode, nlen, nf);
+                                            cur_fn = nf;
+                                            continue;
+                                        }
                                     }
                                 }
                                 break;

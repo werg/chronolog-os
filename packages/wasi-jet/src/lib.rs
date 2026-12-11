@@ -7,13 +7,18 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
     ffi::c_void,
+    fs,
+    path::{Path, PathBuf},
     ptr,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, LazyLock, Mutex,
+    },
 };
 use wasmtime::{
     Cache as DiskCache, CacheConfig, Caller, Config, Engine, Error, ExternType, Global,
-    InstanceAllocationStrategy, InstancePre, Linker, Memory, Module, PoolingAllocationConfig,
-    Result, Store, Val, ValType,
+    InstanceAllocationStrategy, InstancePre, Linker, Memory, Module, OptLevel,
+    PoolingAllocationConfig, Result, Store, Val, ValType,
 };
 
 const FUEL: &str = "__chronolog_fuel";
@@ -25,58 +30,62 @@ const MODULE_CACHE_CAP: usize = 32;
 fn build_base_config(cache: &Option<DiskCache>) -> Config {
     let mut config = Config::new();
     config.cranelift_nan_canonicalization(true);
+    config.cranelift_opt_level(OptLevel::Speed);
     config.wasm_exceptions(true);
     config.memory_init_cow(true);
     config.cache(cache.clone());
     config
 }
 
+static CWASM_CACHE_HITS: AtomicUsize = AtomicUsize::new(0);
+
 // Only a trusted operator can select this directory at process startup.
 // Never deserialize native bytes from a log, CAS, guest path or shared mirror.
-static ENGINE: LazyLock<Result<(Engine, Engine, Option<DiskCache>)>> = LazyLock::new(|| {
-    let cache = match std::env::var_os("CHRONOLOG_WASI_CACHE_DIR") {
-        Some(value) => {
-            let path = std::path::PathBuf::from(value);
-            let metadata = path.symlink_metadata()?;
-            if !path.is_absolute() || !metadata.is_dir() {
-                return Err(Error::msg("expected a private absolute cache directory"));
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                if metadata.permissions().mode() & 0o077 != 0 {
-                    return Err(Error::msg("expected mode 0700 for cache directory"));
+static ENGINE: LazyLock<Result<(Engine, Engine, Option<DiskCache>, Option<PathBuf>)>> =
+    LazyLock::new(|| {
+        let (cache, cache_dir) = match std::env::var_os("CHRONOLOG_WASI_CACHE_DIR") {
+            Some(value) => {
+                let path = PathBuf::from(value);
+                let metadata = path.symlink_metadata()?;
+                if !path.is_absolute() || !metadata.is_dir() {
+                    return Err(Error::msg("expected a private absolute cache directory"));
                 }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if metadata.permissions().mode() & 0o077 != 0 {
+                        return Err(Error::msg("expected mode 0700 for cache directory"));
+                    }
+                }
+                let mut policy = CacheConfig::new();
+                policy.with_directory(path.clone());
+                (Some(DiskCache::new(policy)?), Some(path))
             }
-            let mut policy = CacheConfig::new();
-            policy.with_directory(path);
-            Some(DiskCache::new(policy)?)
-        }
-        None => None,
-    };
-    let on_demand = Engine::new(&build_base_config(&cache))?;
-    let mut pool = PoolingAllocationConfig::default();
-    pool.total_memories(32)
-        .total_tables(64)
-        .max_memories_per_module(1)
-        .max_tables_per_module(4)
-        .max_memory_size(256 * 1024 * 1024)
-        .max_core_instance_size(128 * 1024)
-        .table_elements(65536);
-    let mut pooled_cfg = build_base_config(&cache);
-    pooled_cfg.allocation_strategy(InstanceAllocationStrategy::Pooling(pool));
-    let pooled = Engine::new(&pooled_cfg).unwrap_or_else(|_| on_demand.clone());
-    Ok((pooled, on_demand, cache))
-});
+            None => (None, None),
+        };
+        let on_demand = Engine::new(&build_base_config(&cache))?;
+        let mut pool = PoolingAllocationConfig::default();
+        pool.total_memories(32)
+            .total_tables(64)
+            .max_memories_per_module(1)
+            .max_tables_per_module(4)
+            .max_memory_size(256 * 1024 * 1024)
+            .max_core_instance_size(128 * 1024)
+            .table_elements(65536);
+        let mut pooled_cfg = build_base_config(&cache);
+        pooled_cfg.allocation_strategy(InstanceAllocationStrategy::Pooling(pool));
+        let pooled = Engine::new(&pooled_cfg).unwrap_or_else(|_| on_demand.clone());
+        Ok((pooled, on_demand, cache, cache_dir))
+    });
 
 #[napi]
 pub fn persistent_cache_hits() -> napi::Result<u32> {
-    let (_, _, cache) = ENGINE
+    let (_, _, cache, _) = ENGINE
         .as_ref()
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
-    Ok(cache
-        .as_ref()
-        .map_or(0, |c| c.cache_hits().min(u32::MAX as usize) as u32))
+    let cwasm_hits = CWASM_CACHE_HITS.load(Ordering::Relaxed);
+    let wasmtime_hits = cache.as_ref().map_or(0, |c| c.cache_hits());
+    Ok(cwasm_hits.saturating_add(wasmtime_hits).min(u32::MAX as usize) as u32)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -126,8 +135,85 @@ fn parse_hex_32(hex: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-fn compile_for_engine(engine: &Engine, bytes: &[u8]) -> Result<(InstancePre<Host>, Arc<[(ImportNs, String)]>)> {
-    let module = Module::new(engine, bytes)?;
+fn hex_of(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+struct Sha256Hasher(Sha256);
+
+impl std::hash::Hasher for Sha256Hasher {
+    fn finish(&self) -> u64 {
+        0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+}
+
+fn cwasm_cache_path(cache_dir: &Path, engine: &Engine, engine_tag: &str, key: &[u8; 32]) -> PathBuf {
+    use std::hash::Hash;
+    let mut hasher = Sha256Hasher(Sha256::new());
+    engine.precompile_compatibility_hash().hash(&mut hasher);
+    let compat_hash = hasher.0.finalize();
+    cache_dir.join(format!(
+        "chronolog-{}-{}-{}.cwasm",
+        engine_tag,
+        hex_of(key),
+        hex_of(&compat_hash[..8])
+    ))
+}
+
+fn load_or_compile_module(
+    engine: &Engine,
+    engine_tag: &str,
+    bytes: &[u8],
+    key: &[u8; 32],
+    cache_dir: Option<&Path>,
+) -> Result<Module> {
+    if let Some(dir) = cache_dir {
+        let path = cwasm_cache_path(dir, engine, engine_tag, key);
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            if meta.file_type().is_file() {
+                // SAFETY: `dir` is operator-selected private mode-0700 directory and `path` is
+                // keyed by both the module SHA-256 and Wasmtime's precompile compatibility hash.
+                if let Ok(module) = unsafe { Module::deserialize_file(engine, &path) } {
+                    CWASM_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+                    return Ok(module);
+                }
+                let _ = fs::remove_file(&path);
+            }
+        }
+        let module = Module::new(engine, bytes)?;
+        if let Ok(serialized) = module.serialize() {
+            let tmp = dir.join(format!(
+                ".chronolog-{}-{}.tmp",
+                std::process::id(),
+                hex_of(&key[..8])
+            ));
+            if fs::write(&tmp, serialized).is_ok() {
+                let _ = fs::rename(&tmp, &path);
+                let _ = fs::remove_file(&tmp);
+            }
+        }
+        return Ok(module);
+    }
+    Module::new(engine, bytes)
+}
+
+fn compile_for_engine(
+    engine: &Engine,
+    engine_tag: &str,
+    bytes: &[u8],
+    key: &[u8; 32],
+    cache_dir: Option<&Path>,
+) -> Result<(InstancePre<Host>, Arc<[(ImportNs, String)]>)> {
+    let module = load_or_compile_module(engine, engine_tag, bytes, key, cache_dir)?;
     let mut linker = Linker::<Host>::new(engine);
     let mut import_names: Vec<(ImportNs, String)> = Vec::new();
     let mut seen: HashMap<(ImportNs, String), usize> = HashMap::new();
@@ -163,7 +249,8 @@ fn compile_for_engine(engine: &Engine, bytes: &[u8]) -> Result<(InstancePre<Host
 }
 
 fn compiled(bytes: &[u8], engine_hash: Option<&str>) -> Result<(CachedModule, bool)> {
-    let (pooled_engine, on_demand_engine, _) = ENGINE.as_ref().map_err(|e| Error::msg(e.to_string()))?;
+    let (pooled_engine, on_demand_engine, _, cache_dir) =
+        ENGINE.as_ref().map_err(|e| Error::msg(e.to_string()))?;
     let hinted_key = engine_hash.and_then(parse_hex_32);
     let lookup_key = match hinted_key {
         Some(k) => k,
@@ -201,8 +288,9 @@ fn compiled(bytes: &[u8], engine_hash: Option<&str>) -> Result<(CachedModule, bo
             return Ok((cloned, true));
         }
     }
-    let (pre, import_names) = compile_for_engine(pooled_engine, bytes)
-        .or_else(|_| compile_for_engine(on_demand_engine, bytes))?;
+    let dir = cache_dir.as_deref();
+    let (pre, import_names) = compile_for_engine(pooled_engine, "pooled", bytes, &real_key, dir)
+        .or_else(|_| compile_for_engine(on_demand_engine, "ondemand", bytes, &real_key, dir))?;
     let entry = CachedModule {
         key: real_key,
         byte_len: bytes.len(),

@@ -1,5 +1,5 @@
-use chronolog_interactive::{mounted_path, next_event, present, quoted, wait, Event};
-use std::collections::BTreeMap;
+use chronolog_interactive::{mounted_path, next_event, present, wait, write_quoted, Event};
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write;
 use std::fs;
 
@@ -44,15 +44,18 @@ fn color(event: &Event, fallback: &str) -> String {
     }
 }
 
-fn xml(text: &str) -> String {
-    text.chars()
-        .filter(|&c| c >= ' ' || matches!(c, '\t' | '\r' | '\n'))
-        .collect::<String>()
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+fn write_xml(out: &mut String, text: &str) {
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if c >= ' ' || matches!(c, '\t' | '\r' | '\n') => out.push(c),
+            _ => {}
+        }
+    }
 }
 
 type Point = (f64, f64);
@@ -215,23 +218,29 @@ impl Diagram {
     }
 
     fn svg(&self) -> String {
-        let mut svg = format!(
+        let mut svg = String::with_capacity(512 + (self.nodes.len() + self.edges.len()) * 160);
+        let _ = write!(
+            svg,
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="640" viewBox="0 0 1000 640"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="context-stroke"/></marker></defs><g transform="translate({} {}) scale({})">"#,
             self.pan.0, self.pan.1, self.zoom
         );
         for edge in &self.edges {
             let ((x, y), (a, b), (cx, cy)) = self.endpoints(edge);
-            let d = if edge.curved {
-                format!("M{x} {y} Q{cx} {cy} {a} {b}")
+            if edge.curved {
+                let _ = write!(
+                    svg,
+                    r#"<path d="M{x} {y} Q{cx} {cy} {a} {b}" fill="none" stroke="{}" stroke-width="2" marker-end="url(#arrow)"/><text x="{cx}" y="{cy}" text-anchor="middle">"#,
+                    edge.color
+                );
             } else {
-                format!("M{x} {y} L{a} {b}")
-            };
-            let _ = write!(
-                svg,
-                r#"<path d="{d}" fill="none" stroke="{}" stroke-width="2" marker-end="url(#arrow)"/><text x="{cx}" y="{cy}" text-anchor="middle">{}</text>"#,
-                edge.color,
-                xml(&edge.label)
-            );
+                let _ = write!(
+                    svg,
+                    r#"<path d="M{x} {y} L{a} {b}" fill="none" stroke="{}" stroke-width="2" marker-end="url(#arrow)"/><text x="{cx}" y="{cy}" text-anchor="middle">"#,
+                    edge.color
+                );
+            }
+            write_xml(&mut svg, &edge.label);
+            svg.push_str("</text>");
         }
         for node in self.nodes.values() {
             let Node {
@@ -266,35 +275,39 @@ impl Diagram {
             }
             let _ = write!(
                 svg,
-                r##"<text x="{cx}" y="{cy}" fill="#f8fafc" text-anchor="middle" dominant-baseline="middle">{}</text>"##,
-                xml(label)
+                r##"<text x="{cx}" y="{cy}" fill="#f8fafc" text-anchor="middle" dominant-baseline="middle">"##
             );
+            write_xml(&mut svg, label);
+            svg.push_str("</text>");
         }
         svg.push_str("</g></svg>");
         svg
     }
 
-    fn draw(&self, step: u64, status: &str) {
+    fn draw(&self, frame: &mut String, step: u64, status: &str) {
         let point = |(x, y): Point| (x * self.zoom + self.pan.0, y * self.zoom + self.pan.1);
-        let mut frame = format!(
-            r#"{{"format":"chronolog-canvas/v2","app":"canvas-diagram","width":1000,"height":640,"step":{step},"count":{},"status":{},"nodes":["#,
-            self.nodes.len(),
-            quoted(status)
+        frame.clear();
+        let _ = write!(
+            frame,
+            r#"{{"format":"chronolog-canvas/v2","app":"canvas-diagram","width":1000,"height":640,"step":{step},"count":{},"status":"#,
+            self.nodes.len()
         );
+        write_quoted(frame, status);
+        frame.push_str(r#","nodes":["#);
         for (i, (id, node)) in self.nodes.iter().enumerate() {
             if i != 0 {
                 frame.push(',');
             }
+            frame.push_str(r#"{"id":"#);
+            write_quoted(frame, id);
+            frame.push_str(r#","kind":"#);
+            write_quoted(frame, &node.kind);
+            frame.push_str(r#","label":"#);
+            write_quoted(frame, &node.label);
             let _ = write!(
                 frame,
-                r#"{{"id":{},"kind":{},"label":{},"x":{},"y":{},"w":{},"h":{}}}"#,
-                quoted(id),
-                quoted(&node.kind),
-                quoted(&node.label),
-                node.x,
-                node.y,
-                node.w,
-                node.h
+                r#","x":{},"y":{},"w":{},"h":{}}}"#,
+                node.x, node.y, node.w, node.h
             );
         }
         frame.push_str(
@@ -318,14 +331,11 @@ impl Diagram {
             };
             let _ = write!(
                 frame,
-                r#",{{"op":"arrow","x1":{ax},"y1":{ay},"x2":{a},"y2":{b},"color":"{}","width":2,"curved":{}}}"#,
+                r#",{{"op":"arrow","x1":{ax},"y1":{ay},"x2":{a},"y2":{b},"color":"{}","width":2,"curved":{}}},{{"op":"text","x":{cx},"y":{cy},"text":"#,
                 edge.color, edge.curved
             );
-            let _ = write!(
-                frame,
-                r##",{{"op":"text","x":{cx},"y":{cy},"text":{},"color":"#cbd5e1"}}"##,
-                quoted(&edge.label)
-            );
+            write_quoted(frame, &edge.label);
+            frame.push_str(r##","color":"#cbd5e1"}"##);
         }
         for node in self.nodes.values() {
             let (x, y) = point((node.x, node.y));
@@ -355,15 +365,12 @@ impl Diagram {
                     );
                 }
             }
-            let _ = write!(
-                frame,
-                r##",{{"op":"text","x":{},"y":{cy},"text":{},"color":"#f8fafc"}}"##,
-                x + 8.0,
-                quoted(&node.label)
-            );
+            let _ = write!(frame, r#",{{"op":"text","x":{},"y":{cy},"text":"#, x + 8.0);
+            write_quoted(frame, &node.label);
+            frame.push_str(r##","color":"#f8fafc"}"##);
         }
         frame.push_str("]}");
-        present(&frame);
+        present(frame);
     }
 }
 
@@ -372,17 +379,20 @@ fn main() {
         zoom: 1.0,
         ..Diagram::default()
     };
-    let mut history = Vec::new();
+    let mut history: VecDeque<Diagram> = VecDeque::with_capacity(12);
+    let mut frame_buf = String::with_capacity(4096);
     let mut step = 0;
-    diagram.draw(step, "");
+    diagram.draw(&mut frame_buf, step, "");
     loop {
         wait();
+        let mut saw_event = false;
+        let mut last_err = String::new();
         while let Some(event) = next_event() {
             if matches!(event.signal(), "SIGTERM" | "SIGINT" | "SIGKILL") {
                 return;
             }
             let result = match event.action() {
-                "undo" => match history.pop() {
+                "undo" => match history.pop_back() {
                     Some(previous) => {
                         diagram = previous;
                         Ok(())
@@ -392,24 +402,32 @@ fn main() {
                 "export_svg" => mounted_path(event.get("path"))
                     .ok_or_else(|| "Expected an SVG file under /mnt".into())
                     .and_then(|path| fs::write(path, diagram.svg()).map_err(|err| err.to_string())),
-                _ => {
+                "pan" | "zoom" => diagram.apply(&event),
+                "add_node" | "move_node" | "delete_node" | "add_edge" | "auto_layout" | "clear" => {
                     let previous = diagram.clone();
                     match diagram.apply(&event) {
                         Ok(()) => {
                             if history.len() >= 12 {
-                                history.remove(0);
+                                history.pop_front();
                             }
-                            history.push(previous);
+                            history.push_back(previous);
                             Ok(())
                         }
                         Err(err) => Err(err),
                     }
                 }
+                _ => Err("Unknown diagram operation".into()),
             };
             if result.is_ok() {
                 step += 1;
+                last_err.clear();
+            } else if let Err(err) = result {
+                last_err = err;
             }
-            diagram.draw(step, result.as_ref().err().map_or("", String::as_str));
+            saw_event = true;
+        }
+        if saw_event {
+            diagram.draw(&mut frame_buf, step, &last_err);
         }
     }
 }

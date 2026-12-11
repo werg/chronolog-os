@@ -24,9 +24,11 @@ export function createComputeExecutor(app, {
   let ticks = 0
   let totalPublished = 0
 
+  let publishingAttestations = false
+
   async function tick() {
     if (busy) {
-      dirty = true
+      if (!publishingAttestations) dirty = true
       return { published: 0 }
     }
     busy = true
@@ -36,7 +38,15 @@ export function createComputeExecutor(app, {
       const syncRes = typeof app.session?.syncWithHost === 'function'
         ? await app.session.syncWithHost()
         : (await app.sync(), null)
-      const extra = typeof app.session?.publishAttestations === 'function' ? await app.session.publishAttestations() : 0
+      let extra = 0
+      if (typeof app.session?.publishAttestations === 'function') {
+        publishingAttestations = true
+        try {
+          extra = await app.session.publishAttestations()
+        } finally {
+          publishingAttestations = false
+        }
+      }
       if (extra > 0) {
         if (typeof app.session?.syncWithHost === 'function') await app.session.syncWithHost()
         else await app.sync()

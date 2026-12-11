@@ -3,7 +3,18 @@
 //! Zero external imports so the exact same module runs inside QuickJS reducer bundles
 //! (`chronolog-os/os-topic`, `chronolog-os/vm-topic`) as well as Node and browser host helpers.
 
+export const FIRST_UID = 1001
+export const RESULTS_KEPT = 32
 export const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/u
+// System accounts and groups belong to neither OS nor VM participants.
+export const SYSTEM_NAMES = new Set(['root', 'bin', 'daemon', 'adm', 'lp', 'sync', 'shutdown', 'halt', 'mail', 'news', 'uucp', 'operator', 'man', 'postmaster', 'cron', 'ftp', 'sshd', 'at', 'squid', 'xfs', 'games', 'cyrus', 'vpopmail', 'ntp', 'smmsp', 'guest', 'nobody', 'chronolog', 'messagebus', 'polkitd', 'www-data', 'nginx', 'postgres', 'redis', 'git'])
+
+export function writesOf(writes, acceptsTopic) {
+  if (writes === undefined) return []
+  if (!Array.isArray(writes) || writes.length > 16 || new Set(writes).size !== writes.length ||
+      !writes.every(t => typeof t === 'string' && acceptsTopic(t))) return null
+  return [...writes].sort()
+}
 export const ANON_PREFIX = 'anon-'
 
 export const ANON_ADJECTIVES = Object.freeze([
@@ -59,7 +70,10 @@ export function isUserName(name, systemNames, { allowAnonPrefix = false } = {}) 
 }
 
 export function userTaken(accounts, name) {
-  return Object.values(accounts).some(a => a.user === name)
+  for (const k in accounts) {
+    if (Object.prototype.hasOwnProperty.call(accounts, k) && accounts[k].user === name) return true
+  }
+  return false
 }
 
 export function friendlyAnonName(accounts, principal, sha256) {
@@ -68,20 +82,28 @@ export function friendlyAnonName(accounts, principal, sha256) {
   const noun = ANON_NOUNS[parseInt(digest.slice(4, 8), 16) % ANON_NOUNS.length]
   const base = `${ANON_PREFIX}${adj}-${noun}`
   if (!userTaken(accounts, base)) return base
+  const taken = new Set()
+  for (const k in accounts) {
+    if (Object.prototype.hasOwnProperty.call(accounts, k)) taken.add(accounts[k].user)
+  }
   for (let n = 2; ; n++) {
     const suffix = String(n)
     const candidate = base.slice(0, 32 - suffix.length) + suffix
-    if (!userTaken(accounts, candidate)) return candidate
+    if (!taken.has(candidate)) return candidate
   }
 }
 
 export function freeName(accounts, suggested, systemNames) {
   const base = isUserName(suggested, systemNames) ? suggested : 'user'
   if (!userTaken(accounts, base)) return base
+  const taken = new Set()
+  for (const k in accounts) {
+    if (Object.prototype.hasOwnProperty.call(accounts, k)) taken.add(accounts[k].user)
+  }
   for (let n = 2; ; n++) {
     const suffix = String(n)
     const candidate = base.slice(0, 32 - suffix.length) + suffix
-    if (!userTaken(accounts, candidate)) return candidate
+    if (!taken.has(candidate)) return candidate
   }
 }
 

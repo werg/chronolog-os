@@ -44,9 +44,9 @@ pub fn run(
         "cas" => cmd_cas(&args[1..], stdin, stdout, stderr),
         "pkg" => cmd_pkg(&args[1..], env, stdout, stderr),
         "env" => cmd_env(&args[1..], cwd, env, stdout),
-        "proc" => cmd_proc(&args[1..], identity, stdout, stderr),
+        "proc" => cmd_proc(&args[1..], stdout, stderr),
         "mail" => cmd_mail(&args[1..], identity, stdout, stderr),
-        "sudo" => cmd_sudo(&args[1..], cwd, identity, stdout, stderr),
+        "sudo" => cmd_sudo(&args[1..], cwd, stdout, stderr),
         "preview" => match stage_preview(&args[1..], cwd, env) {
             Ok(url) => {
                 let _ = writeln!(stdout, "{url}");
@@ -508,68 +508,58 @@ fn cmd_env(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &
     0
 }
 
-fn cmd_proc(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let mut topic = "procs".to_string();
-    let mut pos = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        if (args[i] == "--topic" || args[i] == "-t") && i + 1 < args.len() {
-            topic = args[i + 1].clone();
-            i += 2;
-        } else {
-            pos.push(args[i].as_str());
-            i += 1;
+fn topic_args<'a>(args: &'a [String], default: &'a str) -> Result<(&'a str, &'a [String]), &'static str> {
+    match args.first().map(String::as_str) {
+        Some("--topic" | "-t") => args.get(1).map(|name| (name.as_str(), &args[2..])).ok_or("missing topic name"),
+        _ => Ok((default, args)),
+    }
+}
+
+fn stage_command(topic: &str, action: &str, input: Value, label: &str, success: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    match sdk::stage_topic_write(topic, action, &input) {
+        Ok(()) => {
+            let _ = writeln!(stdout, "{success}");
+            0
+        }
+        Err(e) => {
+            let _ = writeln!(stderr, "chronolog {label}: {e}");
+            1
         }
     }
-    let sub = pos.first().copied().unwrap_or("ps");
-    if sub == "send" || sub == "signal" {
-        let Some(pid) = pos.get(1).copied() else {
+}
+
+fn cmd_proc(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let (topic, args) = match topic_args(args, "procs") {
+        Ok(v) => v,
+        Err(e) => { let _ = writeln!(stderr, "chronolog proc: {e}"); return 2; }
+    };
+    let sub = args.first().map(String::as_str).unwrap_or("ps");
+    if matches!(sub, "send" | "signal") {
+        let Some(pid) = args.get(1) else {
             let _ = writeln!(stderr, "usage: chronolog proc {sub} <pid> <payload-or-signal>");
             return 2;
         };
-        let payload = pos.get(2).copied().unwrap_or(if sub == "signal" { "SIGINT" } else { "{}" });
-        if !pid.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) {
+        if pid.is_empty() || pid.len() > 64 || !pid.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) {
             let _ = writeln!(stderr, "chronolog proc: invalid pid: {pid}");
             return 2;
         }
-        let bus_dir = "/mnt/var/run/bus";
-        if let Err(e) = std::fs::create_dir_all(bus_dir) {
-            let _ = writeln!(stderr, "chronolog proc: {e}");
-            return 1;
-        }
-        let line = json!({
-            "format": "chronolog-bus/v1",
-            "topic": topic,
-            "op": sub,
-            "pid": pid,
-            "from": identity.user,
-            "fromPrincipal": identity.principal,
-            "fromIdentity": identity.kind,
-            "payload": payload,
-        });
-        let bus_file = format!("{bus_dir}/{pid}.ndjson");
-        match std::fs::OpenOptions::new().create(true).append(true).open(&bus_file)
-            .and_then(|mut f| writeln!(f, "{}", serde_json::to_string(&line).unwrap_or_default()))
-        {
-            Ok(()) => {
-                let _ = writeln!(stdout, "queued {sub} -> {bus_file}");
-                return 0;
-            }
-            Err(e) => {
-                let _ = writeln!(stderr, "chronolog proc: {e}");
-                return 1;
-            }
-        }
+        let payload = args.get(2).map(String::as_str).unwrap_or(if sub == "signal" { "SIGINT" } else { "{}" });
+        let (action, input) = if sub == "signal" {
+            ("signal", json!({ "pid": pid, "signal": payload }))
+        } else {
+            ("deliver", json!({ "pid": pid, "data": payload }))
+        };
+        return stage_command(topic, action, input, "proc", &format!("staged {sub} -> {topic}/{pid}"), stdout, stderr);
     }
     let query = match sub {
-        "ps" | "list" | "tree" => json!({ "query": "tree", "arguments": {} }),
-        "describe" => json!({ "query": "describe", "arguments": {} }),
+        "ps" | "list" | "tree" => "tree",
+        "describe" => "describe",
         other => {
             let _ = writeln!(stderr, "chronolog proc: unknown subcommand: {other} (use ps|list|describe|send|signal)");
             return 2;
         }
     };
-    match sdk::query_topic(&topic, &query) {
+    match sdk::query_topic(topic, &json!({ "query": query, "arguments": {} })) {
         Ok(val) => {
             let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&val).unwrap_or_default());
             0
@@ -582,23 +572,20 @@ fn cmd_proc(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, s
 }
 
 fn valid_mailbox_user(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 32
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    let mut bytes = name.bytes();
+    name.len() <= 32 && bytes.next().is_some_and(|b| b.is_ascii_lowercase() || b == b'_') &&
+        bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
 }
 
-// Mail writes to the shared VFS using the immutable OS-assigned identity captured at process
-// startup (never mutable shell $USER). Host consumers auditing provenance should also inspect
-// the VFS entry's cryptographic writer metadata.
 fn cmd_mail(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let me = identity.user.as_str();
+    let (topic, args) = match topic_args(args, "mail") {
+        Ok(v) => v,
+        Err(e) => { let _ = writeln!(stderr, "chronolog mail: {e}"); return 2; }
+    };
     let sub = args.first().map(String::as_str).unwrap_or("read");
-    let mail_dir = "/mnt/var/mail";
     match sub {
         "send" => {
-            let Some(to) = args.get(1).map(String::as_str) else {
+            let Some(to) = args.get(1) else {
                 let _ = writeln!(stderr, "usage: chronolog mail send <user> <message...>");
                 return 2;
             };
@@ -606,48 +593,26 @@ fn cmd_mail(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, s
                 let _ = writeln!(stderr, "chronolog mail: invalid recipient: {to}");
                 return 2;
             }
-            let body = args.get(2..).map(|s| s.join(" ")).unwrap_or_default();
-            if let Err(e) = std::fs::create_dir_all(mail_dir) {
-                let _ = writeln!(stderr, "chronolog mail: {e}");
-                return 1;
-            }
-            let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let mbox = format!("{mail_dir}/{to}.mbox");
-            let mut entry = format!("From {me} {secs}\n");
-            if let Some(principal) = identity.principal.as_deref() {
-                entry.push_str(&format!("X-Chronolog-Principal: {principal}\n"));
-            }
-            entry.push_str(&format!("X-Chronolog-Identity: {}\n", identity.kind));
-            entry.push_str(&format!("{body}\n\n"));
-            match std::fs::OpenOptions::new().create(true).append(true).open(&mbox)
-                .and_then(|mut f| f.write_all(entry.as_bytes()))
-            {
-                Ok(()) => {
-                    let _ = writeln!(stdout, "delivered to {mbox}");
-                    0
-                }
-                Err(e) => {
-                    let _ = writeln!(stderr, "chronolog mail: {e}");
-                    1
-                }
-            }
+            stage_command(topic, "send", json!({ "to": to, "body": args[2..].join(" ") }), "mail",
+                &format!("staged mail to {to}"), stdout, stderr)
         }
         "read" | "list" => {
-            let target = args.get(1).map(String::as_str).unwrap_or(me);
+            let target = args.get(1).map(String::as_str).unwrap_or(&identity.user);
             if !valid_mailbox_user(target) {
                 let _ = writeln!(stderr, "chronolog mail: invalid mailbox: {target}");
                 return 2;
             }
-            let mbox = format!("{mail_dir}/{target}.mbox");
-            match std::fs::read_to_string(&mbox) {
-                Ok(text) => {
-                    let _ = write!(stdout, "{text}");
-                    0
-                }
-                Err(_) => {
+            match sdk::query_topic(topic, &json!({ "query": "mailbox", "arguments": { "to": target } })) {
+                Ok(messages) if messages.as_array().is_some_and(Vec::is_empty) => {
                     let _ = writeln!(stdout, "No mail for {target}.");
                     0
                 }
+                Ok(messages) if messages.is_array() => {
+                    let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&messages).unwrap_or_default());
+                    0
+                }
+                Ok(_) => { let _ = writeln!(stderr, "chronolog mail: bind the {topic} mail topic first"); 1 }
+                Err(e) => { let _ = writeln!(stderr, "chronolog mail: {e}"); 1 }
             }
         }
         other => {
@@ -657,45 +622,24 @@ fn cmd_mail(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, s
     }
 }
 
-// Stage a sudo approval request using the immutable OS-assigned identity captured at process
-// startup (never mutable shell $USER). The host approver must independently authorize the
-// request and verify the VFS entry's cryptographic author (`createdBy`/`updatedBy`).
-fn cmd_sudo(args: &[String], cwd: &str, identity: &ProcessIdentity, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_sudo(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let (topic, args) = match topic_args(args, "sudo") {
+        Ok(v) => v,
+        Err(e) => { let _ = writeln!(stderr, "chronolog sudo: {e}"); return 2; }
+    };
+    if let Some(action @ ("approve" | "deny")) = args.first().map(String::as_str) {
+        if args.len() != 2 {
+            let _ = writeln!(stderr, "usage: chronolog sudo {action} <request-id>");
+            return 2;
+        }
+        return stage_command(topic, action, json!({ "id": args[1] }), "sudo", "staged sudo decision", stdout, stderr);
+    }
+    let args = if matches!(args.first().map(String::as_str), Some("request" | "--")) { &args[1..] } else { args };
     if args.is_empty() {
-        let _ = writeln!(stderr, "usage: chronolog sudo <command...>");
+        let _ = writeln!(stderr, "usage: chronolog sudo [request] <command...>");
         return 2;
     }
-    let user = identity.user.as_str();
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let spool = "/mnt/var/spool/sudo";
-    if let Err(e) = std::fs::create_dir_all(spool) {
-        let _ = writeln!(stderr, "chronolog sudo: {e}");
-        return 1;
-    }
-    let id = format!("sudo-{secs}-{user}");
-    let req_path = format!("{spool}/{id}.json");
-    let req = json!({
-        "format": "chronolog-sudo-request/v1",
-        "id": id,
-        "requestedBy": user,
-        "requestedByUid": identity.uid,
-        "requestedByPrincipal": identity.principal,
-        "requestedByIdentity": identity.kind,
-        "cwd": cwd,
-        "argv": args,
-        "requestedAt": secs,
-        "status": "pending",
-    });
-    match std::fs::write(&req_path, serde_json::to_string_pretty(&req).unwrap_or_default() + "\n") {
-        Ok(()) => {
-            let _ = writeln!(stdout, "sudo approval requested: {id} ({req_path})");
-            0
-        }
-        Err(e) => {
-            let _ = writeln!(stderr, "chronolog sudo: {e}");
-            1
-        }
-    }
+    stage_command(topic, "request", json!({ "cwd": cwd, "argv": args }), "sudo", "sudo approval requested (staged)", stdout, stderr)
 }
 
 // Builds are local to the log. The publisher must independently authorize the

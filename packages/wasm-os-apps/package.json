@@ -1,0 +1,22 @@
+{
+  "name": "@chronolog/wasm-os-apps",
+  "version": "0.6.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Optional Asyncify continuation apps for @chronolog/wasm-os",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/werg/chronolog-os.git",
+    "directory": "packages/wasm-os-apps"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    "./*": "./artifacts/*"
+  },
+  "files": [
+    "artifacts/*.continuation.json",
+    "artifacts/*.continuation.wasm"
+  ]
+}

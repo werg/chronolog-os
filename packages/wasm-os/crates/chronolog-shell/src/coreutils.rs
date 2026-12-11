@@ -3,6 +3,7 @@
 //! Zero process spawn overhead: every core utility runs directly inside the shell Wasm
 //! instance over WASI `/mnt`, `/pkg`, `/tmp` and in-memory pipeline buffers.
 
+use chronolog_proc_sdk::{lookup_users, UserLookup};
 use crate::shell::ProcessIdentity;
 use chronolog_proc_sdk as sdk;
 use regex::{Regex, RegexBuilder};
@@ -82,10 +83,10 @@ pub fn try_run(
         "stat" => cmd_stat(args, cwd, stdout, stderr),
         "uname" => cmd_uname(args, stdout),
         "whoami" => {
-            let _ = writeln!(stdout, "{}", identity.user);
+            let _ = writeln!(stdout, "{}", current_user(identity).0);
             0
         }
-        "id" => cmd_id(args, identity, stdout),
+        "id" => cmd_id(args, identity, stdout, stderr),
         "groups" => {
             let _ = writeln!(stdout, "users");
             0
@@ -308,35 +309,13 @@ pub fn read_virtual_file(abs: &str, cwd: &str, env: &BTreeMap<String, String>, i
     match abs {
         "/etc/passwd" => {
             let mut out = String::from("root:x:0:0:root:/root:/bin/sh\n");
-            if let Some(raw) = identity.accounts_json.as_deref() {
-                if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(raw) {
-                    for item in list {
-                        let user = item.get("user").and_then(|v| v.as_str()).unwrap_or("user");
-                        let uid = item.get("uid").and_then(|v| v.as_u64()).unwrap_or(1001);
-                        out.push_str(&format!("{user}:x:{uid}:1000:{user}:/mnt/home/{user}:/bin/sh\n"));
-                    }
-                    return Some(out.into_bytes());
-                }
+            for (user, uid) in list_users(identity) {
+                out.push_str(&format!("{user}:x:{uid}:1000:{user}:/mnt/home/{user}:/bin/sh\n"));
             }
-            let user = identity.user.as_str();
-            let uid = identity.uid.as_str();
-            out.push_str(&format!("{user}:x:{uid}:1000:{user}:/mnt/home/{user}:/bin/sh\n"));
             Some(out.into_bytes())
         }
         "/etc/group" => {
-            let mut members = Vec::new();
-            if let Some(raw) = identity.accounts_json.as_deref() {
-                if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(raw) {
-                    for item in list {
-                        if let Some(u) = item.get("user").and_then(|v| v.as_str()) {
-                            members.push(u.to_string());
-                        }
-                    }
-                }
-            }
-            if members.is_empty() {
-                members.push(identity.user.clone());
-            }
+            let members = list_users(identity).into_iter().map(|(user, _)| user).collect::<Vec<_>>();
             Some(format!("wheel:x:10:root\nusers:x:1000:{}\n", members.join(",")).into_bytes())
         }
         "/proc/self/uid" => Some(format!("{}\n", identity.uid).into_bytes()),
@@ -350,13 +329,8 @@ pub fn read_virtual_file(abs: &str, cwd: &str, env: &BTreeMap<String, String>, i
             Some(out.into_bytes())
         }
         "/proc/users" => {
-            if let Some(raw) = identity.accounts_json.as_deref() {
-                Some(format!("{raw}\n").into_bytes())
-            } else {
-                let user = identity.user.as_str();
-                let uid: u64 = identity.uid.parse().unwrap_or(1001);
-                Some(format!("[{{\"user\":\"{user}\",\"uid\":{uid}}}]\n").into_bytes())
-            }
+            let users = list_users(identity).into_iter().map(|(user, uid)| serde_json::json!({"user": user, "uid": uid})).collect::<Vec<_>>();
+            Some(format!("{}\n", serde_json::json!(users)).into_bytes())
         }
         "/proc/procs" => {
             let q = serde_json::json!({ "query": "tree", "arguments": {} });
@@ -1852,35 +1826,56 @@ fn cmd_date(stdout: &mut Vec<u8>) -> i32 {
     0
 }
 
-fn cmd_id(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>) -> i32 {
-    let user = identity.user.as_str();
-    let uid = identity.uid.as_str();
+fn account_fields(user: &serde_json::Value) -> Option<(String, i32)> {
+    Some((user.get("user")?.as_str()?.to_owned(), user.get("uid")?.as_i64()?.try_into().ok()?))
+}
+
+fn current_user(identity: &ProcessIdentity) -> (String, i32) {
+    let uid = identity.uid.parse().unwrap_or(1001);
+    lookup_users(UserLookup::Uid(uid)).ok().as_ref().and_then(account_fields)
+        .unwrap_or_else(|| (identity.user.clone(), uid))
+}
+
+fn list_users(identity: &ProcessIdentity) -> Vec<(String, i32)> {
+    let value = lookup_users(UserLookup::All).ok();
+    if let Some(users) = value.as_ref().and_then(serde_json::Value::as_array).filter(|users| !users.is_empty()) {
+        return users.iter().filter_map(account_fields).collect();
+    }
+    vec![(identity.user.clone(), identity.uid.parse().unwrap_or(1001))]
+}
+
+fn cmd_id(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let account = if let Some(operand) = args.iter().find(|arg| !arg.starts_with('-')) {
+        if matches!(operand.as_str(), "root" | "0") {
+            Some(("root".into(), 0))
+        } else {
+            let selector = operand.parse::<i32>().map(UserLookup::Uid).unwrap_or(UserLookup::Name(operand));
+            lookup_users(selector).ok().as_ref().and_then(account_fields)
+        }
+    } else {
+        Some(current_user(identity))
+    };
+    let Some((user, uid)) = account else {
+        let _ = writeln!(stderr, "id: no such user");
+        return 1;
+    };
+    let (gid, group) = if uid == 0 { (0, "root") } else { (1000, "users") };
     if args.iter().any(|a| a == "-u") {
         let _ = writeln!(stdout, "{uid}");
     } else if args.iter().any(|a| a == "-un") {
         let _ = writeln!(stdout, "{user}");
     } else if args.iter().any(|a| a == "-g") {
-        let _ = writeln!(stdout, "1000");
+        let _ = writeln!(stdout, "{gid}");
     } else {
-        let _ = writeln!(stdout, "uid={uid}({user}) gid=1000(users) groups=1000(users)");
+        let _ = writeln!(stdout, "uid={uid}({user}) gid={gid}({group}) groups={gid}({group})");
     }
     0
 }
 
 fn cmd_who(identity: &ProcessIdentity, stdout: &mut Vec<u8>) -> i32 {
-    if let Some(raw) = identity.accounts_json.as_deref() {
-        if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(raw) {
-            for item in list {
-                let user = item.get("user").and_then(|v| v.as_str()).unwrap_or("user");
-                let uid = item.get("uid").and_then(|v| v.as_u64()).unwrap_or(1001);
-                let _ = writeln!(stdout, "{user:<16} uid={uid:<6} pts/0");
-            }
-            return 0;
-        }
+    for (user, uid) in list_users(identity) {
+        let _ = writeln!(stdout, "{user:<16} uid={uid:<6} pts/0");
     }
-    let user = identity.user.as_str();
-    let uid = identity.uid.as_str();
-    let _ = writeln!(stdout, "{user:<16} uid={uid:<6} pts/0");
     0
 }
 

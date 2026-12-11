@@ -12,6 +12,9 @@ on:
       - 'packages/wasm-os/src/**'
       - 'packages/wasm-os/crates/**'
       - 'packages/wasm-os/artifacts/**'
+      - 'packages/wasm-os-tools/**'
+      - 'packages/wasm-os-apps/**'
+      - 'scripts/check-wasm-os-package.mjs'
       - 'package*.json'
       - 'vendor/chronolog/**'
       - 'packages/wasm-os/Cargo.*'
@@ -144,10 +147,10 @@ jobs:
           npm ci --ignore-scripts
           mkdir -p packages/specialty/artifacts
           cp verified/{resvg,ruff,dot,biome,typst}.wasm packages/specialty/artifacts/
-          for file in packages/wasm-os/artifacts/*.wasm; do
-            [[ "$file" == *.continuation.wasm ]] && continue
+          for file in packages/wasm-os/artifacts/*.wasm packages/wasm-os-tools/artifacts/*.wasm; do
             cp "verified/${file##*/}" "$file"
           done
+          node scripts/check-wasm-os-package.mjs --artifacts-only
           cp verified/{cc.wasm,cc.lib.zip,llvm.wasm,llvm.lib.zip,dot.lib.zip,wcc.wasm} packages/specialty/artifacts/
           unzip -q verified/wcc.lib.zip -d packages/specialty/artifacts/wcc-lib
           unzip -q verified/typst.lib.zip -d packages/specialty/artifacts/typst-lib

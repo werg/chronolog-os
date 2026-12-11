@@ -665,6 +665,10 @@ impl Arm64Machine {
             self.fast_tlb_write[slot].tag = 0;
         }
         self.fetch_gen = 0;
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        if let Some(ref mut j) = self.jit {
+            j.invalidate_chain();
+        }
     }
 
     #[inline(always)]
@@ -1257,87 +1261,119 @@ impl Arm64Machine {
 
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             if !host.is_null() && limit >= 2 {
-                let paddr = (self.fetch_ppn << 12) | (pc & 0xfff);
-                let el = self.el;
-                let existing = self.jit.as_ref().and_then(|j| j.lookup(pc, paddr, el));
-                let jit_entry = match existing {
-                    Some(slot) if slot != u32::MAX => self.jit.as_ref().and_then(|j| j.get(slot)),
-                    None if pc == try_jit_pc => {
-                        try_jit_pc = u64::MAX;
-                        let region = self.collect_superblock(pc, host);
-                        let eng = self.jit.get_or_insert_with(jit::Arm64JitEngine::new);
-                        if eng.is_enabled() && !region.is_empty() {
-                            let slot = eng.compile_superblock(&region, paddr, el);
-                            let entry = eng.get(slot);
-                            if entry.is_some() {
-                                self.mark_exec_page(paddr);
+                let fast_tag = self.fast_tag();
+                let mut jit_fn = self.jit.as_ref().and_then(|j| j.lookup_chain(pc, fast_tag, limit));
+                if jit_fn.is_none() {
+                    let paddr = (self.fetch_ppn << 12) | (pc & 0xfff);
+                    let el = self.el;
+                    let existing = self.jit.as_ref().and_then(|j| j.lookup(pc, paddr, el));
+                    let jit_entry = match existing {
+                        Some(slot) if slot != u32::MAX => self.jit.as_ref().and_then(|j| j.get(slot)),
+                        None if pc == try_jit_pc => {
+                            try_jit_pc = u64::MAX;
+                            let region = self.collect_superblock(pc, host);
+                            let eng = self.jit.get_or_insert_with(jit::Arm64JitEngine::new);
+                            if eng.is_enabled() && !region.is_empty() {
+                                let slot = eng.compile_superblock(&region, paddr, el);
+                                let entry = eng.get(slot);
+                                if entry.is_some() {
+                                    self.mark_exec_page(paddr);
+                                }
+                                entry
+                            } else {
+                                None
                             }
-                            entry
-                        } else {
-                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some((f, entry_len)) = jit_entry {
+                        let tag = self.fast_tag();
+                        if let Some(ref mut eng) = self.jit {
+                            eng.insert_chain(pc, tag, entry_len, f);
+                        }
+                        if limit >= entry_len as u64 {
+                            jit_fn = Some(f);
                         }
                     }
-                    _ => None,
-                };
+                }
                 if pc == try_jit_pc {
                     try_jit_pc = u64::MAX;
                 }
-                if let Some((cur_fn, entry_len)) = jit_entry {
-                    if limit >= entry_len as u64 {
-                        let fast_tag = self.fast_tag();
-                        let machine_ptr = self as *mut Arm64Machine;
-                        let mut st = jit::Arm64JitState {
-                            x_ptr: unsafe { (*machine_ptr).x.as_mut_ptr() },
-                            pc: unsafe { (*machine_ptr).pc },
-                            nzcv: unsafe { (*machine_ptr).nzcv as u64 },
-                            fast_read_tlb: unsafe { (*machine_ptr).fast_tlb_read.as_ptr() },
-                            fast_write_tlb: unsafe { (*machine_ptr).fast_tlb_write.as_ptr() },
-                            fast_tag,
-                            machine_ptr: machine_ptr as *mut core::ffi::c_void,
-                        };
-                        let raw_ret = unsafe { cur_fn(&mut st, limit) };
-                        let did_bail = (raw_ret & (1u64 << 63)) != 0;
+                if let Some(mut cur_fn) = jit_fn {
+                    let chain_tag = self.fast_tag();
+                    let machine_ptr = self as *mut Arm64Machine;
+                    let mut st = jit::Arm64JitState {
+                        x_ptr: unsafe { (*machine_ptr).x.as_mut_ptr() },
+                        pc: unsafe { (*machine_ptr).pc },
+                        nzcv: unsafe { (*machine_ptr).nzcv as u64 },
+                        fast_read_tlb: unsafe { (*machine_ptr).fast_tlb_read.as_ptr() },
+                        fast_write_tlb: unsafe { (*machine_ptr).fast_tlb_write.as_ptr() },
+                        fast_tag: chain_tag,
+                        machine_ptr: machine_ptr as *mut core::ffi::c_void,
+                    };
+                    let mut total_exec = 0u64;
+                    let mut jit_budget = limit;
+                    let mut did_bail;
+                    // Tight inner JIT-to-JIT chaining loop: stays in native code across consecutive
+                    // compiled superblocks with O(1) L1-friendly chain lookup!
+                    loop {
+                        let raw_ret = unsafe { cur_fn(&mut st, jit_budget) };
+                        did_bail = (raw_ret & (1u64 << 63)) != 0;
                         let executed = raw_ret & !(1u64 << 63);
-                        self.pc = st.pc;
-                        self.nzcv = st.nzcv as u32;
-                        if executed > 0 {
-                            self.cnt = self.cnt.wrapping_add(executed);
-                            self.instret = self.instret.wrapping_add(executed);
-                            budget -= executed;
-                        }
-                        if !did_bail {
-                            continue;
-                        }
-                        if budget == 0 {
+                        total_exec += executed;
+                        jit_budget -= executed;
+                        if did_bail || jit_budget < 2 {
                             break;
                         }
-                        // Bailed on a specific instruction at `self.pc`: execute it once via canonical path
-                        let bpc = self.pc;
-                        let binst = match self.fetch(bpc) {
-                            Ok(w) => w,
-                            Err(e) => {
-                                self.raise_sync(e, bpc);
-                                budget -= 1;
-                                continue;
-                            }
-                        };
-                        self.cnt = self.cnt.wrapping_add(1);
-                        self.instret = self.instret.wrapping_add(1);
-                        if let Err(e) = self.exec(binst, bpc) {
-                            self.raise_sync(e, bpc);
+                        if let Some(nf) = self
+                            .jit
+                            .as_ref()
+                            .and_then(|j| j.lookup_chain(st.pc, chain_tag, jit_budget))
+                        {
+                            cur_fn = nf;
+                            continue;
                         }
-                        budget -= 1;
-                        if self.need_stop_check {
-                            self.need_stop_check = false;
-                            if let Some(s) = self.pre_stop() {
-                                return s;
-                            }
-                            if self.wfi {
-                                self.irq_check_needed = true;
-                            }
-                        }
+                        break;
+                    }
+                    self.pc = st.pc;
+                    self.nzcv = st.nzcv as u32;
+                    if total_exec > 0 {
+                        self.cnt = self.cnt.wrapping_add(total_exec);
+                        self.instret = self.instret.wrapping_add(total_exec);
+                        budget -= total_exec;
+                    }
+                    if !did_bail {
                         continue;
                     }
+                    if budget == 0 {
+                        break;
+                    }
+                    // Bailed on a specific instruction at `self.pc`: execute it once via canonical path
+                    let bpc = self.pc;
+                    let binst = match self.fetch(bpc) {
+                        Ok(w) => w,
+                        Err(e) => {
+                            self.raise_sync(e, bpc);
+                            budget -= 1;
+                            continue;
+                        }
+                    };
+                    self.cnt = self.cnt.wrapping_add(1);
+                    self.instret = self.instret.wrapping_add(1);
+                    if let Err(e) = self.exec(binst, bpc) {
+                        self.raise_sync(e, bpc);
+                    }
+                    budget -= 1;
+                    if self.need_stop_check {
+                        self.need_stop_check = false;
+                        if let Some(s) = self.pre_stop() {
+                            return s;
+                        }
+                        if self.wfi {
+                            self.irq_check_needed = true;
+                        }
+                    }
+                    continue;
                 }
             }
 
@@ -1384,7 +1420,7 @@ impl Arm64Machine {
                 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
                 if npc <= pc {
                     back_edges += 1;
-                    if back_edges == 512 {
+                    if back_edges == 256 {
                         try_jit_pc = npc;
                         break;
                     }

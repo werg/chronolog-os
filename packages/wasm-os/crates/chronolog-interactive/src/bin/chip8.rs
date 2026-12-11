@@ -1,4 +1,5 @@
-use chronolog_interactive::{mounted_path, next_event, present, quoted, wait, Event};
+use chronolog_interactive::{mounted_path, next_event, present, wait, write_quoted, Event};
+use std::fmt::Write as _;
 use std::fs;
 
 const START: usize = 0x200;
@@ -205,46 +206,43 @@ impl Cpu {
     }
 }
 
-fn base64(bytes: &[u8]) -> String {
+fn push_base64(out: &mut String, bytes: &[u8]) {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
+    out.reserve(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let a = chunk[0];
         let b = chunk.get(1).copied().unwrap_or(0);
         let c = chunk.get(2).copied().unwrap_or(0);
-        for (i, index) in [
-            a >> 2,
-            (a & 3) << 4 | b >> 4,
-            (b & 15) << 2 | c >> 6,
-            c & 63,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            out.push(if i <= chunk.len() {
-                ALPHABET[index as usize] as char
-            } else {
-                '='
-            });
-        }
+        out.push(ALPHABET[(a >> 2) as usize] as char);
+        out.push(ALPHABET[((a & 3) << 4 | b >> 4) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[((b & 15) << 2 | c >> 6) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[(c & 63) as usize] as char
+        } else {
+            '='
+        });
     }
-    out
 }
 
-fn bitmap(pixels: &[u8; 2048]) -> String {
-    let mut runs = Vec::new();
+fn push_bitmap(out: &mut String, pixels: &[u8; 2048], runs: &mut Vec<u8>) {
+    runs.clear();
     let mut index = 0;
     while index < pixels.len() {
         let color = pixels[index];
-        let count = pixels[index..]
-            .iter()
-            .take(255)
-            .take_while(|&&pixel| pixel == color)
-            .count();
-        runs.extend([count as u8, color]);
-        index += count;
+        let max_end = (index + 255).min(pixels.len());
+        let mut end = index + 1;
+        while end < max_end && pixels[end] == color {
+            end += 1;
+        }
+        runs.push((end - index) as u8);
+        runs.push(color);
+        index = end;
     }
-    base64(&runs)
+    push_base64(out, runs);
 }
 
 struct Emulator {
@@ -311,23 +309,31 @@ impl Emulator {
         Ok(())
     }
 
-    fn draw(&self, status: &str) {
-        let keys: Vec<_> = self
-            .cpu
-            .keys
-            .iter()
-            .enumerate()
-            .filter_map(|(key, &down)| down.then_some(key))
-            .collect();
-        present(&format!(
-            r##"{{"format":"chronolog-canvas/v2","app":"chip8","width":640,"height":320,"rom":{},"pc":{},"cycles":{},"step":{},"keys":{keys:?},"status":{},"ops":[{{"op":"bitmap","x":0,"y":0,"w":64,"h":32,"scale":10,"palette":["#0b1020","#34d399"],"encoding":"rle1","data":"{}"}}]}}"##,
-            quoted(&self.name),
-            self.cpu.pc,
-            self.cpu.cycles,
-            self.step,
-            quoted(status),
-            bitmap(&self.cpu.pixels)
-        ));
+    fn draw(&self, frame: &mut String, runs: &mut Vec<u8>, status: &str) {
+        frame.clear();
+        frame.push_str(r#"{"format":"chronolog-canvas/v2","app":"chip8","width":640,"height":320,"rom":"#);
+        write_quoted(frame, &self.name);
+        let _ = write!(
+            frame,
+            r#","pc":{},"cycles":{},"step":{},"keys":["#,
+            self.cpu.pc, self.cpu.cycles, self.step
+        );
+        let mut first = true;
+        for (key, &down) in self.cpu.keys.iter().enumerate() {
+            if down {
+                if !first {
+                    frame.push(',');
+                }
+                first = false;
+                let _ = write!(frame, "{key}");
+            }
+        }
+        frame.push_str(r#"],"status":"#);
+        write_quoted(frame, status);
+        frame.push_str(r##","ops":[{"op":"bitmap","x":0,"y":0,"w":64,"h":32,"scale":10,"palette":["#0b1020","#34d399"],"encoding":"rle1","data":""##);
+        push_bitmap(frame, &self.cpu.pixels, runs);
+        frame.push_str(r#""}]}"#);
+        present(frame);
     }
 }
 
@@ -339,15 +345,22 @@ fn main() {
         name: "bouncer".into(),
         step: 0,
     };
-    emulator.draw("");
+    let mut frame_buf = String::with_capacity(2048);
+    let mut runs_buf = Vec::with_capacity(512);
+    emulator.draw(&mut frame_buf, &mut runs_buf, "");
     loop {
         wait();
+        let mut saw_event = false;
+        let mut last_status = String::new();
         while let Some(event) = next_event() {
             if matches!(event.signal(), "SIGTERM" | "SIGINT" | "SIGKILL") {
                 return;
             }
-            let status = emulator.apply(&event).err().unwrap_or_default();
-            emulator.draw(&status);
+            last_status = emulator.apply(&event).err().unwrap_or_default();
+            saw_event = true;
+        }
+        if saw_event {
+            emulator.draw(&mut frame_buf, &mut runs_buf, &last_status);
         }
     }
 }

@@ -146,4 +146,56 @@ mod tests {
         assert_eq!(fork_a.vmgenid.fork_generation, 1);
         assert!((fork_a.plic.pending & (1 << 12)) != 0); // IRQ_VMGENID raised!
     }
+
+    #[test]
+    fn rv64_two_page_straddling_loop_and_chaining_match_interpreter() {
+        // Place a hot loop straddling a 4 KiB page boundary (0x8000_0ff8 .. 0x8000_100c)
+        // that runs enough iterations (>2048) to compile a 2-page superblock and chain!
+        let base_off = 0xff8u64;
+        let prog: &[u32] = &[
+            // 0x8000_0ff8: addi x5, x5, 1
+            0x0012_8293,
+            // 0x8000_0ffc: add x6, x6, x5
+            0x0053_0333,
+            // --- crosses 4 KiB page boundary at 0x8000_1000 ---
+            // 0x8000_1000: addi x7, x7, -1
+            0xfff3_8393,
+            // 0x8000_1004: bne x7, x0, -12 (back to 0x8000_0ff8)
+            0xfe03_9ae3,
+            // 0x8000_1008: halt via test finisher (0x100000 = 0x5555)
+            0x0010_01b7, // lui x3, 0x00100
+            0x0000_5237, // lui x4, 5
+            0x5552_0213, // addi x4, x4, 0x555
+            0x0041_a023, // sw x4, 0(x3)
+        ];
+
+        let mut m_jit = RiscvMachine::new(GuestProfile::Rv64gcLp64d, 4 * 1024 * 1024, [1; 16], 42);
+        let mut m_ref = RiscvMachine::new(GuestProfile::Rv64gcLp64d, 4 * 1024 * 1024, [1; 16], 42);
+        for m in [&mut m_jit, &mut m_ref] {
+            for (i, &w) in prog.iter().enumerate() {
+                m.mem.write_u32(RAM_BASE + base_off + (i as u64) * 4, w).unwrap();
+            }
+            m.pc = RAM_BASE + base_off;
+            m.x[5] = 0;
+            m.x[6] = 0;
+            m.x[7] = 5000;
+        }
+        // Step reference one cycle at a time (never enters BB/JIT fast path!) vs JIT full step
+        let stop_jit = m_jit.step(50_000);
+        let mut stop_ref = StopReason::CycleBudgetExhausted;
+        for _ in 0..50_000 {
+            stop_ref = m_ref.step(1);
+            if stop_ref != StopReason::CycleBudgetExhausted {
+                break;
+            }
+        }
+        assert_eq!(stop_jit, StopReason::Halted { exit_code: 0 });
+        assert_eq!(stop_ref, stop_jit);
+        assert_eq!(m_jit.x[5], 5000);
+        assert_eq!(m_jit.x[6], 5000 * 5001 / 2);
+        assert_eq!(m_jit.x, m_ref.x);
+        assert_eq!(m_jit.pc, m_ref.pc);
+        assert_eq!(m_jit.mcycle, m_ref.mcycle);
+        assert_eq!(m_jit.minstret, m_ref.minstret);
+    }
 }

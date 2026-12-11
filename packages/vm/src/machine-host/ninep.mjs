@@ -87,13 +87,17 @@ class Reader {
   u16() { const v = this.dv.getUint16(this.pos, true); this.pos += 2; return v }
   u32() { const v = this.dv.getUint32(this.pos, true); this.pos += 4; return v }
   u64() { const v = this.dv.getBigUint64(this.pos, true); this.pos += 8; return v }
-  bytes(n) { const s = this.buf.slice(this.pos, this.pos + n); this.pos += n; return s }
+  bytes(n) { const s = this.buf.subarray(this.pos, this.pos + n); this.pos += n; return s }
   str() { const n = this.u16(); const s = utf8Decode(this.buf.subarray(this.pos, this.pos + n)); this.pos += n; return s }
   qid() { return { type: this.u8(), version: this.u32(), path: this.u64() } }
 }
 
 export function encodeP9Message(msg) {
-  const w = new Writer()
+  let cap = 256
+  if (msg.type === P9_TYPE.Rread) cap = 11 + msg.data.byteLength
+  else if (msg.type === P9_TYPE.Twrite) cap = 23 + msg.data.byteLength
+  else if (msg.type === P9_TYPE.Rreaddir) cap = Math.max(256, 11 + (msg.entries?.length ?? 0) * 48)
+  const w = new Writer(cap)
   switch (msg.type) {
     case P9_TYPE.Tversion:
     case P9_TYPE.Rversion:

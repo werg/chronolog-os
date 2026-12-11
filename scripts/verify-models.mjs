@@ -43,6 +43,14 @@ const models = {
       ['CurrentReadSet', 'IF claim = revision THEN claim ELSE revision', 'claim'],
     ],
   },
+  SignedOsServices: {
+    states: 85,
+    mutations: [
+      ['SameSignedFact', 'phase = "staged" /\\ source = "sameFact"', 'phase = "staged"'],
+      ['WritersNotAnyone', '(action # "signalWriters" \\/ author # "guest")', 'TRUE'],
+      ['AdministratorDecision', 'IF decisionAuthor\' = "admin" THEN', 'IF TRUE THEN'],
+    ],
+  },
   ProcessWakeup: {
     states: 384, observe: processWakeup,
     mutations: [

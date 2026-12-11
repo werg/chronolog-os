@@ -11,7 +11,7 @@ import { compileResumableWasm } from '../packages/wasm-os/src/proc-tree.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const WASM_OS = join(ROOT, 'packages/wasm-os')
-const ARTIFACTS = join(WASM_OS, 'artifacts')
+const ARTIFACTS = join(WASM_OS, '../wasm-os-apps/artifacts')
 const { values } = parseArgs({ options: { check: { type: 'boolean' }, prebuilt: { type: 'string' } } })
 const TARGET_DIR = values.prebuilt ? resolve(values.prebuilt) : resolve(WASM_OS, process.env.CARGO_TARGET_DIR ?? 'target', 'wasm32-wasip1/release')
 
@@ -51,6 +51,7 @@ for (const app of APPS) {
     maxMemoryBytes: app.maxMemoryBytes,
     stackMemoryBytes: app.stackMemoryBytes,
     allowWasi: true,
+    optimize: 'size',
   })
   const { bytes, ...manifest } = compiled
   emit(`${app.name}.continuation.wasm`, bytes)

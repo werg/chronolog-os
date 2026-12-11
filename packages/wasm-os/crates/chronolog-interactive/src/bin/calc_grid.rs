@@ -1,4 +1,4 @@
-use chronolog_interactive::{mounted_path, next_event, present, quoted, wait, Event};
+use chronolog_interactive::{mounted_path, next_event, present, quoted, wait, write_quoted, Event};
 use std::fmt::Write;
 use std::fs;
 
@@ -8,12 +8,9 @@ const SIZE: usize = ROWS * COLS;
 type Result<T> = std::result::Result<T, &'static str>;
 const ERR: &str = "#ERR!";
 
-fn address(index: usize) -> String {
-    format!(
-        "{}{}",
-        (b'A' + (index % COLS) as u8) as char,
-        index / COLS + 1
-    )
+fn write_address(out: &mut String, index: usize) {
+    out.push((b'A' + (index % COLS) as u8) as char);
+    let _ = write!(out, "{}", index / COLS + 1);
 }
 
 fn cell(text: &str) -> Option<usize> {
@@ -146,15 +143,6 @@ impl Value {
             Self::Empty => Ok(0.0),
             Self::Text(_) => Err(ERR),
             Self::Error(error) => Err(error),
-        }
-    }
-
-    fn display(&self) -> String {
-        match self {
-            Self::Number(n) => n.to_string(),
-            Self::Empty => String::new(),
-            Self::Text(text) => text.clone(),
-            Self::Error(error) => error.to_string(),
         }
     }
 }
@@ -368,9 +356,12 @@ fn csv_import(text: &str) -> Result<[String; SIZE]> {
 
 struct Grid {
     cells: [String; SIZE],
+    values: [Value; SIZE],
+    dirty: bool,
     selected: usize,
     step: u64,
     status: String,
+    frame_buf: String,
 }
 
 impl Grid {
@@ -387,9 +378,13 @@ impl Grid {
                     return Err("Cell expression exceeds 1024 bytes".into());
                 }
                 self.cells[index()?] = expr.into();
+                self.dirty = true;
             }
             "select" => self.selected = index()?,
-            "clear_cell" => self.cells[index()?].clear(),
+            "clear_cell" => {
+                self.cells[index()?].clear();
+                self.dirty = true;
+            }
             "export_csv" => {
                 fs::write(path()?, csv_export(&self.cells)).map_err(|err| err.to_string())?
             }
@@ -400,40 +395,59 @@ impl Grid {
                     return Err("CSV field exceeds 1024 bytes".into());
                 }
                 self.cells = imported;
+                self.dirty = true;
             }
-            "clear" => self.cells = blank(),
-            "load_sample" => self.cells = sample(),
+            "clear" => {
+                self.cells = blank();
+                self.dirty = true;
+            }
+            "load_sample" => {
+                self.cells = sample();
+                self.dirty = true;
+            }
             _ => return Err("Unknown grid operation".into()),
         }
         self.step += 1;
         Ok(())
     }
 
-    fn draw(&self) {
-        let mut evaluation = Evaluation {
-            cells: &self.cells,
-            active: [false; SIZE],
-            cache: std::array::from_fn(|_| None),
-        };
-        let values = std::array::from_fn::<_, SIZE, _>(|index| evaluation.cell(index));
+    fn draw(&mut self) {
+        if self.dirty {
+            let mut evaluation = Evaluation {
+                cells: &self.cells,
+                active: [false; SIZE],
+                cache: std::array::from_fn(|_| None),
+            };
+            for index in 0..SIZE {
+                self.values[index] = evaluation.cell(index);
+            }
+            self.dirty = false;
+        }
         let count = self.cells.iter().filter(|value| !value.is_empty()).count();
-        let mut frame = format!(
-            r#"{{"format":"chronolog-canvas/v2","app":"calc-grid","width":960,"height":520,"selected":{},"selectedExpr":{},"step":{},"count":{count},"status":{},"values":{{"#,
-            quoted(&address(self.selected)),
-            quoted(&self.cells[self.selected]),
-            self.step,
-            quoted(&self.status)
-        );
-        for (index, value) in values.iter().enumerate() {
+        let frame = &mut self.frame_buf;
+        frame.clear();
+        frame.push_str(r#"{"format":"chronolog-canvas/v2","app":"calc-grid","width":960,"height":520,"selected":""#);
+        write_address(frame, self.selected);
+        frame.push_str(r#"","selectedExpr":"#);
+        write_quoted(frame, &self.cells[self.selected]);
+        let _ = write!(frame, r#","step":{},"count":{count},"status":"#, self.step);
+        write_quoted(frame, &self.status);
+        frame.push_str(r#","values":{"#);
+        for (index, value) in self.values.iter().enumerate() {
             if index != 0 {
                 frame.push(',');
             }
-            let display = match value {
-                Value::Number(n) => n.to_string(),
-                Value::Empty => "null".into(),
-                _ => quoted(&value.display()),
-            };
-            let _ = write!(frame, "{}:{display}", quoted(&address(index)));
+            frame.push('"');
+            write_address(frame, index);
+            frame.push_str(r#"":"#);
+            match value {
+                Value::Number(n) => {
+                    let _ = write!(frame, "{n}");
+                }
+                Value::Empty => frame.push_str("null"),
+                Value::Text(text) => write_quoted(frame, text),
+                Value::Error(error) => write_quoted(frame, error),
+            }
         }
         frame.push_str(
             r##"},"ops":[{"op":"roundRect","x":0,"y":0,"w":960,"h":520,"r":12,"fill":"#0b1020"}"##,
@@ -447,6 +461,7 @@ impl Grid {
                 x + 8
             );
         }
+        let mut scratch = String::with_capacity(24);
         for row in 0..ROWS {
             let y = 48 + row * 28;
             let _ = write!(
@@ -464,38 +479,59 @@ impl Grid {
                         r##",{{"op":"rect","x":{x},"y":{y},"w":110,"h":28,"fill":"#1e3a5f"}}"##
                     );
                 }
-                let text: String = values[index].display().chars().take(15).collect();
-                if !text.is_empty() {
+                let text_slice: &str = match &self.values[index] {
+                    Value::Empty => continue,
+                    Value::Number(n) => {
+                        scratch.clear();
+                        let _ = write!(scratch, "{n}");
+                        &scratch
+                    }
+                    Value::Text(t) => t.as_str(),
+                    Value::Error(e) => e,
+                };
+                if !text_slice.is_empty() {
+                    let end = text_slice
+                        .char_indices()
+                        .nth(15)
+                        .map_or(text_slice.len(), |(idx, _)| idx);
                     let _ = write!(
                         frame,
-                        r##",{{"op":"text","x":{},"y":{},"text":{},"color":"#e2e8f0"}}"##,
+                        r#",{{"op":"text","x":{},"y":{},"text":"#,
                         x + 8,
-                        y + 19,
-                        quoted(&text)
+                        y + 19
                     );
+                    write_quoted(frame, &text_slice[..end]);
+                    frame.push_str(r##","color":"#e2e8f0"}"##);
                 }
             }
         }
         frame.push_str("]}");
-        present(&frame);
+        present(frame);
     }
 }
 
 fn main() {
     let mut grid = Grid {
         cells: sample(),
+        values: std::array::from_fn(|_| Value::Empty),
+        dirty: true,
         selected: 0,
         step: 0,
         status: String::new(),
+        frame_buf: String::with_capacity(8192),
     };
     grid.draw();
     loop {
         wait();
+        let mut saw_event = false;
         while let Some(event) = next_event() {
             if matches!(event.signal(), "SIGTERM" | "SIGINT" | "SIGKILL") {
                 return;
             }
             grid.status = grid.apply(&event).err().unwrap_or_default();
+            saw_event = true;
+        }
+        if saw_event {
             grid.draw();
         }
     }

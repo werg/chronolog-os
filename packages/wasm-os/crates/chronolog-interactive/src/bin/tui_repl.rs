@@ -5,6 +5,7 @@
 //! and preserves live variables, calculator history, and theme across checkpoints and O(1) forks.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 #[link(wasm_import_module = "wasi_snapshot_preview1")]
 extern "C" {
@@ -55,28 +56,28 @@ fn accent_code(theme: &str) -> &'static str {
     }
 }
 
-fn print_banner(theme: &str, count: u64) {
+fn push_banner(out: &mut String, theme: &str, count: u64) {
     let (cols, rows) = current_size();
     let acc = accent_code(theme);
-    write_stdout(&format!(
-        "{acc}╭─ Chronolog Interactive TUI ({cols}x{rows}) ─ counter={count} ─╮\x1b[0m\r\n"
-    ));
-    write_stdout("\x1b[90mType 'help', 'set k v', 'vars', 'calc 6 * 7', 'count', 'theme cyan', 'clear', or 'exit'.\x1b[0m\r\n");
+    let _ = write!(
+        out,
+        "{acc}╭─ Chronolog Interactive TUI ({cols}x{rows}) ─ counter={count} ─╮\x1b[0m\r\n\x1b[90mType 'help', 'set k v', 'vars', 'calc 6 * 7', 'count', 'theme cyan', 'clear', or 'exit'.\x1b[0m\r\n"
+    );
 }
 
-fn print_prompt(theme: &str) {
+fn push_prompt(out: &mut String, theme: &str) {
     let acc = accent_code(theme);
-    write_stdout(&format!("{acc}tui>\x1b[0m "));
+    let _ = write!(out, "{acc}tui>\x1b[0m ");
 }
 
 fn eval_calc(expr: &str) -> Result<f64, &'static str> {
-    let parts: Vec<&str> = expr.split_whitespace().collect();
-    if parts.len() != 3 {
+    let mut parts = expr.split_whitespace();
+    let (Some(a_str), Some(op), Some(b_str), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
         return Err("usage: calc <a> <+|-|*|/> <b>");
-    }
-    let a: f64 = parts[0].parse().map_err(|_| "invalid left operand")?;
-    let b: f64 = parts[2].parse().map_err(|_| "invalid right operand")?;
-    match parts[1] {
+    };
+    let a: f64 = a_str.parse().map_err(|_| "invalid left operand")?;
+    let b: f64 = b_str.parse().map_err(|_| "invalid right operand")?;
+    match op {
         "+" => Ok(a + b),
         "-" => Ok(a - b),
         "*" => Ok(a * b),
@@ -91,7 +92,7 @@ fn eval_calc(expr: &str) -> Result<f64, &'static str> {
     }
 }
 
-fn drain_signals(theme: &str, count: u64) {
+fn drain_signals(out: &mut String, theme: &str, count: u64) {
     let mut ev_buf = [0u8; 512];
     loop {
         let n = unsafe { poll_event(ev_buf.as_mut_ptr(), ev_buf.len() as u32) };
@@ -102,18 +103,24 @@ fn drain_signals(theme: &str, count: u64) {
         if let Ok(s) = std::str::from_utf8(&ev_buf[..take]) {
             if s.contains("\"SIGWINCH\"") {
                 let (cols, rows) = current_size();
-                write_stdout(&format!("\r\n\x1b[90m[resized -> {cols}x{rows}]\x1b[0m\r\n"));
-                print_prompt(theme);
+                let _ = write!(out, "\r\n\x1b[90m[resized -> {cols}x{rows}]\x1b[0m\r\n");
+                push_prompt(out, theme);
             } else if s.contains("\"SIGINT\"") {
-                write_stdout("^C\r\n");
-                print_prompt(theme);
+                out.push_str("^C\r\n");
+                push_prompt(out, theme);
             } else if s.contains("\"SIGTERM\"") {
-                write_stdout("\r\n\x1b[33m[terminated]\x1b[0m\r\n");
+                out.push_str("\r\n\x1b[33m[terminated]\x1b[0m\r\n");
+                write_stdout(out);
+                out.clear();
                 std::process::exit(0);
             } else {
                 let _ = count;
             }
         }
+    }
+    if !out.is_empty() {
+        write_stdout(out);
+        out.clear();
     }
 }
 
@@ -122,13 +129,16 @@ fn main() {
     let mut count: u64 = 0;
     let mut theme = String::from("amber");
     let mut line_buf = String::new();
+    let mut out_buf = String::with_capacity(512);
     let mut read_buf = [0u8; 256];
 
-    print_banner(&theme, count);
-    print_prompt(&theme);
+    push_banner(&mut out_buf, &theme, count);
+    push_prompt(&mut out_buf, &theme);
+    write_stdout(&out_buf);
+    out_buf.clear();
 
     loop {
-        drain_signals(&theme, count);
+        drain_signals(&mut out_buf, &theme, count);
         let iov = Iovec {
             buf: read_buf.as_mut_ptr() as u32,
             len: read_buf.len() as u32,
@@ -157,60 +167,66 @@ fn main() {
             }
             if ch == '\x7f' || ch == '\x08' {
                 if line_buf.pop().is_some() {
-                    write_stdout("\x08 \x08");
+                    out_buf.push_str("\x08 \x08");
                 }
                 continue;
             }
             if ch == '\r' || ch == '\n' {
-                write_stdout("\r\n");
+                out_buf.push_str("\r\n");
                 let line = line_buf.trim().to_string();
                 line_buf.clear();
                 if line.is_empty() {
-                    print_prompt(&theme);
+                    push_prompt(&mut out_buf, &theme);
                     continue;
                 }
                 let mut parts = line.splitn(3, ' ');
                 let cmd = parts.next().unwrap_or("");
                 match cmd {
                     "help" => {
-                        write_stdout("\x1b[36mCommands:\x1b[0m help, set <k> <v>, get <k>, vars, count, calc <a> <op> <b>, theme <amber|cyan|green>, size, clear, exit\r\n");
+                        out_buf.push_str("\x1b[36mCommands:\x1b[0m help, set <k> <v>, get <k>, vars, count, calc <a> <op> <b>, theme <amber|cyan|green>, size, clear, exit\r\n");
                     }
                     "set" => {
                         if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
                             vars.insert(k.to_string(), v.to_string());
-                            write_stdout(&format!("\x1b[32m{k}\x1b[0m = {v}\r\n"));
+                            let _ = write!(out_buf, "\x1b[32m{k}\x1b[0m = {v}\r\n");
                         } else {
-                            write_stdout("\x1b[31musage: set <key> <value>\x1b[0m\r\n");
+                            out_buf.push_str("\x1b[31musage: set <key> <value>\x1b[0m\r\n");
                         }
                     }
                     "get" => {
                         let k = parts.next().unwrap_or("");
                         match vars.get(k) {
-                            Some(v) => write_stdout(&format!("{v}\r\n")),
-                            None => write_stdout(&format!("\x1b[90m({k} unset)\x1b[0m\r\n")),
+                            Some(v) => {
+                                let _ = write!(out_buf, "{v}\r\n");
+                            }
+                            None => {
+                                let _ = write!(out_buf, "\x1b[90m({k} unset)\x1b[0m\r\n");
+                            }
                         }
                     }
                     "vars" => {
                         if vars.is_empty() {
-                            write_stdout("\x1b[90m(no variables set)\x1b[0m\r\n");
+                            out_buf.push_str("\x1b[90m(no variables set)\x1b[0m\r\n");
                         } else {
                             for (k, v) in &vars {
-                                write_stdout(&format!("  \x1b[32m{k}\x1b[0m = {v}\r\n"));
+                                let _ = write!(out_buf, "  \x1b[32m{k}\x1b[0m = {v}\r\n");
                             }
                         }
                     }
                     "count" => {
                         count += 1;
-                        write_stdout(&format!("counter = \x1b[1;32m{count}\x1b[0m\r\n"));
+                        let _ = write!(out_buf, "counter = \x1b[1;32m{count}\x1b[0m\r\n");
                     }
                     "calc" => {
                         let rest = line.strip_prefix("calc").unwrap_or("").trim();
                         match eval_calc(rest) {
                             Ok(val) => {
                                 vars.insert("ans".to_string(), format!("{val}"));
-                                write_stdout(&format!("\x1b[1;32m= {val}\x1b[0m\r\n"));
+                                let _ = write!(out_buf, "\x1b[1;32m= {val}\x1b[0m\r\n");
                             }
-                            Err(msg) => write_stdout(&format!("\x1b[31m{msg}\x1b[0m\r\n")),
+                            Err(msg) => {
+                                let _ = write!(out_buf, "\x1b[31m{msg}\x1b[0m\r\n");
+                            }
                         }
                     }
                     "theme" => {
@@ -219,28 +235,33 @@ fn main() {
                             "cyan" | "green" | "amber" => next.to_string(),
                             _ => "amber".to_string(),
                         };
-                        write_stdout(&format!("{}theme set to {theme}\x1b[0m\r\n", accent_code(&theme)));
+                        let _ = write!(out_buf, "{}theme set to {theme}\x1b[0m\r\n", accent_code(&theme));
                     }
                     "size" => {
                         let (cols, rows) = current_size();
-                        write_stdout(&format!("{cols}x{rows}\r\n"));
+                        let _ = write!(out_buf, "{cols}x{rows}\r\n");
                     }
                     "clear" => {
-                        write_stdout("\x1b[2J\x1b[H");
-                        print_banner(&theme, count);
+                        out_buf.push_str("\x1b[2J\x1b[H");
+                        push_banner(&mut out_buf, &theme, count);
                     }
                     "exit" | "quit" => {
-                        write_stdout("\x1b[90mbye!\x1b[0m\r\n");
+                        out_buf.push_str("\x1b[90mbye!\x1b[0m\r\n");
+                        write_stdout(&out_buf);
                         return;
                     }
                     _ => {
-                        write_stdout(&format!("\x1b[31munknown command: {cmd}\x1b[0m (try 'help')\r\n"));
+                        let _ = write!(out_buf, "\x1b[31munknown command: {cmd}\x1b[0m (try 'help')\r\n");
                     }
                 }
-                print_prompt(&theme);
+                push_prompt(&mut out_buf, &theme);
             } else {
                 line_buf.push(ch);
             }
+        }
+        if !out_buf.is_empty() {
+            write_stdout(&out_buf);
+            out_buf.clear();
         }
     }
 }

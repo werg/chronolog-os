@@ -6,7 +6,8 @@ import { resolve } from 'node:path'
 import test from 'node:test'
 import { expectedFiles, starter, verifyWasiBuilds } from '../scripts/verify-wasi-builds.mjs'
 
-const artifacts = resolve(import.meta.dirname, '../packages/wasm-os/artifacts')
+const artifacts = resolve(import.meta.dirname, '../packages/wasm-os-tools/artifacts')
+const core = resolve(import.meta.dirname, '../packages/wasm-os/artifacts')
 test('two builders must supply identical complete WASI command sets', t => {
   const tmp = mkdtempSync(resolve(tmpdir(), 'wasi-repro-'))
   t.after(() => rmSync(tmp, { recursive: true, force: true }))
@@ -15,7 +16,7 @@ test('two builders must supply identical complete WASI command sets', t => {
     mkdirSync(dir)
     for (const name of expectedFiles) {
       const file = starter.includes(name.slice(0, -5)) ? name : 'fd.wasm'
-      copyFileSync(resolve(artifacts, file), resolve(dir, name))
+      copyFileSync(resolve(file === 'chronolog-shell.wasm' ? core : artifacts, file), resolve(dir, name))
     }
   }
   const verify = () => verifyWasiBuilds(a, b, output)

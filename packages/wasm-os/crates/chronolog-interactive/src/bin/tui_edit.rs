@@ -4,6 +4,7 @@
 //! ANSI cursor-addressed views with line numbers and status header, and reads/writes files
 //! straight on `/mnt` VFS!
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read, Write};
 
@@ -20,35 +21,40 @@ fn get_tty() -> (u16, u16) {
     (if cols > 0 { cols } else { 80 }, if rows > 0 { rows } else { 24 })
 }
 
-fn render(path: &str, lines: &[String], cursor: usize, scroll: usize, dirty: bool, status: &str, cmd_buf: &str) {
+fn render(buf: &mut String, path: &str, lines: &[String], cursor: usize, scroll: usize, dirty: bool, status: &str, cmd_buf: &str) {
     let (cols, rows) = get_tty();
-    let mut out = io::stdout().lock();
+    buf.clear();
     let dirty_mark = if dirty { " [modified]" } else { "" };
-    let header = format!(" CHRONOLOG TUI-EDIT  {path}{dirty_mark}  L{}/{}  ({cols}x{rows}) ", cursor + 1, lines.len().max(1));
-    let pad_len = (cols as usize).saturating_sub(header.len());
-    let _ = write!(
-        out,
-        "\x1b[2J\x1b[H\x1b[1;30;46m{header}{}\x1b[0m\r\n",
-        " ".repeat(pad_len)
-    );
+    buf.push_str("\x1b[2J\x1b[H\x1b[1;30;46m");
+    let header_start = buf.len();
+    let _ = write!(buf, " CHRONOLOG TUI-EDIT  {path}{dirty_mark}  L{}/{}  ({cols}x{rows}) ", cursor + 1, lines.len().max(1));
+    let header_len = buf.len() - header_start;
+    let pad_len = (cols as usize).saturating_sub(header_len);
+    for _ in 0..pad_len {
+        buf.push(' ');
+    }
+    buf.push_str("\x1b[0m\r\n");
     let max_body = (rows as usize).saturating_sub(4).max(6);
     for (idx, line) in lines.iter().enumerate().skip(scroll).take(max_body) {
         if idx == cursor {
-            let _ = write!(out, "\x1b[1;33m▸{:>2} │\x1b[0m \x1b[1m{}\x1b[0m\r\n", idx + 1, line);
+            let _ = write!(buf, "\x1b[1;33m▸{:>2} │\x1b[0m \x1b[1m{}\x1b[0m\r\n", idx + 1, line);
         } else {
-            let _ = write!(out, "\x1b[36m{:>3} │\x1b[0m {}\r\n", idx + 1, line);
+            let _ = write!(buf, "\x1b[36m{:>3} │\x1b[0m {}\r\n", idx + 1, line);
         }
     }
     if lines.is_empty() {
-        let _ = write!(out, "\x1b[90m  ~ (empty buffer — type: a <text> to append, open <path>, w or Ctrl+S to save)\x1b[0m\r\n");
+        buf.push_str("\x1b[90m  ~ (empty buffer — type: a <text> to append, open <path>, w or Ctrl+S to save)\x1b[0m\r\n");
+    }
+    buf.push_str("\x1b[90m");
+    for _ in 0..(cols as usize).min(78) {
+        buf.push('─');
     }
     let _ = write!(
-        out,
-        "\x1b[90m{}\x1b[0m\r\n\x1b[33m{}\x1b[0m\r\n\x1b[32medit>\x1b[0m {}",
-        "─".repeat((cols as usize).min(78)),
-        status,
-        cmd_buf
+        buf,
+        "\x1b[0m\r\n\x1b[33m{status}\x1b[0m\r\n\x1b[32medit>\x1b[0m {cmd_buf}"
     );
+    let mut out = io::stdout().lock();
+    let _ = out.write_all(buf.as_bytes());
     let _ = out.flush();
 }
 
@@ -66,7 +72,8 @@ fn main() {
     let mut scroll: usize = 0;
     let mut status = String::from("↑/↓ move | Ctrl+S save | a <text> | r <n> <text> | d <n> | open <path> | w | q");
     let mut pending = String::new();
-    render(&path, &lines, cursor, scroll, dirty, &status, &pending);
+    let mut frame_buf = String::with_capacity(2048);
+    render(&mut frame_buf, &path, &lines, cursor, scroll, dirty, &status, &pending);
 
     let mut stdin = io::stdin();
     let mut chunk = [0u8; 1024];
@@ -99,7 +106,7 @@ fn main() {
             }
         }
         if signal_redraw {
-            render(&path, &lines, cursor, scroll, dirty, &status, &pending);
+            render(&mut frame_buf, &path, &lines, cursor, scroll, dirty, &status, &pending);
         }
 
         match stdin.read(&mut chunk) {
@@ -233,7 +240,7 @@ fn main() {
                     }
                 }
                 if redraw {
-                    render(&path, &lines, cursor, scroll, dirty, &status, &pending);
+                    render(&mut frame_buf, &path, &lines, cursor, scroll, dirty, &status, &pending);
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::Interrupted => {

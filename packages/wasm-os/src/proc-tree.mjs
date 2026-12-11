@@ -6,10 +6,12 @@
 //! delivery or deterministic deadline (`nextDeadlineMs`) wakes them.
 
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.mjs'
+import { readStarterPackageBytes } from './packages.mjs'
 import {
   instrumentWasmModule, WASM_FUEL_GLOBAL_EXPORT,
+  putPackageDag,
   putWasiProcV3Descriptor,
   putWasmContinuationProgram,
   seedStandardModules,
@@ -17,80 +19,80 @@ import {
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 
-const ARTIFACTS_DIR = resolve(import.meta.dirname, '..', 'artifacts')
+const appArtifact = file => optionalArtifactPath('wasm-os-apps', file)
 
 export const INTERACTIVE_APPS = Object.freeze({
   'tui-repl': Object.freeze({
     name: 'tui-repl',
     kind: 'tui',
-    wasmPath: resolve(ARTIFACTS_DIR, 'tui-repl.continuation.wasm'),
-    manifestPath: resolve(ARTIFACTS_DIR, 'tui-repl.continuation.json'),
+    wasmPath: appArtifact('tui-repl.continuation.wasm'),
+    manifestPath: appArtifact('tui-repl.continuation.json'),
     description: 'Interactive ANSI TUI/REPL blocking on WASI fd_read(0) with TTY resize & O(1) fork',
   }),
   'tui-edit': Object.freeze({
     name: 'tui-edit',
     kind: 'tui',
-    wasmPath: resolve(ARTIFACTS_DIR, 'tui-edit.continuation.wasm'),
-    manifestPath: resolve(ARTIFACTS_DIR, 'tui-edit.continuation.json'),
+    wasmPath: appArtifact('tui-edit.continuation.wasm'),
+    manifestPath: appArtifact('tui-edit.continuation.json'),
     description: 'Full-screen VT100 TUI text editor blocking on WASI fd_read(0) with /mnt VFS read/write',
   }),
   'canvas-paint': Object.freeze({
     name: 'canvas-paint',
     kind: 'canvas',
-    wasmPath: resolve(ARTIFACTS_DIR, 'canvas-paint.continuation.wasm'),
-    manifestPath: resolve(ARTIFACTS_DIR, 'canvas-paint.continuation.json'),
+    wasmPath: appArtifact('canvas-paint.continuation.wasm'),
+    manifestPath: appArtifact('canvas-paint.continuation.json'),
     description: 'Multiplayer Canvas2D display-list drawing app using chronolog_proc.present_frame',
   }),
   'data-explorer': Object.freeze({
     name: 'data-explorer',
     kind: 'view',
-    wasmPath: resolve(ARTIFACTS_DIR, 'data-explorer.continuation.wasm'),
-    manifestPath: resolve(ARTIFACTS_DIR, 'data-explorer.continuation.json'),
+    wasmPath: appArtifact('data-explorer.continuation.wasm'),
+    manifestPath: appArtifact('data-explorer.continuation.json'),
     description: 'Multiplayer Data & CSV Explorer emitting native HTML chronolog-view/v1 + SVG charts',
   }),
   'life-sim': Object.freeze({
     name: 'life-sim',
     kind: 'canvas',
-    wasmPath: resolve(ARTIFACTS_DIR, 'life-sim.continuation.wasm'),
-    manifestPath: resolve(ARTIFACTS_DIR, 'life-sim.continuation.json'),
+    wasmPath: appArtifact('life-sim.continuation.wasm'),
+    manifestPath: appArtifact('life-sim.continuation.json'),
     description: 'Multiplayer deterministic Conway Game of Life (chronolog-canvas/v1) with O(1) fork',
   }),
   'kilo': Object.freeze({
     name: 'kilo',
     kind: 'tui',
-    wasmPath: resolve(ARTIFACTS_DIR, 'kilo.continuation.wasm'),
-    manifestPath: resolve(ARTIFACTS_DIR, 'kilo.continuation.json'),
+    wasmPath: appArtifact('kilo.continuation.wasm'),
+    manifestPath: appArtifact('kilo.continuation.json'),
     description: 'VT100 syntax-highlighted editor',
   }),
   'calc-grid': Object.freeze({
     name: 'calc-grid',
     kind: 'canvas',
-    wasmPath: resolve(ARTIFACTS_DIR, 'calc-grid.continuation.wasm'),
-    manifestPath: resolve(ARTIFACTS_DIR, 'calc-grid.continuation.json'),
+    wasmPath: appArtifact('calc-grid.continuation.wasm'),
+    manifestPath: appArtifact('calc-grid.continuation.json'),
     description: 'Reactive spreadsheet',
   }),
   'canvas-diagram': Object.freeze({
     name: 'canvas-diagram',
     kind: 'canvas',
-    wasmPath: resolve(ARTIFACTS_DIR, 'canvas-diagram.continuation.wasm'),
-    manifestPath: resolve(ARTIFACTS_DIR, 'canvas-diagram.continuation.json'),
+    wasmPath: appArtifact('canvas-diagram.continuation.wasm'),
+    manifestPath: appArtifact('canvas-diagram.continuation.json'),
     description: 'Architecture diagrammer',
   }),
   'chip8': Object.freeze({
     name: 'chip8',
     kind: 'canvas',
-    wasmPath: resolve(ARTIFACTS_DIR, 'chip8.continuation.wasm'),
-    manifestPath: resolve(ARTIFACTS_DIR, 'chip8.continuation.json'),
+    wasmPath: appArtifact('chip8.continuation.wasm'),
+    manifestPath: appArtifact('chip8.continuation.json'),
     description: 'Deterministic CHIP-8 emulator',
   }),
 })
 
 /** Load a pre-instrumented Asyncify continuation program (`tui-repl` | `canvas-paint`) with zero binaryen at runtime. */
 export function readInteractiveAppProgram(name) {
+  if (!Object.hasOwn(INTERACTIVE_APPS, name)) return null
   const spec = INTERACTIVE_APPS[name]
-  if (!spec || !existsSync(spec.wasmPath) || !existsSync(spec.manifestPath)) return null
-  const manifest = JSON.parse(readFileSync(spec.manifestPath, 'utf8'))
-  const bytes = new Uint8Array(readFileSync(spec.wasmPath))
+  const manifest = JSON.parse(readFileSync(requireOptionalArtifact(spec.manifestPath, 'wasm-os-apps'), 'utf8'))
+  const bytes = new Uint8Array(readFileSync(requireOptionalArtifact(spec.wasmPath, 'wasm-os-apps')))
   return { ...manifest, bytes }
 }
 
@@ -120,6 +122,7 @@ export async function compileResumableWasm(source, {
   stackMemoryBytes = 4 * PAGE,
   maxCounterBytes = 32,
   allowWasi = true,
+  optimize = 'auto',
 } = {}) {
   const { default: binaryen } = await import('binaryen')
   const raw = new Uint8Array(source)
@@ -249,6 +252,21 @@ export async function compileResumableWasm(source, {
       mod.addGlobalExport(g.name, exportName)
       globals.push({ exportName, type })
     }
+    // Structural post-Asyncify cleanup: removes redundant blocks, dead locals, and duplicate
+    // Asyncify scaffolding without inlining or rewriting arithmetic/NaN/fuel instructions.
+    const optMode = optimize === 'auto' ? (raw.byteLength <= 262_144 ? 'fast' : 'none') : optimize
+    if (optMode === 'size') {
+      binaryen.setOptimizeLevel(2); binaryen.setShrinkLevel(2)
+      mod.runPasses([
+        'remove-unused-names', 'merge-blocks', 'vacuum', 'dce', 'remove-unused-brs',
+        'simplify-locals', 'coalesce-locals', 'reorder-locals', 'rse', 'code-folding',
+        'duplicate-function-elimination', 'merge-similar-functions',
+        'vacuum', 'dce', 'remove-unused-names',
+      ])
+    } else if (optMode === 'fast') {
+      binaryen.setOptimizeLevel(1); binaryen.setShrinkLevel(1)
+      mod.runPasses(['remove-unused-names', 'merge-blocks', 'vacuum', 'dce', 'coalesce-locals'])
+    }
     if (!mod.validate()) throw new Error('WASM_CONTINUATION_TRANSFORM_INVALID')
     const bytes = new Uint8Array(mod.emitBinary())
     return {
@@ -271,18 +289,13 @@ export async function compileResumableWasm(source, {
   }
 }
 
-const REPL_ARTIFACTS = new Map([
-  ['js', ['js.wasm', 64]],
-  ['sqlite3', ['sqlite3.wasm', 32]],
-  ['python3', ['py.wasm', 64]],
-])
+const REPL_MEMORY_MIB = new Map([['js', 64], ['sqlite3', 32], ['python3', 64]])
 
 /** Compile a shipped interpreter for use with args [name, '-i']. */
 export async function compileReplProgram(name, options = {}) {
-  const spec = REPL_ARTIFACTS.get(name)
-  if (!spec) throw new RangeError(`Unknown REPL program: ${name}`)
-  const [file, memoryMiB] = spec
-  const source = readFileSync(resolve(ARTIFACTS_DIR, file))
+  const memoryMiB = REPL_MEMORY_MIB.get(name)
+  if (!memoryMiB) throw new RangeError(`Unknown REPL program: ${name}`)
+  const source = readStarterPackageBytes(name)
   const { default: binaryen } = await import('binaryen')
   const module = binaryen.readBinary(source)
   let compatible
@@ -333,40 +346,53 @@ export async function bindProcTree(app, {
   allowPublicWrite = false,
   capabilities,
 } = {}) {
-  const std = await seedStandardModules(app.cas)
   const specs = Array.isArray(programs) && programs.length > 0
     ? programs
     : [{ name: 'default', wasmBytes, compiledProgram, asyncify, allowWasi, maxMemoryBytes, maxFuel }]
+  const [std, resolvedSpecs, { ref: module }] = await Promise.all([
+    seedStandardModules(app.cas),
+    Promise.all(specs.map(async spec => {
+      const mem = spec.maxMemoryBytes ?? maxMemoryBytes
+      const fuel = spec.maxFuel ?? maxFuel
+      let program = spec.compiledProgram ?? null
+      if (program === null) {
+        if (!(spec.wasmBytes instanceof Uint8Array)) throw new Error('PROC_TREE_WASM_REQUIRED')
+        program = (spec.asyncify ?? asyncify)
+          ? await compileResumableWasm(spec.wasmBytes, { maxMemoryBytes: mem, allowWasi: spec.allowWasi ?? allowWasi })
+          : { wasmBytes: spec.wasmBytes, maxMemoryBytes: mem }
+      }
+      const programRef = await putWasmContinuationProgram(app.cas, program, 'public')
+      const descriptorRef = await putWasiProcV3Descriptor(app.cas, {
+        format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
+        profile: WASI_PROC_V3_PROFILE,
+        program: programRef,
+        maxMemoryBytes: mem,
+        maxFuel: fuel,
+      })
+      return { name: spec.name, programRef, descriptorRef }
+    })),
+    putPackageDag(app.cas, {
+      name: 'chronolog-os/proc-tree-topic', version: '1.0.0', runtime: 'esm-quickjs',
+      files: {
+        'index.mjs': readFileSync(new URL('./proc-tree-topic.mjs', import.meta.url), 'utf8'),
+        'staged-topic.mjs': readFileSync(new URL('./staged-topic.mjs', import.meta.url), 'utf8'),
+      },
+      exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto'],
+    }, 'public'),
+  ])
   const descriptors = []
   const byName = {}
   let firstProgramRef = null
   let firstDescriptorRef = null
-  for (const spec of specs) {
-    const mem = spec.maxMemoryBytes ?? maxMemoryBytes
-    const fuel = spec.maxFuel ?? maxFuel
-    let program = spec.compiledProgram ?? null
-    if (program === null) {
-      if (!(spec.wasmBytes instanceof Uint8Array)) throw new Error('PROC_TREE_WASM_REQUIRED')
-      program = (spec.asyncify ?? asyncify)
-        ? await compileResumableWasm(spec.wasmBytes, { maxMemoryBytes: mem, allowWasi: spec.allowWasi ?? allowWasi })
-        : { wasmBytes: spec.wasmBytes, maxMemoryBytes: mem }
-    }
-    const programRef = await putWasmContinuationProgram(app.cas, program, 'public')
-    const descriptorRef = await putWasiProcV3Descriptor(app.cas, {
-      format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
-      profile: WASI_PROC_V3_PROFILE,
-      program: programRef,
-      maxMemoryBytes: mem,
-      maxFuel: fuel,
-    })
+  for (const { name, programRef, descriptorRef } of resolvedSpecs) {
     descriptors.push(descriptorRef)
-    if (spec.name) byName[spec.name] = { programRef, descriptorRef }
+    if (name) byName[name] = { programRef, descriptorRef }
     if (firstProgramRef === null) { firstProgramRef = programRef; firstDescriptorRef = descriptorRef }
   }
   const bound = await app.session.bindTopic({
     domain,
     topic,
-    module: std['chronolog/proc-tree'],
+    module,
     imports: std,
     config: {
       derive: { descriptors },
@@ -465,14 +491,17 @@ export async function deliverToProc(app, {
   data,
   step = false,
   attest = true,
+  returnProc = true,
 } = {}) {
-  await submitProcAction(app, {
+  const res = await submitProcAction(app, {
     topic,
     domain,
     drive,
     attest,
     input: { command: 'deliver', arguments: { pid, kind, data, step } },
   })
+  if (!returnProc) return null
+  if (res?.preview?.states?.[topic]?.procs?.[pid]) return res.preview.states[topic].procs[pid]
   return app.query(topic, { query: 'get', arguments: { pid } })
 }
 
@@ -542,11 +571,12 @@ export async function stepProc(app, {
   domain = 'os',
   drive = null,
   pid,
+  proc = null,
   quantumFuel = null,
   deadlineMs = null,
   attest = 'deferred',
 } = {}) {
-  const cur = await app.query(topic, { query: 'get', arguments: { pid } })
+  const cur = proc ?? await app.query(topic, { query: 'get', arguments: { pid } })
   if (!cur) throw new Error(`PROC_NOT_FOUND:${pid}`)
   const fence = cur.pendingContinuation
     ? {
@@ -555,7 +585,7 @@ export async function stepProc(app, {
         consumedStepId: cur.pendingContinuation.stepId,
       }
     : undefined
-  await submitProcAction(app, {
+  const res = await submitProcAction(app, {
     topic,
     domain,
     drive,
@@ -570,6 +600,7 @@ export async function stepProc(app, {
       },
     },
   })
+  if (res?.preview?.states?.[topic]?.procs?.[pid]) return res.preview.states[topic].procs[pid]
   return app.query(topic, { query: 'get', arguments: { pid } })
 }
 
@@ -621,44 +652,40 @@ async function runQuantum(app, {
   nowMs = Date.now(),
   attest = 'deferred',
   maxSteps = 16,
+  beforePublish = null,
+  afterPublish = null,
 } = {}) {
   if (typeof app.sync === 'function') await app.sync()
   const { due, deadline } = await inspectSchedule(app, topic, nowMs)
   const stepped = []
+  let nextDeadline = deadline
+  let needsFollowUp = due.length > maxSteps
   for (const item of due.slice(0, maxSteps)) {
-    const after = await stepProc(app, { topic, domain, drive, pid: item.pid, attest,
+    const after = await stepProc(app, { topic, domain, drive, pid: item.pid, proc: item.proc, attest,
       deadlineMs: item.reason === 'deadline' ? item.proc.nextDeadlineMs : null })
     stepped.push({ pid: item.pid, reason: item.reason, status: after?.status ?? null, step: after?.step ?? null })
+    if (after && after.status !== 'exited' && after.status !== 'killed') {
+      if (after.status === 'ready' || after.status === 'yielded' || (after.status === 'running' && after.step === 0)) {
+        needsFollowUp = true
+      } else if (after.status === 'waiting' && !after.httpRequest) {
+        if (Array.isArray(after.inbox) && after.inbox.length > 0) {
+          needsFollowUp = true
+        } else if (Number.isSafeInteger(after.nextDeadlineMs)) {
+          if (after.nextDeadlineMs <= nowMs) needsFollowUp = true
+          else nextDeadline = Math.min(nextDeadline, after.nextDeadlineMs)
+        }
+      }
+    }
   }
   if (stepped.length > 0 && attest === 'deferred' && typeof app.session?.publishAttestations === 'function') {
-    await app.session.publishAttestations()
+    beforePublish?.()
+    try {
+      await app.session.publishAttestations()
+    } finally {
+      afterPublish?.()
+    }
   }
-  return { stepped, idle: stepped.length === 0, deadline }
-}
-
-/**
- * Whether `createProcTreeDriver` may relay an unauthenticated shared-VFS bus entry
- * (`/var/run/bus/<pid>.ndjson`) to `proc` without escalating past `proc.permissions`.
- *
- * - Signals (`op === 'signal'`) are refused by default (`allowBusSignals = false`) and even
- *   when opted in are allowed ONLY if `proc.permissions?.signal === 'anyone'`. Authorized
- *   callers should submit a signed `signalProc` fact directly so `chronolog/proc-tree`
- *   checks `tx.author` against `proc.permissions.signal`.
- * - Deliveries (`op === 'send'`) are allowed ONLY when `proc.permissions?.deliver === 'anyone'`,
- *   or `'writers'` when guests cannot write to `busDrive`.
- */
-export function canRelayBusAction(proc, op, { allowBusSignals = false, busAllowsGuests = false } = {}) {
-  if (!proc || proc.status === 'exited' || proc.status === 'killed') return false
-  if (op === 'signal') {
-    return allowBusSignals === true && proc.permissions?.signal === 'anyone'
-  }
-  if (op === 'send') {
-    const rule = proc.permissions?.deliver
-    if (rule === 'anyone') return true
-    if (rule === 'writers' && !busAllowsGuests) return true
-    return false
-  }
-  return false
+  return { stepped, idle: stepped.length === 0, deadline: nextDeadline, needsFollowUp }
 }
 
 /**
@@ -672,9 +699,6 @@ export function createProcTreeDriver(app, {
   domain = 'os',
   drive = null,
   watches = [],
-  busDir = null,
-  busDrive = drive ?? 'vfs',
-  allowBusSignals = false,
   pollMs = typeof app.onChange === 'function' ? null : 200,
   attest = 'deferred',
   now = () => Date.now(),
@@ -692,14 +716,12 @@ export function createProcTreeDriver(app, {
   let ticks = 0
   let totalSteps = 0
   const watchDigests = new Map()
-  const busOffsets = new Map()
   const watchedTopics = new Set([topic])
   let dirtyWatchTopics = null // null => scan all watches (initial / direct tick() / unknown event)
   for (const w of watches) { if (w?.topic) watchedTopics.add(w.topic) }
-  if (busDir && busDrive) watchedTopics.add(busDrive)
 
-  async function processWatchesAndBus(topicsFilter) {
-    // 1. Reactive topic/VFS prefix watches (`inotify` for resident daemons)
+  async function processWatches(topicsFilter) {
+    // Reactive topic/VFS prefix watches (`inotify` for resident daemons)
     for (const w of watches) {
       if (!w?.pid || !w?.topic) continue
       if (topicsFilter !== null && !topicsFilter.has(w.topic)) continue
@@ -715,49 +737,13 @@ export function createProcTreeDriver(app, {
           kind: 'watch',
           data: JSON.stringify({ type: 'watch', topic: w.topic, prefix: w.prefix ?? '/' }),
           attest,
+          returnProc: false,
         })
       } else {
         watchDigests.set(key, digest)
       }
     }
-    // 2. Socket-activation `/var/run/bus/<pid>.ndjson` delivery
-    if (busDir && busDrive) {
-      const guestWrites = typeof app.guestWrites === 'function'
-        ? app.guestWrites()
-        : (app.session?.authority?.latest().registers?.guestWrites ?? null)
-      const busAllowsGuests = guestWrites !== null && (guestWrites.topics === null || guestWrites.topics.includes(busDrive))
-      const listed = await app.query(busDrive, { query: 'readdir', arguments: { path: busDir } }).catch(() => null)
-      const entries = Array.isArray(listed?.entries) ? listed.entries : (Array.isArray(listed) ? listed : [])
-      for (const entry of entries) {
-        const full = typeof entry === 'string'
-          ? (entry.startsWith('/') ? entry : `${busDir.replace(/\/$/u, '')}/${entry}`)
-          : (typeof entry?.path === 'string' ? entry.path : (entry?.name ? `${busDir.replace(/\/$/u, '')}/${entry.name}` : null))
-        if (!full || !full.endsWith('.ndjson')) continue
-        const filePid = full.slice(full.lastIndexOf('/') + 1, -'.ndjson'.length)
-        const res = await app.query(busDrive, { query: 'readRange', arguments: { path: full, encoding: 'utf8' } }).catch(() => null)
-        const text = typeof res?.text === 'string' ? res.text : ''
-        const lines = text.split('\n').filter(Boolean)
-        const prev = busOffsets.get(full) ?? 0
-        if (lines.length <= prev) continue
-        busOffsets.set(full, lines.length)
-        for (const rawLine of lines.slice(prev)) {
-          try {
-            const msg = JSON.parse(rawLine)
-            if (msg?.format !== 'chronolog-bus/v1' || typeof msg.pid !== 'string' || msg.pid !== filePid) continue
-            if (typeof msg.topic === 'string' && msg.topic !== topic) continue
-            const op = msg.op === 'signal' ? 'signal' : msg.op === 'send' ? 'send' : null
-            if (op === null) continue
-            const targetProc = await app.query(topic, { query: 'get', arguments: { pid: msg.pid } }).catch(() => null)
-            if (!canRelayBusAction(targetProc, op, { allowBusSignals, busAllowsGuests })) continue
-            if (op === 'signal') {
-              await signalProc(app, { topic, domain, pid: msg.pid, signal: String(msg.payload || 'SIGINT'), attest })
-            } else {
-              await deliverToProc(app, { topic, domain, pid: msg.pid, kind: 'message', data: String(msg.payload ?? '{}'), attest })
-            }
-          } catch {}
-        }
-      }
-    }
+
   }
 
   function schedule(delay) {
@@ -772,8 +758,10 @@ export function createProcTreeDriver(app, {
     timer.unref?.()
   }
 
+  let publishingAttestations = false
+
   function changed(event) {
-    if (!active || (event?.changedTopics && !event.changedTopics.some(t => watchedTopics.has(t)))) return
+    if (!active || publishingAttestations || (event?.changedTopics && !event.changedTopics.some(t => watchedTopics.has(t)))) return
     if (event?.changedTopics) {
       if (dirtyWatchTopics !== null) {
         for (const t of event.changedTopics) dirtyWatchTopics.add(t)
@@ -796,12 +784,14 @@ export function createProcTreeDriver(app, {
     let next = Infinity
     try {
       ticks++
-      if (watches.length > 0 || (busDir && busDrive)) await processWatchesAndBus(topicsFilter)
-      const { stepped, idle, deadline } = await runQuantum(app, { topic, domain, drive, nowMs: now(), attest })
+      if (watches.length > 0) await processWatches(topicsFilter)
+      const { stepped, idle, deadline, needsFollowUp } = await runQuantum(app, {
+        topic, domain, drive, nowMs: now(), attest,
+        beforePublish: () => { publishingAttestations = true },
+        afterPublish: () => { publishingAttestations = false },
+      })
       totalSteps += stepped.length
-      // A yielded process or another batch may be ready. Re-read after
-      // advancing instead of scheduling from a pre-step snapshot.
-      next = idle ? deadline : 0
+      next = needsFollowUp ? 0 : deadline
       if (!idle && onStep) onStep(stepped)
       return { stepped, idle }
     } catch (err) {

@@ -12,7 +12,7 @@ async function snapshotVfsEntries(target, drive) {
   const walk = async (dir) => {
     const res = await target.query(drive, { query: 'readdir', arguments: { path: dir } }).catch(() => null)
     const entries = Array.isArray(res?.entries) ? res.entries : Array.isArray(res) ? res : []
-    const subdirs = []
+    const items = []
     for (const entry of entries) {
       const full = typeof entry === 'string'
         ? (entry.startsWith('/') ? entry : (dir === '/' ? `/${entry}` : `${dir}/${entry}`))
@@ -21,11 +21,18 @@ async function snapshotVfsEntries(target, drive) {
           : entry?.name
             ? (dir === '/' ? `/${entry.name}` : `${dir}/${entry.name}`)
             : null
-      if (!full) continue
-      const st = (entry && typeof entry === 'object' && typeof entry.kind === 'string')
+      if (full) items.push({ full, entry })
+    }
+    const stats = await Promise.all(items.map(({ full, entry }) => (
+      entry && typeof entry === 'object' && typeof entry.kind === 'string'
         ? entry
-        : await target.query(drive, { query: 'stat', arguments: { path: full } }).catch(() => null)
+        : target.query(drive, { query: 'stat', arguments: { path: full } }).catch(() => null)
+    )))
+    const subdirs = []
+    for (let i = 0; i < items.length; i++) {
+      const st = stats[i]
       if (!st) continue
+      const full = items[i].full
       if (st.kind === 'dir') {
         out.set(full, { kind: 'dir', mode: st.mode ?? 0o755 })
         subdirs.push(full)
@@ -103,32 +110,39 @@ export async function forkComputer(app, {
      * the parent computer.
      */
     async diff() {
-      const [parentVfs, branchVfs] = await Promise.all([
-        snapshotVfsEntries(app, drive),
-        snapshotVfsEntries(branch, drive),
-      ])
-      const added = []
-      const modified = []
-      const deleted = []
-      for (const [path, info] of branchVfs) {
-        const prev = parentVfs.get(path)
-        if (prev === undefined) {
-          added.push(path)
-        } else if (prev.kind !== info.kind || prev.contentRef !== info.contentRef || prev.size !== info.size) {
-          modified.push(path)
-        }
-      }
-      for (const path of parentVfs.keys()) {
-        if (!branchVfs.has(path)) deleted.push(path)
-      }
-      added.sort()
-      modified.sort()
-      deleted.sort()
-
-      const [parentProcs, branchProcs] = await Promise.all([
+      const [parentRoot, branchRoot, parentProcs, branchProcs] = await Promise.all([
+        app.query(drive, { query: 'treeRoot', arguments: {} }).catch(() => null),
+        branch.query(drive, { query: 'treeRoot', arguments: {} }).catch(() => null),
         app.query(procTopic, { query: 'tree', arguments: {} }).catch(() => []),
         branch.query(procTopic, { query: 'tree', arguments: {} }).catch(() => []),
       ])
+      const rootKey = v => (typeof v === 'string' ? v : typeof v?.treeRoot === 'string' ? v.treeRoot : null)
+      const pRoot = rootKey(parentRoot)
+      const bRoot = rootKey(branchRoot)
+      const added = []
+      const modified = []
+      const deleted = []
+      if (!pRoot || !bRoot || pRoot !== bRoot) {
+        const [parentVfs, branchVfs] = await Promise.all([
+          snapshotVfsEntries(app, drive),
+          snapshotVfsEntries(branch, drive),
+        ])
+        for (const [path, info] of branchVfs) {
+          const prev = parentVfs.get(path)
+          if (prev === undefined) {
+            added.push(path)
+          } else if (prev.kind !== info.kind || prev.contentRef !== info.contentRef || prev.size !== info.size) {
+            modified.push(path)
+          }
+        }
+        for (const path of parentVfs.keys()) {
+          if (!branchVfs.has(path)) deleted.push(path)
+        }
+        added.sort()
+        modified.sort()
+        deleted.sort()
+      }
+
       const pMap = new Map((Array.isArray(parentProcs) ? parentProcs : []).map(p => [p.pid, p]))
       const bMap = new Map((Array.isArray(branchProcs) ? branchProcs : []).map(p => [p.pid, p]))
       const procsChanged = []

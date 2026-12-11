@@ -24,7 +24,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   await app.sync()
   await createPackageRegistry(app)
   const releases = {}
-  const wasmBytes = await readFile(new URL('../packages/wasm-os/artifacts/jq.wasm', import.meta.url))
+  const wasmBytes = await readFile(new URL('../packages/wasm-os-tools/artifacts/jq.wasm', import.meta.url))
   for (const name of presets.web) {
     const version = name === 'biome' ? '25.0' : '1.0.0'
     const { ref } = await putWasiToolPackage(app.cas, { name, version, wasmBytes })

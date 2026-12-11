@@ -213,3 +213,70 @@ test('drive claim: generated interleaved mutation/read traces agree with indepen
   }
   assert.ok(reused > 0 && stale > 0, `generated corpus exercised ${reused} valid and ${stale} stale claims`)
 })
+
+test('9P server caches multi-chunk reads and invalidates readdir cache on create/unlink', async () => {
+  const { NinePServer } = await import('../packages/vm/src/machine-host/server.mjs')
+  const { P9_TYPE } = await import('../packages/vm/src/machine-host/ninep.mjs')
+  const { base64Encode, utf8Encode } = await import('../packages/vm/src/machine-host/bytes.mjs')
+  const content = utf8Encode('0123456789abcdef'.repeat(64))
+  let readCalls = 0
+  const drive = {
+    stat: p => (p === '/' ? { kind: 'dir', ino: 1, version: 1, mode: 0o755 }
+      : p === '/big.txt' ? { kind: 'file', ino: 2, version: 1, mode: 0o644, size: content.byteLength }
+      : null),
+    read: (p, off, len) => { readCalls++; return base64Encode(content.subarray(off, off + len)) },
+    readdir: p => (p === '/' ? [{ path: '/big.txt', kind: 'file', ino: 2, version: 1 }] : []),
+    apply: () => null,
+  }
+  const srv = new NinePServer({ drive, timeMs: 1000 })
+  const pack = (type, writeBody) => {
+    const buf = new ArrayBuffer(256)
+    const dv = new DataView(buf)
+    const u8 = new Uint8Array(buf)
+    let o = 7
+    const u16 = v => { dv.setUint16(o, v, true); o += 2 }
+    const u32 = v => { dv.setUint32(o, v, true); o += 4 }
+    const u64 = v => { dv.setBigUint64(o, BigInt(v), true); o += 8 }
+    const str = s => { const b = utf8Encode(s); u16(b.byteLength); u8.set(b, o); o += b.byteLength }
+    writeBody({ u16, u32, u64, str })
+    dv.setUint32(0, o, true)
+    u8[4] = type
+    dv.setUint16(5, 1, true)
+    return u8.slice(0, o)
+  }
+  const readBytes = frame => {
+    const dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength)
+    assert.equal(frame[4], P9_TYPE.Rread)
+    const count = dv.getUint32(7, true)
+    return frame.subarray(11, 11 + count)
+  }
+  const readdirNames = frame => {
+    const dv = new DataView(frame.buffer, frame.byteOffset, frame.byteLength)
+    assert.equal(frame[4], P9_TYPE.Rreaddir)
+    const count = dv.getUint32(7, true)
+    const dec = new TextDecoder()
+    const names = []
+    let o = 11
+    while (o < 11 + count) {
+      o += 13 + 8 + 1 // qid + offset + type
+      const nlen = dv.getUint16(o, true); o += 2
+      names.push(dec.decode(frame.subarray(o, o + nlen)))
+      o += nlen
+    }
+    return names
+  }
+  srv.handleFrame(pack(P9_TYPE.Tattach, w => { w.u32(1); w.u32(0xffffffff); w.str('root'); w.str(''); w.u32(0) }))
+  srv.handleFrame(pack(P9_TYPE.Twalk, w => { w.u32(1); w.u32(2); w.u16(1); w.str('big.txt') }))
+  const r1 = readBytes(srv.handleFrame(pack(P9_TYPE.Tread, w => { w.u32(2); w.u64(0); w.u32(64) })))
+  const r2 = readBytes(srv.handleFrame(pack(P9_TYPE.Tread, w => { w.u32(2); w.u64(64); w.u32(64) })))
+  assert.deepEqual(r1, content.subarray(0, 64))
+  assert.deepEqual(r2, content.subarray(64, 128))
+  assert.equal(readCalls, 1, 'second chunk must hit the per-command committed read cache')
+
+  const d1 = readdirNames(srv.handleFrame(pack(P9_TYPE.Treaddir, w => { w.u32(1); w.u64(0); w.u32(4096) })))
+  assert.deepEqual(d1, ['big.txt', 'chronolog'])
+  srv.handleFrame(pack(P9_TYPE.Twalk, w => { w.u32(1); w.u32(3); w.u16(0) }))
+  srv.handleFrame(pack(P9_TYPE.Tlcreate, w => { w.u32(3); w.str('added.txt'); w.u32(0); w.u32(0o644); w.u32(0) }))
+  const d2 = readdirNames(srv.handleFrame(pack(P9_TYPE.Treaddir, w => { w.u32(1); w.u64(0); w.u32(4096) })))
+  assert.deepEqual(d2, ['added.txt', 'big.txt', 'chronolog'])
+})

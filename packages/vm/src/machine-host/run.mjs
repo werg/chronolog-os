@@ -43,7 +43,7 @@ const FIRST_PORT = 40_000
  * Returns `{ result, device, cycles, users }` or `{ rejected, cycles, users }` (`users`: the lookups
  * it made, `UserTable.reads`).
  */
-export function runCommand({ machine, drive, users = [], log = null, device = null, command, timeMs, maxCycles }) {
+export function runCommand({ machine, drive, users = [], log = null, device = null, command, timeMs, maxCycles, keep = true }) {
   const server = new NinePServer({ drive, timeMs, state: device?.ninep ?? null, users, log })
   let nextPort = device?.nextPort ?? FIRST_PORT
   const rx = []
@@ -112,7 +112,7 @@ export function runCommand({ machine, drive, users = [], log = null, device = nu
     }
   }
   if (user) result.user = user
-  return { result, device: { ninep: server.exportState(), nextPort }, cycles: (last?.cycles ?? start) - start, users: server.users.reads }
+  return { result, device: keep ? { ninep: server.exportState(), nextPort } : null, cycles: (last?.cycles ?? start) - start, users: server.users.reads }
 }
 
 /** What the image's init prints on the console once Alpine is up and `chronolog-execd` is starting. */

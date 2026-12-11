@@ -1,4 +1,5 @@
 //! Shared std-only host bindings and flat JSON event decoding for the interactive guests.
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -11,6 +12,10 @@ extern "C" {
     fn tty_size() -> u32;
 }
 
+thread_local! {
+    static EVENT_BUF: RefCell<Vec<u8>> = RefCell::new(vec![0u8; 4096]);
+}
+
 pub fn dimensions() -> (usize, usize) {
     let size = unsafe { tty_size() };
     if size == 0 {
@@ -21,25 +26,30 @@ pub fn dimensions() -> (usize, usize) {
 }
 
 pub fn next_event() -> Option<Event> {
-    let mut buffer = vec![0; 4096];
-    let len = unsafe { poll_event(buffer.as_mut_ptr(), buffer.len()) };
-    if len <= 0 {
-        return None;
-    }
-    if len as usize > buffer.len() {
-        buffer.resize(len as usize, 0);
-        if unsafe { read_last_out(buffer.as_mut_ptr(), buffer.len()) } != len {
+    EVENT_BUF.with(|cell| {
+        let mut buffer = cell.borrow_mut();
+        if buffer.len() < 4096 {
+            buffer.resize(4096, 0);
+        }
+        let len = unsafe { poll_event(buffer.as_mut_ptr(), buffer.len()) };
+        if len <= 0 {
             return None;
         }
-    }
-    buffer.truncate(len as usize);
-    let parsed = Event::parse(std::str::from_utf8(&buffer).ok()?)?;
-    if let Some(data) = parsed.fields.get("data") {
-        if let Some(event) = Event::parse(data) {
-            return Some(event);
+        let needed = len as usize;
+        if needed > buffer.len() {
+            buffer.resize(needed, 0);
+            if unsafe { read_last_out(buffer.as_mut_ptr(), needed) } != len {
+                return None;
+            }
         }
-    }
-    Some(parsed)
+        let parsed = Event::parse(std::str::from_utf8(&buffer[..needed]).ok()?)?;
+        if let Some(data) = parsed.fields.get("data") {
+            if let Some(event) = Event::parse(data) {
+                return Some(event);
+            }
+        }
+        Some(parsed)
+    })
 }
 
 pub fn wait() {
@@ -138,8 +148,23 @@ impl Event {
 }
 
 fn string(input: &mut &str) -> Option<String> {
-    *input = input.strip_prefix('"')?;
-    let mut out = String::new();
+    let s = input.strip_prefix('"')?;
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            *input = &s[i + 1..];
+            return Some(s[..i].to_owned());
+        }
+        if b == b'\\' || b < b' ' {
+            break;
+        }
+        i += 1;
+    }
+    let mut out = String::with_capacity(i + 16);
+    out.push_str(&s[..i]);
+    *input = &s[i..];
     loop {
         let c = input.chars().next()?;
         *input = &input[c.len_utf8()..];
@@ -189,19 +214,39 @@ fn hex(input: &mut &str) -> Option<u32> {
     Some(value)
 }
 
-pub fn quoted(text: &str) -> String {
+pub fn write_quoted(out: &mut String, text: &str) {
     use std::fmt::Write;
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if c < ' ' => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
+    out.push('"');
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' || b == b'\\' || b < b' ' {
+            if i > start {
+                out.push_str(&text[start..i]);
             }
-            c => out.push(c),
+            match b {
+                b'"' => out.push_str("\\\""),
+                b'\\' => out.push_str("\\\\"),
+                _ => {
+                    let _ = write!(out, "\\u{:04x}", b as u32);
+                }
+            }
+            i += 1;
+            start = i;
+        } else {
+            i += 1;
         }
     }
+    if start < bytes.len() {
+        out.push_str(&text[start..]);
+    }
     out.push('"');
+}
+
+pub fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    write_quoted(&mut out, text);
     out
 }

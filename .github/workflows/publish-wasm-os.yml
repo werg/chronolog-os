@@ -1,4 +1,4 @@
-name: Publish @chronolog/wasm-os
+name: Publish Wasm OS packages
 
 on:
   push:
@@ -76,21 +76,23 @@ jobs:
       - name: Use independently reproduced commands in the npm tarball
         run: |
           (cd verified && sha256sum --check SHA256SUMS)
-          for file in packages/wasm-os/artifacts/*.wasm; do
-            [[ "$file" == *.continuation.wasm ]] && continue
+          for file in packages/wasm-os/artifacts/*.wasm packages/wasm-os-tools/artifacts/*.wasm; do
             cp "verified/${file##*/}" "$file"
           done
       - run: npm run chronolog:check
       - run: npm run check:wasm-apps
       - run: npm run test:portable
-      - name: Pack @chronolog/wasm-os archive
+      - run: node scripts/check-wasm-os-package.mjs
+      - name: Pack the three Wasm OS archives
         run: |
           set -euo pipefail
           rm -rf dist
           npm run pack:wasm-os
           archives=(dist/chronolog-wasm-os-*.tgz)
-          test "${#archives[@]}" -eq 1
-          tar -xOzf "${archives[0]}" package/package.json | jq -e '.name == "@chronolog/wasm-os" and .repository.url == "git+https://github.com/werg/chronolog-os.git"' >/dev/null
+          test "${#archives[@]}" -eq 3
+          for archive in "${archives[@]}"; do
+            tar -xOzf "$archive" package/package.json | jq -e '.repository.url == "git+https://github.com/werg/chronolog-os.git"' >/dev/null
+          done
       - name: Reject a conflicting npm version before publishing to any destination
         if: github.event_name != 'workflow_dispatch' || inputs.publish
         run: node scripts/check-npm-release.mjs dist/chronolog-wasm-os-*.tgz
@@ -130,42 +132,44 @@ jobs:
           shopt -s nullglob
           npm install --global npm@11.15.0 --ignore-scripts --registry=https://registry.npmjs.org
 
-          archives=(dist/chronolog-wasm-os-*.tgz)
-          test "${#archives[@]}" -eq 1
-          archive="./${archives[0]}"
-          name=$(tar -xOzf "$archive" package/package.json | jq -er .name)
-          version=$(tar -xOzf "$archive" package/package.json | jq -er .version)
-          integrity="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
-          encoded="${name//\//%2f}"
-          url="https://registry.npmjs.org/${encoded}/${version}"
-          status=$(curl --silent --show-error --retry 3 --output existing.json --write-out '%{http_code}' "$url")
-
-          case "$status" in
-            200)
-              # Recheck after the shared release gate in case another run published meanwhile.
-              if [[ "$(jq -er '.dist.integrity' existing.json)" != "$integrity" ]]; then
-                echo "::error::Different bytes already published for ${name}@${version}"
+          core=(dist/chronolog-wasm-os-[0-9]*.tgz)
+          tools=(dist/chronolog-wasm-os-tools-*.tgz)
+          apps=(dist/chronolog-wasm-os-apps-*.tgz)
+          test "${#core[@]}" -eq 1 && test "${#tools[@]}" -eq 1 && test "${#apps[@]}" -eq 1
+          for archive in "${tools[0]}" "${apps[0]}" "${core[0]}"; do
+            manifest=$(tar -xOzf "$archive" package/package.json)
+            name=$(jq -er .name <<<"$manifest")
+            version=$(jq -er .version <<<"$manifest")
+            integrity="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
+            encoded="${name//\//%2f}"
+            url="https://registry.npmjs.org/${encoded}/${version}"
+            status=$(curl --silent --show-error --retry 3 --output existing.json --write-out '%{http_code}' "$url")
+            case "$status" in
+              200)
+                if [[ "$(jq -er '.dist.integrity' existing.json)" != "$integrity" ]]; then
+                  echo "::error::Different bytes already published for ${name}@${version}"
+                  exit 1
+                fi
+                echo "Identical archive already published for ${name}@${version}"
+                ;;
+              404)
+                flags=()
+                if [[ "$version" == *-* ]]; then flags+=(--tag next); fi
+                if ! npm publish "./$archive" --access public "${flags[@]}" --registry=https://registry.npmjs.org; then
+                  echo "::error::Failed to publish ${name}@${version} via OIDC. Configure its Trusted Publisher on npmjs.com."
+                  exit 1
+                fi
+                ;;
+              *)
+                echo "Unexpected registry status $status for ${name}@${version}"
                 exit 1
-              fi
-              echo "Identical archive already published for ${name}@${version}"
-              ;;
-            404)
-              flags=()
-              if [[ "$version" == *-* ]]; then flags+=(--tag next); fi
-              echo "Publishing ${name}@${version} via OIDC"
-              if ! npm publish "$archive" --access public "${flags[@]}" --registry=https://registry.npmjs.org; then
-                echo "::error::Failed to publish ${name}@${version} via OIDC. Ensure Trusted Publisher (werg/chronolog-os -> publish-wasm-os.yml) is configured for @chronolog/wasm-os on npmjs.com."
-                exit 1
-              fi
-              ;;
-            *)
-              echo "Unexpected registry status $status for ${name}@${version}"
-              exit 1
-              ;;
-          esac
-
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "integrity=$integrity" >> "$GITHUB_OUTPUT"
+                ;;
+            esac
+            if [[ "$name" == '@chronolog/wasm-os' ]]; then
+              echo "version=$version" >> "$GITHUB_OUTPUT"
+              echo "integrity=$integrity" >> "$GITHUB_OUTPUT"
+            fi
+          done
 
   verify-registry:
     needs: publish-npm
@@ -198,12 +202,14 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/consumer"
           cd "${RUNNER_TEMP}/consumer"
           npm init -y
-          npm install --registry=https://registry.npmjs.org "$spec" "$peer_tgz"
+          npm install --registry=https://registry.npmjs.org "$spec" "$peer_tgz" \
+            "@chronolog/wasm-os-tools@$WASM_OS_VERSION" "@chronolog/wasm-os-apps@$WASM_OS_VERSION"
           node --input-type=module -e '
             import assert from "node:assert/strict"
             import { existsSync } from "node:fs"
             import { SHELL_WASM_PATH, osTopic } from "@chronolog/wasm-os"
             import { readStarterPackageBytes, STARTER_PACKAGES } from "@chronolog/wasm-os/packages"
+            import { INTERACTIVE_APPS, readInteractiveAppProgram } from "@chronolog/wasm-os/proc-tree"
             assert.equal(osTopic("dev"), "os/dev")
             assert.ok(existsSync(SHELL_WASM_PATH))
             for (const name of ["js", "jq", "rg", "fd", "tendril-build", "sqlite3", "tree-sitter", "wasm-tools", "python3"]) {
@@ -211,6 +217,7 @@ jobs:
               const bytes = readStarterPackageBytes(name)
               assert.ok(bytes && WebAssembly.validate(bytes), `invalid wasm for ${name}`)
             }
+            for (const name of Object.keys(INTERACTIVE_APPS)) assert.ok(WebAssembly.validate(readInteractiveAppProgram(name).bytes), name);
             console.log("Consumer smoke check passed for @chronolog/wasm-os@" + process.env.WASM_OS_VERSION)
           '
 
