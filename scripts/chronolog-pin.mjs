@@ -137,6 +137,15 @@ function vendor(sources) {
   pin.dirty = Object.values(pin.packages).some(p => p.dirty)
   writeFileSync(PIN_PATH, `${JSON.stringify(pin, null, 2)}\n`)
   writeFileSync(join(ROOT, 'package.json'), `${JSON.stringify(pkgJson, null, 2)}\n`)
+  // Clear stale sha512 integrity hashes for re-vendored local tarballs (same filename on re-build)
+  const lockPath = join(ROOT, 'package-lock.json')
+  if (existsSync(lockPath)) {
+    const lock = JSON.parse(readFileSync(lockPath, 'utf8'))
+    if (lock.packages) {
+      for (const name of Object.keys(PACKAGES)) delete lock.packages[`node_modules/${name}`]
+    }
+    writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`)
+  }
   run('npm', ['install', '--no-audit', '--no-fund'], { cwd: ROOT, stdio: 'inherit' })
   return pin
 }
