@@ -13,7 +13,11 @@ import { assertMount } from './converge.mjs'
 export { diffEnv, applyEnv } from './converge.mjs'
 import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.mjs'
 import { putWasiToolPackage } from './registry.mjs'
-import { validMember as validZipMember } from './imports.mjs'
+
+function validZipMember(name) {
+  return name.length <= 512 && !/[\\\0]/u.test(name) &&
+    name.split('/').every(part => part && part !== '.' && part !== '..' && part !== '__proto__')
+}
 
 export const ENV_MANIFEST_FORMAT = 'chronolog-env/v1'
 export const ENV_LOCK_FORMAT = 'chronolog-env-lock/v1'
