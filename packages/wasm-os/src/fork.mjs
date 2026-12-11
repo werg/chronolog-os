@@ -5,7 +5,7 @@
 //! Run speculative commands, inspect the exact diff against the parent computer, then either
 //! `publish()` atomically or `discard()` with zero side effects.
 
-import { runOnOs } from './os.mjs'
+import { base64ToUtf8, runOnOs } from './os-browser.mjs'
 
 async function snapshotVfsEntries(target, drive) {
   const out = new Map()
@@ -83,7 +83,7 @@ export async function forkComputer(app, {
       if (res === null || res === undefined) return null
       if (typeof res === 'string') return res
       if (typeof res.text === 'string') return res.text
-      if (typeof res.base64 === 'string') return Buffer.from(res.base64, 'base64').toString('utf8')
+      if (typeof res.base64 === 'string') return base64ToUtf8(res.base64)
       return null
     },
 

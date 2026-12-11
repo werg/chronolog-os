@@ -14,6 +14,44 @@ fn run(script: &str, stdin: &str, expected: i32) -> String {
 }
 
 #[test]
+fn virtual_proc_etc_redirection_and_which() {
+    let mut env = BTreeMap::new();
+    env.insert("USER".into(), "alice".into());
+    env.insert("UID".into(), "1001".into());
+    env.insert(
+        "CHRONOLOG_ACCOUNTS".into(),
+        r#"[{"user":"alice","uid":1001},{"user":"bob","uid":1002}]"#.into(),
+    );
+    env.insert(
+        "CHRONOLOG_PACKAGES".into(),
+        r#"{"jq":"cas:sha256-0000000000000000000000000000000000000000000000000000000000000000"}"#.into(),
+    );
+    let mut sh = Shell::new("/tmp".into(), env, vec!["one".into(), "two".into()]);
+    let (mut out, mut err) = (vec![], vec![]);
+    let status = sh.run_script(
+        "id -un; which jq echo; shift; echo $1; cat /etc/passwd | grep bob; cat /proc/self/uid",
+        b"",
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(status, 0, "{}", String::from_utf8_lossy(&err));
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "alice\n/pkg/jq\nbuiltin:echo\ntwo\nbob:x:1002:1000:bob:/mnt/home/bob:/bin/sh\n1001\n"
+    );
+    // Test &> redirection to a scratch file
+    let (mut out2, mut err2) = (vec![], vec![]);
+    let s2 = sh.run_script(
+        "f=$(mktemp); (echo out; echo err >&2) &> \"$f\"; cat \"$f\"; rm -f \"$f\"",
+        b"",
+        &mut out2,
+        &mut err2,
+    );
+    assert_eq!(s2, 0, "{}", String::from_utf8_lossy(&err2));
+    assert_eq!(String::from_utf8(out2).unwrap(), "out\nerr\n");
+}
+
+#[test]
 fn group_and_pipeline_isolation() {
     assert_eq!(
         run(

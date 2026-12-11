@@ -6,6 +6,7 @@ const host = native + 'auto-host.mjs'
 const topic = native + 'reentry-topic.mjs'
 const receipt = native + 'reentry-receipt.mjs'
 const scheduler = 'packages/wasm-os/src/proc-tree.mjs'
+const osTopic = 'packages/wasm-os/src/os-topic.mjs'
 const sites = [
   ['tests/native-replay.test.mjs', 'cold replay preserves bytes, work and ordered cuts, seed 7', host, [
     ['transition.initialFuel - fuel.value)', 'transition.initialFuel - fuel.value + 1n)', 'exact transition charge'],
@@ -39,11 +40,16 @@ const sites = [
     ['p.nextDeadlineMs <= nowMs) due.push', 'p.nextDeadlineMs < nowMs) due.push', 'runnable set'],
     ['p.step === 0', 'true', 'runnable set'],
   ]],
+  ['tests/os-hardening.test.mjs', 'caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES', osTopic, [
+    ['!RESERVED_ENV.has(k)', 'true', 'caller must not inject CHRONOLOG_PACKAGES'],
+    ['...callerEnv,\n        ...state.policy?.env,\n        USER:', '...state.policy?.env,\n        ...callerEnv,\n        USER:', 'reserved and policy env must not be spoofed'],
+  ]],
 ]
 
 await verifyMutations({
-  inputs: ['experiments/linux-reentry', 'packages/os-runtime/src/bytes.mjs', scheduler,
+  inputs: ['experiments/linux-reentry', 'packages/os-runtime/src/bytes.mjs', 'packages/wasm-os/src',
+    'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
   sites,
-  expected: 20,
+  expected: 22,
 })

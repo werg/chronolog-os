@@ -167,6 +167,30 @@ export async function ensurePackages(cas, refs, sourceCas) {
 
 export async function applyEnv(app, options = {}) {
   const { domain = 'os', sourceCas = null, lock } = options
+  if (options.ensureTopics !== false && Array.isArray(lock?.topics) && lock.topics.length && app.session?.bindTopic) {
+    const { seedStandardModules } = await import('@chronolog/peer-session/kernel')
+    let std = null
+    let boundAny = false
+    for (const t of lock.topics) {
+      const modName = t === 'vfs' ? 'chronolog/vfs'
+        : (t === 'db' || t.startsWith('db/')) ? 'chronolog/sql'
+        : (t === 'source' || t.startsWith('source/')) ? 'chronolog/source'
+        : null
+      if (!modName) continue
+      const existing = await app.query(t, null).catch(() => null)
+      if (existing !== null) continue
+      std ??= await seedStandardModules(app.cas)
+      const bound = await app.session.bindTopic({
+        domain,
+        topic: t,
+        module: std[modName],
+        ...(modName === 'chronolog/source' ? { exportName: 'sourceRepo' } : {}),
+        imports: std,
+      })
+      if (bound.ok) boundAny = true
+    }
+    if (boundAny && typeof app.sync === 'function') await app.sync()
+  }
   const { osName, changed, packages, remove, updates } = await diffEnv(app, options)
   const installed = keys(packages).map(name => ({ name, ref: packages[name].ref }))
   if (changed) {

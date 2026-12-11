@@ -56,7 +56,7 @@ pub fn try_run(
         }
         "true" | ":" => 0,
         "false" => 1,
-        "cat" => cmd_cat(args, cwd, stdin, stdout, stderr),
+        "cat" => cmd_cat(args, cwd, env, stdin, stdout, stderr),
         "ls" => cmd_ls(args, cwd, stdout, stderr),
         "mkdir" => cmd_mkdir(args, cwd, stderr),
         "rm" => cmd_rm(args, cwd, stderr),
@@ -83,6 +83,14 @@ pub fn try_run(
             let _ = writeln!(stdout, "{u}");
             0
         }
+        "id" => cmd_id(args, env, stdout),
+        "groups" => {
+            let _ = writeln!(stdout, "users");
+            0
+        }
+        "who" | "w" => cmd_who(env, stdout),
+        "mktemp" => cmd_mktemp(args, cwd, stdout, stderr),
+        "readlink" => cmd_readlink(args, cwd, stdout, stderr),
         "env" => {
             for (k, v) in env {
                 let _ = writeln!(stdout, "{k}={v}");
@@ -125,7 +133,7 @@ pub fn try_run(
         "sed" => cmd_sed(args, cwd, stdin, stdout, stderr),
         "jq" => cmd_jq(args, cwd, stdin, stdout, stderr),
         "date" => cmd_date(stdout),
-        "which" => cmd_which(args, stdout),
+        "which" => cmd_which(args, env, stdout),
         _ => return None,
     };
     Some(rc)
@@ -294,7 +302,85 @@ fn read_inputs(files: &[String], cwd: &str, stdin: &[u8], stderr: &mut Vec<u8>, 
     Ok(out)
 }
 
-fn cmd_cat(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+pub fn read_virtual_file(abs: &str, cwd: &str, env: &BTreeMap<String, String>) -> Option<Vec<u8>> {
+    match abs {
+        "/etc/passwd" => {
+            let mut out = String::from("root:x:0:0:root:/root:/bin/sh\n");
+            if let Some(raw) = env.get("CHRONOLOG_ACCOUNTS") {
+                if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(raw) {
+                    for item in list {
+                        let user = item.get("user").and_then(|v| v.as_str()).unwrap_or("user");
+                        let uid = item.get("uid").and_then(|v| v.as_u64()).unwrap_or(1001);
+                        out.push_str(&format!("{user}:x:{uid}:1000:{user}:/mnt/home/{user}:/bin/sh\n"));
+                    }
+                    return Some(out.into_bytes());
+                }
+            }
+            let user = env.get("USER").map(String::as_str).unwrap_or("chronolog");
+            let uid = env.get("UID").map(String::as_str).unwrap_or("1001");
+            out.push_str(&format!("{user}:x:{uid}:1000:{user}:/mnt/home/{user}:/bin/sh\n"));
+            Some(out.into_bytes())
+        }
+        "/etc/group" => {
+            let mut members = Vec::new();
+            if let Some(raw) = env.get("CHRONOLOG_ACCOUNTS") {
+                if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(raw) {
+                    for item in list {
+                        if let Some(u) = item.get("user").and_then(|v| v.as_str()) {
+                            members.push(u.to_string());
+                        }
+                    }
+                }
+            }
+            if members.is_empty() {
+                members.push(env.get("USER").cloned().unwrap_or_else(|| "chronolog".into()));
+            }
+            Some(format!("wheel:x:10:root\nusers:x:1000:{}\n", members.join(",")).into_bytes())
+        }
+        "/proc/self/uid" => Some(format!("{}\n", env.get("UID").map(String::as_str).unwrap_or("1001")).into_bytes()),
+        "/proc/self/user" => Some(format!("{}\n", env.get("USER").map(String::as_str).unwrap_or("chronolog")).into_bytes()),
+        "/proc/self/cwd" => Some(format!("{cwd}\n").into_bytes()),
+        "/proc/self/env" => {
+            let mut out = String::new();
+            for (k, v) in env {
+                out.push_str(&format!("{k}={v}\n"));
+            }
+            Some(out.into_bytes())
+        }
+        "/proc/users" => {
+            if let Some(raw) = env.get("CHRONOLOG_ACCOUNTS") {
+                Some(format!("{raw}\n").into_bytes())
+            } else {
+                let user = env.get("USER").map(String::as_str).unwrap_or("chronolog");
+                let uid: u64 = env.get("UID").and_then(|s| s.parse().ok()).unwrap_or(1001);
+                Some(format!("[{{\"user\":\"{user}\",\"uid\":{uid}}}]\n").into_bytes())
+            }
+        }
+        "/proc/procs" => {
+            let q = serde_json::json!({ "query": "tree", "arguments": {} });
+            let body = chronolog_proc_sdk::query_topic("procs", &q)
+                .map(|v| serde_json::to_string_pretty(&v).unwrap_or_else(|_| "[]".into()))
+                .unwrap_or_else(|_| "[]".into());
+            Some(format!("{body}\n").into_bytes())
+        }
+        _ if abs.starts_with("/srv/") => {
+            let rest = &abs[5..];
+            if rest.is_empty() {
+                return None;
+            }
+            let (topic, query) = if let Some(t) = rest.strip_suffix("/describe") {
+                (t, serde_json::json!({ "query": "describe", "arguments": {} }))
+            } else {
+                (rest, serde_json::Value::Null)
+            };
+            let val = chronolog_proc_sdk::query_topic(topic, &query).ok()?;
+            Some(format!("{}\n", serde_json::to_string_pretty(&val).unwrap_or_default()).into_bytes())
+        }
+        _ => None,
+    }
+}
+
+fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let mut number = false;
     let mut files = Vec::new();
     for a in args {
@@ -308,9 +394,29 @@ fn cmd_cat(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stder
         stdout.extend_from_slice(stdin);
         return 0;
     }
-    let data = match read_inputs(&files, cwd, stdin, stderr, "cat") {
-        Ok(b) => b,
-        Err(rc) => return rc,
+    let data = if files.is_empty() {
+        stdin.to_vec()
+    } else {
+        let mut out = Vec::new();
+        for f in &files {
+            if f == "-" {
+                out.extend_from_slice(stdin);
+            } else {
+                let p = resolve_path(cwd, f);
+                if let Some(v) = read_virtual_file(&p, cwd, env) {
+                    out.extend_from_slice(&v);
+                } else {
+                    match fs::read(&p) {
+                        Ok(b) => out.extend_from_slice(&b),
+                        Err(e) => {
+                            let _ = writeln!(stderr, "cat: {f}: {e}");
+                            return 1;
+                        }
+                    }
+                }
+            }
+        }
+        out
     };
     if !number {
         stdout.extend_from_slice(&data);
@@ -1587,21 +1693,124 @@ fn cmd_date(stdout: &mut Vec<u8>) -> i32 {
     0
 }
 
-fn cmd_which(args: &[String], stdout: &mut Vec<u8>) -> i32 {
+fn cmd_id(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
+    let user = env.get("USER").map(String::as_str).unwrap_or("chronolog");
+    let uid = env.get("UID").map(String::as_str).unwrap_or("1001");
+    if args.iter().any(|a| a == "-u") {
+        let _ = writeln!(stdout, "{uid}");
+    } else if args.iter().any(|a| a == "-un") {
+        let _ = writeln!(stdout, "{user}");
+    } else if args.iter().any(|a| a == "-g") {
+        let _ = writeln!(stdout, "1000");
+    } else {
+        let _ = writeln!(stdout, "uid={uid}({user}) gid=1000(users) groups=1000(users)");
+    }
+    0
+}
+
+fn cmd_who(env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
+    if let Some(raw) = env.get("CHRONOLOG_ACCOUNTS") {
+        if let Ok(list) = serde_json::from_str::<Vec<serde_json::Value>>(raw) {
+            for item in list {
+                let user = item.get("user").and_then(|v| v.as_str()).unwrap_or("user");
+                let uid = item.get("uid").and_then(|v| v.as_u64()).unwrap_or(1001);
+                let _ = writeln!(stdout, "{user:<16} uid={uid:<6} pts/0");
+            }
+            return 0;
+        }
+    }
+    let user = env.get("USER").map(String::as_str).unwrap_or("chronolog");
+    let uid = env.get("UID").map(String::as_str).unwrap_or("1001");
+    let _ = writeln!(stdout, "{user:<16} uid={uid:<6} pts/0");
+    0
+}
+
+fn cmd_mktemp(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let is_dir = args.iter().any(|a| a == "-d");
+    let template = args.iter().find(|a| !a.starts_with('-')).map(String::as_str);
+    let base_dir = if let Some(t) = template {
+        if t.contains('/') {
+            let abs = resolve_path(cwd, t);
+            abs.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_else(|| "/tmp".to_string())
+        } else {
+            "/tmp".to_string()
+        }
+    } else {
+        "/tmp".to_string()
+    };
+    let prefix = template
+        .and_then(|t| t.rsplit('/').next())
+        .map(|s| s.trim_end_matches('X'))
+        .filter(|s| !s.is_empty())
+        .unwrap_or("tmp.");
+    for n in 1..=9999u32 {
+        let path = format!("{base_dir}/{prefix}{n:04}");
+        if Path::new(&path).exists() {
+            continue;
+        }
+        let res = if is_dir {
+            fs::create_dir_all(&path)
+        } else {
+            fs::write(&path, b"")
+        };
+        match res {
+            Ok(()) => {
+                let _ = writeln!(stdout, "{path}");
+                return 0;
+            }
+            Err(e) => {
+                let _ = writeln!(stderr, "mktemp: {path}: {e}");
+                return 1;
+            }
+        }
+    }
+    let _ = writeln!(stderr, "mktemp: could not create temp entry");
+    1
+}
+
+fn cmd_readlink(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let canon = args.iter().any(|a| a == "-f");
+    let targets: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    if targets.is_empty() {
+        let _ = writeln!(stderr, "readlink: missing operand");
+        return 1;
+    }
+    let mut rc = 0;
+    for t in targets {
+        let abs = resolve_path(cwd, t);
+        if canon {
+            let _ = writeln!(stdout, "{abs}");
+        } else if let Ok(dest) = fs::read_link(&abs) {
+            let _ = writeln!(stdout, "{}", dest.display());
+        } else {
+            rc = 1;
+        }
+    }
+    rc
+}
+
+fn cmd_which(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
     let builtins = [
         "echo", "printf", "pwd", "true", "false", "cat", "ls", "mkdir", "rm", "rmdir", "touch",
         "cp", "mv", "head", "tail", "wc", "grep", "rg", "awk", "xargs", "sort", "uniq", "tr",
-        "cut", "tee", "find", "stat", "uname", "whoami", "env", "test", "[", "cmp", "comm", "realpath", "diff", "patch", "sha256sum",
+        "cut", "tee", "find", "stat", "uname", "whoami", "id", "groups", "who", "w", "mktemp",
+        "readlink", "env", "test", "[", "cmp", "comm", "realpath", "diff", "patch", "sha256sum",
         "sha1sum", "base64", "sleep", "basename", "dirname", "seq", "rev", "sed", "jq", "date",
-        "tar", "gzip", "gunzip", "zcat", "zstd", "unzstd", "zstdcat",
-        "which", "chronolog", "git", "cd", "export", "unset", "set", "exit", "eval", "return", "local",
+        "tar", "gzip", "gunzip", "zcat", "zstd", "unzstd", "zstdcat", "which", "chronolog", "git",
+        "cd", "export", "unset", "set", "exit", "eval", "return", "local", "source", ".", "shift",
+        "read", "trap", "kill", ":",
     ];
+    let dynamic_pkgs: BTreeMap<String, String> = env
+        .get("CHRONOLOG_PACKAGES")
+        .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
+        .unwrap_or_default();
     let mut rc = 0;
     for a in args {
-        if builtins.contains(&a.as_str()) {
+        let pkg_name = a.strip_prefix("/pkg/").unwrap_or(a);
+        if dynamic_pkgs.contains_key(pkg_name) || Path::new(&format!("/pkg/{pkg_name}")).exists() {
+            let _ = writeln!(stdout, "/pkg/{pkg_name}");
+        } else if builtins.contains(&a.as_str()) {
             let _ = writeln!(stdout, "builtin:{a}");
-        } else if Path::new(&format!("/pkg/{a}")).exists() {
-            let _ = writeln!(stdout, "/pkg/{a}");
         } else {
             rc = 1;
         }

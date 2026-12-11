@@ -251,6 +251,7 @@ export async function bindProcTree(app, {
   domain = 'os',
   wasmBytes = null,
   compiledProgram = null,
+  programs = null,
   asyncify = true,
   allowWasi = true,
   maxMemoryBytes = 16 * 1024 * 1024,
@@ -259,35 +260,49 @@ export async function bindProcTree(app, {
   capabilities,
 } = {}) {
   const std = await seedStandardModules(app.cas)
-  let program = compiledProgram
-  if (program === null) {
-    if (!(wasmBytes instanceof Uint8Array)) throw new Error('PROC_TREE_WASM_REQUIRED')
-    program = asyncify
-      ? await compileResumableWasm(wasmBytes, { maxMemoryBytes, allowWasi })
-      : { wasmBytes, maxMemoryBytes }
+  const specs = Array.isArray(programs) && programs.length > 0
+    ? programs
+    : [{ name: 'default', wasmBytes, compiledProgram, asyncify, allowWasi, maxMemoryBytes, maxFuel }]
+  const descriptors = []
+  const byName = {}
+  let firstProgramRef = null
+  let firstDescriptorRef = null
+  for (const spec of specs) {
+    const mem = spec.maxMemoryBytes ?? maxMemoryBytes
+    const fuel = spec.maxFuel ?? maxFuel
+    let program = spec.compiledProgram ?? null
+    if (program === null) {
+      if (!(spec.wasmBytes instanceof Uint8Array)) throw new Error('PROC_TREE_WASM_REQUIRED')
+      program = (spec.asyncify ?? asyncify)
+        ? await compileResumableWasm(spec.wasmBytes, { maxMemoryBytes: mem, allowWasi: spec.allowWasi ?? allowWasi })
+        : { wasmBytes: spec.wasmBytes, maxMemoryBytes: mem }
+    }
+    const programRef = await putWasmContinuationProgram(app.cas, program, 'public')
+    const descriptorRef = await putWasiProcV3Descriptor(app.cas, {
+      format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
+      profile: WASI_PROC_V3_PROFILE,
+      program: programRef,
+      maxMemoryBytes: mem,
+      maxFuel: fuel,
+    })
+    descriptors.push(descriptorRef)
+    if (spec.name) byName[spec.name] = { programRef, descriptorRef }
+    if (firstProgramRef === null) { firstProgramRef = programRef; firstDescriptorRef = descriptorRef }
   }
-  const programRef = await putWasmContinuationProgram(app.cas, program, 'public')
-  const descriptorRef = await putWasiProcV3Descriptor(app.cas, {
-    format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
-    profile: WASI_PROC_V3_PROFILE,
-    program: programRef,
-    maxMemoryBytes,
-    maxFuel,
-  })
   const bound = await app.session.bindTopic({
     domain,
     topic,
     module: std['chronolog/proc-tree'],
     imports: std,
     config: {
-      derive: { descriptors: [descriptorRef] },
+      derive: { descriptors },
       ...(capabilities ? { capabilities } : {}),
       ...(allowPublicWrite ? { allowPublicWrite: true } : {}),
     },
   })
   if (!bound.ok) throw new Error(`PROC_TREE_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   await app.sync()
-  return { topic, domain, programRef, descriptorRef }
+  return { topic, domain, programRef: firstProgramRef, descriptorRef: firstDescriptorRef, descriptors, programs: byName }
 }
 
 async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = null, input, attest = true }) {
@@ -557,6 +572,9 @@ export function createProcTreeDriver(app, {
   topic = 'procs',
   domain = 'os',
   drive = null,
+  watches = [],
+  busDir = null,
+  busDrive = drive ?? 'vfs',
   pollMs = typeof app.onChange === 'function' ? null : 200,
   attest = 'deferred',
   now = () => Date.now(),
@@ -573,6 +591,62 @@ export function createProcTreeDriver(app, {
   let dirty = false
   let ticks = 0
   let totalSteps = 0
+  const watchDigests = new Map()
+  const busOffsets = new Map()
+  const watchedTopics = new Set([topic])
+  for (const w of watches) { if (w?.topic) watchedTopics.add(w.topic) }
+  if (busDir && busDrive) watchedTopics.add(busDrive)
+
+  async function processWatchesAndBus() {
+    // 1. Reactive topic/VFS prefix watches (`inotify` for resident daemons)
+    for (const w of watches) {
+      if (!w?.pid || !w?.topic) continue
+      const key = `${w.pid}:${w.topic}:${w.prefix ?? ''}`
+      const digest = w.prefix && w.topic === (drive ?? 'vfs')
+        ? JSON.stringify(await app.query(w.topic, { query: 'readdir', arguments: { path: w.prefix } }).catch(() => null))
+        : JSON.stringify(await app.query(w.topic, { query: 'treeRoot', arguments: {} }).catch(() =>
+            app.query(w.topic, null).catch(() => null)))
+      if (watchDigests.has(key) && watchDigests.get(key) !== digest) {
+        watchDigests.set(key, digest)
+        await deliverToProc(app, {
+          topic, domain, pid: w.pid,
+          kind: 'watch',
+          data: JSON.stringify({ type: 'watch', topic: w.topic, prefix: w.prefix ?? '/' }),
+          attest,
+        })
+      } else {
+        watchDigests.set(key, digest)
+      }
+    }
+    // 2. Socket-activation `/var/run/bus/<pid>.ndjson` delivery
+    if (busDir && busDrive) {
+      const listed = await app.query(busDrive, { query: 'readdir', arguments: { path: busDir } }).catch(() => null)
+      const entries = Array.isArray(listed?.entries) ? listed.entries : (Array.isArray(listed) ? listed : [])
+      for (const entry of entries) {
+        const full = typeof entry === 'string'
+          ? (entry.startsWith('/') ? entry : `${busDir.replace(/\/$/u, '')}/${entry}`)
+          : (typeof entry?.path === 'string' ? entry.path : (entry?.name ? `${busDir.replace(/\/$/u, '')}/${entry.name}` : null))
+        if (!full || !full.endsWith('.ndjson')) continue
+        const res = await app.query(busDrive, { query: 'readRange', arguments: { path: full, encoding: 'utf8' } }).catch(() => null)
+        const text = typeof res?.text === 'string' ? res.text : ''
+        const lines = text.split('\n').filter(Boolean)
+        const prev = busOffsets.get(full) ?? 0
+        if (lines.length <= prev) continue
+        busOffsets.set(full, lines.length)
+        for (const rawLine of lines.slice(prev)) {
+          try {
+            const msg = JSON.parse(rawLine)
+            if (msg?.format !== 'chronolog-bus/v1' || typeof msg.pid !== 'string') continue
+            if (msg.op === 'signal') {
+              await signalProc(app, { topic, domain, pid: msg.pid, signal: String(msg.payload || 'SIGINT'), attest })
+            } else {
+              await deliverToProc(app, { topic, domain, pid: msg.pid, kind: 'message', data: String(msg.payload ?? '{}'), attest })
+            }
+          } catch {}
+        }
+      }
+    }
+  }
 
   function schedule(delay) {
     clearTimeout(timer)
@@ -587,7 +661,7 @@ export function createProcTreeDriver(app, {
   }
 
   function changed(event) {
-    if (!active || (event?.changedTopics && !event.changedTopics.includes(topic))) return
+    if (!active || (event?.changedTopics && !event.changedTopics.some(t => watchedTopics.has(t)))) return
     if (running) dirty = true
     else schedule(0)
   }
@@ -601,6 +675,7 @@ export function createProcTreeDriver(app, {
     let next = Infinity
     try {
       ticks++
+      if (watches.length > 0 || (busDir && busDrive)) await processWatchesAndBus()
       const { stepped, idle, deadline } = await runQuantum(app, { topic, domain, drive, nowMs: now(), attest })
       totalSteps += stepped.length
       // A yielded process or another batch may be ready. Re-read after

@@ -15,9 +15,41 @@ extern "C" {
 
 enum Shape {
     Line { x1: i32, y1: i32, x2: i32, y2: i32, color: String, width: i32 },
+    Polyline { points: Vec<(i32, i32)>, color: String, width: i32 },
     Circle { x: i32, y: i32, r: i32, color: String, label: String },
     Rect { x: i32, y: i32, w: i32, h: i32, color: String },
     Text { x: i32, y: i32, text: String, color: String },
+}
+
+fn extract_points(json: &str) -> Vec<(i32, i32)> {
+    let Some(pos) = json.find("\"points\":") else { return Vec::new() };
+    let rest = &json[pos + 9..];
+    let Some(open) = rest.find('[') else { return Vec::new() };
+    let mut pts = Vec::new();
+    let bytes = rest[open + 1..].as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() && pts.len() < 48 {
+        if bytes[i] == b']' {
+            break;
+        }
+        if bytes[i] == b'[' {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len() && bytes[end] != b']' {
+                end += 1;
+            }
+            if let Ok(pair) = std::str::from_utf8(&bytes[start..end]) {
+                let mut nums = pair.split(',').filter_map(|s| s.trim().parse::<i32>().ok());
+                if let (Some(x), Some(y)) = (nums.next(), nums.next()) {
+                    pts.push((x.clamp(0, 640), y.clamp(0, 360)));
+                }
+            }
+            i = (end + 1).min(bytes.len());
+        } else {
+            i += 1;
+        }
+    }
+    pts
 }
 
 fn json_escape(s: &str) -> String {
@@ -100,16 +132,26 @@ fn emit_scene(shapes: &[Shape], step: u32, last_author: &str) {
                     json_escape(color)
                 ));
             }
+            Shape::Polyline { points, color, width } => {
+                out.push_str("{\"op\":\"polyline\",\"points\":[");
+                for (i, (px, py)) in points.iter().enumerate() {
+                    if i > 0 { out.push(','); }
+                    out.push_str(&format!("[{px},{py}]"));
+                }
+                out.push_str(&format!("],\"color\":\"{}\",\"width\":{width}}}", json_escape(color)));
+            }
             Shape::Circle { x, y, r, color, label } => {
                 out.push_str(&format!(
-                    "{{\"op\":\"circle\",\"x\":{x},\"y\":{y},\"r\":{r},\"fill\":\"{}\",\"label\":\"{}\"}}",
+                    "{{\"op\":\"circle\",\"x\":{x},\"y\":{y},\"r\":{r},\"color\":\"{}\",\"fill\":\"{}\",\"label\":\"{}\"}}",
+                    json_escape(color),
                     json_escape(color),
                     json_escape(label)
                 ));
             }
             Shape::Rect { x, y, w, h, color } => {
                 out.push_str(&format!(
-                    "{{\"op\":\"rect\",\"x\":{x},\"y\":{y},\"w\":{w},\"h\":{h},\"fill\":\"{}\"}}",
+                    "{{\"op\":\"rect\",\"x\":{x},\"y\":{y},\"w\":{w},\"h\":{h},\"color\":\"{}\",\"fill\":\"{}\"}}",
+                    json_escape(color),
                     json_escape(color)
                 ));
             }
@@ -179,6 +221,18 @@ fn main() {
                     }
                     shapes.push(Shape::Line { x1, y1, x2, y2, color, width });
                     step += 1;
+                }
+                "polyline" => {
+                    let points = extract_points(&payload);
+                    if points.len() >= 2 {
+                        let width = extract_i32(&payload, "width").unwrap_or(3).clamp(1, 24);
+                        let color = sanitize_color(extract_str(&payload, "color"), "#f59e0b");
+                        if shapes.len() >= 256 {
+                            shapes.remove(0);
+                        }
+                        shapes.push(Shape::Polyline { points, color, width });
+                        step += 1;
+                    }
                 }
                 "circle" => {
                     let x = extract_i32(&payload, "x").unwrap_or(320).clamp(0, 640);

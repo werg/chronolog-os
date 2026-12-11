@@ -30,7 +30,7 @@ pub fn run(
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
         let _ = writeln!(
             stdout,
-            "usage: chronolog <sql|exec|query|source|cas|fetch|preview|pkg|env|proc|utc> [args...]"
+            "usage: chronolog <sql|exec|query|source|cas|fetch|preview|pkg|env|proc|mail|sudo|utc> [args...]"
         );
         return 0;
     }
@@ -42,7 +42,9 @@ pub fn run(
         "cas" => cmd_cas(&args[1..], stdin, stdout, stderr),
         "pkg" => cmd_pkg(&args[1..], env, stdout, stderr),
         "env" => cmd_env(&args[1..], cwd, env, stdout),
-        "proc" => cmd_proc(&args[1..], stdout, stderr),
+        "proc" => cmd_proc(&args[1..], env, stdout, stderr),
+        "mail" => cmd_mail(&args[1..], env, stdout, stderr),
+        "sudo" => cmd_sudo(&args[1..], cwd, env, stdout, stderr),
         "preview" => match stage_preview(&args[1..], cwd, env) {
             Ok(url) => {
                 let _ = writeln!(stdout, "{url}");
@@ -504,7 +506,7 @@ fn cmd_env(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &
     0
 }
 
-fn cmd_proc(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_proc(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let mut topic = "procs".to_string();
     let mut pos = Vec::new();
     let mut i = 0;
@@ -518,11 +520,48 @@ fn cmd_proc(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 
         }
     }
     let sub = pos.first().copied().unwrap_or("ps");
+    if sub == "send" || sub == "signal" {
+        let Some(pid) = pos.get(1).copied() else {
+            let _ = writeln!(stderr, "usage: chronolog proc {sub} <pid> <payload-or-signal>");
+            return 2;
+        };
+        let payload = pos.get(2).copied().unwrap_or(if sub == "signal" { "SIGINT" } else { "{}" });
+        if !pid.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) {
+            let _ = writeln!(stderr, "chronolog proc: invalid pid: {pid}");
+            return 2;
+        }
+        let bus_dir = "/mnt/var/run/bus";
+        if let Err(e) = std::fs::create_dir_all(bus_dir) {
+            let _ = writeln!(stderr, "chronolog proc: {e}");
+            return 1;
+        }
+        let line = json!({
+            "format": "chronolog-bus/v1",
+            "topic": topic,
+            "op": sub,
+            "pid": pid,
+            "from": env.get("USER").map(String::as_str).unwrap_or("chronolog"),
+            "payload": payload,
+        });
+        let bus_file = format!("{bus_dir}/{pid}.ndjson");
+        match std::fs::OpenOptions::new().create(true).append(true).open(&bus_file)
+            .and_then(|mut f| writeln!(f, "{}", serde_json::to_string(&line).unwrap_or_default()))
+        {
+            Ok(()) => {
+                let _ = writeln!(stdout, "queued {sub} -> {bus_file}");
+                return 0;
+            }
+            Err(e) => {
+                let _ = writeln!(stderr, "chronolog proc: {e}");
+                return 1;
+            }
+        }
+    }
     let query = match sub {
         "ps" | "list" | "tree" => json!({ "query": "tree", "arguments": {} }),
         "describe" => json!({ "query": "describe", "arguments": {} }),
         other => {
-            let _ = writeln!(stderr, "chronolog proc: unknown subcommand: {other} (use ps|list|describe)");
+            let _ = writeln!(stderr, "chronolog proc: unknown subcommand: {other} (use ps|list|describe|send|signal)");
             return 2;
         }
     };
@@ -533,6 +572,97 @@ fn cmd_proc(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 
         }
         Err(e) => {
             let _ = writeln!(stderr, "chronolog proc: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_mail(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let me = env.get("USER").map(String::as_str).unwrap_or("chronolog");
+    let sub = args.first().map(String::as_str).unwrap_or("read");
+    let mail_dir = "/mnt/var/mail";
+    match sub {
+        "send" => {
+            let Some(to) = args.get(1).map(String::as_str) else {
+                let _ = writeln!(stderr, "usage: chronolog mail send <user> <message...>");
+                return 2;
+            };
+            if !to.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
+                let _ = writeln!(stderr, "chronolog mail: invalid recipient: {to}");
+                return 2;
+            }
+            let body = args.get(2..).map(|s| s.join(" ")).unwrap_or_default();
+            if let Err(e) = std::fs::create_dir_all(mail_dir) {
+                let _ = writeln!(stderr, "chronolog mail: {e}");
+                return 1;
+            }
+            let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let mbox = format!("{mail_dir}/{to}.mbox");
+            let entry = format!("From {me} {secs}\n{body}\n\n");
+            match std::fs::OpenOptions::new().create(true).append(true).open(&mbox)
+                .and_then(|mut f| f.write_all(entry.as_bytes()))
+            {
+                Ok(()) => {
+                    let _ = writeln!(stdout, "delivered to {mbox}");
+                    0
+                }
+                Err(e) => {
+                    let _ = writeln!(stderr, "chronolog mail: {e}");
+                    1
+                }
+            }
+        }
+        "read" | "list" => {
+            let target = args.get(1).map(String::as_str).unwrap_or(me);
+            let mbox = format!("{mail_dir}/{target}.mbox");
+            match std::fs::read_to_string(&mbox) {
+                Ok(text) => {
+                    let _ = write!(stdout, "{text}");
+                    0
+                }
+                Err(_) => {
+                    let _ = writeln!(stdout, "No mail for {target}.");
+                    0
+                }
+            }
+        }
+        other => {
+            let _ = writeln!(stderr, "chronolog mail: unknown subcommand: {other} (use send|read)");
+            2
+        }
+    }
+}
+
+fn cmd_sudo(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    if args.is_empty() {
+        let _ = writeln!(stderr, "usage: chronolog sudo <command...>");
+        return 2;
+    }
+    let user = env.get("USER").map(String::as_str).unwrap_or("chronolog");
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let spool = "/mnt/var/spool/sudo";
+    if let Err(e) = std::fs::create_dir_all(spool) {
+        let _ = writeln!(stderr, "chronolog sudo: {e}");
+        return 1;
+    }
+    let id = format!("sudo-{secs}-{user}");
+    let req_path = format!("{spool}/{id}.json");
+    let req = json!({
+        "format": "chronolog-sudo-request/v1",
+        "id": id,
+        "requestedBy": user,
+        "cwd": cwd,
+        "argv": args,
+        "requestedAt": secs,
+        "status": "pending",
+    });
+    match std::fs::write(&req_path, serde_json::to_string_pretty(&req).unwrap_or_default() + "\n") {
+        Ok(()) => {
+            let _ = writeln!(stdout, "sudo approval requested: {id} ({req_path})");
+            0
+        }
+        Err(e) => {
+            let _ = writeln!(stderr, "chronolog sudo: {e}");
             1
         }
     }

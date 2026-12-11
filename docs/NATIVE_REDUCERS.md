@@ -7,9 +7,11 @@ fact applies the selected filesystem writes. There is one derivation, attestatio
 replay, checkpoint and effect-authority pipeline.
 
 The shared emulated Linux machine already follows this model in
-[`vm/<name>`](../packages/vm/src/machine-host/vm-topic.mjs). Bounded applications
-compiled directly to Wasm now use it through
-[`wasm/<name>`](../packages/wasm-jobs/src/command-topic.mjs). The direct Linux
+[`vm/<name>`](../packages/vm/src/machine-host/vm-topic.mjs). Direct Wasm
+commands and shell pipelines run through
+[`os/<name>`](../packages/wasm-os/src/os-topic.mjs) (`wasi-proc-v3`) and
+resumable multi-process trees run through
+[`procs`](../packages/wasm-os/src/proc-tree.mjs) (`chronolog/proc-tree`). The direct Linux
 kernel remains in the explicitly qualified native continuation experiments.
 WASI command support does not establish a general native Linux process ABI.
 
@@ -72,22 +74,14 @@ atomicity and the signer's ordinary VFS permissions.
 The following assumes an existing public OS domain with its `vfs` topic bound.
 
 ~~~js
-import { readFile } from 'node:fs/promises'
-import {
-  bindWasmCommand,
-  runWasmCommand,
-} from '../packages/wasm-jobs/src/commands.mjs'
+import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 
-await bindWasmCommand(app, {
-  name: 'filter',
-  wasmBytes: new Uint8Array(await readFile('chronolog-filter.wasm')),
+await createOs(app, { name: 'dev' })
+
+const { operationId, result, code } = await runOnOs(app, {
+  name: 'dev',
+  cmd: 'cat /mnt/work/input.txt | tr a-z A-Z > /mnt/work/output.txt',
 })
-
-const { operationId, result, code } = await runWasmCommand(app, {
-  name: 'filter',
-  args: ['chronolog-filter', '--upper'],
-  stdinPath: '/work/input.txt',
-  inputPaths: { 'config/settings.txt': '/work/settings.txt' },
   outputs: {
     stdout: '/work/output.txt',
     stderr: '/work/errors.txt',
