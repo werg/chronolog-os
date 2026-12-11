@@ -1,4 +1,4 @@
-//! The host's SQL helpers over a `chronolog/sql` topic (`os-runtime/src/db.mjs`). A shared machine's
+//! The host's SQL helpers over a `chronolog/sql` topic (`vm/src/db.mjs`). A shared machine's
 //! own `chronolog sql` is answered inside its run (`vm/src/machine-host/log-port.mjs`, `vm-derive`).
 
 import assert from 'node:assert/strict'
