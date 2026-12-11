@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parse } from 'yaml'
@@ -25,10 +25,15 @@ test('the strict runner requires real passes from every file and rejects skips a
     writeFileSync(file, "import test from 'node:test'\n" + source)
     return file
   }
+  // The WASI comparison runs before npm ci. Exercise the real launcher with
+  // only its standard-library files visible, outside the project tree.
+  for (const file of ['test-strict.mjs', 'verification-inventory.mjs']) {
+    copyFileSync(resolve(import.meta.dirname, '../scripts', file), join(dir, file))
+  }
   const check = (...files) => {
     const env = { ...process.env }
     delete env.NODE_TEST_CONTEXT
-    return spawnSync(process.execPath, [resolve(import.meta.dirname, '../scripts/test-strict.mjs'), ...files],
+    return spawnSync(process.execPath, [join(dir, 'test-strict.mjs'), ...files],
       { env, encoding: 'utf8', timeout: 20_000 })
   }
   const pass = write('ok', "test('works', () => {})")

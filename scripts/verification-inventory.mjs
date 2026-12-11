@@ -6,7 +6,6 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { matchesGlob, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { parse } from 'yaml'
 
 const tests = (...names) => names.map(name => 'tests/' + name + '.test.mjs')
 export const groups = {
@@ -84,6 +83,9 @@ export function checkWorkflows(workflows) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // The independent WASI comparison runs the strict launcher before npm ci.
+  // Only the inventory CLI needs the workflow parser.
+  const { parse } = await import('yaml')
   const root = resolve(import.meta.dirname, '..')
   const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' }).split('\0')
   checkInventory(files)
