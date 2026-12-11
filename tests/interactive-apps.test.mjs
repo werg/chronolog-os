@@ -8,12 +8,27 @@ import {
   createLog,
   createLogIdentity,
 } from '@chronolog/peer-session'
-import { MemoryBytesStore, putWasiProcV3Descriptor, putWasmContinuationProgram, seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE } from '@chronolog/peer-session/kernel'
 import {
+  MemoryBytesStore,
+  executeWasiProcV3,
+  putBlobDag,
+  putWasiProcV3Descriptor,
+  putWasmContinuationProgram,
+  seedStandardModules,
+  WASI_PROC_V3_DESCRIPTOR_FORMAT,
+  WASI_PROC_V3_PROFILE,
+  casRef,
+} from '@chronolog/peer-session/kernel'
+import { readStarterPackageBytes } from '../packages/wasm-os/src/packages.mjs'
+import {
+  bindProcTree,
+  compileReplProgram,
   deliverToProc,
   forkProc,
   readInteractiveAppProgram,
   resizeProc,
+  signalProc,
+  stepProc,
   spawnProc,
 } from '../packages/wasm-os/src/proc-tree.mjs'
 
@@ -226,4 +241,288 @@ test('interactive Wasm ecosystem: data-explorer (chronolog-view/v1 + SVG), tui-e
   assert.equal(l1.frame?.step, 0)
   const l2 = await deliverToProc(app, { pid: 'life-1', kind: 'message', data: JSON.stringify({ type: 'step' }), step: true })
   assert.equal(l2.frame?.step, 1)
+})
+
+async function openGuests(t, programs) {
+  const identity = createLogIdentity({ accountId: 'interactive-guests' })
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const genesis = await createLog(host, {
+    creator: identity,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'], order: 'arrival' }],
+  })
+  const app = await LogApplicationSession.open({
+    genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
+    derive: { policy: { mode: 'execute' }, attest: true },
+  })
+  t.after(() => app.close())
+  await app.sync()
+  const std = await seedStandardModules(app.cas)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  const { programs: descriptors } = await bindProcTree(app, {
+    programs: [...programs].map(([name, compiledProgram]) => {
+      assert.ok(compiledProgram, `${name} artifact is required`)
+      return { name, compiledProgram, maxMemoryBytes: compiledProgram.maxMemoryBytes, maxFuel: 30_000_000 }
+    }),
+  })
+  const readFile = (session, path) => session.query('vfs', {
+    query: 'readRange', arguments: { path, encoding: 'utf8' },
+  })
+  const proc = pid => app.query('procs', { query: 'get', arguments: { pid } })
+  const settle = async next => {
+    for (let steps = 0; next.status === 'yielded' && steps < 20; steps++) {
+      next = await stepProc(app, { pid: next.pid, attest: true })
+    }
+    assert.ok(['waiting', 'exited'].includes(next.status), JSON.stringify({
+      status: next.status, stderr: next.stderr, waitReason: next.waitReason,
+    }))
+    return next
+  }
+  return {
+    proc,
+    spawn: (pid, name = pid, argv = [name], tty = null, stdin = '') => spawnProc(app, {
+      pid, descriptorRef: descriptors[name].descriptorRef, argv, tty, stdin,
+      halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 30_000_000, quantumFuel: 20_000_000 },
+    }).then(settle),
+    send: (pid, kind, data, drive) => deliverToProc(app, { pid, kind, data, drive, step: true }).then(settle),
+    signal: (pid, signal, drive) => signalProc(app, { pid, signal, drive, step: true }).then(settle),
+    resize: (pid, cols, rows) => resizeProc(app, { pid, cols, rows }).then(settle),
+    file: path => readFile(app, path),
+    reopenFile: async path => {
+      const replica = await LogApplicationSession.open({
+        genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
+        derive: { policy: { mode: 'trust', trustedSigners: new Set([identity.publicKeyHex]), threshold: 1 } },
+      })
+      try {
+        await replica.sync()
+        return await readFile(replica, path)
+      } finally {
+        await replica.close()
+      }
+    },
+    fork: async (pid, childPid) => {
+      const parent = await proc(pid)
+      assert.equal(parent.status, 'waiting')
+      assert.ok(parent.checkpointRoot)
+      assert.ok(parent.ramRoot)
+      const child = await forkProc(app, { pid, childPid })
+      assert.equal(child.checkpointRoot, parent.checkpointRoot)
+      assert.equal(child.ramRoot, parent.ramRoot)
+      return child
+    },
+  }
+}
+
+const tty = { cols: 80, rows: 24, raw: true }
+const plain = text => text.replace(/\x1b\[[?\d;]*[A-Za-z]/gu, '')
+const canvasEvent = (guests, pid, type, fields, drive) => guests.send(pid, 'message', JSON.stringify({ type, ...fields }), drive)
+
+test('kilo edits UTF-8 bytes with raw keys, finds text, resizes, saves and forks', { timeout: 120_000 }, async t => {
+  const g = await openGuests(t, [['kilo', readInteractiveAppProgram('kilo')]])
+  await g.spawn('kilo', 'kilo', ['kilo', '/mnt/code.rs'], tty)
+  const keys = (pid, data, drive) => g.send(pid, 'stdin', data, drive)
+  const edited = await keys('kilo', 'let x = 42;\r// café\x1b[D\x7fX')
+  assert.match(edited.stdoutDelta, /\x1b\[36m/u)
+  assert.match(edited.stdoutDelta, /\x1b\[90m/u)
+  assert.match(plain(edited.stdoutDelta), /let x = 42;\r\n\/\/ caXé/u)
+  await keys('kilo', '\x1b[H\x06')
+  const search = await keys('kilo', 'x =')
+  assert.match(plain(search.stdoutDelta), /Search: x =/u)
+  assert.match(plain(search.stdoutDelta), /Ln 1, Col 5/u)
+  await keys('kilo', '\x1b')
+  assert.match(plain((await g.resize('kilo', 108, 36)).stdoutDelta), /108x36/u)
+  await g.fork('kilo', 'kilo-child')
+  const warning = await keys('kilo-child', '\x11')
+  assert.equal(warning.status, 'waiting')
+  assert.match(plain(warning.stdoutDelta), /Unsaved changes/u)
+  assert.equal((await keys('kilo-child', '\x11')).status, 'exited')
+  const saved = await keys('kilo', '\x13', 'vfs')
+  const body = 'let x = 42;\n// caXé'
+  assert.equal(saved.status, 'waiting', 'Ctrl+S must flush to /mnt while kilo stays suspended')
+  assert.match(plain(saved.stdoutDelta), new RegExp(`Saved ${Buffer.byteLength(body)} bytes`, 'u'))
+  assert.equal((await g.file('/code.rs')).text, body)
+  assert.equal((await g.reopenFile('/code.rs')).text, body)
+  // Spawn a second kilo reading the already-committed /mnt/code.rs directly from VFS
+  const reopened = await g.spawn('kilo-read', 'kilo', ['kilo', '/mnt/code.rs'], tty)
+  assert.equal(reopened.status, 'waiting')
+  assert.match(plain(reopened.stdout), /let x = 42;/u)
+  assert.match(plain(reopened.stdout), /\/\/ caXé/u)
+  assert.equal((await keys('kilo', '\x11')).status, 'exited')
+  assert.equal((await keys('kilo-read', '\x11')).status, 'exited')
+})
+
+test('calc-grid evaluates formulas, rejects invalid cells, exports and forks', { timeout: 120_000 }, async t => {
+  const g = await openGuests(t, [['calc-grid', readInteractiveAppProgram('calc-grid')]])
+  const initial = await g.spawn('calc-grid')
+  assert.equal(initial.frame.format, 'chronolog-canvas/v2')
+  assert.equal(initial.frame.values.B5, 1140)
+  const event = (type, fields, pid = 'calc-grid', drive) => canvasEvent(g, pid, type, fields, drive)
+  const set = (cell, expr, pid) => event('set_cell', { cell, expr }, pid)
+  await set('B2', '300')
+  await set('E1', '=AVG(B2:B4)')
+  await set('E2', '=IF(SUM(B2:B4)>=1200,42,1/0)')
+  assert.equal((await event('select', { cell: 'E2' })).frame.selectedExpr, '=IF(SUM(B2:B4)>=1200,42,1/0)')
+  await set('E3', '=E4')
+  await set('E4', '=E3')
+  await set('E5', '=5/0')
+  await set('E6', '=SUM(')
+  const rejected = await set('J2', '1')
+  assert.equal(rejected.frame.status, 'Invalid cell')
+  assert.equal(rejected.frame.values.E1, 400)
+  assert.equal(rejected.frame.values.E2, 42)
+  assert.equal(rejected.frame.values.E3, '#CYCLE!')
+  assert.equal(rejected.frame.values.E5, '#DIV/0!')
+  assert.equal(rejected.frame.values.E6, '#ERR!')
+  await g.fork('calc-grid', 'calc-fork')
+  assert.equal((await set('B2', '600', 'calc-fork')).frame.values.B5, 1500)
+  assert.equal((await g.proc('calc-grid')).frame.values.B5, 1200)
+  await set('H16', 'quote,"\nline')
+  assert.equal((await event('export_csv', { path: '/mnt/budget.csv' }, 'calc-grid', 'vfs')).status, 'waiting')
+  const csv = (await g.file('/budget.csv')).text
+  assert.equal((await g.reopenFile('/budget.csv')).text, csv)
+  assert.match(csv, /"=IF\(SUM\(B2:B4\)>=1200,42,1\/0\)"/u)
+  assert.equal((await event('clear')).frame.count, 0)
+  const imported = await event('import_csv', { path: '/mnt/budget.csv' })
+  assert.equal(imported.frame.values.H16, 'quote,"\nline')
+  assert.equal(imported.frame.values.E2, 42)
+  assert.equal((await g.signal('calc-grid', 'SIGTERM')).status, 'exited')
+})
+
+test('canvas-diagram lays out, draws and exports escaped SVG across a CoW fork', { timeout: 120_000 }, async t => {
+  const g = await openGuests(t, [['canvas-diagram', readInteractiveAppProgram('canvas-diagram')]])
+  await g.spawn('canvas-diagram')
+  const event = (type, fields, pid = 'canvas-diagram', drive) => canvasEvent(g, pid, type, fields, drive)
+  await event('add_node', { id: 'api', kind: 'box', label: 'API <&>', x: 120, y: 80 })
+  await event('add_node', { id: 'db', kind: 'database', label: 'Database', x: 60, y: 100 })
+  const rejected = await event('add_edge', { from: 'api', to: 'missing' })
+  assert.match(rejected.frame.status, /existing nodes/u)
+  const connected = await event('add_edge', { from: 'api', to: 'db', curved: true, label: 'SQL' })
+  assert.ok(connected.frame.ops.some(op => op.op === 'arrow' && op.curved))
+  assert.ok(connected.frame.ops.some(op => op.op === 'path'))
+  const layout = await event('auto_layout')
+  assert.equal(layout.frame.nodes[0].x, 48)
+  assert.equal(layout.frame.nodes[1].y, 64)
+  await g.fork('canvas-diagram', 'diagram-fork')
+  assert.equal((await event('delete_node', { id: 'db' }, 'diagram-fork')).frame.count, 1)
+  assert.equal((await event('undo', {}, 'diagram-fork')).frame.count, 2)
+  assert.deepEqual((await g.proc('canvas-diagram')).frame.nodes, layout.frame.nodes)
+  assert.equal((await event('export_svg', { path: '/mnt/architecture.svg' }, 'canvas-diagram', 'vfs')).status, 'waiting')
+  const svg = (await g.file('/architecture.svg')).text
+  assert.match(svg, /^<svg [\s\S]*API &lt;&amp;&gt;[\s\S]*<\/svg>$/u)
+  assert.match(svg, /marker-end="url\(#arrow\)"/u)
+  assert.equal((await g.signal('canvas-diagram', 'SIGTERM')).status, 'exited')
+})
+
+function decodeChip8(frame) {
+  assert.equal(frame.format, 'chronolog-canvas/v2')
+  const [op] = frame.ops
+  const { data, ...metadata } = op
+  assert.deepEqual(metadata, { op: 'bitmap', x: 0, y: 0, w: 64, h: 32, scale: 10, palette: ['#0b1020', '#34d399'], encoding: 'rle1' })
+  const bytes = Buffer.from(data, 'base64')
+  assert.equal(bytes.length % 2, 0)
+  const pixels = []
+  for (let i = 0; i < bytes.length; i += 2) {
+    assert.ok(bytes[i] > 0)
+    assert.ok(bytes[i + 1] <= 1)
+    pixels.push(...Array(bytes[i]).fill(bytes[i + 1]))
+  }
+  assert.equal(pixels.length, 2048)
+  return pixels
+}
+
+test('chip8 produces complete RLE1 frames and deterministic keyed fork timelines', { timeout: 120_000 }, async t => {
+  const g = await openGuests(t, [['chip8', readInteractiveAppProgram('chip8')]])
+  const initial = await g.spawn('chip8')
+  assert.equal(initial.frame.rom, 'bouncer')
+  assert.ok(decodeChip8(initial.frame).every(pixel => pixel === 0))
+  const event = (type, fields, pid = 'chip8') => canvasEvent(g, pid, type, fields)
+  const drawn = await event('step', { cycles: 10 })
+  assert.equal(drawn.frame.cycles, 10)
+  const expected = Array(2048).fill(0)
+  for (const index of [16 * 64 + 4, 16 * 64 + 5, 17 * 64 + 4, 17 * 64 + 5]) expected[index] = 1
+  assert.deepEqual(decodeChip8(drawn.frame), expected)
+  await g.fork('chip8', 'chip8-fork')
+  assert.deepEqual((await event('key_down', { key: 2 }, 'chip8-fork')).frame.keys, [2])
+  const parent = await event('step', { cycles: 15 })
+  const fork = await event('step', { cycles: 15 }, 'chip8-fork')
+  assert.equal(fork.frame.cycles, parent.frame.cycles)
+  assert.notDeepEqual(decodeChip8(fork.frame), decodeChip8(parent.frame))
+  assert.deepEqual((await event('key_up', { key: 2 }, 'chip8-fork')).frame.keys, [])
+  assert.match((await event('key_down', { key: 16 })).frame.status, /Invalid CHIP-8 key/u)
+  for (const name of ['maze', 'pong']) {
+    await event('load_rom', { name })
+    const stepped = await event('step', { cycles: 300 })
+    assert.equal(stepped.frame.rom, name)
+    assert.equal(stepped.frame.cycles, 300, stepped.frame.status)
+    assert.ok(decodeChip8(stepped.frame).some(pixel => pixel === 1))
+  }
+})
+
+for (const { name, setup, query, mutate, original, changed, recovery, error, exit, prompt } of [
+  { name: 'js', setup: 'let x = 41\n', query: 'x + 1\n', mutate: 'x = 99\n',
+    original: /42/u, changed: /100/u, recovery: 'throw new Error("repl error")\n', error: /repl error/u, exit: '.exit\n', prompt: /js> /u },
+  { name: 'sqlite3', setup: 'CREATE TABLE valueset(x);\nINSERT INTO valueset\nVALUES (41);\n',
+    query: 'SELECT x + 1 FROM valueset;\n', mutate: 'UPDATE valueset SET x=99;\n',
+    original: /42/u, changed: /100/u, recovery: 'SELECT * FROM missing;\n', error: /no such table/u, exit: '.quit\n', prompt: /sqlite> /u },
+]) {
+  test(`${name} interactive REPL preserves state, recovers from errors and forks`, { timeout: 240_000 }, async t => {
+    const program = await compileReplProgram(name)
+    const g = await openGuests(t, [[name, program]])
+    const sqlite = name === 'sqlite3'
+    const started = await g.spawn(name, name, sqlite ? [name, '-i', '/mnt/repl.sqlite'] : [name, '-i'], tty)
+    assert.equal(started.waitReason, 'stdin')
+    assert.match(started.stdout, prompt)
+    const send = (text, pid = name, drive) => g.send(pid, 'stdin', text, drive)
+    await send(setup)
+    assert.match((await send(query)).stdoutDelta, original)
+    if (sqlite) {
+      assert.match((await send('.tables\n')).stdoutDelta, /valueset/u)
+      assert.match((await send('.schema\n')).stdoutDelta, /CREATE TABLE valueset/u)
+      assert.match((await send('.mode json\n' + query)).stdoutDelta, /\[\{"x \+ 1":42\}\]/u)
+      await send('.mode list\n.save /mnt/repl-copy.sqlite\n', name, 'vfs')
+      assert.match((await g.file('/repl-copy.sqlite')).text, /^SQLite format 3/u)
+    }
+    const failed = await send(recovery)
+    assert.equal(failed.status, 'waiting')
+    assert.match(failed.stderr, error)
+    await g.fork(name, 'repl-fork')
+    await send(mutate, 'repl-fork')
+    assert.match((await send(query, 'repl-fork')).stdoutDelta, changed)
+    assert.match((await send(query)).stdoutDelta, original)
+    assert.equal((await g.send(name, 'stdin', exit, sqlite ? 'vfs' : undefined)).exitCode, 0)
+    if (sqlite) {
+      for (const path of ['/repl.sqlite', '/repl-copy.sqlite']) {
+        assert.match((await g.file(path)).text, /^SQLite format 3/u)
+      }
+    }
+    assert.equal((await send(exit, 'repl-fork')).exitCode, 0)
+  })
+}
+
+test('python3 -i interactive REPL preserves scope, recovers from errors and exits cleanly', { timeout: 60_000 }, async () => {
+  await assert.rejects(() => compileReplProgram('nonexistent-repl'), /Unknown REPL program/u)
+  const cas = new (await import('@chronolog/peer-session/kernel')).ContentAddressedStore({ store: new MemoryBytesStore() })
+  const { hash } = await putBlobDag(cas, readStarterPackageBytes('py'), 'public')
+  const descriptor = {
+    format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
+    profile: WASI_PROC_V3_PROFILE,
+    program: casRef(hash),
+    maxMemoryBytes: 64 * 1024 * 1024,
+    maxFuel: 500_000_000,
+  }
+  const { output } = await executeWasiProcV3({
+    cas,
+    descriptor,
+    inputs: {
+      args: ['python3', '-i'],
+      stdin: 'x = 41\nx + 1\n1 / 0\nx = 99\nx + 1\nquit()\n',
+      maxFuel: 500_000_000,
+    },
+    context: {},
+    partition: 'public',
+  })
+  assert.equal(output.exitCode, 0, JSON.stringify(output))
+  assert.match(output.stdout, />>> /u)
+  assert.match(output.stdout, /42/u)
+  assert.match(output.stdout, /100/u)
+  assert.match(output.stderr, /ZeroDivisionError/u)
 })

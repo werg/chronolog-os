@@ -12,6 +12,11 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { detectHostJetAbi, JetRegistry, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
 
+const WASI_JET_DIR = resolve(import.meta.dirname, '..', '..', 'wasi-jet')
+const WASI_JET_MODULE = resolve(WASI_JET_DIR, 'index.mjs')
+const WASI_JET_NATIVE = resolve(WASI_JET_DIR, `wasmtime-${process.platform}-${process.arch}.node`)
+const SHELL_WASM_PATH = resolve(import.meta.dirname, '..', 'artifacts', 'chronolog-shell.wasm')
+
 const DEFAULT_REACTOR_WASM = resolve(import.meta.dirname, '..', '..', 'riscv-core', 'reactor', 'target', 'wasm32-unknown-unknown', 'release', 'chronolog_riscv_reactor.wasm')
 const DEFAULT_RISCV_JET_MOD = resolve(import.meta.dirname, '..', '..', 'riscv-core', 'ts', 'riscv-jet.mjs')
 
@@ -30,6 +35,8 @@ function parseEnvJetModules(envValue) {
  */
 export async function createAutoJetRegistry({
   emulatorHash = null,
+  wasiProgramHashes,
+  autoWasiShell = true,
   auditSampleRate = 0,
   onDivergence = undefined,
   extraModules = null,
@@ -61,7 +68,26 @@ export async function createAutoJetRegistry({
     }
   }
 
-  // 2. Auto-load any operator-configured jet modules (`CHRONOLOG_JET_MODULES` or `extraModules`)
+  if (hostAbi?.startsWith('napi-') && existsSync(WASI_JET_MODULE) && existsSync(WASI_JET_NATIVE)) {
+    try {
+      const programHashes = wasiProgramHashes ?? [
+        ...parseEnvJetModules(process.env.CHRONOLOG_WASI_PROGRAMS),
+        ...(autoWasiShell !== false && existsSync(SHELL_WASM_PATH)
+          ? [createHash('sha256').update(readFileSync(SHELL_WASM_PATH)).digest('hex')]
+          : []),
+      ]
+      if (programHashes.length) {
+        const { registerJets } = await import(pathToFileURL(WASI_JET_MODULE).href)
+        for (const jet of registerJets(registry, { programHashes })) {
+          loaded.push({ jetId: jet.jetId, version: jet.version, abi: hostAbi, programHash: jet.programHash })
+        }
+      }
+    } catch (error) {
+      errors.push({ source: 'wasi-jet', error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  // Auto-load any operator-configured jet modules (`CHRONOLOG_JET_MODULES` or `extraModules`)
   const modules = [
     ...parseEnvJetModules(process.env.CHRONOLOG_JET_MODULES),
     ...(Array.isArray(extraModules) ? extraModules : []),

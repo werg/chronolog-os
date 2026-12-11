@@ -20,13 +20,13 @@ try {
   const pkg = JSON.parse(readFileSync(join(cwd, 'node_modules/@chronolog/wasm-os/package.json'), 'utf8'))
   const smoke = `
     import assert from 'node:assert/strict'
-    import { readInteractiveAppProgram } from '@chronolog/wasm-os/proc-tree'
+    import { INTERACTIVE_APPS, readInteractiveAppProgram } from '@chronolog/wasm-os/proc-tree'
     import { readStarterPackageBytes } from '@chronolog/wasm-os/packages'
     const pkg = ${JSON.stringify({ name: pkg.name, exports: Object.keys(pkg.exports) })}
     for (const key of pkg.exports) {
       if (key !== './topic') await import(pkg.name + key.slice(1))
     }
-    for (const app of ['tui-repl', 'canvas-paint']) assert.ok(WebAssembly.validate(readInteractiveAppProgram(app).bytes))
+    for (const app of Object.keys(INTERACTIVE_APPS)) assert.ok(WebAssembly.validate(readInteractiveAppProgram(app).bytes), app)
     assert.ok(WebAssembly.validate(readStarterPackageBytes('jq')))
   `
   execFileSync(process.execPath, ['--input-type=module', '-e', smoke], { cwd, stdio: 'inherit' })

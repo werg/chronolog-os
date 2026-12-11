@@ -15,7 +15,7 @@ use rustpython_vm as vm;
 use serde_json::{json, Value};
 use std::env;
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 
 fn resolve_path(p: &str) -> String {
     if p.starts_with('/') {
@@ -81,7 +81,10 @@ mod chronolog {
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-    let (code, source_name) = if args.len() >= 3 && args[1] == "-c" {
+    let interactive = args.get(1).is_some_and(|arg| arg == "-i");
+    let (code, source_name) = if interactive {
+        (String::new(), "<stdin>".to_string())
+    } else if args.len() >= 3 && args[1] == "-c" {
         (args[2].clone(), "<string>".to_string())
     } else if args.len() >= 2 && !args[1].starts_with('-') {
         let abs = resolve_path(&args[1]);
@@ -158,21 +161,72 @@ sys.meta_path.append(_ChronologFsFinder())
 "#;
         let _ = vm.run_string(vm.new_scope_with_builtins(), bootstrap, "<chronolog-bootstrap>".to_string());
         let scope = vm.new_scope_with_builtins();
-        let rc = match vm.run_string(scope, &code, source_name) {
-            Ok(_) => 0,
-            Err(exc) => {
-                vm.print_exception(exc);
-                1
+        let rc = if interactive {
+            repl(vm, scope)
+        } else {
+            match vm.run_string(scope, &code, source_name) {
+                Ok(_) => 0,
+                Err(exc) => {
+                    vm.print_exception(exc);
+                    1
+                }
             }
         };
-        let _ = vm.run_string(
-            vm.new_scope_with_builtins(),
-            "import sys; sys.stdout.flush(); sys.stderr.flush()",
-            "<flush>".to_string(),
-        );
+        flush_output(vm);
         rc
     });
     if exit_code != 0 {
         std::process::exit(exit_code);
     }
+}
+
+fn repl(vm: &vm::VirtualMachine, scope: vm::scope::Scope) -> i32 {
+    loop {
+        print!(">>> ");
+        if io::stdout().flush().is_err() {
+            return 1;
+        }
+        let mut bytes = Vec::new();
+        loop {
+            let mut byte = [0];
+            match io::stdin().read(&mut byte) {
+                Ok(0) if bytes.is_empty() => return 0,
+                Ok(0) => break,
+                Ok(_) if byte[0] == b'\n' => break,
+                Ok(_) => bytes.push(byte[0]),
+                Err(err) if matches!(err.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => {}
+                Err(err) => {
+                    eprintln!("python3: {err}");
+                    return 1;
+                }
+            }
+        }
+        let Ok(line) = String::from_utf8(bytes) else {
+            eprintln!("python3: expected UTF-8 input");
+            continue;
+        };
+        let line = line + "\n";
+        match line.trim() {
+            ".exit" | "quit()" => return 0,
+            "" => continue,
+            _ => {}
+        }
+        match vm.compile(&line, vm::compiler::Mode::Single, "<stdin>".into()) {
+            Ok(code) => {
+                if let Err(exc) = vm.run_code_obj(code, scope.clone()) {
+                    vm.print_exception(exc);
+                }
+            }
+            Err(err) => vm.print_exception(vm.new_syntax_error(&err, Some(&line))),
+        }
+        flush_output(vm);
+    }
+}
+
+fn flush_output(vm: &vm::VirtualMachine) {
+    let _ = vm.run_string(
+        vm.new_scope_with_builtins(),
+        "import sys; sys.stdout.flush(); sys.stderr.flush()",
+        "<flush>".into(),
+    );
 }

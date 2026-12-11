@@ -8,6 +8,7 @@ import { resolve } from 'node:path'
 // well as source files so losing a module to a cfg flag cannot pass silently.
 const root = resolve(import.meta.dirname, '..')
 const targets = [
+  ['wasm-os/crates/chronolog-proc-sdk', 'wasm-os', ['-p', 'chronolog-proc-sdk']],
   ['linux-image/chronolog-cli', 'linux-image/chronolog-cli', []],
   ['riscv-core', 'riscv-core', ['--release', '--no-default-features', '--lib']],
   ['wasm-os/crates/chronolog-shell', 'wasm-os', ['-p', 'chronolog-shell']],

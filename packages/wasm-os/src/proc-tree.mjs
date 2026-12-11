@@ -55,6 +55,34 @@ export const INTERACTIVE_APPS = Object.freeze({
     manifestPath: resolve(ARTIFACTS_DIR, 'life-sim.continuation.json'),
     description: 'Multiplayer deterministic Conway Game of Life (chronolog-canvas/v1) with O(1) fork',
   }),
+  'kilo': Object.freeze({
+    name: 'kilo',
+    kind: 'tui',
+    wasmPath: resolve(ARTIFACTS_DIR, 'kilo.continuation.wasm'),
+    manifestPath: resolve(ARTIFACTS_DIR, 'kilo.continuation.json'),
+    description: 'VT100 syntax-highlighted editor',
+  }),
+  'calc-grid': Object.freeze({
+    name: 'calc-grid',
+    kind: 'canvas',
+    wasmPath: resolve(ARTIFACTS_DIR, 'calc-grid.continuation.wasm'),
+    manifestPath: resolve(ARTIFACTS_DIR, 'calc-grid.continuation.json'),
+    description: 'Reactive spreadsheet',
+  }),
+  'canvas-diagram': Object.freeze({
+    name: 'canvas-diagram',
+    kind: 'canvas',
+    wasmPath: resolve(ARTIFACTS_DIR, 'canvas-diagram.continuation.wasm'),
+    manifestPath: resolve(ARTIFACTS_DIR, 'canvas-diagram.continuation.json'),
+    description: 'Architecture diagrammer',
+  }),
+  'chip8': Object.freeze({
+    name: 'chip8',
+    kind: 'canvas',
+    wasmPath: resolve(ARTIFACTS_DIR, 'chip8.continuation.wasm'),
+    manifestPath: resolve(ARTIFACTS_DIR, 'chip8.continuation.json'),
+    description: 'Deterministic CHIP-8 emulator',
+  }),
 })
 
 /** Load a pre-instrumented Asyncify continuation program (`tui-repl` | `canvas-paint`) with zero binaryen at runtime. */
@@ -241,6 +269,52 @@ export async function compileResumableWasm(source, {
     binaryen.setOptimizeLevel(prev.opt); binaryen.setShrinkLevel(prev.shrink); binaryen.setDebugInfo(prev.dbg)
     binaryen.setFastMath(prev.fm); binaryen.setLowMemoryUnused(prev.lmu); binaryen.setZeroFilledMemory(prev.zfm)
   }
+}
+
+const REPL_ARTIFACTS = new Map([
+  ['js', ['js.wasm', 64]],
+  ['sqlite3', ['sqlite3.wasm', 32]],
+  ['python3', ['py.wasm', 64]],
+])
+
+/** Compile a shipped interpreter for use with args [name, '-i']. */
+export async function compileReplProgram(name, options = {}) {
+  const spec = REPL_ARTIFACTS.get(name)
+  if (!spec) throw new RangeError(`Unknown REPL program: ${name}`)
+  const [file, memoryMiB] = spec
+  const source = readFileSync(resolve(ARTIFACTS_DIR, file))
+  const { default: binaryen } = await import('binaryen')
+  const module = binaryen.readBinary(source)
+  let compatible
+  try {
+    // The pinned continuation host exposes a smaller ABI than one-shot WASI.
+    // Preserve the imports it implements and return errno from optional operations.
+    const unavailableWasi = new Set([
+      'fd_fdstat_set_flags', 'fd_filestat_set_size', 'fd_readdir',
+      'path_create_directory', 'path_filestat_get', 'path_filestat_set_times',
+      'path_link', 'path_readlink', 'path_remove_directory', 'path_rename', 'poll_oneoff',
+    ])
+    const unavailableProc = new Set(['log_query', 'sql_query'])
+    const imports = Array.from({ length: module.getNumFunctions() }, (_, i) =>
+      binaryen.getFunctionInfo(module.getFunctionByIndex(i)))
+    for (const { module: namespace, base, name, params, results } of imports) {
+      const wasi = namespace === 'wasi_snapshot_preview1' && unavailableWasi.has(base)
+      const proc = namespace === 'chronolog_proc' && unavailableProc.has(base)
+      if (!wasi && !proc) continue
+      if (results !== binaryen.i32) throw new Error(`Unexpected REPL import signature: ${base}`)
+      module.removeFunction(name)
+      module.addFunction(name, params, results, [], module.i32.const(wasi ? 52 : -3))
+    }
+    compatible = module.emitBinary()
+  } finally {
+    module.dispose()
+  }
+  return compileResumableWasm(compatible, {
+    maxMemoryBytes: memoryMiB * 1024 * 1024,
+    stackMemoryBytes: 1024 * 1024,
+    ...options,
+    allowWasi: true,
+  })
 }
 
 /**

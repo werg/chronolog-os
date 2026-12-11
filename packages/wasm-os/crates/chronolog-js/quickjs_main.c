@@ -5,9 +5,11 @@
  *
  * Replaces 4.0 MiB Boa with ~1.0 MiB QuickJS-NG: 3-4x smaller, 5-10x faster, full ES2023+.
  */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <stdint.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -462,6 +464,62 @@ static void dump_error(JSContext *ctx) {
     JS_FreeValue(ctx, exc);
 }
 
+static ssize_t read_key(char *c) {
+    ssize_t n;
+    do {
+        n = read(STDIN_FILENO, c, 1);
+    } while (n < 0 && (errno == EAGAIN || errno == EINTR));
+    return n;
+}
+
+static int repl(JSRuntime *rt, JSContext *ctx) {
+    char *line = NULL;
+    size_t capacity = 0;
+    for (;;) {
+        fputs("js> ", stdout);
+        fflush(stdout);
+        size_t length = 0;
+        char c;
+        ssize_t n;
+        while ((n = read_key(&c)) == 1 && c != '\n') {
+            if (length + 1 >= capacity) {
+                size_t next = capacity ? capacity * 2 : 256;
+                char *grown = realloc(line, next);
+                if (!grown) { free(line); return 1; }
+                line = grown;
+                capacity = next;
+            }
+            line[length++] = c;
+        }
+        if (n < 0) { perror("js: stdin"); free(line); return 1; }
+        if (!length && n == 0) break;
+        if (!length) continue;
+        if (line[length - 1] == '\r') --length;
+        line[length] = 0;
+        if (!strcmp(line, ".exit")) break;
+        JSValue value = JS_Eval(ctx, line, length, "<repl>", JS_EVAL_TYPE_GLOBAL);
+        if (JS_IsException(value)) {
+            dump_error(ctx);
+        } else if (!JS_IsUndefined(value)) {
+            const char *display = JS_ToCString(ctx, value);
+            if (display) {
+                puts(display);
+                JS_FreeCString(ctx, display);
+            } else {
+                dump_error(ctx);
+            }
+        }
+        JS_FreeValue(ctx, value);
+        JSContext *job_ctx = NULL;
+        int job;
+        while ((job = JS_ExecutePendingJob(rt, &job_ctx)) > 0) {}
+        if (job < 0) dump_error(job_ctx);
+        if (n == 0) break;
+    }
+    free(line);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     char *code = NULL;
     size_t code_len = 0;
@@ -469,7 +527,11 @@ int main(int argc, char **argv) {
     int script_argc = 0;
     char **script_argv = NULL;
 
-    if (argc >= 3 && (strcmp(argv[1], "-e") == 0 || strcmp(argv[1], "--eval") == 0)) {
+    bool interactive = argc >= 2 && !strcmp(argv[1], "-i");
+    if (interactive) {
+        script_argc = argc - 2;
+        script_argv = argv + 2;
+    } else if (argc >= 3 && (strcmp(argv[1], "-e") == 0 || strcmp(argv[1], "--eval") == 0)) {
         code = strdup(argv[2]);
         code_len = strlen(code);
         script_argc = argc - 3;
@@ -498,6 +560,12 @@ int main(int argc, char **argv) {
     install_globals(ctx, script_argc, script_argv);
 
     JS_SetModuleLoaderFunc(rt, resolve_module, load_module, NULL);
+    if (interactive) {
+        int status = repl(rt, ctx);
+        JS_FreeContext(ctx);
+        JS_FreeRuntime(rt);
+        return status;
+    }
     size_t n = strlen(filename);
     bool module = (n >= 4 && !strcmp(filename + n - 4, ".mjs")) || JS_DetectModule(code, code_len);
     char *abs = module ? resolve_path(filename) : NULL;

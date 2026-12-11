@@ -69,7 +69,15 @@
     "artifacts/data-explorer.continuation.wasm",
     "artifacts/data-explorer.continuation.json",
     "artifacts/life-sim.continuation.wasm",
-    "artifacts/life-sim.continuation.json"
+    "artifacts/life-sim.continuation.json",
+    "artifacts/kilo.continuation.wasm",
+    "artifacts/kilo.continuation.json",
+    "artifacts/calc-grid.continuation.wasm",
+    "artifacts/calc-grid.continuation.json",
+    "artifacts/canvas-diagram.continuation.wasm",
+    "artifacts/canvas-diagram.continuation.json",
+    "artifacts/chip8.continuation.wasm",
+    "artifacts/chip8.continuation.json"
   ],
   "peerDependencies": {
     "@chronolog/peer-session": ">=0.2.1-0",

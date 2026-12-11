@@ -24,3 +24,19 @@ path = "src/bin/data_explorer.rs"
 [[bin]]
 name = "life-sim"
 path = "src/bin/life_sim.rs"
+
+[[bin]]
+name = "kilo"
+path = "src/bin/kilo.rs"
+
+[[bin]]
+name = "calc-grid"
+path = "src/bin/calc_grid.rs"
+
+[[bin]]
+name = "canvas-diagram"
+path = "src/bin/canvas_diagram.rs"
+
+[[bin]]
+name = "chip8"
+path = "src/bin/chip8.rs"
