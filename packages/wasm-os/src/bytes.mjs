@@ -12,15 +12,12 @@ export function decodeUtf8(b) {
 }
 
 export function bytesToHex(b) {
-  let out = ''
-  for (let i = 0; i < b.length; i++) out += b[i].toString(16).padStart(2, '0')
-  return out
+  return Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString('hex')
 }
 
 export function hexToBytes(hex) {
-  const out = new Uint8Array(hex.length / 2)
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
-  return out
+  const buf = Buffer.from(hex, 'hex')
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
 }
 
 export function sha256Sync(b) {

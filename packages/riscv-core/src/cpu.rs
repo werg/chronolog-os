@@ -131,7 +131,7 @@ pub(crate) struct FastTlbEntry {
 impl Default for FastTlbEntry {
     fn default() -> Self {
         Self {
-            vpn: u64::MAX,
+            vpn: 0,
             tag: 0,
             host_ptr: core::ptr::null_mut(),
             _pad: 0,
@@ -223,7 +223,7 @@ pub struct RiscvMachine {
     #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
     jit: Option<crate::jit::JitEngine>,
     exec_page_bits: Vec<u64>,
-    last_mem_write_epoch: u32,
+    last_mem_replace_epoch: u32,
     icache_vpn: u64,
     icache_paddr_base: u64,
     icache_gen: u32,
@@ -295,7 +295,7 @@ impl RiscvMachine {
             #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
             jit: None,
             exec_page_bits: vec![0u64; (((ram_size + 4095) / 4096 + 63) / 64) as usize],
-            last_mem_write_epoch: 1,
+            last_mem_replace_epoch: 1,
             icache_vpn: u64::MAX,
             icache_paddr_base: 0,
             icache_gen: 0,
@@ -472,9 +472,14 @@ impl RiscvMachine {
     }
 
     #[inline(always)]
+    fn tlb_mode_bits(&self, eff_mode: PrivMode) -> u8 {
+        (eff_mode as u8) | ((((self.mstatus >> 18) & 3) as u8) << 2)
+    }
+
+    #[inline(always)]
     fn fast_read_tag(&self) -> u64 {
         if ((self.satp >> 60) & 0xf) == 8 && self.mode != PrivMode::Machine && ((self.mstatus >> 17) & 1) == 0 {
-            ((self.tlb_gen as u64) << 8) | (self.mode as u64)
+            ((self.tlb_gen as u64) << 8) | (self.tlb_mode_bits(self.mode) as u64)
         } else {
             0
         }
@@ -483,7 +488,9 @@ impl RiscvMachine {
     #[inline(always)]
     fn fast_write_tag(&self) -> u64 {
         if ((self.satp >> 60) & 0xf) == 8 && self.mode != PrivMode::Machine && ((self.mstatus >> 17) & 1) == 0 {
-            ((self.mem.write_epoch as u64) << 32) | ((self.tlb_gen as u64) << 8) | (self.mode as u64)
+            ((self.mem.write_epoch as u64) << 32)
+                | ((self.tlb_gen as u64) << 8)
+                | (self.tlb_mode_bits(self.mode) as u64)
         } else {
             0
         }
@@ -498,14 +505,14 @@ impl RiscvMachine {
             }
             self.bb_gen = 1;
         }
-        self.exec_page_bits.fill(0);
     }
 
     /// Full code-modification invalidation (actual store to an exec page or `FENCE.I`):
-    /// clears BOTH `bb_cache` AND persistent physical-address JIT lookups.
+    /// clears BOTH `bb_cache`, `exec_page_bits`, AND persistent physical-address JIT lookups.
     #[inline]
     pub fn invalidate_code_and_jit(&mut self) {
         self.invalidate_bb_cache();
+        self.exec_page_bits.fill(0);
         #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
         if let Some(ref mut j) = self.jit {
             j.invalidate_code();
@@ -521,14 +528,9 @@ impl RiscvMachine {
                 let mask = 1u64 << (pfn & 63);
                 if (self.exec_page_bits[word] & mask) == 0 {
                     self.exec_page_bits[word] |= mask;
-                    // Ensure no cached TLB write pointer silently bypasses SMC invalidation for this page!
-                    self.tlb_gen = self.tlb_gen.wrapping_add(1);
-                    if self.tlb_gen == 0 {
-                        self.tlb.fill(TlbEntry::default());
-                        self.fast_tlb_read.fill(FastTlbEntry::default());
-                        self.fast_tlb_write.fill(FastTlbEntry::default());
-                        self.tlb_gen = 1;
-                    }
+                    // Invalidate cached write-TLB pointers ONLY (via write_epoch) so no store
+                    // can silently bypass SMC invalidation, while keeping read-TLB, tlb, and icache warm!
+                    self.mem.write_epoch = self.mem.write_epoch.wrapping_add(1);
                 }
             }
         }
@@ -571,6 +573,7 @@ impl RiscvMachine {
 
         // Fast-path Software TLB lookup
         let vpn_full = vaddr >> 12;
+        let mode_bits = self.tlb_mode_bits(eff_mode);
         let perm_bit: u8 = match kind {
             AccessKind::Fetch => 1,
             AccessKind::Load => 2,
@@ -578,7 +581,7 @@ impl RiscvMachine {
         };
         let slot = (vpn_full as usize) & (TLB_SIZE - 1);
         let ent = self.tlb[slot];
-        if ent.gen == self.tlb_gen && ent.vpn == vpn_full && ent.mode == (eff_mode as u8) && (ent.perms & perm_bit) != 0 {
+        if ent.gen == self.tlb_gen && ent.vpn == vpn_full && ent.mode == mode_bits && (ent.perms & perm_bit) != 0 {
             return Ok((ent.ppn << 12) | (vaddr & 0xfff));
         }
 
@@ -659,7 +662,7 @@ impl RiscvMachine {
                     ppn: paddr >> 12,
                     gen: self.tlb_gen,
                     write_epoch: self.mem.write_epoch,
-                    mode: eff_mode as u8,
+                    mode: mode_bits,
                     perms,
                     host_read_ptr,
                     host_write_ptr,
@@ -667,7 +670,7 @@ impl RiscvMachine {
                 if !host_read_ptr.is_null() {
                     self.fast_tlb_read[slot] = FastTlbEntry {
                         vpn: vpn_full,
-                        tag: ((self.tlb_gen as u64) << 8) | (eff_mode as u64),
+                        tag: ((self.tlb_gen as u64) << 8) | (mode_bits as u64),
                         host_ptr: host_read_ptr as *mut u8,
                         _pad: 0,
                     };
@@ -675,7 +678,7 @@ impl RiscvMachine {
                 if !host_write_ptr.is_null() {
                     self.fast_tlb_write[slot] = FastTlbEntry {
                         vpn: vpn_full,
-                        tag: ((self.mem.write_epoch as u64) << 32) | ((self.tlb_gen as u64) << 8) | (eff_mode as u64),
+                        tag: ((self.mem.write_epoch as u64) << 32) | ((self.tlb_gen as u64) << 8) | (mode_bits as u64),
                         host_ptr: host_write_ptr,
                         _pad: 0,
                     };
@@ -1066,11 +1069,8 @@ impl RiscvMachine {
             CSR_FRM => self.fcsr = (self.fcsr & !0xe0) | (((val as u32) & 0x7) << 5),
             CSR_FCSR => self.fcsr = (val as u32) & 0xff,
             CSR_SSTATUS => {
-                let prev = self.mstatus;
+                // SUM/MXR are encoded directly in TLB mode tags, so toggling them never flushes TLB/bb_cache!
                 self.mstatus = (self.mstatus & !SSTATUS_MASK) | (val & SSTATUS_MASK);
-                if ((prev ^ self.mstatus) & ((1 << 18) | (1 << 19))) != 0 {
-                    self.flush_tlb();
-                }
             }
             CSR_SIE => self.mie = (self.mie & !self.mideleg) | (val & self.mideleg),
             CSR_STVEC => self.stvec = val,
@@ -1093,11 +1093,8 @@ impl RiscvMachine {
                 }
             }
             CSR_MSTATUS => {
-                let prev = self.mstatus;
+                // MPRV/SUM/MXR are checked directly via TLB tags & translate(), no TLB flush needed.
                 self.mstatus = val;
-                if ((prev ^ self.mstatus) & ((1 << 17) | (1 << 18) | (1 << 19))) != 0 {
-                    self.flush_tlb();
-                }
             }
             CSR_MISA => {}
             CSR_MEDELEG => self.medeleg = val,
@@ -1198,9 +1195,10 @@ impl RiscvMachine {
     fn fetch_inst(&mut self, fetch_pc: u64) -> Result<(u32, u64), (u64, u64)> {
         let vpn = fetch_pc >> 12;
         let page_off = fetch_pc & 0xfff;
+        let cur_mode_bits = self.tlb_mode_bits(self.mode);
         let paddr = if self.icache_gen == self.tlb_gen
             && self.icache_vpn == vpn
-            && self.icache_mode == (self.mode as u8)
+            && self.icache_mode == cur_mode_bits
             && self.icache_satp == self.satp
         {
             self.icache_paddr_base | page_off
@@ -1209,7 +1207,7 @@ impl RiscvMachine {
             self.icache_vpn = vpn;
             self.icache_paddr_base = p & !0xfff;
             self.icache_gen = self.tlb_gen;
-            self.icache_mode = self.mode as u8;
+            self.icache_mode = cur_mode_bits;
             self.icache_satp = self.satp;
             p
         };
@@ -1261,20 +1259,31 @@ impl RiscvMachine {
             return 0;
         }
         self.mark_exec_page(paddr_base);
+        let page_ptr = match self.mem.subpage_ptr_read(paddr_base) {
+            Some(p) => p,
+            None => {
+                if self.mem.read_u16(paddr_base | (start_pc & 0xfff)).is_err() {
+                    return 0;
+                }
+                match self.mem.subpage_ptr_read(paddr_base) {
+                    Some(p) => p,
+                    None => return 0,
+                }
+            }
+        };
 
-        let mut ops = [crate::bb_cache::DecodedOp::default(); MAX_BLOCK_OPS];
         let mut count = 0usize;
         let mut cur_pc = start_pc;
+        let blk_ops_ptr = self.bb_cache[slot].ops.as_mut_ptr();
 
         while count < MAX_BLOCK_OPS {
             if (cur_pc >> 12) != start_vpn {
                 break;
             }
-            let page_off = cur_pc & 0xfff;
-            let paddr = paddr_base | page_off;
-            // Read instruction cleanly without crossing the 4 KiB page boundary
+            let page_off = (cur_pc & 0xfff) as usize;
+            // Read instruction directly from the resident 4 KiB subpage without crossing page boundary
             let (inst, inst_len): (u32, u8) = if page_off <= 0xffc {
-                let Ok(word) = self.mem.read_u32(paddr) else { break };
+                let word = unsafe { core::ptr::read_unaligned(page_ptr.add(page_off) as *const u32).to_le() };
                 if (word & 3) == 3 {
                     (word, 4)
                 } else {
@@ -1284,7 +1293,7 @@ impl RiscvMachine {
                     }
                 }
             } else if page_off == 0xffe {
-                let Ok(half) = self.mem.read_u16(paddr) else { break };
+                let half = unsafe { core::ptr::read_unaligned(page_ptr.add(page_off) as *const u16).to_le() };
                 if (half & 3) != 3 {
                     match expand_rvc(half) {
                         Some(exp) => (exp, 2),
@@ -1302,7 +1311,9 @@ impl RiscvMachine {
                 break;
             };
             let is_term = op.kind.is_terminator();
-            ops[count] = op;
+            unsafe {
+                *blk_ops_ptr.add(count) = op;
+            }
             count += 1;
             cur_pc = cur_pc.wrapping_add(inst_len as u64);
             if is_term {
@@ -1333,7 +1344,6 @@ impl RiscvMachine {
         blk.byte_len = (cur_pc - start_pc) as u16;
         blk.exec_count = 0;
         blk.jit_slot = cached_jit_slot;
-        blk.ops[..count].copy_from_slice(&ops[..count]);
         count
     }
 
@@ -1437,7 +1447,10 @@ impl RiscvMachine {
         let len = blk_ref.len as usize;
         let base_pc = blk_ref.tag_pc;
         let byte_len = blk_ref.byte_len as u64;
-        blk_ref.exec_count = blk_ref.exec_count.saturating_add(1);
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        {
+            blk_ref.exec_count = blk_ref.exec_count.saturating_add(1);
+        }
         // Safe: `self.bb_cache` is a heap-allocated `Box<[DecodedBlock; BB_CACHE_SIZE]>` whose
         // address never moves, and `invalidate_bb_cache()` only bumps `self.bb_gen` without overwriting ops!
         let ops_ptr = blk_ref.ops.as_ptr();
@@ -1722,8 +1735,8 @@ impl RiscvMachine {
         self.irq_check_needed = true;
         self.need_stop_check = false;
         self.next_timer_mtime = self.clint.mtimecmp.min(self.stimecmp);
-        if self.mem.write_epoch != self.last_mem_write_epoch {
-            self.last_mem_write_epoch = self.mem.write_epoch;
+        if self.mem.replace_epoch != self.last_mem_replace_epoch {
+            self.last_mem_replace_epoch = self.mem.replace_epoch;
             self.invalidate_bb_cache();
         }
         self.run(max_cycles)
@@ -1902,7 +1915,72 @@ impl RiscvMachine {
                                 break;
                             }
                         } else {
-                            let mut executed = self.exec_decoded_block(slot);
+                            let mut cur_slot = slot;
+                            let mut cur_timer_room = timer_room;
+                            loop {
+                                let mut executed = self.exec_decoded_block(cur_slot);
+                                let missing = self.page_missing();
+                                if missing.is_some() {
+                                    executed -= 1;
+                                }
+                                self.mcycle = self.mcycle.wrapping_add(executed);
+                                self.minstret = self.minstret.wrapping_add(executed);
+                                self.clint.mtime = self.clint.mtime.wrapping_add(executed);
+                                remaining -= executed;
+                                if let Some(stop) = missing {
+                                    return stop;
+                                }
+                                if self.need_stop_check {
+                                    self.need_stop_check = false;
+                                    if let Some(code) = self.halted {
+                                        return StopReason::Halted { exit_code: code };
+                                    }
+                                    if let Some(ref req) = self.virtio_mmio_9p.inflight {
+                                        return StopReason::VirtioMmio9p { req_len: req.request_bytes.len() as u32 };
+                                    }
+                                    if !self.virtio_mmio_vsock.tx_packets.is_empty() {
+                                        return StopReason::VirtioMmioVsock { pending_tx: self.virtio_mmio_vsock.tx_packets.len() as u32 };
+                                    }
+                                    if self.virtio9p.pending_request {
+                                        return StopReason::Virtio9pRequest {
+                                            req_addr: self.virtio9p.req_addr,
+                                            req_len: self.virtio9p.req_len,
+                                            resp_addr: self.virtio9p.resp_addr,
+                                        };
+                                    }
+                                }
+                                cur_timer_room = cur_timer_room.saturating_sub(executed);
+                                if self.irq_check_needed || remaining < 2 || cur_timer_room < 2 {
+                                    break;
+                                }
+                                let npc = self.pc;
+                                let nslot = ((npc >> 1) as usize) & (BB_CACHE_SIZE - 1);
+                                let nblk = &self.bb_cache[nslot];
+                                let nlen = nblk.len as u64;
+                                if nblk.gen == self.bb_gen
+                                    && nblk.tag_pc == npc
+                                    && nblk.tag_satp == self.satp
+                                    && nblk.tag_mode == (self.mode as u8)
+                                    && nlen > 0
+                                    && remaining >= nlen
+                                    && cur_timer_room >= nlen
+                                    && (nblk.jit_slot == u32::MAX
+                                        || (nblk.jit_slot == 0 && nblk.exec_count < crate::jit::JIT_COMPILE_THRESHOLD))
+                                {
+                                    cur_slot = nslot;
+                                    continue;
+                                }
+                                break;
+                            }
+                            continue;
+                        }
+                    }
+                    #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
+                    {
+                        let mut cur_slot = slot;
+                        let mut cur_timer_room = timer_room;
+                        loop {
+                            let mut executed = self.exec_decoded_block(cur_slot);
                             let missing = self.page_missing();
                             if missing.is_some() {
                                 executed -= 1;
@@ -1933,41 +2011,26 @@ impl RiscvMachine {
                                     };
                                 }
                             }
-                            continue;
-                        }
-                    }
-                    #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
-                    {
-                        let mut executed = self.exec_decoded_block(slot);
-                        let missing = self.page_missing();
-                        if missing.is_some() {
-                            executed -= 1;
-                        }
-                        self.mcycle = self.mcycle.wrapping_add(executed);
-                        self.minstret = self.minstret.wrapping_add(executed);
-                        self.clint.mtime = self.clint.mtime.wrapping_add(executed);
-                        remaining -= executed;
-                        if let Some(stop) = missing {
-                            return stop;
-                        }
-                        if self.need_stop_check {
-                            self.need_stop_check = false;
-                            if let Some(code) = self.halted {
-                                return StopReason::Halted { exit_code: code };
+                            cur_timer_room = cur_timer_room.saturating_sub(executed);
+                            if self.irq_check_needed || remaining < 2 || cur_timer_room < 2 {
+                                break;
                             }
-                            if let Some(ref req) = self.virtio_mmio_9p.inflight {
-                                return StopReason::VirtioMmio9p { req_len: req.request_bytes.len() as u32 };
+                            let npc = self.pc;
+                            let nslot = ((npc >> 1) as usize) & (BB_CACHE_SIZE - 1);
+                            let nblk = &self.bb_cache[nslot];
+                            let nlen = nblk.len as u64;
+                            if nblk.gen == self.bb_gen
+                                && nblk.tag_pc == npc
+                                && nblk.tag_satp == self.satp
+                                && nblk.tag_mode == (self.mode as u8)
+                                && nlen > 0
+                                && remaining >= nlen
+                                && cur_timer_room >= nlen
+                            {
+                                cur_slot = nslot;
+                                continue;
                             }
-                            if !self.virtio_mmio_vsock.tx_packets.is_empty() {
-                                return StopReason::VirtioMmioVsock { pending_tx: self.virtio_mmio_vsock.tx_packets.len() as u32 };
-                            }
-                            if self.virtio9p.pending_request {
-                                return StopReason::Virtio9pRequest {
-                                    req_addr: self.virtio9p.req_addr,
-                                    req_len: self.virtio9p.req_len,
-                                    resp_addr: self.virtio9p.resp_addr,
-                                };
-                            }
+                            break;
                         }
                         continue;
                     }

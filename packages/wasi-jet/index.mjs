@@ -5,28 +5,36 @@ import { createRequire } from 'node:module'
 const unsupported = cause => Object.assign(new Error('WASI_JET_UNSUPPORTED', { cause }), { code: 'WASI_JET_UNSUPPORTED' })
 
 function adapter(native, stats) {
-  return (bytes, imports) => {
+  return (bytes, imports, engineHash) => {
     const memory = {}
     const fuel = { value: 0n }
     const depth = { value: 0 }
     const growRefused = { value: 0 }
     function _start() {
+      const fuelView = new BigInt64Array(1)
+      const fuelSlot = Buffer.from(fuelView.buffer)
       let thrown, result
-      function call(module, name, args, buffer, remaining) {
+      function trampoline(fn, buffer, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) {
         memory.buffer = buffer
-        fuel.value = remaining
+        fuel.value = fuelView[0]
         try {
-          if (!Object.hasOwn(imports, module) || !Object.hasOwn(imports[module], name)) throw unsupported()
-          const value = imports[module][name](...args)
-          return { value: value ?? 0, fuel: Number(fuel.value), buffer }
+          const value = fn(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)
+          fuelView[0] = fuel.value
+          return (value ?? 0) | 0
         } catch (error) {
           thrown = error
           // Signal a trap to Wasmtime, then propagate the original JS error.
-          return { value: 0, fuel: -1, buffer }
+          fuelView[0] = -1n
+          return 0
+        } finally {
+          memory.buffer = null
         }
       }
+      const view = Buffer.isBuffer(bytes)
+        ? bytes
+        : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
       try {
-        result = native.run(Buffer.from(bytes), Number(fuel.value), call)
+        result = native.run(view, Number(fuel.value), fuelSlot, imports, trampoline, engineHash ?? null)
       } catch (error) { throw thrown ?? unsupported(error) }
       stats.instances++
       if (result.cacheHit) stats.cacheHits++

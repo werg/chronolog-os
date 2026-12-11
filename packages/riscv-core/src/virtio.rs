@@ -273,11 +273,13 @@ impl VirtioMmio9p {
         let Some(q) = self.transport.queues.get_mut(0) else { return false; };
         let Some(head) = q.pop_avail(mem) else { return false; };
         let Some((readable, writable)) = q.walk_chain(mem, head) else { return false; };
-        let mut req = Vec::new();
+        let total_len: usize = readable.iter().map(|&(_, l)| l as usize).sum();
+        let mut req = Vec::with_capacity(total_len);
         for (addr, len) in readable {
-            let mut chunk = vec![0u8; len as usize];
-            if mem.read_bytes(addr, &mut chunk).is_ok() {
-                req.extend_from_slice(&chunk);
+            let old = req.len();
+            req.resize(old + len as usize, 0);
+            if mem.read_bytes(addr, &mut req[old..]).is_err() {
+                req.truncate(old);
             }
         }
         self.inflight = Some(Inflight9pRequest {
@@ -383,7 +385,7 @@ impl VirtioMmioGpu {
             height,
             scanout_resource_id: 0,
             resources: BTreeMap::new(),
-            framebuffer: vec![0u8; (width * height * 4) as usize],
+            framebuffer: Vec::new(),
             frame_seq: 0,
         }
     }
@@ -399,11 +401,13 @@ impl VirtioMmioGpu {
                 (head, readable, writable)
             };
             let (head, readable, writable) = popped;
-            let mut req = Vec::new();
+            let total_len: usize = readable.iter().map(|&(_, l)| l as usize).sum();
+            let mut req = Vec::with_capacity(total_len);
             for (addr, len) in readable {
-                let mut buf = vec![0u8; len as usize];
-                if mem.read_bytes(addr, &mut buf).is_ok() {
-                    req.extend_from_slice(&buf);
+                let old = req.len();
+                req.resize(old + len as usize, 0);
+                if mem.read_bytes(addr, &mut req[old..]).is_err() {
+                    req.truncate(old);
                 }
             }
             let resp = self.handle_ctrl_cmd(mem, &req);
@@ -603,9 +607,10 @@ impl VirtioMmioConsole {
                 while let Some(head) = q.pop_avail(mem) {
                     let Some((readable, _w)) = q.walk_chain(mem, head) else { break; };
                     for (addr, len) in readable {
-                        let mut chunk = vec![0u8; len as usize];
-                        if mem.read_bytes(addr, &mut chunk).is_ok() {
-                            self.tx_buf.extend_from_slice(&chunk);
+                        let old = self.tx_buf.len();
+                        self.tx_buf.resize(old + len as usize, 0);
+                        if mem.read_bytes(addr, &mut self.tx_buf[old..]).is_err() {
+                            self.tx_buf.truncate(old);
                         }
                     }
                     q.push_used(mem, head, 0);
@@ -707,11 +712,13 @@ impl VirtioMmioVsock {
                 let Some(q) = self.transport.queues.get_mut(1) else { return (false, false); };
                 while let Some(head) = q.pop_avail(mem) {
                     let Some((readable, _w)) = q.walk_chain(mem, head) else { break; };
-                    let mut pkt = Vec::new();
+                    let total_len: usize = readable.iter().map(|&(_, l)| l as usize).sum();
+                    let mut pkt = Vec::with_capacity(total_len);
                     for (addr, len) in readable {
-                        let mut chunk = vec![0u8; len as usize];
-                        if mem.read_bytes(addr, &mut chunk).is_ok() {
-                            pkt.extend_from_slice(&chunk);
+                        let old = pkt.len();
+                        pkt.resize(old + len as usize, 0);
+                        if mem.read_bytes(addr, &mut pkt[old..]).is_err() {
+                            pkt.truncate(old);
                         }
                     }
                     if !pkt.is_empty() {

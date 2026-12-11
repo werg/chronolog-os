@@ -31,9 +31,19 @@ import { LogPort, logReadsHold } from './log-port.mjs'
 export const MACHINE_STATE_FORMAT = 'chronolog-machine/v1'
 const digest = s => sha256(s)
 
+const HEX_NIBBLE = (() => {
+  const t = new Uint8Array(128)
+  for (let i = 0; i < 10; i++) t[48 + i] = i
+  for (let i = 0; i < 6; i++) { t[65 + i] = 10 + i; t[97 + i] = 10 + i }
+  return t
+})()
+
 function hexToBytes(hex) {
-  const out = new Uint8Array(hex.length >>> 1)
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  const n = hex.length >>> 1
+  const out = new Uint8Array(n)
+  for (let i = 0; i < n; i++) {
+    out[i] = (HEX_NIBBLE[hex.charCodeAt(i << 1)] << 4) | HEX_NIBBLE[hex.charCodeAt((i << 1) | 1)]
+  }
   return out
 }
 

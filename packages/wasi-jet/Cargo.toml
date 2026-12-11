@@ -16,3 +16,4 @@ wasmtime = { version = "42.0", default-features = false, features = ["std", "run
 [profile.release]
 debug = false
 strip = true
+lto = "thin"

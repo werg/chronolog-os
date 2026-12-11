@@ -1157,18 +1157,30 @@ impl Arm64Machine {
             } else {
                 core::ptr::null()
             };
-            let (mut pc, mut inst, mut n) = (pc, inst, 0u64);
+            let (mut pc, mut inst, mut n, mut synced) = (pc, inst, 0u64, 0u64);
+            let dcache_ptr = self.dcache.as_ptr();
             loop {
                 n += 1;
-                self.cnt = self.cnt.wrapping_add(1);
-                self.instret = self.instret.wrapping_add(1);
                 let slot = ((pc >> 2) as usize) & (dcache::DC_SIZE - 1);
-                let mut d = self.dcache[slot];
-                if d.word != inst {
-                    d = dcache::decode(inst);
-                    self.dcache[slot] = d;
+                if self.dcache[slot].word != inst {
+                    self.dcache[slot] = dcache::decode(inst);
                 }
-                if let Err(e) = self.exec_decoded(&d, inst, pc) {
+                // SAFETY: `self.dcache` is a heap-allocated `Box<[DEntry; DC_SIZE]>` whose
+                // address never moves and `exec_decoded` does not mutate `self.dcache`.
+                let d = unsafe { &*dcache_ptr.add(slot) };
+                if matches!(d.op, dcache::Op::Slow) {
+                    let delta = n - synced;
+                    self.cnt = self.cnt.wrapping_add(delta);
+                    self.instret = self.instret.wrapping_add(delta);
+                    synced = n;
+                }
+                if let Err(e) = self.exec_decoded(d, inst, pc) {
+                    let delta = n - synced;
+                    if delta != 0 {
+                        self.cnt = self.cnt.wrapping_add(delta);
+                        self.instret = self.instret.wrapping_add(delta);
+                        synced = n;
+                    }
                     if self.trace_undef && (e.esr >> 26) == EC_UNKNOWN {
                         #[cfg(not(target_arch = "wasm32"))]
                         eprintln!("[arm64] UNDEF inst={inst:08x} pc={pc:016x} el={}", self.el);
@@ -1187,6 +1199,11 @@ impl Arm64Machine {
                 // SAFETY: `host` is this page's pointer, validated above for the current TLB
                 // generation, EL and memory epoch, none of which a fast-path instruction changes.
                 inst = unsafe { host_load(host.add((pc & 0xfff) as usize), 4) } as u32;
+            }
+            let delta = n - synced;
+            if delta != 0 {
+                self.cnt = self.cnt.wrapping_add(delta);
+                self.instret = self.instret.wrapping_add(delta);
             }
             self.fast_break = false;
             budget -= n;

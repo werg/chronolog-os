@@ -108,13 +108,20 @@ impl Plic {
         }
     }
 
+    #[inline]
     pub fn highest_pending(&self, enable: u32, threshold: u32) -> u32 {
-        let active = self.pending & enable & !self.claimed;
+        let mut active = (self.pending & enable & !self.claimed) & !1u32;
+        if active == 0 {
+            return 0;
+        }
         let mut best_irq = 0u32;
         let mut best_prio = threshold;
-        for irq in 1..32u32 {
-            if (active & (1u32 << irq)) != 0 && self.priorities[irq as usize] > best_prio {
-                best_prio = self.priorities[irq as usize];
+        while active != 0 {
+            let irq = active.trailing_zeros();
+            active &= active - 1;
+            let prio = self.priorities[irq as usize];
+            if prio > best_prio {
+                best_prio = prio;
                 best_irq = irq;
             }
         }

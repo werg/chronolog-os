@@ -12,6 +12,7 @@ async function snapshotVfsEntries(target, drive) {
   const walk = async (dir) => {
     const res = await target.query(drive, { query: 'readdir', arguments: { path: dir } }).catch(() => null)
     const entries = Array.isArray(res?.entries) ? res.entries : Array.isArray(res) ? res : []
+    const subdirs = []
     for (const entry of entries) {
       const full = typeof entry === 'string'
         ? (entry.startsWith('/') ? entry : (dir === '/' ? `/${entry}` : `${dir}/${entry}`))
@@ -21,11 +22,13 @@ async function snapshotVfsEntries(target, drive) {
             ? (dir === '/' ? `/${entry.name}` : `${dir}/${entry.name}`)
             : null
       if (!full) continue
-      const st = await target.query(drive, { query: 'stat', arguments: { path: full } }).catch(() => null)
+      const st = (entry && typeof entry === 'object' && typeof entry.kind === 'string')
+        ? entry
+        : await target.query(drive, { query: 'stat', arguments: { path: full } }).catch(() => null)
       if (!st) continue
       if (st.kind === 'dir') {
         out.set(full, { kind: 'dir', mode: st.mode ?? 0o755 })
-        await walk(full)
+        subdirs.push(full)
       } else {
         out.set(full, {
           kind: st.kind ?? 'file',
@@ -35,6 +38,7 @@ async function snapshotVfsEntries(target, drive) {
         })
       }
     }
+    if (subdirs.length > 0) await Promise.all(subdirs.map(walk))
   }
   await walk('/')
   return out

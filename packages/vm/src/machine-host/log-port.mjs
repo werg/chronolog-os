@@ -60,18 +60,18 @@ export class LogPort {
     this.digest = digest
     this.cas = cas
     this.reads = [] // [{ topic, query, answer }]
-    this.seen = new Set()
+    this.seen = new Map()
     this.staged = {} // topic -> [{ command, arguments }]
   }
 
   #ask(topic, input) {
     if (this.query === null) return { error: 'LOG_UNAVAILABLE' }
-    const out = asked(this.query, topic, input)
     const key = canonical([topic, input])
-    if (!this.seen.has(key)) {
-      this.seen.add(key)
-      this.reads.push({ topic, query: input, answer: this.digest(canonical(out)) })
-    }
+    const cached = this.seen.get(key)
+    if (cached !== undefined) return cached
+    const out = asked(this.query, topic, input)
+    this.seen.set(key, out)
+    this.reads.push({ topic, query: input, answer: this.digest(canonical(out)) })
     return out
   }
 

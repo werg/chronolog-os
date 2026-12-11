@@ -50,25 +50,34 @@ export const P9_ERRNO = Object.freeze({
 })
 
 class Writer {
-  chunks = []
-  len = 0
-  u8(v) { const b = new Uint8Array([v & 0xff]); this.chunks.push(b); this.len += 1 }
-  u16(v) { const b = new Uint8Array(2); new DataView(b.buffer).setUint16(0, v, true); this.chunks.push(b); this.len += 2 }
-  u32(v) { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, true); this.chunks.push(b); this.len += 4 }
-  u64(v) { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(v), true); this.chunks.push(b); this.len += 8 }
-  bytes(u8) { this.chunks.push(u8); this.len += u8.byteLength }
+  constructor(initialCap = 256) {
+    this.buf = new Uint8Array(initialCap)
+    this.dv = new DataView(this.buf.buffer)
+    this.pos = 7
+  }
+  #ensure(extra) {
+    const need = this.pos + extra
+    if (need <= this.buf.byteLength) return
+    let cap = this.buf.byteLength
+    while (cap < need) cap *= 2
+    const next = new Uint8Array(cap)
+    next.set(this.buf.subarray(0, this.pos), 0)
+    this.buf = next
+    this.dv = new DataView(next.buffer)
+  }
+  u8(v) { this.#ensure(1); this.buf[this.pos++] = v & 0xff }
+  u16(v) { this.#ensure(2); this.dv.setUint16(this.pos, v, true); this.pos += 2 }
+  u32(v) { this.#ensure(4); this.dv.setUint32(this.pos, v >>> 0, true); this.pos += 4 }
+  u64(v) { this.#ensure(8); this.dv.setBigUint64(this.pos, typeof v === 'bigint' ? v : BigInt(v), true); this.pos += 8 }
+  bytes(u8) { const n = u8.byteLength; this.#ensure(n); this.buf.set(u8, this.pos); this.pos += n }
   str(s) { const b = utf8Encode(s); this.u16(b.byteLength); this.bytes(b) }
   qid(q) { this.u8(q.type); this.u32(q.version); this.u64(q.path) }
   finish(type, tag) {
-    const total = 7 + this.len
-    const out = new Uint8Array(total)
-    const dv = new DataView(out.buffer)
-    dv.setUint32(0, total, true)
-    out[4] = type
-    dv.setUint16(5, tag, true)
-    let off = 7
-    for (const c of this.chunks) { out.set(c, off); off += c.byteLength }
-    return out
+    const total = this.pos
+    this.dv.setUint32(0, total, true)
+    this.buf[4] = type
+    this.dv.setUint16(5, tag, true)
+    return this.buf.subarray(0, total)
   }
 }
 
@@ -79,7 +88,7 @@ class Reader {
   u32() { const v = this.dv.getUint32(this.pos, true); this.pos += 4; return v }
   u64() { const v = this.dv.getBigUint64(this.pos, true); this.pos += 8; return v }
   bytes(n) { const s = this.buf.slice(this.pos, this.pos + n); this.pos += n; return s }
-  str() { const n = this.u16(); return utf8Decode(this.bytes(n)) }
+  str() { const n = this.u16(); const s = utf8Decode(this.buf.subarray(this.pos, this.pos + n)); this.pos += n; return s }
   qid() { return { type: this.u8(), version: this.u32(), path: this.u64() } }
 }
 
@@ -136,19 +145,16 @@ export function encodeP9Message(msg) {
     case P9_TYPE.Tfsync:
       w.u32(msg.fid); w.u32(msg.datasync ?? 0); break
     case P9_TYPE.Rreaddir: {
-      const sub = new Writer()
+      const countPos = w.pos
+      w.u32(0)
+      const dataStart = w.pos
       for (const e of msg.entries ?? []) {
-        sub.qid(e.qid)
-        sub.u64(e.offset)
-        sub.u8(e.type)
-        sub.str(e.name)
+        w.qid(e.qid)
+        w.u64(e.offset)
+        w.u8(e.type)
+        w.str(e.name)
       }
-      const totalSub = sub.len
-      const bytes = new Uint8Array(totalSub)
-      let o = 0
-      for (const c of sub.chunks) { bytes.set(c, o); o += c.byteLength }
-      w.u32(bytes.byteLength)
-      w.bytes(bytes)
+      w.dv.setUint32(countPos, w.pos - dataStart, true)
       break
     }
     case P9_TYPE.Tsymlink:

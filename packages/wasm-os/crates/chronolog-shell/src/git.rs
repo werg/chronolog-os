@@ -369,9 +369,9 @@ fn build_source_tree(dir: &DirNode) -> Result<BuiltTree, String> {
 
     // Exact Git tree sort rule: directories compare with a trailing '/'
     entries.sort_by(|a, b| {
-        let ka = if a.is_dir { format!("{}/", a.name) } else { a.name.clone() };
-        let kb = if b.is_dir { format!("{}/", b.name) } else { b.name.clone() };
-        ka.as_bytes().cmp(kb.as_bytes())
+        let ka = a.name.as_bytes().iter().copied().chain(a.is_dir.then_some(b'/'));
+        let kb = b.name.as_bytes().iter().copied().chain(b.is_dir.then_some(b'/'));
+        ka.cmp(kb)
     });
 
     let mut git_body = Vec::new();
@@ -722,15 +722,19 @@ fn cmd_add(args: &[String], cwd: &str) -> Result<(), String> {
             }
         }
     }
+    if !to_stage.is_empty() {
+        fs::create_dir_all(format!("{root}/.git/index")).map_err(|e| e.to_string())?;
+    }
     for rel in to_stage {
         let full = format!("{root}/{rel}");
         let bytes = fs::read(&full).map_err(|e| format!("git add: read {full}: {e}"))?;
         let sha = git_object_sha("blob", &bytes);
         let cas_hash = sdk::cas_write(&bytes, &[])?;
+        let idx_path = index_path(&root, &rel);
         if !meta.index.get(&rel).is_some_and(|e| e.sha == sha)
-            || !Path::new(&index_path(&root, &rel)).is_file()
+            || !Path::new(&idx_path).is_file()
         {
-            stage_bytes(&root, &rel, &bytes)?;
+            fs::write(&idx_path, &bytes).map_err(|e| format!("index {rel}: {e}"))?;
         }
         meta.index.insert(
             rel,

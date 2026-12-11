@@ -60,9 +60,11 @@ export class Drive {
     return this.vfs.query(state, req)
   }
 
-  #recordEntry(path, target, project) {
-    if (has(target, path)) return
-    target[path] = entryDigest(this.#query({ query: 'stat', path }, this.initialState), this.digest, project)
+  #recordEntry(path, target, project, knownInitial) {
+    if (has(target, path)) return knownInitial
+    const entry = knownInitial !== undefined ? knownInitial : this.#query({ query: 'stat', path }, this.initialState)
+    target[path] = entryDigest(entry, this.digest, project)
+    return entry
   }
 
   #observeInode(entry) {
@@ -79,7 +81,9 @@ export class Drive {
   stat(path) {
     const entry = this.#query({ query: 'stat', path }) ?? null
     const key = normalizedPath(path)
-    if (key !== null) this.#recordEntry(key, this.reads, observable)
+    if (key !== null) {
+      this.#recordEntry(key, this.reads, observable, this.state === this.initialState && key === path ? entry : undefined)
+    }
     this.#observeInode(entry)
     return entry
   }
@@ -89,7 +93,10 @@ export class Drive {
     const entries = this.#query({ query: 'readdir', path }) ?? []
     const key = normalizedPath(path ?? '/')
     if (key !== null && !has(this.listings, key)) {
-      this.listings[key] = this.digest(listingKey(this.#query({ query: 'readdir', path: key }, this.initialState) ?? []))
+      const initialEntries = this.state === this.initialState && key === path
+        ? entries
+        : (this.#query({ query: 'readdir', path: key }, this.initialState) ?? [])
+      this.listings[key] = this.digest(listingKey(initialEntries))
     }
     for (const entry of entries) this.#observeInode(entry)
     return entries
@@ -107,13 +114,21 @@ export class Drive {
     // VFS writes can depend on metadata 9P does not expose (concurrency, page size, opId guards).
     // Retaining the whole entry's digest keeps those dependencies without invalidating pure reads
     // for invisible metadata changes. Ancestors cover implicit parent creation and its failures.
-    for (let p = path; p !== null; p = parentPath(p)) this.#recordEntry(p, this.writes, JSON.stringify)
+    for (let p = path; p !== null; p = parentPath(p)) {
+      if (has(this.writes, p)) break
+      this.#recordEntry(p, this.writes, JSON.stringify)
+    }
   }
 
   #recordSubtree(path) {
     if (path === null) return
-    this.#recordWrite(path)
-    const st = this.#query({ query: 'stat', path }, this.initialState)
+    const st = has(this.writes, path)
+      ? this.#query({ query: 'stat', path }, this.initialState)
+      : this.#recordEntry(path, this.writes, JSON.stringify)
+    for (let p = parentPath(path); p !== null; p = parentPath(p)) {
+      if (has(this.writes, p)) break
+      this.#recordEntry(p, this.writes, JSON.stringify)
+    }
     if (st === null || st === undefined || st.kind !== 'dir') return
     const entries = this.#query({ query: 'readdir', path }, this.initialState) ?? []
     if (!has(this.listings, path)) this.listings[path] = this.digest(listingKey(entries))

@@ -11,6 +11,7 @@
 
 use core::mem::offset_of;
 use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{types, AbiParam, Block, InstBuilder, MemFlags, Value};
@@ -24,7 +25,62 @@ use crate::cpu::{FastTlbEntry, TLB_SIZE};
 
 pub const JIT_COMPILE_THRESHOLD: u32 = 4096;
 pub const MAX_SUPERBLOCK_BLOCKS: usize = 6;
-const MAX_JIT_FUNCTIONS: usize = 2048;
+const MAX_JIT_FUNCTIONS: usize = 4096;
+
+struct GlobalJitCache {
+    module: JITModule,
+    fb_ctx: FunctionBuilderContext,
+    next_id: usize,
+    by_content: HashMap<(u64, u8, u64, u64), Option<JitBlockFn>>,
+}
+
+// SAFETY: All mutation of `JITModule` and `FunctionBuilderContext` happens strictly while holding
+// `GLOBAL_JIT`'s `Mutex`. Finalized `JitBlockFn` pointers live in immutable executable memory
+// owned by `GLOBAL_JIT` for the lifetime of the process.
+unsafe impl Send for GlobalJitCache {}
+
+static GLOBAL_JIT: LazyLock<Mutex<GlobalJitCache>> = LazyLock::new(|| {
+    let mut flag_builder = settings::builder();
+    let _ = flag_builder.set("opt_level", "speed");
+    let _ = flag_builder.set("is_pic", "false");
+    let isa_builder = cranelift_native::builder().expect("host ISA supported by Cranelift");
+    let isa = isa_builder
+        .finish(settings::Flags::new(flag_builder))
+        .expect("Cranelift ISA finish");
+    let builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
+    let module = JITModule::new(builder);
+    Mutex::new(GlobalJitCache {
+        module,
+        fb_ctx: FunctionBuilderContext::new(),
+        next_id: 0,
+        by_content: HashMap::with_capacity(512),
+    })
+});
+
+fn hash_region(blocks: &[RegionBlock]) -> (u64, u64) {
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0x84222325cbf29ce4;
+    let mix = |h1: &mut u64, h2: &mut u64, v: u64| {
+        *h1 ^= v;
+        *h1 = h1.wrapping_mul(0x100000001b3);
+        *h2 = h2.wrapping_add(v ^ (*h1 >> 27));
+        *h2 = h2.wrapping_mul(0x9e3779b97f4a7c15);
+    };
+    mix(&mut h1, &mut h2, blocks.len() as u64);
+    for rb in blocks {
+        mix(&mut h1, &mut h2, rb.pc);
+        mix(&mut h1, &mut h2, (rb.byte_len << 16) | (rb.ops.len() as u64));
+        for &op in &rb.ops {
+            let word = (op.kind as u64)
+                | ((op.rd as u64) << 8)
+                | ((op.rs1 as u64) << 16)
+                | ((op.rs2_flags as u64) << 24)
+                | (((op.imm as u32) as u64) << 32);
+            mix(&mut h1, &mut h2, word);
+        }
+    }
+    (h1, h2)
+}
 
 /// One decoded basic block inside a multi-block superblock CFG.
 pub(crate) struct RegionBlock {
@@ -47,8 +103,6 @@ pub(crate) struct JitState {
 pub(crate) type JitBlockFn = unsafe extern "C" fn(state: *mut JitState, budget: u64) -> u64;
 
 pub struct JitEngine {
-    module: JITModule,
-    fb_ctx: FunctionBuilderContext,
     funcs: Vec<JitBlockFn>,
     /// Persistent `(tag_pc, paddr, mode) -> jit_slot` index so `SFENCE.VMA` / context switches reuse
     /// compiled native superblocks in O(1) with ZERO recompilation and ZERO ASLR aliasing!
@@ -93,18 +147,7 @@ impl JitEngine {
     pub fn new() -> Self {
         let disabled = std::env::var_os("CHRONOLOG_NO_JIT").is_some();
         let stats_enabled = std::env::var_os("CHRONOLOG_JIT_STATS").is_some();
-        let mut flag_builder = settings::builder();
-        let _ = flag_builder.set("opt_level", "speed");
-        let _ = flag_builder.set("is_pic", "false");
-        let isa_builder = cranelift_native::builder().expect("host ISA supported by Cranelift");
-        let isa = isa_builder
-            .finish(settings::Flags::new(flag_builder))
-            .expect("Cranelift ISA finish");
-        let builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
-        let module = JITModule::new(builder);
         Self {
-            module,
-            fb_ctx: FunctionBuilderContext::new(),
             funcs: Vec::with_capacity(256),
             by_paddr: HashMap::with_capacity(256),
             enabled: !disabled,
@@ -155,7 +198,27 @@ impl JitEngine {
         if let Some(&existing) = self.by_paddr.get(&(entry_pc, entry_paddr, mode)) {
             return if existing == u32::MAX { None } else { Some(existing) };
         }
-        if !self.enabled || self.funcs.len() >= MAX_JIT_FUNCTIONS {
+        if !self.enabled {
+            return None;
+        }
+        let (h1, h2) = hash_region(blocks);
+        let content_key = (entry_pc, mode, h1, h2);
+        let mut global = GLOBAL_JIT.lock().ok()?;
+        if let Some(&cached) = global.by_content.get(&content_key) {
+            return match cached {
+                Some(jit_fn) => {
+                    self.funcs.push(jit_fn);
+                    let slot = self.funcs.len() as u32;
+                    self.by_paddr.insert((entry_pc, entry_paddr, mode), slot);
+                    Some(slot)
+                }
+                None => {
+                    self.by_paddr.insert((entry_pc, entry_paddr, mode), u32::MAX);
+                    None
+                }
+            };
+        }
+        if global.next_id >= MAX_JIT_FUNCTIONS {
             return None;
         }
 
@@ -206,28 +269,30 @@ impl JitEngine {
         }
         // Skip non-loop cold straight-line blocks (avoids wasting mprotect/Cranelift time during boot!)
         if !has_internal_loop {
+            global.by_content.insert(content_key, None);
             self.by_paddr.insert((entry_pc, entry_paddr, mode), u32::MAX);
             return None;
         }
         // Skip M-mode (mode == 3) memory loops since Sv39 TLB fast path is inactive in M-mode
         if has_mem && mode == 3 {
+            global.by_content.insert(content_key, None);
             return None;
         }
 
-        let ptr_ty = self.module.target_config().pointer_type();
-        let mut ctx = self.module.make_context();
+        let ptr_ty = global.module.target_config().pointer_type();
+        let mut ctx = global.module.make_context();
         ctx.func.signature.params.push(AbiParam::new(ptr_ty)); // state: *mut JitState
         ctx.func.signature.params.push(AbiParam::new(types::I64)); // budget: u64
         ctx.func.signature.returns.push(AbiParam::new(types::I64)); // executed | (bail << 63)
 
-        let fn_name = format!("rv64_sb_{}_{:x}", self.funcs.len(), entry_pc);
-        let func_id = self
+        let fn_name = format!("rv64_sb_{}_{:x}", global.next_id, entry_pc);
+        let func_id = global
             .module
             .declare_function(&fn_name, Linkage::Local, &ctx.func.signature)
             .ok()?;
 
         {
-            let mut b = FunctionBuilder::new(&mut ctx.func, &mut self.fb_ctx);
+            let mut b = FunctionBuilder::new(&mut ctx.func, &mut global.fb_ctx);
             let entry_ir = b.create_block();
             b.append_block_params_for_function_params(entry_ir);
             b.switch_to_block(entry_ir);
@@ -268,10 +333,6 @@ impl JitEngine {
                     b.def_var(var, v);
                 }
             }
-
-            let exec_var = b.declare_var(types::I64);
-            let zero64 = b.ins().iconst(types::I64, 0);
-            b.def_var(exec_var, zero64);
 
             let budget_var = b.declare_var(types::I64);
             b.def_var(budget_var, init_budget);
@@ -699,9 +760,6 @@ impl JitEngine {
                             let link = b.ins().iconst(types::I64, next_pc as i64);
                             write_reg(&mut b, rd, link, &reg_vars);
 
-                            let pe = b.use_var(exec_var);
-                            let ne = b.ins().iadd_imm(pe, len as i64);
-                            b.def_var(exec_var, ne);
                             let pb = b.use_var(budget_var);
                             let nb = b.ins().iadd_imm(pb, -(len as i64));
                             b.def_var(budget_var, nb);
@@ -717,9 +775,9 @@ impl JitEngine {
                             let link = b.ins().iconst(types::I64, next_pc as i64);
                             write_reg(&mut b, rd, link, &reg_vars);
 
-                            let pe = b.use_var(exec_var);
-                            let ne = b.ins().iadd_imm(pe, len as i64);
-                            b.def_var(exec_var, ne);
+                            let pb = b.use_var(budget_var);
+                            let nb = b.ins().iadd_imm(pb, -(len as i64));
+                            b.def_var(budget_var, nb);
                             b.ins().jump(shared_exit, &[cranelift_codegen::ir::BlockArg::Value(target)]);
                             terminated = true;
                         }
@@ -739,9 +797,6 @@ impl JitEngine {
                             let taken_pc = cur_pc.wrapping_add(imm as u64);
                             let fall_pc = cur_pc.wrapping_add(inst_len);
 
-                            let pe = b.use_var(exec_var);
-                            let ne = b.ins().iadd_imm(pe, len as i64);
-                            b.def_var(exec_var, ne);
                             let pb = b.use_var(budget_var);
                             let nb = b.ins().iadd_imm(pb, -(len as i64));
                             b.def_var(budget_var, nb);
@@ -763,9 +818,6 @@ impl JitEngine {
                 }
 
                 if !terminated {
-                    let pe = b.use_var(exec_var);
-                    let ne = b.ins().iadd_imm(pe, len as i64);
-                    b.def_var(exec_var, ne);
                     let pb = b.use_var(budget_var);
                     let nb = b.ins().iadd_imm(pb, -(len as i64));
                     b.def_var(budget_var, nb);
@@ -780,7 +832,8 @@ impl JitEngine {
             let exit_pc = b.block_params(shared_exit)[0];
             flush_regs(&mut b, &reg_vars);
             b.ins().store(trusted, exit_pc, state_ptr, offset_of!(JitState, pc) as i32);
-            let exit_ret = b.use_var(exec_var);
+            let rem_bud = b.use_var(budget_var);
+            let exit_ret = b.ins().isub(init_budget, rem_bud);
             b.ins().return_(&[exit_ret]);
 
             // Emit the ONE shared bailout block
@@ -789,7 +842,8 @@ impl JitEngine {
             let bail_pc = b.block_params(shared_bail)[1];
             flush_regs(&mut b, &reg_vars);
             b.ins().store(trusted, bail_pc, state_ptr, offset_of!(JitState, pc) as i32);
-            let prev_exec = b.use_var(exec_var);
+            let rem_bud = b.use_var(budget_var);
+            let prev_exec = b.ins().isub(init_budget, rem_bud);
             let total_exec = b.ins().iadd(prev_exec, bail_done);
             let bail_flag = b.ins().iconst(types::I64, (1u64 << 63) as i64);
             let bail_ret = b.ins().bor(total_exec, bail_flag);
@@ -800,11 +854,13 @@ impl JitEngine {
         }
 
         let t0 = if self.stats_enabled { Some(std::time::Instant::now()) } else { None };
-        self.module.define_function(func_id, &mut ctx).ok()?;
-        self.module.clear_context(&mut ctx);
-        self.module.finalize_definitions().ok()?;
-        let code_ptr = self.module.get_finalized_function(func_id);
+        global.module.define_function(func_id, &mut ctx).ok()?;
+        global.module.clear_context(&mut ctx);
+        global.module.finalize_definitions().ok()?;
+        let code_ptr = global.module.get_finalized_function(func_id);
         let jit_fn: JitBlockFn = unsafe { core::mem::transmute(code_ptr) };
+        global.next_id += 1;
+        global.by_content.insert(content_key, Some(jit_fn));
         self.funcs.push(jit_fn);
         let slot = self.funcs.len() as u32;
         self.by_paddr.insert((entry_pc, entry_paddr, mode), slot);

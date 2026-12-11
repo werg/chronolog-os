@@ -287,7 +287,15 @@ pub(crate) fn push_virtio_set(
     push_u32(out, gpu.height);
     push_u32(out, gpu.scanout_resource_id);
     push_u64(out, gpu.frame_seq);
-    if gpu.frame_seq == 0 && gpu.resources.is_empty() && gpu.framebuffer.iter().all(|&b| b == 0) {
+    if gpu.frame_seq == 0
+        && gpu.resources.is_empty()
+        && (gpu.framebuffer.is_empty() || {
+            let chunks = gpu.framebuffer.chunks_exact(8);
+            let rem = chunks.remainder();
+            chunks.into_iter().all(|c| u64::from_ne_bytes(c.try_into().unwrap()) == 0)
+                && rem.iter().all(|&b| b == 0)
+        })
+    {
         push_bytes(out, &[]);
     } else {
         push_bytes(out, &gpu.framebuffer);
@@ -381,7 +389,7 @@ pub(crate) fn read_virtio_set(
     gpu.frame_seq = r.u64()?;
     let fb = r.bytes()?;
     gpu.framebuffer = if fb.is_empty() {
-        vec![0u8; (gpu.width as usize) * (gpu.height as usize) * 4]
+        Vec::new()
     } else {
         fb.to_vec()
     };

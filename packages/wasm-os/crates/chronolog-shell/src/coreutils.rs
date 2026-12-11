@@ -5,8 +5,9 @@
 
 use crate::shell::ProcessIdentity;
 use chronolog_proc_sdk as sdk;
-use regex::RegexBuilder;
+use regex::{Regex, RegexBuilder};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
@@ -281,9 +282,9 @@ fn cmd_printf(args: &[String], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i3
     0
 }
 
-fn read_inputs(files: &[String], cwd: &str, stdin: &[u8], stderr: &mut Vec<u8>, cmd: &str) -> Result<Vec<u8>, i32> {
+fn read_inputs<'a>(files: &[String], cwd: &str, stdin: &'a [u8], stderr: &mut Vec<u8>, cmd: &str) -> Result<Cow<'a, [u8]>, i32> {
     if files.is_empty() {
-        return Ok(stdin.to_vec());
+        return Ok(Cow::Borrowed(stdin));
     }
     let mut out = Vec::new();
     for f in files {
@@ -300,7 +301,7 @@ fn read_inputs(files: &[String], cwd: &str, stdin: &[u8], stderr: &mut Vec<u8>, 
             }
         }
     }
-    Ok(out)
+    Ok(Cow::Owned(out))
 }
 
 pub fn read_virtual_file(abs: &str, cwd: &str, env: &BTreeMap<String, String>, identity: &ProcessIdentity) -> Option<Vec<u8>> {
@@ -395,8 +396,29 @@ fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity:
         stdout.extend_from_slice(stdin);
         return 0;
     }
-    let data = if files.is_empty() {
-        stdin.to_vec()
+    if !number {
+        for f in &files {
+            if f == "-" {
+                stdout.extend_from_slice(stdin);
+            } else {
+                let p = resolve_path(cwd, f);
+                if let Some(v) = read_virtual_file(&p, cwd, env, identity) {
+                    stdout.extend_from_slice(&v);
+                } else {
+                    match fs::read(&p) {
+                        Ok(b) => stdout.extend_from_slice(&b),
+                        Err(e) => {
+                            let _ = writeln!(stderr, "cat: {f}: {e}");
+                            return 1;
+                        }
+                    }
+                }
+            }
+        }
+        return 0;
+    }
+    let data: Cow<'_, [u8]> = if files.is_empty() {
+        Cow::Borrowed(stdin)
     } else {
         let mut out = Vec::new();
         for f in &files {
@@ -417,14 +439,10 @@ fn cmd_cat(args: &[String], cwd: &str, env: &BTreeMap<String, String>, identity:
                 }
             }
         }
-        out
+        Cow::Owned(out)
     };
-    if !number {
-        stdout.extend_from_slice(&data);
-    } else {
-        for (idx, line) in String::from_utf8_lossy(&data).lines().enumerate() {
-            let _ = writeln!(stdout, "{:6}\t{line}", idx + 1);
-        }
+    for (idx, line) in String::from_utf8_lossy(&data).lines().enumerate() {
+        let _ = writeln!(stdout, "{:6}\t{line}", idx + 1);
     }
     0
 }
@@ -484,10 +502,14 @@ fn cmd_ls(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>
             if !show_all && name.starts_with('.') {
                 continue;
             }
-            let child_path = if abs == "/" { format!("/{name}") } else { format!("{abs}/{name}") };
-            let (is_dir, len) = fs::metadata(&child_path)
-                .map(|m| (m.is_dir(), m.len()))
-                .unwrap_or((false, 0));
+            let (is_dir, len) = if long {
+                let child_path = if abs == "/" { format!("/{name}") } else { format!("{abs}/{name}") };
+                fs::metadata(&child_path)
+                    .map(|m| (m.is_dir(), m.len()))
+                    .unwrap_or((false, 0))
+            } else {
+                (false, 0)
+            };
             items.push((name, is_dir, len));
         }
         items.sort_by(|a, b| a.0.cmp(&b.0));
@@ -716,8 +738,23 @@ fn cmd_head(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stde
         Ok(b) => b,
         Err(rc) => return rc,
     };
-    for line in String::from_utf8_lossy(&data).lines().take(n) {
-        let _ = writeln!(stdout, "{line}");
+    if n == 0 {
+        return 0;
+    }
+    let mut end = data.len();
+    let mut seen = 0usize;
+    for (idx, &b) in data.iter().enumerate() {
+        if b == b'\n' {
+            seen += 1;
+            if seen == n {
+                end = idx + 1;
+                break;
+            }
+        }
+    }
+    for line in String::from_utf8_lossy(&data[..end]).lines().take(n) {
+        stdout.extend_from_slice(line.as_bytes());
+        stdout.push(b'\n');
     }
     0
 }
@@ -728,11 +765,25 @@ fn cmd_tail(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stde
         Ok(b) => b,
         Err(rc) => return rc,
     };
-    let text = String::from_utf8_lossy(&data);
-    let lines: Vec<&str> = text.lines().collect();
-    let start = lines.len().saturating_sub(n);
-    for line in &lines[start..] {
-        let _ = writeln!(stdout, "{line}");
+    if n == 0 || data.is_empty() {
+        return 0;
+    }
+    // Strip one optional trailing newline (matches str::lines() behavior), then find n lines from end.
+    let trimmed = data.strip_suffix(b"\n").unwrap_or(&data);
+    let mut start = 0usize;
+    let mut count = 0usize;
+    for idx in (0..trimmed.len()).rev() {
+        if trimmed[idx] == b'\n' {
+            count += 1;
+            if count == n {
+                start = idx + 1;
+                break;
+            }
+        }
+    }
+    for line in String::from_utf8_lossy(&data[start..]).lines() {
+        stdout.extend_from_slice(line.as_bytes());
+        stdout.push(b'\n');
     }
     0
 }
@@ -777,12 +828,68 @@ fn cmd_wc(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr
     0
 }
 
+enum GrepMatcher<'a> {
+    Regex(Regex),
+    FixedExact(&'a str),
+    FixedAsciiCI(Vec<u8>),
+    FixedUnicodeCI(String),
+}
+
+impl<'a> GrepMatcher<'a> {
+    fn build(pattern: &'a str, fixed: bool, ignore_case: bool, stderr: &mut Vec<u8>) -> Result<Self, i32> {
+        if !fixed {
+            match RegexBuilder::new(pattern).case_insensitive(ignore_case).build() {
+                Ok(r) => Ok(Self::Regex(r)),
+                Err(e) => {
+                    let _ = writeln!(stderr, "grep: invalid regex '{pattern}': {e}");
+                    Err(2)
+                }
+            }
+        } else if !ignore_case {
+            Ok(Self::FixedExact(pattern))
+        } else if pattern.is_ascii() {
+            Ok(Self::FixedAsciiCI(pattern.as_bytes().iter().map(u8::to_ascii_lowercase).collect()))
+        } else {
+            Ok(Self::FixedUnicodeCI(pattern.to_lowercase()))
+        }
+    }
+
+    #[inline]
+    fn is_match(&self, line: &str) -> bool {
+        match self {
+            Self::Regex(r) => r.is_match(line),
+            Self::FixedExact(pat) => line.contains(pat),
+            Self::FixedAsciiCI(needle) => {
+                if needle.is_empty() {
+                    return true;
+                }
+                let hay = line.as_bytes();
+                if hay.len() < needle.len() {
+                    return false;
+                }
+                let first = needle[0];
+                let limit = hay.len() - needle.len();
+                let mut i = 0;
+                while i <= limit {
+                    if hay[i].to_ascii_lowercase() == first
+                        && hay[i..i + needle.len()].eq_ignore_ascii_case(needle)
+                    {
+                        return true;
+                    }
+                    i += 1;
+                }
+                false
+            }
+            Self::FixedUnicodeCI(pat_lower) => line.to_lowercase().contains(pat_lower),
+        }
+    }
+}
+
 fn grep_search_bytes(
     data: &[u8],
     prefix: Option<&str>,
     pattern: &str,
-    fixed: bool,
-    ignore_case: bool,
+    matcher: &GrepMatcher<'_>,
     invert: bool,
     count_only: bool,
     line_num: bool,
@@ -790,30 +897,11 @@ fn grep_search_bytes(
     files_with_matches: bool,
     quiet: bool,
     stdout: &mut Vec<u8>,
-    stderr: &mut Vec<u8>,
-) -> Result<usize, i32> {
-    let re = if !fixed {
-        match RegexBuilder::new(pattern).case_insensitive(ignore_case).build() {
-            Ok(r) => Some(r),
-            Err(e) => {
-                let _ = writeln!(stderr, "grep: invalid regex '{pattern}': {e}");
-                return Err(2);
-            }
-        }
-    } else {
-        None
-    };
-    let pat_lower = if ignore_case { pattern.to_lowercase() } else { pattern.to_string() };
+) -> usize {
     let text = String::from_utf8_lossy(data);
     let mut matched = 0usize;
     for (idx, line) in text.lines().enumerate() {
-        let hit = if let Some(ref r) = re {
-            r.is_match(line)
-        } else if ignore_case {
-            line.to_lowercase().contains(&pat_lower)
-        } else {
-            line.contains(pattern)
-        };
+        let hit = matcher.is_match(line);
         let ok = if invert { !hit } else { hit };
         if ok {
             matched += 1;
@@ -823,11 +911,11 @@ fn grep_search_bytes(
                         let _ = writeln!(stdout, "{p}");
                     }
                 }
-                return Ok(matched);
+                return matched;
             }
             if !quiet && !count_only {
                 if only_matching {
-                    if let Some(ref r) = re {
+                    if let GrepMatcher::Regex(r) = matcher {
                         for m in r.find_iter(line) {
                             if let Some(p) = prefix { let _ = write!(stdout, "{p}:"); }
                             if line_num { let _ = write!(stdout, "{}:", idx + 1); }
@@ -850,7 +938,7 @@ fn grep_search_bytes(
         if let Some(p) = prefix { let _ = write!(stdout, "{p}:"); }
         let _ = writeln!(stdout, "{matched}");
     }
-    Ok(matched)
+    matched
 }
 
 fn collect_search_files(display: &str, abs: &str, skip_git: bool, out: &mut Vec<(String, String)>) {
@@ -916,11 +1004,13 @@ fn cmd_grep(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stde
         return 2;
     }
     let pattern = positional.remove(0);
+    let matcher = match GrepMatcher::build(&pattern, fixed, ignore_case, stderr) {
+        Ok(m) => m,
+        Err(rc) => return rc,
+    };
     if positional.is_empty() && !recursive {
-        return match grep_search_bytes(stdin, None, &pattern, fixed, ignore_case, invert, count_only, line_num, only_matching, files_with_matches, quiet, stdout, stderr) {
-            Ok(n) => if n > 0 { 0 } else { 1 },
-            Err(rc) => rc,
-        };
+        let n = grep_search_bytes(stdin, None, &pattern, &matcher, invert, count_only, line_num, only_matching, files_with_matches, quiet, stdout);
+        return if n > 0 { 0 } else { 1 };
     }
     let targets = if positional.is_empty() { vec![".".to_string()] } else { positional };
     let mut files: Vec<(String, String)> = Vec::new();
@@ -938,10 +1028,7 @@ fn cmd_grep(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stde
         match fs::read(&abs) {
             Ok(bytes) => {
                 let pfx = if multi || files_with_matches { Some(disp.as_str()) } else { None };
-                match grep_search_bytes(&bytes, pfx, &pattern, fixed, ignore_case, invert, count_only, line_num, only_matching, files_with_matches, quiet, stdout, stderr) {
-                    Ok(n) => total += n,
-                    Err(rc) => return rc,
-                }
+                total += grep_search_bytes(&bytes, pfx, &pattern, &matcher, invert, count_only, line_num, only_matching, files_with_matches, quiet, stdout);
             }
             Err(e) => {
                 let _ = writeln!(stderr, "grep: {disp}: {e}");
@@ -978,11 +1065,13 @@ fn cmd_rg(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr
         return 2;
     }
     let pattern = positional.remove(0);
+    let matcher = match GrepMatcher::build(&pattern, fixed, ignore_case, stderr) {
+        Ok(m) => m,
+        Err(rc) => return rc,
+    };
     if positional.is_empty() && !stdin.is_empty() {
-        return match grep_search_bytes(stdin, None, &pattern, fixed, ignore_case, false, count_only, true, false, files_only, false, stdout, stderr) {
-            Ok(n) => if n > 0 { 0 } else { 1 },
-            Err(rc) => rc,
-        };
+        let n = grep_search_bytes(stdin, None, &pattern, &matcher, false, count_only, true, false, files_only, false, stdout);
+        return if n > 0 { 0 } else { 1 };
     }
     let roots = if positional.is_empty() { vec![".".to_string()] } else { positional };
     let mut files = Vec::new();
@@ -993,10 +1082,7 @@ fn cmd_rg(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr
     let mut total = 0usize;
     for (disp, abs) in files {
         if let Ok(bytes) = fs::read(&abs) {
-            match grep_search_bytes(&bytes, Some(&disp), &pattern, fixed, ignore_case, false, count_only, true, false, files_only, false, stdout, stderr) {
-                Ok(n) => total += n,
-                Err(rc) => return rc,
-            }
+            total += grep_search_bytes(&bytes, Some(&disp), &pattern, &matcher, false, count_only, true, false, files_only, false, stdout);
         }
     }
     if total > 0 { 0 } else { 1 }
@@ -1028,11 +1114,12 @@ fn cmd_sort(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stde
     let text = String::from_utf8_lossy(&data);
     let mut lines: Vec<&str> = text.lines().collect();
     if numeric {
-        lines.sort_by(|a, b| {
-            let na: f64 = a.trim().parse().unwrap_or(0.0);
-            let nb: f64 = b.trim().parse().unwrap_or(0.0);
-            na.partial_cmp(&nb).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.cmp(b))
-        });
+        let mut keyed: Vec<(f64, &str)> = lines
+            .into_iter()
+            .map(|l| (l.trim().parse::<f64>().unwrap_or(0.0), l))
+            .collect();
+        keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.1.cmp(b.1)));
+        lines = keyed.into_iter().map(|(_, l)| l).collect();
     } else {
         lines.sort();
     }
@@ -1043,7 +1130,8 @@ fn cmd_sort(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stde
         lines.dedup();
     }
     for l in lines {
-        let _ = writeln!(stdout, "{l}");
+        stdout.extend_from_slice(l.as_bytes());
+        stdout.push(b'\n');
     }
     0
 }
@@ -1126,12 +1214,26 @@ fn cmd_tr(args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<
         return 1;
     }
     let s1 = expand_tr_set(&sets[0]);
-    let text = String::from_utf8_lossy(stdin);
     if delete {
+        if s1.iter().all(|c| c.is_ascii()) && stdin.is_ascii() {
+            let mut del = [false; 128];
+            for c in s1 {
+                del[c as usize] = true;
+            }
+            stdout.reserve(stdin.len());
+            for &b in stdin {
+                if !del[b as usize] {
+                    stdout.push(b);
+                }
+            }
+            return 0;
+        }
+        let text = String::from_utf8_lossy(stdin);
         let del: BTreeSet<char> = s1.into_iter().collect();
+        let mut buf = [0u8; 4];
         for ch in text.chars() {
             if !del.contains(&ch) {
-                let _ = write!(stdout, "{ch}");
+                stdout.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
             }
         }
         return 0;
@@ -1141,13 +1243,28 @@ fn cmd_tr(args: &[String], stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<
         stdout.extend_from_slice(stdin);
         return 0;
     }
-    for ch in text.chars() {
-        if let Some(pos) = s1.iter().position(|&c| c == ch) {
-            let repl = s2.get(pos).copied().unwrap_or(*s2.last().unwrap());
-            let _ = write!(stdout, "{repl}");
-        } else {
-            let _ = write!(stdout, "{ch}");
+    if s1.iter().all(|c| c.is_ascii()) && s2.iter().all(|c| c.is_ascii()) && stdin.is_ascii() {
+        let mut lut: [u8; 128] = std::array::from_fn(|i| i as u8);
+        let last = *s2.last().unwrap() as u8;
+        // Iterate in reverse so first occurrence in s1 wins (matching iter().position())
+        for (idx, &c) in s1.iter().enumerate().rev() {
+            lut[c as usize] = s2.get(idx).map_or(last, |&r| r as u8);
         }
+        stdout.reserve(stdin.len());
+        for &b in stdin {
+            stdout.push(lut[b as usize]);
+        }
+        return 0;
+    }
+    let text = String::from_utf8_lossy(stdin);
+    let mut buf = [0u8; 4];
+    for ch in text.chars() {
+        let out_ch = if let Some(pos) = s1.iter().position(|&c| c == ch) {
+            s2.get(pos).copied().unwrap_or(*s2.last().unwrap())
+        } else {
+            ch
+        };
+        stdout.extend_from_slice(out_ch.encode_utf8(&mut buf).as_bytes());
     }
     0
 }
@@ -1187,10 +1304,23 @@ fn cmd_cut(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stder
         Ok(b) => b,
         Err(rc) => return rc,
     };
+    let mut delim_buf = [0u8; 4];
+    let delim_bytes = delim.encode_utf8(&mut delim_buf).as_bytes();
+    let mut parts: Vec<&str> = Vec::new();
     for line in String::from_utf8_lossy(&data).lines() {
-        let parts: Vec<&str> = line.split(delim).collect();
-        let selected: Vec<&str> = fields.iter().filter_map(|&idx| parts.get(idx).copied()).collect();
-        let _ = writeln!(stdout, "{}", selected.join(&delim.to_string()));
+        parts.clear();
+        parts.extend(line.split(delim));
+        let mut first = true;
+        for &idx in &fields {
+            if let Some(val) = parts.get(idx) {
+                if !first {
+                    stdout.extend_from_slice(delim_bytes);
+                }
+                first = false;
+                stdout.extend_from_slice(val.as_bytes());
+            }
+        }
+        stdout.push(b'\n');
     }
     0
 }
@@ -1210,9 +1340,11 @@ fn cmd_tee(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stder
     for f in files {
         let abs = resolve_path(cwd, &f);
         let r = if append {
-            let mut cur = fs::read(&abs).unwrap_or_default();
-            cur.extend_from_slice(stdin);
-            fs::write(&abs, &cur)
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&abs)
+                .and_then(|mut file| file.write_all(stdin))
         } else {
             fs::write(&abs, stdin)
         };
@@ -1225,6 +1357,32 @@ fn cmd_tee(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stder
 }
 
 pub fn glob_match(pattern: &str, text: &str) -> bool {
+    if pattern.is_ascii() && text.is_ascii() {
+        let p = pattern.as_bytes();
+        let t = text.as_bytes();
+        let (mut pi, mut ti) = (0, 0);
+        let (mut star_p, mut star_t) = (None, 0);
+        while ti < t.len() {
+            if pi < p.len() && (p[pi] == b'?' || p[pi] == t[ti]) {
+                pi += 1;
+                ti += 1;
+            } else if pi < p.len() && p[pi] == b'*' {
+                star_p = Some(pi);
+                star_t = ti;
+                pi += 1;
+            } else if let Some(sp) = star_p {
+                pi = sp + 1;
+                star_t += 1;
+                ti = star_t;
+            } else {
+                return false;
+            }
+        }
+        while pi < p.len() && p[pi] == b'*' {
+            pi += 1;
+        }
+        return pi == p.len();
+    }
     let p: Vec<char> = pattern.chars().collect();
     let t: Vec<char> = text.chars().collect();
     let (mut pi, mut ti) = (0, 0);

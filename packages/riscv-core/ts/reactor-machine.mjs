@@ -7,6 +7,8 @@
 import { MerklePageFile } from '@chronolog/records'
 
 const STOP_KINDS = ['cycles', 'wfi', 'virtio9p', 'halted', 'fatal', 'virtioMmio9p', 'virtioMmioVsock', 'pageMissing', 'pageLost']
+const TEXT_ENCODER = new TextEncoder()
+const TEXT_DECODER = new TextDecoder()
 /** `chronolog_pages_read`'s answer for a page the store does not hold yet: the machine stops (`pageMissing`). */
 const PAGE_MISSING = -2
 const MISSING = Symbol('missing')
@@ -71,19 +73,26 @@ export class ReactorMachine {
       },
       commit(_h, outPtr) {
         const root = file.commit()
-        self._mem().set(new TextEncoder().encode(root), outPtr)
+        self._mem().set(TEXT_ENCODER.encode(root), outPtr)
         return root.length
       },
       close() { return 0 },
     }
     this.instance = new WebAssembly.Instance(mod, { chronolog_pages: pages })
     this.x = this.instance.exports
+    this._memBuf = null
+    this._memView = null
     const rc = this._withInput(snapshot, (p, n) => this.x.cm_init(p, n, profile, BigInt(ramSize)))
     if (rc !== 0) throw new Error(`MACHINE_RESTORE_FAILED:${rc}`)
   }
 
   _mem() {
-    return new Uint8Array(this.x.memory.buffer)
+    const buf = this.x.memory.buffer
+    if (buf !== this._memBuf) {
+      this._memBuf = buf
+      this._memView = new Uint8Array(buf)
+    }
+    return this._memView
   }
 
   _withInput(bytes, fn) {
@@ -125,8 +134,11 @@ export class ReactorMachine {
 
   _stop(tag) {
     const kind = STOP_KINDS[tag] ?? 'fatal'
+    const mcycle = this.x.cm_cycles()
+    const mtime = this.x.cm_mtime()
+    if (kind === 'cycles') return { stop: { kind }, mcycle, mtime }
     const a0 = this.x.cm_stop_arg0()
-    const a1 = this.x.cm_stop_arg1()
+    const a1 = kind === 'wfi' || kind === 'fatal' ? this.x.cm_stop_arg1() : 0n
     return {
       stop: {
         kind,
@@ -137,8 +149,8 @@ export class ReactorMachine {
         ...(kind === 'fatal' ? { cause: a0, tval: a1 } : {}),
         ...(kind === 'pageMissing' || kind === 'pageLost' ? { page: Number(a0), hash: this.missingHash } : {}),
       },
-      mcycle: this.x.cm_cycles(),
-      mtime: this.x.cm_mtime(),
+      mcycle,
+      mtime,
     }
   }
 
@@ -165,7 +177,7 @@ export class ReactorMachine {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
     for (let o = 0; o < buf.byteLength;) {
       const n = dv.getUint32(o, true)
-      out.push(buf.slice(o + 4, o + 4 + n))
+      out.push(buf.subarray(o + 4, o + 4 + n))
       o += 4 + n
     }
     return out
@@ -180,7 +192,7 @@ export class ReactorMachine {
   /** Write back RAM pages changed since the last commit; the complete RAM image's root. */
   commit() {
     const root = this._out(this.x.cm_commit())
-    if (root.byteLength === 64) this.ramRoot = new TextDecoder().decode(root)
+    if (root.byteLength === 64) this.ramRoot = TEXT_DECODER.decode(root)
     return this.ramRoot
   }
 }
@@ -192,6 +204,7 @@ export class ReactorMachine {
 export async function preloadRamTree(cas, ramRoot, partition = 'public') {
   const nodes = new Map()
   if (!ramRoot) return nodes
+  const queued = new Set([ramRoot])
   let frontier = [ramRoot]
   while (frontier.length > 0) {
     const next = []
@@ -200,7 +213,12 @@ export async function preloadRamTree(cas, ramRoot, partition = 'public') {
       const node = await cas.get(h, partition === 'public' ? 'any' : partition)
       if (!node) throw new Error(`MACHINE_RAM_PAGE_MISSING:${h}`)
       nodes.set(h, node)
-      for (const l of node.links) if (!nodes.has(l)) next.push(l)
+      for (const l of node.links) {
+        if (!nodes.has(l) && !queued.has(l)) {
+          queued.add(l)
+          next.push(l)
+        }
+      }
     }))
     frontier = next
   }

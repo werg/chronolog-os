@@ -45,6 +45,7 @@ export function createRiscvMachineJet(emulatorHash, { addonPath = RISCV_JET_NODE
     invoke({ pages }) {
       const handle = addon.create(pages)
       let closed = false
+      const toU8 = buf => new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
       const backend = {
         resumable: true,
         init: (snap, profile, ramSize) => addon.init(handle, snap, profile, ramSize),
@@ -55,13 +56,13 @@ export function createRiscvMachineJet(emulatorHash, { addonPath = RISCV_JET_NODE
         stopArg1: () => addon.stopArg1(handle),
         cycles: () => addon.cycles(handle),
         mtime: () => addon.mtime(handle),
-        read9p: () => new Uint8Array(addon.read9p(handle)),
+        read9p: () => toU8(addon.read9p(handle)),
         complete9p: bytes => addon.complete9p(handle, bytes),
         vsockPush: bytes => addon.vsockPush(handle, bytes),
-        vsockDrain: () => new Uint8Array(addon.vsockDrain(handle)),
-        uartDrain: () => new Uint8Array(addon.uartDrain(handle)),
-        snapshot: () => new Uint8Array(addon.snapshot(handle)),
-        commit: () => new Uint8Array(addon.commit(handle)),
+        vsockDrain: () => toU8(addon.vsockDrain(handle)),
+        uartDrain: () => toU8(addon.uartDrain(handle)),
+        snapshot: () => toU8(addon.snapshot(handle)),
+        commit: () => toU8(addon.commit(handle)),
         close: () => {
           if (closed) return
           closed = true

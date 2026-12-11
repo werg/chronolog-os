@@ -3,6 +3,7 @@
 use super::{tokenize, Shell, Token};
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::rc::Rc;
 
 pub(super) fn identifier(name: &str) -> bool {
     let mut bytes = name.bytes();
@@ -179,7 +180,7 @@ impl Shell {
         }
         let text = String::from_utf8_lossy(&bytes);
         if names.is_empty() {
-            self.env.insert("REPLY".into(), text.into_owned());
+            Rc::make_mut(&mut self.env).insert("REPLY".into(), text.into_owned());
         } else {
             let ifs = self
                 .env
@@ -188,13 +189,14 @@ impl Shell {
                 .unwrap_or_else(|| " \t\n".into());
             let trim = |c: char| c.is_ascii_whitespace() && ifs.contains(c);
             let mut rest = text.trim_matches(trim);
+            let env_mut = Rc::make_mut(&mut self.env);
             for (index, name) in names.iter().enumerate() {
                 let mut field = rest;
                 if index + 1 < names.len() {
                     (field, rest) = rest.split_once(|c| ifs.contains(c)).unwrap_or((rest, ""));
                     rest = rest.trim_start_matches(trim);
                 }
-                self.env.insert(name.clone(), field.to_string());
+                env_mut.insert(name.clone(), field.to_string());
             }
         }
         i32::from(!ended)
@@ -216,8 +218,13 @@ impl Shell {
                 return Some(2);
             };
             let value = self.expand_single(rhs, stdin, stderr);
-            let array = self.arrays.entry(name.into()).or_default();
-            if let Some(prev) = self.env.remove(name) {
+            let prev = if self.env.contains_key(name) {
+                Rc::make_mut(&mut self.env).remove(name)
+            } else {
+                None
+            };
+            let array = Rc::make_mut(&mut self.arrays).entry(name.into()).or_default();
+            if let Some(prev) = prev {
                 array.entry(0).or_insert(prev);
             }
             array.insert(index, value);
@@ -255,8 +262,10 @@ impl Shell {
                 _ => return Some(2),
             }
         }
-        self.env.remove(name);
-        self.arrays.insert(name.into(), array);
+        if self.env.contains_key(name) {
+            Rc::make_mut(&mut self.env).remove(name);
+        }
+        Rc::make_mut(&mut self.arrays).insert(name.into(), array);
         Some(self.exit_requested.unwrap_or(0))
     }
 
