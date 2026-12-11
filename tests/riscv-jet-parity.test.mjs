@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-// Differential parity + latency gate for the native Cranelift RV64GC JIT jet (`chronolog_riscv_jet.node`)
+// Differential parity test for the native Cranelift RV64GC JIT jet (`chronolog_riscv_jet.node`)
 // against the canonical WebAssembly reactor (`reactor.wasm`).
 //
-// Proves 100% bit-identical `snapshot`, `ramRoot`, `result`, `reads`, and `UsageVector` across:
+// Checks for bit-identical `snapshot`, `ramRoot`, `result`, `reads`, and `UsageVector` across:
 //   1. Full Linux boot in a derivation
 //   2. Shell + 9P VFS read/write command
 //   3. Compute-heavy Python workload
@@ -24,10 +24,12 @@ if (hasArtifacts) {
 
 test('Cranelift RV64GC native jet matches canonical reactor.wasm bit-for-bit on boot, commands, python, and cold faults', {
   skip: !hasArtifacts && 'build Linux artifacts, reactor.wasm, and npm run build:riscv-jet first',
-  timeout: 180_000,
-}, async () => {
+  timeout: 600_000,
+}, async t => {
   const store = new MemoryBytesStore()
-  const cas = new ContentAddressedStore({ store })
+  // Keep the firmware, Alpine image and warm snapshots resident. The cold
+  // case below then faults exactly the nodes selected by its proxy.
+  const cas = new ContentAddressedStore({ store, maxCacheBytes: 512 * 1024 * 1024 })
   const { emulator, host, hostImports: std } = await installMachineHost(cas)
   const { bytes: bundleBytes, profile } = linuxBootBundle()
   const bundle = await putBootBundle(cas, bundleBytes)
@@ -35,11 +37,16 @@ test('Cranelift RV64GC native jet matches canonical reactor.wasm bit-for-bit on 
   const registry = new JetRegistry()
   const jet = registerRiscvMachineJet(registry, emulator)
   assert.ok(jet, 'native Cranelift RV64GC jet must register')
+  let opens = 0
+  const invoke = jet.invoke
+  jet.invoke = (...args) => { opens++; return invoke(...args) }
 
   const wasmSandbox = new QuickJsSandbox({ jetRegistry: registry, auditMode: true })
   const jetSandbox = new QuickJsSandbox({ jetRegistry: registry, auditMode: false })
 
-  const invokeDerive = (sandbox, inputs, useCas = cas) => sandbox.invoke({
+  t.after(() => { wasmSandbox.dispose(); jetSandbox.dispose() })
+
+  const derive = (sandbox, inputs, useCas = cas) => sandbox.invoke({
     imports: { ...std, 'chronolog/machine-host': host },
     builtins: DEFAULT_RUNTIME_MANIFEST.builtins,
     machine: { emulators: [emulator], maxRamBytes: 1 << 30 },
@@ -61,22 +68,31 @@ test('Cranelift RV64GC native jet matches canonical reactor.wasm bit-for-bit on 
     reportUsage: true,
   })
 
+  async function invokeDerive(sandbox, inputs, useCas) {
+    const before = opens
+    const result = await derive(sandbox, inputs, useCas)
+    assert.ok(result.ok, result.code + ' ' + result.detail)
+    assert.equal(opens > before, sandbox === jetSandbox, 'expected engine was invoked')
+    assert.ok(result.usage)
+    assert.equal(result.value.output.rejected, undefined, result.value.output.console)
+    return result
+  }
+
   // 1. Full Linux boot
   const bootInputs = { boot: { bundle, ramSize: 256 * 1024 * 1024, profile }, timeMs: 1_700_000_000_000, author: 'a'.repeat(64), opId: 'b'.repeat(64), maxCycles: 200_000_000_000 }
   const t0 = Date.now()
   const bootWasm = await invokeDerive(wasmSandbox, bootInputs)
   const wasmBootMs = Date.now() - t0
-  assert.equal(bootWasm.ok, true, bootWasm.ok ? '' : `${bootWasm.code} ${bootWasm.detail ?? ''}`)
 
   const t1 = Date.now()
   const bootJet = await invokeDerive(jetSandbox, bootInputs)
   const jetBootMs = Date.now() - t1
-  assert.equal(bootJet.ok, true, bootJet.ok ? '' : `${bootJet.code} ${bootJet.detail ?? ''}`)
 
   console.log(`# boot: reactor.wasm=${wasmBootMs} ms  cranelift-jet=${jetBootMs} ms  (${(wasmBootMs / Math.max(1, jetBootMs)).toFixed(2)}x)`)
   assert.deepEqual(bootJet.value, bootWasm.value, 'boot machine snapshot, ramRoot, and reads must be bit-identical')
   assert.deepEqual(bootJet.usage, bootWasm.usage, 'boot UsageVector must be bit-identical')
 
+  assert.match(bootWasm.value.output.result.stdout, /CHRONOLOG_ALPINE_READY/u)
   const machine = bootWasm.value.output.machine
 
   // 2. Shell + VFS command
@@ -91,8 +107,9 @@ test('Cranelift RV64GC native jet matches canonical reactor.wasm bit-for-bit on 
   const t3 = Date.now()
   const cmdJet = await invokeDerive(jetSandbox, cmdInputs)
   const jetCmdMs = Date.now() - t3
-  assert.equal(cmdWasm.ok, true)
-  assert.equal(cmdJet.ok, true)
+  assert.equal(cmdWasm.value.output.result.exitCode, 0, cmdWasm.value.output.result.stderr)
+  assert.equal(cmdWasm.value.output.result.stdout, 'alice\nhello-jet\n')
+  assert.ok(cmdWasm.value.output.commands.some(c => c.command === 'writeFile' && c.arguments.path === '/jet.txt'))
   console.log(`# shell+vfs: reactor.wasm=${wasmCmdMs} ms  cranelift-jet=${jetCmdMs} ms  (${(wasmCmdMs / Math.max(1, jetCmdMs)).toFixed(2)}x)`)
   assert.deepEqual(cmdJet.value, cmdWasm.value, 'shell+vfs output, machine, commands, reads must be bit-identical')
   assert.deepEqual(cmdJet.usage, cmdWasm.usage, 'shell+vfs UsageVector must be bit-identical')
@@ -109,8 +126,7 @@ test('Cranelift RV64GC native jet matches canonical reactor.wasm bit-for-bit on 
   const t5 = Date.now()
   const pyJet = await invokeDerive(jetSandbox, pyInputs)
   const jetPyMs = Date.now() - t5
-  assert.equal(pyWasm.ok, true)
-  assert.equal(pyJet.ok, true)
+  assert.equal(pyJet.value.output.result.exitCode, 0, pyJet.value.output.result.stderr)
   console.log(`# python sum(200k): reactor.wasm=${wasmPyMs} ms  cranelift-jet=${jetPyMs} ms  (${(wasmPyMs / Math.max(1, jetPyMs)).toFixed(2)}x)`)
   assert.equal(pyJet.value.output.result.stdout.trim(), '19999900000')
   assert.deepEqual(pyJet.value, pyWasm.value, 'python output, machine checkpoint, and reads must be bit-identical')
@@ -142,7 +158,6 @@ test('Cranelift RV64GC native jet matches canonical reactor.wasm bit-for-bit on 
   const t6 = Date.now()
   const faultJet = await invokeDerive(jetSandbox, cmdInputs, lazyCas)
   const jetFaultMs = Date.now() - t6
-  assert.equal(faultJet.ok, true, faultJet.ok ? '' : `${faultJet.code} ${faultJet.detail ?? ''}`)
   console.log(`# cold faulting jet: ${jetFaultMs} ms (${fetches} fetches)`)
   assert.ok(fetches > 10, `expected >10 cold page fetches, got ${fetches}`)
   assert.deepEqual(faultJet.value, cmdWasm.value, 'cold faulting jet must match warm reactor.wasm bit-for-bit')

@@ -14,14 +14,21 @@ on:
       - 'packages/wasm-os/artifacts/*.continuation.*'
       - 'packages/wasm-os/Cargo.*'
       - 'packages/wasm-os/*.nix'
+      - 'packages/wasm-os/rustpython-reproducible.patch'
       - 'scripts/build-*.mjs'
       - 'scripts/build-cc.py'
       - 'scripts/package_notices.py'
       - 'tests/specialty*.test.mjs'
       - 'tests/core-*.test.mjs'
       - 'scripts/verify-wasi-builds.mjs'
+      - 'scripts/test-strict.mjs'
+      - 'scripts/verification-inventory.mjs'
       - 'tests/reproducible-wasi.test.mjs'
       - '.github/workflows/reproducible-wasi.yml'
+
+concurrency:
+  group: reproduce-wasi-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -71,7 +78,7 @@ jobs:
         with:
           python-version: '3.13.5'
       - run: npm ci --ignore-scripts
-      - name: Compare both interactive applications and manifests with their checked-in bytes
+      - name: Compare all interactive applications and manifests with their checked-in bytes
         run: node scripts/build-interactive-apps.mjs --check --prebuilt interactive
       - name: Prepare pinned Python libraries and interpreter
         run: |
@@ -142,13 +149,13 @@ jobs:
           cp verified/{cc.wasm,cc.lib.zip,llvm.wasm,llvm.lib.zip,dot.lib.zip,wcc.wasm} packages/specialty/artifacts/
           unzip -q verified/wcc.lib.zip -d packages/specialty/artifacts/wcc-lib
           unzip -q verified/typst.lib.zip -d packages/specialty/artifacts/typst-lib
-          node --test packages/specialty/test.mjs tests/specialty.test.mjs
-          node --test tests/specialty-cc.test.mjs
+          node scripts/test-strict.mjs --group specialty
           node packages/specialty/duckdb/build.mjs --test-native
           DUCKDB_SDK_SHA256=$(sha256sum verified/cc.lib.zip | cut -d' ' -f1) \
             node packages/specialty/duckdb/build.mjs --object
           echo '64bae1456eebe4adbebb426f2b0504a62d2021c4e4b26fa7d529b8a5e3403217  packages/specialty/artifacts/duckdb-cli.o' | sha256sum -c -
           CORE_PYTHON_DIR=python npm run test:sandbox
+          CORE_PYTHON_DIR=python node scripts/test-strict.mjs --group core-python
           node packages/core/release.mjs --verified verified --python python --version 0.0.0-test --presets web,python,systems --out trial-locks
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

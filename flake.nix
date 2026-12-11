@@ -52,6 +52,12 @@
             mkdir -p "$CARGO_HOME"
             # Dereference store symlinks so rustc sees predictable crate paths.
             cp -RL ${vendor} "$CHRONOLOG_CARGO_VENDOR"
+            # RustPython 0.5 emits randomized proc-macro map iteration order
+            # and copies the builder environment into guest sysconfig. Fix
+            # generation at source in this private copy of the locked crates.
+            chmod -R u+w "$CHRONOLOG_CARGO_VENDOR"/rustpython-{derive-impl,vm}-0.5.0
+            patch --batch --fuzz=0 -p1 -d "$CHRONOLOG_CARGO_VENDOR" \
+              < ${./packages/wasm-os/rustpython-reproducible.patch}
             cat > "$CARGO_HOME/config.toml" <<CONFIG
             [source.crates-io]
             replace-with = "vendored-sources"
@@ -59,20 +65,8 @@
             directory = "$CHRONOLOG_CARGO_VENDOR"
             CONFIG
             node scripts/build-wasm-tools.mjs chronolog-shell jq wasm-tools rg fd tendril-build
-            # rustpython-vm's build.rs embeds std::env::vars_os() (including Cargo's jobserver FD
-            # numbers in CARGO_MAKEFLAGS when jobs > 1). Build `py` with a clean environment and
-            # jobs=1 so py.wasm is bit-for-bit reproducible across independent builders.
-            mkdir -p "$TMPDIR/home"
-            env -i \
-              PATH="$PATH" \
-              HOME="$TMPDIR/home" \
-              TMPDIR="$TMPDIR" \
-              CARGO_HOME="$CARGO_HOME" \
-              CARGO_NET_OFFLINE=true \
-              CARGO_BUILD_JOBS=1 \
-              CHRONOLOG_CARGO_VENDOR="$CHRONOLOG_CARGO_VENDOR" \
-              SOURCE_DATE_EPOCH=1 \
-              node scripts/build-wasm-tools.mjs py
+            # Avoid unifying Python dependency features with unrelated tools.
+            node scripts/build-wasm-tools.mjs py
             (cd packages/wasm-os && cargo build --locked --offline --release --target wasm32-wasip1 -p chronolog-interactive)
             runHook postBuild
           '';
