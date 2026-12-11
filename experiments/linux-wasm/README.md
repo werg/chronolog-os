@@ -456,12 +456,29 @@ checks the transformed binary against its saved-state inventory, and compares
 retained execution with fresh instances. The two probes qualify separate ABIs;
 neither allows a signal handler to replace its process image.
 
-With the signal preparation still on disk, run the
-[signed Linux reducer gate](../../docs/WASM_LINUX_REDUCER.md#reproduce).
-It advances three native steps through two commands and replays them on a new
-peer with an empty content store. The
-[observed result](kernel-step-observed-result.json) records each invocation
-and successor, including binary page reuse across nested signal returns.
+## Verify a signed Linux prefix
+
+The [source workflow](../../.github/workflows/linux-wasm.yml) prepares the signal
+fixture with its pinned context compiler. Keep that work directory and compiler
+checkout intact, then run the same gate locally.
+
+```sh
+node experiments/linux-wasm/kernel-step-gate.mjs \
+  --work "$RUNNER_TEMP/linux-wasm-signal" --chronolog "$PWD/.context-compiler"
+```
+
+The `wasm-continuation-v1` descriptor binds the boot image, log, topic, local
+implementation and work limits. A writer signs a two-step prefix followed by one
+more step. A fresh verifier starts at the local boot seed and checks every
+predecessor and successor. A second peer folds the signed commands from an empty
+content store. The gate also checks signal ordering and binary page reuse.
+
+Read the generated `kernel-step-result.json` for the v2 proof. Its
+`continuationRef` identifies the seed or preceding continuation step. The
+[historical v1 observation](kernel-step-observed-result.json) used a retired
+experimental profile. For a quick check of the current signed protocol,
+`node scripts/test-strict.mjs tests/native-linux-step-state.test.mjs` runs a
+small deterministic transition fixture through the real log and CAS.
 
 ## Force tracked user entry, deliver nested signals, and replace the image
 

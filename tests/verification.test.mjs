@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { checkInventory } from '../scripts/verification-inventory.mjs'
+import { parse } from 'yaml'
+import { checkInventory, checkWorkflows } from '../scripts/verification-inventory.mjs'
 
 test('verification rejects unregistered, deleted and multiply registered suites', () => {
   const files = ['tests/a.test.mjs', 'packages/nested/test.mjs', 'scripts/setup.mjs']
@@ -42,5 +43,24 @@ test('the strict runner requires real passes from every file and rejects skips a
     const result = check(pass, write(name, source))
     assert.equal(result.status, 1, name + ' passed unexpectedly')
     assert.match(result.stderr, /No passing tests|FAILED/)
+  }
+})
+
+test('CI inventory rejects missing engines, push-only steps and incomplete PR triggers', () => {
+  const load = name => parse(readFileSync(resolve(import.meta.dirname, '../.github/workflows/' + name + '.yml'), 'utf8'))
+  const ci = ['os-verification', 'wasm-jobs', 'linux-wasm', 'linux-wasm-reentry', 'reproducible-wasi'].map(load)
+  checkWorkflows(ci)
+  for (const change of [
+    ([os]) => { os.jobs.obligations.if = "github.event_name == 'push'" },
+    ([os]) => { os.jobs.compatibility['continue-on-error'] = true },
+    ([, wasm]) => { delete wasm.jobs['arm64-differential'] },
+    ([, wasm]) => { wasm.jobs['riscv-replay'].if = '${{ false }}' },
+    ([,, linux]) => { delete linux.on.pull_request },
+    ([,,, reentry]) => { reentry.on.pull_request.paths = ['docs/**'] },
+    ([,,,, builds]) => { builds.on.pull_request.paths = ['flake.nix'] },
+  ]) {
+    const modified = structuredClone(ci)
+    change(modified)
+    assert.throws(() => checkWorkflows(modified), /Missing required PR command/)
   }
 })

@@ -1,17 +1,74 @@
-# Chronolog OS verification
+# Verifying Chronolog OS
 
-A replay must produce the same result, machine state, reads and charges regardless of the engine that ran it or the point where execution resumed. A cancelled operation must never commit a late result. A retry may return a settled receipt again, but must never apply its effects twice.
+For the same admitted inputs and clock, compare the result, state and RAM roots, read set, staged writes and charge. A resumed worker can commit only at the live predecessor. A cancelled command cannot release an effect. Retries may return the original receipt but cannot apply its effects again.
 
-## Verification refresh
+## Start in a clean checkout
 
-Work is ordered by difficulty, with the least specified execution and recovery properties first.
+Use Node 24, npm and Git. The default command checks the inventory and workflow routes, validates all nine vendored packages, checks the Wasm app and distributable package, explores the models, runs the portable tests and VFS chaos suite, and executes the portable source mutations.
 
-- [ ] Compare independent execution engines and require real native/portable replay evidence.
-- [ ] Check checkpoint restoration, interrupted execution and cold replay with bounded models and implementation tests.
-- [ ] Verify cancellation, retries, atomic effects and one settled receipt per operation.
-- [ ] Exercise VFS convergence across partitions, lost replies, duplicate submissions and restarts.
-- [ ] Inject implementation and model faults and require the intended assertion to catch each one.
-- [ ] Check OS compatibility against both vendored Chronolog and the verified upstream revision.
-- [ ] Diagnose non-reproducible WASI output and the Linux probe timeout, keeping strict build and replay checks.
-- [ ] Make verification variants discoverable and enforce test inventory, skip policy and evidence in CI and agent guidance.
+```sh
+npm ci --ignore-scripts
+npm test
+```
 
+`npm run verify` is the same gate. For a focused rerun use `node scripts/test-strict.mjs tests/native-replay.test.mjs` or pass `--group` and one name from the table. The runner rejects failures, skips, todos and files without a passing test. `npm run test:installed` preserves the old convenience command for discovering what the current machine can run. It can skip missing artifacts.
+
+## Which checks cover a change?
+
+| Area | Required evidence |
+| --- | --- |
+| Process scheduling and effects | Run `npm run test:models` and `npm run test:mutations`. Check exact deadline equality, pending HTTP, inbox precedence and cancelled or stale completion. |
+| Checkpoint format and metering | Run `npm run test:native-checkpoints` and the two source-built Linux workflows. Compare retained and cold successors, bytes, charges and historical cuts. Include a real guest in addition to the small Asyncify fixture. |
+| Signed transactions | Run the `portable` group. [Atomic rollback](../tests/atomic-rollback.test.mjs) fails a late SQL constraint after a drive write and an earlier SQL insert. Both normal and deferred commands must leave the drive, database and command result unchanged on a new replica. |
+| Replication | Run the `chaos` group. Verify the full tree on a late peer and compare settled operation IDs after restart. Include an ambiguous reply after commit and a competing rejected batch. |
+| Rust guest commands and interpreters | Run `npm run test:rust` with the pinned toolchain. It checks host tests for the CLI, shell, WAT and CPU core, including the normally ignored interpreter benchmark. |
+| RISC-V and ARM64 | Follow the [engine recipes](ARCHITECTURE.md#6-verification) and the [engine workflow](../.github/workflows/wasm-jobs.yml). Compare the 222 pinned ISA cases and their cycles on native and WASI, then run `replay`, `node scripts/test-riscv-mutations.mjs` and `linux`. Compare ARM64 registers and final memory against QEMU with both MMU settings. |
+| Native WASI | Run `npm run build --prefix packages/wasi-jet`, then the `jet` group and `node scripts/benchmark-wasi-jet.mjs --persistent-cache --output timings.json` on Linux and macOS. Confirm restart parity and that a one-bit charge disagreement is detected. |
+| Python | With Python 3.13, use the `python` and `core-python` groups below. Check precompiled stdlib, signed file writes and pinned library imports. |
+| Build recipes, toolchains and packaged commands | Require the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml). Both Ubuntu builds must supply the complete command set. The verifier checks every digest and runs the `specialty`, `portable` and `core-python` groups against the rebuilt artifacts. |
+| Chronolog dependency or contract | Run `npm run chronolog:check` and [the compatibility check](#cross-repository-compatibility). Changes to the pin also trigger the source-built Linux and WASI workflows. |
+
+### Python fixtures
+
+Use an empty directory outside the checkout. The preparation script verifies the pinned archives before using them.
+
+```sh
+export CORE_PYTHON_DIR="$(mktemp -d)"
+node packages/core/python.mjs "$CORE_PYTHON_DIR"
+export CPYTHON_WASI_ZIP="$CORE_PYTHON_DIR/python-3.13.17-wasi_sdk-24.zip"
+export CHRONOLOG_WHEEL_CACHE="$CORE_PYTHON_DIR"
+export CPYTHON_PRECOMPILE=1 CHRONOLOG_PYTHON_LIBS=1
+node scripts/test-strict.mjs --group python
+node scripts/test-strict.mjs --group core-python
+```
+
+### Reproducible failures
+
+```sh
+CHAOS_SEEDS=7,31,13,23,91 CHAOS_STEPS=100 npm run test:chaos
+npm run difftest:arm64 -- --host --seed 271828 --count 40 --len 400
+```
+
+The chaos seed controls injected choices. Concurrent scheduling can change the exact interleaving. Save the trace with the seed and workload. The targeted lost-reply test fixes the order of partition, acceptance, restart and retry. For Linux source failures, collect the prepared compiler revision, checkpoint digest and first divergent step. The [signed prefix gate](../experiments/linux-wasm/README.md#verify-a-signed-linux-prefix) uses the current continuation protocol. A successful preparation acknowledgement still requires a fresh execution process to load and check the prepared bytes.
+
+### Models and source mutations
+
+The [model guide](../verification/tla/README.md) records the finite bounds and assumptions. Two models compare the actual scheduler and receipt projection against independently specified decisions. Three model the allowed protocol transitions. The checks cover bounded safety. Exactly-once receipt application assumes a durable transactional sink.
+
+For a new invariant, register the model and configuration in [the model runner](../scripts/verify-models.mjs), review the reachable state count, check all actions are reachable and add a counterexample for the named invariant. For code mutations use [the portable cases](../scripts/test-mutations.mjs) or [the native engine cases](../scripts/test-riscv-mutations.mjs). Start from a passing, uniquely selected test. Change one unambiguous source fragment in a disposable copy. Only its named assertion failure counts as detection. A different failure, missing fragment or surviving mutation fails the run.
+
+### Cross-repository compatibility
+
+Keep a local Chronolog clone and the pnpm version from its package manifest. Supply a commit available in that checkout.
+
+```sh
+npm run verify:upstream -- ../chronolog 3472c762db58268176d3d28866aa4664c0293d34
+```
+
+The comparison copies tracked OS files into a temporary directory, builds upstream packages in a clean detached worktree, checks provenance and runs the models, portable tests, chaos and portable mutations. It leaves the shipping [pin](../vendor/chronolog/PIN.json) untouched. The [OS workflow](../.github/workflows/os-verification.yml) uses the reviewed comparison revision for PRs. On Mondays it also tests upstream main and runs the longer chaos campaign.
+
+## Changing the gates
+
+Register each new JS test file once in [the test inventory](../scripts/verification-inventory.mjs) and provide the group's artifacts in CI. Run `npm run verify:inventory` to catch unclassified files and missing PR commands. For a Rust crate with new tests, add its target to [the Rust runner](../scripts/test-rust.mjs). The inventory checks workflow declarations. Confirm actual execution in GitHub Actions, especially when editing conditional jobs or path filters.
+
+Report the commit, guest or compiler revision, group totals, failing seeds and pending checks in the [PR template](../.github/pull_request_template.md). Source-built Linux and reproducible packaging require their own evidence even after the default tests pass.

@@ -202,8 +202,8 @@ continuation stacks.
 
 ## How direct Linux fits
 
-The [experimental Linux step reducer](WASM_LINUX_REDUCER.md) uses this same
-service for a source-built, interruptible kernel and C userspace. Its public
+The [experimental Linux step reducer](../experiments/linux-wasm/README.md#verify-a-signed-linux-prefix)
+uses `wasm-continuation-v1` for a source-built, interruptible kernel and C userspace. Its public
 descriptor and its local executor registration must match exactly. A single
 signed operation can advance several steps. The state root is a result of the
 fold, never an arbitrary replacement supplied by the caller.

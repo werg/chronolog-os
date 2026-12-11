@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { matchesGlob, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
 
 const tests = (...names) => names.map(name => 'tests/' + name + '.test.mjs')
@@ -40,34 +41,50 @@ export function checkInventory(files, suites = groups) {
   assert.deepEqual(registered.sort(), discovered.sort(), 'test inventory drift')
 }
 
-// Only count PR workflow steps that can fail the job. A commented command or
-// an informational job cannot satisfy a required test group.
+// Check the PR routes we use here. New conditional routes need explicit
+// review. This is an inventory check, not a shell interpreter.
 export function checkWorkflows(workflows) {
   const commands = []
+  const required = step => !step['continue-on-error'] &&
+    [undefined, true, "github.event_name != 'push' || github.ref == 'refs/heads/main'"].includes(step.if)
   for (const workflow of workflows) {
     if (!Object.hasOwn(workflow.on ?? {}, 'pull_request')) continue
+    const trigger = workflow.on.pull_request ?? {}
+    if (Object.keys(trigger).some(key => key !== 'paths')) continue
     for (const job of Object.values(workflow.jobs)) {
-      if (job['continue-on-error'] || job.if === false) continue
+      if (!required(job)) continue
       for (const step of job.steps ?? []) {
-        if (!step.run || step['continue-on-error'] || step.if === false) continue
+        if (!step.run || !required(step)) continue
         for (const line of step.run.split('\n')) {
           const command = line.trim().replace(/^(?:[A-Z_0-9]+=\S+\s+)+/, '')
-          if (command.startsWith('node ') || command.startsWith('npm ')) commands.push(command)
+          if (/^(node|npm) /.test(command) && !command.includes('||')) commands.push({ command, paths: trigger.paths })
         }
       }
     }
   }
-  for (const required of [
-    ...Object.keys(groups).map(name => 'node scripts/test-strict.mjs --group ' + name),
-    'npm run verify:inventory', 'npm run test:models', 'npm run test:mutations', 'npm run test:rust',
-    'npm run verify:upstream -- ../chronolog', 'npm run chronolog:check',
-  ]) {
-    assert.ok(commands.some(cmd => cmd === required || cmd.startsWith(required + ' 2>&1 | tee ')),
-      'Missing required PR command ' + required)
+  const expect = (program, inputs = [], args = false) => {
+    const found = commands.some(({ command, paths }) => {
+      if (paths && (!inputs.length || !inputs.every(file => paths.some(p => matchesGlob(file, p))))) return false
+      return command === program || command.startsWith(program + ' 2>&1 | tee ') ||
+        (args && command.startsWith(program + ' --'))
+    })
+    assert.ok(found, 'Missing required PR command or trigger for ' + program)
   }
+  for (const [name, files] of Object.entries(groups)) expect('node scripts/test-strict.mjs --group ' + name, files)
+  for (const command of [
+    'npm run verify:inventory', 'npm run test:models', 'npm run test:mutations', 'npm run test:rust',
+    'npm run verify:upstream -- ../chronolog', 'npm run chronolog:check', 'node scripts/verify-riscv-isa.mjs',
+    'node scripts/test-riscv-mutations.mjs',
+  ]) expect(command)
+  expect('npm run difftest:arm64', [], true)
+  expect('node scripts/verify-wasi-builds.mjs first second verified', ['flake.nix', 'scripts/verify-wasi-builds.mjs'])
+  expect('node experiments/linux-wasm/kernel-step-gate.mjs',
+    ['experiments/linux-wasm/kernel-step.mjs', 'vendor/chronolog/PIN.json'], true)
+  expect('node --max-old-space-size=3072 --expose-gc experiments/linux-reentry/kernel-reentry-reducer.mjs',
+    ['experiments/linux-reentry/kernel-reentry-topic.mjs', 'vendor/chronolog/PIN.json'], true)
 }
 
-if (import.meta.main) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const root = resolve(import.meta.dirname, '..')
   const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' }).split('\0')
   checkInventory(files)

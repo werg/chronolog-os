@@ -2,6 +2,7 @@
 // Node normally accepts skipped tests and treats an empty file as a pass.
 // Use the runner's structured events so test stdout cannot impersonate results.
 import { run } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { resolve, relative } from 'node:path'
 import { groups } from './verification-inventory.mjs'
 
@@ -23,7 +24,7 @@ export async function checkTests(paths, { testNamePatterns, cwd = process.cwd(),
       const reason = data.details.error?.cause ?? data.details.error ?? data.skip ?? data.todo
       if (!quiet) console.error('FAILED', label, reason)
       failures.push({ name: data.name, file, reason })
-    } else if (data.details.type === 'test' && !(data.name === file && !data.entryFile)) {
+    } else if (data.details.type === 'test' && !(resolve(cwd, data.name) === file && !data.entryFile)) {
       seen.add(file)
       if (!quiet) console.log('PASS', label)
     }
@@ -35,7 +36,7 @@ export async function checkTests(paths, { testNamePatterns, cwd = process.cwd(),
   return { failures, empty, summary, ok: summary.success && !failures.length && !empty.length }
 }
 
-if (import.meta.main) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let files = process.argv.slice(2)
   if (files[0] === '--group') {
     if (files.length !== 2 || !Object.hasOwn(groups, files[1])) throw new Error('Expected one known test group')
