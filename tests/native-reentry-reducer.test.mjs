@@ -145,7 +145,7 @@ async function issue(app, operationId, command, input, outcome = 'accepted') {
   const op = await app.submit({ operationId, attest: true, updates: [{ topic, command, input }] })
   await app.sync()
   const result = await op.finalized({ signal: AbortSignal.timeout(10_000) })
-  assert.equal(result.outcome, outcome, JSON.stringify(result))
+  assert.equal(result.outcome, outcome, operationId + ' settlement ' + JSON.stringify(result))
   return app.query(topic, null)
 }
 
@@ -154,10 +154,10 @@ test('a cancellation at the live cut fences stale workers and produces no comple
   try {
     const first = await issue(app, 'start', 'resume', { predecessor: at(0) })
     assert.equal(first.sequence, 1)
-    assert.equal(first.completion, undefined)
+    assert.equal(first.completion, undefined, 'unfinished prefix emitted a receipt')
     await issue(app, 'late-cancel', 'cancel', { predecessor: at(0) }, 'rejected')
     const cancelled = await issue(app, 'stop', 'cancel', { predecessor: at(1) })
-    assert.equal(cancelled.status, 'cancelled')
+    assert.equal(cancelled.status, 'cancelled', 'cancellation did not fence worker')
     assert.equal(cancelled.stateRef, first.stateRef)
     assert.deepEqual(await issue(app, 'late-work', 'resume', { predecessor: at(1), through: 3 }, 'rejected'), cancelled)
     assert.equal(cancelled.completion, undefined)
@@ -177,7 +177,7 @@ test('a completed prefix has one settled receipt across retries, lost replies an
     assert.equal(output.sequence, 3)
     const { id: effectId, payload } = output.completion
     assert.equal(payload.logId, app.logId)
-    assert.equal(payload.stateRef, output.stateRef)
+    assert.equal(payload.stateRef, output.stateRef, 'receipt names wrong successor')
     assert.deepEqual(await issue(app, 'competing-result', 'resume', { predecessor: at(1), through: 3 }, 'rejected'), output)
     assert.equal((await app.effects().release(effectId)).kind, 'pending')
     const request = { effectId, destination, payloadDigest: effectPayloadDigest(payload) }
