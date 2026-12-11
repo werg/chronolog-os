@@ -41,6 +41,7 @@ export {
 
 export const SHELL_WASM_PATH = resolve(import.meta.dirname, '..', 'artifacts', 'chronolog-shell.wasm')
 const OS_TOPIC_PATH = resolve(import.meta.dirname, 'os-topic.mjs')
+const ACCOUNTS_PATH = resolve(import.meta.dirname, 'accounts.mjs')
 
 const installed = new WeakMap()
 
@@ -57,6 +58,7 @@ export async function installOsHost(cas, { packages = null, shellWasmBytes = nul
   const promise = installOsHostFromBytes(cas, {
     shellWasmBytes: shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH)),
     osTopicSource: readFileSync(OS_TOPIC_PATH, 'utf8'),
+    accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
     packages, exceptions, maxFuel, maxMemoryBytes,
   })
   if (useCache) installed.set(cas, promise)
@@ -72,6 +74,7 @@ export async function createOs(app, {
   drive = 'vfs',
   owners = null,
   claimedAccounts = false,
+  anonymousNames = 'generated',
   packages = null,
   shellWasmBytes = null,
   exceptions,
@@ -84,7 +87,7 @@ export async function createOs(app, {
     topic,
     module,
     imports,
-    config: osTopicConfig(descriptor, { owners, claimedAccounts, maxFuel }),
+    config: osTopicConfig(descriptor, { owners, claimedAccounts, anonymousNames, maxFuel }),
     initialState: osTopicState({ drive }),
   })
   if (!bound.ok) throw new Error(`OS_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)

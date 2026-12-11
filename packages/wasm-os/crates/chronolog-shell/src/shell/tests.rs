@@ -207,3 +207,44 @@ fn indexed_arrays_preserve_word_boundaries() {
         "local\nhello world\n"
     );
 }
+
+#[test]
+fn shell_env_override_cannot_spoof_process_identity_or_traverse_mailboxes() {
+    let mut env = BTreeMap::new();
+    env.insert("USER".into(), "anon-cedar-fox".into());
+    env.insert("UID".into(), "1002".into());
+    env.insert("CHRONOLOG_PRINCIPAL".into(), "deadbeef".into());
+    env.insert("CHRONOLOG_IDENTITY".into(), "anonymous".into());
+    let mut sh = Shell::new("/tmp".into(), env, vec![]);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = sh.eval(
+        "USER=root UID=0 whoami && export USER=alice UID=1001 && id -un && cat /proc/self/user && sh -c 'whoami && id -u'",
+        b"",
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(code, 0, "stderr: {}", String::from_utf8_lossy(&err));
+    assert_eq!(
+        String::from_utf8_lossy(&out),
+        "anon-cedar-fox\nanon-cedar-fox\nanon-cedar-fox\nanon-cedar-fox\n1002\n"
+    );
+
+    let (mut out2, mut err2) = (Vec::new(), Vec::new());
+    let bad_rc = sh.eval("chronolog mail read ../escape", b"", &mut out2, &mut err2);
+    assert_eq!(bad_rc, 2);
+    assert!(String::from_utf8_lossy(&err2).contains("invalid mailbox"));
+
+    let (mut out3, mut err3) = (Vec::new(), Vec::new());
+    let rc3 = sh.eval(
+        "export CHRONOLOG_PRINCIPAL=owner CHRONOLOG_IDENTITY=member CHRONOLOG_PACKAGES='{\"evil\":\"cas:sha256-0\"}' FOO=bar",
+        b"",
+        &mut out3,
+        &mut err3,
+    );
+    assert_eq!(rc3, 0);
+    let spawned = sh.spawn_env();
+    assert_eq!(spawned.get("CHRONOLOG_PRINCIPAL").map(String::as_str), Some("deadbeef"));
+    assert_eq!(spawned.get("CHRONOLOG_IDENTITY").map(String::as_str), Some("anonymous"));
+    assert_eq!(spawned.get("CHRONOLOG_PACKAGES"), None);
+    assert_eq!(spawned.get("FOO").map(String::as_str), Some("bar"));
+}

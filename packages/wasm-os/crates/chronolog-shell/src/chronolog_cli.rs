@@ -13,6 +13,7 @@
 //!   chronolog proc [ps|list|describe] [--topic <procs>]
 //!   chronolog utc
 
+use crate::shell::ProcessIdentity;
 use chronolog_proc_sdk as sdk;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -23,6 +24,7 @@ pub fn run(
     args: &[String],
     cwd: &str,
     env: &BTreeMap<String, String>,
+    identity: &ProcessIdentity,
     stdin: &[u8],
     stdout: &mut Vec<u8>,
     stderr: &mut Vec<u8>,
@@ -42,9 +44,9 @@ pub fn run(
         "cas" => cmd_cas(&args[1..], stdin, stdout, stderr),
         "pkg" => cmd_pkg(&args[1..], env, stdout, stderr),
         "env" => cmd_env(&args[1..], cwd, env, stdout),
-        "proc" => cmd_proc(&args[1..], env, stdout, stderr),
-        "mail" => cmd_mail(&args[1..], env, stdout, stderr),
-        "sudo" => cmd_sudo(&args[1..], cwd, env, stdout, stderr),
+        "proc" => cmd_proc(&args[1..], identity, stdout, stderr),
+        "mail" => cmd_mail(&args[1..], identity, stdout, stderr),
+        "sudo" => cmd_sudo(&args[1..], cwd, identity, stdout, stderr),
         "preview" => match stage_preview(&args[1..], cwd, env) {
             Ok(url) => {
                 let _ = writeln!(stdout, "{url}");
@@ -506,7 +508,7 @@ fn cmd_env(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &
     0
 }
 
-fn cmd_proc(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+fn cmd_proc(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     let mut topic = "procs".to_string();
     let mut pos = Vec::new();
     let mut i = 0;
@@ -540,7 +542,9 @@ fn cmd_proc(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8
             "topic": topic,
             "op": sub,
             "pid": pid,
-            "from": env.get("USER").map(String::as_str).unwrap_or("chronolog"),
+            "from": identity.user,
+            "fromPrincipal": identity.principal,
+            "fromIdentity": identity.kind,
             "payload": payload,
         });
         let bus_file = format!("{bus_dir}/{pid}.ndjson");
@@ -577,8 +581,19 @@ fn cmd_proc(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8
     }
 }
 
-fn cmd_mail(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let me = env.get("USER").map(String::as_str).unwrap_or("chronolog");
+fn valid_mailbox_user(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+// Mail writes to the shared VFS using the immutable OS-assigned identity captured at process
+// startup (never mutable shell $USER). Host consumers auditing provenance should also inspect
+// the VFS entry's cryptographic writer metadata.
+fn cmd_mail(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let me = identity.user.as_str();
     let sub = args.first().map(String::as_str).unwrap_or("read");
     let mail_dir = "/mnt/var/mail";
     match sub {
@@ -587,7 +602,7 @@ fn cmd_mail(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8
                 let _ = writeln!(stderr, "usage: chronolog mail send <user> <message...>");
                 return 2;
             };
-            if !to.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
+            if !valid_mailbox_user(to) {
                 let _ = writeln!(stderr, "chronolog mail: invalid recipient: {to}");
                 return 2;
             }
@@ -598,7 +613,12 @@ fn cmd_mail(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8
             }
             let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             let mbox = format!("{mail_dir}/{to}.mbox");
-            let entry = format!("From {me} {secs}\n{body}\n\n");
+            let mut entry = format!("From {me} {secs}\n");
+            if let Some(principal) = identity.principal.as_deref() {
+                entry.push_str(&format!("X-Chronolog-Principal: {principal}\n"));
+            }
+            entry.push_str(&format!("X-Chronolog-Identity: {}\n", identity.kind));
+            entry.push_str(&format!("{body}\n\n"));
             match std::fs::OpenOptions::new().create(true).append(true).open(&mbox)
                 .and_then(|mut f| f.write_all(entry.as_bytes()))
             {
@@ -614,6 +634,10 @@ fn cmd_mail(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8
         }
         "read" | "list" => {
             let target = args.get(1).map(String::as_str).unwrap_or(me);
+            if !valid_mailbox_user(target) {
+                let _ = writeln!(stderr, "chronolog mail: invalid mailbox: {target}");
+                return 2;
+            }
             let mbox = format!("{mail_dir}/{target}.mbox");
             match std::fs::read_to_string(&mbox) {
                 Ok(text) => {
@@ -633,12 +657,15 @@ fn cmd_mail(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8
     }
 }
 
-fn cmd_sudo(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+// Stage a sudo approval request using the immutable OS-assigned identity captured at process
+// startup (never mutable shell $USER). The host approver must independently authorize the
+// request and verify the VFS entry's cryptographic author (`createdBy`/`updatedBy`).
+fn cmd_sudo(args: &[String], cwd: &str, identity: &ProcessIdentity, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
     if args.is_empty() {
         let _ = writeln!(stderr, "usage: chronolog sudo <command...>");
         return 2;
     }
-    let user = env.get("USER").map(String::as_str).unwrap_or("chronolog");
+    let user = identity.user.as_str();
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let spool = "/mnt/var/spool/sudo";
     if let Err(e) = std::fs::create_dir_all(spool) {
@@ -651,6 +678,9 @@ fn cmd_sudo(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: 
         "format": "chronolog-sudo-request/v1",
         "id": id,
         "requestedBy": user,
+        "requestedByUid": identity.uid,
+        "requestedByPrincipal": identity.principal,
+        "requestedByIdentity": identity.kind,
         "cwd": cwd,
         "argv": args,
         "requestedAt": secs,

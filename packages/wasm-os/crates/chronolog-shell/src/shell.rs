@@ -22,10 +22,36 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 
+#[derive(Clone, Debug)]
+pub struct ProcessIdentity {
+    pub user: String,
+    pub uid: String,
+    pub principal: Option<String>,
+    pub kind: String,
+    pub accounts_json: Option<String>,
+}
+
+impl ProcessIdentity {
+    pub fn from_env(env: &BTreeMap<String, String>) -> Self {
+        Self {
+            user: env.get("USER").cloned().unwrap_or_else(|| "chronolog".into()),
+            uid: env.get("UID").cloned().unwrap_or_else(|| "1001".into()),
+            principal: env.get("CHRONOLOG_PRINCIPAL").cloned().filter(|s| !s.is_empty()),
+            kind: env
+                .get("CHRONOLOG_IDENTITY")
+                .cloned()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "member".into()),
+            accounts_json: env.get("CHRONOLOG_ACCOUNTS").cloned().filter(|s| !s.is_empty()),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Shell {
     pub cwd: String,
     pub env: BTreeMap<String, String>,
+    pub identity: ProcessIdentity,
     pub pos_args: Vec<String>,
     pub functions: BTreeMap<String, Vec<Token>>,
     pub local_scopes: Vec<BTreeMap<String, Option<String>>>,
@@ -41,19 +67,23 @@ pub struct Shell {
     interrupt_trap: Option<String>,
     arrays: BTreeMap<String, BTreeMap<usize, String>>,
     dynamic_packages: BTreeMap<String, String>,
+    dynamic_packages_raw: Option<String>,
     pub exit_requested: Option<i32>,
     pub return_requested: Option<i32>,
 }
 
 impl Shell {
     pub fn new(cwd: String, env: BTreeMap<String, String>, pos_args: Vec<String>) -> Self {
-        let dynamic_packages = env
-            .get("CHRONOLOG_PACKAGES")
+        let identity = ProcessIdentity::from_env(&env);
+        let dynamic_packages_raw = env.get("CHRONOLOG_PACKAGES").cloned().filter(|s| !s.is_empty());
+        let dynamic_packages = dynamic_packages_raw
+            .as_deref()
             .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
             .unwrap_or_default();
         Self {
             cwd,
             env,
+            identity,
             pos_args,
             functions: BTreeMap::new(),
             local_scopes: Vec::new(),
@@ -69,9 +99,30 @@ impl Shell {
             interrupt_trap: None,
             arrays: BTreeMap::new(),
             dynamic_packages,
+            dynamic_packages_raw,
             exit_requested: None,
             return_requested: None,
         }
+    }
+
+    /// Child environment for `/pkg/*` invocations: keeps user shell exports while restoring
+    /// immutable OS-assigned Chronolog provenance and package-map variables from startup.
+    pub fn spawn_env(&self) -> BTreeMap<String, String> {
+        let mut child = self.env.clone();
+        child.insert("CHRONOLOG_IDENTITY".into(), self.identity.kind.clone());
+        match self.identity.principal.as_deref() {
+            Some(p) => { child.insert("CHRONOLOG_PRINCIPAL".into(), p.into()); }
+            None => { child.remove("CHRONOLOG_PRINCIPAL"); }
+        }
+        match self.identity.accounts_json.as_deref() {
+            Some(a) => { child.insert("CHRONOLOG_ACCOUNTS".into(), a.into()); }
+            None => { child.remove("CHRONOLOG_ACCOUNTS"); }
+        }
+        match self.dynamic_packages_raw.as_deref() {
+            Some(p) => { child.insert("CHRONOLOG_PACKAGES".into(), p.into()); }
+            None => { child.remove("CHRONOLOG_PACKAGES"); }
+        }
+        child
     }
 
     pub fn eval(&mut self, script: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
@@ -622,7 +673,7 @@ impl Shell {
                 Cow::Borrowed(&[][..])
             } else {
                 let abs = coreutils::resolve_path(&self.cwd, in_file);
-                if let Some(v) = coreutils::read_virtual_file(&abs, &self.cwd, &self.env) {
+                if let Some(v) = coreutils::read_virtual_file(&abs, &self.cwd, &self.env, &self.identity) {
                     Cow::Owned(v)
                 } else {
                     match fs::read(&abs) {
@@ -864,6 +915,9 @@ impl Shell {
             "sh" | "bash" => {
                 if args.first().map(String::as_str) == Some("-c") && args.len() >= 2 {
                     let mut sub = Self::new(self.cwd.clone(), self.env.clone(), args.get(3..).unwrap_or_default().to_vec());
+                    sub.identity = self.identity.clone();
+                    sub.dynamic_packages = self.dynamic_packages.clone();
+                    sub.dynamic_packages_raw = self.dynamic_packages_raw.clone();
                     sub.arg0 = args.get(2).cloned().unwrap_or_else(|| cmd.into());
                     return sub.run_script(&args[1], &stdin[self.input_offset..], stdout, stderr);
                 }
@@ -872,6 +926,9 @@ impl Shell {
                     match fs::read_to_string(&abs) {
                         Ok(src) => {
                             let mut sub = Self::new(self.cwd.clone(), self.env.clone(), args[1..].to_vec());
+                            sub.identity = self.identity.clone();
+                            sub.dynamic_packages = self.dynamic_packages.clone();
+                            sub.dynamic_packages_raw = self.dynamic_packages_raw.clone();
                             sub.arg0 = script_path.clone();
                             return sub.run_script(&src, &stdin[self.input_offset..], stdout, stderr);
                         }
@@ -910,7 +967,7 @@ impl Shell {
         let stdin = stdin.get(self.input_offset..).unwrap_or_default();
         // 2. Native Chronolog CLI & CAS-native Git
         if cmd == "chronolog" {
-            return chronolog_cli::run(args, &self.cwd, &self.env, stdin, stdout, stderr);
+            return chronolog_cli::run(args, &self.cwd, &self.env, &self.identity, stdin, stdout, stderr);
         }
         if cmd == "git" {
             return git::run(args, &self.cwd, &self.env, stdin, stdout, stderr);
@@ -924,10 +981,11 @@ impl Shell {
             let mut full_args = Vec::with_capacity(args.len() + 1);
             full_args.push(pkg_name.to_string());
             full_args.extend_from_slice(args);
+            let child_env = self.spawn_env();
             let spawn_res = if let Some(prog_ref) = dynamic_ref {
-                sdk::spawn_program(&prog_ref, &full_args, &self.env, &self.cwd, stdin)
+                sdk::spawn_program(&prog_ref, &full_args, &child_env, &self.cwd, stdin)
             } else {
-                sdk::spawn_package(pkg_name, &full_args, &self.env, &self.cwd, stdin)
+                sdk::spawn_package(pkg_name, &full_args, &child_env, &self.cwd, stdin)
             };
             return match spawn_res {
                 Ok(res) => {
@@ -947,7 +1005,7 @@ impl Shell {
         }
 
         // 3. In-process POSIX coreutils
-        if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &self.env, stdin, stdout, stderr) {
+        if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &self.env, &self.identity, stdin, stdout, stderr) {
             return rc;
         }
 

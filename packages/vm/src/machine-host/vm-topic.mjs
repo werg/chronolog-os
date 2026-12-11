@@ -66,11 +66,18 @@
 
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
+import {
+  claimAccount,
+  guestPrincipal as resolveGuestPrincipal,
+  isAdmin,
+  mayWrite,
+  resolveAccountForRun,
+  signerPrincipal as resolveSignerPrincipal,
+} from './accounts.mjs'
 
 /** The principal a Linux user records for an id: the id when Linux can store it, else its hash. */
 export function guestPrincipal(id) {
-  const text = String(id)
-  return /^[A-Za-z0-9_.-]{1,128}$/u.test(text) ? text : `sha256-${sha256(text)}`
+  return resolveGuestPrincipal(id, sha256)
 }
 
 export const VM_TOPIC_FORMAT = 'chronolog-vm/v2'
@@ -80,7 +87,6 @@ const DEFAULT_MAX_CYCLES = 20_000_000_000
 const SESSION_RE = /^[A-Za-z0-9_.-]{1,64}$/u
 const WRITE_TOPIC_RE = /^(?:db|source)(\/[A-Za-z0-9_.-]+)?$/u
 const MAX_WRITES = 16
-const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/u
 /** Names the image's own accounts and groups hold (Alpine's, and execd's shared group). */
 const SYSTEM_NAMES = new Set(['root', 'bin', 'daemon', 'adm', 'lp', 'sync', 'shutdown', 'halt', 'mail', 'news', 'uucp', 'operator', 'man', 'postmaster', 'cron', 'ftp', 'sshd', 'at', 'squid', 'xfs', 'games', 'cyrus', 'vpopmail', 'ntp', 'smmsp', 'guest', 'nobody', 'chronolog', 'messagebus', 'polkitd', 'www-data', 'nginx', 'postgres', 'redis', 'git'])
 
@@ -89,43 +95,7 @@ const isStringMap = v => !!v && typeof v === 'object' && !Array.isArray(v) && Ob
 
 /** The principal of the Linux user a fact's signer runs as (see the module doc). */
 export function signerPrincipal(tx) {
-  return guestPrincipal(typeof tx.account === 'string' && tx.account !== '' ? tx.account : tx.author)
-}
-
-/** Whether the fact's signer administers the log (a binding without a role check: everyone). */
-const isAdmin = (tx, ctx) => typeof ctx?.can !== 'function' || ctx.can('administrator', tx.author) === true
-
-/** Whether the binding lets this fact's signer write (`config.owners`; absent: everyone). */
-function mayWrite(tx, ctx) {
-  const owners = ctx.config?.owners
-  if (owners === undefined) return true
-  if (!Array.isArray(owners)) return false
-  const key = String(tx.author).toLowerCase()
-  return owners.some(o => !!o && typeof o === 'object' &&
-    ((typeof o.account === 'string' && typeof tx.account === 'string' && o.account === tx.account) ||
-     (typeof o.key === 'string' && o.key.toLowerCase() === key)))
-}
-
-const isUserName = name => typeof name === 'string' && USER_RE.test(name) && !SYSTEM_NAMES.has(name)
-const userTaken = (accounts, name) => Object.values(accounts).some(a => a.user === name)
-
-/** `accounts` with a user for `principal` named `name`, or a refusal code. */
-function addAccount(state, principal, name) {
-  if (state.accounts[principal] !== undefined) return 'vm:already_has_account'
-  if (!isUserName(name)) return 'vm:invalid_name'
-  if (userTaken(state.accounts, name)) return 'vm:name_taken'
-  return { accounts: { ...state.accounts, [principal]: { user: name, uid: state.nextUid } }, nextUid: state.nextUid + 1 }
-}
-
-/** The first free user name after `suggested` (`name2`, `name3`...; `user` when it is no login name). */
-function freeName(accounts, suggested) {
-  const base = isUserName(suggested) ? suggested : 'user'
-  if (!userTaken(accounts, base)) return base
-  for (let n = 2; ; n++) {
-    const suffix = String(n)
-    const candidate = base.slice(0, 32 - suffix.length) + suffix
-    if (!userTaken(accounts, candidate)) return candidate
-  }
+  return resolveSignerPrincipal(tx, sha256)
 }
 
 /** The command as the machine runs it: only the fields a member may choose. */
@@ -178,13 +148,9 @@ function run(state, input, tx, ctx) {
   const principal = signerPrincipal(tx)
   if (current !== null && current.owner !== undefined && current.owner !== principal) return { ok: false, code: 'vm:not_your_session' }
   const shared = sharedAccounts(ctx)
-  let { accounts, nextUid } = shared ?? state
-  if (accounts[principal] === undefined) {
-    if (shared !== null || ctx.config?.accounts === 'claimed') return { ok: false, code: 'vm:no_account' }
-    const added = addAccount(state, principal, freeName(accounts, input.command.name))
-    ;({ accounts, nextUid } = added)
-  }
-  const account = accounts[principal]
+  const resolved = resolveAccountForRun(state, tx, ctx, input.command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'vm', sha256, shared })
+  if (!resolved.ok) return { ok: false, code: resolved.code }
+  const { accounts, nextUid, account } = resolved
   const maxCycles = Number.isSafeInteger(input.maxCycles) && input.maxCycles > 0 ? Math.min(input.maxCycles, DEFAULT_MAX_CYCLES) : DEFAULT_MAX_CYCLES
   const out = derive({
     fn,
@@ -282,9 +248,9 @@ export default {
     }
     if (action === 'account') {
       if (ctx.config?.accountsFrom !== undefined) return { ok: false, code: 'vm:accounts_elsewhere' }
-      const added = addAccount(state, signerPrincipal(tx), input.name)
-      if (typeof added === 'string') return { ok: false, code: added }
-      return { ok: true, state: { ...state, ...added, driveOutput: null, staged: null } }
+      const claimed = claimAccount(state, tx, ctx, input.name, { systemNames: SYSTEM_NAMES, codePrefix: 'vm', sha256 })
+      if (!claimed.ok) return { ok: false, code: claimed.code }
+      return { ok: true, state: { ...state, accounts: claimed.accounts, nextUid: claimed.nextUid, driveOutput: null, staged: null } }
     }
     if (action === 'image') {
       if (!isAdmin(tx, ctx)) return { ok: false, code: 'vm:admin_only' }

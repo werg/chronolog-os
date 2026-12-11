@@ -19,6 +19,14 @@
 
 import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
+import {
+  claimAccount,
+  identityKind,
+  isAdmin,
+  mayWrite,
+  resolveAccountForRun,
+  signerPrincipal as resolveSignerPrincipal,
+} from './accounts.mjs'
 
 export const OS_TOPIC_FORMAT = 'chronolog-os/v1'
 export const TOOL_CONTRACT_FORMAT = 'chronolog-tool/v1'
@@ -30,10 +38,9 @@ const WRITE_TOPIC_RE = /^(?:db|source|procs)(\/[A-Za-z0-9_.-]+)?$/u
 const CUSTOM_WRITE_TOPIC_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}(?:\/[A-Za-z0-9_.-]{1,64})*$/u
 const FORBIDDEN_WRITE_TOPIC = t => t === 'vfs' || t === 'effects' || t.startsWith('os/') || t.startsWith('vm/')
 const MAX_WRITES = 16
-const USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/u
 const PKG_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/u
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
-const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_ACCOUNTS'])
+const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL', 'CHRONOLOG_IDENTITY'])
 const isMount = name => typeof name === 'string' && PKG_NAME_RE.test(name) &&
   name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
 const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -51,41 +58,7 @@ function sanitizeCallerEnv(raw) {
 }
 
 export function signerPrincipal(tx) {
-  const id = typeof tx.account === 'string' && tx.account !== '' ? tx.account : tx.author
-  const text = String(id)
-  return /^[A-Za-z0-9_.-]{1,128}$/u.test(text) ? text : `sha256-${sha256(text)}`
-}
-
-const isAdmin = (tx, ctx) => typeof ctx?.can !== 'function' || ctx.can('administrator', tx.author) === true
-
-function mayWrite(tx, ctx) {
-  const owners = ctx.config?.owners
-  if (owners === undefined) return true
-  if (!Array.isArray(owners)) return false
-  const key = String(tx.author).toLowerCase()
-  return owners.some(o => !!o && typeof o === 'object' &&
-    ((typeof o.account === 'string' && typeof tx.account === 'string' && o.account === tx.account) ||
-     (typeof o.key === 'string' && o.key.toLowerCase() === key)))
-}
-
-const isUserName = name => typeof name === 'string' && USER_RE.test(name) && !SYSTEM_NAMES.has(name)
-const userTaken = (accounts, name) => Object.values(accounts).some(a => a.user === name)
-
-function addAccount(state, principal, name) {
-  if (state.accounts[principal] !== undefined) return 'os:already_has_account'
-  if (!isUserName(name)) return 'os:invalid_name'
-  if (userTaken(state.accounts, name)) return 'os:name_taken'
-  return { accounts: { ...state.accounts, [principal]: { user: name, uid: state.nextUid } }, nextUid: state.nextUid + 1 }
-}
-
-function freeName(accounts, suggested) {
-  const base = isUserName(suggested) ? suggested : 'user'
-  if (!userTaken(accounts, base)) return base
-  for (let n = 2; ; n++) {
-    const suffix = String(n)
-    const candidate = base.slice(0, 32 - suffix.length) + suffix
-    if (!userTaken(accounts, candidate)) return candidate
-  }
+  return resolveSignerPrincipal(tx, sha256)
 }
 
 function descriptorOf(ctx) {
@@ -195,14 +168,9 @@ function runCommand(state, input, tx, ctx) {
   if (writes === null) return { ok: false, code: 'os:invalid_writes' }
   if (allowCustomWrites && writes.some(t => !state.policy.writes.includes(t))) return { ok: false, code: 'os:write_denied' }
 
-  const principal = signerPrincipal(tx)
-  let { accounts, nextUid } = state
-  if (accounts[principal] === undefined) {
-    if (ctx.config?.accounts === 'claimed') return { ok: false, code: 'os:no_account' }
-    const added = addAccount(state, principal, freeName(accounts, command.name))
-    ;({ accounts, nextUid } = added)
-  }
-  const account = accounts[principal]
+  const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
+  if (!resolved.ok) return { ok: false, code: resolved.code }
+  const { principal, accounts, nextUid, account } = resolved
 
   const pkgRefs = {}
   for (const [k, v] of Object.entries(state.packages || {})) {
@@ -229,6 +197,8 @@ function runCommand(state, input, tx, ctx) {
         USER: account.user,
         UID: String(account.uid),
         HOME: `/mnt/home/${account.user}`,
+        CHRONOLOG_PRINCIPAL: principal,
+        CHRONOLOG_IDENTITY: identityKind(tx),
         PWD: cwd,
         PATH: '/pkg',
         ...(accountsList && accountsList.length > 0 ? { CHRONOLOG_ACCOUNTS: JSON.stringify(accountsList) } : {}),
@@ -302,13 +272,13 @@ export default {
     if (tx.intent === 'applyEnv') return applyEnvironment(state, input, tx, ctx)
 
     if (tx.intent === 'account') {
-      const added = addAccount(state, signerPrincipal(tx), input.name)
-      if (typeof added === 'string') return { ok: false, code: added }
+      const claimed = claimAccount(state, tx, ctx, input.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
+      if (!claimed.ok) return { ok: false, code: claimed.code }
       const driveOutput = {
         opId: tx.opId,
-        commands: [{ command: 'mkdir', arguments: { path: `/home/${input.name}`, recursive: true } }],
+        commands: [{ command: 'mkdir', arguments: { path: `/home/${claimed.user}`, recursive: true } }],
       }
-      return { ok: true, state: { ...state, ...added, driveOutput, staged: null } }
+      return { ok: true, state: { ...state, accounts: claimed.accounts, nextUid: claimed.nextUid, driveOutput, staged: null } }
     }
 
     if (tx.intent === 'installPackage') {
