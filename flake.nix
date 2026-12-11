@@ -73,7 +73,7 @@
           doCheck = true;
           checkPhase = ''
             cargo test --locked --offline --manifest-path packages/wasm-os/Cargo.toml \
-              -p chronolog-shell -p chronolog-wat -p chronolog-jq
+              -p chronolog-proc-sdk -p chronolog-shell -p chronolog-wat -p chronolog-jq
           '';
           installPhase = ''
             mkdir -p "$out/share/chronolog" "$out/interactive"
@@ -100,5 +100,39 @@
         inherit (self.packages.${system}) c-tools specialty dot cc wcc;
         commands = self.packages.${system}.default;
       });
+      devShells = forEach (system:
+        let
+          pkgs = forSystem system;
+          spec = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain;
+          rust = pkgs.rust-bin.stable.${spec.channel}.default.override {
+            targets = spec.targets;
+          };
+          zigTarball = import ./packages/wasm-os/zig-toolchain.nix { inherit pkgs; };
+          zigPinned = pkgs.runCommand "zig-0.14.1" { nativeBuildInputs = [ pkgs.xz ]; } ''
+            mkdir -p "$out/lib/zig" "$out/bin"
+            tar -xJf ${zigTarball} -C "$out/lib/zig" --strip-components=1
+            ln -s "$out/lib/zig/zig" "$out/bin/zig"
+          '';
+        in {
+          default = pkgs.mkShell {
+            packages = [
+              rust
+              zigPinned
+              pkgs.nodejs_24
+              pkgs.python313
+              pkgs.git
+              pkgs.unzip
+              pkgs.curl
+              pkgs.pkg-config
+              pkgs.cmake
+              pkgs.gnumake
+              pkgs.bison
+              pkgs.flex
+            ];
+            shellHook = ''
+              export ZIG="${zigPinned}/bin/zig"
+            '';
+          };
+        });
     };
 }

@@ -48,8 +48,8 @@ const installed = new WeakMap()
  * Install `chronolog-shell.wasm`, its `wasi-proc-v3` descriptor, and the `os/<name>` reducer
  * package into `cas`. Optionally pins static `/pkg/<name>` packages into the descriptor.
  */
-export async function installOsHost(cas, { packages = null, shellWasmBytes = null, maxFuel, maxMemoryBytes } = {}) {
-  const useCache = packages === null && shellWasmBytes === null && maxFuel === undefined && maxMemoryBytes === undefined
+export async function installOsHost(cas, { packages = null, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes } = {}) {
+  const useCache = packages === null && shellWasmBytes === null && exceptions === undefined && maxFuel === undefined && maxMemoryBytes === undefined
   if (useCache) {
     const cached = installed.get(cas)
     if (cached !== undefined) return cached
@@ -57,7 +57,7 @@ export async function installOsHost(cas, { packages = null, shellWasmBytes = nul
   const promise = installOsHostFromBytes(cas, {
     shellWasmBytes: shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH)),
     osTopicSource: readFileSync(OS_TOPIC_PATH, 'utf8'),
-    packages, maxFuel, maxMemoryBytes,
+    packages, exceptions, maxFuel, maxMemoryBytes,
   })
   if (useCache) installed.set(cas, promise)
   return promise
@@ -74,10 +74,11 @@ export async function createOs(app, {
   claimedAccounts = false,
   packages = null,
   shellWasmBytes = null,
+  exceptions,
   maxFuel, maxMemoryBytes,
 } = {}) {
   const topic = osTopic(name)
-  const { descriptor, module, imports, shellRef } = await installOsHost(app.cas, { packages, shellWasmBytes, maxFuel, maxMemoryBytes })
+  const { descriptor, module, imports, shellRef } = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes })
   const bound = await app.session.bindTopic({
     domain,
     topic,

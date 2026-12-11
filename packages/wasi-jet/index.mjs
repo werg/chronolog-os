@@ -9,6 +9,7 @@ function adapter(native, stats) {
     const memory = {}
     const fuel = { value: 0n }
     const depth = { value: 0 }
+    const growRefused = { value: 0 }
     function _start() {
       let thrown, result
       function call(module, name, args, buffer, remaining) {
@@ -32,9 +33,10 @@ function adapter(native, stats) {
       if (thrown) throw thrown
       fuel.value = BigInt(result.fuel)
       depth.value = result.depth
+      growRefused.value = result.growRefused ?? 0
       if (result.trapped) throw unsupported()
     }
-    return { exports: { memory, __chronolog_fuel: fuel, __chronolog_depth: depth, _start } }
+    return { exports: { memory, __chronolog_fuel: fuel, __chronolog_depth: depth, __chronolog_grow_refused: growRefused, _start } }
   }
 }
 

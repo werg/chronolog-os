@@ -109,3 +109,25 @@ test('auto discovery registers the starter shell and an explicitly selected WASI
   const disabled = await createAutoJetRegistry({ autoWasiShell: false, wasiProgramHashes: [] })
   assert.ok(!disabled.loaded.some(jet => jet.jetId.startsWith('chronolog-wasmtime-')))
 })
+
+test('Cranelift executes wasm-eh-v1 try_table/throw with exact fuel and depth parity against canonical', {
+  skip: !existsSync(native) && 'Run npm run build --prefix packages/wasi-jet first',
+}, async () => {
+  const { wasmEhGuest } = await import('./wasm-eh-fixture.mjs')
+  const cas = new k.ContentAddressedStore({ store: new k.MemoryBytesStore() })
+  const { hash } = await k.putBlobDag(cas, wasmEhGuest(), 'public')
+  const jetRegistry = new k.JetRegistry({ auditSampleRate: 1 })
+  const [jet] = registerJets(jetRegistry, { programHashes: [hash] })
+  const descriptor = {
+    format: k.WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: k.casRef(hash),
+    exceptions: 'wasm-eh-v1', maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 50_000_000,
+  }
+  const options = { cas, descriptor, inputs: { args: ['eh'] }, context: {}, partition: 'public' }
+  const oracle = await k.executeWasiProcV3(options)
+  assert.equal(oracle.output.stdout, 'EH\n')
+  assert.ok(oracle.output.usage.wasmOps > 0)
+  assert.deepEqual(await k.executeWasiProcV3({ ...options, jetRegistry }), oracle)
+  assert.equal(jetRegistry.diagnostics().audits, 1, 'native execution must not fall back')
+  assert.deepEqual(jetRegistry.diagnostics().divergences, [])
+  assert.equal(jet.stats().instances, 1)
+})

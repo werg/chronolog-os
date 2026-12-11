@@ -51,3 +51,55 @@ test('a private environment cannot export its build into a public package DAG', 
     pkgName: 'test', path: '/mnt/test.wasm', sha256: '0'.repeat(64),
   }), /OS_BUILD_PRIVATE/)
 })
+
+test('install-built admits standardized exceptions only with an explicit OS profile and private tags', async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const identity = createLogIdentity({ accountId: 'builder' })
+  const genesis = await createLog(host, {
+    creator: identity,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'os/eh'], order: 'arrival' }],
+  })
+  const store = new MemoryBytesStore()
+  const open = () => LogApplicationSession.open({
+    genesis, identity, host, store, syncIntervalMs: 0,
+    derive: { policy: { mode: 'execute' }, attest: false },
+  })
+  const app = await open()
+  t.after(() => app.close())
+  await app.sync()
+  const imports = await seedStandardModules(app.cas)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  await app.sync()
+  const exceptions = 'wasm-eh-v1'
+  await createOs(app, { name: 'dev' })
+  await assert.rejects(createOs(app, { name: 'eh', exceptions: 'legacy' }), /OS_EXCEPTIONS_PROFILE_INVALID/)
+  await createOs(app, { name: 'eh', exceptions })
+
+  const { wasmEhGuest } = await import('./wasm-eh-fixture.mjs')
+  async function stage(bytes, file) {
+    const path = '/mnt/' + file
+    const built = await runOnOs(app, { name: 'eh', cmd: 'base64 -d > ' + path, stdin: Buffer.from(bytes).toString('base64') })
+    assert.equal(built.result?.exitCode, 0, built.code ?? built.result?.stderr)
+    return { pkgName: 'caught', path, sha256: createHash('sha256').update(bytes).digest('hex') }
+  }
+  const opts = await stage(wasmEhGuest(), 'caught.wasm')
+  const exported = await stage(wasmEhGuest({ exportTag: true }), 'exported.wasm')
+  const factCount = () => app.history({ topics: ['os/eh'] }).commands.length
+  const before = factCount()
+  await assert.rejects(installOsPackageFromVfs(app, opts), /OS_BUILD_ABI_INVALID/, 'default profile rejects exceptions')
+  await assert.rejects(installOsPackageFromVfs(app, { ...opts, name: 'eh', exceptions: 'legacy' }), /OS_EXCEPTIONS_PROFILE_INVALID/)
+  await assert.rejects(installOsPackageFromVfs(app, { ...exported, name: 'eh', exceptions }), /OS_BUILD_ABI_INVALID/, 'exported tag rejected')
+  assert.equal(factCount(), before)
+  const installed = await installOsPackageFromVfs(app, { ...opts, name: 'eh', exceptions })
+  assert.match(installed.ref, /^cas:sha256-[a-f0-9]{64}$/u)
+  assert.equal(factCount(), before + 1)
+
+  const reopened = await open()
+  t.after(() => reopened.close())
+  await reopened.sync()
+  for (const session of [app, reopened]) {
+    const result = await runOnOs(session, { name: 'eh', cmd: 'caught' })
+    assert.equal(result.result?.exitCode, 0, result.code ?? result.result?.stderr)
+    assert.equal(result.result.stdout, 'EH\n')
+  }
+})

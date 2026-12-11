@@ -13,6 +13,8 @@ import {
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 
+export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
+
 function bytesToBase64(bytes) {
   let bin = ''
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -59,10 +61,13 @@ export function osTopicConfig(descriptor, { owners = null, claimedAccounts = fal
 }
 
 export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSource, packages = null,
-  maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
+  exceptions, maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
   if (!Number.isSafeInteger(maxFuel) || maxFuel < 1 ||
       !Number.isSafeInteger(maxMemoryBytes) || maxMemoryBytes < 65536 || maxMemoryBytes % 65536) {
     throw new Error('OS_INVALID_LIMITS')
+  }
+  if (exceptions !== undefined && exceptions !== WASI_PROC_V3_EXCEPTIONS_V1) {
+    throw new Error('OS_EXCEPTIONS_PROFILE_INVALID')
   }
   const { hash: shellHash } = await putBlobDag(cas, shellWasmBytes, 'public')
   const shellRef = casRef(shellHash)
@@ -71,6 +76,7 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
     profile: WASI_PROC_V3_PROFILE,
     program: shellRef,
     ...(packages !== null && Object.keys(packages).length > 0 ? { packages } : {}),
+    ...(exceptions !== undefined ? { exceptions } : {}),
     queriesLog: true,
     maxMemoryBytes,
     maxFuel,
@@ -109,11 +115,12 @@ export async function createOsFromBytes(app, {
   owners = null,
   claimedAccounts = false,
   packages = null,
+  exceptions,
   maxFuel, maxMemoryBytes,
 } = {}) {
   const topic = osTopic(name)
   const { descriptor, module, imports, shellRef } = await installOsHostFromBytes(app.cas, {
-    shellWasmBytes, osTopicSource, packages, maxFuel, maxMemoryBytes,
+    shellWasmBytes, osTopicSource, packages, exceptions, maxFuel, maxMemoryBytes,
   })
   const bound = await app.session.bindTopic({
     domain,

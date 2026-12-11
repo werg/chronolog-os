@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Host review boundary between guest build products and immutable public tools.
 import { createHash } from 'node:crypto'
+import { instrumentWasmModule } from '@chronolog/peer-session/kernel'
 import { assertMount } from './converge.mjs'
 import { installOsPackage, osTopic } from './os.mjs'
+import { WASI_PROC_V3_EXCEPTIONS_V1 } from './os-browser.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 
 /**
@@ -10,11 +12,14 @@ import { putWasiToolPackage } from './registry.mjs'
  * Package DAGs are public. Refuse private drives before reading any bytes.
  */
 export async function installOsPackageFromVfs(app, {
-  name = 'dev', pkgName, path, sha256, version = '1.0.0',
+  name = 'dev', pkgName, path, sha256, version = '1.0.0', exceptions,
 } = {}) {
   const topic = osTopic(name)
   if (typeof pkgName !== 'string') throw new Error('OS_BUILD_NAME_REQUIRED')
   assertMount(pkgName)
+  if (exceptions !== undefined && exceptions !== WASI_PROC_V3_EXCEPTIONS_V1) {
+    throw new Error('OS_EXCEPTIONS_PROFILE_INVALID')
+  }
   if (typeof path !== 'string' || !path.startsWith('/mnt/') || path.length > 512 ||
       /[\\\u0000-\u001f]/u.test(path) || path.slice(5).split('/').some(p => !p || p === '.' || p === '..')) {
     throw new Error('OS_BUILD_PATH_INVALID')
@@ -52,7 +57,17 @@ export async function installOsPackageFromVfs(app, {
   const exports = WebAssembly.Module.exports(mod)
   if (!exports.some(e => e.name === '_start' && e.kind === 'function') ||
       !exports.some(e => e.name === 'memory' && e.kind === 'memory') ||
+      exports.some(e => e.kind === 'tag') ||
       WebAssembly.Module.imports(mod).some(i => i.module !== 'wasi_snapshot_preview1' || i.kind !== 'function')) {
+    throw new Error('OS_BUILD_ABI_INVALID')
+  }
+  try {
+    instrumentWasmModule(bytes, {
+      allowWasiImports: true,
+      allowExceptions: exceptions === WASI_PROC_V3_EXCEPTIONS_V1,
+      memoryMaxBytes: 64 * 1024 * 1024,
+    })
+  } catch {
     throw new Error('OS_BUILD_ABI_INVALID')
   }
   const { ref } = await putWasiToolPackage(app.cas, { name: pkgName, version, wasmBytes: bytes })

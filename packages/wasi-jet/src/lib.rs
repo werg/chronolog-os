@@ -15,11 +15,13 @@ use wasmtime::{
 
 const FUEL: &str = "__chronolog_fuel";
 const DEPTH: &str = "__chronolog_depth";
+const GROW_REFUSED: &str = "__chronolog_grow_refused";
 // Only a trusted operator can select this directory at process startup.
 // Never deserialize native bytes from a log, CAS, guest path or shared mirror.
 static ENGINE: LazyLock<Result<(Engine, Option<DiskCache>)>> = LazyLock::new(|| {
     let mut config = Config::new();
     config.cranelift_nan_canonicalization(true);
+    config.wasm_exceptions(true);
     let cache = match std::env::var_os("CHRONOLOG_WASI_CACHE_DIR") {
         Some(value) => {
             let path = std::path::PathBuf::from(value);
@@ -147,6 +149,7 @@ fn invoke(
 pub struct Execution {
     pub fuel: i64,
     pub depth: i32,
+    pub grow_refused: i32,
     pub trapped: bool,
     pub cache_hit: bool,
 }
@@ -180,13 +183,22 @@ fn execute(bytes: &[u8], fuel: i64, host: Host) -> Result<Execution> {
     let instance = Instance::new(&mut store, &module, &imports)?;
     let fuel_global = instance.get_global(&mut store, FUEL).ok_or_else(missing)?;
     let depth = instance.get_global(&mut store, DEPTH).ok_or_else(missing)?;
+    let grow_refused_global = instance.get_global(&mut store, GROW_REFUSED);
     fuel_global.set(&mut store, Val::I64(fuel))?;
     depth.set(&mut store, Val::I32(0))?;
+    if let Some(g) = &grow_refused_global {
+        g.set(&mut store, Val::I32(0))?;
+    }
     let start = instance.get_typed_func::<(), ()>(&mut store, "_start")?;
     let trapped = start.call(&mut store, ()).is_err();
+    let grow_refused = match grow_refused_global {
+        Some(g) => g.get(&mut store).i32().ok_or_else(missing)?,
+        None => 0,
+    };
     Ok(Execution {
         fuel: fuel_global.get(&mut store).i64().ok_or_else(missing)?,
         depth: depth.get(&mut store).i32().ok_or_else(missing)?,
+        grow_refused,
         trapped,
         cache_hit,
     })
@@ -195,5 +207,5 @@ fn execute(bytes: &[u8], fuel: i64, host: Host) -> Result<Execution> {
 #[napi]
 pub fn run(env: Env, bytes: Buffer, fuel: i64, callback: JsFunction) -> napi::Result<Execution> {
     execute(&bytes, fuel, Host { env, callback })
-        .map_err(|e| napi::Error::from_reason(e.to_string()))
+        .map_err(|e| napi::Error::from_reason(format!("{e:#}")))
 }
