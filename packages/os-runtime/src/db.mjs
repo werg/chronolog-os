@@ -39,13 +39,6 @@ export function osBuiltins() {
   return builtins
 }
 
-// Both API names share the same lazy runtime across durable and sandbox sessions.
-export const getOsBuiltinRuntime = osBuiltins
-
-export function getSqliteDriver() {
-  return osBuiltins().load('chronolog:sqlite')
-}
-
 /** Bind every topic to its standard module through a `LogSession` that may bind (the log's creator). */
 export async function bindOsTopics(session, cas, topics, { domain = 'os' } = {}) {
   const imports = await seedStandardModules(cas)
@@ -127,19 +120,4 @@ export async function sqlExec(app, { topic = DEFAULT_SQL_TOPIC, statements, sql,
   if (mat.outcome !== 'accepted') throw sqlErrorFrom(mat.rejectionCode ?? 'rejected')
   const state = await app.query(topic, null)
   return { opId: mat.opId ?? op.id, dbRoot: state?.dbRoot ?? null }
-}
-
-/**
- * Run SQL the way a shell does: a read answers `{ kind: 'rows', columns, rows }`; anything else
- * (or a script of several statements) commits as one transaction, `{ kind: 'write', opId, dbRoot }`.
- */
-export async function sqlRun(app, { topic = DEFAULT_SQL_TOPIC, sql, params = [], dryRun = false }) {
-  if (isReadStatement(sql)) {
-    try {
-      return { kind: 'rows', ...(await sqlQuery(app, { topic, sql, params })) }
-    } catch (e) {
-      if (e?.code !== 'sql:not_read_only') throw e
-    }
-  }
-  return { kind: 'write', ...(await sqlExec(app, { topic, sql, params, dryRun })) }
 }

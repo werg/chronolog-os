@@ -119,6 +119,22 @@ fn parse_csv(text: &str) -> Vec<Row> {
     rows
 }
 
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c if (c as u32) < 0x20 => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn build_bar_svg(filtered: &[&Row]) -> String {
     let mut buckets: Vec<(String, i64)> = Vec::new();
     for r in filtered {
@@ -156,7 +172,7 @@ fn build_bar_svg(filtered: &[&Row]) -> String {
         svg.push_str(&format!(
             "<text x='{}' y='124' fill='#94a3b8' font-size='11' font-family='monospace' text-anchor='middle'>{}</text>",
             x + (bar_w as i32) / 2,
-            json_escape(label)
+            xml_escape(label)
         ));
     }
     svg.push_str("</svg>");
@@ -220,7 +236,11 @@ fn emit_view(rows: &[Row], filter_region: &str, filter_query: &str, step: u32, n
                 "{{\"type\":\"button\",\"label\":\"EU\",\"action\":\"filter\",\"payload\":{{\"region\":\"EU\"}}}},",
                 "{{\"type\":\"button\",\"label\":\"APAC\",\"action\":\"filter\",\"payload\":{{\"region\":\"APAC\"}}}},",
                 "{{\"type\":\"button\",\"label\":\"Load /mnt/shared/sales.csv\",\"action\":\"load_csv\",\"payload\":{{\"path\":\"/mnt/shared/sales.csv\"}}}},",
+                "{{\"type\":\"button\",\"label\":\"Export CSV\",\"action\":\"export_csv\",\"payload\":{{\"path\":\"/mnt/shared/sales-export.csv\"}}}},",
                 "{{\"type\":\"button\",\"label\":\"Reset\",\"action\":\"reset\"}}",
+              "]}},",
+              "{{\"type\":\"form\",\"action\":\"filter\",\"submitLabel\":\"Search\",\"fields\":[",
+                "{{\"name\":\"query\",\"label\":\"Search\",\"placeholder\":\"Filter product or region…\",\"value\":\"{filter_query}\"}}",
               "]}},",
               "{{\"type\":\"card\",\"title\":\"Add Row (Shared or Forked What-If)\",\"children\":[",
                 "{{\"type\":\"form\",\"action\":\"add_row\",\"submitLabel\":\"Add Row\",\"fields\":[",
@@ -240,6 +260,7 @@ fn emit_view(rows: &[Row], filter_region: &str, filter_query: &str, step: u32, n
         total_units = total_units,
         avg_rev = avg_rev,
         note = json_escape(note),
+        filter_query = json_escape(filter_query),
         svg = json_escape(&svg),
         table_rows = table_rows,
     );
@@ -269,66 +290,97 @@ fn main() {
         unsafe {
             await_input(0);
         }
-        let n = unsafe { poll_event(buf.as_mut_ptr(), buf.len() as u32) };
-        if n <= 0 {
-            continue;
-        }
-        let outer = String::from_utf8_lossy(&buf[..n as usize]).to_string();
-        if outer.contains("\"SIGTERM\"") || outer.contains("\"SIGKILL\"") {
-            return;
-        }
-        let msg = extract_str(&outer, "data").unwrap_or(outer);
-        let action = extract_str(&msg, "action")
-            .or_else(|| extract_str(&msg, "type"))
-            .unwrap_or_default();
+        let mut updated = false;
+        loop {
+            let n = unsafe { poll_event(buf.as_mut_ptr(), buf.len() as u32) };
+            if n <= 0 {
+                break;
+            }
+            let take = (n as usize).min(buf.len());
+            let outer = String::from_utf8_lossy(&buf[..take]).to_string();
+            if outer.contains("\"SIGTERM\"") || outer.contains("\"SIGKILL\"") {
+                return;
+            }
+            let msg = extract_str(&outer, "data").unwrap_or(outer);
+            let action = extract_str(&msg, "action")
+                .or_else(|| extract_str(&msg, "type"))
+                .unwrap_or_default();
 
-        match action.as_str() {
-            "filter" => {
-                if let Some(r) = extract_str(&msg, "region") {
-                    filter_region = r;
+            match action.as_str() {
+                "filter" => {
+                    if let Some(r) = extract_str(&msg, "region") {
+                        filter_region = r;
+                    }
+                    if let Some(q) = extract_str(&msg, "query") {
+                        filter_query = q;
+                    }
+                    step += 1;
+                    note = if filter_query.is_empty() {
+                        format!("filter:{filter_region}")
+                    } else {
+                        format!("filter:{filter_region} q:{filter_query}")
+                    };
+                    updated = true;
                 }
-                if let Some(q) = extract_str(&msg, "query") {
-                    filter_query = q;
+                "add_row" => {
+                    let region = extract_str(&msg, "region").unwrap_or_else(|| "NA".into());
+                    let product = extract_str(&msg, "product").unwrap_or_else(|| "New Item".into());
+                    let revenue = extract_i64(&msg, "revenue").unwrap_or(1000);
+                    let units = extract_i64(&msg, "units").unwrap_or(10);
+                    rows.push(Row { region, product, revenue, units });
+                    step += 1;
+                    note = format!("+1 row ({} total)", rows.len());
+                    updated = true;
                 }
-                step += 1;
-                note = format!("filter:{filter_region}");
-            }
-            "add_row" => {
-                let region = extract_str(&msg, "region").unwrap_or_else(|| "NA".into());
-                let product = extract_str(&msg, "product").unwrap_or_else(|| "New Item".into());
-                let revenue = extract_i64(&msg, "revenue").unwrap_or(1000);
-                let units = extract_i64(&msg, "units").unwrap_or(10);
-                rows.push(Row { region, product, revenue, units });
-                step += 1;
-                note = format!("+1 row ({} total)", rows.len());
-            }
-            "load_csv" => {
-                let path = extract_str(&msg, "path").unwrap_or_else(|| "/mnt/shared/sales.csv".into());
-                match fs::read_to_string(&path) {
-                    Ok(csv) => {
-                        let parsed = parse_csv(&csv);
-                        if !parsed.is_empty() {
-                            rows = parsed;
-                            step += 1;
-                            note = format!("loaded {} rows", rows.len());
-                        } else {
-                            note = String::from("csv empty");
+                "load_csv" => {
+                    let path = extract_str(&msg, "path").unwrap_or_else(|| "/mnt/shared/sales.csv".into());
+                    match fs::read_to_string(&path) {
+                        Ok(csv) => {
+                            let parsed = parse_csv(&csv);
+                            if !parsed.is_empty() {
+                                rows = parsed;
+                                step += 1;
+                                note = format!("loaded {} rows", rows.len());
+                            } else {
+                                note = String::from("csv empty");
+                            }
+                        }
+                        Err(_) => {
+                            note = format!("not found: {path}");
                         }
                     }
-                    Err(_) => {
-                        note = format!("not found: {path}");
-                    }
+                    updated = true;
                 }
+                "export_csv" => {
+                    let path = extract_str(&msg, "path").unwrap_or_else(|| "/mnt/shared/sales-export.csv".into());
+                    let mut csv = String::from("region,product,revenue,units\n");
+                    for r in &rows {
+                        csv.push_str(&format!("{},{},{},{}\n", r.region, r.product, r.revenue, r.units));
+                    }
+                    match fs::write(&path, &csv) {
+                        Ok(()) => {
+                            step += 1;
+                            note = format!("exported {} rows -> {path}", rows.len());
+                        }
+                        Err(_) => {
+                            note = format!("export failed: {path}");
+                        }
+                    }
+                    updated = true;
+                }
+                "reset" => {
+                    rows = default_rows();
+                    filter_region = String::from("ALL");
+                    filter_query.clear();
+                    step += 1;
+                    note = String::from("reset");
+                    updated = true;
+                }
+                _ => {}
             }
-            "reset" => {
-                rows = default_rows();
-                filter_region = String::from("ALL");
-                filter_query.clear();
-                step += 1;
-                note = String::from("reset");
-            }
-            _ => continue,
         }
-        emit_view(&rows, &filter_region, &filter_query, step, &note);
+        if updated {
+            emit_view(&rows, &filter_region, &filter_query, step, &note);
+        }
     }
 }

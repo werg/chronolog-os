@@ -84,6 +84,25 @@ fn stamp_glider(grid: &mut [bool; COLS * ROWS], ox: usize, oy: usize) {
     }
 }
 
+fn stamp_pulsar(grid: &mut [bool; COLS * ROWS], ox: usize, oy: usize) {
+    // Period-3 pulsar centered around (ox, oy)
+    const OFFSETS: &[(usize, usize)] = &[
+        (2, 0), (3, 0), (4, 0), (8, 0), (9, 0), (10, 0),
+        (0, 2), (5, 2), (7, 2), (12, 2),
+        (0, 3), (5, 3), (7, 3), (12, 3),
+        (0, 4), (5, 4), (7, 4), (12, 4),
+        (2, 5), (3, 5), (4, 5), (8, 5), (9, 5), (10, 5),
+        (2, 7), (3, 7), (4, 7), (8, 7), (9, 7), (10, 7),
+        (0, 8), (5, 8), (7, 8), (12, 8),
+        (0, 9), (5, 9), (7, 9), (12, 9),
+        (0, 10), (5, 10), (7, 10), (12, 10),
+        (2, 12), (3, 12), (4, 12), (8, 12), (9, 12), (10, 12),
+    ];
+    for &(dx, dy) in OFFSETS {
+        grid[((oy + dy) % ROWS) * COLS + ((ox + dx) % COLS)] = true;
+    }
+}
+
 fn emit_scene(grid: &[bool; COLS * ROWS], gen: u32) {
     let alive_count = grid.iter().filter(|&&c| c).count();
     let mut out = String::with_capacity(512 + alive_count * 64);
@@ -130,49 +149,81 @@ fn main() {
     emit_scene(&grid, gen);
 
     let mut buf = vec![0u8; 4096];
+    let mut playing = false;
     loop {
-        unsafe {
-            await_input(0);
-        }
-        let n = unsafe { poll_event(buf.as_mut_ptr(), buf.len() as u32) };
-        if n <= 0 {
-            continue;
-        }
-        let outer = String::from_utf8_lossy(&buf[..n as usize]).to_string();
-        if outer.contains("\"SIGTERM\"") || outer.contains("\"SIGKILL\"") {
-            return;
-        }
-        let msg = extract_str(&outer, "data").unwrap_or(outer);
-        let kind = extract_str(&msg, "type")
-            .or_else(|| extract_str(&msg, "action"))
-            .unwrap_or_default();
-        match kind.as_str() {
-            "toggle" | "circle" | "line" => {
-                let x = extract_i32(&msg, "x").or_else(|| extract_i32(&msg, "x1")).unwrap_or(0);
-                let y = extract_i32(&msg, "y").or_else(|| extract_i32(&msg, "y1")).unwrap_or(0);
-                let cx = ((x.max(0) as usize) / CELL).min(COLS - 1);
-                let cy = ((y.max(0) as usize) / CELL).min(ROWS - 1);
-                grid[cy * COLS + cx] = !grid[cy * COLS + cx];
+        let wake = unsafe { await_input(if playing { 800 } else { 0 }) };
+        let mut saw_event = false;
+        let mut updated = false;
+        loop {
+            let n = unsafe { poll_event(buf.as_mut_ptr(), buf.len() as u32) };
+            if n <= 0 {
+                break;
             }
-            "step" => {
-                grid = step_life(&grid);
-                gen += 1;
+            saw_event = true;
+            let take = (n as usize).min(buf.len());
+            let outer = String::from_utf8_lossy(&buf[..take]).to_string();
+            if outer.contains("\"SIGTERM\"") || outer.contains("\"SIGKILL\"") {
+                return;
             }
-            "step10" => {
-                for _ in 0..10 {
+            let msg = extract_str(&outer, "data").unwrap_or(outer);
+            let kind = extract_str(&msg, "type")
+                .or_else(|| extract_str(&msg, "action"))
+                .unwrap_or_default();
+            match kind.as_str() {
+                "toggle" | "circle" | "line" => {
+                    let x = extract_i32(&msg, "x").or_else(|| extract_i32(&msg, "x1")).unwrap_or(0);
+                    let y = extract_i32(&msg, "y").or_else(|| extract_i32(&msg, "y1")).unwrap_or(0);
+                    let cx = ((x.max(0) as usize) / CELL).min(COLS - 1);
+                    let cy = ((y.max(0) as usize) / CELL).min(ROWS - 1);
+                    grid[cy * COLS + cx] = !grid[cy * COLS + cx];
+                    updated = true;
+                }
+                "step" => {
                     grid = step_life(&grid);
                     gen += 1;
+                    updated = true;
                 }
+                "step10" => {
+                    for _ in 0..10 {
+                        grid = step_life(&grid);
+                        gen += 1;
+                    }
+                    updated = true;
+                }
+                "play" => {
+                    playing = true;
+                    grid = step_life(&grid);
+                    gen += 1;
+                    updated = true;
+                }
+                "pause" => {
+                    playing = false;
+                    updated = true;
+                }
+                "glider" => {
+                    stamp_glider(&mut grid, (gen as usize * 3 + 5) % (COLS - 4), (gen as usize * 2 + 2) % (ROWS - 4));
+                    updated = true;
+                }
+                "pulsar" => {
+                    stamp_pulsar(&mut grid, 9, 2);
+                    updated = true;
+                }
+                "clear" => {
+                    grid = [false; COLS * ROWS];
+                    gen = 0;
+                    playing = false;
+                    updated = true;
+                }
+                _ => {}
             }
-            "glider" => {
-                stamp_glider(&mut grid, (gen as usize * 3 + 5) % (COLS - 4), (gen as usize * 2 + 2) % (ROWS - 4));
-            }
-            "clear" => {
-                grid = [false; COLS * ROWS];
-                gen = 0;
-            }
-            _ => continue,
         }
-        emit_scene(&grid, gen);
+        if !saw_event && playing && wake >= 0 {
+            grid = step_life(&grid);
+            gen += 1;
+            updated = true;
+        }
+        if updated {
+            emit_scene(&grid, gen);
+        }
     }
 }

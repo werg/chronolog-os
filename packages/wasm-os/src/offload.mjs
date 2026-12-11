@@ -12,18 +12,25 @@
  * Create a compute-offloading executor loop for an `execute`-mode `LogApplicationSession`.
  */
 export function createComputeExecutor(app, {
-  pollMs = 150,
+  pollMs = typeof app.onChange === 'function' ? null : 150,
   onPublished = null,
   onError = null,
 } = {}) {
   let timer = null
+  let unsubscribe = null
+  let active = false
   let busy = false
+  let dirty = false
   let ticks = 0
   let totalPublished = 0
 
   async function tick() {
-    if (busy) return { published: 0 }
+    if (busy) {
+      dirty = true
+      return { published: 0 }
+    }
     busy = true
+    dirty = false
     try {
       ticks++
       const syncRes = typeof app.session?.syncWithHost === 'function'
@@ -46,16 +53,28 @@ export function createComputeExecutor(app, {
       return { published: 0, error: err }
     } finally {
       busy = false
+      if (active && dirty) {
+        dirty = false
+        queueMicrotask(() => { if (active) void tick().catch(() => {}) })
+      }
     }
   }
 
   function start() {
-    if (timer !== null) return
-    timer = setInterval(() => { void tick() }, pollMs)
-    if (typeof timer.unref === 'function') timer.unref()
+    if (active) return
+    active = true
+    unsubscribe = app.onChange?.(() => { if (active) void tick().catch(() => {}) }) ?? null
+    if (pollMs !== null) {
+      timer = setInterval(() => { void tick().catch(() => {}) }, pollMs)
+      if (typeof timer.unref === 'function') timer.unref()
+    }
+    void tick().catch(() => {})
   }
 
   function stop() {
+    active = false
+    unsubscribe?.()
+    unsubscribe = null
     if (timer !== null) {
       clearInterval(timer)
       timer = null
@@ -66,7 +85,7 @@ export function createComputeExecutor(app, {
     tick,
     start,
     stop,
-    stats: () => ({ ticks, totalPublished, active: timer !== null }),
+    stats: () => ({ ticks, totalPublished, active }),
   }
 }
 

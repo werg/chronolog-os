@@ -86,6 +86,64 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
   return { descriptor, module: topicPkg.ref, imports: await seedStandardModules(cas), shellRef, shellHash }
 }
 
+export function base64ToBytes(b64) {
+  if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(b64)
+  if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(b64, 'base64'))
+  const bin = globalThis.atob(b64)
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+export function base64ToUtf8(b64) {
+  return new TextDecoder().decode(base64ToBytes(b64))
+}
+
+/** Browser-safe `createOs` using pre-fetched `chronolog-shell.wasm` bytes and `os-topic.mjs` source. */
+export async function createOsFromBytes(app, {
+  name,
+  shellWasmBytes,
+  osTopicSource,
+  domain = 'os',
+  drive = 'vfs',
+  owners = null,
+  claimedAccounts = false,
+  packages = null,
+  maxFuel, maxMemoryBytes,
+} = {}) {
+  const topic = osTopic(name)
+  const { descriptor, module, imports, shellRef } = await installOsHostFromBytes(app.cas, {
+    shellWasmBytes, osTopicSource, packages, maxFuel, maxMemoryBytes,
+  })
+  const bound = await app.session.bindTopic({
+    domain,
+    topic,
+    module,
+    imports,
+    config: osTopicConfig(descriptor, { owners, claimedAccounts, maxFuel }),
+    initialState: osTopicState({ drive }),
+  })
+  if (!bound.ok) throw new Error(`OS_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
+  await app.sync()
+  return { topic, descriptor, shellRef, state: await app.query(topic, null) }
+}
+
+/** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists in `drive`. */
+export async function claimOsAccount(app, { name, accountName, domain = 'os', drive = 'vfs' } = {}) {
+  const topic = osTopic(name)
+  const op = await app.submit({
+    domain,
+    updates: [
+      { topic, command: 'account', input: { name: accountName } },
+      { topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } },
+    ],
+  })
+  const settled = await op.materialized()
+  await app.sync()
+  if (settled.outcome !== 'accepted') throw new Error(`OS_ACCOUNT_REFUSED:${settled.rejectionCode ?? 'refused'}`)
+  return app.query(topic, null)
+}
+
 /**
  * Return `true` iff a simulated `os/<name>` run actually mutated VFS, staged writes, or accounts.
  */

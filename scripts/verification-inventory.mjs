@@ -18,7 +18,7 @@ export const groups = {
       'linux-shell', 'linux-sqlite', 'linux-tree-sitter', 'linux-wat', 'machine-drive-reads',
       'native-auto-state', 'native-checkpoint-cas', 'native-frontiers', 'native-gate-evidence',
       'native-lifetimes', 'native-linux-step-state', 'native-receipt', 'native-reentry-reducer',
-      'native-replay', 'native-snapshot-admission', 'proc-schedule', 'reproducible-wasi', 'sql-db',
+      'native-replay', 'native-snapshot-admission', 'os-hardening', 'proc-schedule', 'reproducible-wasi', 'sql-db',
       'unlocks', 'verification', 'wasm-os',
     ),
   ],

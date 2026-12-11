@@ -72,11 +72,12 @@ export async function putPythonLibrary(cas, name, spec, fetchFn, precompile) {
       throw new Error('SYMPY_WASI_PATCH_MISMATCH')
     }
     files[path] = Buffer.from(source.replace('from ctypes import c_long, sizeof', 'from struct import calcsize')
-      .replace('sizeof(c_long)', "calcsize('l')"))
+      .replace('sizeof(c_long)', "calcsize('@l')"))
   }
   let compiler = null
   if (precompile) {
-    const sources = Object.entries(files).filter(([path]) => path.endsWith('.py'))
+    const sources = Object.entries(files)
+      .filter(([path]) => path.endsWith('.py') && !path.split('/').includes('tests') && !path.split('/').at(-1).startsWith('test_'))
       .map(([path, data]) => [path, data.toString('base64')])
     const child = spawnSync('python3.13', ['-I', '-S', '-B', '-c', compile], {
       input: JSON.stringify({ name, files: Object.fromEntries(sources) }), maxBuffer: 64 * 1024 * 1024, timeout: 120_000,

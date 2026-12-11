@@ -14,6 +14,10 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import {
+  base64ToBytes,
+  base64ToUtf8,
+  claimOsAccount,
+  createOsFromBytes,
   installOsHostFromBytes,
   isOsRunModifying,
   osTopic,
@@ -23,6 +27,10 @@ import {
 } from './os-browser.mjs'
 
 export {
+  base64ToBytes,
+  base64ToUtf8,
+  claimOsAccount,
+  createOsFromBytes,
   installOsHostFromBytes,
   isOsRunModifying,
   osTopic,

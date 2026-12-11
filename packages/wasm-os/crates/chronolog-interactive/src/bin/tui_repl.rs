@@ -143,8 +143,26 @@ fn main() {
             Ok(s) => s,
             Err(_) => continue,
         };
-        for ch in chunk.chars() {
+        let mut chars = chunk.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\x1b' {
+                // Skip ANSI CSI escape sequences (e.g., arrow keys) cleanly
+                if chars.peek() == Some(&'[') {
+                    chars.next();
+                    while let Some(c) = chars.next() {
+                        if ('@'..='~').contains(&c) { break; }
+                    }
+                }
+                continue;
+            }
+            if ch == '\x7f' || ch == '\x08' {
+                if line_buf.pop().is_some() {
+                    write_stdout("\x08 \x08");
+                }
+                continue;
+            }
             if ch == '\r' || ch == '\n' {
+                write_stdout("\r\n");
                 let line = line_buf.trim().to_string();
                 line_buf.clear();
                 if line.is_empty() {

@@ -40,12 +40,17 @@ pub struct Shell {
     exit_trap: Option<String>,
     interrupt_trap: Option<String>,
     arrays: BTreeMap<String, BTreeMap<usize, String>>,
+    dynamic_packages: BTreeMap<String, String>,
     pub exit_requested: Option<i32>,
     pub return_requested: Option<i32>,
 }
 
 impl Shell {
     pub fn new(cwd: String, env: BTreeMap<String, String>, pos_args: Vec<String>) -> Self {
+        let dynamic_packages = env
+            .get("CHRONOLOG_PACKAGES")
+            .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
+            .unwrap_or_default();
         Self {
             cwd,
             env,
@@ -63,6 +68,7 @@ impl Shell {
             exit_trap: None,
             interrupt_trap: None,
             arrays: BTreeMap::new(),
+            dynamic_packages,
             exit_requested: None,
             return_requested: None,
         }
@@ -520,6 +526,22 @@ impl Shell {
                         continue;
                     }
                 }
+                Token::RedirBoth => {
+                    if let Some(Token::Word(w)) = stage.get(i + 1) {
+                        redir_out = Some((self.expand_single(w, stdin, stderr), false));
+                        err_to_out = true;
+                        i += 2;
+                        continue;
+                    }
+                }
+                Token::RedirBothAppend => {
+                    if let Some(Token::Word(w)) = stage.get(i + 1) {
+                        redir_out = Some((self.expand_single(w, stdin, stderr), true));
+                        err_to_out = true;
+                        i += 2;
+                        continue;
+                    }
+                }
                 Token::ErrToOut => {
                     err_to_out = true;
                     i += 1;
@@ -600,11 +622,15 @@ impl Shell {
                 Cow::Borrowed(&[][..])
             } else {
                 let abs = coreutils::resolve_path(&self.cwd, in_file);
-                match fs::read(&abs) {
-                    Ok(b) => Cow::Owned(b),
-                    Err(e) => {
-                        let _ = writeln!(stderr, "sh: {in_file}: {e}");
-                        return 1;
+                if let Some(v) = coreutils::read_virtual_file(&abs, &self.cwd, &self.env) {
+                    Cow::Owned(v)
+                } else {
+                    match fs::read(&abs) {
+                        Ok(b) => Cow::Owned(b),
+                        Err(e) => {
+                            let _ = writeln!(stderr, "sh: {in_file}: {e}");
+                            return 1;
+                        }
                     }
                 }
             }
@@ -677,9 +703,11 @@ impl Shell {
             if path != "/dev/null" {
                 let abs = coreutils::resolve_path(&self.cwd, &path);
                 let write_res = if append {
-                    let mut cur = fs::read(&abs).unwrap_or_default();
-                    cur.extend_from_slice(&local_out);
-                    fs::write(&abs, &cur)
+                    fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&abs)
+                        .and_then(|mut f| f.write_all(&local_out))
                 } else {
                     fs::write(&abs, &local_out)
                 };
@@ -696,9 +724,11 @@ impl Shell {
             if path != "/dev/null" {
                 let abs = coreutils::resolve_path(&self.cwd, &path);
                 let write_res = if append {
-                    let mut cur = fs::read(&abs).unwrap_or_default();
-                    cur.extend_from_slice(&local_err);
-                    fs::write(&abs, &cur)
+                    fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&abs)
+                        .and_then(|mut f| f.write_all(&local_err))
                 } else {
                     fs::write(&abs, &local_err)
                 };
@@ -725,23 +755,57 @@ impl Shell {
         // 1. Shell builtins
         match cmd {
             "cd" => {
-                let target = args
-                    .first()
-                    .map(String::as_str)
+                let explicit = args.first().map(String::as_str);
+                let target = explicit
                     .or_else(|| self.env.get("HOME").map(String::as_str))
                     .unwrap_or("/mnt");
                 let abs = coreutils::resolve_path(&self.cwd, target);
-                match fs::metadata(&abs) {
-                    Ok(md) if md.is_dir() => {
-                        self.cwd = abs.clone();
-                        self.env.insert("PWD".to_string(), abs);
-                        return 0;
+                let ok = match fs::metadata(&abs) {
+                    Ok(md) if md.is_dir() => true,
+                    Err(_) if explicit.is_none() && abs.starts_with("/mnt/home/") => {
+                        fs::create_dir_all(&abs).is_ok()
                     }
-                    _ => {
-                        let _ = writeln!(stderr, "cd: {target}: No such directory");
-                        return 1;
-                    }
+                    _ => false,
+                };
+                if ok {
+                    self.cwd = abs.clone();
+                    self.env.insert("PWD".to_string(), abs);
+                    return 0;
                 }
+                let _ = writeln!(stderr, "cd: {target}: No such directory");
+                return 1;
+            }
+            "source" | "." => {
+                let Some(file) = args.first() else {
+                    let _ = writeln!(stderr, "sh: {cmd}: filename argument required");
+                    return 2;
+                };
+                let abs = coreutils::resolve_path(&self.cwd, file);
+                let Ok(script) = fs::read_to_string(&abs) else {
+                    let _ = writeln!(stderr, "sh: {file}: No such file or directory");
+                    return 1;
+                };
+                let saved_args = if args.len() > 1 {
+                    Some(std::mem::replace(&mut self.pos_args, args[1..].to_vec()))
+                } else {
+                    None
+                };
+                let rc = self.eval(&script, stdin, stdout, stderr);
+                if let Some(prev) = saved_args {
+                    self.pos_args = prev;
+                }
+                return rc;
+            }
+            "shift" => {
+                let n = args
+                    .first()
+                    .and_then(|a| a.parse::<usize>().ok())
+                    .unwrap_or(1);
+                if n > self.pos_args.len() {
+                    return 1;
+                }
+                self.pos_args.drain(..n);
+                return 0;
             }
             "export" => {
                 for a in args {
@@ -852,22 +916,10 @@ impl Shell {
             return git::run(args, &self.cwd, &self.env, stdin, stdout, stderr);
         }
 
-        // 2b. Explicitly installed `/pkg/<name>` (in `CHRONOLOG_PACKAGES` or `/pkg/...` path)
+        // 2b. Explicitly installed `/pkg/<name>` (cached from `CHRONOLOG_PACKAGES` or `/pkg/...` path)
         // overrides lightweight built-in coreutils stubs (e.g. real `jaq` overrides built-in `jq`).
         let pkg_name = cmd.strip_prefix("/pkg/").unwrap_or(cmd);
-        let dynamic_ref = if cmd.starts_with("/pkg/")
-            || self
-                .env
-                .get("CHRONOLOG_PACKAGES")
-                .is_some_and(|raw| raw.contains(pkg_name))
-        {
-            self.env
-                .get("CHRONOLOG_PACKAGES")
-                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
-                .and_then(|v| v.get(pkg_name).and_then(|x| x.as_str()).map(str::to_string))
-        } else {
-            None
-        };
+        let dynamic_ref = self.dynamic_packages.get(pkg_name).cloned();
         if cmd.starts_with("/pkg/") || dynamic_ref.is_some() {
             let mut full_args = Vec::with_capacity(args.len() + 1);
             full_args.push(pkg_name.to_string());
@@ -1369,6 +1421,8 @@ pub enum Token {
     RedirIn,
     RedirErr,
     RedirErrAppend,
+    RedirBoth,
+    RedirBothAppend,
     ErrToOut,
     OutToErr,
     Heredoc { body: String, expand: bool },
@@ -1436,6 +1490,16 @@ fn tokenize(input: &str) -> Vec<Token> {
                 tokens.push(Token::Pipe);
                 i += 1;
             }
+            continue;
+        }
+        if input[i..].starts_with("&>>") {
+            tokens.push(Token::RedirBothAppend);
+            i += 3;
+            continue;
+        }
+        if input[i..].starts_with("&>") {
+            tokens.push(Token::RedirBoth);
+            i += 2;
             continue;
         }
         if b == b'&' && i + 1 < bytes.len() && bytes[i + 1] == b'&' {
