@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:
+    inputs:
+      chronolog_ref:
+        description: Upstream Chronolog commit or branch to compare (default is the shipping pin)
+        required: false
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -43,8 +48,10 @@ jobs:
       - run: npm run test:rust
 
   compatibility:
-    # PRs have a fixed comparison point. The weekly run also checks for
-    # upstream drift without updating the shipping tarballs.
+    # PRs and pushes compare against the commit recorded in the shipping pin,
+    # so a pin update moves the comparison point with it. The weekly run also
+    # checks for upstream drift, and a manual run can name another revision,
+    # without updating the shipping tarballs.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -52,10 +59,22 @@ jobs:
         with:
           path: os
           persist-credentials: false
+      - name: Choose the upstream comparison revision
+        id: upstream
+        env:
+          EVENT: ${{ github.event_name }}
+          REQUESTED: ${{ inputs.chronolog_ref }}
+        run: |
+          if [ "$EVENT" = schedule ]; then ref=main
+          elif [ -n "$REQUESTED" ]; then ref="$REQUESTED"
+          else ref="$(jq -er '.source | select(test("^[0-9a-f]{40}$"))' os/vendor/chronolog/PIN.json)"
+          fi
+          case "$ref" in ''|-*|*[!A-Za-z0-9._/-]*) echo "Invalid upstream revision: $ref" >&2; exit 1 ;; esac
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: werg/chronolog
-          ref: ${{ github.event_name == 'schedule' && 'main' || '3472c762db58268176d3d28866aa4664c0293d34' }}
+          ref: ${{ steps.upstream.outputs.ref }}
           path: chronolog
           persist-credentials: false
       - uses: actions/setup-node@v4

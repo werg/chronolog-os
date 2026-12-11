@@ -6,7 +6,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from '
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parse } from 'yaml'
-import { checkInventory, checkWorkflows } from '../scripts/verification-inventory.mjs'
+import { checkInventory, checkUpstreamRevisions, checkWorkflows } from '../scripts/verification-inventory.mjs'
 
 test('verification rejects unregistered, deleted and multiply registered suites', () => {
   const files = ['tests/a.test.mjs', 'packages/nested/test.mjs', 'scripts/setup.mjs']
@@ -68,4 +68,21 @@ test('CI inventory rejects missing engines, push-only steps and incomplete PR tr
     change(modified)
     assert.throws(() => checkWorkflows(modified), /Missing required PR command/)
   }
+})
+
+test('the upstream comparison follows the shipping pin instead of a stale commit', () => {
+  const load = name => parse(readFileSync(resolve(import.meta.dirname, '../.github/workflows/' + name + '.yml'), 'utf8'))
+  const pin = JSON.parse(readFileSync(resolve(import.meta.dirname, '../vendor/chronolog/PIN.json'), 'utf8')).source
+  const os = load('os-verification')
+  checkUpstreamRevisions([os], pin)
+  const step = os.jobs.compatibility.steps.find(s => s.with?.repository === 'werg/chronolog')
+  const stale = '3472c762db58268176d3d28866aa4664c0293d34'
+  assert.notEqual(stale, pin)
+  for (const ref of [stale, "${{ github.event_name == 'schedule' && 'main' || '" + stale + "' }}"]) {
+    const modified = structuredClone(os)
+    modified.jobs.compatibility.steps.find(s => s.with?.repository === 'werg/chronolog').with.ref = ref
+    assert.throws(() => checkUpstreamRevisions([modified], pin), /differs from vendor\/chronolog\/PIN\.json/)
+  }
+  assert.equal(step.with.ref, '${{ steps.upstream.outputs.ref }}')
+  assert.throws(() => checkUpstreamRevisions([os], 'not-a-commit'), /no upstream source commit/)
 })
