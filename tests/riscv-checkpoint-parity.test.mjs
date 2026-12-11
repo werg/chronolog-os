@@ -107,7 +107,7 @@ test('RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same
   assert.equal(end.stop.cycles, total)
   const bytes = file(cas, hashOf(end.ramRoot)).readRange(2 * pageSize, 8)
   assert.equal(Buffer.from(bytes).readBigUInt64LE(), 16_384n * 41n + 1n)
-  assert.deepEqual(await run(native, total), warm)
+  assert.deepEqual(await run(native, total), warm, 'warm jet checkpoint and usage')
 
   for (const engine of [canonical, native]) {
     const cold = new ContentAddressedStore({ store })
@@ -118,7 +118,7 @@ test('RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same
     }
     await Promise.all([ramRoot, emulator, module].map(preload))
     assert.equal(cold.getSync(missing, 'public'), null)
-    assert.deepEqual(await run(engine, total, null, cold), warm)
+    assert.deepEqual(await run(engine, total, null, cold), warm, 'cold resume checkpoint and usage')
     assert.ok(cold.getSync(missing, 'public'))
   }
   assert.ok(resumes > 0, 'the native resume ABI ran')

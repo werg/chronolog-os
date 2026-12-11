@@ -58,7 +58,12 @@ jobs:
           cargo build --locked --release --no-default-features --target wasm32-wasip1
           cargo build --locked --release --target wasm32-unknown-unknown --manifest-path reactor/Cargo.toml
           test -s reactor/target/wasm32-unknown-unknown/release/chronolog_riscv_reactor.wasm
-          cargo test --locked --release --no-default-features --lib
+          cargo test --locked --release --no-default-features --lib -- --include-ignored
+      - name: Compare the official RV64GC physical and Sv39 suites under native and WASI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross
+          node scripts/verify-riscv-isa.mjs
       - name: Build the matching Cranelift native addon
         run: |
           cargo build --locked --release --manifest-path packages/riscv-core/jet/Cargo.toml
@@ -68,6 +73,8 @@ jobs:
         run: |
           CHRONOLOG_JIT_STATS=1 node scripts/test-strict.mjs --group replay 2>&1 | tee "$RUNNER_TEMP/replay.log"
           grep -Eq '\[JIT_STATS\] .*insns=[1-9][0-9]* ' "$RUNNER_TEMP/replay.log"
+      - name: Require the native parity test to detect timer and resume errors
+        run: node scripts/test-riscv-mutations.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: rv64-engines
