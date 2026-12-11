@@ -19,7 +19,7 @@ export const groups = {
       'native-auto-state', 'native-checkpoint-cas', 'native-frontiers', 'native-gate-evidence',
       'native-lifetimes', 'native-linux-step-state', 'native-receipt', 'native-reentry-reducer',
       'native-replay', 'native-snapshot-admission', 'os-hardening', 'proc-schedule', 'reproducible-wasi', 'sql-db',
-      'unlocks', 'verification', 'wasm-os',
+      'unlocks', 'verification', 'wasm-os', 'wasm-os-package',
     ),
   ],
   chaos: tests('vfs-crdt-chaos'),
@@ -75,6 +75,7 @@ export function checkWorkflows(workflows) {
     'node scripts/test-riscv-mutations.mjs',
   ]) expect(command)
   expect('npm run difftest:arm64', [], true)
+  expect('node scripts/check-wasm-os-package.mjs')
   expect('node scripts/verify-wasi-builds.mjs first second verified', ['flake.nix', 'scripts/verify-wasi-builds.mjs'])
   expect('node experiments/linux-wasm/kernel-step-gate.mjs',
     ['experiments/linux-wasm/kernel-step.mjs', 'vendor/chronolog/PIN.json'], true)

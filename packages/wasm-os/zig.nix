@@ -58,7 +58,7 @@ in pkgs.stdenvNoCC.mkDerivation {
   '';
   installPhase = ''
     mkdir -p "$out"
-    cp packages/wasm-os/artifacts/*.wasm "$out/"
+    cp packages/wasm-os-tools/artifacts/*.wasm "$out/"
     (cd "$out" && sha256sum *.wasm > SHA256SUMS)
   '';
 }

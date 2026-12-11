@@ -54,6 +54,7 @@ export class Drive {
     this.writes = Object.create(null) // path -> original complete mutation input digest | null
     this.nextIno = null // original allocator, only if an allocated inode was observed
     this.context = null // fail closed for VFS extensions whose footprint is not known here
+    this.statCache = new Map()
   }
 
   #query(req, state = this.state) {
@@ -79,12 +80,14 @@ export class Drive {
 
   /** The current entry at `path` (null when absent), with its original input recorded. */
   stat(path) {
+    if (this.statCache.has(path)) return this.statCache.get(path)
     const entry = this.#query({ query: 'stat', path }) ?? null
     const key = normalizedPath(path)
     if (key !== null) {
       this.#recordEntry(key, this.reads, observable, this.state === this.initialState && key === path ? entry : undefined)
     }
     this.#observeInode(entry)
+    this.statCache.set(path, entry)
     return entry
   }
 
@@ -159,6 +162,7 @@ export class Drive {
     const out = this.vfs.reduce(this.state, tx, ctx)
     if (!out || out.ok !== true) return (out && out.code) || 'vfs:rejected'
     this.state = out.state
+    this.statCache.clear()
     this.commands.push(cmd)
     return null
   }

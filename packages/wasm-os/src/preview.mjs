@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Browser/Worker safe. A staged intent is not permission to publish.
 import { ContentAddressedStore, MemoryBytesStore, putTreeDag } from '@chronolog/peer-session/kernel'
+import { base64ToBytes } from './os-browser.mjs'
 
 const maxManifest = 256 * 1024
 const maxTotal = 32 * 1024 * 1024
+const CHUNK_BYTES = 65536
+const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))
+
+function toHex(bytes) {
+  let out = ''
+  for (let i = 0; i < bytes.length; i++) out += HEX[bytes[i]]
+  return out
+}
 
 /** Read only the named outputs and hash the actual bytes. A query-only client
  * builds a temporary DAG. Private outputs never enter a public session CAS. */
@@ -30,27 +39,39 @@ export async function readPreviewTree(app, { osName = 'dev', branch = 'preview' 
   if (intent?.format !== 'chronolog-preview/v1' || intent.branch !== branch || intent.topic !== '$publications' ||
       intent.outDir !== root || !intent.files || !Object.hasOwn(intent.files, 'index.html') ||
       Object.keys(intent.files).length > 1024) throw new Error('PREVIEW_MANIFEST_INVALID')
-  const files = Object.create(null)
+  const entries = Object.entries(intent.files)
   let total = 0
-  for (const [path, info] of Object.entries(intent.files)) {
+  for (const [path, info] of entries) {
     if (path.length > 512 || /[\\%?#\u0000-\u001f\u007f]/u.test(path) ||
         path.split('/').some(part => !part || part.startsWith('.') || Object.hasOwn(Object.prototype, part)) ||
         !Number.isSafeInteger(info?.bytes) || info.bytes < 0 || (total += info.bytes) > maxTotal ||
         typeof info.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(info.sha256)) throw new Error('PREVIEW_FILE_INVALID')
-    const bytes = new Uint8Array(info.bytes)
-    let offset = 0
-    do {
-      const length = Math.min(65536, bytes.length - offset)
-      const chunk = await read({ path: root + '/' + path, offset, length })
-      if (chunk?.size !== bytes.length || typeof chunk.base64 !== 'string') throw new Error('PREVIEW_FILE_CHANGED')
-      const raw = atob(chunk.base64)
-      if (raw.length !== length) throw new Error('PREVIEW_FILE_CHANGED')
-      for (let j = 0; j < length; j++) bytes[offset++] = raw.charCodeAt(j)
-    } while (offset < bytes.length)
-    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
-    if (Array.from(hash, n => n.toString(16).padStart(2, '0')).join('') !== info.sha256) throw new Error('PREVIEW_FILE_CHANGED')
-    files[path] = bytes
   }
+  const files = Object.create(null)
+  await Promise.all(entries.map(async ([path, info]) => {
+    const bytes = new Uint8Array(info.bytes)
+    if (bytes.length <= CHUNK_BYTES) {
+      const chunk = await read({ path: root + '/' + path, offset: 0, length: bytes.length })
+      if (chunk?.size !== bytes.length || typeof chunk.base64 !== 'string') throw new Error('PREVIEW_FILE_CHANGED')
+      const decoded = base64ToBytes(chunk.base64)
+      if (decoded.length !== bytes.length) throw new Error('PREVIEW_FILE_CHANGED')
+      bytes.set(decoded, 0)
+    } else {
+      const offsets = []
+      for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) offsets.push(offset)
+      await Promise.all(offsets.map(async offset => {
+        const length = Math.min(CHUNK_BYTES, bytes.length - offset)
+        const chunk = await read({ path: root + '/' + path, offset, length })
+        if (chunk?.size !== bytes.length || typeof chunk.base64 !== 'string') throw new Error('PREVIEW_FILE_CHANGED')
+        const decoded = base64ToBytes(chunk.base64)
+        if (decoded.length !== length) throw new Error('PREVIEW_FILE_CHANGED')
+        bytes.set(decoded, offset)
+      }))
+    }
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+    if (toHex(hash) !== info.sha256) throw new Error('PREVIEW_FILE_CHANGED')
+    files[path] = bytes
+  }))
   const isPublic = topic => session?.domains?.some(d => d.domain === session.domainOfTopic(topic) && d.label === 'public')
   const cas = app.cas && isPublic(os) && isPublic(drive) ? app.cas : new ContentAddressedStore({ store: new MemoryBytesStore() })
   const { ref: treeRoot } = await putTreeDag(cas, files)

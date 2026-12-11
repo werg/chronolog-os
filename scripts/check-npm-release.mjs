@@ -8,10 +8,10 @@ import { pathToFileURL } from 'node:url'
 export async function checkNpmRelease(archive, fetchFn = fetch) {
   const manifest = execFileSync('tar', ['-xOzf', archive, 'package/package.json'], { encoding: 'utf8' })
   const { name, version } = JSON.parse(manifest)
-  if (name !== '@chronolog/wasm-os' || typeof version !== 'string' ||
+  if (!/^@chronolog\/wasm-os(?:-apps|-tools)?$/u.test(name) || typeof version !== 'string' ||
       !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/u.test(version)) throw new Error('Invalid Wasm OS release identity')
   const integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64')
-  const response = await fetchFn('https://registry.npmjs.org/@chronolog%2fwasm-os/' + version, {
+  const response = await fetchFn('https://registry.npmjs.org/' + name.replace('/', '%2f') + '/' + version, {
     redirect: 'error', signal: AbortSignal.timeout(30000),
   })
   if (response.status === 404) return { name, version, integrity, published: false }
@@ -24,6 +24,6 @@ export async function checkNpmRelease(archive, fetchFn = fetch) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.length !== 3) throw new Error('Expected a single Wasm OS archive')
-  console.log(JSON.stringify(await checkNpmRelease(process.argv[2])))
+  if (process.argv.length < 3) throw new Error('Expected at least one Wasm OS archive')
+  for (const archive of process.argv.slice(2)) console.log(JSON.stringify(await checkNpmRelease(archive)))
 }

@@ -7,79 +7,80 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { installOsPackage } from './os.mjs'
 import { putWasiToolPackage } from './registry.mjs'
+import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.mjs'
 
-const ARTIFACTS_DIR = resolve(import.meta.dirname, '..', 'artifacts')
+const toolArtifact = file => optionalArtifactPath('wasm-os-tools', file)
 const FILTER_WASM_PATH = resolve(import.meta.dirname, '..', '..', 'wasm-apps', 'artifacts', 'chronolog-filter.wasm')
 
 export const STARTER_PACKAGES = Object.freeze({
   js: Object.freeze({
     name: 'js',
-    wasmPath: resolve(ARTIFACTS_DIR, 'js.wasm'),
+    wasmPath: toolArtifact('js.wasm'),
     description: 'ES2023+ JavaScript runtime (QuickJS-NG v0.18.0, ~717 KiB) with Node-compat shim and native chronolog.{sql,exec,query,readFile,writeFile,readdir,exists,sha256}',
   }),
   node: Object.freeze({
     name: 'node',
-    wasmPath: resolve(ARTIFACTS_DIR, 'js.wasm'),
+    wasmPath: toolArtifact('js.wasm'),
     description: 'QuickJS-NG with a text-oriented subset of Node APIs and guest ESM imports',
   }),
   jq: Object.freeze({
     name: 'jq',
-    wasmPath: resolve(ARTIFACTS_DIR, 'jq.wasm'),
+    wasmPath: toolArtifact('jq.wasm'),
     description: 'Full jq JSON processor (jaq, ~951 KiB WASI) supporting -r/-c/-n/-s/-e/--arg/--argjson',
   }),
   'tendril-build': Object.freeze({
     name: 'tendril-build',
-    wasmPath: resolve(ARTIFACTS_DIR, 'tendril-build.wasm'),
+    wasmPath: toolArtifact('tendril-build.wasm'),
     description: 'Oxc-powered JS/TS/JSX/TSX transpiler, minifier, Tendriller on-sandbox page builder, reducer determinism linter, and AST symbol outliner (~2.3 MiB WASI)',
   }),
   oxc: Object.freeze({
     name: 'oxc',
-    wasmPath: resolve(ARTIFACTS_DIR, 'tendril-build.wasm'),
+    wasmPath: toolArtifact('tendril-build.wasm'),
     description: 'Alias for tendril-build (Oxc TS/JS check, lint, transpile, and AST analysis)',
   }),
   ast: Object.freeze({
     name: 'ast',
-    wasmPath: resolve(ARTIFACTS_DIR, 'tendril-build.wasm'),
+    wasmPath: toolArtifact('tendril-build.wasm'),
     description: 'Oxc symbol outliner for JS/TS/JSX/TSX and basic source outlines for Python and Rust',
   }),
   python3: Object.freeze({
     name: 'python3',
-    wasmPath: resolve(ARTIFACTS_DIR, 'py.wasm'),
+    wasmPath: toolArtifact('py.wasm'),
     description: 'Python 3 runtime (RustPython) with native `import chronolog` ({sql,execute,query,read_file,write_file,sha256})',
   }),
   py: Object.freeze({
     name: 'py',
-    wasmPath: resolve(ARTIFACTS_DIR, 'py.wasm'),
+    wasmPath: toolArtifact('py.wasm'),
     description: 'Alias for python3 (RustPython WASI runtime)',
   }),
   'tree-sitter': Object.freeze({
     name: 'tree-sitter',
     version: '0.25.0',
-    wasmPath: resolve(ARTIFACTS_DIR, 'tree-sitter.wasm'),
+    wasmPath: toolArtifact('tree-sitter.wasm'),
     description: 'Parse, check, outline and query Python, Rust, Go, C, JavaScript, TypeScript and JSON',
   }),
   sqlite3: Object.freeze({
     name: 'sqlite3',
     version: '3.55.0',
-    wasmPath: resolve(ARTIFACTS_DIR, 'sqlite3.wasm'),
+    wasmPath: toolArtifact('sqlite3.wasm'),
     description: 'SQLite batch CLI with JSON, CSV, FTS5, RTree and rollback-mode VFS files up to 8 MiB',
   }),
   'wasm-tools': Object.freeze({
     name: 'wasm-tools',
     version: '1.264.0',
-    wasmPath: resolve(ARTIFACTS_DIR, 'wasm-tools.wasm'),
+    wasmPath: toolArtifact('wasm-tools.wasm'),
     description: 'Compile WAT, print and validate core Wasm modules with Bytecode Alliance tooling',
   }),
   rg: Object.freeze({
     name: 'rg',
     version: '0.1.0',
-    wasmPath: resolve(ARTIFACTS_DIR, 'rg.wasm'),
+    wasmPath: toolArtifact('rg.wasm'),
     description: 'Fast deterministic .gitignore-aware regex code search (-i/-n/-l/-c/-C/-g/--json/--files)',
   }),
   fd: Object.freeze({
     name: 'fd',
     version: '0.1.0',
-    wasmPath: resolve(ARTIFACTS_DIR, 'fd.wasm'),
+    wasmPath: toolArtifact('fd.wasm'),
     description: 'Fast deterministic .gitignore-aware file and directory finder (-e/-t/-d/-g/-E/-H/--json)',
   }),
   filter: Object.freeze({
@@ -89,11 +90,15 @@ export const STARTER_PACKAGES = Object.freeze({
   }),
 })
 
-/** Read the raw `.wasm` bytes of a named starter package, or null if not built yet. */
+/** Read a starter Wasm module. Unknown tools (and the checkout-only filter) return null. */
 export function readStarterPackageBytes(pkgName) {
-  const spec = STARTER_PACKAGES[pkgName]
-  if (!spec || !existsSync(spec.wasmPath)) return null
-  const buf = readFileSync(spec.wasmPath)
+  if (!Object.hasOwn(STARTER_PACKAGES, pkgName)) return null
+  const { wasmPath } = STARTER_PACKAGES[pkgName]
+  const path = pkgName === 'filter'
+    ? (existsSync(wasmPath) ? wasmPath : null)
+    : requireOptionalArtifact(wasmPath, 'wasm-os-tools')
+  if (path === null) return null
+  const buf = readFileSync(path)
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
 }
 
@@ -107,28 +112,32 @@ export async function installStarterPackages(app, {
   packages = ['js', 'jq', 'tendril-build', 'python3'],
   domain = 'os',
 } = {}) {
-  const installed = []
+  const specs = packages.map(pkgName => {
+    if (!Object.hasOwn(STARTER_PACKAGES, pkgName)) throw new Error(`OS_UNKNOWN_STARTER_PACKAGE:${pkgName}`)
+    return { pkgName, spec: STARTER_PACKAGES[pkgName] }
+  })
   const bytesByPath = new Map()
-  for (const pkgName of packages) {
-    const spec = STARTER_PACKAGES[pkgName]
-    if (!spec) throw new Error(`OS_UNKNOWN_STARTER_PACKAGE:${pkgName}`)
-    let bytes = bytesByPath.get(spec.wasmPath)
-    if (bytes === undefined) {
-      bytes = readStarterPackageBytes(pkgName)
+  for (const { pkgName, spec } of specs) {
+    if (!bytesByPath.has(spec.wasmPath)) {
+      const bytes = readStarterPackageBytes(pkgName)
       if (bytes === null) throw new Error(`OS_STARTER_PACKAGE_NOT_BUILT:${pkgName}:${spec.wasmPath}`)
       bytesByPath.set(spec.wasmPath, bytes)
     }
-    const stored = await putWasiToolPackage(app.cas, {
-      name: pkgName,
-      version: spec.version ?? '0.1.0',
-      wasmBytes: bytes,
-      binName: pkgName,
-      description: spec.description,
-    })
+  }
+  const storedList = await Promise.all(specs.map(({ pkgName, spec }) => putWasiToolPackage(app.cas, {
+    name: pkgName,
+    version: spec.version ?? '0.1.0',
+    wasmBytes: bytesByPath.get(spec.wasmPath),
+    binName: pkgName,
+    description: spec.description,
+  })))
+  const installed = []
+  for (let i = 0; i < specs.length; i++) {
+    const { pkgName, spec } = specs[i]
     const res = await installOsPackage(app, {
       name,
       pkgName,
-      ref: stored.ref,
+      ref: storedList[i].ref,
       description: spec.description,
       domain,
     })

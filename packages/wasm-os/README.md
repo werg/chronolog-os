@@ -2,9 +2,23 @@
 
 Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Turns any Chronolog log into a deterministic, O(1)-forkable, zero-boot computer that runs identically in browsers, Cloudflare Workers, Node.js, and servers — with **zero Linux kernel, zero VM boot, and nothing ever running outside a Chronolog reducer**.
 
-## Included Wasm Runtimes & Tools (`artifacts/`)
+## Install
 
-- **`chronolog-shell.wasm`** (~1.3 MiB): POSIX/bash shell, 35+ coreutils (`awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`), CAS-native `git`, and in-shell `chronolog {sql,exec,query,source,cas,fetch,preview,pkg,env,proc,utc}` CLI.
+| Package | Contents |
+|---|---|
+| `@chronolog/wasm-os` | Reducers, Node/browser host APIs, `chronolog` CLI, and `chronolog-shell.wasm` (about 1.4 MiB) |
+| `@chronolog/wasm-os-tools` | Optional `/pkg` starter tools (below) |
+| `@chronolog/wasm-os-apps` | Optional nine compiled continuation apps: calc-grid, canvas-diagram, canvas-paint, chip8, data-explorer, kilo, life-sim, tui-edit, and tui-repl |
+
+Install only the companions you need. Existing `readStarterPackageBytes`,
+`installStarterPackages`, `readInteractiveAppProgram`, and `compileReplProgram`
+resolve the corresponding companion automatically and explain which package to
+install when a known artifact is missing. Companion exports expose the artifact
+filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
+
+## Wasm runtimes and tools
+
+- **`chronolog-shell.wasm`** (~1.3 MiB): POSIX/bash shell, 35+ coreutils (`awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`), CAS-native `git`, and in-shell `chronolog` CLI. The remaining Wasm modules are in `@chronolog/wasm-os-tools`.
 - **`js.wasm`** (717 KiB): QuickJS-NG v0.18.0 ES2023+ runtime with Node-compat shim and native `chronolog.*` bindings.
 - **`jq.wasm`** (949 KiB): Full `jq` JSON processor (`jaq`).
 - **`rg.wasm`** (551 KiB) & **`fd.wasm`** (530 KiB): Deterministic `.gitignore`-aware code search & file finder (`--json`, globs, context).
@@ -14,8 +28,8 @@ Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Tur
 - **`wasm-tools.wasm`** (1.3 MiB): Bytecode Alliance WAT/Wasm compiler & validator.
 - **`py.wasm`** (7.9 MiB): RustPython runtime with `import chronolog` and PyPI wheel `sys.meta_path` loader (plus optional pinned CPython 3.13 WASI support via `@chronolog/wasm-os/cpython`).
 
-The host needs the matching `@chronolog/peer-session` runtime. In this
-checkout, `npm ci` installs the exact revision in `vendor/chronolog/PIN.json`.
+The host needs the matching Area 1 `@chronolog/peer-session` runtime. In this
+checkout, `npm ci --ignore-scripts` installs the exact clean revision in `vendor/chronolog/PIN.json`.
 Install `binaryen@123.0.0` when compiling a new Asyncify program. Loading the
 precompiled TTY and Canvas2D examples needs no compiler.
 
@@ -37,13 +51,60 @@ const res = await runOnOs(app, {
 console.log(res.result.stdout)
 ```
 
+## Signed mail, sudo and process commands
+
+Declare `os/dev`, `vfs`, and any service topics you use in the same log domain.
+`createOs` binds an unbound declared drive with native VFS policy: participants
+can write their own `/home/<user>` and only administrators can write `/system`.
+It does not replace a prebound drive. To compose the policy before binding, use
+`osVfsPolicy(accountsTopic, { lockedPaths, maxFileBytes })` or
+`bindOsVfs(app, { accountsTopic, drive, domain, policy: { lockedPaths, maxFileBytes } })`.
+
+```js
+import { bindOsServices, runOnOs } from '@chronolog/wasm-os'
+
+await bindOsServices(app, { name: 'dev' }) // defaults: mail, sudo
+await runOnOs(app, { name: 'dev', cmd: 'chronolog mail send alice "Hello"', writes: ['mail'] })
+const mail = await runOnOs(app, { name: 'dev', cmd: 'chronolog mail read alice' })
+```
+
+For browser/Workers setups, `bindOsServicesFromBytes` takes `accountsTopic` plus
+`servicesSource`, `accountsSource`, and `stagedTopicSource` (the respective
+`os-services-topic.mjs`, `accounts.mjs`, and `staged-topic.mjs` source text).
+Set either service topic to `null` to omit it. The CLI accepts
+`chronolog <mail|sudo|proc> --topic <name> …` for an alternate binding.
+
+- **Mail:** `send {to, body}` and `mailbox {to}`. The reducer records the signed
+  author key, account principal, username, UID, identity kind, and effective
+  transaction time. Use a subsequent command to read committed mail; the
+  runtime refuses a read of a topic after staging a write to it in that run.
+  The topic is readable to log readers, not private mail.
+- **Sudo:** `request {cwd, argv}`, `get {id}` and administrator-only
+  `approve {id}` or `deny {id}`. Use `chronolog sudo request <command...>` (or
+  `chronolog sudo <command...>`) and declare `writes: ['sudo']`. A decision
+  records the deciding administrator and changes a pending request once; it
+  **does not execute** the request or grant a capability.
+- **Processes:** `bindProcTree` binds the standard proc-tree component with a
+  same-fact `applyFrom` adapter. Declare `writes: ['procs']` for shell `proc send`
+  and `proc signal`. The component applies deliveries/signals as the original
+  signer and enforces the process's permissions. `writers` requires a member
+  writer; use `anyone` if the process should accept guest input. Stage and
+  settle the proc fact before the driver steps it. `busDir`, `allowBusSignals`
+  and `canRelayBusAction` were removed; VFS files do not enqueue messages or
+  send signals. Explicit driver `watches` still work.
+
+All staged actions use the signed operation's `applyFrom` part or roll back
+with the rest of the operation. Route new commands through these topics, not
+files in `/var/mail`, `/var/spool/sudo`, or `/var/run/bus`. Those files are
+ordinary VFS data. No preexisting log reducer or file is migrated in place.
+
 ## Subpath Exports
 
 | Export | Purpose |
 |---|---|
 | `@chronolog/wasm-os` | Node host API (`createOs`, `runOnOs`, `installOsPackage`, `describeOs`) |
 | `@chronolog/wasm-os/browser` | Browser / Workers-safe helpers (zero `node:*` imports) |
-| `@chronolog/wasm-os/packages` | Bundled `/pkg/*` starter artifacts & `installStarterPackages` |
+| `@chronolog/wasm-os/packages` | Optional `/pkg/*` starter artifact resolution & `installStarterPackages` |
 | `@chronolog/wasm-os/env` | Declarative `chronolog.env.json` manifests, lockfiles, OCI/PyPI/npm importers |
 | `@chronolog/wasm-os/converge` | Atomic `diffEnv` & `applyEnv` convergence |
 | `@chronolog/wasm-os/registry` | Signed `chronolog/registry` FTS5 package channels |

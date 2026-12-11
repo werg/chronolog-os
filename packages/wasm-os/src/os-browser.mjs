@@ -3,6 +3,7 @@
 //! Use this entry point from browser pages, Web Workers, or Cloudflare Workers where
 //! `chronolog-shell.wasm` and `os-topic.mjs` source text are loaded via `fetch()` or bundled assets.
 
+import { DEFAULT_PROGRAM_BUILTINS } from '@chronolog/peer-session'
 import {
   casRef,
   putBlobDag,
@@ -12,7 +13,7 @@ import {
   WASI_PROC_V3_DESCRIPTOR_FORMAT,
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
-import { normalizeAnonymousNamesConfig, normalizeOwnersConfig } from './accounts.mjs'
+import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig } from './accounts.mjs'
 
 export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
 
@@ -29,6 +30,7 @@ function bytesToBase64(bytes) {
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
 const DEFAULT_MAX_MEMORY = 64 * 1024 * 1024
 const DEFAULT_MAX_FUEL = 500_000_000
+const TEXT_DECODER = new TextDecoder()
 
 export function osTopic(name) {
   if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error(`OS_NAME_INVALID:${name}`)
@@ -40,7 +42,7 @@ export function osTopicState({ drive = 'vfs', packages = {} } = {}) {
     format: 'chronolog-os/v1',
     drive,
     accounts: {},
-    nextUid: 1001,
+    nextUid: FIRST_UID,
     packages,
     commands: 0,
     results: [],
@@ -78,7 +80,21 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
   if (typeof accountsSource !== 'string' && typeof osTopicSource === 'string' && osTopicSource.includes('./accounts.mjs')) {
     throw new Error('OS_ACCOUNTS_SOURCE_REQUIRED')
   }
-  const { hash: shellHash } = await putBlobDag(cas, shellWasmBytes, 'public')
+  const files = typeof accountsSource === 'string'
+    ? { 'index.mjs': osTopicSource, 'accounts.mjs': accountsSource }
+    : { 'index.mjs': osTopicSource }
+  const [{ hash: shellHash }, topicPkg, imports] = await Promise.all([
+    putBlobDag(cas, shellWasmBytes, 'public'),
+    putPackageDag(cas, {
+      name: 'chronolog-os/os-topic',
+      version: '1.0.0',
+      runtime: 'esm-quickjs',
+      files,
+      exports: { '.': 'index.mjs' },
+      builtins: ['chronolog:derive', 'chronolog:crypto'],
+    }, 'public'),
+    seedStandardModules(cas),
+  ])
   const shellRef = casRef(shellHash)
   const descriptor = await putWasiProcV3Descriptor(cas, {
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
@@ -90,18 +106,7 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
     maxMemoryBytes,
     maxFuel,
   })
-  const files = typeof accountsSource === 'string'
-    ? { 'index.mjs': osTopicSource, 'accounts.mjs': accountsSource }
-    : { 'index.mjs': osTopicSource }
-  const topicPkg = await putPackageDag(cas, {
-    name: 'chronolog-os/os-topic',
-    version: '1.0.0',
-    runtime: 'esm-quickjs',
-    files,
-    exports: { '.': 'index.mjs' },
-    builtins: ['chronolog:derive', 'chronolog:crypto'],
-  }, 'public')
-  return { descriptor, module: topicPkg.ref, imports: await seedStandardModules(cas), shellRef, shellHash }
+  return { descriptor, module: topicPkg.ref, imports, shellRef, shellHash }
 }
 
 export function base64ToBytes(b64) {
@@ -114,7 +119,64 @@ export function base64ToBytes(b64) {
 }
 
 export function base64ToUtf8(b64) {
-  return new TextDecoder().decode(base64ToBytes(b64))
+  return TEXT_DECODER.decode(base64ToBytes(b64))
+}
+
+export function osVfsPolicy(accountsTopic, { homePrefix = '/home', adminPaths = ['/system'], lockedPaths, maxFileBytes } = {}) {
+  return { accountsTopic, homePrefix, adminPaths,
+    ...(lockedPaths !== undefined ? { lockedPaths } : {}),
+    ...(maxFileBytes !== undefined ? { maxFileBytes } : {}),
+  }
+}
+
+/** Bind a drive with native path policy. Use only for a new drive, not to migrate a live binding. */
+export async function bindOsVfs(app, { accountsTopic, drive = 'vfs', domain = 'os', policy, imports, sync = true } = {}) {
+  if (app.session.authority?.latest().registers.bindings.has(drive)) throw new Error(`OS_VFS_ALREADY_BOUND:${drive}`)
+  if (app.session.domainOfTopic(drive) !== domain || app.session.domainOfTopic(accountsTopic) !== domain) {
+    throw new Error('OS_VFS_DOMAIN_MISMATCH')
+  }
+  imports ??= await seedStandardModules(app.cas)
+  const builtins = Object.fromEntries(['chronolog:crypto', 'chronolog:pages', 'chronolog:prolly', 'chronolog:blob']
+    .map(name => [name, DEFAULT_PROGRAM_BUILTINS[name]]))
+  const bound = await app.session.bindTopic({ domain, topic: drive, module: imports['chronolog/vfs'], imports, builtins,
+    config: { policy: osVfsPolicy(accountsTopic, policy) } })
+  if (!bound.ok) throw new Error(`OS_VFS_BIND_REFUSED:${drive}:${bound.code ?? 'refused'}`)
+  if (sync) await app.sync()
+  return drive
+}
+
+/** Bind opt-in mail and sudo ledgers against the same OS account namespace. */
+export async function bindOsServicesFromBytes(app, {
+  accountsTopic, domain = 'os', mail = 'mail', sudo = 'sudo', servicesSource, accountsSource, stagedTopicSource,
+} = {}) {
+  const topics = [['mail', mail], ['sudo', sudo]].filter(([, topic]) => topic !== null)
+  if (!topics.length || new Set(topics.map(([, topic]) => topic)).size !== topics.length ||
+      app.session.domainOfTopic(accountsTopic) !== domain || topics.some(([, topic]) =>
+        topic === accountsTopic || app.session.domainOfTopic(topic) !== domain || app.session.authority?.latest().registers.bindings.has(topic))) {
+    throw new Error('OS_SERVICE_TOPICS_INVALID')
+  }
+  const imports = await seedStandardModules(app.cas)
+  const { ref: module } = await putPackageDag(app.cas, {
+    name: 'chronolog-os/services-topic', version: '1.0.0', runtime: 'esm-quickjs',
+    files: { 'index.mjs': servicesSource, 'accounts.mjs': accountsSource, 'staged-topic.mjs': stagedTopicSource },
+    exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'],
+  }, 'public')
+  for (const [exportName, topic] of topics) {
+    const bound = await app.session.bindTopic({ domain, topic, module, exportName, imports, config: { accountsTopic } })
+    if (!bound.ok) throw new Error(`OS_SERVICE_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
+  }
+  await app.sync()
+  return { mail, sudo }
+}
+
+export async function bindInstalledOs(app, { topic, drive, domain, drivePolicy, descriptor, module, imports, shellRef, config }) {
+  const bound = await app.session.bindTopic({ domain, topic, module, imports, config, initialState: osTopicState({ drive }) })
+  if (!bound.ok) throw new Error(`OS_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
+  if (app.session.domainOfTopic(drive) === domain && !app.session.authority?.latest().registers.bindings.has(drive)) {
+    await bindOsVfs(app, { accountsTopic: topic, drive, domain, policy: drivePolicy, imports, sync: false })
+  }
+  await app.sync()
+  return { topic, descriptor, shellRef, state: await app.query(topic, null) }
 }
 
 /** Browser-safe `createOs` using pre-fetched `chronolog-shell.wasm` bytes and `os-topic.mjs` source. */
@@ -128,25 +190,17 @@ export async function createOsFromBytes(app, {
   owners = null,
   claimedAccounts = false,
   anonymousNames = 'generated',
+  drivePolicy,
   packages = null,
   exceptions,
   maxFuel, maxMemoryBytes,
 } = {}) {
   const topic = osTopic(name)
-  const { descriptor, module, imports, shellRef } = await installOsHostFromBytes(app.cas, {
+  const host = await installOsHostFromBytes(app.cas, {
     shellWasmBytes, osTopicSource, accountsSource, packages, exceptions, maxFuel, maxMemoryBytes,
   })
-  const bound = await app.session.bindTopic({
-    domain,
-    topic,
-    module,
-    imports,
-    config: osTopicConfig(descriptor, { owners, claimedAccounts, anonymousNames, maxFuel }),
-    initialState: osTopicState({ drive }),
-  })
-  if (!bound.ok) throw new Error(`OS_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
-  await app.sync()
-  return { topic, descriptor, shellRef, state: await app.query(topic, null) }
+  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
+    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel }) })
 }
 
 /** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists in `drive`. */
@@ -172,9 +226,11 @@ export function isOsRunModifying(simState, beforeState = null) {
   if (!simState || typeof simState !== 'object') return false
   if (Array.isArray(simState.driveOutput?.commands) && simState.driveOutput.commands.length > 0) return true
   if (simState.staged?.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
-  const beforeAccounts = beforeState && typeof beforeState.accounts === 'object' && beforeState.accounts !== null
-    ? Object.keys(beforeState.accounts).length
-    : null
+  const beforeAccounts = typeof beforeState?.count === 'number'
+    ? beforeState.count
+    : beforeState && typeof beforeState.accounts === 'object' && beforeState.accounts !== null
+      ? Object.keys(beforeState.accounts).length
+      : null
   const afterAccounts = simState.accounts && typeof simState.accounts === 'object'
     ? Object.keys(simState.accounts).length
     : null
@@ -197,6 +253,7 @@ export async function runOnOs(app, {
   domain = 'os',
   drive = 'vfs',
   operationId = null,
+  authorTimeMs = app.session?.serviceNowMs?.() ?? Date.now(),
   ephemeral = 'auto',
   attest = true,
   wait = true,
@@ -230,8 +287,8 @@ export async function runOnOs(app, {
     return { operationId: last?.operationId ?? id, result: last?.result ?? null, ephemeral: true, modified: isOsRunModifying(st) }
   }
   if (ephemeral === 'always' || (ephemeral === 'auto' && wait !== false && typeof app.simulate === 'function')) {
-    const before = ephemeral === 'always' ? null : await app.query(topic, null).catch(() => null)
-    const sim = await app.simulate({ updates })
+    const before = ephemeral === 'always' ? null : await app.query(topic, { query: 'accountCount' }).catch(() => null)
+    const sim = await app.simulate({ updates, operationId: id, authorTimeMs })
     const simState = sim.states?.[topic]
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
     const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, before)
@@ -246,7 +303,7 @@ export async function runOnOs(app, {
       return { operationId: id, result: last?.result ?? null, ephemeral: true, modified: false }
     }
   }
-  const op = await app.submit({ domain, operationId: id, attest, updates })
+  const op = await app.submit({ domain, operationId: id, authorTimeMs, attest, updates })
   if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
   let rejectionCode = 'os:not_settled'
   if (attest === 'deferred') {

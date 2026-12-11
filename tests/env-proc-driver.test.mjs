@@ -55,7 +55,7 @@ test('a live driver arms only the earliest deadline and skips HTTP waits', async
   assert.deepEqual(steps, [{ pid: 'bot', deadlineMs: 5100 }])
   await advance(0)
   await advance(60000)
-  assert.deepEqual(driver.stats(), { ticks: 4, totalSteps: 1, active: true })
+  assert.deepEqual(driver.stats(), { ticks: 3, totalSteps: 1, active: true })
   bot.inbox.push('new message')
   notify()
   await advance(0)
@@ -63,7 +63,7 @@ test('a live driver arms only the earliest deadline and skips HTTP waits', async
   driver.stop()
   assert.equal(notify, undefined)
   await advance(30000)
-  assert.deepEqual(driver.stats(), { ticks: 5, totalSteps: 2, active: false })
+  assert.deepEqual(driver.stats(), { ticks: 4, totalSteps: 2, active: false })
 })
 
 test('a materialization racing an idle query is rechecked exactly once', async t => {

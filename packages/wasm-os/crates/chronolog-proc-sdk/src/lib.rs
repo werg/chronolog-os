@@ -28,6 +28,8 @@ extern "C" {
     fn cas_get(hash_ptr: i32, hash_len: i32, out_ptr: i32, out_cap: i32) -> i32;
     fn cas_put(bytes_ptr: i32, bytes_len: i32, links_ptr: i32, links_len: i32, out_hash_ptr: i32) -> i32;
     fn log_query(topic_ptr: i32, topic_len: i32, q_ptr: i32, q_len: i32, out_ptr: i32, out_cap: i32) -> i32;
+    fn user_lookup(name_ptr: i32, name_len: i32, uid: i32, out_ptr: i32, out_cap: i32) -> i32;
+    fn topic_write(topic_ptr: i32, topic_len: i32, req_ptr: i32, req_len: i32) -> i32;
     fn sql_query(topic_ptr: i32, topic_len: i32, req_ptr: i32, req_len: i32, out_ptr: i32, out_cap: i32) -> i32;
     fn sql_exec(topic_ptr: i32, topic_len: i32, req_ptr: i32, req_len: i32) -> i32;
     fn source_query(topic_ptr: i32, topic_len: i32, req_ptr: i32, req_len: i32, out_ptr: i32, out_cap: i32) -> i32;
@@ -51,6 +53,8 @@ mod host_stub {
     pub unsafe fn cas_get(_hash_ptr: i32, _hash_len: i32, _out_ptr: i32, _out_cap: i32) -> i32 { -1 }
     pub unsafe fn cas_put(_bytes_ptr: i32, _bytes_len: i32, _links_ptr: i32, _links_len: i32, _out_hash_ptr: i32) -> i32 { -1 }
     pub unsafe fn log_query(_tp: i32, _tl: i32, _qp: i32, _ql: i32, _op: i32, _oc: i32) -> i32 { -1 }
+    pub unsafe fn user_lookup(_np: i32, _nl: i32, _uid: i32, _op: i32, _oc: i32) -> i32 { -1 }
+    pub unsafe fn topic_write(_tp: i32, _tl: i32, _rp: i32, _rl: i32) -> i32 { -1 }
     pub unsafe fn sql_query(_tp: i32, _tl: i32, _rp: i32, _rl: i32, _op: i32, _oc: i32) -> i32 { -1 }
     pub unsafe fn sql_exec(_tp: i32, _tl: i32, _rp: i32, _rl: i32) -> i32 { -1 }
     pub unsafe fn source_query(_tp: i32, _tl: i32, _rp: i32, _rl: i32, _op: i32, _oc: i32) -> i32 { -1 }
@@ -204,6 +208,38 @@ pub fn query_topic(topic: &str, query: &Value) -> Result<Value, String> {
         )
     };
     parse_rpc_envelope(read_result_buf(n, buf)?)
+}
+
+/// Resolve an account by name or UID; only `All` records a read of the entire account list.
+pub enum UserLookup<'a> {
+    Name(&'a str),
+    Uid(i32),
+    All,
+}
+
+pub fn lookup_users(selector: UserLookup<'_>) -> Result<Value, String> {
+    let (name, uid) = match selector {
+        UserLookup::Name(name) if !name.is_empty() => (name, -1),
+        UserLookup::Uid(uid) if uid >= 0 => ("", uid),
+        UserLookup::All => ("", -1),
+        _ => return Err("chronolog_proc:invalid_user_lookup".into()),
+    };
+    let mut buf = vec![0u8; INITIAL_BUF];
+    let n = unsafe {
+        user_lookup(name.as_ptr() as i32, name.len() as i32, uid,
+            buf.as_mut_ptr() as i32, buf.len() as i32)
+    };
+    parse_rpc_envelope(read_result_buf(n, buf)?)
+}
+
+/// Stage a command for a declared topic. Its reducer still authorizes it at applyFrom.
+pub fn stage_topic_write(topic: &str, command: &str, arguments: &Value) -> Result<(), String> {
+    let req = serde_json::to_vec(&json!({ "command": command, "arguments": arguments })).map_err(|e| e.to_string())?;
+    match unsafe { topic_write(topic.as_ptr() as i32, topic.len() as i32, req.as_ptr() as i32, req.len() as i32) } {
+        0 => Ok(()),
+        -3 => Err(format!("declare {topic} in the run's writes")),
+        n => Err(format!("chronolog_proc:topic_write_failed:{n}")),
+    }
 }
 
 pub fn query_sql(topic: &str, sql: &str, params: &[Value]) -> Result<Value, String> {

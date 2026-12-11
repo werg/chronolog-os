@@ -1,7 +1,24 @@
 use chronolog_interactive::{dimensions, mounted_path, next_event, wait};
+use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
+
+const COLOR_RESET: u8 = 0;
+const COLOR_COMMENT: u8 = 1;
+const COLOR_STRING: u8 = 2;
+const COLOR_NUMBER: u8 = 3;
+const COLOR_KEYWORD: u8 = 4;
+
+fn color_code(c: u8) -> &'static str {
+    match c {
+        COLOR_COMMENT => "\x1b[90m",
+        COLOR_STRING => "\x1b[32m",
+        COLOR_NUMBER => "\x1b[35m",
+        COLOR_KEYWORD => "\x1b[36m",
+        _ => "\x1b[0m",
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Cursor {
@@ -19,6 +36,8 @@ struct Editor {
     confirm_quit: bool,
     search: Option<(Cursor, String)>,
     status: String,
+    frame_buf: String,
+    color_buf: Vec<u8>,
 }
 
 impl Editor {
@@ -41,6 +60,8 @@ impl Editor {
             confirm_quit: false,
             search: None,
             status,
+            frame_buf: String::with_capacity(4096),
+            color_buf: Vec::with_capacity(256),
         }
     }
 
@@ -190,19 +211,31 @@ impl Editor {
             .extension()
             .and_then(|ext| ext.to_str())
             .unwrap_or("");
-        let mut out = io::stdout().lock();
-        let _ = write!(out, "\x1b[?25l\x1b[2J\x1b[H");
+        self.frame_buf.clear();
+        self.frame_buf.push_str("\x1b[?25l\x1b[2J\x1b[H");
         for index in self.top..self.top + body {
+            let mut active_color = COLOR_RESET;
             if let Some(line) = self.lines.get(index) {
-                let colors = highlight(line, ext);
-                for (i, c) in line.iter().enumerate().skip(self.left).take(width) {
-                    let display = if c.is_control() { ' ' } else { *c };
-                    let _ = write!(out, "{}{display}", colors[i]);
+                highlight_into(line, ext, &mut self.color_buf);
+                let start = self.left.min(line.len());
+                let end = (start + width).min(line.len());
+                for i in start..end {
+                    let color = self.color_buf[i];
+                    if color != active_color {
+                        self.frame_buf.push_str(color_code(color));
+                        active_color = color;
+                    }
+                    let c = line[i];
+                    self.frame_buf.push(if c.is_control() { ' ' } else { c });
                 }
             } else {
-                let _ = write!(out, "\x1b[90m~");
+                self.frame_buf.push_str("\x1b[90m~");
+                active_color = COLOR_COMMENT;
             }
-            let _ = write!(out, "\x1b[0m\r\n");
+            if active_color != COLOR_RESET {
+                self.frame_buf.push_str("\x1b[0m");
+            }
+            self.frame_buf.push_str("\r\n");
         }
         let title = format!(
             " kilo {}{}  {}x{}  Ln {}, Col {} ",
@@ -213,44 +246,84 @@ impl Editor {
             row + 1,
             col + 1
         );
-        let status = match &self.search {
-            Some((_, query)) => format!("Search: {query}  (Enter confirms, Esc cancels)"),
-            None if self.status.is_empty() => "Ctrl+S Save | Ctrl+F Find | Ctrl+Q Quit".into(),
-            None => self.status.clone(),
-        };
-        let safe = |s: &str| {
-            s.chars()
-                .filter(|c| !c.is_control())
-                .take(width)
-                .collect::<String>()
-        };
+        self.frame_buf.push_str("\x1b[7m");
+        for c in title.chars().filter(|c| !c.is_control()).take(width) {
+            self.frame_buf.push(c);
+        }
+        self.frame_buf.push_str("\x1b[0m\r\n");
+        match &self.search {
+            Some((_, query)) => {
+                let status = format!("Search: {query}  (Enter confirms, Esc cancels)");
+                for c in status.chars().filter(|c| !c.is_control()).take(width) {
+                    self.frame_buf.push(c);
+                }
+            }
+            None if self.status.is_empty() => {
+                for c in "Ctrl+S Save | Ctrl+F Find | Ctrl+Q Quit"
+                    .chars()
+                    .take(width)
+                {
+                    self.frame_buf.push(c);
+                }
+            }
+            None => {
+                for c in self.status.chars().filter(|c| !c.is_control()).take(width) {
+                    self.frame_buf.push(c);
+                }
+            }
+        }
         let _ = write!(
-            out,
-            "\x1b[7m{}\x1b[0m\r\n{}\x1b[{};{}H\x1b[?25h",
-            safe(&title),
-            safe(&status),
+            self.frame_buf,
+            "\x1b[{};{}H\x1b[?25h",
             row - self.top + 1,
             col - self.left + 1
         );
+        let mut out = io::stdout().lock();
+        let _ = out.write_all(self.frame_buf.as_bytes());
         let _ = out.flush();
     }
 }
 
-fn highlight(line: &[char], ext: &str) -> Vec<&'static str> {
-    let mut colors = vec!["\x1b[0m"; line.len()];
+fn is_keyword(chars: &[char]) -> bool {
+    if chars.len() < 2 || chars.len() > 9 {
+        return false;
+    }
+    let mut buf = [0u8; 9];
+    for (idx, &ch) in chars.iter().enumerate() {
+        if !ch.is_ascii() {
+            return false;
+        }
+        buf[idx] = ch as u8;
+    }
+    matches!(
+        &buf[..chars.len()],
+        b"fn" | b"let" | b"mut" | b"pub" | b"struct" | b"enum" | b"impl" | b"use"
+            | b"match" | b"mod" | b"trait" | b"const" | b"static" | b"async" | b"await"
+            | b"return" | b"if" | b"else" | b"for" | b"while" | b"in" | b"break"
+            | b"continue" | b"loop" | b"new" | b"class" | b"function" | b"var"
+            | b"import" | b"export" | b"default" | b"from" | b"interface" | b"type"
+            | b"extends" | b"private" | b"public" | b"def" | b"elif" | b"pass"
+            | b"yield" | b"None" | b"True" | b"False" | b"int" | b"char" | b"void"
+            | b"double" | b"float" | b"typedef" | b"include" | b"switch" | b"case"
+            | b"sizeof" | b"true" | b"false" | b"null"
+    )
+}
+
+fn highlight_into(line: &[char], ext: &str, colors: &mut Vec<u8>) {
+    colors.clear();
+    colors.resize(line.len(), COLOR_RESET);
     let hash_comment = matches!(ext, "py" | "md" | "markdown");
+    let slash_comment = matches!(ext, "rs" | "js" | "ts" | "c" | "h" | "cpp");
     let mut i = 0;
     while i < line.len() {
         let start = i;
         let c = line[i];
         i += 1;
         let color = if (c == '#' && hash_comment)
-            || (c == '/'
-                && line.get(i) == Some(&'/')
-                && matches!(ext, "rs" | "js" | "ts" | "c" | "h" | "cpp"))
+            || (c == '/' && slash_comment && line.get(i) == Some(&'/'))
         {
             i = line.len();
-            "\x1b[90m"
+            COLOR_COMMENT
         } else if matches!(c, '"' | '\'' | '`') {
             while i < line.len() {
                 let next = line[i];
@@ -262,28 +335,30 @@ fn highlight(line: &[char], ext: &str) -> Vec<&'static str> {
                     i += 1;
                 }
             }
-            "\x1b[32m"
+            COLOR_STRING
         } else if c.is_ascii_digit() {
             while i < line.len()
                 && (line[i].is_ascii_alphanumeric() || matches!(line[i], '.' | '_'))
             {
                 i += 1;
             }
-            "\x1b[35m"
+            COLOR_NUMBER
         } else if c.is_alphabetic() || c == '_' {
             while i < line.len() && (line[i].is_alphanumeric() || line[i] == '_') {
                 i += 1;
             }
-            let word: String = line[start..i].iter().collect();
-            if "fn let mut pub struct enum impl use match mod trait const static async await return if else for while in break continue loop new class function var import export default from interface type extends private public def elif pass yield None True False int char void double float typedef include switch case sizeof true false null".split_whitespace().any(|keyword| keyword == word) {
-                "\x1b[36m"
-            } else { "\x1b[0m" }
+            if is_keyword(&line[start..i]) {
+                COLOR_KEYWORD
+            } else {
+                COLOR_RESET
+            }
         } else {
-            "\x1b[0m"
+            COLOR_RESET
         };
-        colors[start..i].fill(color);
+        if color != COLOR_RESET {
+            colors[start..i].fill(color);
+        }
     }
-    colors
 }
 
 fn next_key(bytes: &[u8], searching: bool) -> Option<usize> {

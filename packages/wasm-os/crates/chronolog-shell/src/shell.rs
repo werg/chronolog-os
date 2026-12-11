@@ -29,7 +29,6 @@ pub struct ProcessIdentity {
     pub uid: String,
     pub principal: Option<String>,
     pub kind: String,
-    pub accounts_json: Option<String>,
 }
 
 impl ProcessIdentity {
@@ -43,7 +42,6 @@ impl ProcessIdentity {
                 .cloned()
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "member".into()),
-            accounts_json: env.get("CHRONOLOG_ACCOUNTS").cloned().filter(|s| !s.is_empty()),
         }
     }
 }
@@ -146,10 +144,7 @@ impl Shell {
             Some(p) => { child.insert("CHRONOLOG_PRINCIPAL".into(), p.into()); }
             None => { child.remove("CHRONOLOG_PRINCIPAL"); }
         }
-        match self.identity.accounts_json.as_deref() {
-            Some(a) => { child.insert("CHRONOLOG_ACCOUNTS".into(), a.into()); }
-            None => { child.remove("CHRONOLOG_ACCOUNTS"); }
-        }
+        child.remove("CHRONOLOG_ACCOUNTS");
         match self.dynamic_packages_raw.as_deref() {
             Some(p) => { child.insert("CHRONOLOG_PACKAGES".into(), p.into()); }
             None => { child.remove("CHRONOLOG_PACKAGES"); }

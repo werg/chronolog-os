@@ -68,6 +68,10 @@ import { derive } from 'chronolog:derive'
 import { sha256 } from 'chronolog:crypto'
 import {
   claimAccount,
+  FIRST_UID,
+  RESULTS_KEPT,
+  SYSTEM_NAMES,
+  writesOf,
   guestPrincipal as resolveGuestPrincipal,
   isAdmin,
   mayWrite,
@@ -81,15 +85,10 @@ export function guestPrincipal(id) {
 }
 
 export const VM_TOPIC_FORMAT = 'chronolog-vm/v2'
-export const FIRST_UID = 1001
-export const RESULTS_KEPT = 32
+export { FIRST_UID, RESULTS_KEPT }
 const DEFAULT_MAX_CYCLES = 20_000_000_000
 const SESSION_RE = /^[A-Za-z0-9_.-]{1,64}$/u
 const WRITE_TOPIC_RE = /^(?:db|source)(\/[A-Za-z0-9_.-]+)?$/u
-const MAX_WRITES = 16
-/** Names the image's own accounts and groups hold (Alpine's, and execd's shared group). */
-const SYSTEM_NAMES = new Set(['root', 'bin', 'daemon', 'adm', 'lp', 'sync', 'shutdown', 'halt', 'mail', 'news', 'uucp', 'operator', 'man', 'postmaster', 'cron', 'ftp', 'sshd', 'at', 'squid', 'xfs', 'games', 'cyrus', 'vpopmail', 'ntp', 'smmsp', 'guest', 'nobody', 'chronolog', 'messagebus', 'polkitd', 'www-data', 'nginx', 'postgres', 'redis', 'git'])
-
 const COMMAND_FIELDS = new Set(['cmd', 'argv', 'stdin', 'cwd', 'env', 'timeoutMs', 'name'])
 const isStringMap = v => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(x => typeof x === 'string')
 
@@ -122,20 +121,13 @@ function descriptorOf(ctx) {
 
 const isMachine = m => !!m && typeof m === 'object' && m.format === 'chronolog-machine/v1'
 
-/** The topics a run declares it writes besides the drive (each has an `applyFrom` part in its fact), or null. */
-function writesOf(w) {
-  if (w === undefined) return []
-  if (!Array.isArray(w) || w.length > MAX_WRITES || new Set(w).size !== w.length || !w.every(t => typeof t === 'string' && WRITE_TOPIC_RE.test(t))) return null
-  return [...w].sort()
-}
-
 function run(state, input, tx, ctx) {
   const fn = descriptorOf(ctx)
   if (fn === null) return { ok: false, code: 'vm:no_descriptor' }
   if (!isMachine(state.image)) return { ok: false, code: 'vm:no_image' }
   const command = commandOf(input.command)
   if (command === null) return { ok: false, code: 'vm:invalid_command' }
-  const writes = writesOf(input.writes)
+  const writes = writesOf(input.writes, t => WRITE_TOPIC_RE.test(t))
   if (writes === null) return { ok: false, code: 'vm:invalid_writes' }
   const session = input.session ?? null
   if (session !== null && !(typeof session === 'string' && SESSION_RE.test(session))) return { ok: false, code: 'vm:invalid_session' }
@@ -269,6 +261,7 @@ export default {
     return { ok: false, code: 'vm:unknown_command' }
   },
   query(state, q) {
+    if (q && q.query === 'accountCount') return { count: Object.keys(state?.accounts ?? {}).length }
     if (q && q.query === 'result') return state?.results.find(r => r.operationId === q.operationId) ?? null
     if (q && q.query === 'account') return state?.accounts[guestPrincipal(q.principal)] ?? null
     if (q && q.query === 'describe') {

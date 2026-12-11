@@ -2,7 +2,12 @@
 
 const CHUNK = 4096
 
+const HAS_BUFFER = typeof Buffer === 'function'
+const TEXT_ENCODER = typeof TextEncoder === 'function' ? new TextEncoder() : null
+const TEXT_DECODER = typeof TextDecoder === 'function' ? new TextDecoder('utf-8') : null
+
 export function utf8Encode(s) {
+  if (TEXT_ENCODER !== null) return TEXT_ENCODER.encode(s)
   const len = s.length
   const out = new Uint8Array(len * 3)
   let o = 0
@@ -38,6 +43,7 @@ export function utf8Encode(s) {
 export function utf8Decode(b) {
   const len = b.length
   if (len === 0) return ''
+  if (TEXT_DECODER !== null) return TEXT_DECODER.decode(b)
   const codes = new Array(Math.min(len, CHUNK))
   let ci = 0
   let s = ''
@@ -88,6 +94,7 @@ const B64_INDEX = (() => { const t = new Int16Array(256).fill(-1); for (let i = 
 export function base64Encode(b) {
   const len = b.length
   if (len === 0) return ''
+  if (HAS_BUFFER) return Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString('base64')
   const codes = new Array(Math.min(((len + 2) / 3 | 0) * 4, CHUNK))
   let ci = 0
   let s = ''
@@ -117,6 +124,13 @@ export function base64Encode(b) {
 export function base64Decode(s) {
   let end = s.length
   while (end > 0 && s.charCodeAt(end - 1) === 61) end--
+  if (HAS_BUFFER && end >= 64) {
+    for (let i = 0; i < end; i++) {
+      if (B64_INDEX[s.charCodeAt(i)] < 0) throw new Error('BASE64_INVALID')
+    }
+    const buf = Buffer.from(s, 'base64')
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+  }
   const out = new Uint8Array(Math.floor(end * 3 / 4))
   let o = 0
   let acc = 0

@@ -24,7 +24,7 @@ test('SQLite writes ordinary VFS databases, with copy-on-success updates and rea
   assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok, true)
   await app.sync()
   await createOs(app, { name: 'dev' })
-  const wasmBytes = readFileSync(new URL('../packages/wasm-os/artifacts/sqlite3.wasm', import.meta.url))
+  const wasmBytes = readFileSync(new URL('../packages/wasm-os-tools/artifacts/sqlite3.wasm', import.meta.url))
   await installOsPackage(app, { name: 'dev', pkgName: 'sqlite3', wasmBytes })
   const run = async (cmd, stdin = null, code = 0) => {
     const op = await runOnOs(app, { name: 'dev', cwd: '/mnt', cmd, stdin })

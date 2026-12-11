@@ -23,9 +23,29 @@ use super::dcache::{DEntry, Op};
 use super::TLB_SIZE;
 use crate::cpu::FastTlbEntry;
 
-pub(super) const MAX_SUPERBLOCK_BLOCKS: usize = 8;
+pub(super) const MAX_SUPERBLOCK_BLOCKS: usize = 12;
 pub(super) const MAX_BLOCK_INSNS: usize = 64;
 const MAX_JIT_FUNCTIONS: usize = 4096;
+pub(super) const FAST_JIT_CHAIN_SIZE: usize = 2048;
+
+#[derive(Clone, Copy)]
+pub(super) struct Arm64FastJitEntry {
+    pub pc: u64,
+    pub tag: u64,
+    pub entry_len: u32,
+    pub func: Option<Arm64JitFn>,
+}
+
+impl Default for Arm64FastJitEntry {
+    fn default() -> Self {
+        Self {
+            pc: u64::MAX,
+            tag: 0,
+            entry_len: u32::MAX,
+            func: None,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 enum CachedCompile {
@@ -104,6 +124,7 @@ pub(super) type Arm64JitFn = unsafe extern "C" fn(state: *mut Arm64JitState, bud
 pub(super) struct Arm64JitEngine {
     funcs: Vec<(Arm64JitFn, u32)>,
     by_paddr: HashMap<(u64, u64, u8), u32>,
+    chain: Box<[Arm64FastJitEntry; FAST_JIT_CHAIN_SIZE]>,
     enabled: bool,
 }
 
@@ -188,6 +209,10 @@ impl Arm64JitEngine {
         Self {
             funcs: Vec::with_capacity(128),
             by_paddr: HashMap::with_capacity(128),
+            chain: vec![Arm64FastJitEntry::default(); FAST_JIT_CHAIN_SIZE]
+                .into_boxed_slice()
+                .try_into()
+                .unwrap_or_else(|_| unreachable!()),
             enabled: !disabled,
         }
     }
@@ -203,6 +228,34 @@ impl Arm64JitEngine {
     }
 
     #[inline(always)]
+    pub fn lookup_chain(&self, pc: u64, tag: u64, budget: u64) -> Option<Arm64JitFn> {
+        let idx = ((pc >> 2) as usize) & (FAST_JIT_CHAIN_SIZE - 1);
+        let e = unsafe { self.chain.get_unchecked(idx) };
+        if e.pc == pc && e.tag == tag && budget >= e.entry_len as u64 {
+            e.func
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
+    pub fn insert_chain(&mut self, pc: u64, tag: u64, entry_len: u32, func: Arm64JitFn) {
+        let idx = ((pc >> 2) as usize) & (FAST_JIT_CHAIN_SIZE - 1);
+        let e = unsafe { self.chain.get_unchecked_mut(idx) };
+        e.pc = pc;
+        e.tag = tag;
+        e.entry_len = entry_len;
+        e.func = Some(func);
+    }
+
+    #[inline(always)]
+    pub fn invalidate_chain(&mut self) {
+        for e in self.chain.iter_mut() {
+            e.tag = 0;
+        }
+    }
+
+    #[inline(always)]
     pub fn get(&self, slot: u32) -> Option<(Arm64JitFn, u32)> {
         if slot == 0 || slot == u32::MAX {
             return None;
@@ -212,6 +265,7 @@ impl Arm64JitEngine {
 
     pub fn invalidate_code(&mut self) {
         self.by_paddr.clear();
+        self.invalidate_chain();
     }
 
     pub fn compile_superblock(

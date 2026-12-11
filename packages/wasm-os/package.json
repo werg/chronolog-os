@@ -1,9 +1,9 @@
 {
   "name": "@chronolog/wasm-os",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "type": "module",
   "license": "MIT",
-  "description": "Standalone Chronolog-native Wasm OS reducer (os/<name> on wasi-proc-v3): 1 MiB Rust shell+coreutils+CAS-native git, /pkg/{js,jq,rg,fd,python3,sqlite3,tree-sitter,wasm-tools,tendril-build}, declarative chronolog.env.json, and zero-config jets",
+  "description": "Chronolog-native Wasm OS reducers, host and browser helpers, and a deterministic Rust shell for wasi-proc-v3",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/werg/chronolog-os.git",
@@ -51,41 +51,16 @@
   },
   "files": [
     "src/",
-    "artifacts/chronolog-shell.wasm",
-    "artifacts/js.wasm",
-    "artifacts/jq.wasm",
-    "artifacts/rg.wasm",
-    "artifacts/fd.wasm",
-    "artifacts/tendril-build.wasm",
-    "artifacts/py.wasm",
-    "artifacts/wasm-tools.wasm",
-    "artifacts/sqlite3.wasm",
-    "artifacts/tree-sitter.wasm",
-    "artifacts/tui-repl.continuation.wasm",
-    "artifacts/tui-repl.continuation.json",
-    "artifacts/tui-edit.continuation.wasm",
-    "artifacts/tui-edit.continuation.json",
-    "artifacts/canvas-paint.continuation.wasm",
-    "artifacts/canvas-paint.continuation.json",
-    "artifacts/data-explorer.continuation.wasm",
-    "artifacts/data-explorer.continuation.json",
-    "artifacts/life-sim.continuation.wasm",
-    "artifacts/life-sim.continuation.json",
-    "artifacts/kilo.continuation.wasm",
-    "artifacts/kilo.continuation.json",
-    "artifacts/calc-grid.continuation.wasm",
-    "artifacts/calc-grid.continuation.json",
-    "artifacts/canvas-diagram.continuation.wasm",
-    "artifacts/canvas-diagram.continuation.json",
-    "artifacts/chip8.continuation.wasm",
-    "artifacts/chip8.continuation.json"
+    "artifacts/chronolog-shell.wasm"
   ],
   "peerDependencies": {
     "@chronolog/peer-session": ">=0.2.1-0",
     "binaryen": "123.0.0"
   },
   "peerDependenciesMeta": {
-    "binaryen": { "optional": true }
+    "binaryen": {
+      "optional": true
+    }
   },
   "dependencies": {
     "semver": "7.8.6",

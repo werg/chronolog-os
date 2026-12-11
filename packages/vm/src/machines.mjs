@@ -22,7 +22,7 @@ import {
 import { MerklePageFile, putPackageDag } from '@chronolog/records'
 import { encodeBootBundle, linuxBootArtifacts } from '../../riscv-core/ts/boot.mjs'
 import { REACTOR_WASM_PATH } from '../../riscv-core/ts/reactor.mjs'
-import { normalizeAnonymousNamesConfig, normalizeOwnersConfig } from '../../wasm-os/src/accounts.mjs'
+import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig } from '../../wasm-os/src/accounts.mjs'
 
 const HOST_DIR = resolve(import.meta.dirname, 'machine-host')
 const ACCOUNTS_PATH = resolve(import.meta.dirname, '../../wasm-os/src/accounts.mjs')
@@ -71,25 +71,28 @@ export function installMachineHost(cas) {
   let done = installed.get(cas)
   if (done === undefined) {
     done = (async () => {
-      const emulator = await cas.put(new Uint8Array(readFileSync(REACTOR_WASM_PATH)), [], 'public')
       const files = Object.fromEntries(readdirSync(HOST_DIR).filter(n => n.endsWith('.mjs') && n !== 'vm-topic.mjs').map(n => [n, readFileSync(resolve(HOST_DIR, n), 'utf8')]))
-      const host = await putPackageDag(cas, { name: 'chronolog/machine-host', version: '1.0.0', runtime: 'esm-quickjs', files, exports: { '.': 'entry.mjs' }, builtins: ['chronolog:machine', 'chronolog:crypto', 'chronolog:cas'] }, 'public')
-      const hostImports = await seedStandardPackages(cas)
+      const [emulator, host, hostImports, topic, imports] = await Promise.all([
+        cas.put(new Uint8Array(readFileSync(REACTOR_WASM_PATH)), [], 'public'),
+        putPackageDag(cas, { name: 'chronolog/machine-host', version: '1.0.0', runtime: 'esm-quickjs', files, exports: { '.': 'entry.mjs' }, builtins: ['chronolog:machine', 'chronolog:crypto', 'chronolog:cas'] }, 'public'),
+        seedStandardPackages(cas),
+        putPackageDag(cas, {
+          name: 'chronolog-os/vm-topic',
+          version: '1.0.0',
+          runtime: 'esm-quickjs',
+          files: { 'index.mjs': readFileSync(resolve(HOST_DIR, 'vm-topic.mjs'), 'utf8'), 'accounts.mjs': readFileSync(ACCOUNTS_PATH, 'utf8') },
+          exports: { '.': 'index.mjs' },
+          builtins: ['chronolog:derive', 'chronolog:crypto'],
+        }, 'public'),
+        seedStandardModules(cas),
+      ])
       const descriptor = await putMachineDescriptor(cas, {
         format: MACHINE_DESCRIPTOR_FORMAT, profile: MACHINE_PROFILE, emulator: `cas:sha256-${emulator}`, builtin: MACHINE_BUILTIN_ID,
         host: { module: host.ref, imports: hostImports }, maxRamBytes: MACHINE_RAM_BYTES, maxFuel: MACHINE_FUEL,
         // A command reads the log as its fact sees it (`chronolog query`, `chronolog sql`)
         queriesLog: true,
       })
-      const topic = await putPackageDag(cas, {
-        name: 'chronolog-os/vm-topic',
-        version: '1.0.0',
-        runtime: 'esm-quickjs',
-        files: { 'index.mjs': readFileSync(resolve(HOST_DIR, 'vm-topic.mjs'), 'utf8'), 'accounts.mjs': readFileSync(ACCOUNTS_PATH, 'utf8') },
-        exports: { '.': 'index.mjs' },
-        builtins: ['chronolog:derive', 'chronolog:crypto'],
-      }, 'public')
-      return { descriptor, module: topic.ref, imports: await seedStandardModules(cas), emulator, host: host.ref, hostImports }
+      return { descriptor, module: topic.ref, imports, emulator, host: host.ref, hostImports }
     })()
     installed.set(cas, done)
   }
@@ -99,7 +102,7 @@ export function installMachineHost(cas) {
 /** The `vm/<name>` topic's state as a binding starts it: `machine` (`chronolog-machine/v1`) is the image; null until `boot` makes one. */
 export function vmTopicState(machine, { drive = 'vfs' } = {}) {
   if (machine !== null && machine?.format !== 'chronolog-machine/v1') throw new Error('VM_MACHINE_INVALID')
-  return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: 1001, sessions: {}, commands: 0, results: [], driveOutput: null, staged: null }
+  return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: FIRST_UID, sessions: {}, commands: 0, results: [], driveOutput: null, staged: null }
 }
 
 /**
@@ -182,9 +185,11 @@ export function isMachineRunModifying(simState, beforeState = null, { session = 
   if (!simState || typeof simState !== 'object') return false
   if (Array.isArray(simState.driveOutput?.commands) && simState.driveOutput.commands.length > 0) return true
   if (simState.staged?.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
-  const beforeAccounts = beforeState && typeof beforeState.accounts === 'object' && beforeState.accounts !== null
-    ? Object.keys(beforeState.accounts).length
-    : null
+  const beforeAccounts = typeof beforeState?.count === 'number'
+    ? beforeState.count
+    : beforeState && typeof beforeState.accounts === 'object' && beforeState.accounts !== null
+      ? Object.keys(beforeState.accounts).length
+      : null
   const afterAccounts = simState.accounts && typeof simState.accounts === 'object'
     ? Object.keys(simState.accounts).length
     : null
@@ -228,7 +233,7 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
 
   const authorTimeMs = Date.now()
   if (ephemeral === 'always' || (ephemeral === 'auto' && wait !== false && session === null && typeof app.simulate === 'function')) {
-    const before = ephemeral === 'always' ? null : await app.query(topic, null).catch(() => null)
+    const before = ephemeral === 'always' ? null : await app.query(topic, { query: 'accountCount' }).catch(() => null)
     const sim = await app.simulate({ updates, operationId: id, authorTimeMs })
     const simState = sim.states?.[topic]
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')

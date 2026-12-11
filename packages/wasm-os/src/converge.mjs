@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Keep this module browser-safe. The lock and all source bytes are supplied by the caller.
 import { decodePackageNode, parseCasRef } from '@chronolog/peer-session/kernel'
+import { bindOsVfs, osTopic } from './os-browser.mjs'
 
 const object = v => !!v && typeof v === 'object' && !Array.isArray(v)
 const keys = v => Object.keys(v).sort()
@@ -78,11 +79,25 @@ export async function diffEnv(app, { lock, osName = 'dev', prune = false } = {})
   }
   // Initialization data never overwrites user files. The reducer checks expectedVersion
   // in the VFS so a concurrent creation aborts the whole operation.
-  const seeds = {}
-  for (const path of keys(lock.seeds ?? {})) {
+  const seedPaths = keys(lock.seeds ?? {})
+  for (const path of seedPaths) {
     if (!path.startsWith('/mnt/') || path.split('/').slice(2).some(p => !p || p === '.' || p === '..' || p.includes('\0')) ||
         typeof lock.seeds[path] !== 'string') throw new Error('ENV_SEED_INVALID:' + path)
-    const stat = await app.query(current.drive, { query: 'stat', arguments: { path: path.slice(4) } })
+  }
+  const daemonPids = keys(lock.daemons ?? {})
+  for (const pid of daemonPids) {
+    assertMount(pid)
+    parseCasRef(lock.daemons[pid].descriptorRef)
+  }
+  const [seedStats, daemonProcs, sqlMigId] = await Promise.all([
+    Promise.all(seedPaths.map(path => app.query(current.drive, { query: 'stat', arguments: { path: path.slice(4) } }))),
+    Promise.all(daemonPids.map(pid => app.query('procs', { query: 'get', arguments: { pid } }))),
+    lock.sql ? migrationId(lock.sql) : null,
+  ])
+  const seeds = {}
+  for (let i = 0; i < seedPaths.length; i++) {
+    const path = seedPaths[i]
+    const stat = seedStats[i]
     if (!stat) seeds[path] = lock.seeds[path]
     else if (stat.kind !== 'file') throw new Error('ENV_SEED_NOT_FILE:' + path)
   }
@@ -90,18 +105,14 @@ export async function diffEnv(app, { lock, osName = 'dev', prune = false } = {})
   const updates = [{ topic, command: 'applyEnv', input }]
   const add = (topic, command, args) => updates.push({ topic, command, input: { command, arguments: args } })
   if (input.seeds) add(current.drive, 'applyFrom', { topic })
-  if (lock.sql) {
-    const id = await migrationId(lock.sql)
-    if (current.migration !== id) {
-      input.migration = id
-      add('db', 'migrate', { statements: lock.sql })
-    }
+  if (lock.sql && current.migration !== sqlMigId) {
+    input.migration = sqlMigId
+    add('db', 'migrate', { statements: lock.sql })
   }
-  for (const pid of keys(lock.daemons ?? {})) {
+  for (let i = 0; i < daemonPids.length; i++) {
+    const pid = daemonPids[i]
     const spec = lock.daemons[pid]
-    assertMount(pid)
-    parseCasRef(spec.descriptorRef)
-    const proc = await app.query('procs', { query: 'get', arguments: { pid } })
+    const proc = daemonProcs[i]
     if (proc) {
       if (proc.descriptorRef !== spec.descriptorRef || proc.lifecycle !== 'resident' ||
           !daemonGrantsMatch(proc.capabilities, spec.capabilities) ||
@@ -137,13 +148,29 @@ export async function ensurePackages(cas, refs, sourceCas) {
   }
   let head = 0
   while (head < queue.length) {
-    const end = Math.min(queue.length, head + 64)
+    const slice = queue.slice(head, Math.min(queue.length, head + 64))
+    head += slice.length
     const missing = []
-    for (; head < end; head++) {
-      const hash = queue[head]
-      const node = cas.getSyncView?.(hash, 'public') ?? await cas.get(hash, 'public', { cache: false })
-      if (node) visit(node)
-      else missing.push(hash)
+    if (typeof cas.getSyncView === 'function') {
+      const asyncHashes = []
+      for (const hash of slice) {
+        const node = cas.getSyncView(hash, 'public')
+        if (node) visit(node)
+        else asyncHashes.push(hash)
+      }
+      if (asyncHashes.length) {
+        const nodes = await Promise.all(asyncHashes.map(hash => cas.get(hash, 'public', { cache: false })))
+        for (let i = 0; i < asyncHashes.length; i++) {
+          if (nodes[i]) visit(nodes[i])
+          else missing.push(asyncHashes[i])
+        }
+      }
+    } else {
+      const nodes = await Promise.all(slice.map(hash => cas.get(hash, 'public', { cache: false })))
+      for (let i = 0; i < slice.length; i++) {
+        if (nodes[i]) visit(nodes[i])
+        else missing.push(slice[i])
+      }
     }
     if (!missing.length) continue
     if (!sourceCas || sourceCas === cas) throw new Error('ENV_CAS_MISSING:' + missing[0])
@@ -153,22 +180,23 @@ export async function ensurePackages(cas, refs, sourceCas) {
       return { hash, bytes, partition: 'public' }
     }))
     await cas.putManyVerified(batch)
-    for (const hash of missing) {
-      const node = cas.getSyncView?.(hash, 'public') ?? await cas.get(hash, 'public')
-      if (!node) throw new Error('ENV_CAS_MISSING:' + hash)
-      visit(node)
+    const verified = await Promise.all(missing.map(hash => cas.getSyncView?.(hash, 'public') ?? cas.get(hash, 'public')))
+    for (let i = 0; i < missing.length; i++) {
+      if (!verified[i]) throw new Error('ENV_CAS_MISSING:' + missing[i])
+      visit(verified[i])
     }
   }
-  for (const root of roots) {
+  await Promise.all(roots.map(async root => {
     const pkg = decodePackageNode((await cas.get(root, 'public')).bytes)
     if (pkg.runtime !== 'wasi-proc-v3') throw new Error('ENV_RUNTIME_INVALID:' + root)
-  }
+  }))
 }
 
 export async function applyEnv(app, options = {}) {
   const { domain = 'os', sourceCas = null, lock } = options
   if (options.ensureTopics !== false && Array.isArray(lock?.topics) && lock.topics.length && app.session?.bindTopic) {
     const { seedStandardModules } = await import('@chronolog/peer-session/kernel')
+    const bindings = app.session.authority?.latest()?.registers?.bindings ?? null
     let std = null
     let boundAny = false
     for (const t of lock.topics) {
@@ -177,9 +205,13 @@ export async function applyEnv(app, options = {}) {
         : (t === 'source' || t.startsWith('source/')) ? 'chronolog/source'
         : null
       if (!modName) continue
-      const existing = await app.query(t, null).catch(() => null)
-      if (existing !== null) continue
+      if (bindings ? bindings.has(t) : (await app.query(t, null).catch(() => null)) !== null) continue
       std ??= await seedStandardModules(app.cas)
+      if (t === 'vfs') {
+        await bindOsVfs(app, { accountsTopic: osTopic(options.osName ?? 'dev'), domain, drive: t, imports: std, sync: false })
+        boundAny = true
+        continue
+      }
       const bound = await app.session.bindTopic({
         domain,
         topic: t,

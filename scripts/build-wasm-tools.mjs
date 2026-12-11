@@ -3,7 +3,7 @@
 // node scripts/build-wasm-tools.mjs [--check] [chronolog-shell|jq|wasm-tools|rg|fd|py|tendril-build ...]
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 
@@ -30,6 +30,15 @@ if (!channel || version !== channel) throw new Error(`Expected rustc ${channel},
 const target = 'wasm32-wasip1'
 const crates = [...new Set(names.map(name => tools.get(name)))]
 const flags = ['--locked', '--target', target, ...crates.flatMap(crate => ['-p', crate])]
+if (names.includes('py')) {
+  const vendor = process.env.CHRONOLOG_CARGO_VENDOR && resolve(process.env.CHRONOLOG_CARGO_VENDOR)
+  const patched = vendor && resolve(vendor, 'rustpython-vm-0.5.0/build.rs')
+  if (!patched || !existsSync(patched) || !readFileSync(patched, 'utf8').includes('f.write_all(b"sysvars! {}")')) {
+    throw new Error('Python requires the patched Cargo vendor tree (see flake.nix and rustpython-reproducible.patch)')
+  }
+  flags.push('--config', 'source.crates-io.replace-with="vendored-sources"',
+    '--config', `source.vendored-sources.directory=${JSON.stringify(vendor)}`)
+}
 // Resolve this subset first, so a fresh registry cache has a source directory.
 execFileSync('cargo', ['tree', ...flags], { cwd, stdio: ['ignore', 'ignore', 'inherit'] })
 const registry = resolve(process.env.CARGO_HOME ?? resolve(homedir(), '.cargo'), 'registry/src')
@@ -39,19 +48,43 @@ const sourceDirs = process.env.CHRONOLOG_CARGO_VENDOR
 const remaps = [...sourceDirs.map(dir => `--remap-path-prefix=${dir}=/cargo/src`), `--remap-path-prefix=${cwd}=/workspace`]
 const env = { ...process.env, CARGO_ENCODED_RUSTFLAGS: remaps.join('\x1f'), SOURCE_DATE_EPOCH: '1' }
 execFileSync('cargo', ['build', '--release', ...flags], { cwd, env, stdio: 'inherit' })
-const artifacts = resolve(cwd, 'artifacts')
-if (!check) mkdirSync(artifacts, { recursive: true })
+const { default: binaryen } = await import('binaryen')
+const SAFE_FEATURES = binaryen.Features.MVP
+  | binaryen.Features.MutableGlobals
+  | binaryen.Features.SignExt
+  | binaryen.Features.BulkMemory
+  | binaryen.Features.BulkMemoryOpt
+  | binaryen.Features.NontrappingFPToInt
+function shrinkWasm(raw) {
+  const mod = binaryen.readBinary(raw)
+  try {
+    binaryen.setOptimizeLevel(2)
+    binaryen.setShrinkLevel(2)
+    binaryen.setDebugInfo(false)
+    binaryen.setFastMath(false)
+    binaryen.setTrapsNeverHappen(false)
+    mod.setFeatures(SAFE_FEATURES)
+    mod.optimize()
+    if (!mod.validate()) throw new Error('Binaryen shrink produced invalid Wasm')
+    return Buffer.from(mod.emitBinary())
+  } finally {
+    mod.dispose()
+  }
+}
 const targetDir = process.env.CARGO_TARGET_DIR ? resolve(cwd, process.env.CARGO_TARGET_DIR) : resolve(cwd, 'target')
 for (const name of names) {
   const file = name + '.wasm'
   const path = resolve(targetDir, target, 'release', file)
+  const artifacts = resolve(cwd, name === 'chronolog-shell' ? 'artifacts' : '../wasm-os-tools/artifacts')
+  if (!check) mkdirSync(artifacts, { recursive: true })
   const dest = resolve(artifacts, file)
-  const bytes = readFileSync(path)
+  const raw = readFileSync(path)
+  const bytes = name === 'py' ? raw : shrinkWasm(raw)
   if (!WebAssembly.validate(bytes)) throw new Error('Invalid module ' + file)
   if (check) {
     if (!existsSync(dest) || !bytes.equals(readFileSync(dest))) throw new Error('Artifact mismatch ' + file)
   } else {
-    copyFileSync(path, dest)
+    writeFileSync(dest, bytes)
     chmodSync(dest, 0o755)
   }
   console.log(createHash('sha256').update(bytes).digest('hex') + '  ' + file)

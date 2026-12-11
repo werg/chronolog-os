@@ -67,10 +67,11 @@ export function runMachine({ inputs, context, emulator }, ctx) {
   try {
     const drive = new Drive({ vfs: vfsComponent, state: context.drive, digest, author: inputs.author, timeMs: inputs.timeMs, opId: inputs.opId })
     const log = new LogPort({ query: (topic, input) => ctx.query(topic, input), writes: inputs.writes ?? [], digest, cas: casPort })
-    const out = runCommand({ machine: m, drive, users: context.users, log, device: from.device ?? null, command: inputs.command, timeMs: inputs.timeMs, maxCycles: inputs.maxCycles })
+    const keep = inputs.keep !== false
+    const out = runCommand({ machine: m, drive, users: context.users, log, device: from.device ?? null, command: inputs.command, timeMs: inputs.timeMs, maxCycles: inputs.maxCycles, keep })
     const reads = { ...drive.readSet(), users: out.users, log: log.reads }
     if (out.rejected !== undefined) return { output: { rejected: out.rejected, cycles: out.cycles }, reads }
-    const roots = inputs.keep === false ? null : m.checkpoint()
+    const roots = keep ? m.checkpoint() : null
     return {
       output: {
         ...(roots === null ? {} : { machine: { format: MACHINE_STATE_FORMAT, snapshot: roots.snapshot, ramRoot: roots.ramRoot, ramSize: from.ramSize, profile: from.profile ?? 1, device: out.device } }),

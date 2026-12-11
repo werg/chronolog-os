@@ -24,11 +24,33 @@ use cranelift_module::{FuncId, Linkage, Module};
 use crate::bb_cache::{DecodedOp, OpKind};
 use crate::cpu::{FastTlbEntry, TLB_SIZE};
 
-pub const JIT_COMPILE_THRESHOLD: u32 = 4096;
-pub const JIT_STRAIGHT_THRESHOLD: u32 = 16384;
+pub const JIT_COMPILE_THRESHOLD: u32 = 2048;
+pub const JIT_STRAIGHT_THRESHOLD: u32 = 8192;
 pub const JIT_WAIT_STRAIGHT: u32 = u32::MAX - 1;
-pub const MAX_SUPERBLOCK_BLOCKS: usize = 6;
+pub const MAX_SUPERBLOCK_BLOCKS: usize = 12;
 const MAX_JIT_FUNCTIONS: usize = 4096;
+pub(crate) const FAST_JIT_CHAIN_SIZE: usize = 2048;
+
+#[derive(Clone, Copy)]
+pub(crate) struct FastJitChainEntry {
+    pub pc: u64,
+    pub satp: u64,
+    pub gen_mode: u64,
+    pub min_budget: u64,
+    pub func: Option<JitBlockFn>,
+}
+
+impl Default for FastJitChainEntry {
+    fn default() -> Self {
+        Self {
+            pc: u64::MAX,
+            satp: 0,
+            gen_mode: 0,
+            min_budget: u64::MAX,
+            func: None,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 enum CachedCompile {
@@ -132,9 +154,12 @@ pub(crate) type JitBlockFn = unsafe extern "C" fn(state: *mut JitState, budget: 
 
 pub struct JitEngine {
     funcs: Vec<JitBlockFn>,
-    /// Persistent `(tag_pc, paddr, mode) -> jit_slot` index so `SFENCE.VMA` / context switches reuse
-    /// compiled native superblocks in O(1) with ZERO recompilation and ZERO ASLR aliasing!
-    by_paddr: HashMap<(u64, u64, u8), u32>,
+    /// Persistent `(tag_pc, paddr, mode) -> (jit_slot, second_vpn, second_paddr_base)` index so
+    /// `SFENCE.VMA` / context switches reuse compiled native superblocks in O(1) with ZERO
+    /// recompilation and ZERO ASLR aliasing!
+    by_paddr: HashMap<(u64, u64, u8), (u32, u64, u64)>,
+    /// Compact direct-mapped L1/L2-friendly chaining cache for tight JIT-to-JIT transitions.
+    chain: Box<[FastJitChainEntry; FAST_JIT_CHAIN_SIZE]>,
     enabled: bool,
     pub stats_enabled: bool,
     pub stats_compiles: u64,
@@ -165,6 +190,10 @@ impl JitEngine {
         Self {
             funcs: Vec::with_capacity(256),
             by_paddr: HashMap::with_capacity(256),
+            chain: vec![FastJitChainEntry::default(); FAST_JIT_CHAIN_SIZE]
+                .into_boxed_slice()
+                .try_into()
+                .unwrap_or_else(|_| unreachable!()),
             enabled: !disabled,
             stats_enabled,
             stats_compiles: 0,
@@ -189,22 +218,57 @@ impl JitEngine {
     }
 
     #[inline(always)]
-    pub(crate) fn lookup_paddr(&self, tag_pc: u64, paddr: u64, mode: u8) -> Option<u32> {
+    pub(crate) fn lookup_paddr(&self, tag_pc: u64, paddr: u64, mode: u8) -> Option<(u32, u64, u64)> {
         self.by_paddr.get(&(tag_pc, paddr, mode)).copied()
+    }
+
+    #[inline(always)]
+    pub(crate) fn lookup_chain(&self, pc: u64, satp: u64, gen_mode: u64, budget: u64) -> Option<JitBlockFn> {
+        let idx = ((pc >> 1) as usize) & (FAST_JIT_CHAIN_SIZE - 1);
+        let e = unsafe { self.chain.get_unchecked(idx) };
+        if e.pc == pc && e.gen_mode == gen_mode && e.satp == satp && budget >= e.min_budget {
+            e.func
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn insert_chain(
+        &mut self,
+        pc: u64,
+        satp: u64,
+        gen_mode: u64,
+        min_budget: u64,
+        func: JitBlockFn,
+    ) {
+        let idx = ((pc >> 1) as usize) & (FAST_JIT_CHAIN_SIZE - 1);
+        let e = unsafe { self.chain.get_unchecked_mut(idx) };
+        e.pc = pc;
+        e.satp = satp;
+        e.gen_mode = gen_mode;
+        e.min_budget = min_budget;
+        e.func = Some(func);
     }
 
     /// Called ONLY on actual self-modifying code (store to an exec page) or `FENCE.I`.
     pub fn invalidate_code(&mut self) {
         self.by_paddr.clear();
+        for e in self.chain.iter_mut() {
+            e.gen_mode = 0;
+        }
     }
 
-    /// Compile a connected multi-block superblock (1..=6 basic blocks inside one 4 KiB page)
-    /// into ONE native x86_64/ARM64 function. Returns a slot (>0 and <JIT_WAIT_STRAIGHT),
-    /// `JIT_WAIT_STRAIGHT` if deferred to the higher straight-line threshold, or `u32::MAX`.
+    /// Compile a connected multi-block superblock (1..=12 basic blocks across up to 2 resident
+    /// 4 KiB pages) into ONE native x86_64/ARM64 function. Returns a slot (>0 and
+    /// <JIT_WAIT_STRAIGHT), `JIT_WAIT_STRAIGHT` if deferred to the higher straight-line threshold,
+    /// or `u32::MAX`.
     pub(crate) fn compile_superblock(
         &mut self,
         blocks: &[RegionBlock],
         entry_paddr: u64,
+        second_vpn: u64,
+        second_paddr_base: u64,
         mode: u8,
         allow_straight: bool,
     ) -> u32 {
@@ -212,8 +276,8 @@ impl JitEngine {
             return u32::MAX;
         }
         let entry_pc = blocks[0].pc;
-        if let Some(&existing) = self.by_paddr.get(&(entry_pc, entry_paddr, mode)) {
-            if existing != JIT_WAIT_STRAIGHT || !allow_straight {
+        if let Some(&(existing, svpn, spa)) = self.by_paddr.get(&(entry_pc, entry_paddr, mode)) {
+            if svpn == second_vpn && spa == second_paddr_base && (existing != JIT_WAIT_STRAIGHT || !allow_straight) {
                 return existing;
             }
         }
@@ -238,15 +302,15 @@ impl JitEngine {
                 CachedCompile::Compiled(jit_fn) => {
                     self.funcs.push(jit_fn);
                     let slot = self.funcs.len() as u32;
-                    self.by_paddr.insert((entry_pc, entry_paddr, mode), slot);
+                    self.by_paddr.insert((entry_pc, entry_paddr, mode), (slot, second_vpn, second_paddr_base));
                     return slot;
                 }
                 CachedCompile::NeedsStraight if !allow_straight => {
-                    self.by_paddr.insert((entry_pc, entry_paddr, mode), JIT_WAIT_STRAIGHT);
+                    self.by_paddr.insert((entry_pc, entry_paddr, mode), (JIT_WAIT_STRAIGHT, second_vpn, second_paddr_base));
                     return JIT_WAIT_STRAIGHT;
                 }
                 CachedCompile::Unjittable => {
-                    self.by_paddr.insert((entry_pc, entry_paddr, mode), u32::MAX);
+                    self.by_paddr.insert((entry_pc, entry_paddr, mode), (u32::MAX, second_vpn, second_paddr_base));
                     return u32::MAX;
                 }
                 CachedCompile::NeedsStraight => {}
@@ -271,7 +335,7 @@ impl JitEngine {
             for &op in &rb.ops {
                 if !is_jittable_op(op.kind) {
                     by_content.insert(content_key, CachedCompile::Unjittable);
-                    self.by_paddr.insert((entry_pc, entry_paddr, mode), u32::MAX);
+                    self.by_paddr.insert((entry_pc, entry_paddr, mode), (u32::MAX, second_vpn, second_paddr_base));
                     return u32::MAX;
                 }
                 match op.kind {
@@ -309,13 +373,13 @@ impl JitEngine {
         // Skip M-mode (mode == 3) memory blocks since Sv39 TLB fast path is inactive in M-mode
         if has_mem && mode == 3 {
             by_content.insert(content_key, CachedCompile::Unjittable);
-            self.by_paddr.insert((entry_pc, entry_paddr, mode), u32::MAX);
+            self.by_paddr.insert((entry_pc, entry_paddr, mode), (u32::MAX, second_vpn, second_paddr_base));
             return u32::MAX;
         }
         // Defer non-loop straight-line blocks to the higher straight-line threshold
         if !has_internal_loop && !allow_straight {
             by_content.insert(content_key, CachedCompile::NeedsStraight);
-            self.by_paddr.insert((entry_pc, entry_paddr, mode), JIT_WAIT_STRAIGHT);
+            self.by_paddr.insert((entry_pc, entry_paddr, mode), (JIT_WAIT_STRAIGHT, second_vpn, second_paddr_base));
             return JIT_WAIT_STRAIGHT;
         }
 
@@ -1144,7 +1208,7 @@ impl JitEngine {
         by_content.insert(content_key, CachedCompile::Compiled(jit_fn));
         self.funcs.push(jit_fn);
         let slot = self.funcs.len() as u32;
-        self.by_paddr.insert((entry_pc, entry_paddr, mode), slot);
+        self.by_paddr.insert((entry_pc, entry_paddr, mode), (slot, second_vpn, second_paddr_base));
         if let Some(start) = t0 {
             self.stats_compiles += 1;
             self.stats_compile_ns += start.elapsed().as_nanos() as u64;

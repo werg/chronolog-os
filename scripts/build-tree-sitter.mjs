@@ -45,11 +45,11 @@ const tmp = resolve(cache, 'tree-sitter.wasm')
 execFileSync(zig, [...args, '-s', '-I', resolve(runtime, 'include'), resolve(crate, 'main.c'), ...objects.flat(), '-o', tmp], { stdio: 'inherit' })
 const bytes = readFileSync(tmp)
 if (!WebAssembly.validate(bytes)) throw new Error('Invalid Wasm module')
-const dest = resolve(root, 'artifacts/tree-sitter.wasm')
+const dest = resolve(root, '../wasm-os-tools/artifacts/tree-sitter.wasm')
 if (process.argv.includes('--check')) {
   if (!bytes.equals(readFileSync(dest))) throw new Error('Tree-sitter artifact mismatch')
 } else {
-  mkdirSync(resolve(root, 'artifacts'), { recursive: true })
+  mkdirSync(resolve(root, '../wasm-os-tools/artifacts'), { recursive: true })
   copyFileSync(tmp, dest)
   chmodSync(dest, 0o755)
 }

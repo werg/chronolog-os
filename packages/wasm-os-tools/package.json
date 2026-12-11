@@ -1,0 +1,29 @@
+{
+  "name": "@chronolog/wasm-os-tools",
+  "version": "0.6.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Optional prebuilt WASI starter tools for @chronolog/wasm-os",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/werg/chronolog-os.git",
+    "directory": "packages/wasm-os-tools"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    "./*": "./artifacts/*"
+  },
+  "files": [
+    "artifacts/js.wasm",
+    "artifacts/jq.wasm",
+    "artifacts/rg.wasm",
+    "artifacts/fd.wasm",
+    "artifacts/sqlite3.wasm",
+    "artifacts/py.wasm",
+    "artifacts/tree-sitter.wasm",
+    "artifacts/wasm-tools.wasm",
+    "artifacts/tendril-build.wasm"
+  ]
+}

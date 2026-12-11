@@ -29,7 +29,7 @@ const defines = [
 const args = ['cc', '-target', 'wasm32-wasi', '-Os', '-DNDEBUG', ...defines.map(d => '-D' + d), '-I', src]
 const obj = resolve(cache, 'sqlite3.o')
 const tmp = resolve(cache, 'sqlite3.wasm')
-const output = resolve(root, 'artifacts/sqlite3.wasm')
+const output = resolve(root, '../wasm-os-tools/artifacts/sqlite3.wasm')
 execFileSync(zig, [...args, '-c', resolve(src, 'sqlite3.c'), '-o', obj], { stdio: 'inherit' })
 execFileSync(zig, [...args, '-s', obj, resolve(root, 'crates/chronolog-sqlite/main.c'), '-o', tmp], { stdio: 'inherit' })
 const bytes = readFileSync(tmp)
@@ -37,7 +37,7 @@ if (!WebAssembly.validate(bytes)) throw new Error('Invalid WASI artifact')
 if (check) {
   if (!readFileSync(output).equals(bytes)) throw new Error('SQLite artifact mismatch')
 } else {
-  mkdirSync(resolve(root, 'artifacts'), { recursive: true })
+  mkdirSync(resolve(root, '../wasm-os-tools/artifacts'), { recursive: true })
   copyFileSync(tmp, output)
   chmodSync(output, 0o755)
 }

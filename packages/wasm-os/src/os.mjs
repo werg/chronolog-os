@@ -16,6 +16,8 @@ import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import {
   base64ToBytes,
   base64ToUtf8,
+  bindOsServicesFromBytes,
+  bindOsVfs,
   claimOsAccount,
   createOsFromBytes,
   installOsHostFromBytes,
@@ -23,12 +25,16 @@ import {
   osTopic,
   osTopicConfig,
   osTopicState,
+  osVfsPolicy,
   runOnOs,
+  bindInstalledOs,
 } from './os-browser.mjs'
 
 export {
   base64ToBytes,
   base64ToUtf8,
+  bindOsServicesFromBytes,
+  bindOsVfs,
   claimOsAccount,
   createOsFromBytes,
   installOsHostFromBytes,
@@ -36,6 +42,7 @@ export {
   osTopic,
   osTopicConfig,
   osTopicState,
+  osVfsPolicy,
   runOnOs,
 }
 
@@ -75,24 +82,25 @@ export async function createOs(app, {
   owners = null,
   claimedAccounts = false,
   anonymousNames = 'generated',
+  drivePolicy,
   packages = null,
   shellWasmBytes = null,
   exceptions,
   maxFuel, maxMemoryBytes,
 } = {}) {
   const topic = osTopic(name)
-  const { descriptor, module, imports, shellRef } = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes })
-  const bound = await app.session.bindTopic({
-    domain,
-    topic,
-    module,
-    imports,
-    config: osTopicConfig(descriptor, { owners, claimedAccounts, anonymousNames, maxFuel }),
-    initialState: osTopicState({ drive }),
+  const host = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes })
+  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
+    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel }) })
+}
+
+/** Bind signed mail/sudo ledgers using the installed reducer sources. */
+export function bindOsServices(app, { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
+  return bindOsServicesFromBytes(app, { ...options, accountsTopic,
+    servicesSource: readFileSync(new URL('./os-services-topic.mjs', import.meta.url), 'utf8'),
+    accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
+    stagedTopicSource: readFileSync(new URL('./staged-topic.mjs', import.meta.url), 'utf8'),
   })
-  if (!bound.ok) throw new Error(`OS_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
-  await app.sync()
-  return { topic, descriptor, shellRef, state: await app.query(topic, null) }
 }
 
 /**
