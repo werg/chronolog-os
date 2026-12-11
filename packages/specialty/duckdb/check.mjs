@@ -33,21 +33,22 @@ export async function checkQueries(dir, run) {
   await check([], '', 2, 'SELECT 1\0')
 }
 
-export async function checkWasi(bytes) {
+export async function checkWasi(bytes, { jetRegistry } = {}) {
   const { ContentAddressedStore, MemoryBytesStore, WASI_PROC_V3_DESCRIPTOR_FORMAT, casRef, putBlobDag,
     executeWasiProcV3, instrumentWasmModule } = await import('@chronolog/peer-session/kernel')
   const { putWasiToolPackage } = await import('../../wasm-os/src/registry.mjs')
   const maxMemoryBytes = 256 * 1024 * 1024
   const module = new WebAssembly.Module(bytes)
-  assert.ok(WebAssembly.Module.imports(module).every(i => i.module === 'wasi_snapshot_preview1'))
+  assert.ok(WebAssembly.Module.imports(module).every(i => i.module === 'wasi_snapshot_preview1' && i.kind === 'function'))
   assert.ok(WebAssembly.Module.exports(module).some(e => e.name === '_start' && e.kind === 'function'))
-  instrumentWasmModule(bytes, { allowWasiImports: true, memoryMaxBytes: maxMemoryBytes })
+  assert.ok(WebAssembly.Module.exports(module).every(e => e.kind !== 'tag'))
+  instrumentWasmModule(bytes, { allowWasiImports: true, allowExceptions: true, memoryMaxBytes: maxMemoryBytes })
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const pkg = await putWasiToolPackage(cas, { name: 'duckdb', wasmBytes: bytes })
   const shell = readFileSync(new URL('../../wasm-os/artifacts/chronolog-shell.wasm', import.meta.url))
   const program = casRef((await putBlobDag(cas, shell, 'public')).hash)
-  const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program,
-    packages: { duckdb: pkg.ref }, maxFuel: 5000000000, maxMemoryBytes }
+  const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', exceptions: 'wasm-eh-v1', program,
+    packages: { duckdb: pkg.ref }, maxFuel: 5_000_000_000, maxMemoryBytes }
   // Exercise the package in the guest shell against an invocation-local /mnt overlay.
   const setup = Object.entries(fixtures).map(([name, data]) =>
     'printf %s ' + data.toString('base64') + ' | base64 -d > /mnt/' + name)
@@ -55,6 +56,7 @@ export async function checkWasi(bytes) {
   await checkQueries('/mnt', async (args, stdin) => {
     const cmd = [...setup, ['duckdb', ...args.map(quote)].join(' ')].join(' && ')
     const { output } = await executeWasiProcV3({ cas, descriptor, partition: 'public', context: {},
+      ...(jetRegistry ? { jetRegistry } : {}),
       inputs: { args: ['sh', '-c', cmd], stdin, env: { PWD: '/mnt' } } })
     return output
   })

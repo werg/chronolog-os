@@ -1,74 +1,54 @@
 # Building the DuckDB engine for WASI
 
-A direct C++ build can produce WASI object files. Linking the current C++ runtime
-and admitting the resulting Wasm are separate blockers. CI can already test
-the native database and the WASI CLI object independently. See the
-[adapter checks](README.md) for the full guest qualification gate.
+DuckDB 1.4.4 builds reproducibly to a single-threaded `wasm32-wasip1` command
+using Chronolog's opt-in `wasm-eh-v1` standardized WebAssembly exception
+handling profile (`try_table`, `throw`, `throw_ref`, `exnref`, internal tags)
+and pinned `wasi-sdk-34.0`.
 
-## Reproducible engine sources
+## Reproducible Nix build
 
-The `libduckdb-sys` 1.4.4 source archive supplies 252 base translation units,
-23 for core functions, 57 for Parquet and 11 for JSON in `duckdb/manifest.json`.
-Its C header matches the adapter's pinned header byte for byte. These commands
-extract the inputs in an empty directory.
+From the repository root:
 
 ```sh
-curl -fsSL https://static.crates.io/crates/libduckdb-sys/libduckdb-sys-1.4.4.crate -o source.crate
-echo 'd78bacb8933586cee3b550c39b610d314f9b7a48701ac7a914a046165a4ad8da  source.crate' | sha256sum -c -
-tar -xzOf source.crate libduckdb-sys-1.4.4/duckdb.tar.gz > duckdb.tar.gz
-echo '9e616339712430f7833b8b91c1baf6535f2609199ab59b6c9668160c0b5afa6a  duckdb.tar.gz' | sha256sum -c -
-tar -xzf duckdb.tar.gz
-echo 'cbe6a827284375c5a646b8f27dbd3a00808ce8738b5bbb49c190cb1e08540281  duckdb/src/include/duckdb.h' | sha256sum -c -
+OUT=$(nix build --cores 2 --max-jobs 1 --no-link --print-out-paths .#duckdb)
+(cd "$OUT" && sha256sum --check SHA256SUMS)
+node packages/specialty/duckdb/build.mjs --qualify "$OUT/duckdb.wasm"
 ```
 
-## Direct compilation results
+The Nix derivation (`packages/specialty/duckdb/default.nix`) pins:
+- `libduckdb-sys-1.4.4.crate` (`sha256: d78bacb8933586cee3b550c39b610d314f9b7a48701ac7a914a046165a4ad8da`), verifying `duckdb.tar.gz` (`9e616339712430f7833b8b91c1baf6535f2609199ab59b6c9668160c0b5afa6a`) and `duckdb/src/include/duckdb.h` (`cbe6a827284375c5a646b8f27dbd3a00808ce8738b5bbb49c190cb1e08540281`).
+- `wasi-sdk-34.0` (`x86_64-linux` and `aarch64-linux` tarballs pinned by SHA-256), using LLVM 22's dual C++ standard library with `-fwasm-exceptions -mllvm -wasm-use-legacy-eh=false` and `-lunwind`.
 
-Using the repository's YoWASP clang, the C++17 target
-`wasm32-unknown-wasip1`, the manifest include directories and
-`DUCKDB_NO_THREADS`, we tested the C API translation unit
-`src/main/capi/duckdb-c.cpp`. We disabled remote installation and extension
-loading, selected the three statically linked extensions, and enabled WASI
-signal and memory map emulation.
+It compiles all 343 translation units from `duckdb/manifest.json` (252 base, 23
+`core_functions`, 57 `parquet`, 11 `json`) with `DUCKDB_NO_THREADS=1`,
+`DUCKDB_DISABLE_PRINT=1`, and `DUCKDB_DISABLE_EXTENSION_LOAD=1`, archives
+`libduckdb.a` deterministically with `llvm-ar rcsD`, and links `main.c` into
+`duckdb.wasm` (~27 MiB stripped).
 
-* With exceptions disabled, `common/optional_idx.hpp:23` requires `throw`
-  and `main/query_result.hpp:116` requires `try`. SQL errors also use catch
-  handlers in `duckdb_query`. Discarding those handlers would turn ordinary
-  errors into process aborts.
-* With standardized Wasm exceptions enabled, that translation unit compiles
-  and references `__cpp_exception` and `__cxa_throw`. The additional clang
-  `-cc1` options were `-fcxx-exceptions -fexceptions -exception-model=wasm
-  -target-feature +exception-handling -mllvm -wasm-enable-eh
-  -mllvm -wasm-use-legacy-eh=false`.
-* A minimal C++ program throwing and catching an integer failed to link with
-  the packaged libc++, libc++abi and libc. Unresolved symbols include
-  `__cxa_allocate_exception`, `__cpp_exception`, `__wasm_lpad_context` and
-  `_Unwind_CallPersonality`. An exception-capable runtime and unwinder would
-  address this link step. We did not build all 343 translation units.
-* The current replay instrumenter rejects both exception tags and exception
-  instructions. The following independent probe uses a valid Wasm module
-  containing a tag and a throw, with no imports. Run it from the repository
-  root after `npm ci --ignore-scripts`.
+## Minimal WASI compatibility shims applied in the derivation
 
-```sh
-node --input-type=module <<'JS'
-import { instrumentWasmModule } from '@chronolog/peer-session/kernel'
-const bytes = Uint8Array.of(
-  0,97,115,109,1,0,0,0, 1,4,1,96,0,0, 3,2,1,0, 13,3,1,0,0,
-  7,10,1,6,95,115,116,97,114,116,0,0, 10,6,1,4,0,8,0,11,
-)
-console.log(WebAssembly.validate(bytes)) // true
-instrumentWasmModule(bytes, { allowWasiImports: true, memoryMaxBytes: 256 * 1024 * 1024 })
-// WASM_MODULE_REJECTED:exceptions
-JS
-```
+1. `third_party/thrift/thrift/Thrift.h`: adds `operator==` and `const` on
+   `TEnumIterator::operator!=` for LLVM 22 `libc++` `std::__tree`.
+2. Force-included `wasi_compat.hpp`: `#include <exception>`, `#undef ERA`
+   (colliding with `wasi-libc`'s `<langinfo.h>`), and `sched_getcpu() -> 0`.
+3. `src/common/file_system.cpp` and `src/include/duckdb/common/dl.hpp`: return
+   empty `optional_idx()` for `GetAvailableMemory`/`GetAvailableDiskSpace` on
+   WASI (no `statvfs`/`_SC_PHYS_PAGES`) and disable `dlopen`.
+4. `src/main/http/http_util.cpp`: stub `HTTPUtil::InitializeClient` when
+   `DUCKDB_DISABLE_EXTENSION_LOAD` omits `httplib.hpp` so zero HTTP socket code
+   is compiled.
+5. `wasi_shims.c`: no-op `mlock`/`munlock` returning `0` in flat WASI linear
+   memory.
 
-## What would unblock CI
+## Qualification & engine parity
 
-A guest artifact needs exception handling lowered into ordinary Wasm control
-flow with complete C++ unwinding, or an explicitly versioned Chronolog profile
-supporting exceptions. The latter needs deterministic fuel and depth accounting
-through throws, catches and rethrows, plus matching trap behavior in Node,
-Chromium and the native jet. Existing profile behavior must remain replayable.
-Then build and pin the complete static archive, run the adapter's `--link`
-gate against it, and verify independently rebuilt bytes before adding a data
-preset release.
+`node packages/specialty/duckdb/build.mjs --qualify <duckdb.wasm>` verifies:
+- Strict WASI Preview 1 function-only imports, `_start` export, and no exported
+  exception tags.
+- Metering acceptance by `instrumentWasmModule(..., { allowWasiImports: true, allowExceptions: true, memoryMaxBytes: 256 MiB })`.
+- End-to-end execution inside `chronolog-shell.wasm` under `wasi-proc-v3` with
+  `exceptions: 'wasm-eh-v1'` across CSV, JSON, NDJSON, and Parquet fixtures,
+  NULL vs empty-string quoting, error handling, and output/path limits.
+- Audited Wasmtime 42 Cranelift parity (`@chronolog/wasi-jet` with
+  `auditSampleRate: 1`) confirms bit-identical output and fuel accounting
+  (~100M Wasm ops, 0 divergences) on both successful and throwing SQL queries.

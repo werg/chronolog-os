@@ -92,6 +92,7 @@
         specialty = import ./packages/specialty { pkgs = forSystem system; };
         c-tools = import ./packages/wasm-os/zig.nix { pkgs = forSystem system; };
         cc = import ./packages/specialty/cc { pkgs = forSystem system; };
+        duckdb = import ./packages/specialty/duckdb { pkgs = forSystem system; };
         wcc = import ./packages/specialty/wcc.nix { pkgs = forSystem system; };
         dot = import ./packages/specialty/dot.nix { pkgs = forSystem system; };
         wasm-tools = self.packages.${system}.default;
