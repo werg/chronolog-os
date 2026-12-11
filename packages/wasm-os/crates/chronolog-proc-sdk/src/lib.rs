@@ -9,6 +9,16 @@ use serde_json::{json, Value};
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "chronolog_proc")]
 extern "C" {
+    #[link_name = "await_http"]
+    fn host_await_http(ptr: i32, len: i32) -> i32;
+    #[link_name = "await_input"]
+    fn host_await_input(timeout: i32) -> i32;
+    #[link_name = "poll_event"]
+    fn host_poll_event(ptr: i32, cap: i32) -> i32;
+    #[link_name = "tty_size"]
+    fn host_tty_size() -> i32;
+    #[link_name = "present_frame"]
+    fn host_present_frame(ptr: i32, len: i32) -> i32;
     fn last_out_len() -> i32;
     fn read_last_out(out_ptr: i32, out_cap: i32) -> i32;
     fn sha256(ptr: i32, len: i32, out_hex_ptr: i32) -> i32;
@@ -27,6 +37,11 @@ extern "C" {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod host_stub {
+    pub unsafe fn host_present_frame(_ptr: i32, _len: i32) -> i32 { -1 }
+    pub unsafe fn host_tty_size() -> i32 { 0 }
+    pub unsafe fn host_poll_event(_ptr: i32, _cap: i32) -> i32 { 0 }
+    pub unsafe fn host_await_input(_timeout: i32) -> i32 { -1 }
+    pub unsafe fn host_await_http(_ptr: i32, _len: i32) -> i32 { -1 }
     pub unsafe fn last_out_len() -> i32 { 0 }
     pub unsafe fn read_last_out(_out_ptr: i32, _out_cap: i32) -> i32 { 0 }
     pub unsafe fn sha256(_ptr: i32, _len: i32, _out_hex_ptr: i32) -> i32 { -1 }
@@ -383,4 +398,77 @@ pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
         }
     }
     Ok(out)
+}
+
+/// Cooperatively suspend until the matching committed HTTP receipt is available.
+pub fn await_http(request: &Value) -> Result<Value, String> {
+    let body = serde_json::to_vec(request).map_err(|err| err.to_string())?;
+    if body.len() > 8192 {
+        return Err("await_http:request_too_large".into());
+    }
+    loop {
+        match unsafe { host_await_http(body.as_ptr() as i32, body.len() as i32) } {
+            0 => continue,
+            n if n < 0 => return Err(format!("await_http:error:{n}")),
+            n => {
+                let bytes = read_result_buf(n, Vec::new())?;
+                return serde_json::from_slice(&bytes).map_err(|err| err.to_string());
+            }
+        }
+    }
+}
+
+pub fn await_input(timeout_ms: u32) -> i32 {
+    unsafe { host_await_input(timeout_ms.min(i32::MAX as u32) as i32) }
+}
+
+pub fn poll_event() -> Option<String> {
+    let mut buffer = vec![0; INITIAL_BUF];
+    let n = unsafe { host_poll_event(buffer.as_mut_ptr() as i32, buffer.len() as i32) };
+    if n <= 0 {
+        return None;
+    }
+    String::from_utf8(read_result_buf(n, buffer).ok()?).ok()
+}
+
+pub fn tty_size() -> (u16, u16) {
+    let size = unsafe { host_tty_size() } as u32;
+    ((size >> 16) as u16, size as u16)
+}
+
+pub fn present_frame(frame: &Value) -> Result<(), String> {
+    let body = serde_json::to_vec(frame).map_err(|err| err.to_string())?;
+    if body.len() > 256 * 1024 {
+        return Err("present_frame:frame_too_large".into());
+    }
+    let n = unsafe { host_present_frame(body.as_ptr() as i32, body.len() as i32) };
+    if n == body.len() as i32 {
+        Ok(())
+    } else {
+        Err(format!("present_frame:error:{n}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_round_trips_partial_and_full_groups() {
+        for (bytes, encoded) in [(b"".as_slice(), ""), (b"f", "Zg=="), (b"fo", "Zm8="), (b"foo", "Zm9v")] {
+            assert_eq!(b64_encode(bytes), encoded);
+            assert_eq!(b64_decode(encoded).unwrap(), bytes);
+        }
+        assert!(b64_decode("!m9v").is_err());
+    }
+
+    #[test]
+    fn interactive_stubs_reject_effects_and_report_no_event() {
+        assert_eq!(await_input(0), -1);
+        assert_eq!(poll_event(), None);
+        assert_eq!(tty_size(), (0, 0));
+        assert_eq!(await_http(&json!({})).unwrap_err(), "await_http:error:-1");
+        assert_eq!(present_frame(&json!({})).unwrap_err(), "present_frame:error:-1");
+        assert_eq!(present_frame(&json!("x".repeat(256 * 1024))).unwrap_err(), "present_frame:frame_too_large");
+    }
 }

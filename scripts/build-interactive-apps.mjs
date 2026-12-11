@@ -21,6 +21,10 @@ const APPS = [
   { name: 'canvas-paint', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
   { name: 'data-explorer', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
   { name: 'life-sim', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
+  { name: 'kilo', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
+  { name: 'calc-grid', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
+  { name: 'canvas-diagram', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
+  { name: 'chip8', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
 ]
 
 if (!values.prebuilt) execFileSync('cargo', [

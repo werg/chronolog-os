@@ -92,3 +92,20 @@ test('a second Node process reuses a private Wasmtime artifact and rechecks cano
   assert.deepEqual(run(), ['cache\n', 1, 0, 0])
   assert.deepEqual(run(), ['cache\n', 1, 0, 1])
 })
+
+test('auto discovery registers the starter shell and an explicitly selected WASI program', {
+  skip: !existsSync(native) && 'Run npm run build --prefix packages/wasi-jet first',
+}, async () => {
+  const { createAutoJetRegistry } = await import('../packages/wasm-os/src/jets.mjs')
+  const { createHash } = await import('node:crypto')
+  const shellHash = createHash('sha256').update(readFileSync(SHELL_WASM_PATH)).digest('hex')
+  const explicitHash = 'f'.repeat(64)
+  const automatic = await createAutoJetRegistry()
+  assert.deepEqual(automatic.errors, [])
+  assert.ok(automatic.loaded.some(jet => jet.jetId === 'chronolog-wasmtime-' + shellHash && jet.programHash === shellHash))
+  const explicit = await createAutoJetRegistry({ wasiProgramHashes: [explicitHash], autoWasiShell: false })
+  assert.deepEqual(explicit.errors, [])
+  assert.deepEqual(explicit.loaded.filter(jet => jet.jetId.startsWith('chronolog-wasmtime-')).map(jet => jet.programHash), [explicitHash])
+  const disabled = await createAutoJetRegistry({ autoWasiShell: false, wasiProgramHashes: [] })
+  assert.ok(!disabled.loaded.some(jet => jet.jetId.startsWith('chronolog-wasmtime-')))
+})

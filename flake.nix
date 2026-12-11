@@ -77,7 +77,7 @@
           '';
           installPhase = ''
             mkdir -p "$out/share/chronolog" "$out/interactive"
-            cp packages/wasm-os/target/wasm32-wasip1/release/{canvas-paint,data-explorer,life-sim,tui-edit,tui-repl}.wasm "$out/interactive/"
+            cp packages/wasm-os/target/wasm32-wasip1/release/{calc-grid,canvas-diagram,canvas-paint,chip8,data-explorer,kilo,life-sim,tui-edit,tui-repl}.wasm "$out/interactive/"
             cp packages/wasm-os/artifacts/*.wasm "$out/"
             cp packages/wasm-os/Cargo.lock flake.lock rust-toolchain.toml "$out/share/chronolog/"
             for crate in chronolog-shell chronolog-wat; do

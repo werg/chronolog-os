@@ -62,17 +62,29 @@ static int error(const char *message) {
     return 1;
 }
 
-static int load_image(sqlite3 *db, const char *path, int readonly) {
+// The continuation host exposes descriptor stat, but not path stat.
+static int image_stat(const char *path, struct stat *st, int interactive) {
+    if (!interactive) return stat(path, st);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return -1;
+    int rc = fstat(fd, st);
+    int saved_errno = errno;
+    close(fd);
+    errno = saved_errno;
+    return rc;
+}
+
+static int load_image(sqlite3 *db, const char *path, int readonly, int interactive) {
     struct stat st;
     const char *suffixes[] = { "-journal", "-wal", "-shm" };
     for (size_t i = 0; i < 3; ++i) {
         char *sidecar = sqlite3_mprintf("%s%s", path, suffixes[i]);
         if (!sidecar) return error("cannot allocate journal name");
-        int present = stat(sidecar, &st) == 0 || errno != ENOENT;
+        int present = image_stat(sidecar, &st, interactive) == 0 || errno != ENOENT;
         sqlite3_free(sidecar);
         if (present) return error("database must be checkpointed without journal sidecars");
     }
-    if (stat(path, &st)) {
+    if (image_stat(path, &st, interactive)) {
         if (errno == ENOENT && !readonly) return 0;
         return error("cannot open database");
     }
@@ -99,7 +111,7 @@ static int load_image(sqlite3 *db, const char *path, int readonly) {
     return rc == SQLITE_OK ? 0 : error(sqlite3_errstr(rc));
 }
 
-static int save_image(sqlite3 *db, const char *path) {
+static int save_image(sqlite3 *db, const char *path, int interactive) {
     sqlite3_int64 length = -1;
     unsigned char *data = sqlite3_serialize(db, "main", &length, SQLITE_SERIALIZE_NOCOPY);
     int owned = data == NULL;
@@ -108,20 +120,31 @@ static int save_image(sqlite3 *db, const char *path) {
         if (owned) sqlite3_free(data);
         return length == 0 ? 0 : error("database serialization failed or exceeds 8 MiB");
     }
-    char *tmp = sqlite3_mprintf("%s.chronolog-tmp", path);
-    int fd = tmp ? open(tmp, O_CREAT | O_EXCL | O_WRONLY, 0600) : -1;
-    int failed = fd < 0;
-    if (fd >= 0) {
-        ssize_t n = write(fd, data, (size_t)length);
-        failed = close(fd) || n != length || rename(tmp, path);
-        if (failed) unlink(tmp);
+    int failed;
+    if (interactive) {
+        // Resident WASI writes stay in the process overlay until clean exit.
+        int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        failed = fd < 0;
+        if (!failed) {
+            ssize_t n = write(fd, data, (size_t)length);
+            failed = close(fd) || n != length;
+        }
+    } else {
+        char *tmp = sqlite3_mprintf("%s.chronolog-tmp", path);
+        int fd = tmp ? open(tmp, O_CREAT | O_EXCL | O_WRONLY, 0600) : -1;
+        failed = fd < 0;
+        if (fd >= 0) {
+            ssize_t n = write(fd, data, (size_t)length);
+            failed = close(fd) || n != length || rename(tmp, path);
+            if (failed) unlink(tmp);
+        }
+        sqlite3_free(tmp);
     }
-    sqlite3_free(tmp);
     if (owned) sqlite3_free(data);
     return failed ? error("could not replace database image") : 0;
 }
 
-enum { LIST, CSV, JSON };
+enum { LIST, CSV, JSON, BOX };
 static int mode = LIST, headers = 0;
 static const char *separator = "|";
 
@@ -144,8 +167,9 @@ static void quoted(const unsigned char *s, int len) {
 static void row(sqlite3_stmt *stmt, int heading) {
     int count = sqlite3_column_count(stmt);
     if (mode == JSON) putchar('{');
+    if (mode == BOX) fputs("│ ", stdout);
     for (int i = 0; i < count; ++i) {
-        if (i) fputs(mode == LIST ? separator : ",", stdout);
+        if (i) fputs(mode == LIST ? separator : mode == BOX ? " │ " : ",", stdout);
         if (heading || mode == JSON) {
             const unsigned char *name = (const unsigned char *)sqlite3_column_name(stmt, i);
             quoted(name, strlen((const char *)name));
@@ -170,10 +194,11 @@ static void row(sqlite3_stmt *stmt, int heading) {
         }
     }
     if (mode == JSON) putchar('}');
+    else if (mode == BOX) puts(" │");
     else fputs(mode == CSV ? "\r\n" : "\n", stdout);
 }
 
-static int run(sqlite3 *db, const char *sql, int readonly, int *changed) {
+static int run(sqlite3 *db, const char *sql, int readonly, int *changed, int interactive) {
     if (!strcmp(sql, ".tables"))
         sql = "SELECT name FROM sqlite_schema WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name";
     else if (!strcmp(sql, ".schema"))
@@ -203,12 +228,90 @@ static int run(sqlite3 *db, const char *sql, int readonly, int *changed) {
         sqlite3_finalize(stmt);
         if (rc != SQLITE_DONE) return error(sqlite3_errmsg(db));
     }
-    if (!sqlite3_get_autocommit(db)) return error("uncommitted transaction at end of input");
+    if (!interactive && !sqlite3_get_autocommit(db)) return error("uncommitted transaction at end of input");
     return fflush(stdout) ? error("cannot flush output") : 0;
 }
 
+static char *database_path(const char *name) {
+    const char *cwd = getenv("PWD");
+    return name[0] == '/' ? sqlite3_mprintf("%s", name) :
+        sqlite3_mprintf("%s/%s", cwd ? cwd : "/mnt", name);
+}
+
+static ssize_t read_key(char *c) {
+    ssize_t n;
+    do {
+        n = read(STDIN_FILENO, c, 1);
+    } while (n < 0 && (errno == EAGAIN || errno == EINTR));
+    return n;
+}
+
+static int repl(sqlite3 *db, const char *path, int readonly, int *changed) {
+    char *sql = malloc(SQL_LIMIT + 1);
+    if (!sql) return error("cannot allocate SQL input");
+    size_t length = 0;
+    int failed = 0;
+    for (;;) {
+        fputs(length ? "   ...> " : "sqlite> ", stdout);
+        fflush(stdout);
+        char c;
+        ssize_t n;
+        size_t start = length;
+        int invalid = 0;
+        while ((n = read_key(&c)) == 1) {
+            if (length == SQL_LIMIT || c == 0) invalid = 1;
+            if (!invalid) sql[length++] = c;
+            if (c == '\n') break;
+        }
+        if (n < 0) { failed = error("cannot read stdin"); break; }
+        if (invalid) {
+            error("invalid or oversized SQL");
+            length = 0;
+        } else {
+            sql[length] = 0;
+            if (start == 0 && sql[0] == '.') {
+                while (length && strchr(" \t\n\r", sql[length-1])) sql[--length] = 0;
+                if (!strcmp(sql, ".quit")) break;
+                if (!strcmp(sql, ".tables") || !strcmp(sql, ".schema")) {
+                    run(db, sql, readonly, changed, 1);
+                } else if (!strncmp(sql, ".mode ", 6)) {
+                    const char *value = sql + 6;
+                    if (!strcmp(value, "list")) mode = LIST;
+                    else if (!strcmp(value, "csv")) mode = CSV;
+                    else if (!strcmp(value, "json")) mode = JSON;
+                    else if (!strcmp(value, "box")) mode = BOX;
+                    else error("expected .mode list|csv|json|box");
+                } else if (!strcmp(sql, ".headers on")) headers = 1;
+                else if (!strcmp(sql, ".headers off")) headers = 0;
+                else if (!strcmp(sql, ".save") || !strncmp(sql, ".save ", 6)) {
+                    char *dest = sql[5] ? database_path(sql + 6) : NULL;
+                    const char *target = sql[5] ? dest : path;
+                    if (!target) error("expected a database path");
+                    else if (readonly) error("read-only database");
+                    else if (!sqlite3_get_autocommit(db)) error("uncommitted transaction");
+                    else save_image(db, target, 1);
+                    sqlite3_free(dest);
+                } else error("unknown command");
+                length = 0;
+            } else if (sql[strspn(sql, " \t\r\n")] == 0) {
+                length = 0;
+            } else if (sqlite3_complete(sql)) {
+                run(db, sql, readonly, changed, 1);
+                length = 0;
+            }
+        }
+        if (n == 0) {
+            if (length) failed = error("incomplete SQL statement");
+            break;
+        }
+    }
+    if (!failed && !sqlite3_get_autocommit(db)) failed = error("uncommitted transaction at end of input");
+    free(sql);
+    return failed;
+}
+
 int main(int argc, char **argv) {
-    int readonly = 0, i = 1;
+    int readonly = 0, interactive = 0, i = 1;
     for (; i < argc && argv[i][0] == '-'; ++i) {
         const char *flag = argv[i];
         if (!strcmp(flag, "--")) { ++i; break; }
@@ -217,6 +320,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(flag, "-csv")) mode = CSV;
         else if (!strcmp(flag, "-list")) mode = LIST;
         else if (!strcmp(flag, "-header") || !strcmp(flag, "-headers")) headers = 1;
+        else if (!strcmp(flag, "-i")) interactive = 1;
         else if (!strcmp(flag, "-readonly")) readonly = 1;
         else if (!strcmp(flag, "-separator") && i + 1 < argc) separator = argv[++i];
         else if (strcmp(flag, "-batch") && strcmp(flag, "-bail")) return error("unsupported option");
@@ -225,7 +329,7 @@ int main(int argc, char **argv) {
     const char *name = i < argc ? argv[i++] : ":memory:";
     const char *sql = i < argc ? argv[i] : NULL;
     char *input = NULL;
-    if (!sql) {
+    if (!sql && !interactive) {
         input = malloc(SQL_LIMIT + 1);
         if (!input) return error("cannot allocate SQL input");
         size_t n = fread(input, 1, SQL_LIMIT + 1, stdin);
@@ -239,17 +343,16 @@ int main(int argc, char **argv) {
     if (sqlite3_open(":memory:", &db) != SQLITE_OK) return error("SQLite initialization failed");
     char *path = NULL;
     if (strcmp(name, ":memory:")) {
-        const char *cwd = getenv("PWD");
-        path = name[0] == '/' ? sqlite3_mprintf("%s", name) :
-            sqlite3_mprintf("%s/%s", cwd ? cwd : "/mnt", name);
+        path = database_path(name);
         if (!path) return error("invalid path");
     }
     int changed = 0;
-    int failed = path && load_image(db, path, readonly);
+    int failed = path && load_image(db, path, readonly, interactive);
     sqlite3_limit(db, SQLITE_LIMIT_ATTACHED, 0);
     sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, NULL);
-    if (!failed) failed = run(db, sql, readonly, &changed);
-    if (!failed && path && changed) failed = save_image(db, path);
+    if (!failed && sql) failed = run(db, sql, readonly, &changed, interactive);
+    if (!failed && interactive) failed = repl(db, path, readonly, &changed);
+    if (!failed && path && changed) failed = save_image(db, path, interactive);
     sqlite3_close(db);
     sqlite3_free(path);
     free(input);
