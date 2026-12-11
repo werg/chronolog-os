@@ -58,7 +58,21 @@
             [source.vendored-sources]
             directory = "$CHRONOLOG_CARGO_VENDOR"
             CONFIG
-            node scripts/build-wasm-tools.mjs chronolog-shell jq wasm-tools rg fd tendril-build py
+            node scripts/build-wasm-tools.mjs chronolog-shell jq wasm-tools rg fd tendril-build
+            # rustpython-vm's build.rs embeds std::env::vars_os() (including Cargo's jobserver FD
+            # numbers in CARGO_MAKEFLAGS when jobs > 1). Build `py` with a clean environment and
+            # jobs=1 so py.wasm is bit-for-bit reproducible across independent builders.
+            mkdir -p "$TMPDIR/home"
+            env -i \
+              PATH="$PATH" \
+              HOME="$TMPDIR/home" \
+              TMPDIR="$TMPDIR" \
+              CARGO_HOME="$CARGO_HOME" \
+              CARGO_NET_OFFLINE=true \
+              CARGO_BUILD_JOBS=1 \
+              CHRONOLOG_CARGO_VENDOR="$CHRONOLOG_CARGO_VENDOR" \
+              SOURCE_DATE_EPOCH=1 \
+              node scripts/build-wasm-tools.mjs py
             (cd packages/wasm-os && cargo build --locked --offline --release --target wasm32-wasip1 -p chronolog-interactive)
             runHook postBuild
           '';
