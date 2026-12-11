@@ -24,8 +24,20 @@ import { ChaosNet, ChaosPeer, healAndConverge, isChaos, mulberry32, trapStrayRej
 import { createOsTestSession } from './helpers.mjs'
 import { rangeBytes } from '../packages/os-runtime/src/bytes.mjs'
 
-const SEEDS = (process.env.CHAOS_SEEDS ?? '7,31').split(',').map(Number)
-const STEPS = Number(process.env.CHAOS_STEPS ?? 45)
+function chaosPlan({ CHAOS_SEEDS = '7,31', CHAOS_STEPS = '45' }) {
+  const seeds = CHAOS_SEEDS.split(',').map(part => {
+    const seed = Number(part)
+    if (!/^\d+$/.test(part.trim()) || seed > 0xffffffff) throw new Error('CHAOS_SEEDS requires unsigned 32-bit integers')
+    return seed
+  })
+  if (new Set(seeds).size !== seeds.length) throw new Error('CHAOS_SEEDS must be distinct')
+  const steps = Number(CHAOS_STEPS)
+  if (!/^\d+$/.test(CHAOS_STEPS.trim()) || !Number.isSafeInteger(steps) || steps < 1) {
+    throw new Error('CHAOS_STEPS must be a positive integer')
+  }
+  return { seeds, steps }
+}
+const { seeds: SEEDS, steps: STEPS } = chaosPlan(process.env)
 const SHARED_DOCS = ['/shared/notes.txt', '/shared/plan.md', '/shared/todo']
 const LEDGER = '/shared/ledger.json'
 
@@ -43,18 +55,7 @@ async function localStat(app, path) {
   }
 }
 
-/** Await an operation's final outcome if it settles within `ms` (crashed sessions never settle). */
-async function outcomeWithin(op, ms) {
-  let timer
-  try {
-    const settled = op.finalized().then(m => m.outcome, err => (isChaos(err) ? 'unknown' : Promise.reject(err)))
-    return await Promise.race([settled, new Promise(resolve => { timer = setTimeout(() => resolve('unknown'), ms) })])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-async function runChaos(seed) {
+async function runChaos(seed, t) {
   const rng = mulberry32(seed)
   const { host, genesis, app: setupApp, identity: aliceId } = await createOsTestSession()
   const names = ['alice', 'bob', 'carol']
@@ -70,6 +71,7 @@ async function runChaos(seed) {
     ? { dropBefore: 0, dropAfter: 0, duplicate: 0 }
     : { dropBefore: 0.15, dropAfter: 0.12, duplicate: 0.15 })
   const peers = []
+  t.after(() => Promise.all(peers.map(p => p.close())))
   for (const name of names) {
     peers.push(await new ChaosPeer({ name, identity: ids[name], genesis, net, store: new MemoryBytesStore() }).open())
   }
@@ -89,10 +91,10 @@ async function runChaos(seed) {
   let currentStep = -1
   const token = p => `${p.name}#${seed}.${++seq}.${rng.int(1e6).toString(36)}`
 
-  const submit = async (p, updates, label) => {
+  const submit = async (p, updates, label, operationId) => {
     counters.submits++
     try {
-      return await p.app.submit({ updates })
+      return await p.app.submit({ updates, operationId })
     } catch (err) {
       if (!isChaos(err)) throw err
       counters.uncertainSubmits++
@@ -174,13 +176,14 @@ async function runChaos(seed) {
       const seen = await localStat(p.app, LEDGER)
       const list = seen ? JSON.parse(seen.text) : []
       const t = token(p)
+      const operationId = 'ledger-' + seed + '-' + seq
       const op = await submit(p, [vfsUpdate('writeFile', {
         path: LEDGER,
         text: JSON.stringify([...list, t]),
         concurrency: 'strict-cas',
         expectedOpId: seen ? seen.opId : null,
-      })], `ledger ${t}`)
-      const rec = { token: t, op, peer: p, gen: p.crashes, basedOn: list.length, seenOpId: seen?.opId ?? null, early: null }
+      })], `ledger ${t}`, operationId)
+      const rec = { token: t, operationId, op, peer: p, early: null }
       op?.finalized().then(
         m => { rec.early = { outcome: m.outcome, genAtResolve: p.crashes, step: currentStep, rev: m.revision?.digest } },
         e => { rec.early = { error: String(e?.message ?? e).slice(0, 60), genAtResolve: p.crashes, step: currentStep } },
@@ -291,13 +294,19 @@ async function runChaos(seed) {
   for (const t of finalLedger) assert.ok(submittedTokens.has(t), `seed ${seed}: ledger token nobody submitted: ${t}`)
   const outcomes = { accepted: 0, rejected: 0, unknown: 0 }
   for (const l of ledger) {
-    const outcome = l.op ? await outcomeWithin(l.op, 3000) : 'unknown'
+    // A pre-crash handle cannot observe settlement on the reopened device.
+    // Resolve the durable operation instead of treating its outcome as unknown.
+    const recovered = await l.peer.app.operations.get(l.operationId)
+    if (l.op) assert.equal(recovered?.id, l.op.id, 'missing or changed operation ' + l.operationId)
+    const outcome = recovered ? (await recovered.finalized({ signal: AbortSignal.timeout(10_000) })).outcome : 'unknown'
+    if (l.early?.outcome) assert.equal(outcome, l.early.outcome, 'final outcome changed for ' + l.operationId)
     outcomes[outcome] = (outcomes[outcome] ?? 0) + 1
     if (outcome === 'accepted') assert.ok(finalLedger.includes(l.token), `seed ${seed}: accepted ledger op ${l.token} missing (finalized ${JSON.stringify(l.early)})`)
     if (outcome === 'rejected') assert.ok(!finalLedger.includes(l.token), `seed ${seed}: rejected ledger op ${l.token} present`)
   }
 
-  for (const p of peers) await p.close()
+  assert.equal(finalLedger.length, outcomes.accepted, 'ledger includes a token without an accepted operation')
+
   return {
     seed,
     steps: STEPS,
@@ -312,11 +321,11 @@ async function runChaos(seed) {
 }
 
 for (const seed of SEEDS) {
-  test(`vfs CRDT chaos: 3 writers, lossy/duplicating/partitioned links, offline + crash/restart converge exactly (seed ${seed})`, { timeout: 15 * 60_000 }, async () => {
+  test(`vfs CRDT chaos: 3 writers, lossy/duplicating/partitioned links, offline + crash/restart converge exactly (seed ${seed})`, { timeout: 15 * 60_000 }, async t => {
     const trap = trapStrayRejections()
     let report
     try {
-      report = await runChaos(seed)
+      report = await runChaos(seed, t)
     } catch (err) {
       if (err.chaosTrace) console.log(`# trace (last 25):\n#   ${err.chaosTrace.slice(-25).join('\n#   ')}`)
       throw err
@@ -369,4 +378,87 @@ test('vfs strict-cas: a write settled by its own submit response is not final un
     await bob.close()
     await alice.close()
   }
+})
+
+test('chaos settings require distinct uint32 seeds and a nonempty workload', () => {
+  assert.deepEqual(chaosPlan({ CHAOS_SEEDS: '0, 4294967295', CHAOS_STEPS: '1' }),
+    { seeds: [0, 4294967295], steps: 1 })
+  for (const CHAOS_SEEDS of ['', ' ', '0,', '1,,2', '7,7', '7,07', '-1', '3.5', 'NaN', '1e6', '4294967296']) {
+    assert.throws(() => chaosPlan({ CHAOS_SEEDS }), /CHAOS_SEEDS/)
+  }
+  for (const CHAOS_STEPS of ['', '0', '-3', '1.5', 'NaN', 'Infinity', '9007199254740992']) {
+    assert.throws(() => chaosPlan({ CHAOS_STEPS }), /CHAOS_STEPS/)
+  }
+})
+
+test('vfs replay after a lost submit reply and restart applies only the winning batch once', { timeout: 60_000 }, async t => {
+  const { host, genesis, app, identity: aliceId } = await createOsTestSession()
+  const bobId = createLogIdentity({ accountId: 'bob' })
+  try {
+    await app.admitMember({ principalHex: bobId.publicKeyHex, role: 'writer', accountId: 'bob' })
+    const seed = await app.submit({ updates: [vfsUpdate('writeFile', { path: '/journal', text: 'start' })] })
+    await app.sync()
+    assert.equal((await seed.finalized()).outcome, 'accepted')
+  } finally {
+    await app.close()
+  }
+  const rng = mulberry32(13)
+  const net = new ChaosNet(host, rng)
+  net.enabled = false // Only the scripted faults below may run.
+  async function writer(name, identity) {
+    const peer = await new ChaosPeer({ name, identity, genesis, net, store: new MemoryBytesStore() }).open()
+    t.after(() => peer.close())
+    await peer.app.sync()
+    return peer
+  }
+  const alice = await writer('alice', aliceId)
+  const bob = await writer('bob', bobId)
+  // Alice's append is intentionally unconditional. A repeated application
+  // would append twice, even if the second write replaces identical text.
+  const batch = name => ({ operationId: 'batch-' + name, updates: [
+    vfsUpdate('append', { path: '/journal', text: '+' + name }),
+    vfsUpdate('writeFile', { path: '/claim', text: name, ...(name === 'alice'
+      ? { concurrency: 'lww' } : { concurrency: 'strict-cas', expectedOpId: null }) }),
+  ] })
+
+  bob.setPartitioned(true)
+  const losing = await bob.app.submit(batch('bob'))
+  assert.equal((await losing.materialized()).outcome, 'accepted')
+  await bob.trySync()
+  assert.ok(net.stats.partitioned > 0)
+  assert.equal((await losing.inspect()).finalized, false)
+
+  // The service sees Alice's batch first. The writer crashes before it can
+  // learn that the append succeeded. Bob's tentative append must roll back.
+  alice.link.loseNextSubmitReply = true
+  const winning = await alice.app.submit(batch('alice'))
+  await alice.trySync()
+  assert.equal(net.stats.droppedAfter, 1)
+  assert.equal(alice.link.partitioned, true)
+  assert.equal((await winning.inspect()).finalized, false)
+  bob.setPartitioned(false)
+  await bob.app.sync()
+  const rejected = await losing.finalized({ signal: AbortSignal.timeout(10_000) })
+  assert.equal(rejected.outcome, 'rejected')
+  assert.match(rejected.rejectionCode, /^vfs:version_conflict/)
+  assert.equal((await localStat(bob.app, '/journal')).text, 'start+alice')
+
+  await alice.crashAndRestart()
+  await bob.crashAndRestart()
+  for (const [peer, original] of [[alice, winning], [bob, losing]]) {
+    const retry = await peer.app.operations.retry(original.operationId)
+    assert.equal(retry?.id, original.id)
+    assert.equal((await peer.app.submit(batch(peer.name))).id, original.id)
+  }
+  const { snapshots } = await healAndConverge([alice, bob], net, rng)
+  for (const [peer, original, outcome] of [[alice, winning, 'accepted'], [bob, losing, 'rejected']]) {
+    const recovered = await peer.app.operations.get(original.operationId)
+    assert.equal((await recovered.finalized({ signal: AbortSignal.timeout(10_000) })).outcome, outcome)
+  }
+  const [canonical, other] = snapshots
+  assert.deepEqual(other, canonical)
+  assert.equal(canonical.entries['/journal'].text, 'start+alice')
+  assert.equal(canonical.entries['/claim'].text, 'alice')
+  const fresh = await writer('fresh', createLogIdentity())
+  assert.deepEqual(await vfsSnapshot(fresh.app), canonical)
 })

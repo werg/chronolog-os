@@ -1,7 +1,12 @@
 name: Wasm apps, sandbox and interpreter replay
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+concurrency:
+  group: wasm-jobs-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -17,32 +22,24 @@ jobs:
       - run: npm run chronolog:check
       - run: node scripts/check-wasm-os-package.mjs
       - run: npm run check:wasm-apps
-      - run: npm run test:native-checkpoints
-      - run: npm run test:wasm-apps
-      - run: npm run test:sandbox
-      - run: node --test tests/machine-drive-reads.test.mjs tests/machine-host-sandbox.test.mjs
-      - run: node --test tests/native-auto-state.test.mjs tests/native-linux-step-state.test.mjs
-      - run: node --test tests/sql-db.test.mjs
+      - run: node scripts/test-strict.mjs --group portable
       - uses: actions/setup-python@v5
-        if: github.event_name == 'pull_request'
         with:
           python-version: '3.13'
       - name: Run pinned CPython WASI through the shell and signed VFS
-        if: github.event_name == 'pull_request'
         env:
           CPYTHON_WASI_ZIP: ${{ runner.temp }}/python-wasi.zip
           CPYTHON_PRECOMPILE: '1'
+          CHRONOLOG_PYTHON_LIBS: '1'
         run: |
           url=$(node --input-type=module -e "import { CPYTHON_WASI } from './packages/wasm-os/src/cpython.mjs'; console.log(CPYTHON_WASI.url)")
           curl --fail --location --retry 3 --max-time 120 "$url" -o "$CPYTHON_WASI_ZIP"
-          node --test tests/cpython.test.mjs
+          node scripts/test-strict.mjs --group python
 
   riscv-replay:
-    # Check the interpreter on both sides of the WASI boundary. Linux boots
-    # that need a kernel or root filesystem have separate source workflows.
-    if: github.event_name == 'pull_request'
+    # A small guest exercises the real native and Wasm backends before Linux boots.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -59,15 +56,77 @@ jobs:
           cargo build --locked --release --no-default-features --target wasm32-wasip1
           cargo build --locked --release --target wasm32-unknown-unknown --manifest-path reactor/Cargo.toml
           test -s reactor/target/wasm32-unknown-unknown/release/chronolog_riscv_reactor.wasm
-          cargo test --locked --release --no-default-features --lib
-      - name: Compare execution, checkpoint transfer, timer claims and replay
-        run: >-
-          node --test --test-concurrency=2
-          tests/recurring-page-fault.test.mjs tests/reactor-resume.test.mjs
-          tests/vm-*.test.mjs tests/riscv-jet-parity.test.mjs
+          cargo test --locked --release --no-default-features --lib -- --include-ignored
+      - name: Compare the official RV64GC physical and Sv39 suites under native and WASI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-linux-gnu libc6-dev-riscv64-cross
+          node scripts/verify-riscv-isa.mjs
+      - name: Build the matching Cranelift native addon
+        run: |
+          cargo build --locked --release --manifest-path packages/riscv-core/jet/Cargo.toml
+          cp packages/riscv-core/jet/target/release/{libchronolog_riscv_jet.so,chronolog_riscv_jet.node}
+      - name: Require compiled execution, checkpoint transfer, timer claims and cold replay
+        shell: bash
+        run: |
+          CHRONOLOG_JIT_STATS=1 node scripts/test-strict.mjs --group replay 2>&1 | tee "$RUNNER_TEMP/replay.log"
+          grep -Eq '\[JIT_STATS\] .*insns=[1-9][0-9]* ' "$RUNNER_TEMP/replay.log"
+      - name: Require the native parity test to detect timer and resume errors
+        run: node scripts/test-riscv-mutations.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rv64-engines
+          path: |
+            packages/riscv-core/jet/target/release/chronolog_riscv_jet.node
+            packages/riscv-core/reactor/target/wasm32-unknown-unknown/release/chronolog_riscv_reactor.wasm
+          if-no-files-found: error
+          retention-days: 1
+
+  riscv-linux:
+    needs: riscv-replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: rv64-engines
+          path: packages/riscv-core
+      - uses: actions/cache@v4
+        id: kernel
+        with:
+          path: |
+            artifacts/linux/Image
+            artifacts/linux/fw_jump.bin
+          key: rv64-kernel-${{ hashFiles('packages/linux-image/Dockerfile.builder', 'packages/linux-image/build-linux-artifacts.sh') }}
+      - name: Build the pinned RV64 kernel and install OpenSBI
+        if: steps.kernel.outputs.cache-hit != 'true'
+        run: |
+          npm run build:builder-image
+          mkdir -p artifacts/linux
+          docker run --rm -e SKIP_BUSYBOX=1 -v "$PWD/artifacts/linux:/out" -v "$PWD/packages/linux-image:/scripts:ro" chronolog-linux-builder bash /scripts/build-linux-artifacts.sh
+      - run: npm run build:alpine:riscv64
+      - name: Require Linux parity, replica agreement, sandbox faults and Git transactions
+        run: node scripts/test-strict.mjs --group linux
+
+  arm64-differential:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user binutils-aarch64-linux-gnu
+      - name: Compare ARM64 register and memory traces against QEMU with MMU off and on
+        run: npm run difftest:arm64 -- --host --seed 271828 --count 40 --len 400
 
   native-wasi-engine:
-    if: github.event_name == 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -83,7 +142,7 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm run build --prefix packages/wasi-jet
-      - run: node --test tests/wasi-jet.test.mjs
+      - run: node scripts/test-strict.mjs --group jet
       - name: Compare shell, jq and Tree-sitter across portable, native and restarted engines
         run: node scripts/benchmark-wasi-jet.mjs --persistent-cache --output timings.json
       - uses: actions/upload-artifact@v4

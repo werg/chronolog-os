@@ -57,7 +57,7 @@ contract:
 
 ### Verification Status
 
-- **Official `riscv-tests`:** `222 / 222` passing (`111 / 111` physical `rv64*-p-*` + `111 / 111` Sv39 virtual-memory `rv64*-v-*`).
+- The [pinned RISC-V suite](../scripts/verify-riscv-isa.mjs) compares pass results and cycle counts for 111 physical and 111 Sv39 virtual-memory programs across the native and WASI interpreters.
 - **Real upstream kernel:** Unmodified Linux **6.6.75** (`riscv64`) booting a 43-package upstream **Alpine 3.21** rootfs (`python3` 3.12, `git` 2.47, `sqlite3` 3.48, `bash`, `jq`, `curl`).
 
 ---
@@ -125,9 +125,22 @@ Use `attest: 'deferred'` by default for interactive multi-user shared machines (
 ## 6. Verification
 
 ```bash
-npm run test:riscv      # the cores' Rust unit tests and riscv-tests (222/222: 111 -p- + 111 Sv39 -v-)
+npm run test:riscv      # the cores' Rust unit tests
+# For the 222 official ISA programs, install Git, GNU Make, the RISC-V Linux
+# cross compiler and libc headers, then build both interpreter binaries.
+rustup target add wasm32-wasip1
+cargo build --manifest-path packages/riscv-core/Cargo.toml --locked --release --no-default-features
+cargo build --manifest-path packages/riscv-core/Cargo.toml --locked --release --no-default-features --target wasm32-wasip1
+node scripts/verify-riscv-isa.mjs
 npm run test:arm64      # the A64 core; `npm run difftest:arm64` compares it to qemu instruction by instruction
-node --test tests/vm-derive.test.mjs tests/machine-host-sandbox.test.mjs   # boot and runs as derivations
+# On Linux with binutils-aarch64-linux-gnu and qemu-user
+npm run difftest:arm64 -- --host --seed 271828 --count 40 --len 400
+npm run build:riscv
+npm run build:riscv-jet
+CHRONOLOG_JIT_STATS=1 node scripts/test-strict.mjs --group replay
+node scripts/test-riscv-mutations.mjs
+# With the OpenSBI, Image and Alpine guest files from the README
+node scripts/test-strict.mjs --group linux
 npm test
 ```
 

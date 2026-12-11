@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 // Automatic interruption of the pinned real Linux + raw C machine.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runGate } from './gate-evidence.mjs'
 import { prepareAutomaticUserProbe } from './kernel-auto-transform.mjs'
 import { automaticUserConfiguration } from './kernel-auto-config.mjs'
 import { createAutomaticUserMachine, parseUserProbe, stringifyUserProbe } from './kernel-auto-host.mjs'
@@ -20,20 +20,16 @@ for (let index = 2; index < process.argv.length; index += 2) {
   options[flag] = value
 }
 assert.ok(options['--work'] && options['--binaryen'] && options['--compiler'])
-const stage = (mode, timeoutMs) => new Promise(resolveStage => {
-  const child = spawn(process.execPath, [...process.execArgv.filter(flag => flag !== '--expose-gc'), '--expose-gc',
-    fileURLToPath(import.meta.url), '--work', options['--work'], '--binaryen', options['--binaryen'],
-    '--compiler', options['--compiler'], '--child', mode], { stdio: 'inherit' })
-  let timedOut = false
-  const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL') }, timeoutMs)
-  child.once('error', error => { clearTimeout(timer); process.stderr.write(`${mode}: ${error.message}\n`); resolveStage(1) })
-  child.once('close', code => {
-    clearTimeout(timer)
-    if (timedOut) process.stderr.write(`Automatic probe ${mode} watchdog exceeded ${timeoutMs}ms\n`)
-    resolveStage(code ?? 1)
-  })
-})
+const work = resolve(options['--work'])
+const resultFile = join(work, 'kernel-auto-continuation-result.json')
+const preparedMessage = 'chronolog-native-automatic-probe-prepared/v1'
+const stage = (mode, timeoutMs) => runGate([
+  ...process.execArgv.filter(flag => flag !== '--expose-gc'), '--expose-gc',
+  fileURLToPath(import.meta.url), '--work', work, '--binaryen', options['--binaryen'],
+  '--compiler', options['--compiler'], '--child', mode,
+], timeoutMs, mode === 'prepare' ? { preparedMessage } : {})
 if (options['--child'] === undefined) {
+  await rm(resultFile, { force: true })
   const prepared = await stage('prepare', 900_000)
   process.exit(prepared === 0 ? await stage('execute', 300_000) : prepared)
 }
@@ -41,9 +37,7 @@ assert.ok(['prepare', 'execute'].includes(options['--child']))
 // Direct use of the internal execute mode needs the same bounded-memory worker
 // setup as the public two-stage command. Carry caller heap flags into that child.
 if (options['--child'] === 'execute' && typeof global.gc !== 'function') process.exit(await stage('execute', 300_000))
-const work = resolve(options['--work'])
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
-const resultFile = join(work, 'kernel-auto-continuation-result.json')
 let phase = 'offline native metering and Asyncify transform'
 let machine
 try {
@@ -52,6 +46,9 @@ try {
   })
   if (options['--child'] === 'prepare') {
     process.stdout.write('Offline native kernel and user preparation completed.\n')
+    if (process.send) await new Promise((resolve, reject) => {
+      process.send(preparedMessage, error => error ? reject(error) : resolve())
+    })
     process.exit(0)
   }
   const configuration = await automaticUserConfiguration(prepared, work)

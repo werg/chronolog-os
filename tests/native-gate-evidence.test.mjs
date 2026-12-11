@@ -96,6 +96,28 @@ test('the bounded qualification watchdog propagates exits and stops expired chil
   await assert.rejects(runGate(['-e', 'setInterval(() => {}, 1000)'], 100), /watchdog expired/u)
 })
 
+test('offline preparation needs an explicit acknowledgement before worker cleanup', async () => {
+  const prepare = (code, timeout = 5_000) => runGate(['-e', code], timeout, { preparedMessage: 'ready' })
+  await assert.rejects(prepare('process.exit(0)'), /Missing native preparation acknowledgement/)
+  await assert.rejects(prepare('process.send("wrong")'), /Missing native preparation acknowledgement/)
+  await assert.rejects(prepare('setInterval(() => {}, 1000)', 100), /watchdog expired/)
+  assert.equal(await prepare('process.send("ready", () => process.exit(7))'), 7)
+  assert.equal(await prepare('process.send("ready"); setInterval(() => {}, 1000)'), 0)
+})
+
+test('a missing offline compiler leaves no stale automatic success', async t => {
+  const work = await workspace(t)
+  const evidence = join(work, 'kernel-auto-continuation-result.json')
+  await writeFile(evidence, '{"status":"passed"}')
+  const failed = spawnSync(process.execPath, [
+    fileURLToPath(new URL('../experiments/linux-wasm/kernel-auto-continuation.mjs', import.meta.url)),
+    '--work', work, '--binaryen', join(work, 'absent/index.js'), '--compiler', join(work, 'absent/compiler.ts'),
+  ], { encoding: 'utf8', timeout: 10_000 })
+  assert.equal(failed.status, 1, failed.stderr)
+  assert.match(failed.stderr, /Missing native preparation acknowledgement/)
+  assert.equal(JSON.parse(await readFile(evidence, 'utf8')).status, 'blocked')
+})
+
 test('a failed reentry stage invalidates its own and downstream evidence only for that fixture', async t => {
   const work = await workspace(t)
   const stages = ['continuation', 'checkpoint-pages', 'reducer']
