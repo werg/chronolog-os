@@ -29,7 +29,7 @@
     "test:chaos": "node scripts/test-strict.mjs --group chaos",
     "chronolog:pin": "node scripts/chronolog-pin.mjs",
     "chronolog:check": "node scripts/chronolog-pin.mjs --check",
-    "test:native-checkpoints": "node --test tests/native-snapshot-admission.test.mjs tests/native-lifetimes.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-frontiers.test.mjs tests/native-gate-evidence.test.mjs tests/native-reentry-reducer.test.mjs tests/native-replay.test.mjs tests/native-receipt.test.mjs",
+    "test:native-checkpoints": "node scripts/test-strict.mjs tests/native-snapshot-admission.test.mjs tests/native-lifetimes.test.mjs tests/native-checkpoint-cas.test.mjs tests/native-frontiers.test.mjs tests/native-gate-evidence.test.mjs tests/native-reentry-reducer.test.mjs tests/native-replay.test.mjs tests/native-receipt.test.mjs",
     "chronolog": "node packages/wasm-os/src/cli.mjs",
     "build:wasm-os:tools": "node scripts/build-wasm-tools.mjs",
     "build:wasm-os:interactive": "node scripts/build-interactive-apps.mjs",

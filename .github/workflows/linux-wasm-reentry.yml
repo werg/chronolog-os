@@ -1,6 +1,7 @@
 name: Native Linux user entry, signals, and exec
 on:
   push:
+    branches: [main]
     paths:
       - 'experiments/linux-reentry/**'
       - 'experiments/linux-wasm/**'
@@ -40,7 +41,7 @@ on:
       - '.github/workflows/linux-wasm-reentry.yml'
   workflow_dispatch:
 concurrency:
-  group: linux-reentry-${{ github.event.pull_request.number || github.run_id }}
+  group: linux-reentry-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read

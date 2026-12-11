@@ -45,8 +45,7 @@ export function checkInventory(files, suites = groups) {
 // review. This is an inventory check, not a shell interpreter.
 export function checkWorkflows(workflows) {
   const commands = []
-  const required = step => !step['continue-on-error'] &&
-    [undefined, true, "github.event_name != 'push' || github.ref == 'refs/heads/main'"].includes(step.if)
+  const required = step => !step['continue-on-error'] && [undefined, true].includes(step.if)
   for (const workflow of workflows) {
     if (!Object.hasOwn(workflow.on ?? {}, 'pull_request')) continue
     const trigger = workflow.on.pull_request ?? {}

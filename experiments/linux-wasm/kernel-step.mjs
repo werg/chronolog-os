@@ -102,7 +102,9 @@ export async function bindLinuxPrefix(cas, { logId, topic, initial, epochNs, qua
       // predecessors. Exclude an alternate public seed at a later sequence.
       const parent = await store.get(parseCasRef(predecessor), 'public')
       assert.ok(parent && parent.bytes.length <= 32_768)
-      assert.equal(JSON.parse(new TextDecoder().decode(parent.bytes)).format, CONTINUATION_STEP_FORMAT,
+      const prior = JSON.parse(new TextDecoder().decode(parent.bytes))
+      assert.ok(prior.format === CONTINUATION_STEP_FORMAT && prior.definition === definitionRef &&
+        prior.sequence === sequence - 1 && prior.status === 'runnable' && prior.stateRef === stateRef,
         'Unapproved Linux predecessor')
     }
     const next = advance(await readLinuxState(store, descriptor, stateRef), sequence)

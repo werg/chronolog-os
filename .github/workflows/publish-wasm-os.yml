@@ -81,8 +81,8 @@ jobs:
             cp "verified/${file##*/}" "$file"
           done
       - run: npm run chronolog:check
-      - run: npm run test:sandbox
-      - run: npm run test:wasm-apps
+      - run: npm run check:wasm-apps
+      - run: npm run test:portable
       - name: Pack @chronolog/wasm-os archive
         run: |
           set -euo pipefail

@@ -1,10 +1,11 @@
 name: Wasm apps, sandbox and interpreter replay
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: wasm-jobs-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
@@ -23,11 +24,9 @@ jobs:
       - run: npm run check:wasm-apps
       - run: node scripts/test-strict.mjs --group portable
       - uses: actions/setup-python@v5
-        if: github.event_name != 'push' || github.ref == 'refs/heads/main'
         with:
           python-version: '3.13'
       - name: Run pinned CPython WASI through the shell and signed VFS
-        if: github.event_name != 'push' || github.ref == 'refs/heads/main'
         env:
           CPYTHON_WASI_ZIP: ${{ runner.temp }}/python-wasi.zip
           CPYTHON_PRECOMPILE: '1'
@@ -39,7 +38,6 @@ jobs:
 
   riscv-replay:
     # A small guest exercises the real native and Wasm backends before Linux boots.
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -117,7 +115,6 @@ jobs:
         run: node scripts/test-strict.mjs --group linux
 
   arm64-differential:
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -130,7 +127,6 @@ jobs:
         run: npm run difftest:arm64 -- --host --seed 271828 --count 40 --len 400
 
   native-wasi-engine:
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
