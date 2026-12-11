@@ -82,6 +82,22 @@ export function checkWorkflows(workflows) {
     ['experiments/linux-reentry/kernel-reentry-topic.mjs', 'vendor/chronolog/PIN.json'], true)
 }
 
+// A hard-coded upstream commit in a workflow drifts when the pin moves: the
+// comparison then builds an older Chronolog than the tests were written for.
+export function checkUpstreamRevisions(workflows, pinSource) {
+  assert.match(pinSource, /^[0-9a-f]{40}$/, 'PIN.json has no upstream source commit')
+  for (const workflow of workflows) {
+    for (const job of Object.values(workflow.jobs ?? {})) {
+      for (const step of job.steps ?? []) {
+        if (!String(step.uses ?? '').startsWith('actions/checkout@') || step.with?.repository !== 'werg/chronolog') continue
+        for (const sha of String(step.with.ref ?? '').match(/\b[0-9a-f]{40}\b/g) ?? []) {
+          assert.equal(sha, pinSource, 'Upstream checkout ' + sha + ' differs from vendor/chronolog/PIN.json; read the pin instead')
+        }
+      }
+    }
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   // The independent WASI comparison runs the strict launcher before npm ci.
   // Only the inventory CLI needs the workflow parser.
@@ -89,8 +105,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const root = resolve(import.meta.dirname, '..')
   const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' }).split('\0')
   checkInventory(files)
-  checkWorkflows(files.filter(path => /^\.github\/workflows\/.*\.ya?ml$/.test(path))
-    .map(path => parse(readFileSync(resolve(root, path), 'utf8'))))
+  const workflows = files.filter(path => /^\.github\/workflows\/.*\.ya?ml$/.test(path))
+    .map(path => parse(readFileSync(resolve(root, path), 'utf8')))
+  checkWorkflows(workflows)
+  checkUpstreamRevisions(workflows, JSON.parse(readFileSync(resolve(root, 'vendor/chronolog/PIN.json'), 'utf8')).source)
   for (const [name, entries] of Object.entries(groups)) {
     for (const path of entries) assert.ok(readFileSync(resolve(root, path), 'utf8').trim(), 'empty test ' + path)
     console.log(name, entries.length, 'files')
