@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { checkQueries, checkWasi, fixtures } from './check.mjs'
@@ -11,8 +11,11 @@ import { checkQueries, checkWasi, fixtures } from './check.mjs'
 const artifacts = resolve(import.meta.dirname, '../artifacts')
 const [mode, archive, digest] = process.argv.slice(2)
 const linking = mode === '--link'
-if (!(linking ? archive && /^[a-f0-9]{64}$/u.test(digest) : ['--object', '--test-native'].includes(mode) && !archive)) {
-  throw new Error('Usage: node build.mjs --test-native | --object | --link libduckdb.a SHA256')
+const qualifying = mode === '--qualify'
+if (!(linking ? archive && /^[a-f0-9]{64}$/u.test(digest)
+  : qualifying ? Boolean(archive) && (!digest || /^[a-f0-9]{64}$/u.test(digest))
+  : ['--object', '--test-native'].includes(mode) && !archive)) {
+  throw new Error('Usage: node build.mjs --test-native | --object | --link libduckdb.a SHA256 | --qualify duckdb.wasm [SHA256]')
 }
 
 function sha256(bytes) { return createHash('sha256').update(bytes).digest('hex') }
@@ -72,11 +75,19 @@ async function compile() {
   copyFileSync(archive, join(work, 'engine.a'))
   checked(join(work, 'engine.a'), digest)
   const lib = '/sdk/lib/wasm32-wasip1'
+  const unwind = existsSync(join(sysroot, 'lib/wasm32-wasip1/libunwind.a')) ? ['-lunwind'] : []
   invoke(['wasm-ld', '-m', 'wasm32', '-L' + lib, lib + '/crt1-command.o', '/mnt/duckdb-cli.o',
-    '/mnt/engine.a', '-lc++', '-lc++abi', '-lc', '/sdk/lib/wasm32-unknown-wasip1/libclang_rt.builtins.a',
+    '/mnt/engine.a', '-lc++', '-lc++abi', ...unwind, '-lc', '/sdk/lib/wasm32-unknown-wasip1/libclang_rt.builtins.a',
     '--strip-all', '-z', 'stack-size=2097152', '--max-memory=268435456', '-o', '/mnt/duckdb.wasm'])
   await checkWasi(readFileSync(join(work, 'duckdb.wasm')))
   return 'duckdb.wasm'
+}
+
+if (qualifying) {
+  const bytes = digest ? checked(archive, digest) : readFileSync(archive)
+  await checkWasi(bytes)
+  console.log(sha256(bytes), 'duckdb.wasm qualified')
+  process.exit(0)
 }
 
 const work = mkdtempSync(join(tmpdir(), 'chronolog-duckdb-'))

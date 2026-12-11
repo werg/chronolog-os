@@ -1,11 +1,9 @@
 # DuckDB analytics adapter
 
-The command front end builds as a WASI preview 1 object. Its query tests pass
-with the pinned native DuckDB engine. The [guest engine still needs exception support](ENGINE.md).
-Keep DuckDB out of signed channel locks until the complete link and
-guest checks pass. The official npm `@duckdb/duckdb-wasm` MVP module needs
-Emscripten imports such as `env.__cxa_throw`. Chronolog rejects those imports
-and Wasm exception-handling instructions under the current metering profile.
+The command builds reproducibly as a single-threaded `wasm32-wasip1` command
+using Chronolog's `wasm-eh-v1` exception-handling profile and `wasi-sdk-34.0`
+(see [ENGINE.md](ENGINE.md)). The official npm `@duckdb/duckdb-wasm` MVP module
+is unused because it requires Emscripten host imports (`env.__cxa_throw`).
 
 The adapter accepts one analytical SELECT, including WITH queries. Use
 absolute paths under `/mnt`. Each invocation uses one in-memory database
@@ -44,11 +42,15 @@ Expected SHA-256 is `64bae1456eebe4adbebb426f2b0504a62d2021c4e4b26fa7d529b8a5e34
 
 ## Qualify a guest engine
 
-The remaining input is a reproducible single-threaded `wasm32-wasip1`
-static DuckDB 1.4.4 archive containing the C API, core functions, JSON
-and Parquet. It must use the same WASI ABI as the SDK and be compatible
-with Chronolog's metering profile. Use an independently reviewed archive
-digest. The build does not fetch engine code at runtime.
+Build the complete `duckdb.wasm` reproducibly via Nix and run the guest
+qualification suite under `wasi-proc-v3` (`exceptions: 'wasm-eh-v1'`):
+
+```sh
+OUT=$(nix build --cores 2 --max-jobs 1 --no-link --print-out-paths .#duckdb)
+node packages/specialty/duckdb/build.mjs --qualify "$OUT/duckdb.wasm"
+```
+
+You can also link an independently supplied static archive with `--link`:
 
 ```sh
 npm ci --ignore-scripts

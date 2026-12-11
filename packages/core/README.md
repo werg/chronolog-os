@@ -51,7 +51,7 @@ from a guest or a project manifest.
 | web | QuickJS, jq, rg, fd, tendril-build with oxc and ast aliases, Biome |
 | python | CPython with a python3 alias, ten pinned libraries, Ruff, tree-sitter, jq, ast |
 | systems | Clang driver, LLVM and SDK, wasm-tools, tree-sitter, jq, ast |
-| data | Requires the [DuckDB guest qualification](../specialty/duckdb/ENGINE.md) before release |
+| data | DuckDB 1.4.4 (`.#duckdb`, `wasm-eh-v1`), SQLite, Typst, resvg, Graphviz dot, jq |
 
 For larger workloads, allocate memory and fuel explicitly when creating
 the OS. The [Python test](../../tests/core-python.test.mjs) records the

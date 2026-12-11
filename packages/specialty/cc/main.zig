@@ -72,11 +72,14 @@ fn drive() !u8 {
     var source: ?String = null;
     var destination: ?String = null;
     var compile_only = false;
+    var wasm_exceptions = false;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
         if (eq(arg, "-c")) {
             compile_only = true;
+        } else if (eq(arg, "-fwasm-exceptions") or eq(arg, "-fexceptions")) {
+            wasm_exceptions = true;
         } else if (eq(arg, "-o") and i + 1 < args.len and destination == null) {
             i += 1;
             destination = try path(cwd, args[i]);
@@ -102,6 +105,21 @@ fn drive() !u8 {
     if (eq(src, dest)) return error.OutputOverwritesSource;
     const obj = if (compile_only) dest else "/tmp/chronolog-cc.o";
     if (cpp) try compiler.appendSlice(&.{ "-internal-isystem", sysroot ++ "/include/c++/v1" });
+    if (wasm_exceptions) {
+        if (cpp) {
+            try compiler.appendSlice(&.{
+                "-fcxx-exceptions", "-fexceptions", "-exception-model=wasm",
+                "-target-feature", "+exception-handling",
+                "-mllvm", "-wasm-enable-eh", "-mllvm", "-wasm-use-legacy-eh=false",
+            });
+        } else {
+            try compiler.appendSlice(&.{
+                "-target-feature", "+exception-handling",
+                "-mllvm", "-wasm-enable-eh", "-mllvm", "-wasm-enable-sjlj",
+                "-mllvm", "-wasm-use-legacy-eh=false",
+            });
+        }
+    }
     try compiler.appendSlice(&.{
         "-internal-isystem", sysroot ++ "/include",
         "-internal-isystem", sysroot ++ "/include/wasm32-wasip1",
@@ -114,6 +132,11 @@ fn drive() !u8 {
     var linker = Args.init(alloc);
     try linker.appendSlice(&.{ "wasm-ld", "-m", "wasm32", "-L" ++ lib, lib ++ "/crt1-command.o", obj });
     if (cpp) try linker.appendSlice(&.{ "-lc++", "-lc++abi" });
+    if (wasm_exceptions) {
+        if (std.fs.accessAbsolute(lib ++ "/libunwind.a", .{})) |_| {
+            try linker.append("-lunwind");
+        } else |_| {}
+    }
     try linker.appendSlice(&.{ "-lc", sysroot ++ "/lib/wasm32-unknown-wasip1/libclang_rt.builtins.a", "-o", dest });
     return invoke(linker.items);
 }
