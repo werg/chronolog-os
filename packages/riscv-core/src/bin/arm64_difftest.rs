@@ -168,7 +168,8 @@ fn run_one(dir: &Path, data_base: u64, mmu: bool, divs: &mut Vec<Divergence>) ->
     let name = format!("{}{}", dir.file_name().unwrap().to_string_lossy(), if mmu { "+mmu" } else { "" });
     let elf = fs::read(dir.join("prog")).expect("prog");
     let log = parse_log(&fs::read_to_string(dir.join("prog.log")).expect("prog.log"));
-    let qemu_out = fs::read(dir.join("prog.out")).unwrap_or_default();
+    let qemu_out = fs::read(dir.join("prog.out")).expect("prog.out");
+    assert_eq!(qemu_out.len(), 4096, "{name}: missing or truncated data region");
     let dis = fs::read_to_string(dir.join("prog.dis")).map(|t| parse_dis(&t)).unwrap_or_default();
     assert!(!log.is_empty(), "{name}: empty qemu log");
 
@@ -184,6 +185,7 @@ fn run_one(dir: &Path, data_base: u64, mmu: bool, divs: &mut Vec<Divergence>) ->
 
     let mut executed = 0usize;
     let mut mem_note = None;
+    let mut compared_data = false;
     let mut i = 0usize;
     while i + 1 < log.len() {
         let pc = m.pc;
@@ -193,9 +195,11 @@ fn run_one(dir: &Path, data_base: u64, mmu: bool, divs: &mut Vec<Divergence>) ->
             match m.x[8] {
                 64 => {
                     let (buf, len) = (m.x[1], m.x[2] as usize);
+                    assert_eq!((buf, len), (data_base, qemu_out.len()), "{name}: unexpected write range");
                     let mut ours = vec![0u8; len];
-                    let _ = m.mem.read_bytes(buf, &mut ours);
-                    if buf == data_base && ours != qemu_out {
+                    m.mem.read_bytes(buf, &mut ours).expect("read output data");
+                    compared_data = true;
+                    if ours != qemu_out {
                         let bad: Vec<String> = (0..len.min(qemu_out.len()))
                             .step_by(8)
                             .filter(|&o| ours[o..(o + 8).min(len)] != qemu_out[o..(o + 8).min(len)])
@@ -225,6 +229,9 @@ fn run_one(dir: &Path, data_base: u64, mmu: bool, divs: &mut Vec<Divergence>) ->
             apply(&mut m, &log[i]);
         }
     }
+    assert!(executed > 0 && compared_data, "{name}: incomplete QEMU trace");
+    let final_pc = m.pc;
+    assert_eq!((read_word(&mut m, final_pc), m.x[8]), (0xd400_0001, 93), "{name}: expected exit syscall");
     (executed, mem_note)
 }
 
