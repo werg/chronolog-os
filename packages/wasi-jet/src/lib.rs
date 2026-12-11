@@ -12,7 +12,8 @@ use std::{
 };
 use wasmtime::{
     Cache as DiskCache, CacheConfig, Caller, Config, Engine, Error, ExternType, Global,
-    InstancePre, Linker, Memory, Module, Result, Store, Val, ValType,
+    InstanceAllocationStrategy, InstancePre, Linker, Memory, Module, PoolingAllocationConfig,
+    Result, Store, Val, ValType,
 };
 
 const FUEL: &str = "__chronolog_fuel";
@@ -21,12 +22,18 @@ const GROW_REFUSED: &str = "__chronolog_grow_refused";
 const MAX_IMPORT_PARAMS: usize = 12;
 const MODULE_CACHE_CAP: usize = 32;
 
-// Only a trusted operator can select this directory at process startup.
-// Never deserialize native bytes from a log, CAS, guest path or shared mirror.
-static ENGINE: LazyLock<Result<(Engine, Option<DiskCache>)>> = LazyLock::new(|| {
+fn build_base_config(cache: &Option<DiskCache>) -> Config {
     let mut config = Config::new();
     config.cranelift_nan_canonicalization(true);
     config.wasm_exceptions(true);
+    config.memory_init_cow(true);
+    config.cache(cache.clone());
+    config
+}
+
+// Only a trusted operator can select this directory at process startup.
+// Never deserialize native bytes from a log, CAS, guest path or shared mirror.
+static ENGINE: LazyLock<Result<(Engine, Engine, Option<DiskCache>)>> = LazyLock::new(|| {
     let cache = match std::env::var_os("CHRONOLOG_WASI_CACHE_DIR") {
         Some(value) => {
             let path = std::path::PathBuf::from(value);
@@ -47,13 +54,24 @@ static ENGINE: LazyLock<Result<(Engine, Option<DiskCache>)>> = LazyLock::new(|| 
         }
         None => None,
     };
-    config.cache(cache.clone());
-    Ok((Engine::new(&config)?, cache))
+    let on_demand = Engine::new(&build_base_config(&cache))?;
+    let mut pool = PoolingAllocationConfig::default();
+    pool.total_memories(32)
+        .total_tables(64)
+        .max_memories_per_module(1)
+        .max_tables_per_module(4)
+        .max_memory_size(256 * 1024 * 1024)
+        .max_core_instance_size(128 * 1024)
+        .table_elements(65536);
+    let mut pooled_cfg = build_base_config(&cache);
+    pooled_cfg.allocation_strategy(InstanceAllocationStrategy::Pooling(pool));
+    let pooled = Engine::new(&pooled_cfg).unwrap_or_else(|_| on_demand.clone());
+    Ok((pooled, on_demand, cache))
 });
 
 #[napi]
 pub fn persistent_cache_hits() -> napi::Result<u32> {
-    let (_, cache) = ENGINE
+    let (_, _, cache) = ENGINE
         .as_ref()
         .map_err(|e| napi::Error::from_reason(e.to_string()))?;
     Ok(cache
@@ -61,12 +79,27 @@ pub fn persistent_cache_hits() -> napi::Result<u32> {
         .map_or(0, |c| c.cache_hits().min(u32::MAX as usize) as u32))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ImportNs {
+    Wasi,
+    ChronologProc,
+}
+
+impl ImportNs {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Wasi => "wasi_snapshot_preview1",
+            Self::ChronologProc => "chronolog_proc",
+        }
+    }
+}
+
 #[derive(Clone)]
 struct CachedModule {
     key: [u8; 32],
     byte_len: usize,
     pre: InstancePre<Host>,
-    import_names: Arc<[(String, String)]>,
+    import_names: Arc<[(ImportNs, String)]>,
 }
 
 static MODULES: Mutex<VecDeque<CachedModule>> = Mutex::new(VecDeque::new());
@@ -93,8 +126,44 @@ fn parse_hex_32(hex: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
+fn compile_for_engine(engine: &Engine, bytes: &[u8]) -> Result<(InstancePre<Host>, Arc<[(ImportNs, String)]>)> {
+    let module = Module::new(engine, bytes)?;
+    let mut linker = Linker::<Host>::new(engine);
+    let mut import_names: Vec<(ImportNs, String)> = Vec::new();
+    let mut seen: HashMap<(ImportNs, String), usize> = HashMap::new();
+    for import in module.imports() {
+        let ExternType::Func(ty) = import.ty() else {
+            return Err(Error::msg("non-function import"));
+        };
+        if ty.params().len() > MAX_IMPORT_PARAMS {
+            return Err(Error::msg("too many import parameters"));
+        }
+        if ty.results().len() > 1 || ty.results().any(|ty| !matches!(ty, ValType::I32)) {
+            return Err(Error::msg("unsupported import result"));
+        }
+        let ns = match import.module() {
+            "wasi_snapshot_preview1" => ImportNs::Wasi,
+            "chronolog_proc" => ImportNs::ChronologProc,
+            _ => return Err(Error::msg("unknown import module")),
+        };
+        let name = import.name().to_owned();
+        let pair = (ns, name);
+        if seen.contains_key(&pair) {
+            continue;
+        }
+        let idx = import_names.len();
+        seen.insert(pair.clone(), idx);
+        linker.func_new(ns.as_str(), &pair.1, ty, move |caller, params, results| {
+            invoke(caller, idx, params, results)
+        })?;
+        import_names.push(pair);
+    }
+    let pre = linker.instantiate_pre(&module)?;
+    Ok((pre, Arc::from(import_names)))
+}
+
 fn compiled(bytes: &[u8], engine_hash: Option<&str>) -> Result<(CachedModule, bool)> {
-    let (engine, _) = ENGINE.as_ref().map_err(|e| Error::msg(e.to_string()))?;
+    let (pooled_engine, on_demand_engine, _) = ENGINE.as_ref().map_err(|e| Error::msg(e.to_string()))?;
     let hinted_key = engine_hash.and_then(parse_hex_32);
     let lookup_key = match hinted_key {
         Some(k) => k,
@@ -132,45 +201,13 @@ fn compiled(bytes: &[u8], engine_hash: Option<&str>) -> Result<(CachedModule, bo
             return Ok((cloned, true));
         }
     }
-    let module = Module::new(engine, bytes)?;
-    let mut linker = Linker::<Host>::new(engine);
-    let mut import_names: Vec<(String, String)> = Vec::new();
-    let mut seen: HashMap<(String, String), usize> = HashMap::new();
-    for import in module.imports() {
-        let ExternType::Func(ty) = import.ty() else {
-            return Err(Error::msg("non-function import"));
-        };
-        if ty.params().len() > MAX_IMPORT_PARAMS {
-            return Err(Error::msg("too many import parameters"));
-        }
-        if ty.results().len() > 1 || ty.results().any(|ty| !matches!(ty, ValType::I32)) {
-            return Err(Error::msg("unsupported import result"));
-        }
-        let namespace = import.module().to_owned();
-        let name = import.name().to_owned();
-        if !matches!(
-            namespace.as_str(),
-            "wasi_snapshot_preview1" | "chronolog_proc"
-        ) {
-            return Err(Error::msg("unknown import module"));
-        }
-        let pair = (namespace, name);
-        if seen.contains_key(&pair) {
-            continue;
-        }
-        let idx = import_names.len();
-        seen.insert(pair.clone(), idx);
-        linker.func_new(&pair.0, &pair.1, ty, move |caller, params, results| {
-            invoke(caller, idx, params, results)
-        })?;
-        import_names.push(pair);
-    }
-    let pre = linker.instantiate_pre(&module)?;
+    let (pre, import_names) = compile_for_engine(pooled_engine, bytes)
+        .or_else(|_| compile_for_engine(on_demand_engine, bytes))?;
     let entry = CachedModule {
         key: real_key,
         byte_len: bytes.len(),
         pre,
-        import_names: Arc::from(import_names),
+        import_names,
     };
     let mut cache = MODULES
         .lock()
@@ -377,18 +414,23 @@ pub struct Execution {
 
 fn resolve_handlers(
     imports: &JsObject,
-    specs: &[(String, String)],
+    specs: &[(ImportNs, String)],
 ) -> napi::Result<Vec<Option<sys::napi_value>>> {
-    let mut namespaces: HashMap<&str, Option<JsObject>> = HashMap::new();
+    let get_ns = |name: &str| -> Option<JsObject> {
+        if imports.has_own_property(name).unwrap_or(false) {
+            imports.get_named_property::<JsObject>(name).ok()
+        } else {
+            None
+        }
+    };
+    let wasi_ns = get_ns(ImportNs::Wasi.as_str());
+    let proc_ns = get_ns(ImportNs::ChronologProc.as_str());
     let mut handlers = Vec::with_capacity(specs.len());
     for (ns, name) in specs {
-        let ns_obj = namespaces.entry(ns.as_str()).or_insert_with(|| {
-            if imports.has_own_property(ns).unwrap_or(false) {
-                imports.get_named_property::<JsObject>(ns).ok()
-            } else {
-                None
-            }
-        });
+        let ns_obj = match ns {
+            ImportNs::Wasi => &wasi_ns,
+            ImportNs::ChronologProc => &proc_ns,
+        };
         let handler = match ns_obj {
             Some(obj) if obj.has_own_property(name).unwrap_or(false) => obj
                 .get_named_property::<JsUnknown>(name)

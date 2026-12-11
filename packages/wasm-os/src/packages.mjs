@@ -93,7 +93,8 @@ export const STARTER_PACKAGES = Object.freeze({
 export function readStarterPackageBytes(pkgName) {
   const spec = STARTER_PACKAGES[pkgName]
   if (!spec || !existsSync(spec.wasmPath)) return null
-  return new Uint8Array(readFileSync(spec.wasmPath))
+  const buf = readFileSync(spec.wasmPath)
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
 }
 
 /**
@@ -107,11 +108,16 @@ export async function installStarterPackages(app, {
   domain = 'os',
 } = {}) {
   const installed = []
+  const bytesByPath = new Map()
   for (const pkgName of packages) {
     const spec = STARTER_PACKAGES[pkgName]
     if (!spec) throw new Error(`OS_UNKNOWN_STARTER_PACKAGE:${pkgName}`)
-    const bytes = readStarterPackageBytes(pkgName)
-    if (bytes === null) throw new Error(`OS_STARTER_PACKAGE_NOT_BUILT:${pkgName}:${spec.wasmPath}`)
+    let bytes = bytesByPath.get(spec.wasmPath)
+    if (bytes === undefined) {
+      bytes = readStarterPackageBytes(pkgName)
+      if (bytes === null) throw new Error(`OS_STARTER_PACKAGE_NOT_BUILT:${pkgName}:${spec.wasmPath}`)
+      bytesByPath.set(spec.wasmPath, bytes)
+    }
     const stored = await putWasiToolPackage(app.cas, {
       name: pkgName,
       version: spec.version ?? '0.1.0',
