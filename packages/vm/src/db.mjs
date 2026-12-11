@@ -10,7 +10,7 @@
 import { seedStandardModules } from '@chronolog/materializer'
 import { createBuiltinRuntime, machineProvider, sqliteProvider } from '@chronolog/peer-session/log-service'
 
-import { isReadStatement, ROW_FORMATS, renderRows, SqlError, sqlErrorFrom } from '../../vm/src/machine-host/sql-text.mjs'
+import { isReadStatement, ROW_FORMATS, renderRows, SqlError, sqlErrorFrom } from './machine-host/sql-text.mjs'
 
 export { isReadStatement, ROW_FORMATS, renderRows, SqlError, sqlErrorFrom }
 

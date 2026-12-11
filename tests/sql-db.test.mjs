@@ -6,8 +6,8 @@ import test from 'node:test'
 import { QuickJsSandbox } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogApplicationSession, LogService, LogSession } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
-import { decodeUtf8, utf8 } from '../packages/os-runtime/src/bytes.mjs'
-import { bindOsTopics, ensureSqlTopic, osBuiltins, sqlErrorFrom, sqlExec, sqlQuery } from '../packages/os-runtime/src/db.mjs'
+import { decodeUtf8, utf8 } from '../packages/wasm-os/src/bytes.mjs'
+import { bindOsTopics, ensureSqlTopic, osBuiltins, sqlErrorFrom, sqlExec, sqlQuery } from '../packages/vm/src/db.mjs'
 import { createOsTestSession } from './helpers.mjs'
 
 test('SQL reads the rest of the log: topic state, topic queries and the topic list, in reads and writes', async () => {

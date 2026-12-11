@@ -12,7 +12,7 @@ import { QuickJsSandbox, seedStandardModules } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogSession } from '@chronolog/peer-session'
 import { installMachineHost, linuxBootBundle, putBootBundle, vmTopicConfig, vmTopicState } from '../packages/vm/src/machines.mjs'
 import { createOsTestSession } from './helpers.mjs'
-import { osBuiltins } from '../packages/os-runtime/src/db.mjs'
+import { osBuiltins } from '../packages/vm/src/db.mjs'
 
 const LINUX_DIR = resolve(import.meta.dirname, '../artifacts/linux')
 const HAS_ALPINE = ['fw_jump.bin', 'Image', 'alpine-riscv64-initramfs.cpio'].every(f => existsSync(resolve(LINUX_DIR, f)))

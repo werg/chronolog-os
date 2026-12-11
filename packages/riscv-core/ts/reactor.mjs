@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { bytesToHex, sha256Sync } from '../../os-runtime/src/bytes.mjs'
+import { bytesToHex, sha256Sync } from '../../wasm-os/src/bytes.mjs'
 import { ReactorMachine as PortableReactorMachine } from './reactor-machine.mjs'
 
 export { preloadRamTree, withPreloaded } from './reactor-machine.mjs'

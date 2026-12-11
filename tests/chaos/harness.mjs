@@ -14,7 +14,7 @@
 //! Every decision comes from a seeded PRNG: a failing seed is replayable with `CHAOS_SEEDS=<seed>`.
 
 import { LOG_SERVICE_METHODS, LogApplicationSession } from '@chronolog/peer-session'
-import { rangeBytes } from '../../packages/os-runtime/src/bytes.mjs'
+import { rangeBytes } from '../../packages/wasm-os/src/bytes.mjs'
 
 export function mulberry32(seed) {
   let a = seed >>> 0

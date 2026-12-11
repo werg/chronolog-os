@@ -47,7 +47,7 @@ const sites = [
 ]
 
 await verifyMutations({
-  inputs: ['experiments/linux-reentry', 'packages/os-runtime/src/bytes.mjs', 'packages/wasm-os/src',
+  inputs: ['experiments/linux-reentry', 'packages/wasm-os/src',
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
   sites,

@@ -22,7 +22,7 @@ import { createLogIdentity, LOG_SERVICE_METHODS, LogApplicationSession } from '@
 import { MemoryBytesStore } from '@chronolog/records'
 import { ChaosNet, ChaosPeer, healAndConverge, isChaos, mulberry32, trapStrayRejections, vfsSnapshot } from './chaos/harness.mjs'
 import { createOsTestSession } from './helpers.mjs'
-import { rangeBytes } from '../packages/os-runtime/src/bytes.mjs'
+import { rangeBytes } from '../packages/wasm-os/src/bytes.mjs'
 
 function chaosPlan({ CHAOS_SEEDS = '7,31', CHAOS_STEPS = '45' }) {
   const seeds = CHAOS_SEEDS.split(',').map(part => {
