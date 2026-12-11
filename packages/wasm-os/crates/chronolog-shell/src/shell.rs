@@ -21,6 +21,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
+use std::rc::Rc;
 
 #[derive(Clone, Debug)]
 pub struct ProcessIdentity {
@@ -50,10 +51,10 @@ impl ProcessIdentity {
 #[derive(Clone)]
 pub struct Shell {
     pub cwd: String,
-    pub env: BTreeMap<String, String>,
-    pub identity: ProcessIdentity,
+    pub env: Rc<BTreeMap<String, String>>,
+    pub identity: Rc<ProcessIdentity>,
     pub pos_args: Vec<String>,
-    pub functions: BTreeMap<String, Vec<Token>>,
+    pub functions: Rc<BTreeMap<String, Rc<[Token]>>>,
     pub local_scopes: Vec<BTreeMap<String, Option<String>>>,
     pub last_status: i32,
     pub errexit: bool,
@@ -65,27 +66,32 @@ pub struct Shell {
     substitution_status: Option<i32>,
     exit_trap: Option<String>,
     interrupt_trap: Option<String>,
-    arrays: BTreeMap<String, BTreeMap<usize, String>>,
-    dynamic_packages: BTreeMap<String, String>,
-    dynamic_packages_raw: Option<String>,
+    arrays: Rc<BTreeMap<String, BTreeMap<usize, String>>>,
+    dynamic_packages: Rc<BTreeMap<String, String>>,
+    dynamic_packages_raw: Option<Rc<str>>,
     pub exit_requested: Option<i32>,
     pub return_requested: Option<i32>,
 }
 
 impl Shell {
     pub fn new(cwd: String, env: BTreeMap<String, String>, pos_args: Vec<String>) -> Self {
-        let identity = ProcessIdentity::from_env(&env);
-        let dynamic_packages_raw = env.get("CHRONOLOG_PACKAGES").cloned().filter(|s| !s.is_empty());
-        let dynamic_packages = dynamic_packages_raw
-            .as_deref()
-            .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
-            .unwrap_or_default();
+        let identity = Rc::new(ProcessIdentity::from_env(&env));
+        let dynamic_packages_raw: Option<Rc<str>> = env
+            .get("CHRONOLOG_PACKAGES")
+            .filter(|s| !s.is_empty())
+            .map(|s| Rc::from(s.as_str()));
+        let dynamic_packages = Rc::new(
+            dynamic_packages_raw
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
+                .unwrap_or_default(),
+        );
         Self {
             cwd,
-            env,
+            env: Rc::new(env),
             identity,
             pos_args,
-            functions: BTreeMap::new(),
+            functions: Rc::new(BTreeMap::new()),
             local_scopes: Vec::new(),
             last_status: 0,
             errexit: false,
@@ -97,9 +103,35 @@ impl Shell {
             substitution_status: None,
             exit_trap: None,
             interrupt_trap: None,
-            arrays: BTreeMap::new(),
+            arrays: Rc::new(BTreeMap::new()),
             dynamic_packages,
             dynamic_packages_raw,
+            exit_requested: None,
+            return_requested: None,
+        }
+    }
+
+    fn subshell(&self, pos_args: Vec<String>, arg0: String) -> Self {
+        Self {
+            cwd: self.cwd.clone(),
+            env: Rc::clone(&self.env),
+            identity: Rc::clone(&self.identity),
+            pos_args,
+            functions: Rc::new(BTreeMap::new()),
+            local_scopes: Vec::new(),
+            last_status: 0,
+            errexit: false,
+            pipefail: false,
+            arg0,
+            nounset: false,
+            ignore_errexit: false,
+            input_offset: 0,
+            substitution_status: None,
+            exit_trap: None,
+            interrupt_trap: None,
+            arrays: Rc::new(BTreeMap::new()),
+            dynamic_packages: Rc::clone(&self.dynamic_packages),
+            dynamic_packages_raw: self.dynamic_packages_raw.clone(),
             exit_requested: None,
             return_requested: None,
         }
@@ -108,7 +140,7 @@ impl Shell {
     /// Child environment for `/pkg/*` invocations: keeps user shell exports while restoring
     /// immutable OS-assigned Chronolog provenance and package-map variables from startup.
     pub fn spawn_env(&self) -> BTreeMap<String, String> {
-        let mut child = self.env.clone();
+        let mut child = (*self.env).clone();
         child.insert("CHRONOLOG_IDENTITY".into(), self.identity.kind.clone());
         match self.identity.principal.as_deref() {
             Some(p) => { child.insert("CHRONOLOG_PRINCIPAL".into(), p.into()); }
@@ -184,7 +216,7 @@ impl Shell {
                     *pos += 2;
                     skip_newlines(tokens, pos);
                     if let Some(body) = parse_brace_body(tokens, pos) {
-                        self.functions.insert(fn_name, body);
+                        Rc::make_mut(&mut self.functions).insert(fn_name, Rc::from(body));
                         return 0;
                     }
                 }
@@ -193,7 +225,7 @@ impl Shell {
                 *pos += 1;
                 skip_newlines(tokens, pos);
                 if let Some(body) = parse_brace_body(tokens, pos) {
-                    self.functions.insert(fn_name, body);
+                    Rc::make_mut(&mut self.functions).insert(fn_name, Rc::from(body));
                     return 0;
                 }
             }
@@ -247,20 +279,40 @@ impl Shell {
         if stages.len() == 1 {
             return self.exec_simple(stages[0], stdin, stdout, stderr);
         }
-        let mut cur_in = Cow::Borrowed(stdin);
+        let mut buf_a: Vec<u8> = Vec::new();
+        let mut buf_b: Vec<u8> = Vec::new();
+        let mut use_a = false;
         let mut result = 0;
         for (idx, stage) in stages.iter().enumerate() {
             let mut child = self.child();
             if idx != 0 { child.input_offset = 0; }
             let last = idx + 1 == stages.len();
             child.ignore_errexit |= !last;
-            let mut stage_out = Vec::new();
-            let out = if last { &mut *stdout } else { &mut stage_out };
-            let rc = child.exec_simple(stage, &cur_in, out, stderr);
-            let rc = child.finish(rc, &cur_in, out, stderr);
+            let rc = if idx == 0 {
+                if last {
+                    let rc = child.exec_simple(stage, stdin, stdout, stderr);
+                    child.finish(rc, stdin, stdout, stderr)
+                } else {
+                    buf_a.clear();
+                    let rc = child.exec_simple(stage, stdin, &mut buf_a, stderr);
+                    child.finish(rc, stdin, &mut buf_a, stderr)
+                }
+            } else if last {
+                let cur_in: &[u8] = if use_a { &buf_a } else { &buf_b };
+                let rc = child.exec_simple(stage, cur_in, stdout, stderr);
+                child.finish(rc, cur_in, stdout, stderr)
+            } else if use_a {
+                buf_b.clear();
+                let rc = child.exec_simple(stage, &buf_a, &mut buf_b, stderr);
+                child.finish(rc, &buf_a, &mut buf_b, stderr)
+            } else {
+                buf_a.clear();
+                let rc = child.exec_simple(stage, &buf_b, &mut buf_a, stderr);
+                child.finish(rc, &buf_b, &mut buf_a, stderr)
+            };
             if idx == 0 { self.input_offset = child.input_offset; }
             if !self.pipefail || rc != 0 { result = rc; }
-            cur_in = Cow::Owned(stage_out);
+            use_a = if idx == 0 { true } else { !use_a };
         }
         result
     }
@@ -371,7 +423,7 @@ impl Shell {
 
         let mut items = Vec::new();
         for w in raw_items {
-            items.extend(self.expand_word(&w, stdin, stderr));
+            self.expand_word_into(&w, stdin, stderr, &mut items);
         }
 
         let mut rc = 0;
@@ -380,7 +432,7 @@ impl Shell {
             if self.exit_requested.is_some() || self.return_requested.is_some() {
                 break;
             }
-            self.env.insert(var_name.clone(), item);
+            Rc::make_mut(&mut self.env).insert(var_name.clone(), item);
             let mut bpos = 0;
             rc = self.exec_list(body_slice, &mut bpos, &[], stdin, stdout, stderr);
         }
@@ -531,9 +583,9 @@ impl Shell {
         let mut group = None;
         self.substitution_status = None;
         // Parse redirections and words
-        let mut raw_words: Vec<String> = Vec::new();
+        let mut raw_words: Vec<&str> = Vec::new();
         let mut redir_in: Option<String> = None;
-        let mut heredoc_in: Option<(String, bool)> = None;
+        let mut heredoc_in: Option<(&str, bool)> = None;
         let mut redir_out: Option<(String, bool)> = None;
         let mut redir_err: Option<(String, bool)> = None;
         let mut err_to_out = false;
@@ -604,12 +656,12 @@ impl Shell {
                     continue;
                 }
                 Token::Heredoc { body, expand } => {
-                    heredoc_in = Some((body.clone(), *expand));
+                    heredoc_in = Some((body.as_str(), *expand));
                     i += 1;
                     continue;
                 }
-                Token::Word(w) => raw_words.push(w.clone()),
-                Token::Group(script) if group.is_none() => group = Some(script),
+                Token::Word(w) => raw_words.push(w.as_str()),
+                Token::Group(script) if group.is_none() => group = Some(script.as_str()),
                 _ => {
                     let _ = writeln!(stderr, "sh: invalid syntax");
                     return 2;
@@ -621,14 +673,14 @@ impl Shell {
         let grouped = group.is_some() || !block.is_empty();
         if grouped && !raw_words.is_empty() { return 2; }
         if raw_words.len() == 1 {
-            if let Some(rc) = self.array_assign(&raw_words[0], stdin, stderr) { return rc; }
+            if let Some(rc) = self.array_assign(raw_words[0], stdin, stderr) { return rc; }
         }
 
         // Split leading VAR=VAL assignments
         let mut assigns: Vec<(String, String)> = Vec::new();
         let mut cmd_start = 0;
         while cmd_start < raw_words.len() {
-            if let Some((k, v)) = split_assignment(&raw_words[cmd_start]) {
+            if let Some((k, v)) = split_assignment(raw_words[cmd_start]) {
                 let expanded_v = self.expand_single(v, stdin, stderr);
                 assigns.push((k.to_string(), expanded_v));
                 cmd_start += 1;
@@ -641,19 +693,19 @@ impl Shell {
         if !grouped && cmd_start >= raw_words.len() {
             if let Some(code) = self.exit_requested { return code; }
             for (k, v) in assigns {
-                if let Some(array) = self.arrays.get_mut(&k) {
-                    array.insert(0, v);
+                if self.arrays.contains_key(&k) {
+                    Rc::make_mut(&mut self.arrays).get_mut(&k).unwrap().insert(0, v);
                 } else {
-                    self.env.insert(k, v);
+                    Rc::make_mut(&mut self.env).insert(k, v);
                 }
             }
             return self.substitution_status.take().unwrap_or(0);
         }
 
         // Expand command & arguments
-        let mut argv: Vec<String> = Vec::new();
-        for w in &raw_words[cmd_start..] {
-            argv.extend(self.expand_word(w, stdin, stderr));
+        let mut argv: Vec<String> = Vec::with_capacity(raw_words.len() - cmd_start);
+        for &w in &raw_words[cmd_start..] {
+            self.expand_word_into(w, stdin, stderr, &mut argv);
         }
         if let Some(code) = self.exit_requested { return code; }
         if argv.is_empty() && !grouped {
@@ -664,9 +716,9 @@ impl Shell {
         let redirected = heredoc_in.is_some() || redir_in.is_some();
         let effective_in = if let Some((body, expand)) = heredoc_in {
             if expand {
-                Cow::Owned(self.expand_heredoc(&body, stdin, stderr).into_bytes())
+                Cow::Owned(self.expand_heredoc(body, stdin, stderr).into_bytes())
             } else {
-                Cow::Owned(body.into_bytes())
+                Cow::Borrowed(body.as_bytes())
             }
         } else if let Some(ref in_file) = redir_in {
             if in_file == "/dev/null" {
@@ -694,8 +746,11 @@ impl Shell {
 
         // Temporarily apply prefix env assignments
         let mut saved_env: Vec<(String, Option<String>)> = Vec::new();
-        for (k, v) in &assigns {
-            saved_env.push((k.clone(), self.env.insert(k.clone(), v.clone())));
+        if !assigns.is_empty() {
+            let env_mut = Rc::make_mut(&mut self.env);
+            for (k, v) in &assigns {
+                saved_env.push((k.clone(), env_mut.insert(k.clone(), v.clone())));
+            }
         }
 
         // Most commands can append directly to the next pipeline buffer.
@@ -731,10 +786,13 @@ impl Shell {
         if redirected { self.input_offset = offset; }
 
         // Restore prefix env assignments
-        for (k, prev) in saved_env {
-            match prev {
-                Some(old) => { self.env.insert(k, old); }
-                None => { self.env.remove(&k); }
+        if !saved_env.is_empty() {
+            let env_mut = Rc::make_mut(&mut self.env);
+            for (k, prev) in saved_env {
+                match prev {
+                    Some(old) => { env_mut.insert(k, old); }
+                    None => { env_mut.remove(&k); }
+                }
             }
         }
 
@@ -820,7 +878,7 @@ impl Shell {
                 };
                 if ok {
                     self.cwd = abs.clone();
-                    self.env.insert("PWD".to_string(), abs);
+                    Rc::make_mut(&mut self.env).insert("PWD".to_string(), abs);
                     return 0;
                 }
                 let _ = writeln!(stderr, "cd: {target}: No such directory");
@@ -861,7 +919,7 @@ impl Shell {
             "export" => {
                 for a in args {
                     if let Some((k, v)) = a.split_once('=') {
-                        self.env.insert(k.to_string(), v.to_string());
+                        Rc::make_mut(&mut self.env).insert(k.to_string(), v.to_string());
                     }
                 }
                 return 0;
@@ -869,10 +927,18 @@ impl Shell {
             "unset" => {
                 for a in args {
                     if let Some((name, Some(index))) = a.strip_suffix(']').and_then(|s| s.split_once('[')).map(|(name, i)| (name, i.parse::<usize>().ok())) {
-                        if let Some(items) = self.arrays.get_mut(name) { items.remove(&index); }
+                        if self.arrays.contains_key(name) {
+                            if let Some(items) = Rc::make_mut(&mut self.arrays).get_mut(name) {
+                                items.remove(&index);
+                            }
+                        }
                     } else {
-                        self.env.remove(a);
-                        self.arrays.remove(a);
+                        if self.env.contains_key(a) {
+                            Rc::make_mut(&mut self.env).remove(a);
+                        }
+                        if self.arrays.contains_key(a) {
+                            Rc::make_mut(&mut self.arrays).remove(a);
+                        }
                     }
                 }
                 return 0;
@@ -893,7 +959,7 @@ impl Shell {
             "local" => {
                 for a in args {
                     if let Some((k, v)) = a.split_once('=') {
-                        let prev = self.env.insert(k.to_string(), v.to_string());
+                        let prev = Rc::make_mut(&mut self.env).insert(k.to_string(), v.to_string());
                         if let Some(scope) = self.local_scopes.last_mut() {
                             scope.entry(k.to_string()).or_insert(prev);
                         }
@@ -914,22 +980,15 @@ impl Shell {
             }
             "sh" | "bash" => {
                 if args.first().map(String::as_str) == Some("-c") && args.len() >= 2 {
-                    let mut sub = Self::new(self.cwd.clone(), self.env.clone(), args.get(3..).unwrap_or_default().to_vec());
-                    sub.identity = self.identity.clone();
-                    sub.dynamic_packages = self.dynamic_packages.clone();
-                    sub.dynamic_packages_raw = self.dynamic_packages_raw.clone();
-                    sub.arg0 = args.get(2).cloned().unwrap_or_else(|| cmd.into());
+                    let arg0 = args.get(2).cloned().unwrap_or_else(|| cmd.into());
+                    let mut sub = self.subshell(args.get(3..).unwrap_or_default().to_vec(), arg0);
                     return sub.run_script(&args[1], &stdin[self.input_offset..], stdout, stderr);
                 }
                 if let Some(script_path) = args.first() {
                     let abs = coreutils::resolve_path(&self.cwd, script_path);
                     match fs::read_to_string(&abs) {
                         Ok(src) => {
-                            let mut sub = Self::new(self.cwd.clone(), self.env.clone(), args[1..].to_vec());
-                            sub.identity = self.identity.clone();
-                            sub.dynamic_packages = self.dynamic_packages.clone();
-                            sub.dynamic_packages_raw = self.dynamic_packages_raw.clone();
-                            sub.arg0 = script_path.clone();
+                            let mut sub = self.subshell(args[1..].to_vec(), script_path.clone());
                             return sub.run_script(&src, &stdin[self.input_offset..], stdout, stderr);
                         }
                         Err(e) => {
@@ -952,10 +1011,13 @@ impl Shell {
             let rc = self.exec_list(&fn_body, &mut fp, &[], stdin, stdout, stderr);
             let final_rc = self.return_requested.take().unwrap_or(rc);
             if let Some(scope) = self.local_scopes.pop() {
-                for (k, prev) in scope {
-                    match prev {
-                        Some(v) => { self.env.insert(k, v); }
-                        None => { self.env.remove(&k); }
+                if !scope.is_empty() {
+                    let env_mut = Rc::make_mut(&mut self.env);
+                    for (k, prev) in scope {
+                        match prev {
+                            Some(v) => { env_mut.insert(k, v); }
+                            None => { env_mut.remove(&k); }
+                        }
                     }
                 }
             }
@@ -1031,38 +1093,41 @@ impl Shell {
     }
 
     fn expand_single(&mut self, raw: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> String {
-        let mut out = String::new();
-        let chars: Vec<char> = raw.chars().collect();
+        let bytes = raw.as_bytes();
+        if !bytes.iter().any(|&b| matches!(b, b'\'' | b'"' | b'\\' | b'$')) {
+            return raw.to_string();
+        }
+        let mut out = String::with_capacity(raw.len());
         let mut i = 0;
         let mut in_single = false;
         let mut in_double = false;
-        while i < chars.len() && self.exit_requested.is_none() {
-            let c = chars[i];
-            if c == '\'' && !in_double {
+        while i < bytes.len() && self.exit_requested.is_none() {
+            let b = bytes[i];
+            if b == b'\'' && !in_double {
                 in_single = !in_single;
                 i += 1;
-            } else if c == '"' && !in_single {
+            } else if b == b'"' && !in_single {
                 in_double = !in_double;
                 i += 1;
-            } else if c == '\\' && !in_single && i + 1 < chars.len() {
-                let next = chars[i + 1];
+            } else if b == b'\\' && !in_single && i + 1 < bytes.len() {
+                let next = raw[i + 1..].chars().next().unwrap();
                 if in_double && !matches!(next, '"' | '\\' | '$' | '`' | '\n') {
                     out.push('\\');
                 }
                 out.push(next);
-                i += 2;
-            } else if c == '$' && !in_single {
-                if i + 2 < chars.len() && chars[i + 1] == '(' && chars[i + 2] == '(' {
+                i += 1 + next.len_utf8();
+            } else if b == b'$' && !in_single {
+                if i + 2 < bytes.len() && bytes[i + 1] == b'(' && bytes[i + 2] == b'(' {
                     // Arithmetic expansion $((...))
                     let mut depth = 1;
                     let mut j = i + 3;
-                    while j + 1 < chars.len() && depth > 0 {
-                        if chars[j] == '(' && chars[j + 1] == '(' {
+                    while j + 1 < bytes.len() && depth > 0 {
+                        if bytes[j] == b'(' && bytes[j + 1] == b'(' {
                             depth += 1;
                             j += 2;
                             continue;
                         }
-                        if chars[j] == ')' && chars[j + 1] == ')' {
+                        if bytes[j] == b')' && bytes[j + 1] == b')' {
                             depth -= 1;
                             if depth == 0 { break; }
                             j += 2;
@@ -1070,55 +1135,52 @@ impl Shell {
                         }
                         j += 1;
                     }
-                    let expr: String = chars[i + 3..j].iter().collect();
-                    let val = eval_arith(&expr, |name| self.lookup_var(name));
+                    let expr = &raw[i + 3..j];
+                    let val = eval_arith(expr, |name| self.lookup_var(name));
                     out.push_str(&val.to_string());
-                    i = if j + 2 <= chars.len() { j + 2 } else { chars.len() };
-                } else if i + 1 < chars.len() && chars[i + 1] == '(' {
+                    i = (j + 2).min(bytes.len());
+                } else if i + 1 < bytes.len() && bytes[i + 1] == b'(' {
                     // Command substitution $(...)
-                    let tail: String = chars[i + 1..].iter().collect();
-                    let Some(end) = syntax::close_paren(tail.as_bytes(), 0) else {
+                    let Some(end) = syntax::close_paren(&bytes[i + 1..], 0) else {
                         self.exit_requested = Some(2);
                         return out;
                     };
-                    let inner = &tail[1..end];
-                    let j = i + 2 + inner.chars().count();
+                    let inner = &raw[i + 2..i + 1 + end];
                     let mut sub = self.child();
                     let mut sub_out = Vec::new();
                     self.substitution_status = Some(sub.run_script(inner, stdin, &mut sub_out, stderr));
                     let s = String::from_utf8_lossy(&sub_out);
                     out.push_str(s.trim_end_matches(&['\n', '\r'][..]));
-                    i = if j < chars.len() { j + 1 } else { j };
-                } else if i + 1 < chars.len() && chars[i + 1] == '{' {
+                    i = (i + 2 + end).min(bytes.len());
+                } else if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
                     let mut j = i + 2;
-                    while j < chars.len() && chars[j] != '}' {
+                    while j < bytes.len() && bytes[j] != b'}' {
                         j += 1;
                     }
-                    let expr: String = chars[i + 2..j].iter().collect();
-                    let val = self.parameter(&expr, stdin, stderr);
+                    let expr = &raw[i + 2..j];
+                    let val = self.parameter(expr, stdin, stderr);
                     out.push_str(&val);
-                    i = if j < chars.len() { j + 1 } else { j };
-                } else if i + 1 < chars.len() {
-                    let next = chars[i + 1];
-                    if next == '?' {
+                    i = if j < bytes.len() { j + 1 } else { j };
+                } else if i + 1 < bytes.len() {
+                    let next = bytes[i + 1];
+                    if next == b'?' {
                         out.push_str(&self.last_status.to_string());
                         i += 2;
-                    } else if next == '#' {
+                    } else if next == b'#' {
                         out.push_str(&self.pos_args.len().to_string());
                         i += 2;
-                    } else if next == '@' || next == '*' {
+                    } else if next == b'@' || next == b'*' {
                         out.push_str(&self.pos_args.join(" "));
                         i += 2;
-                    } else if next.is_ascii_digit() || next == '$' {
-                        out.push_str(&self.parameter(&next.to_string(), stdin, stderr));
+                    } else if next.is_ascii_digit() || next == b'$' {
+                        out.push_str(&self.parameter(&raw[i + 1..i + 2], stdin, stderr));
                         i += 2;
-                    } else if next.is_ascii_alphabetic() || next == '_' {
+                    } else if next.is_ascii_alphabetic() || next == b'_' {
                         let mut j = i + 1;
-                        while j < chars.len() && (chars[j].is_ascii_alphanumeric() || chars[j] == '_') {
+                        while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
                             j += 1;
                         }
-                        let name: String = chars[i + 1..j].iter().collect();
-                        out.push_str(&self.parameter(&name, stdin, stderr));
+                        out.push_str(&self.parameter(&raw[i + 1..j], stdin, stderr));
                         i = j;
                     } else {
                         out.push('$');
@@ -1129,33 +1191,47 @@ impl Shell {
                     i += 1;
                 }
             } else {
-                out.push(c);
+                let start = i;
                 i += 1;
+                while i < bytes.len() && !matches!(bytes[i], b'\'' | b'"' | b'\\' | b'$') {
+                    i += 1;
+                }
+                out.push_str(&raw[start..i]);
             }
         }
         out
     }
 
-    fn expand_word(&mut self, raw: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> Vec<String> {
+    fn expand_word_into(&mut self, raw: &str, stdin: &[u8], stderr: &mut Vec<u8>, out: &mut Vec<String>) {
         let quoted = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(raw);
         if matches!(quoted, "$@" | "${@}") {
-            return self.pos_args.clone();
+            out.extend(self.pos_args.iter().cloned());
+            return;
         }
         if let Some(name) = quoted.strip_prefix("${").and_then(|s| s.strip_suffix("[@]}")).filter(|s| builtins::identifier(s)) {
             if let Some(array) = self.arrays.get(name) {
-                return array.values().cloned().collect();
+                out.extend(array.values().cloned());
+            } else if let Some(val) = self.env.get(name) {
+                out.push(val.clone());
             }
-            return self.env.get(name).cloned().into_iter().collect();
+            return;
         }
-        let was_quoted = raw.contains('\'') || raw.contains('"');
+        let was_quoted = raw.as_bytes().iter().any(|&b| b == b'\'' || b == b'"');
         let expanded = self.expand_single(raw, stdin, stderr);
-        if !was_quoted && (expanded.contains('*') || expanded.contains('?')) {
+        if !was_quoted && expanded.as_bytes().iter().any(|&b| b == b'*' || b == b'?') {
             let matches = expand_glob(&self.cwd, &expanded);
             if !matches.is_empty() {
-                return matches;
+                out.extend(matches);
+                return;
             }
         }
-        vec![expanded]
+        out.push(expanded);
+    }
+
+    fn expand_word(&mut self, raw: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> Vec<String> {
+        let mut out = Vec::new();
+        self.expand_word_into(raw, stdin, stderr, &mut out);
+        out
     }
 
     fn lookup_var(&self, name: &str) -> String {
@@ -1179,59 +1255,60 @@ impl Shell {
     }
 
     fn expand_heredoc(&mut self, body: &str, stdin: &[u8], stderr: &mut Vec<u8>) -> String {
-        let mut out = String::new();
-        let chars: Vec<char> = body.chars().collect();
+        let bytes = body.as_bytes();
+        if !bytes.iter().any(|&b| matches!(b, b'\\' | b'$')) {
+            return body.to_string();
+        }
+        let mut out = String::with_capacity(body.len());
         let mut i = 0;
-        while i < chars.len() && self.exit_requested.is_none() {
-            let c = chars[i];
-            if c == '\\' && i + 1 < chars.len() && matches!(chars[i + 1], '$' | '\\' | '`') {
-                out.push(chars[i + 1]);
+        while i < bytes.len() && self.exit_requested.is_none() {
+            let b = bytes[i];
+            if b == b'\\' && i + 1 < bytes.len() && matches!(bytes[i + 1], b'$' | b'\\' | b'`') {
+                out.push(bytes[i + 1] as char);
                 i += 2;
-            } else if c == '$' {
-                // Delegate single `$...` construct to expand_single by slicing just the construct
-                if i + 2 < chars.len() && chars[i + 1] == '(' && chars[i + 2] == '(' {
+            } else if b == b'$' {
+                if i + 2 < bytes.len() && bytes[i + 1] == b'(' && bytes[i + 2] == b'(' {
                     let mut depth = 1;
                     let mut j = i + 3;
-                    while j + 1 < chars.len() && depth > 0 {
-                        if chars[j] == '(' && chars[j + 1] == '(' { depth += 1; j += 2; continue; }
-                        if chars[j] == ')' && chars[j + 1] == ')' { depth -= 1; if depth == 0 { break; } j += 2; continue; }
+                    while j + 1 < bytes.len() && depth > 0 {
+                        if bytes[j] == b'(' && bytes[j + 1] == b'(' { depth += 1; j += 2; continue; }
+                        if bytes[j] == b')' && bytes[j + 1] == b')' { depth -= 1; if depth == 0 { break; } j += 2; continue; }
                         j += 1;
                     }
-                    let expr: String = chars[i + 3..j].iter().collect();
-                    out.push_str(&eval_arith(&expr, |name| self.lookup_var(name)).to_string());
-                    i = (j + 2).min(chars.len());
-                } else if i + 1 < chars.len() && chars[i + 1] == '(' {
-                    let tail: String = chars[i + 1..].iter().collect();
-                    let Some(end) = syntax::close_paren(tail.as_bytes(), 0) else {
+                    out.push_str(&eval_arith(&body[i + 3..j], |name| self.lookup_var(name)).to_string());
+                    i = (j + 2).min(bytes.len());
+                } else if i + 1 < bytes.len() && bytes[i + 1] == b'(' {
+                    let Some(end) = syntax::close_paren(&bytes[i + 1..], 0) else {
                         self.exit_requested = Some(2);
                         return out;
                     };
-                    let inner = &tail[1..end];
-                    let j = i + 2 + inner.chars().count();
+                    let inner = &body[i + 2..i + 1 + end];
                     let mut sub = self.child();
                     let mut sub_out = Vec::new();
                     self.substitution_status = Some(sub.run_script(inner, stdin, &mut sub_out, stderr));
                     out.push_str(String::from_utf8_lossy(&sub_out).trim_end_matches(&['\n', '\r'][..]));
-                    i = (j + 1).min(chars.len());
-                } else if i + 1 < chars.len() && chars[i + 1] == '{' {
+                    i = (i + 2 + end).min(bytes.len());
+                } else if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
                     let mut j = i + 2;
-                    while j < chars.len() && chars[j] != '}' { j += 1; }
-                    let name: String = chars[i + 2..j].iter().collect();
-                    out.push_str(&self.parameter(&name, stdin, stderr));
-                    i = (j + 1).min(chars.len());
-                } else if i + 1 < chars.len() && (chars[i + 1].is_ascii_alphabetic() || chars[i + 1] == '_') {
+                    while j < bytes.len() && bytes[j] != b'}' { j += 1; }
+                    out.push_str(&self.parameter(&body[i + 2..j], stdin, stderr));
+                    i = (j + 1).min(bytes.len());
+                } else if i + 1 < bytes.len() && (bytes[i + 1].is_ascii_alphabetic() || bytes[i + 1] == b'_') {
                     let mut j = i + 1;
-                    while j < chars.len() && (chars[j].is_ascii_alphanumeric() || chars[j] == '_') { j += 1; }
-                    let name: String = chars[i + 1..j].iter().collect();
-                    out.push_str(&self.parameter(&name, stdin, stderr));
+                    while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') { j += 1; }
+                    out.push_str(&self.parameter(&body[i + 1..j], stdin, stderr));
                     i = j;
                 } else {
                     out.push('$');
                     i += 1;
                 }
             } else {
-                out.push(c);
+                let start = i;
                 i += 1;
+                while i < bytes.len() && !matches!(bytes[i], b'\\' | b'$') {
+                    i += 1;
+                }
+                out.push_str(&body[start..i]);
             }
         }
         out

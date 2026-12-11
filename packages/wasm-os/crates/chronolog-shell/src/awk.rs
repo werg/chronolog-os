@@ -6,6 +6,7 @@
 //! associative arrays `arr[key]`, and `for (k in arr)`.
 
 use regex::Regex;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::Write;
 
@@ -14,6 +15,7 @@ struct AwkState {
     vars: BTreeMap<String, String>,
     arrays: BTreeMap<String, BTreeMap<String, String>>,
     fs: String,
+    fs_regex: Option<Regex>,
     ofs: String,
     nr: usize,
     fields: Vec<String>,
@@ -22,6 +24,7 @@ struct AwkState {
 
 impl AwkState {
     fn new(fs: String) -> Self {
+        let fs_regex = if fs.len() > 1 { Regex::new(&fs).ok() } else { None };
         let mut vars = BTreeMap::new();
         vars.insert("FS".to_string(), fs.clone());
         vars.insert("OFS".to_string(), " ".to_string());
@@ -29,6 +32,7 @@ impl AwkState {
             vars,
             arrays: BTreeMap::new(),
             fs,
+            fs_regex,
             ofs: " ".to_string(),
             nr: 0,
             fields: Vec::new(),
@@ -38,17 +42,19 @@ impl AwkState {
 
     fn set_record(&mut self, line: &str) {
         self.nr += 1;
-        self.line = line.to_string();
-        self.fields = if self.fs == " " {
-            line.split_whitespace().map(str::to_string).collect()
+        self.line.clear();
+        self.line.push_str(line);
+        self.fields.clear();
+        if self.fs == " " {
+            self.fields.extend(line.split_whitespace().map(str::to_string));
         } else if self.fs.len() == 1 {
             let ch = self.fs.chars().next().unwrap();
-            line.split(ch).map(str::to_string).collect()
-        } else if let Ok(re) = Regex::new(&self.fs) {
-            re.split(line).map(str::to_string).collect()
+            self.fields.extend(line.split(ch).map(str::to_string));
+        } else if let Some(ref re) = self.fs_regex {
+            self.fields.extend(re.split(line).map(str::to_string));
         } else {
-            line.split(&self.fs).map(str::to_string).collect()
-        };
+            self.fields.extend(line.split(&self.fs).map(str::to_string));
+        }
     }
 
     fn get_field(&self, idx: usize) -> String {
@@ -71,7 +77,10 @@ impl AwkState {
 
     fn set_var(&mut self, name: &str, val: String) {
         match name {
-            "FS" => self.fs = val.clone(),
+            "FS" => {
+                self.fs_regex = if val.len() > 1 { Regex::new(&val).ok() } else { None };
+                self.fs = val.clone();
+            }
             "OFS" => self.ofs = val.clone(),
             _ => {}
         }
@@ -429,8 +438,8 @@ pub fn run(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stder
 
     let has_record_rules = rules.iter().any(|r| !matches!(r.pattern, Pattern::Begin | Pattern::End));
     if has_record_rules {
-        let data = if files.is_empty() {
-            stdin.to_vec()
+        let data: Cow<'_, [u8]> = if files.is_empty() {
+            Cow::Borrowed(stdin)
         } else {
             let mut all = Vec::new();
             for f in &files {
@@ -443,7 +452,7 @@ pub fn run(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stder
                     }
                 }
             }
-            all
+            Cow::Owned(all)
         };
         let text = String::from_utf8_lossy(&data);
         for line in text.lines() {

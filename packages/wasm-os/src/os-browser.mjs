@@ -17,6 +17,8 @@ import { normalizeAnonymousNamesConfig, normalizeOwnersConfig } from './accounts
 export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
 
 function bytesToBase64(bytes) {
+  if (globalThis.Buffer) return globalThis.Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
+  if (typeof bytes.toBase64 === 'function') return bytes.toBase64()
   let bin = ''
   for (let i = 0; i < bytes.length; i += 0x8000) {
     bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
@@ -228,11 +230,11 @@ export async function runOnOs(app, {
     return { operationId: last?.operationId ?? id, result: last?.result ?? null, ephemeral: true, modified: isOsRunModifying(st) }
   }
   if (ephemeral === 'always' || (ephemeral === 'auto' && wait !== false && typeof app.simulate === 'function')) {
-    const before = await app.query(topic, null).catch(() => null)
+    const before = ephemeral === 'always' ? null : await app.query(topic, null).catch(() => null)
     const sim = await app.simulate({ updates })
     const simState = sim.states?.[topic]
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
-    const modified = allAccepted && isOsRunModifying(simState, before)
+    const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, before)
     if (ephemeral === 'always' || !modified) {
       if (!allAccepted) {
         const reason = sim.outcomes?.find(o => o.outcome !== 'accepted' && o.reason !== 'ATOMIC_FACT_ROLLED_BACK' && o.reason !== 'ATOMIC_FACT_SKIPPED_AFTER_FAILURE')?.reason

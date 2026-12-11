@@ -198,9 +198,13 @@ export class NinePServer {
     this.nextOrphanId = s.nextOrphanId
   }
 
+  #utcBytes = null
   #utcPayload() {
-    const sec = Math.floor(this.timeMs / 1000)
-    return utf8Encode(`${sec} ${isoUtc(this.timeMs)}\n`)
+    if (this.#utcBytes === null) {
+      const sec = Math.floor(this.timeMs / 1000)
+      this.#utcBytes = utf8Encode(`${sec} ${isoUtc(this.timeMs)}\n`)
+    }
+    return this.#utcBytes
   }
 
   /** A synthetic file's bytes; null for a directory or nothing. */
@@ -231,9 +235,11 @@ export class NinePServer {
     if (isSynth(path)) return this.#statSynth(path)
     const o = this.overlay.get(path)
     if (o !== undefined) return { kind: o.kind, ino: o.ino, version: o.version, mode: o.mode, size: o.bytes ? o.bytes.byteLength : 0, target: o.target, updatedAtMs: o.updatedAtMs }
-    if (this.deleted.has(path)) return null
-    // A path under a directory deleted in the overlay is gone too
-    for (let anc = parentDir(path); anc !== '/'; anc = parentDir(anc)) if (this.deleted.has(anc) && !this.overlay.has(anc)) return null
+    if (this.deleted.size > 0) {
+      if (this.deleted.has(path)) return null
+      // A path under a directory deleted in the overlay is gone too
+      for (let anc = parentDir(path); anc !== '/'; anc = parentDir(anc)) if (this.deleted.has(anc) && !this.overlay.has(anc)) return null
+    }
     const entry = this.drive.stat(path)
     if (entry === null && path === '/') return { kind: 'dir', ino: 1, version: 1, mode: 0o755 }
     return entry
@@ -376,7 +382,7 @@ export class NinePServer {
         const f = this.fids.get(req.fid)
         if (!f) return err(P9_ERRNO.ENOENT)
         const offset = Number(req.offset)
-        const slice = bytes => bytes.subarray(Math.min(offset, bytes.byteLength), Math.min(offset + req.count, bytes.byteLength)).slice()
+        const slice = bytes => bytes.subarray(Math.min(offset, bytes.byteLength), Math.min(offset + req.count, bytes.byteLength))
         if (f.orphanId !== undefined) {
           const o = this.orphans.get(f.orphanId)
           if (!o) return err(P9_ERRNO.ENOENT)
@@ -391,7 +397,7 @@ export class NinePServer {
             f.ctl.base = offset
           }
           const at = Math.max(0, offset - f.ctl.base)
-          return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: f.ctl.answer.subarray(Math.min(at, f.ctl.answer.byteLength), Math.min(at + req.count, f.ctl.answer.byteLength)).slice() })
+          return encodeP9Message({ type: P9_TYPE.Rread, tag: req.tag, data: f.ctl.answer.subarray(Math.min(at, f.ctl.answer.byteLength), Math.min(at + req.count, f.ctl.answer.byteLength)) })
         }
         if (isSynth(f.path)) {
           const bytes = this.#synthBytes(f.path)

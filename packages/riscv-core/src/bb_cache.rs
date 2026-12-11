@@ -3,7 +3,7 @@
 //! Compact 8-byte `DecodedOp` (every RV64 immediate fits in `i32`, sign-extended to `i64` in one register op)
 //! executed ZERO-COPY directly from the heap-allocated `Box<[DecodedBlock; BB_CACHE_SIZE]>`.
 
-pub const BB_CACHE_SIZE: usize = 2048;
+pub const BB_CACHE_SIZE: usize = 4096;
 pub const MAX_BLOCK_OPS: usize = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,10 +135,10 @@ pub struct DecodedBlock {
 impl Default for DecodedBlock {
     fn default() -> Self {
         Self {
-            tag_pc: u64::MAX,
-            tag_paddr: u64::MAX,
-            tag_satp: u64::MAX,
-            tag_mode: 0xff,
+            tag_pc: 0,
+            tag_paddr: 0,
+            tag_satp: 0,
+            tag_mode: 0,
             len: 0,
             byte_len: 0,
             gen: 0,
@@ -297,6 +297,11 @@ pub fn decode_rv64_op(inst: u32, inst_len: u8) -> Option<DecodedOp> {
                 };
                 (k, 0)
             }
+        }
+        0x0f if funct3 == 0 => {
+            // FENCE is a deterministic NOP on our single-hart in-order core;
+            // keeping it in bb_cache avoids breaking Linux lock/RCU basic blocks.
+            (OpKind::Nop, 0)
         }
         _ => return None,
     };

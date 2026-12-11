@@ -265,11 +265,13 @@ export function createEgressGateway(app, {
           ]
           // applyFrom rejects an empty driveOutput. Include the drive only when
           // the resumed quantum actually staged files, keeping the fact atomic.
-          const preview = await app.simulate({ updates })
+          const operationId = `http-deliver:${id}`
+          const authorTimeMs = Date.now()
+          const preview = await app.simulate({ updates, operationId, authorTimeMs })
           if (preview.states?.[procTopic]?.driveOutput?.commands?.length) {
             updates.push({ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: procTopic } } })
           }
-          await commit(app, await app.submit({ domain, updates }), options.signal ?? AbortSignal.timeout(30000))
+          await commit(app, await app.submit({ domain, operationId, authorTimeMs, updates }), options.signal ?? AbortSignal.timeout(30000))
         }
         released.push({ id, pid: proc?.pid ?? null })
       } catch (error) {

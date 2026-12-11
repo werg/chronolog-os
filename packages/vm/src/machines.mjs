@@ -226,12 +226,13 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
     ...[drive, ...writes].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
   ]
 
+  const authorTimeMs = Date.now()
   if (ephemeral === 'always' || (ephemeral === 'auto' && wait !== false && session === null && typeof app.simulate === 'function')) {
-    const before = await app.query(topic, null).catch(() => null)
-    const sim = await app.simulate({ updates })
+    const before = ephemeral === 'always' ? null : await app.query(topic, null).catch(() => null)
+    const sim = await app.simulate({ updates, operationId: id, authorTimeMs })
     const simState = sim.states?.[topic]
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
-    const modified = allAccepted && isMachineRunModifying(simState, before, { session })
+    const modified = ephemeral !== 'always' && allAccepted && isMachineRunModifying(simState, before, { session })
     if (ephemeral === 'always' || !modified) {
       if (!allAccepted) {
         const reason = sim.outcomes?.find(o => o.outcome !== 'accepted' && o.reason !== 'ATOMIC_FACT_ROLLED_BACK' && o.reason !== 'ATOMIC_FACT_SKIPPED_AFTER_FAILURE')?.reason
@@ -245,7 +246,7 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
   }
 
   if (attest === 'deferred' && typeof app.submit === 'function') {
-    const op = await app.submit({ domain, operationId: id, attest: 'deferred', updates })
+    const op = await app.submit({ domain, operationId: id, authorTimeMs, attest: 'deferred', updates })
     if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
     await app.sync()
     const done = await op.finalized()
@@ -255,7 +256,7 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
   }
 
   const written = await app.session.authorCommand({
-    domain, topic, command: 'run', commandId: id, attest,
+    domain, topic, command: 'run', commandId: id, authorTimeMs, attest,
     input: runInput,
     more: [drive, ...writes].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
   })

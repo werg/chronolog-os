@@ -52,6 +52,7 @@ pub struct PagedMemory {
     allocated_count: usize,
     /// Bumped whenever dirty bits are cleared or pages are replaced, so cached TLB host pointers re-mark dirty safely.
     pub write_epoch: u32,
+    pub replace_epoch: u32,
     /// Optional `chronolog_pages` host handle (active on `wasm32`, or `Some(1)` when `native_pages` is attached).
     pages_handle: Option<i32>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -104,6 +105,7 @@ impl PagedMemory {
             digest_dirty_list: Vec::new(),
             allocated_count: 0,
             write_epoch: 1,
+            replace_epoch: 1,
             pages_handle: None,
             #[cfg(not(target_arch = "wasm32"))]
             native_pages: None,
@@ -565,6 +567,7 @@ impl PagedMemory {
         self.pages[idx] = Some(buf);
         self.mark_digest_dirty(idx);
         self.write_epoch = self.write_epoch.wrapping_add(1);
+        self.replace_epoch = self.replace_epoch.wrapping_add(1);
     }
 
     pub fn allocated_page_count(&self) -> usize {

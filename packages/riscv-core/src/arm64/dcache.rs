@@ -44,6 +44,8 @@ impl DEntry {
 pub(super) enum Op {
     /// Not cached: generic `exec`.
     Slow,
+    /// Pure FP/SIMD data-processing instruction (keeps same-page loop alive).
+    SimdFp,
     /// ADD/SUB(S) immediate. a: sf | sub<<1 | s<<2; imm: shifted imm12
     AddImm,
     /// AND/ORR/EOR/ANDS immediate. a: sf | opc<<1; imm: decoded bitmask
@@ -400,39 +402,58 @@ pub(super) fn decode(inst: u32) -> DEntry {
             }
             _ => {}
         },
+        0b0111 | 0b1111 => {
+            d.op = Op::SimdFp;
+        }
         _ => {}
     }
     d
 }
 
 impl Arm64Machine {
-    /// Host pointer for a `size`-byte read at `va` if it is a TLB hit within one page, else null.
+    /// Host pointer for a `size`-byte read at `va` if it is a RAM/TLB hit within one page, else null.
     #[inline(always)]
     fn fast_rd(&self, va: u64, size: usize) -> *const u8 {
-        if (va & 0xfff) as usize + size > 0x1000 || !self.mmu_on() {
+        let off = (va & 0xfff) as usize;
+        if off + size > 0x1000 {
             return core::ptr::null();
         }
-        let vpn = self.tbi_strip(va) >> 12;
+        if !self.mmu_on() {
+            return self
+                .mem
+                .subpage_ptr_read(va)
+                .map_or(core::ptr::null(), |p| unsafe { p.add(off) });
+        }
+        let tva = if (self.tcr & (3 << 37)) != 0 { self.tbi_strip(va) } else { va };
+        let vpn = tva >> 12;
         let e = &self.tlb[(vpn as usize) & (TLB_SIZE - 1)];
         if e.gen == self.tlb_gen && e.vpn == vpn && (e.perms & perm_bit(Acc::Read, self.el)) != 0 && e.rd_epoch == self.mem.write_epoch && !e.rd.is_null() {
             // SAFETY: epoch-validated pointer to a resident 4 KiB RAM page (see `TlbEntry`).
-            unsafe { e.rd.add((va & 0xfff) as usize) }
+            unsafe { e.rd.add(off) }
         } else {
             core::ptr::null()
         }
     }
 
-    /// Host pointer for a `size`-byte write at `va` if it is a TLB hit within one page, else null.
+    /// Host pointer for a `size`-byte write at `va` if it is a RAM/TLB hit within one page, else null.
     #[inline(always)]
-    fn fast_wr(&self, va: u64, size: usize) -> *mut u8 {
-        if (va & 0xfff) as usize + size > 0x1000 || !self.mmu_on() {
+    fn fast_wr(&mut self, va: u64, size: usize) -> *mut u8 {
+        let off = (va & 0xfff) as usize;
+        if off + size > 0x1000 {
             return core::ptr::null_mut();
         }
-        let vpn = self.tbi_strip(va) >> 12;
+        if !self.mmu_on() {
+            return self
+                .mem
+                .subpage_ptr_write(va)
+                .map_or(core::ptr::null_mut(), |p| unsafe { p.add(off) });
+        }
+        let tva = if (self.tcr & (3 << 37)) != 0 { self.tbi_strip(va) } else { va };
+        let vpn = tva >> 12;
         let e = &self.tlb[(vpn as usize) & (TLB_SIZE - 1)];
         if e.gen == self.tlb_gen && e.vpn == vpn && (e.perms & perm_bit(Acc::Write, self.el)) != 0 && e.wr_epoch == self.mem.write_epoch && !e.wr.is_null() {
             // SAFETY: as above; the page was marked dirty when this pointer was cached this epoch.
-            unsafe { e.wr.add((va & 0xfff) as usize) }
+            unsafe { e.wr.add(off) }
         } else {
             core::ptr::null_mut()
         }
@@ -453,6 +474,12 @@ impl Arm64Machine {
         let (rd, rn, rm) = (d.rd as u32, d.rn as u32, d.rm as u32);
         match d.op {
             Op::Slow => return self.exec_fallback(inst, pc),
+            Op::SimdFp => {
+                self.check_fp()?;
+                self.simd_fp(inst)?;
+                self.pc = next;
+                return Ok(());
+            }
             Op::Nop => {}
             Op::AddImm => {
                 let a = self.xsp(rn);

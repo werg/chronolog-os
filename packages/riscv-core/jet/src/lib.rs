@@ -108,6 +108,8 @@ extern "C" {
     fn napi_throw_error(env: napi_env, code: *const c_char, msg: *const c_char) -> napi_status;
 }
 
+const REUSABLE_PAGE_BYTES: usize = 65536;
+
 struct JetReactor {
     machine: Option<AnyMachine>,
     arg0: u64,
@@ -116,6 +118,8 @@ struct JetReactor {
     read_fn_ref: napi_ref,
     write_fn_ref: napi_ref,
     commit_fn_ref: napi_ref,
+    page_u8_ref: napi_ref,
+    page_buf_ptr: *mut u8,
     page_handle: i32,
     closed: bool,
 }
@@ -181,15 +185,25 @@ unsafe extern "C" fn native_pages_read(ctx_ptr: *mut c_void, offset: i32, dest: 
         return -1;
     }
     let rc = (|| -> i32 {
-        let mut ab_data: *mut c_void = ptr::null_mut();
-        let mut ab: napi_value = ptr::null_mut();
-        if napi_create_arraybuffer(env, len as usize, &mut ab_data, &mut ab) != NAPI_OK {
-            return -1;
-        }
-        let mut u8_arr: napi_value = ptr::null_mut();
-        if napi_create_typedarray(env, NAPI_UINT8_ARRAY, len as usize, ab, 0, &mut u8_arr) != NAPI_OK {
-            return -1;
-        }
+        let len_usize = len as usize;
+        let (u8_arr, buf_ptr) = if len_usize == REUSABLE_PAGE_BYTES && !r.page_u8_ref.is_null() && !r.page_buf_ptr.is_null() {
+            let mut arr: napi_value = ptr::null_mut();
+            if napi_get_reference_value(env, r.page_u8_ref, &mut arr) != NAPI_OK {
+                return -1;
+            }
+            (arr, r.page_buf_ptr)
+        } else {
+            let mut ab_data: *mut c_void = ptr::null_mut();
+            let mut ab: napi_value = ptr::null_mut();
+            if napi_create_arraybuffer(env, len_usize, &mut ab_data, &mut ab) != NAPI_OK {
+                return -1;
+            }
+            let mut arr: napi_value = ptr::null_mut();
+            if napi_create_typedarray(env, NAPI_UINT8_ARRAY, len_usize, ab, 0, &mut arr) != NAPI_OK {
+                return -1;
+            }
+            (arr, ab_data as *mut u8)
+        };
         let mut recv: napi_value = ptr::null_mut();
         let mut func: napi_value = ptr::null_mut();
         let mut arg_h: napi_value = ptr::null_mut();
@@ -207,9 +221,9 @@ unsafe extern "C" fn native_pages_read(ctx_ptr: *mut c_void, offset: i32, dest: 
         if napi_get_value_int32(env, res, &mut out_rc) != NAPI_OK {
             return -1;
         }
-        if out_rc > 0 && !ab_data.is_null() {
-            let copy_len = (out_rc as usize).min(len as usize);
-            ptr::copy_nonoverlapping(ab_data as *const u8, dest, copy_len);
+        if out_rc > 0 && !buf_ptr.is_null() {
+            let copy_len = (out_rc as usize).min(len_usize);
+            ptr::copy_nonoverlapping(buf_ptr as *const u8, dest, copy_len);
         }
         out_rc
     })();
@@ -226,18 +240,29 @@ unsafe extern "C" fn native_pages_write(ctx_ptr: *mut c_void, offset: i32, src: 
         return -1;
     }
     let rc = (|| -> i32 {
-        let mut ab_data: *mut c_void = ptr::null_mut();
-        let mut ab: napi_value = ptr::null_mut();
-        if napi_create_arraybuffer(env, len as usize, &mut ab_data, &mut ab) != NAPI_OK {
-            return -1;
-        }
-        if !ab_data.is_null() && len > 0 {
-            ptr::copy_nonoverlapping(src, ab_data as *mut u8, len as usize);
-        }
-        let mut u8_arr: napi_value = ptr::null_mut();
-        if napi_create_typedarray(env, NAPI_UINT8_ARRAY, len as usize, ab, 0, &mut u8_arr) != NAPI_OK {
-            return -1;
-        }
+        let len_usize = len as usize;
+        let u8_arr = if len_usize == REUSABLE_PAGE_BYTES && !r.page_u8_ref.is_null() && !r.page_buf_ptr.is_null() {
+            ptr::copy_nonoverlapping(src, r.page_buf_ptr, len_usize);
+            let mut arr: napi_value = ptr::null_mut();
+            if napi_get_reference_value(env, r.page_u8_ref, &mut arr) != NAPI_OK {
+                return -1;
+            }
+            arr
+        } else {
+            let mut ab_data: *mut c_void = ptr::null_mut();
+            let mut ab: napi_value = ptr::null_mut();
+            if napi_create_arraybuffer(env, len_usize, &mut ab_data, &mut ab) != NAPI_OK {
+                return -1;
+            }
+            if !ab_data.is_null() && len > 0 {
+                ptr::copy_nonoverlapping(src, ab_data as *mut u8, len_usize);
+            }
+            let mut arr: napi_value = ptr::null_mut();
+            if napi_create_typedarray(env, NAPI_UINT8_ARRAY, len_usize, ab, 0, &mut arr) != NAPI_OK {
+                return -1;
+            }
+            arr
+        };
         let mut recv: napi_value = ptr::null_mut();
         let mut func: napi_value = ptr::null_mut();
         let mut arg_h: napi_value = ptr::null_mut();
@@ -364,6 +389,11 @@ unsafe fn release_refs(env: napi_env, r: &mut JetReactor) {
             napi_delete_reference(env, r.commit_fn_ref);
             r.commit_fn_ref = ptr::null_mut();
         }
+        if !r.page_u8_ref.is_null() {
+            napi_delete_reference(env, r.page_u8_ref);
+            r.page_u8_ref = ptr::null_mut();
+            r.page_buf_ptr = ptr::null_mut();
+        }
     }
 }
 
@@ -414,6 +444,19 @@ unsafe extern "C" fn js_create(env: napi_env, info: napi_callback_info) -> napi_
     napi_create_reference(env, write_fn, 1, &mut write_fn_ref);
     napi_create_reference(env, commit_fn, 1, &mut commit_fn_ref);
 
+    let mut page_u8_ref: napi_ref = ptr::null_mut();
+    let mut page_buf_ptr: *mut u8 = ptr::null_mut();
+    let mut ab_data: *mut c_void = ptr::null_mut();
+    let mut ab: napi_value = ptr::null_mut();
+    if napi_create_arraybuffer(env, REUSABLE_PAGE_BYTES, &mut ab_data, &mut ab) == NAPI_OK && !ab_data.is_null() {
+        let mut u8_arr: napi_value = ptr::null_mut();
+        if napi_create_typedarray(env, NAPI_UINT8_ARRAY, REUSABLE_PAGE_BYTES, ab, 0, &mut u8_arr) == NAPI_OK {
+            if napi_create_reference(env, u8_arr, 1, &mut page_u8_ref) == NAPI_OK {
+                page_buf_ptr = ab_data as *mut u8;
+            }
+        }
+    }
+
     let reactor = Box::new(JetReactor {
         machine: None,
         arg0: 0,
@@ -422,6 +465,8 @@ unsafe extern "C" fn js_create(env: napi_env, info: napi_callback_info) -> napi_
         read_fn_ref,
         write_fn_ref,
         commit_fn_ref,
+        page_u8_ref,
+        page_buf_ptr,
         page_handle,
         closed: false,
     });
@@ -608,16 +653,18 @@ unsafe extern "C" fn js_read9p(env: napi_env, info: napi_callback_info) -> napi_
     let mut argv = [ptr::null_mut(); 1];
     napi_get_cb_info(env, info, &mut argc, argv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut());
     let Some(r) = get_reactor(env, argv[0]) else { return ptr::null_mut() };
-    let req = (*r)
+    let inflight = (*r)
         .machine
         .as_mut()
         .unwrap()
         .virtio_mmio_9p()
         .inflight
-        .as_ref()
-        .map(|x| x.request_bytes.clone())
-        .unwrap_or_default();
-    js_buffer_from(env, &req)
+        .as_ref();
+    let req: &[u8] = match inflight {
+        Some(x) => &x.request_bytes,
+        None => &[],
+    };
+    js_buffer_from(env, req)
 }
 
 unsafe extern "C" fn js_complete9p(env: napi_env, info: napi_callback_info) -> napi_value {

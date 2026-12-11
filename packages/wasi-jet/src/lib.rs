@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: MIT
-//! Synchronous per-invocation stores with a bounded cache of compiled code.
+//! Synchronous per-invocation stores with a bounded cache of pre-linked compiled code.
 //! Use Chronolog's instrumentation. Engine fuel uses different units.
-use napi::{bindgen_prelude::Buffer, Env, JsArrayBuffer, JsFunction};
+use napi::{bindgen_prelude::Buffer, sys, Env, JsFunction, JsObject, JsUnknown, NapiRaw};
 use napi_derive::napi;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::VecDeque,
-    sync::{LazyLock, Mutex},
+    collections::{HashMap, VecDeque},
+    ffi::c_void,
+    ptr,
+    sync::{Arc, LazyLock, Mutex},
 };
 use wasmtime::{
-    Cache as DiskCache, CacheConfig, Caller, Config, Engine, Error, ExternType, Func, Instance,
-    Module, Result, Store, Val, ValType,
+    Cache as DiskCache, CacheConfig, Caller, Config, Engine, Error, ExternType, Global,
+    InstancePre, Linker, Memory, Module, Result, Store, Val, ValType,
 };
 
 const FUEL: &str = "__chronolog_fuel";
 const DEPTH: &str = "__chronolog_depth";
 const GROW_REFUSED: &str = "__chronolog_grow_refused";
+const MAX_IMPORT_PARAMS: usize = 12;
+const MODULE_CACHE_CAP: usize = 32;
+
 // Only a trusted operator can select this directory at process startup.
 // Never deserialize native bytes from a log, CAS, guest path or shared mirror.
 static ENGINE: LazyLock<Result<(Engine, Option<DiskCache>)>> = LazyLock::new(|| {
@@ -56,88 +61,304 @@ pub fn persistent_cache_hits() -> napi::Result<u32> {
         .map_or(0, |c| c.cache_hits().min(u32::MAX as usize) as u32))
 }
 
-type Cache = VecDeque<([u8; 32], Module)>;
-static MODULES: Mutex<Cache> = Mutex::new(VecDeque::new());
+#[derive(Clone)]
+struct CachedModule {
+    key: [u8; 32],
+    byte_len: usize,
+    pre: InstancePre<Host>,
+    import_names: Arc<[(String, String)]>,
+}
 
-fn compiled(bytes: &[u8]) -> Result<(Module, bool)> {
-    let key: [u8; 32] = Sha256::digest(bytes).into();
+static MODULES: Mutex<VecDeque<CachedModule>> = Mutex::new(VecDeque::new());
+
+fn parse_hex_32(hex: &str) -> Option<[u8; 32]> {
+    let bytes = hex.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, slot) in out.iter_mut().enumerate() {
+        let hi = match bytes[i * 2] {
+            b'0'..=b'9' => bytes[i * 2] - b'0',
+            b'a'..=b'f' => bytes[i * 2] - b'a' + 10,
+            _ => return None,
+        };
+        let lo = match bytes[i * 2 + 1] {
+            b'0'..=b'9' => bytes[i * 2 + 1] - b'0',
+            b'a'..=b'f' => bytes[i * 2 + 1] - b'a' + 10,
+            _ => return None,
+        };
+        *slot = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+fn compiled(bytes: &[u8], engine_hash: Option<&str>) -> Result<(CachedModule, bool)> {
     let (engine, _) = ENGINE.as_ref().map_err(|e| Error::msg(e.to_string()))?;
+    let hinted_key = engine_hash.and_then(parse_hex_32);
+    let lookup_key = match hinted_key {
+        Some(k) => k,
+        None => Sha256::digest(bytes).into(),
+    };
+    {
+        let mut cache = MODULES
+            .lock()
+            .map_err(|_| Error::msg("cache unavailable"))?;
+        if let Some(pos) = cache
+            .iter()
+            .position(|entry| entry.key == lookup_key && entry.byte_len == bytes.len())
+        {
+            let entry = cache.remove(pos).unwrap();
+            let cloned = entry.clone();
+            cache.push_back(entry);
+            return Ok((cloned, true));
+        }
+    }
+    let real_key: [u8; 32] = match hinted_key {
+        Some(_) => Sha256::digest(bytes).into(),
+        None => lookup_key,
+    };
+    if hinted_key.is_some() && real_key != lookup_key {
+        let mut cache = MODULES
+            .lock()
+            .map_err(|_| Error::msg("cache unavailable"))?;
+        if let Some(pos) = cache
+            .iter()
+            .position(|entry| entry.key == real_key && entry.byte_len == bytes.len())
+        {
+            let entry = cache.remove(pos).unwrap();
+            let cloned = entry.clone();
+            cache.push_back(entry);
+            return Ok((cloned, true));
+        }
+    }
+    let module = Module::new(engine, bytes)?;
+    let mut linker = Linker::<Host>::new(engine);
+    let mut import_names: Vec<(String, String)> = Vec::new();
+    let mut seen: HashMap<(String, String), usize> = HashMap::new();
+    for import in module.imports() {
+        let ExternType::Func(ty) = import.ty() else {
+            return Err(Error::msg("non-function import"));
+        };
+        if ty.params().len() > MAX_IMPORT_PARAMS {
+            return Err(Error::msg("too many import parameters"));
+        }
+        if ty.results().len() > 1 || ty.results().any(|ty| !matches!(ty, ValType::I32)) {
+            return Err(Error::msg("unsupported import result"));
+        }
+        let namespace = import.module().to_owned();
+        let name = import.name().to_owned();
+        if !matches!(
+            namespace.as_str(),
+            "wasi_snapshot_preview1" | "chronolog_proc"
+        ) {
+            return Err(Error::msg("unknown import module"));
+        }
+        let pair = (namespace, name);
+        if seen.contains_key(&pair) {
+            continue;
+        }
+        let idx = import_names.len();
+        seen.insert(pair.clone(), idx);
+        linker.func_new(&pair.0, &pair.1, ty, move |caller, params, results| {
+            invoke(caller, idx, params, results)
+        })?;
+        import_names.push(pair);
+    }
+    let pre = linker.instantiate_pre(&module)?;
+    let entry = CachedModule {
+        key: real_key,
+        byte_len: bytes.len(),
+        pre,
+        import_names: Arc::from(import_names),
+    };
     let mut cache = MODULES
         .lock()
         .map_err(|_| Error::msg("cache unavailable"))?;
-    if let Some((_, m)) = cache.iter().find(|(k, _)| *k == key) {
-        return Ok((m.clone(), true));
+    if !cache
+        .iter()
+        .any(|e| e.key == real_key && e.byte_len == bytes.len())
+    {
+        if cache.len() >= MODULE_CACHE_CAP {
+            cache.pop_front();
+        }
+        cache.push_back(entry.clone());
     }
-    let m = Module::new(engine, bytes)?;
-    if cache.len() >= 16 {
-        cache.pop_front();
-    }
-    cache.push_back((key, m.clone()));
-    Ok((m, false))
+    Ok((entry, false))
 }
 
 struct Host {
-    env: Env,
-    callback: JsFunction,
+    raw_env: sys::napi_env,
+    trampoline: sys::napi_value,
+    undefined: sys::napi_value,
+    handlers: Vec<Option<sys::napi_value>>,
+    fuel_ptr: *mut u8,
+    memory: Option<Memory>,
+    fuel: Option<Global>,
 }
+
+// Host is strictly used on the synchronous JS thread inside a single `run` call;
+// Wasmtime's `InstancePre<Host>` does not require `Host: Send`, only `Store` usage.
+
+unsafe extern "C" fn noop_finalize(
+    _env: sys::napi_env,
+    _finalize_data: *mut c_void,
+    _finalize_hint: *mut c_void,
+) {
+}
+
+struct ScopeGuard {
+    env: sys::napi_env,
+    scope: sys::napi_handle_scope,
+}
+
+impl Drop for ScopeGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = sys::napi_close_handle_scope(self.env, self.scope);
+        }
+    }
+}
+
+struct DetachGuard {
+    env: sys::napi_env,
+    ab: sys::napi_value,
+}
+
+impl Drop for DetachGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let mut detached = false;
+            if sys::napi_is_detached_arraybuffer(self.env, self.ab, &mut detached)
+                == sys::Status::napi_ok
+                && !detached
+            {
+                let _ = sys::napi_detach_arraybuffer(self.env, self.ab);
+            }
+        }
+    }
+}
+
 fn missing() -> Error {
     Error::msg("missing Chronolog export")
 }
 
+#[inline]
+fn check_napi(status: i32, msg: &'static str) -> Result<()> {
+    if status == sys::Status::napi_ok {
+        Ok(())
+    } else {
+        Err(Error::msg(msg))
+    }
+}
+
 fn invoke(
     mut caller: Caller<'_, Host>,
-    module: &str,
-    name: &str,
+    import_idx: usize,
     params: &[Val],
     results: &mut [Val],
 ) -> Result<()> {
-    let memory = caller
-        .get_export("memory")
-        .and_then(|m| m.into_memory())
-        .ok_or_else(missing)?;
-    let fuel = caller
-        .get_export(FUEL)
-        .and_then(|g| g.into_global())
-        .ok_or_else(missing)?;
-    let remaining = fuel.get(&mut caller).i64().ok_or_else(missing)?;
-    // JS may retain or detach the buffer or synchronously re-enter via spawn.
-    // Never expose a pointer into Wasmtime memory beyond its Rust borrow.
     let host = caller.data();
-    let env = &host.env;
-    let (next, value, updated) = env
-        .run_in_scope(|| {
-            let mut args = env.create_array_with_length(params.len())?;
-            for (i, v) in params.iter().enumerate() {
-                match v {
-                    Val::I32(n) => args.set_element(i as u32, env.create_int32(*n)?)?,
-                    Val::I64(n) => args.set_element(i as u32, env.create_bigint_from_i64(*n)?)?,
-                    _ => return Err(napi::Error::from_reason("unsupported import parameter")),
-                }
+    let Some(handler) = host.handlers.get(import_idx).copied().flatten() else {
+        return Err(Error::msg("missing host import"));
+    };
+    let memory = host.memory.ok_or_else(missing)?;
+    let fuel = host.fuel.ok_or_else(missing)?;
+    let raw_env = host.raw_env;
+    let trampoline = host.trampoline;
+    let undefined = host.undefined;
+    let fuel_ptr = host.fuel_ptr;
+
+    let remaining = fuel.get(&mut caller).i64().ok_or_else(missing)?;
+    unsafe {
+        ptr::write_unaligned(fuel_ptr.cast::<i64>(), remaining);
+    }
+
+    // Expose Wasmtime linear memory directly to JS for the exact duration of this
+    // synchronous host call, then unconditionally detach the ArrayBuffer via RAII
+    // before the Rust borrow of `caller` ends. Retained JS references become 0-byte
+    // detached ArrayBuffers and can never observe freed or reallocated memory.
+    let (mem_ptr, mem_len) = {
+        let data = memory.data_mut(&mut caller);
+        (data.as_mut_ptr(), data.len())
+    };
+
+    let value = unsafe {
+        let mut scope: sys::napi_handle_scope = ptr::null_mut();
+        check_napi(
+            sys::napi_open_handle_scope(raw_env, &mut scope),
+            "napi_open_handle_scope failed",
+        )?;
+        let _scope_guard = ScopeGuard {
+            env: raw_env,
+            scope,
+        };
+
+        let mut ab: sys::napi_value = ptr::null_mut();
+        if mem_len == 0 {
+            let mut _dummy: *mut c_void = ptr::null_mut();
+            check_napi(
+                sys::napi_create_arraybuffer(raw_env, 0, &mut _dummy, &mut ab),
+                "napi_create_arraybuffer failed",
+            )?;
+        } else {
+            check_napi(
+                sys::napi_create_external_arraybuffer(
+                    raw_env,
+                    mem_ptr.cast::<c_void>(),
+                    mem_len,
+                    Some(noop_finalize),
+                    ptr::null_mut(),
+                    &mut ab,
+                ),
+                "napi_create_external_arraybuffer failed",
+            )?;
+        }
+        let _detach_guard = DetachGuard { env: raw_env, ab };
+
+        let mut argv: [sys::napi_value; 2 + MAX_IMPORT_PARAMS] = [ptr::null_mut(); 2 + MAX_IMPORT_PARAMS];
+        argv[0] = handler;
+        argv[1] = ab;
+        for (i, v) in params.iter().enumerate() {
+            let mut js_val: sys::napi_value = ptr::null_mut();
+            match v {
+                Val::I32(n) => check_napi(
+                    sys::napi_create_int32(raw_env, *n, &mut js_val),
+                    "napi_create_int32 failed",
+                )?,
+                Val::I64(n) => check_napi(
+                    sys::napi_create_bigint_int64(raw_env, *n, &mut js_val),
+                    "napi_create_bigint_int64 failed",
+                )?,
+                _ => return Err(Error::msg("unsupported import parameter")),
             }
-            let buffer = env.create_arraybuffer_with_data(memory.data(&caller).to_vec())?;
-            let response = host
-                .callback
-                .call(
-                    None,
-                    &[
-                        env.create_string(module)?.into_unknown(),
-                        env.create_string(name)?.into_unknown(),
-                        args.into_unknown(),
-                        buffer.into_unknown(),
-                        env.create_bigint_from_i64(remaining)?.into_unknown()?,
-                    ],
-                )?
-                .coerce_to_object()?;
-            let next: i64 = response.get_named_property("fuel")?;
-            let value: i32 = response.get_named_property("value")?;
-            let bytes: JsArrayBuffer = response.get_named_property("buffer")?;
-            Ok((next, value, bytes.into_value()?.as_ref().to_vec()))
-        })
-        .map_err(|e| Error::msg(e.to_string()))?;
-    if updated.len() != memory.data_size(&caller) || next > remaining || next < 0 {
+            argv[2 + i] = js_val;
+        }
+
+        let mut ret: sys::napi_value = ptr::null_mut();
+        check_napi(
+            sys::napi_call_function(
+                raw_env,
+                undefined,
+                trampoline,
+                2 + params.len(),
+                argv.as_ptr(),
+                &mut ret,
+            ),
+            "host callback failed",
+        )?;
+        let mut out_val: i32 = 0;
+        check_napi(
+            sys::napi_get_value_int32(raw_env, ret, &mut out_val),
+            "invalid host return value",
+        )?;
+        out_val
+    };
+
+    let next = unsafe { ptr::read_unaligned(fuel_ptr.cast::<i64>()) };
+    if next > remaining || next < 0 {
         return Err(Error::msg("invalid host result"));
     }
-    memory.data_mut(&mut caller).copy_from_slice(&updated);
     fuel.set(&mut caller, Val::I64(next))?;
     if let Some(out) = results.first_mut() {
         *out = Val::I32(value);
@@ -154,36 +375,70 @@ pub struct Execution {
     pub cache_hit: bool,
 }
 
-fn execute(bytes: &[u8], fuel: i64, host: Host) -> Result<Execution> {
-    let (module, cache_hit) = compiled(bytes)?;
-    let mut store = Store::new(module.engine(), host);
-    let mut imports = Vec::new();
-    for import in module.imports() {
-        let ExternType::Func(ty) = import.ty() else {
-            return Err(Error::msg("non-function import"));
+fn resolve_handlers(
+    imports: &JsObject,
+    specs: &[(String, String)],
+) -> napi::Result<Vec<Option<sys::napi_value>>> {
+    let mut namespaces: HashMap<&str, Option<JsObject>> = HashMap::new();
+    let mut handlers = Vec::with_capacity(specs.len());
+    for (ns, name) in specs {
+        let ns_obj = namespaces.entry(ns.as_str()).or_insert_with(|| {
+            if imports.has_own_property(ns).unwrap_or(false) {
+                imports.get_named_property::<JsObject>(ns).ok()
+            } else {
+                None
+            }
+        });
+        let handler = match ns_obj {
+            Some(obj) if obj.has_own_property(name).unwrap_or(false) => obj
+                .get_named_property::<JsUnknown>(name)
+                .ok()
+                .and_then(|v| {
+                    if v.get_type().ok() == Some(napi::ValueType::Function) {
+                        Some(unsafe { v.raw() })
+                    } else {
+                        None
+                    }
+                }),
+            _ => None,
         };
-        if ty.results().len() > 1 || ty.results().any(|ty| !matches!(ty, ValType::I32)) {
-            return Err(Error::msg("unsupported import result"));
-        }
-        let namespace = import.module().to_owned();
-        let name = import.name().to_owned();
-        if !matches!(
-            namespace.as_str(),
-            "wasi_snapshot_preview1" | "chronolog_proc"
-        ) {
-            return Err(Error::msg("unknown import module"));
-        }
-        imports.push(
-            Func::new(&mut store, ty, move |caller, params, results| {
-                invoke(caller, &namespace, &name, params, results)
-            })
-            .into(),
-        );
+        handlers.push(handler);
     }
-    let instance = Instance::new(&mut store, &module, &imports)?;
+    Ok(handlers)
+}
+
+fn execute(
+    env: Env,
+    bytes: &[u8],
+    fuel: i64,
+    fuel_ptr: *mut u8,
+    imports: &JsObject,
+    trampoline: &JsFunction,
+    engine_hash: Option<&str>,
+) -> Result<Execution> {
+    let (cached, cache_hit) = compiled(bytes, engine_hash)?;
+    let handlers =
+        resolve_handlers(imports, &cached.import_names).map_err(|e| Error::msg(e.to_string()))?;
+    let undefined = env
+        .get_undefined()
+        .map_err(|e| Error::msg(e.to_string()))?;
+    let host = Host {
+        raw_env: env.raw(),
+        trampoline: unsafe { trampoline.raw() },
+        undefined: unsafe { undefined.raw() },
+        handlers,
+        fuel_ptr,
+        memory: None,
+        fuel: None,
+    };
+    let mut store = Store::new(cached.pre.module().engine(), host);
+    let instance = cached.pre.instantiate(&mut store)?;
+    let memory = instance.get_memory(&mut store, "memory").ok_or_else(missing)?;
     let fuel_global = instance.get_global(&mut store, FUEL).ok_or_else(missing)?;
     let depth = instance.get_global(&mut store, DEPTH).ok_or_else(missing)?;
     let grow_refused_global = instance.get_global(&mut store, GROW_REFUSED);
+    store.data_mut().memory = Some(memory);
+    store.data_mut().fuel = Some(fuel_global);
     fuel_global.set(&mut store, Val::I64(fuel))?;
     depth.set(&mut store, Val::I32(0))?;
     if let Some(g) = &grow_refused_global {
@@ -205,7 +460,27 @@ fn execute(bytes: &[u8], fuel: i64, host: Host) -> Result<Execution> {
 }
 
 #[napi]
-pub fn run(env: Env, bytes: Buffer, fuel: i64, callback: JsFunction) -> napi::Result<Execution> {
-    execute(&bytes, fuel, Host { env, callback })
-        .map_err(|e| napi::Error::from_reason(format!("{e:#}")))
+pub fn run(
+    env: Env,
+    bytes: Buffer,
+    fuel: i64,
+    mut fuel_slot: Buffer,
+    imports: JsObject,
+    trampoline: JsFunction,
+    engine_hash: Option<String>,
+) -> napi::Result<Execution> {
+    if fuel_slot.len() < 8 {
+        return Err(napi::Error::from_reason("fuel_slot must be at least 8 bytes"));
+    }
+    let fuel_ptr = fuel_slot.as_mut_ptr();
+    execute(
+        env,
+        &bytes,
+        fuel,
+        fuel_ptr,
+        &imports,
+        &trampoline,
+        engine_hash.as_deref(),
+    )
+    .map_err(|e| napi::Error::from_reason(format!("{e:#}")))
 }

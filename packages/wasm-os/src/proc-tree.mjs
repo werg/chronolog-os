@@ -694,13 +694,15 @@ export function createProcTreeDriver(app, {
   const watchDigests = new Map()
   const busOffsets = new Map()
   const watchedTopics = new Set([topic])
+  let dirtyWatchTopics = null // null => scan all watches (initial / direct tick() / unknown event)
   for (const w of watches) { if (w?.topic) watchedTopics.add(w.topic) }
   if (busDir && busDrive) watchedTopics.add(busDrive)
 
-  async function processWatchesAndBus() {
+  async function processWatchesAndBus(topicsFilter) {
     // 1. Reactive topic/VFS prefix watches (`inotify` for resident daemons)
     for (const w of watches) {
       if (!w?.pid || !w?.topic) continue
+      if (topicsFilter !== null && !topicsFilter.has(w.topic)) continue
       const key = `${w.pid}:${w.topic}:${w.prefix ?? ''}`
       const digest = w.prefix && w.topic === (drive ?? 'vfs')
         ? JSON.stringify(await app.query(w.topic, { query: 'readdir', arguments: { path: w.prefix } }).catch(() => null))
@@ -772,6 +774,13 @@ export function createProcTreeDriver(app, {
 
   function changed(event) {
     if (!active || (event?.changedTopics && !event.changedTopics.some(t => watchedTopics.has(t)))) return
+    if (event?.changedTopics) {
+      if (dirtyWatchTopics !== null) {
+        for (const t of event.changedTopics) dirtyWatchTopics.add(t)
+      }
+    } else {
+      dirtyWatchTopics = null
+    }
     if (running) dirty = true
     else schedule(0)
   }
@@ -780,12 +789,14 @@ export function createProcTreeDriver(app, {
     if (running) return { stepped: [], idle: true }
     running = true
     dirty = false
+    const topicsFilter = unsubscribe ? dirtyWatchTopics : null
+    dirtyWatchTopics = unsubscribe ? new Set() : null
     clearTimeout(timer)
     timer = null
     let next = Infinity
     try {
       ticks++
-      if (watches.length > 0 || (busDir && busDrive)) await processWatchesAndBus()
+      if (watches.length > 0 || (busDir && busDrive)) await processWatchesAndBus(topicsFilter)
       const { stepped, idle, deadline } = await runQuantum(app, { topic, domain, drive, nowMs: now(), attest })
       totalSteps += stepped.length
       // A yielded process or another batch may be ready. Re-read after
