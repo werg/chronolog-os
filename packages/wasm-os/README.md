@@ -102,7 +102,9 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 
 | Export | Purpose |
 |---|---|
-| `@chronolog/wasm-os` | Node host API (`createOs`, `runOnOs`, `installOsPackage`, `describeOs`) |
+| `@chronolog/wasm-os` | Node host API, artifact trust helpers, `inspectBinaryFormat`, `resolveExecutionBackend`, `createUnifiedLauncher` |
+| `@chronolog/wasm-os/trust-policy` | Browser-safe `DEFAULT_TRUST_POLICY`, `TRUST_POLICIES`, `normalizeTrustPolicy`, `evaluateArtifactTrust` |
+| `@chronolog/wasm-os/posix` | `createPosixRuntime` and individual [POSIX adapters](../../docs/POSIX_ON_WASM.md) |
 | `@chronolog/wasm-os/browser` | Browser / Workers-safe helpers (zero `node:*` imports) |
 | `@chronolog/wasm-os/packages` | Optional `/pkg/*` starter artifact resolution & `installStarterPackages` |
 | `@chronolog/wasm-os/env` | Declarative `chronolog.env.json` manifests, lockfiles, OCI/PyPI/npm importers |
@@ -128,6 +130,13 @@ npx chronolog env init --preset web
 npx chronolog env lock
 npx chronolog env apply --session host.mjs --os dev
 ```
+
+For a custom manifest, `env init --trust-policy local-only --execution-policy wasm-only`
+writes `trustPolicy` and `executionBackend`. Without flags the preset is unchanged.
+`chronolog pkg policy [--manifest path]` prints the normalized policy without opening
+a session. The default is `{"mode":"reproducible-quorum","k":2}`. `env lock` records
+`lock.trustPolicy` only when declared. Supply it to `evaluateArtifactTrust` with
+host-verified evidence. Signed Core resolution still requires an unmodified preset.
 
 ## License
 

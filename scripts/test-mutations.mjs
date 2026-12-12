@@ -16,6 +16,19 @@ const packageCheck = 'scripts/check-wasm-os-package.mjs'
 const hardening = 'tests/os-hardening.test.mjs'
 const posix = 'packages/wasm-os/src/posix/'
 const sites = [
+  ['tests/env-cli.test.mjs', 'lockEnv normalizes declared trust before resolving packages',
+    'packages/wasm-os/src/env.mjs', [
+      ['manifest.trustPolicy === undefined', 'manifest.trustPolicy == null', 'invalid trust must fail before package resolution'],
+    ]],
+  ['tests/posix-dlopen-router.test.mjs', 'putPythonLibrary locks loadable Wasm PIC members and rejects native wheels',
+    'packages/wasm-os/src/python-libs.mjs', [
+      ['!WebAssembly.validate(data)', 'false', 'invalid wheel binary must be refused'],
+      ["!path.endsWith('.so')", 'false', 'invalid wheel binary must be refused'],
+    ]],
+  ['tests/wasi-porter-abi.test.mjs', 'packaged starter commands must pass the same ABI gate as ported tools',
+    packageCheck, [
+      ['validateWasiAbi(bytes,', 'void (bytes,', 'packaged command cannot bypass ABI validation'],
+    ]],
   ['tests/posix-spawn-fork-mmap.test.mjs', 'spawn actions, signal status, nonblocking wait and pipe endpoint lifetimes',
     posix + 'process-ext.mjs', [
       ["if (!reader.refs) fail('EPIPE')", '', 'last reader must close'],
@@ -132,5 +145,5 @@ await verifyMutations({
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
   sites,
-  expected: 49,
+  expected: 53,
 })

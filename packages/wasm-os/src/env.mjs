@@ -1,6 +1,6 @@
 //! Declarative Agentic Sandbox Manifest (`chronolog.env.json` / `chronolog-env/v1`),
 //! Deterministic Lockfiles (`chronolog.lock.json`), and Upstream Ecosystem Importers:
-//! - PyPI pure-Python wheels (`py3-none-any.whl`) -> demand-paged CAS `chronolog-tree/v1` `libRoot`
+//! - Python wheels (pure Python or Wasm side modules) -> demand-paged CAS `chronolog-tree/v1` `libRoot`
 //! - OCI 1.1 Wasm artifacts (`oci://ghcr.io/...`, `wkg`) -> `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`)
 //! - Pure JS/TS / npm file trees -> `chronolog-pkg/v1` mounted read-only at `/pkg/<name>/lib`
 //! - Signed `chronolog/registry` channels (inspired by GNU Guix Channels + Nix Flakes)
@@ -8,7 +8,8 @@
 import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
 import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
-import { pythonPackages, putPythonLibrary } from './python-libs.mjs'
+import { pythonPackages, putPythonLibrary, putWheelFiles } from './python-libs.mjs'
+import { normalizeTrustPolicy } from './trust-policy.mjs'
 import { executionPolicy } from './posix/runtime-router.mjs'
 export { inspectBinaryFormat, resolveExecutionBackend, createUnifiedLauncher } from './posix/runtime-router.mjs'
 import { assertMount } from './converge.mjs'
@@ -94,8 +95,8 @@ function sha256Hex(bytes) {
 }
 
 /**
- * Minimal deterministic ZIP reader (zero external dependencies) for unpacking pure-Python
- * PyPI `.whl` (`py3-none-any.whl`) archives into canonical CAS trees.
+ * Minimal deterministic ZIP reader (zero external dependencies) for unpacking
+ * Python wheels and other archives into canonical CAS trees.
  */
 export function extractZipEntries(zipBytes) {
   const buf = zipBytes instanceof Uint8Array ? Buffer.from(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength) : Buffer.from(zipBytes)
@@ -146,7 +147,7 @@ export function extractZipEntries(zipBytes) {
 }
 
 /**
- * Ingest a pure-Python PyPI wheel (`.whl` bytes, with optional expected `sha256`) into CAS as a
+ * Ingest a Python wheel (`.whl` bytes, with optional expected `sha256`) into CAS as a
  * canonical `chronolog-tree/v1` + `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`, `tool.libRoot`),
  * mountable read-only at `/pkg/<name>/lib/` in ONE fact (zero `pip` runtime mutation!).
  */
@@ -161,23 +162,7 @@ export async function importPyPiWheelToCas(cas, {
   if (expectedSha256 !== null && actualSha !== expectedSha256.toLowerCase()) {
     throw new Error(`PYPI_WHEEL_SHA256_MISMATCH:expected=${expectedSha256}:actual=${actualSha}`)
   }
-  const files = extractZipEntries(bytes)
-  for (const [path, data] of Object.entries(files)) {
-    if (/\.(so|pyd|dll|dylib)$/iu.test(path)) throw new Error('PYPI_NATIVE_EXTENSION')
-    if (path.endsWith('.dist-info/WHEEL') && !/^Root-Is-Purelib: true\s*$/imu.test(data.toString())) throw new Error('PYPI_NOT_PURE')
-  }
-  const tree = await putTreeDag(cas, files, 'public')
-  const pkg = await putPackageDag(cas, {
-    name,
-    version,
-    runtime: 'wasi-proc-v3',
-    files: { 'manifest.json': JSON.stringify({ format: 'chronolog-pypi-wheel/v1', name, version, sha256: actualSha }) },
-    tool: {
-      libRoot: tree.ref,
-      description: `Pure-Python PyPI wheel ${name}@${version} mounted at /pkg/${name}/lib`,
-    },
-  }, 'public')
-  return { ...pkg, libRoot: tree.ref, sha256: actualSha, fileCount: Object.keys(files).length }
+  return putWheelFiles(cas, { name, version, files: extractZipEntries(bytes), sha256: actualSha })
 }
 
 const ociImage = /^(?:oci:\/\/)?([a-zA-Z0-9.-]+(?::\d{1,5})?)\/([a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*)(?::([\w][\w.-]{0,127})|@(sha256:[a-f0-9]{64}))?$/u
@@ -307,6 +292,7 @@ export async function lockEnv(manifest, {
     throw new Error(`ENV_MANIFEST_INVALID:${manifest?.format}`)
   }
   if ((manifest.runtime ?? 'wasm-os') !== 'wasm-os') throw new Error('ENV_UNSUPPORTED_RUNTIME')
+  const trustPolicy = manifest.trustPolicy === undefined ? undefined : normalizeTrustPolicy(manifest.trustPolicy)
   const execution = executionPolicy(manifest.executionBackend ?? manifest.policy?.env?.CHRONOLOG_EXECUTION_BACKEND)
   let resolveChannel = null
   const getResolveChannel = async () => {
@@ -417,7 +403,8 @@ export async function lockEnv(manifest, {
       const { resolveWheel } = await import('./imports.mjs')
       const wheel = await resolveWheel(match[1], match[2], fetchFn)
       const pkg = await importPyPiWheelToCas(cas, wheel)
-      lockedPackages[mountName] = { ref: pkg.ref, source: spec, url: wheel.url, sha256: pkg.sha256, version: wheel.version }
+      lockedPackages[mountName] = { ref: pkg.ref, source: spec, url: wheel.url, sha256: pkg.sha256, version: wheel.version,
+        ...(pkg.wasmExtensions && { wasmExtensions: pkg.wasmExtensions }) }
       python.push('/pkg/' + mountName + '/lib')
     } else if (spec.startsWith('npm:')) {
       const name = spec.slice(4, spec.lastIndexOf('@'))
@@ -436,6 +423,7 @@ export async function lockEnv(manifest, {
     format: ENV_LOCK_FORMAT,
     runtime: manifest.runtime ?? 'wasm-os',
     packages: lockedPackages,
+    ...(trustPolicy !== undefined ? { trustPolicy } : {}),
     ...(Array.isArray(manifest.topics) && manifest.topics.length ? { topics: [...manifest.topics] } : {}),
     ...(manifest.seeds !== undefined ? { seeds: manifest.seeds } : {}),
     ...(manifest.sql !== undefined ? { sql: manifest.sql } : {}),

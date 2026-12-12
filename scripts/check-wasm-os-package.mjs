@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { validateWasiAbi } from './validate-wasi-abi.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const tools = ['fd', 'jq', 'js', 'py', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc']
@@ -16,6 +17,17 @@ const packageArtifacts = {
   'wasm-os-apps': apps.flatMap(name => [`${name}.continuation.json`, `${name}.continuation.wasm`]),
 }
 
+// Grant only the proc imports used by each command. Continuation apps have a
+// separate ABI; their chronolog_continuation.poll is not a starter capability.
+const interpreter = ['sha256', 'sql_query', 'sql_exec', 'log_query', 'read_last_out']
+const procImports = {
+  'js.wasm': interpreter,
+  'py.wasm': interpreter,
+  'tendril-build.wasm': ['sha256'],
+  'chronolog-shell.wasm': [...interpreter, 'topic_write', 'source_push', 'user_lookup', 'source_query',
+    'spawn', 'cas_get', 'sha1', 'cas_put'],
+}
+
 // Treat known build-environment markers and common credential shapes as fatal.
 // Never include the matched bytes in diagnostics.
 const buildEnv = /(?:CHRONOLOG_BUILD_ENV_SENTINEL|ANTIGRAVITY_CSRF_TOKEN|OPENAI_API_KEY|AWS_SECRET_ACCESS_KEY|NPM_TOKEN)/u
@@ -24,6 +36,9 @@ export function assertCleanWasm(bytes, artifact) {
   if (!WebAssembly.validate(bytes)) throw new Error(`INVALID_PACKAGED_WASM:${artifact}`)
   const text = Buffer.from(bytes).toString('latin1')
   if (buildEnv.test(text) || credential.test(text)) throw new Error(`PACKAGED_WASM_BUILD_ENV_OR_CREDENTIAL:${artifact}`)
+  if (packageArtifacts['wasm-os'].includes(artifact) || packageArtifacts['wasm-os-tools'].includes(artifact)) {
+    validateWasiAbi(bytes, (procImports[artifact] ?? []).map(name => 'chronolog_proc.' + name))
+  }
 }
 
 function checkArtifactSources() {
@@ -73,6 +88,16 @@ function checkPackages() {
       for (const key of ${JSON.stringify(Object.keys(pkg.exports))}) {
         if (key !== './topic') await import('@chronolog/wasm-os' + key.slice(1))
       }
+      const os = await import('@chronolog/wasm-os')
+      const trust = await import('@chronolog/wasm-os/trust-policy')
+      const posix = await import('@chronolog/wasm-os/posix')
+      for (const key of ['DEFAULT_TRUST_POLICY', 'TRUST_POLICIES', 'normalizeTrustPolicy', 'evaluateArtifactTrust']) {
+        assert.equal(os[key], trust[key], key)
+      }
+      for (const key of ['inspectBinaryFormat', 'resolveExecutionBackend', 'createUnifiedLauncher']) {
+        assert.equal(os[key], posix[key], key)
+      }
+      assert.equal(typeof posix.createPosixRuntime().launch, 'function')
       assert.equal(typeof bindOsServices, 'function')
       assert.equal(typeof bindOsVfs, 'function')
       assert.ok(WebAssembly.validate(readFileSync(SHELL_WASM_PATH)))

@@ -1,7 +1,23 @@
 # POSIX-on-Wasm host modules
 
-`@chronolog/wasm-os/posix` exports the opt-in Node host adapters below, also
-available at `@chronolog/wasm-os/posix/<module>`. They do not change the pinned
+`@chronolog/wasm-os/posix` exports `createPosixRuntime` and the Node host
+adapters below, also available at `@chronolog/wasm-os/posix/<module>`.
+
+```js
+import { createPosixRuntime } from '@chronolog/wasm-os/posix'
+
+const runtime = createPosixRuntime({ files, app, runOnOs, runOnMachine, env: lock.policy?.env })
+const result = await runtime.launch({ argv, operationId, authorTimeMs })
+```
+
+`process`, `mmap`, `linker` and `launch` use one staged `vfs`. Pass a prebuilt
+`vfs` instead of `files`, or supply `memory`, `table`, `imports` and options named
+`process`, `mmap`, `linker` or `sockets`. The default mapping range is
+`[4096, 65536)`. Bind each guest with `runtime.fork(options)` or
+`runtime.pthreads(options)`. Threads use process descriptors by default; pass
+`io: runtime.sockets` for loopback I/O. Use per-PID imports for mutable fork state.
+
+These adapters do not change the pinned
 kernel's admitted import set. Run independently admitted modules, not arbitrary
 unmetered code. No adapter opens host paths or host sockets. JS failures carry
 `code` and `errno`; `wasi_ext` returns nonnegative results or negated Preview 1
@@ -59,7 +75,9 @@ errno values. The `wasi_snapshot_preview1` imports return positive errno.
   info; fixtures without the section reserve one Wasm page and one slot.
   `dlclose` releases symbol visibility, not bump storage. The `cpython` entry
   point exposes `installWasmWheelExtension(cas,{wheelBytes,path})` and
-  `loadCpythonExtension(cas,linker,installed)`. They select and verify one
+  `loadCpythonExtension(cas,linker,installed)`. For a locked wheel with validated
+  Wasm `.so` members, pass a `lock.packages[name].wasmExtensions` entry as
+  `installed` without extracting the archive again. The helpers verify one
   Wasm wheel member and call its `PyInit_*`; the embedding CPython must supply
   the matching C ABI and register the returned object. Native ELF libraries
   are not extensions for this loader.
@@ -76,4 +94,4 @@ errno values. The `wasi_snapshot_preview1` imports return positive errno.
 These host-local transitions do not modify signed process wakeup, receipt,
 worker or machine-fact state machines; existing bounded model domains are
 unchanged. The three strict `tests/posix-*.test.mjs` files exercise the new
-transitions and seven designated source mutations check their guards/charges.
+transitions and designated source mutations check their guards/charges.

@@ -5,7 +5,7 @@ import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import {
-  createPageVfs, createProcessExt, createAsyncifyFork, MerkleMemory, createMmap, ERRNO,
+  createPageVfs, createProcessExt, createAsyncifyFork, createPosixRuntime, MerkleMemory, createMmap, ERRNO,
   POSIX_SPAWN_ADDCLOSE, POSIX_SPAWN_ADDOPEN, POSIX_SPAWN_ADDDUP2, WNOHANG, WIFEXITED, WEXITSTATUS, WIFSIGNALED,
   MAP_PRIVATE, MAP_SHARED, MAP_FIXED, MAP_ANONYMOUS, PROT_READ, PROT_WRITE, PROT_NONE,
 } from '../packages/wasm-os/src/posix.mjs'
@@ -132,8 +132,8 @@ test('Asyncify rewinds both branches from the same fork, including locals, globa
       (i32.store (i32.const 128) (i32.add (global.get $n) (local.get $x)))
       (local.get $pid))
     (func (export "_start") (result i32) (call $inner)))`, true)
-  const make = () => createAsyncifyFork({ bytes, stackStart: 32768, stackEnd: 65536 })
-  const runtime = make()
+  const options = { bytes, stackStart: 32768, stackEnd: 65536 }
+  const runtime = createPosixRuntime().fork(options)
   const { parent, child } = runtime.run()
   assert.equal(child.memory.root, parent.memory.root)
   child.memory.write(4095, Uint8Array.of(42, 43))
@@ -141,7 +141,7 @@ test('Asyncify rewinds both branches from the same fork, including locals, globa
   assert.equal(parent.memory.pageDigest(2), child.memory.pageDigest(2))
   assert.notEqual(parent.memory.pageDigest(1), child.memory.pageDigest(1))
   const cut = JSON.parse(JSON.stringify(runtime.checkpoint(child)))
-  const cold = make()
+  const cold = createAsyncifyFork(options)
   const restored = cold.restore(cut)
   assert.equal(cold.checkpoint(restored).root, cut.root)
   const a = runtime.run(parent), b = runtime.run(child), c = cold.run(restored)

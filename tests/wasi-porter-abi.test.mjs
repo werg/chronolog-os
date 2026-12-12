@@ -10,6 +10,7 @@ import binaryen from 'binaryen'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.mjs'
 import { validateWasiAbi, wasiPackageFiles } from '../scripts/validate-wasi-abi.mjs'
+import { assertCleanWasm } from '../scripts/check-wasm-os-package.mjs'
 
 function guest({ host, name, start = '_start', memory = 'memory' } = {}) {
   const mod = binaryen.parseText(`(module
@@ -31,6 +32,15 @@ test('wasi-proc-v3 requires both exports and rejects unknown host capabilities',
   const extension = guest({ host: 'chronolog_proc', name: 'await_input' })
   assert.throws(() => validateWasiAbi(extension, ['chronolog_proc.poll_event']), /Forbidden/)
   validateWasiAbi(extension, ['chronolog_proc.await_input'])
+})
+
+test('packaged starter commands must pass the same ABI gate as ported tools', () => {
+  assertCleanWasm(valid, 'jq.wasm')
+  assertCleanWasm(guest({ host: 'chronolog_proc', name: 'sha256' }), 'js.wasm')
+  assert.throws(() => assertCleanWasm(guest({ host: 'env', name: 'run' }), 'jq.wasm'), /Forbidden host import/,
+    'packaged command cannot bypass ABI validation')
+  assert.throws(() => assertCleanWasm(guest({ host: 'chronolog_proc', name: 'unknown' }), 'py.wasm'), /Forbidden/)
+  assert.throws(() => assertCleanWasm(guest({ start: 'main' }), 'chronolog-shell.wasm'), /_start/)
 })
 
 test('package, derivation and read-only library match the canonical CAS DAG and verify after reopening', async t => {
