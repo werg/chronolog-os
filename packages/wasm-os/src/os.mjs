@@ -47,6 +47,8 @@ export {
 }
 
 export { DEFAULT_TRUST_POLICY, TRUST_POLICIES, normalizeTrustPolicy, evaluateArtifactTrust } from './trust-policy.mjs'
+export { createDefaultJetRegistry } from './jets.mjs'
+export { fetchImmutableCasBinary, fetchVerifiedPackageBinary } from './registry.mjs'
 export { inspectBinaryFormat, resolveExecutionBackend, createUnifiedLauncher } from './posix/runtime-router.mjs'
 
 export const SHELL_WASM_PATH = resolve(import.meta.dirname, '..', 'artifacts', 'chronolog-shell.wasm')

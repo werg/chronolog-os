@@ -7,11 +7,12 @@
 //! `setDefaultJetRegistry(...)`.
 
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ContentAddressedStore, MemoryBytesStore, putBlobDag, detectHostJetAbi, JetRegistry, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
-import { STARTER_PACKAGES } from './packages.mjs'
 
 const fileHashCache = new Map()
 function cachedFileSha256(path) {
@@ -40,7 +41,8 @@ async function programRoot(path) {
 
 const WASI_JET_DIR = resolve(import.meta.dirname, '..', '..', 'wasi-jet')
 const WASI_JET_MODULE = resolve(WASI_JET_DIR, 'index.mjs')
-const WASI_JET_NATIVE = resolve(WASI_JET_DIR, `wasmtime-${process.platform}-${process.arch}.node`)
+const WASI_JET_BINARY = `wasmtime-${process.platform}-${process.arch}.node`
+const hasLocalWasiJet = () => existsSync(WASI_JET_MODULE) && existsSync(join(WASI_JET_DIR, WASI_JET_BINARY))
 const SHELL_WASM_PATH = resolve(import.meta.dirname, '..', 'artifacts', 'chronolog-shell.wasm')
 
 const DEFAULT_REACTOR_WASM = resolve(import.meta.dirname, '..', '..', 'riscv-core', 'reactor', 'target', 'wasm32-unknown-unknown', 'release', 'chronolog_riscv_reactor.wasm')
@@ -49,6 +51,55 @@ const DEFAULT_RISCV_JET_MOD = resolve(import.meta.dirname, '..', '..', 'riscv-co
 function parseEnvJetModules(envValue) {
   if (typeof envValue !== 'string' || !envValue.trim()) return []
   return envValue.split(',').map(s => s.trim()).filter(Boolean)
+}
+
+async function wasiProgramRoots(shell = true, tools = true) {
+  const hashes = new Set(parseEnvJetModules(process.env.CHRONOLOG_WASI_PROGRAMS))
+  if (shell !== false) {
+    const hash = await programRoot(SHELL_WASM_PATH)
+    if (hash) hashes.add(hash)
+  }
+  if (tools !== false) {
+    const { STARTER_PACKAGES } = await import('./packages.mjs')
+    for (const spec of Object.values(STARTER_PACKAGES)) {
+      if (!spec.wasmPath) continue
+      const hash = await programRoot(spec.wasmPath)
+      if (hash) hashes.add(hash)
+    }
+  }
+  return [...hashes]
+}
+
+/** Call before the first native execution: the addon initializes one engine per process. */
+export async function createDefaultJetRegistry({ cacheDir, enabled } = {}) {
+  if (enabled === false || process.env.CHRONOLOG_WASI_JET === '0' || !detectHostJetAbi()?.startsWith('napi-')) return null
+  try {
+    const require = createRequire(import.meta.url)
+    const entry = hasLocalWasiJet() ? WASI_JET_MODULE : require.resolve('@chronolog/wasi-jet')
+    const native = require(join(dirname(entry), WASI_JET_BINARY))
+    const dir = resolve(cacheDir ?? process.env.CHRONOLOG_WASI_JET_CACHE ?? join(tmpdir(), 'chronolog-wasi-jet-cache'))
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    // Never deserialize native code from a shared, foreign-owned or symlinked cache.
+    const stat = lstatSync(dir)
+    if (!stat.isDirectory() || (process.geteuid && (stat.uid !== process.geteuid() || (stat.mode & 0o077) !== 0))) return null
+
+    // Force the addon's lazy engine initialization synchronously without leaking its setting.
+    const previous = process.env.CHRONOLOG_WASI_CACHE_DIR
+    try {
+      process.env.CHRONOLOG_WASI_CACHE_DIR = dir
+      native.persistentCacheHits()
+    } finally {
+      if (previous === undefined) delete process.env.CHRONOLOG_WASI_CACHE_DIR
+      else process.env.CHRONOLOG_WASI_CACHE_DIR = previous
+    }
+    const { registerJets } = await import(pathToFileURL(entry).href)
+    const registry = new JetRegistry()
+    registerJets(registry, { programHashes: await wasiProgramRoots() })
+    return registry
+  } catch {
+    // The local addon and its private cache are optional; leave execution portable.
+    return null
+  }
 }
 
 /**
@@ -94,25 +145,10 @@ export async function createAutoJetRegistry({
     }
   }
 
-  if (hostAbi?.startsWith('napi-') && existsSync(WASI_JET_MODULE) && existsSync(WASI_JET_NATIVE)) {
+  if (hostAbi?.startsWith('napi-') && hasLocalWasiJet()) {
     try {
-      let programHashes = wasiProgramHashes
-      if (programHashes === undefined) {
-        const hashes = new Set(parseEnvJetModules(process.env.CHRONOLOG_WASI_PROGRAMS))
-        if (autoWasiShell !== false) {
-          const shellHash = await programRoot(SHELL_WASM_PATH)
-          if (shellHash) hashes.add(shellHash)
-        }
-        if (autoWasiTools !== false) {
-          for (const spec of Object.values(STARTER_PACKAGES)) {
-            if (spec?.wasmPath) {
-              const h = await programRoot(spec.wasmPath)
-              if (h) hashes.add(h)
-            }
-          }
-        }
-        programHashes = [...hashes]
-      }
+      const programHashes = wasiProgramHashes === undefined
+        ? await wasiProgramRoots(autoWasiShell, autoWasiTools) : wasiProgramHashes
       if (programHashes.length) {
         const { registerJets } = await import(pathToFileURL(WASI_JET_MODULE).href)
         for (const jet of registerJets(registry, { programHashes })) {

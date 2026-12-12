@@ -16,6 +16,57 @@ const packageCheck = 'scripts/check-wasm-os-package.mjs'
 const hardening = 'tests/os-hardening.test.mjs'
 const posix = 'packages/wasm-os/src/posix/'
 const sites = [
+  ['tests/interaction.test.mjs', 'replay processes restore isolated copies, validate traces and dispose interrupted probes',
+    'packages/wasm-os/src/interaction.mjs', [
+      ['checkpoint?.build !== build','false','foreign checkpoints must fail'],
+      ['wanted !== value','false','recorded observations must match'],
+      ['result?.rest !== true','false','trial boundaries require rest and isolation'],
+      ['result.effects.length !== 0','false','trial boundaries require rest and isolation'],
+      ['result.cost > maxCost - cost','false','one budget covers both replay branches'],
+      ['signal?.throwIfAborted()\n    if (reverse','if (reverse','closed trials must not return evidence'],
+    ]],
+  ['tests/interaction.test.mjs', 'trial summaries converge without exposing commands',
+    'packages/wasm-os/src/interaction.mjs', [
+      ['n<32','true','trial fields must stay bounded'],
+      ['row[2]>15','false','trial fields must stay bounded'],
+    ]],
+  ['tests/interaction.test.mjs', 'automatic learning bounds background work and publishes only live novel observations',
+    'packages/wasm-os/src/interaction.mjs', [
+      ['pending.size > limit','false','background experiments must stay bounded'],
+      ['result?.novel === true','true','known observations never write'],
+      ['!signal.aborted && result?.novel','result?.novel','closed learners cannot publish late results'],
+      ['pending.clear()','void 0','close discards queued observations'],
+    ]],
+  ['tests/interaction.test.mjs', 'history admission checks every predecessor, intermediate result and total charge',
+    'packages/wasm-os/src/interaction.mjs', [
+      ['maxFuel:maxFuel - cost','maxFuel:maxFuel','all swaps share one budget'],
+      ['result.leftOnly.exact !== expected','false','signed checkpoint must match'],
+      ['prior && result.rightOnly.exact !== prior','false','adjacent swaps must agree on their shared result'],
+    ]],
+  ['tests/interaction.test.mjs', 'evidence joins preserve contradictions and complete witnesses across replicas',
+    'packages/wasm-os/src/interaction.mjs', [
+      ['book.descriptor !== descriptor','false','descriptor must match'],
+      ['book.build !== build','false','build must match'],
+      ['path.length > 8','false','only bounded public controls can be shared'],
+      ['!Array.from(path).every(button)','false','only bounded public controls can be shared'],
+      ['(old?.[2] ?? 0) | mask','mask','conflicts must survive positive evidence'],
+    ]],
+  ['tests/interaction.test.mjs', 'disposable order probes distinguish full state, projections and future behavior',
+    'packages/wasm-os/src/interaction.mjs', [
+      ['forward.exact === reverse.exact', 'equal.length > 0', 'visual agreement cannot authorize a different state'],
+    ]],
+  ['tests/interaction.test.mjs', 'speculative inputs require the same build and basis, rest, no effects and a live caller',
+    'packages/wasm-os/src/interaction.mjs', [
+      ['|| out.effects.length', '', 'effects and unfinished steps must stop speculation'],
+      ['if (out.rest !== true)', 'if (false)', 'effects and unfinished steps must stop speculation'],
+      ['signal?.throwIfAborted()\n  return { leftOnly', 'return { leftOnly', 'cancelled results must be discarded'],
+      ['out.fuel > maxFuel - cost', 'false', 'aggregate fuel must be bounded'],
+    ]],
+  ['tests/env-convergence.test.mjs', 'environment operations preserve complete mount records and require settlement',
+    'packages/wasm-os/src/converge.mjs', [
+      ['if (done.conflictRecorded)', 'if (false)', 'a conflict fact must never acknowledge installation'],
+      ["if (typeof op.finalized !== 'function')", "if (false)", 'a preview must never acknowledge installation'],
+    ]],
   ['tests/env-cli.test.mjs', 'lockEnv normalizes declared trust before resolving packages',
     'packages/wasm-os/src/env.mjs', [
       ['manifest.trustPolicy === undefined', 'manifest.trustPolicy == null', 'invalid trust must fail before package resolution'],
@@ -57,6 +108,24 @@ const sites = [
     posix + 'runtime-router.mjs', [
       ["policy === 'wasm-only' &&", 'false &&', 'no kernel via wasm-only'],
     ]],
+  ['tests/trust-policy.test.mjs', 'verified package trust must precede every network request',
+    'packages/wasm-os/src/registry.mjs', [
+      ['  requireTrust()\n', '', 'untrusted packages must never reach the network'],
+      ["origin: 'cache'", 'origin: trustContext.origin', 'untrusted packages must be refused'],
+    ]],
+  ['tests/trust-policy.test.mjs', 'verified packages recheck revocations received during download',
+    'packages/wasm-os/src/registry.mjs', [
+      ['trust: requireTrust()', 'trust: null', 'revoked packages must not be returned'],
+    ]],
+  ['tests/trust-policy.test.mjs', 'verified packages require exact raw digest and valid Wasm',
+    'packages/wasm-os/src/registry.mjs', [
+      ["createHash('sha256').update(bytes).digest('hex') !== hex", 'false', 'check the digest before Wasm validation'],
+      ['!WebAssembly.validate(bytes)', 'false', 'a signed digest cannot authorize invalid Wasm'],
+    ]],
+  ['tests/trust-policy.test.mjs', 'immutable CAS rejects malformed refs and bounds declared and streamed bytes',
+    'packages/wasm-os/src/registry.mjs', [
+      ['size > maxBytes', 'false', 'streamed bytes must stay bounded'],
+    ]],
   ['tests/trust-policy.test.mjs', 'quorum requires distinct authenticated builders on one derivation and output',
     'packages/wasm-os/src/trust-policy.mjs', [
       ['signers.size < (k ?? 1)', 'signers.size < 1', 'one signer cannot satisfy quorum'],
@@ -97,9 +166,14 @@ const sites = [
       return ['receipt.payload.' + field + ' !== ' + expected, 'false', 'mismatched ' + field]
     }),
   ]],
-  ['tests/env-proc-driver.test.mjs', 'a refused watch remains due on the next scan, an uncertain delivery is not blindly repeated', scheduler, [
-    ['error instanceof ProcRefused', 'false', 'watch retry must depend on definite refusal'],
-    ['error instanceof ProcRefused', 'true', 'watch retry must depend on definite refusal'],
+  ['tests/env-proc-driver.test.mjs', 'a reopened watch cursor retains a missed change and a lost reply enqueues it once', scheduler, [
+    ['if (cursor?.digest === digest) continue', 'if (false) continue', 'a persisted watch cursor must prevent a duplicate wake'],
+  ]],
+  ['tests/interactive-apps.test.mjs', 'pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes, and forks', procTopic, [
+    ['sequence !== (previous?.sequence ?? -1)', 'false', 'a cursor can consume each observation only once'],
+    ["record.claimToken === claimToken && record.status === 'claimed'", "record.status === 'claimed'", 'only the winning claim can complete'],
+    ["['type', 'action', 'op', 'kind'].some(key => data?.[key] === 'http_response')", 'false', 'a raw message cannot bypass the receipt boundary'],
+    ["if (inherited) claims =", 'if (false) claims =', 'forks cannot dispatch inherited effects'],
   ]],
   ['tests/proc-schedule.test.mjs', 'only runnable work is scheduled at an exact clock boundary', scheduler, [
     ['if (p.httpRequest) continue', '', 'runnable set'],
@@ -149,5 +223,5 @@ await verifyMutations({
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
   sites,
-  expected: 54,
+  expected: 90,
 })

@@ -5,12 +5,62 @@
 //! `chronolog/registry` log (SQLite + FTS5 full-text search, ML-DSA-65 build/audit attestations,
 //! revocation, and `$builders` mount approval).
 
+import { createHash } from 'node:crypto'
 import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { ensurePackages } from './converge.mjs'
 import { installOsPackage } from './os.mjs'
+import { evaluateArtifactTrust } from './trust-policy.mjs'
 
 export { DEFAULT_TRUST_POLICY, TRUST_POLICIES, normalizeTrustPolicy, evaluateArtifactTrust } from './trust-policy.mjs'
 export const PACKAGE_REGISTRY_FORMAT = 'chronolog/registry'
+
+/** Fetch a raw file by its SHA-256, not the root of a chunked blob or a package DAG. */
+export async function fetchImmutableCasBinary(casRef, {
+  baseUrl, fetchFn = globalThis.fetch, maxBytes = 32 * 1024 * 1024,
+} = {}) {
+  const match = typeof casRef === 'string' && /^(?:cas:sha256-)?([0-9a-f]{64})$/u.exec(casRef)
+  if (!match) throw new Error('INVALID_CAS_REF')
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error('CAS_LIMIT_INVALID')
+  const hex = match[1]
+  const url = `${baseUrl.replace(/\/+$/u, '')}/sha256-${hex}`
+  const response = await fetchFn(url, { method: 'GET', redirect: 'error' })
+  if (!response.ok || Number(response.headers.get('content-length')) > maxBytes) {
+    await response.body?.cancel()
+    throw new Error(response.ok ? 'CAS_TOO_LARGE' : `CAS_HTTP_${response.status}`)
+  }
+  const chunks = []
+  let size = 0
+  for await (const chunk of response.body ?? []) {
+    size += chunk.byteLength
+    if (size > maxBytes) throw new Error('CAS_TOO_LARGE')
+    chunks.push(chunk)
+  }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  if (createHash('sha256').update(bytes).digest('hex') !== hex) throw new Error('CAS_DIGEST_MISMATCH')
+  return bytes
+}
+
+/** Bind the download to the trusted output digest and preserve any required rebuild job. */
+export async function fetchVerifiedPackageBinary({ drvHash, outputSha256, attestations }, {
+  baseUrl, trustContext, fetchFn, maxBytes,
+} = {}) {
+  const artifact = { drvHash, outputSha256, attestations }
+  function requireTrust() {
+    const trust = evaluateArtifactTrust(artifact, { ...trustContext, origin: 'cache' })
+    if (!trust.accepted) throw new Error(`ARTIFACT_TRUST_REJECTED:${trust.reason}`)
+    return trust
+  }
+  requireTrust()
+  const bytes = await fetchImmutableCasBinary(outputSha256, { baseUrl, fetchFn, maxBytes })
+  if (!WebAssembly.validate(bytes)) throw new Error('INVALID_WASM_BINARY')
+  // Revocations or verified challenges may have arrived while fetching.
+  return { bytes, trust: requireTrust() }
+}
 
 /**
  * Package a `wasm32-wasip1` tool binary (and optional read-only library tree `libFiles` / `libRoot`)

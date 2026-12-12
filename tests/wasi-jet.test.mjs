@@ -93,6 +93,52 @@ test('a second Node process reuses a private Wasmtime artifact and rechecks cano
   assert.deepEqual(run(), ['cache\n', 1, 0, 1])
 })
 
+test('default registry creates a private cache and reuses it across Node restarts', {
+  skip: !existsSync(native) && 'build the local jet first', timeout: 120000,
+}, async t => {
+  const { execFileSync } = await import('node:child_process')
+  const { mkdtempSync, rmSync, statSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'chronolog-jet-default-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const cache = join(dir, 'chronolog-wasi-jet-cache')
+  const env = { ...process.env, TMPDIR: dir }
+  for (const key of ['CHRONOLOG_WASI_JET', 'CHRONOLOG_WASI_JET_CACHE', 'CHRONOLOG_WASI_CACHE_DIR', 'CHRONOLOG_WASI_PROGRAMS']) delete env[key]
+  const code = `
+    import assert from 'node:assert/strict'
+    import { createRequire } from 'node:module'
+    import { readFileSync } from 'node:fs'
+    import { createDefaultJetRegistry, SHELL_WASM_PATH } from './packages/wasm-os/src/os.mjs'
+    import * as k from '@chronolog/peer-session/kernel'
+    const jetRegistry = await createDefaultJetRegistry({ cacheDir: process.argv[1] })
+    assert.ok(jetRegistry instanceof k.JetRegistry)
+    assert.equal(process.env.CHRONOLOG_WASI_CACHE_DIR, undefined)
+    const cas = new k.ContentAddressedStore({ store: new k.MemoryBytesStore() })
+    const { hash } = await k.putBlobDag(cas, readFileSync(SHELL_WASM_PATH), 'public')
+    const descriptor = {
+      format: k.WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: k.casRef(hash),
+      maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 50_000_000,
+    }
+    const options = { cas, descriptor, inputs: { args: ['sh', '-c', 'echo default'] }, context: {}, partition: 'public' }
+    assert.deepEqual(await k.executeWasiProcV3({ ...options, jetRegistry }), await k.executeWasiProcV3(options))
+    assert.equal(jetRegistry.list().find(jet => jet.programHash === hash).stats().instances, 1)
+    const native = createRequire(import.meta.url)('./packages/wasi-jet/wasmtime-' + process.platform + '-' + process.arch + '.node')
+    console.log(native.persistentCacheHits())
+  `
+  const run = (...args) => Number(execFileSync(process.execPath, ['--input-type=module', '-e', code, ...args], {
+    cwd: new URL('../', import.meta.url), env, timeout: 50000,
+  }))
+  assert.equal(run(), 0)
+  assert.equal(statSync(cache).mode & 0o777, 0o700)
+  env.CHRONOLOG_WASI_JET_CACHE = join(dir, 'other')
+  assert.equal(run(cache), 1)
+  assert.equal(existsSync(env.CHRONOLOG_WASI_JET_CACHE), false)
+  env.CHRONOLOG_WASI_JET_CACHE = cache
+  env.TMPDIR = join(dir, 'unused')
+  assert.equal(run(), 1)
+})
+
 test('auto discovery registers the starter shell and an explicitly selected WASI program', {
   skip: !existsSync(native) && 'Run npm run build --prefix packages/wasi-jet first',
 }, async () => {
