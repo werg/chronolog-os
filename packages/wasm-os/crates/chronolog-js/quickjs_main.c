@@ -520,6 +520,47 @@ static int repl(JSRuntime *rt, JSContext *ctx) {
     return 0;
 }
 
+/* Deterministic 16-byte-header allocator for WASI so js_malloc_usable_size never drifts
+ * with dlmalloc chunk coalescing (preventing js_free_rt malloc_size underflow aborts). */
+static void *wasi_calloc(void *opaque, size_t count, size_t size) {
+    (void)opaque;
+    if (count && size > (SIZE_MAX - 16) / count) return NULL;
+    size_t total = count * size;
+    size_t *p = calloc(1, total + 16);
+    if (!p) return NULL;
+    p[0] = total;
+    return (char *)p + 16;
+}
+static void *wasi_malloc(void *opaque, size_t size) {
+    (void)opaque;
+    if (size > SIZE_MAX - 16) return NULL;
+    size_t *p = malloc(size + 16);
+    if (!p) return NULL;
+    p[0] = size;
+    return (char *)p + 16;
+}
+static void wasi_free(void *opaque, void *ptr) {
+    (void)opaque;
+    if (!ptr) return;
+    free((char *)ptr - 16);
+}
+static void *wasi_realloc(void *opaque, void *ptr, size_t size) {
+    (void)opaque;
+    if (!ptr) return wasi_malloc(opaque, size);
+    if (size == 0) { wasi_free(opaque, ptr); return NULL; }
+    if (size > SIZE_MAX - 16) return NULL;
+    size_t *p = realloc((char *)ptr - 16, size + 16);
+    if (!p) return NULL;
+    p[0] = size;
+    return (char *)p + 16;
+}
+static size_t wasi_malloc_usable_size(const void *ptr) {
+    return ptr ? *(const size_t *)((const char *)ptr - 16) : 0;
+}
+static const JSMallocFunctions WASI_MF = {
+    wasi_calloc, wasi_malloc, wasi_free, wasi_realloc, wasi_malloc_usable_size,
+};
+
 int main(int argc, char **argv) {
     char *code = NULL;
     size_t code_len = 0;
@@ -553,7 +594,7 @@ int main(int argc, char **argv) {
         filename = "<stdin>";
     }
 
-    JSRuntime *rt = JS_NewRuntime();
+    JSRuntime *rt = JS_NewRuntime2(&WASI_MF, NULL);
     JS_SetMemoryLimit(rt, 48 * 1024 * 1024);
     JS_SetMaxStackSize(rt, 1024 * 1024);
     JSContext *ctx = JS_NewContext(rt);
