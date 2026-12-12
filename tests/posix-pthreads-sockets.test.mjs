@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import binaryen from 'binaryen'
-import { createPthreads, createProcessExt, createLoopbackSockets, ERRNO,
+import { createPthreads, createPosixRuntime, createLoopbackSockets, ERRNO,
   AF_UNIX, AF_INET, SOCK_STREAM, SOCK_DGRAM, POLLIN, POLLOUT, POLLHUP, POLLERR, SHUT_WR,
 } from '../packages/wasm-os/src/posix.mjs'
 
@@ -119,8 +119,9 @@ test('blocking pipe and socket I/O release the CPU and resume without double cha
       (return (i32.load8_u (i32.const 4)))))
     (i32.store8 (i32.const 0) (i32.const 91))
     (call $blocking_write (local.get $arg) (i32.const 0) (i32.const 1))`)
-  function run(io, read, write) {
-    const r = createPthreads({ bytes, io })
+  const runtime = createPosixRuntime()
+  function run(read, write, options = {}) {
+    const r = runtime.pthreads({ bytes, ...options })
     r.pthread_create(0, read)
     r.step()
     assert.throws(() => r.step(), /EAGAIN/)
@@ -129,14 +130,13 @@ test('blocking pipe and socket I/O release the CPU and resume without double cha
     assert.deepEqual(state.threads.map(t => t.value), [91, 1])
     assert.equal(state.fuel, 2)
   }
-  const p = createProcessExt({})
-  run(p, ...p.pipe())
-  const s = createLoopbackSockets()
+  run(...runtime.process.pipe())
+  const s = runtime.sockets
   const server = s.socket(AF_UNIX, SOCK_STREAM), client = s.socket(AF_UNIX, SOCK_STREAM)
   s.bind(server, '/io')
   s.listen(server)
   s.connect(client, '/io')
-  run(s, s.accept(server), client)
+  run(s.accept(server), client, { io: s })
 })
 
 test('UNIX and IPv4 streams honor backlog, poll, half-close, EOF and EPIPE', () => {

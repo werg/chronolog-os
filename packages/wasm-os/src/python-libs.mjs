@@ -4,9 +4,48 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
+import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import pins from './python-libs.json' with { type: 'json' }
 
 export const pythonPackages = Object.freeze(Object.fromEntries(pins.map(({ name, version }) => [name, 'python-lib:' + version])))
+
+// Validate the whole archive before compiling sources or writing any CAS nodes.
+function wheelExtensions(files) {
+  const paths = []
+  for (const [path, data] of Object.entries(files)) {
+    if (!/\.(so|pyd|dll|dylib)$/iu.test(path)) continue
+    if (!path.endsWith('.so') || data.toString('latin1', 0, 4) !== '\0asm' || !WebAssembly.validate(data)) {
+      throw new Error('PYPI_NATIVE_EXTENSION')
+    }
+    paths.push(path)
+  }
+  for (const [path, data] of Object.entries(files)) {
+    if (!path.endsWith('.dist-info/WHEEL')) continue
+    const pure = /^Root-Is-Purelib: true\s*$/imu.test(data.toString())
+    if (!pure && !(paths.length && /^Root-Is-Purelib: false\s*$/imu.test(data.toString()))) throw new Error('PYPI_NOT_PURE')
+  }
+  return paths.sort()
+}
+
+export function putWheelFiles(cas, wheel) {
+  return storeWheel(cas, wheel, wheelExtensions(wheel.files))
+}
+
+async function storeWheel(cas, { name, version, files, sha256 }, paths) {
+  const tree = await putTreeDag(cas, files, 'public')
+  // Use the canonical blob references already linked from the wheel tree.
+  const extensions = paths.length ? { wasmExtensions: paths.map(path => ({
+    path, ref: tree.tree.entries[path], sha256: createHash('sha256').update(files[path]).digest('hex'),
+  })) } : {}
+  const metadata = { format: 'chronolog-pypi-wheel/v1', name, version, sha256, ...extensions }
+  const kind = paths.length ? 'Wasm PIC' : 'Pure-Python'
+  const pkg = await putPackageDag(cas, {
+    name, version, runtime: 'wasi-proc-v3',
+    files: { 'manifest.json': JSON.stringify(metadata) },
+    tool: { libRoot: tree.ref, description: `${kind} PyPI wheel ${name}@${version} mounted at /pkg/${name}/lib` },
+  }, 'public')
+  return { ...pkg, libRoot: tree.ref, sha256, fileCount: Object.keys(files).length, ...extensions }
+}
 
 async function pureSource(bytes, pin) {
   const [{ extract }, { validMember }] = await Promise.all([import('tar-stream'), import('./imports.mjs')])
@@ -49,7 +88,7 @@ sys.stdout.buffer.write(out.getvalue())
 `
 
 export async function putPythonLibrary(cas, name, spec, fetchFn, precompile) {
-  const [{ extractZipEntries, importLibraryTreeToCas, importPyPiWheelToCas }, { download }] = await Promise.all([
+  const [{ extractZipEntries, importLibraryTreeToCas }, { download }] = await Promise.all([
     import('./env.mjs'),
     import('./imports.mjs'),
   ])
@@ -58,11 +97,8 @@ export async function putPythonLibrary(cas, name, spec, fetchFn, precompile) {
   const { version, url, sha256 } = pin
   const bytes = await download(url, fetchFn)
   if (createHash('sha256').update(bytes).digest('hex') !== sha256) throw new Error('PYTHON_LIBRARY_HASH:' + name)
-  if (!pin.source && !precompile && name !== 'sympy') {
-    const { ref } = await importPyPiWheelToCas(cas, { name, version, wheelBytes: bytes, expectedSha256: sha256 })
-    return { ref, source: spec, version, url, sha256 }
-  }
   const files = pin.source ? await pureSource(bytes, pin) : extractZipEntries(bytes)
+  const paths = pin.source ? [] : wheelExtensions(files)
   // CPython WASI has struct but no FFI. SymPy only needs the native C long
   // width to compute LONG_MAX in this module. Keep the upstream digest above.
   if (name === 'sympy') {
@@ -88,6 +124,10 @@ export async function putPythonLibrary(cas, name, spec, fetchFn, precompile) {
     delete pyc.compiler
     Object.assign(files, pyc)
   }
-  const { ref } = await importLibraryTreeToCas(cas, { name, version, files })
-  return { ref, source: spec, version, url, sha256, compiler }
+  const processed = pin.source || precompile || name === 'sympy'
+  const { ref, wasmExtensions } = processed && !paths.length
+    ? await importLibraryTreeToCas(cas, { name, version, files })
+    : await storeWheel(cas, { name, version, files, sha256 }, paths)
+  return { ref, source: spec, version, url, sha256,
+    ...(processed && { compiler }), ...(wasmExtensions && { wasmExtensions }) }
 }
