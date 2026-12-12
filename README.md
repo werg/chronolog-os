@@ -1,11 +1,12 @@
 <p align="center">
-  <img src="docs/images/hero-banner.jpg" alt="Linux-on-Chronolog" width="100%" />
+  <img src="docs/images/chronolog-os.webp" alt="Chronolog OS — a smiling computer with rewind buttons and a branching cable" width="490" />
 </p>
 
-<h1 align="center">Linux-on-Chronolog (<code>chronolog-os</code>)</h1>
+<h1 align="center">Chronolog OS</h1>
 
 <p align="center">
-  <strong>Shared Linux computers that live on a <a href="https://github.com/werg/chronolog">Chronolog</a> log.</strong><br/>
+  <strong>Share a computer, rewind its history, and fork it at a checkpoint.</strong><br/>
+  Linux-on-<a href="https://github.com/werg/chronolog">Chronolog</a> runs a shared machine on a replicated log.<br/>
   Unmodified Linux 6.6 + Alpine 3.21 (<code>riscv64</code>, <code>aarch64</code>) on a deterministic emulator, run only as reducers.
 </p>
 
@@ -13,6 +14,8 @@
   <a href="docs/GUIDE.md"><strong>Guide &rarr;</strong></a>
   &nbsp;&bull;&nbsp;
   <a href="docs/ARCHITECTURE.md"><strong>Architecture &rarr;</strong></a>
+  &nbsp;&bull;&nbsp;
+  <a href="docs/images/chronolog-icon.png">Project icon</a>
 </p>
 
 ---
