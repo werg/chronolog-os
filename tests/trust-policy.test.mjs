@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
+import { createDefaultJetRegistry, fetchImmutableCasBinary, fetchVerifiedPackageBinary } from '../packages/wasm-os/src/os.mjs'
 import { canonicalJson, createLogIdentity, signMLDSA65Sync, verifyMLDSA65Sync } from '@chronolog/peer-session'
 import { DEFAULT_TRUST_POLICY, TRUST_POLICIES, normalizeTrustPolicy, evaluateArtifactTrust } from '../packages/wasm-os/src/trust-policy.mjs'
 
@@ -19,6 +21,111 @@ const second = sign('second', { ...artifact, builderKey: 'second' })
 const host = { verifyBuilder: proof => verify(proof.builderKey, proof) }
 const cached = { ...artifact, attestations: [first, second] }
 const check = evaluateArtifactTrust
+
+const baseUrl = 'https://cache.example/cas'
+const wasm = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)
+function signedOutput(binary) {
+  const binding = { drvHash: artifact.drvHash, outputSha256: createHash('sha256').update(binary).digest('hex') }
+  return { ...binding, attestations: ['first', 'second'].map(builderKey => sign(builderKey, { ...binding, builderKey })) }
+}
+
+test('immutable CAS fetches raw bytes by digest and preserves verified package audit obligations', async () => {
+  const pkg = signedOutput(wasm)
+  const options = {
+    baseUrl: baseUrl + '/', maxBytes: wasm.length, trustContext: host,
+    fetchFn(url, { method }) {
+      assert.equal(method, 'GET')
+      assert.equal(url, `${baseUrl}/sha256-${pkg.outputSha256}`)
+      return new Response(ReadableStream.from([wasm.subarray(0, 3), wasm.subarray(3)]))
+    },
+  }
+  assert.deepEqual(await fetchImmutableCasBinary(`cas:sha256-${pkg.outputSha256}`, options), wasm)
+  assert.deepEqual(await fetchVerifiedPackageBinary(pkg, options), {
+    bytes: wasm, trust: { accepted: true, auditRequired: false },
+  })
+  const trustContext = { ...host, policy: 'optimistic-audit', sandboxedAbi: 'wasi-proc-v3' }
+  const verified = await fetchVerifiedPackageBinary(pkg, { ...options, trustContext })
+  assert.deepEqual(verified.trust, check(pkg, trustContext))
+  assert.equal(verified.trust.auditRequired, true)
+})
+
+test('verified package trust must precede every network request', async () => {
+  const pkg = signedOutput(wasm)
+  let requests = 0
+  const fetchFn = () => { requests++; return new Response(wasm) }
+  for (const [trustContext, reason] of [
+    [{ policy: 'local-only', origin: 'local', localBuild: pkg }, 'local-build-required'],
+    [{ ...host, revokedBuilders: ['first'] }, 'revoked-builder'],
+    [{ ...host, verifiedChallenges: [pkg] }, 'verified-fault'],
+    [{ ...host, policy: { mode: DEFAULT_TRUST_POLICY, k: 3 } }, 'insufficient-builders'],
+    [{}, 'unverified-builder'],
+  ]) {
+    await assert.rejects(fetchVerifiedPackageBinary(pkg, { baseUrl, fetchFn, trustContext }),
+      { message: `ARTIFACT_TRUST_REJECTED:${reason}` }, 'untrusted packages must be refused')
+    assert.equal(requests, 0, 'untrusted packages must never reach the network')
+  }
+})
+
+test('verified packages recheck revocations received during download', async () => {
+  const pkg = signedOutput(wasm)
+  const trustContext = { ...host, revokedBuilders: [] }
+  const fetchFn = () => {
+    trustContext.revokedBuilders.push('first')
+    return new Response(wasm)
+  }
+  await assert.rejects(fetchVerifiedPackageBinary(pkg, { baseUrl, fetchFn, trustContext }),
+    /ARTIFACT_TRUST_REJECTED:revoked-builder/, 'revoked packages must not be returned')
+})
+
+test('verified packages require exact raw digest and valid Wasm', async () => {
+  const tampered = wasm.slice()
+  tampered[0] ^= 1
+  const options = { baseUrl, trustContext: host, fetchFn: () => new Response(tampered) }
+  await assert.rejects(fetchVerifiedPackageBinary(signedOutput(wasm), options),
+    { message: 'CAS_DIGEST_MISMATCH' }, 'check the digest before Wasm validation')
+  await assert.rejects(fetchVerifiedPackageBinary(signedOutput(tampered), options),
+    { message: 'INVALID_WASM_BINARY' }, 'a signed digest cannot authorize invalid Wasm')
+})
+
+test('immutable CAS rejects malformed refs and bounds declared and streamed bytes', async () => {
+  const { outputSha256: hex } = signedOutput(wasm)
+  const noFetch = { baseUrl, fetchFn: () => assert.fail('invalid requests must not fetch') }
+  for (const ref of [null, [hex], hex.toUpperCase(), `sha256-${hex}`, `cas:sha256-${hex}/path`, hex.slice(1)]) {
+    await assert.rejects(fetchImmutableCasBinary(ref, noFetch), /INVALID_CAS_REF/)
+  }
+  for (const maxBytes of [-1, 1.5, NaN, Infinity]) {
+    await assert.rejects(fetchImmutableCasBinary(hex, { ...noFetch, maxBytes }), /CAS_LIMIT_INVALID/)
+  }
+  await assert.rejects(fetchImmutableCasBinary(hex, { baseUrl, fetchFn: () => new Response(wasm, { status: 404 }) }), /CAS_HTTP_404/)
+  const declared = () => new Response(wasm, { headers: { 'content-length': String(32 * 1024 * 1024 + 1) } })
+  await assert.rejects(fetchImmutableCasBinary(hex, { baseUrl, fetchFn: declared }), /CAS_TOO_LARGE/)
+  let cancelled = false
+  const fetchFn = () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(wasm.slice(0, 4))
+      controller.enqueue(wasm.slice(4))
+      controller.enqueue(Uint8Array.of(0))
+      controller.close()
+    },
+    cancel() { cancelled = true },
+  }), { headers: { 'content-length': '4' } })
+  await assert.rejects(fetchVerifiedPackageBinary(signedOutput(wasm), { baseUrl, fetchFn, trustContext: host, maxBytes: 7 }),
+    /CAS_TOO_LARGE/, 'streamed bytes must stay bounded')
+  assert.equal(cancelled, true)
+})
+
+test('default WASI jet registry respects explicit and environment opt-outs', async () => {
+  const prior = process.env.CHRONOLOG_WASI_JET
+  try {
+    delete process.env.CHRONOLOG_WASI_JET
+    assert.equal(await createDefaultJetRegistry({ enabled: false }), null)
+    process.env.CHRONOLOG_WASI_JET = '0'
+    assert.equal(await createDefaultJetRegistry({ enabled: true }), null)
+  } finally {
+    if (prior === undefined) delete process.env.CHRONOLOG_WASI_JET
+    else process.env.CHRONOLOG_WASI_JET = prior
+  }
+})
 
 test('workspace policies default to two builders and reject invalid configuration', () => {
   assert.equal(DEFAULT_TRUST_POLICY, 'reproducible-quorum')
