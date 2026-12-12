@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: MIT
+// Serialized into the child before application scripts run. Each document has a
+// new MessagePort, including navigation within the upstream puzzle collection.
+export function installDesktopBridge() {
+  let config
+  try { config = JSON.parse(window.name) } catch { return }
+  if (parent === window || config?.protocol !== 'chronolog-desktop/1' ||
+      typeof config.branch !== 'string' || typeof config.origin !== 'string') return
+  function appearance(theme) {
+    if (theme === 'light' || theme === 'dark') {
+      document.documentElement.dataset.desktopTheme = theme
+      document.documentElement.style.colorScheme = theme
+    }
+  }
+  appearance(config.theme)
+  const channel = new MessageChannel()
+  const port = channel.port1
+  const send = (message, transfer = []) => port.postMessage(message, transfer)
+  let adapter, running = false, dirty = false, restoring = false
+  let timer, revision = 0, composing = false
+  const pointers = new Set()
+  // Framework signals delimit possible edits. The adapter decides which
+  // observable facts matter, so blinking cursors need not prevent a rest.
+  async function rest() {
+    if (!adapter.observe) return null
+    let previous
+    for (let i = 0; i < 16; i++) {
+      if (pointers.size || composing) throw Error('Finish the current interaction first.')
+      const value = await adapter.observe()
+      if (typeof value !== 'string') throw Error('The app did not supply a stable observation.')
+      if (value === previous) {
+        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+        return Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, '0')).join('')
+      }
+      previous = value
+      await new Promise(resolve => setTimeout(resolve, 55))
+    }
+    throw Error('The application is still changing.')
+  }
+  function description() {
+    const info = adapter.describe?.() || {}
+    const command = JSON.stringify(info.command ?? null)
+    return {
+      summary: String(info.summary || '').slice(0,120),
+      scope: String(info.scope || '').slice(0,160),
+      command: command.length <= 2048 ? JSON.parse(command) : null,
+      executable: Array.isArray(info.command) && !!adapter.perform && !!adapter.observe,
+    }
+  }
+  function changed() {
+    if (!adapter || adapter.manual || restoring) return
+    revision++
+    dirty = true
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      if (dirty && !running) send({ type: 'changed' })
+    }, 150)
+  }
+  window.chronologDesktop = Object.freeze({
+    connected: true,
+    branchId: config.branch,
+    changed,
+    register(api) {
+      if (adapter || typeof api.save !== 'function' || typeof api.restore !== 'function')
+        throw Error('Invalid or duplicate checkpoint adapter')
+      adapter = api
+      send({ type: 'ready', manual: !!api.manual, mode: api.mode || 'state' })
+    },
+  })
+  port.onmessage = async ({ data }) => {
+    const { id, type, bytes } = data
+    if (type === 'appearance') return appearance(data.theme)
+    if (!adapter || running || !['save', 'restore', 'perform'].includes(type)) {
+      send({ id, error: 'The application is busy.' })
+      return
+    }
+    running = true
+    clearTimeout(timer)
+    dirty = false
+    try {
+      if (type !== 'save') {
+        restoring = true
+        if (type === 'restore') await adapter.restore(bytes)
+        else {
+          if (!adapter.perform || !adapter.observe) throw Error('No action interpreter.')
+          await adapter.perform(data.command)
+        }
+        const observed = await rest()
+        if (data.expected && data.expected !== observed) throw Error('Replay produced a different result.')
+        send({ id, restored: true, ...(observed && {observed}) })
+      } else {
+        const before = revision
+        const observed = await rest()
+        const value = await adapter.save()
+        if (adapter.observe && before !== revision) throw Error('Waiting for the next settled change.')
+        if (!(value instanceof Uint8Array) || !value.length || value.length > 32 * 1024 * 1024)
+          throw Error('Expected a nonempty checkpoint of at most 32 MiB.')
+        // Never detach a guest heap or transfer memory outside the returned view.
+        const payload = new Uint8Array(value)
+        const label = String(adapter.label?.() || document.title).slice(0, 100)
+        send({ id, label, bytes: payload, ...((adapter.describe || observed) && {action: {...description(), observed}}) }, [payload.buffer])
+      }
+    } catch (error) {
+      send({ id, error: String(error.message || error).slice(0, 180) })
+    } finally {
+      running = restoring = false
+      if (dirty) changed()
+    }
+  }
+  parent.postMessage({
+    protocol: config.protocol, token: config.token, path: location.pathname,
+  }, config.origin, [channel.port2])
+  addEventListener('pointerdown', e => { pointers.add(e.pointerId); send({type: 'focus'}) }, true)
+  for (const event of ['pointerup','pointercancel','lostpointercapture']) {
+    addEventListener(event, e => pointers.delete(e.pointerId), true)
+  }
+  addEventListener('compositionstart', () => { composing = true }, true)
+  addEventListener('compositionend', () => { composing = false }, true)
+  addEventListener('blur', () => { pointers.clear(); composing = false })
+  addEventListener('pagehide', () => {
+    clearTimeout(timer)
+    port.close()
+  }, { once: true })
+}

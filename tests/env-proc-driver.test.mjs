@@ -98,3 +98,25 @@ test('hosts without push can still request bounded polling and stop it', async t
   await advance(250)
   assert.equal(driver.stats().ticks, 2)
 })
+
+test('a refused watch remains due on the next scan, an uncertain delivery is not blindly repeated', async () => {
+  for (const ambiguous of [false, true]) {
+    let version = 1
+    let attempts = 0
+    const driver = createProcTreeDriver({
+      async query(topic) { return topic === 'vfs' ? { version } : { procs: {} } },
+      async submit({ updates }) {
+        assert.equal(updates[0].input.arguments.kind, 'watch')
+        attempts++
+        if (ambiguous && attempts === 1) throw Error('reply lost')
+        return { accepted: attempts > 1, outcomes: [{ reason: 'busy' }] }
+      },
+    }, { watches: [{ topic: 'vfs', prefix: '/shared', pid: 'indexer' }] })
+    await driver.tick()
+    version++
+    await assert.rejects(driver.tick(), ambiguous ? /reply lost/ : /PROC_TREE_REFUSED:busy/)
+    await driver.tick()
+    await driver.tick()
+    assert.equal(attempts, ambiguous ? 1 : 2, 'watch retry must depend on definite refusal')
+  }
+})

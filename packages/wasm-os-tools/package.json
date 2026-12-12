@@ -24,6 +24,8 @@
     "artifacts/py.wasm",
     "artifacts/tree-sitter.wasm",
     "artifacts/wasm-tools.wasm",
-    "artifacts/tendril-build.wasm"
+    "artifacts/tendril-build.wasm",
+    "artifacts/wcc.wasm",
+    "artifacts/wcc.lib.zip"
   ]
 }

@@ -852,7 +852,14 @@ impl PiApp {
 
     fn draw(&mut self) {
         let (cols, rows) = dimensions();
-        let width = cols.max(20);
+        self.render(cols, rows);
+        let _ = io::stdout().write_all(self.frame_buf.as_bytes());
+        let _ = io::stdout().flush();
+    }
+
+    fn render(&mut self, cols: usize, rows: usize) {
+        // Some panes wrap immediately at the right edge, before the next CRLF.
+        let width = cols.saturating_sub(1);
         let body_rows = rows.saturating_sub(3).max(1);
 
         let mut rendered: Vec<(&'static str, String)> = Vec::new();
@@ -866,7 +873,7 @@ impl PiApp {
                 Tone::Error => ("\x1b[31m", "! "),
             };
             let pfx_len = prefix.chars().count();
-            let wrap_w = width.saturating_sub(pfx_len).max(8);
+            let wrap_w = width.saturating_sub(pfx_len).max(1);
             for (li, raw_line) in entry.text.split('\n').enumerate() {
                 let chars: Vec<char> = raw_line.chars().collect();
                 if chars.is_empty() {
@@ -876,7 +883,14 @@ impl PiApp {
                 let mut pos = 0;
                 let mut first = li == 0;
                 while pos < chars.len() {
-                    let end = (pos + wrap_w).min(chars.len());
+                    let mut end = (pos + wrap_w).min(chars.len());
+                    if matches!(entry.tone, Tone::System) && end < chars.len() {
+                        if let Some(space) = chars[pos..=end].iter().rposition(|&ch| ch == ' ') {
+                            if space > 0 {
+                                end = pos + space;
+                            }
+                        }
+                    }
                     let chunk: String = chars[pos..end].iter().collect();
                     let lead = if first {
                         prefix.to_owned()
@@ -885,6 +899,9 @@ impl PiApp {
                     };
                     rendered.push((color, format!("{lead}{chunk}")));
                     pos = end;
+                    if matches!(entry.tone, Tone::System) && chars.get(pos) == Some(&' ') {
+                        pos += 1;
+                    }
                     first = false;
                 }
             }
@@ -901,19 +918,10 @@ impl PiApp {
         self.frame_buf.push_str("\x1b[?25l\x1b[2J\x1b[H");
 
         // Header row (Row 1)
-        let header = format!(
-            " pi  model:{}  cwd:{}  {}x{} ",
-            self.model, self.cwd, cols, rows
-        );
+        let header = format!(" pi  model:{}  cwd:{}", self.model, self.cwd);
+        let size = format!("  {cols}x{rows} ");
         self.frame_buf.push_str("\x1b[7;32m");
-        for ch in header.chars().take(width) {
-            self.frame_buf.push(ch);
-        }
-        let pad = width.saturating_sub(header.chars().count());
-        for _ in 0..pad {
-            self.frame_buf.push(' ');
-        }
-        self.frame_buf.push_str("\x1b[0m\r\n");
+        push_bar(&mut self.frame_buf, &header, &size, width);
 
         // Transcript rows
         let slice = &rendered[start_idx..end_idx];
@@ -930,34 +938,41 @@ impl PiApp {
 
         // Status row
         self.frame_buf.push_str("\x1b[7m");
-        let st = format!(" {} ", self.status);
-        for ch in st.chars().take(width) {
-            self.frame_buf.push(if ch.is_control() { ' ' } else { ch });
-        }
-        let spad = width.saturating_sub(st.chars().count());
-        for _ in 0..spad {
-            self.frame_buf.push(' ');
-        }
-        self.frame_buf.push_str("\x1b[0m\r\n");
+        push_bar(&mut self.frame_buf, &format!(" {}", self.status), "", width);
 
         // Prompt input row (last row)
         let prompt = if self.pending_req_id.is_some() { "… " } else { "pi> " };
         let plen = prompt.chars().count();
-        let avail = width.saturating_sub(plen + 1).max(4);
+        let avail = width.saturating_sub(plen);
         let vis_start = self.cursor.saturating_sub(avail);
         let vis_end = (vis_start + avail).min(self.input.len());
         self.frame_buf.push_str("\x1b[1;32m");
-        self.frame_buf.push_str(prompt);
+        self.frame_buf.extend(prompt.chars().take(width));
         self.frame_buf.push_str("\x1b[0m");
         for &ch in &self.input[vis_start..vis_end] {
             self.frame_buf.push(ch);
         }
 
-        let cur_col = (plen + (self.cursor - vis_start) + 1).min(width);
+        let cur_col = (plen + (self.cursor - vis_start) + 1).min(cols);
         let _ = write!(self.frame_buf, "\x1b[{};{}H\x1b[?25h", rows, cur_col);
-        let _ = io::stdout().write_all(self.frame_buf.as_bytes());
-        let _ = io::stdout().flush();
     }
+}
+
+fn push_bar(frame: &mut String, text: &str, suffix: &str, width: usize) {
+    let room = width.saturating_sub(suffix.len()); // ASCII size label
+    let mut chars = text.chars().peekable();
+    for i in 0..room {
+        let ch = chars.next().unwrap_or(' ');
+        frame.push(if i + 1 == room && chars.peek().is_some() {
+            '…'
+        } else if ch.is_control() {
+            ' '
+        } else {
+            ch
+        });
+    }
+    frame.extend(suffix.chars().take(width));
+    frame.push_str("\x1b[0m\r\n");
 }
 
 fn grep_walk(path: &Path, needle: &str, hits: &mut Vec<String>, depth: usize) {
@@ -1192,4 +1207,55 @@ fn main() {
     app.clear_llm_request();
     print!("\x1b[?25h\x1b[?1049l");
     let _ = io::stdout().flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn visible(line: &str) -> String {
+        let mut chars = line.chars();
+        let mut text = String::new();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                assert_eq!(chars.next(), Some('['));
+                chars.find(|c| ('@'..='~').contains(c)).unwrap();
+            } else {
+                text.push(c);
+            }
+        }
+        text
+    }
+
+    #[test]
+    fn welcome_fits_split_panes_without_triggering_autowrap() {
+        let mut app = PiApp::new(DEFAULT_MODEL.into(), "/mnt/shared".into());
+        for cols in [40, 60, 72, 80, 120] {
+            app.render(cols, 24);
+            let lines: Vec<_> = app.frame_buf.split("\r\n").map(visible).collect();
+            assert_eq!(lines.len(), 24);
+            for line in &lines {
+                assert!(line.chars().count() < cols, "{cols} cols: {line:?}");
+            }
+            assert!(lines[0].contains(&format!("{cols}x24")));
+            assert!(lines[1].starts_with("• pi · POSIX coding agent"));
+            assert!(lines.iter().any(|line| line.contains("notes.txt")));
+            assert!(lines[22].contains("Ready · type a prompt or /help"));
+        }
+    }
+
+    #[test]
+    fn long_status_and_header_are_clipped_on_resize() {
+        let mut app = PiApp::new("model".repeat(40), "/mnt/shared".into());
+        app.status = "Thinking… ".repeat(20);
+        for cols in [120, 80, 72, 60, 40] {
+            app.render(cols, 12);
+            let lines: Vec<_> = app.frame_buf.split("\r\n").map(visible).collect();
+            for row in [0, 10] {
+                assert_eq!(lines[row].chars().count(), cols - 1);
+                assert!(lines[row].contains('…'));
+            }
+            assert!(lines[0].ends_with(&format!("{cols}x12 ")));
+        }
+    }
 }

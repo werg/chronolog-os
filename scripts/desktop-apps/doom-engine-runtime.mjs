@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Appended to the pinned, self-contained Emscripten module by the engine build.
+export const width = 320
+export const height = 200
+export const ticRate = 35
+
+function validInteger(value, minimum, maximum, field) {
+  if (!Number.isInteger(value) || value < minimum || value > maximum) {
+    throw new RangeError(`${field} must be an integer from ${minimum} through ${maximum}`)
+  }
+  return value
+}
+
+function checkFreedoom(wad, map) {
+  if (!(wad instanceof Uint8Array) || wad.length < 12 || String.fromCharCode(...wad.subarray(0, 4)) !== 'IWAD') {
+    throw new Error('Expected the Freedoom Phase 2 IWAD')
+  }
+  const header = new DataView(wad.buffer, wad.byteOffset, wad.byteLength)
+  const count = header.getUint32(4, true)
+  const directory = header.getUint32(8, true)
+  if (directory < 12 || directory + count * 16 > wad.length) throw new Error('Invalid WAD directory')
+  let freedoom = false, level = false
+  const requested = 'MAP' + String(map).padStart(2, '0')
+  for (let i = 0; i < count; i++) {
+    const offset = directory + i * 16
+    const name = String.fromCharCode(...wad.subarray(offset + 8, offset + 16)).replace(/\0.*$/, '')
+    if (header.getUint32(offset, true) + header.getUint32(offset + 4, true) > wad.length) {
+      throw new Error('Invalid WAD lump bounds')
+    }
+    if (name === 'FREEDOOM') freedoom = true
+    if (name === requested) level = true
+  }
+  if (!freedoom || !level) throw new Error(`The Freedoom WAD must contain ${requested}`)
+}
+
+function command(input) {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Expected a player input')
+  const forward = validInteger(input.forward ?? 0, -50, 50, 'forward')
+  const side = validInteger(input.side ?? 0, -40, 40, 'side')
+  const turn = validInteger(input.turn ?? 0, -32768, 32767, 'turn')
+  const weapon = validInteger(input.weapon ?? 0, 0, 8, 'weapon')
+  if ([input.fire, input.use].some(value => value !== undefined && typeof value !== 'boolean')) {
+    throw new TypeError('fire and use must be booleans')
+  }
+  let buttons = (input.fire ? 1 : 0) | (input.use ? 2 : 0)
+  if (weapon) buttons |= 4 | ((weapon - 1) << 3)
+  return [forward, side, turn, buttons]
+}
+
+export async function createEngine({ wad, seat = 0, episode = 1, map = 1, skill = 2 } = {}) {
+  validInteger(seat, 0, 1, 'seat')
+  validInteger(episode, 1, 1, 'episode')
+  validInteger(map, 1, 32, 'map')
+  validInteger(skill, 1, 5, 'skill')
+  if (wad instanceof ArrayBuffer) wad = new Uint8Array(wad)
+  checkFreedoom(wad, map)
+  const runtime = await createDoomModule({ print() {}, printErr() {} })
+  runtime.FS.writeFile('/freedoom2.wad', wad)
+  if (!runtime._chronolog_start(episode, map, skill, seat)) throw new Error('The map is missing one of its cooperative starts')
+  let tic = 0
+  function player(seatNumber) {
+    const offset = runtime._chronolog_player(seatNumber) / 4
+    const [x, y, z, angle, health, armor, weapon, ammo, alive, kills] = runtime.HEAP32.subarray(offset, offset + 10)
+    return { x: x / 65536, y: y / 65536, z: z / 65536, angle: angle >>> 0, health, armor, weapon, ammo, alive: !!alive, kills }
+  }
+  return {
+    get tic() { return tic },
+    width, height, ticRate,
+    tick({ inputs, render = true } = {}) {
+      if (!Array.isArray(inputs) || inputs.length !== 2) throw new TypeError('Each tic needs two inputs')
+      const first = command(inputs[0]), second = command(inputs[1])
+      tic = runtime._chronolog_tick(...first, ...second, render ? seat : -1)
+      return tic
+    },
+    frame() {
+      const offset = runtime._chronolog_frame()
+      const view = runtime.HEAPU8.subarray(offset, offset + width * height * 4)
+      return { width, height, rgba: new Uint8ClampedArray(view) }
+    },
+    stateDigest() {
+      return BigInt.asUintN(64, runtime._chronolog_digest()).toString(16).padStart(16, '0')
+    },
+    players() { return [player(0), player(1)] },
+  }
+}

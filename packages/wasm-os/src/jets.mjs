@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { detectHostJetAbi, JetRegistry, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
+import { ContentAddressedStore, MemoryBytesStore, putBlobDag, detectHostJetAbi, JetRegistry, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
 import { STARTER_PACKAGES } from './packages.mjs'
 
 const fileHashCache = new Map()
@@ -21,6 +21,20 @@ function cachedFileSha256(path) {
   if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.hash
   const hash = createHash('sha256').update(readFileSync(path)).digest('hex')
   fileHashCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, hash })
+  return hash
+}
+
+// A descriptor names the blob DAG root. For multi-chunk programs this
+// differs from both the raw file digest and any individual chunk hash.
+const programRoots = new Map()
+async function programRoot(path) {
+  if (!existsSync(path)) return null
+  const { mtimeMs, size } = statSync(path)
+  const hit = programRoots.get(path)
+  if (hit && hit.mtimeMs === mtimeMs && hit.size === size) return hit.hash
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const { hash } = await putBlobDag(cas, readFileSync(path), 'public')
+  programRoots.set(path, { mtimeMs, size, hash })
   return hash
 }
 
@@ -86,13 +100,13 @@ export async function createAutoJetRegistry({
       if (programHashes === undefined) {
         const hashes = new Set(parseEnvJetModules(process.env.CHRONOLOG_WASI_PROGRAMS))
         if (autoWasiShell !== false) {
-          const shellHash = cachedFileSha256(SHELL_WASM_PATH)
+          const shellHash = await programRoot(SHELL_WASM_PATH)
           if (shellHash) hashes.add(shellHash)
         }
         if (autoWasiTools !== false) {
           for (const spec of Object.values(STARTER_PACKAGES)) {
             if (spec?.wasmPath) {
-              const h = cachedFileSha256(spec.wasmPath)
+              const h = await programRoot(spec.wasmPath)
               if (h) hashes.add(h)
             }
           }

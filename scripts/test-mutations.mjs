@@ -14,7 +14,45 @@ const stagedTopic = 'packages/wasm-os/src/staged-topic.mjs'
 const services = 'packages/wasm-os/src/os-services-topic.mjs'
 const packageCheck = 'scripts/check-wasm-os-package.mjs'
 const hardening = 'tests/os-hardening.test.mjs'
+const posix = 'packages/wasm-os/src/posix/'
 const sites = [
+  ['tests/posix-spawn-fork-mmap.test.mjs', 'spawn actions, signal status, nonblocking wait and pipe endpoint lifetimes',
+    posix + 'process-ext.mjs', [
+      ["if (!reader.refs) fail('EPIPE')", '', 'last reader must close'],
+    ]],
+  ['tests/posix-spawn-fork-mmap.test.mjs', 'Asyncify rewinds both branches from the same fork, including locals, globals and CoW pages',
+    posix + 'fork-asyncify.mjs', [
+      ['memory: image.clone(), result: 0', 'memory: image.clone(), result: 1', 'child return from fork'],
+    ]],
+  ['tests/posix-spawn-fork-mmap.test.mjs', 'mmap faults before mutation, lazily pages private data and commits only dirty shared pages to CAS',
+    posix + 'mmap.mjs', [
+      ['touched.some(p =>', 'touched.slice(0, 1).some(p =>', 'cross-page protection'],
+    ]],
+  ['tests/posix-pthreads-sockets.test.mjs', 'fuel quanta replay identical Asyncify stacks, memory and exact charge after a cold cut',
+    posix + 'pthreads.mjs', [
+      ['state.fuel++', 'state.fuel += 2', 'one charge per actual poll'],
+    ]],
+  ['tests/posix-pthreads-sockets.test.mjs', 'loopback datagrams preserve packet boundaries and deny external addresses',
+    posix + 'loopback-sockets.mjs', [
+      ["address?.host !== '127.0.0.1'", 'false', 'external bind denied'],
+    ]],
+  ['tests/posix-dlopen-router.test.mjs', 'real dylink.0 PIC relocates memory and functions, respects visibility and refcounts',
+    posix + 'dlopen.mjs', [
+      ['record.global && Object.hasOwn', 'Object.hasOwn', 'local symbols must stay private'],
+    ]],
+  ['tests/posix-dlopen-router.test.mjs', 'execution policy admits supported ELF64 and Wasm targets only',
+    posix + 'runtime-router.mjs', [
+      ["policy === 'wasm-only' &&", 'false &&', 'no kernel via wasm-only'],
+    ]],
+  ['tests/trust-policy.test.mjs', 'quorum requires distinct authenticated builders on one derivation and output',
+    'packages/wasm-os/src/trust-policy.mjs', [
+      ['signers.size < (k ?? 1)', 'signers.size < 1', 'one signer cannot satisfy quorum'],
+      ['verifyBuilder?.(proof, binding) !== true', '!verifyBuilder?.(proof, binding)', 'builder must be explicitly verified'],
+    ]],
+  ['tests/wasi-porter-abi.test.mjs', 'wasi-proc-v3 requires both exports and rejects unknown host capabilities',
+    'scripts/validate-wasi-abi.mjs', [
+      ["kind !== 'function' || !permitted", "kind !== 'function'", 'unexpected host import must fail'],
+    ]],
   ['tests/native-replay.test.mjs', 'cold replay preserves bytes, work and ordered cuts, seed 7', host, [
     ['transition.initialFuel - fuel.value)', 'transition.initialFuel - fuel.value + 1n)', 'exact transition charge'],
     ['machineStats.transitions++', 'machineStats.transitions += 2', 'one transition per cut'],
@@ -41,6 +79,10 @@ const sites = [
       const expected = ['logId', 'definition'].includes(field) ? field : 'output.' + field
       return ['receipt.payload.' + field + ' !== ' + expected, 'false', 'mismatched ' + field]
     }),
+  ]],
+  ['tests/env-proc-driver.test.mjs', 'a refused watch remains due on the next scan, an uncertain delivery is not blindly repeated', scheduler, [
+    ['error instanceof ProcRefused', 'false', 'watch retry must depend on definite refusal'],
+    ['error instanceof ProcRefused', 'true', 'watch retry must depend on definite refusal'],
   ]],
   ['tests/proc-schedule.test.mjs', 'only runnable work is scheduled at an exact clock boundary', scheduler, [
     ['if (p.httpRequest) continue', '', 'runnable set'],
@@ -88,7 +130,7 @@ await verifyMutations({
   inputs: ['experiments/linux-reentry', 'packages/wasm-os/src',
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
-    'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
+    'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
   sites,
-  expected: 37,
+  expected: 49,
 })

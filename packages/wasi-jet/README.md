@@ -13,6 +13,18 @@ cas:sha256- prefix. Use `enableAutoJets({ auditSampleRate: 1 })` on a host with
 the runWithEngine version of wasi-proc-v3. Inspect registry.diagnostics() for
 audits, quarantines and divergences. Trust only locally installed jet modules.
 
+For the Tendriller Node agent, set `CHRONOLOG_WASI_JET` to the absolute path
+of this package’s `index.mjs`. Use the same `CHRONOLOG_WASI_PROGRAMS` list.
+Each entry identifies the **blob DAG root** stored in `descriptor.program`.
+Hashing a multi-chunk Wasm file directly gives a different value. Read the
+reference from the installed program and strip the `cas:sha256-` prefix.
+After this explicit opt-in, the Tendriller agent and portable page builder
+default to `CHRONOLOG_JET_AUDIT_RATE=0`. They trust the local engine and skip
+the portable comparison. Metering and host checks still run. Set the rate
+to 1 to compare every call when qualifying an engine, or 0.01 to sample 1%.
+The setting applies across the process. Leave the jet unconfigured on an
+independent verifier.
+
 Each call instantiates fresh guest memory. A process-local FIFO retains up to
 16 compiled modules by the SHA-256 of their instrumented bytes. The adapter
 uses Chronolog's fuel and depth globals and the existing synchronous WASI and
