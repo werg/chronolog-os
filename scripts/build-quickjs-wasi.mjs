@@ -14,7 +14,7 @@ const OUT_WASM = join(ROOT, 'packages/wasm-os-tools/artifacts/js.wasm')
 const tmp = join(CACHE_DIR, 'js.wasm')
 const ZIG = process.env.ZIG || (existsSync(`${process.env.HOME}/.local/bin/zig`) ? `${process.env.HOME}/.local/bin/zig` : 'zig')
 const check = process.argv.includes('--check')
-if (execFileSync(ZIG, ['version'], { encoding: 'utf8' }).trim() !== '0.14.1') throw new Error('Expected Zig 0.14.1')
+if (!/^0\.14\.[01]$/u.test(execFileSync(ZIG, ['version'], { encoding: 'utf8' }).trim())) throw new Error('Expected Zig 0.14.x')
 
 mkdirSync(CACHE_DIR, { recursive: true })
 const archive = join(CACHE_DIR, QJS_VERSION + '.tar.gz')
@@ -35,6 +35,7 @@ const args = [
   '-Os',
   '-s',
   '-fno-exceptions',
+  '-Wl,-z,stack-size=2097152',
   '-D_GNU_SOURCE',
   `-DCONFIG_VERSION="${QJS_VERSION}"`,
   '-I', CACHE_DIR,
