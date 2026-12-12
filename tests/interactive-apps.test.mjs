@@ -526,3 +526,69 @@ test('python3 -i interactive REPL preserves scope, recovers from errors and exit
   assert.match(output.stdout, /100/u)
   assert.match(output.stderr, /ZeroDivisionError/u)
 })
+
+test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes, and forks', { timeout: 120_000 }, async t => {
+  const g = await openGuests(t, [['pi', readInteractiveAppProgram('pi')]])
+  const started = await g.spawn('pi', 'pi', ['pi', '/mnt/shared'], tty)
+  assert.equal(started.status, 'waiting')
+  assert.match(plain(started.stdout), /pi\s+model:lfm3-1\.7b/u)
+
+  // Prompt emits a standard OpenAI Chat Completions virtual HTTP frame
+  const asked = await g.send('pi', 'stdin', 'create /mnt/shared/hello.txt\r')
+  assert.equal(asked.frame?.format, 'chronolog-virtual-http/v1')
+  assert.equal(asked.frame?.request?.method, 'POST')
+  assert.equal(asked.frame?.request?.url, 'http://llm.local/v1/chat/completions')
+  assert.equal(asked.frame?.request?.body?.model, 'lfm3-1.7b')
+  assert.ok(Array.isArray(asked.frame?.request?.body?.tools))
+  const reqId1 = asked.frame.request.id
+
+  // Deliver an OpenAI tool_call response -> pi writes /mnt/shared/hello.txt and emits turn 2!
+  const toolResp = {
+    type: 'http_response',
+    id: reqId1,
+    status: 200,
+    body: JSON.stringify({
+      id: 'chatcmpl-1',
+      choices: [{
+        index: 0,
+        message: {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{
+            id: 'call_write_1',
+            type: 'function',
+            function: { name: 'write', arguments: JSON.stringify({ path: '/mnt/shared/hello.txt', content: 'Hello from pi.rs!\n' }) },
+          }],
+        },
+      }],
+    }),
+  }
+  const afterTool = await g.send('pi', 'message', JSON.stringify(toolResp), 'vfs')
+  assert.equal((await g.file('/shared/hello.txt')).text, 'Hello from pi.rs!\n')
+  assert.equal(afterTool.frame?.format, 'chronolog-virtual-http/v1')
+  assert.ok(afterTool.frame?.request?.id && afterTool.frame.request.id !== reqId1)
+  const msgs2 = afterTool.frame.request.body.messages
+  assert.equal(msgs2.at(-1)?.role, 'tool')
+  assert.match(msgs2.at(-1)?.content, /wrote 18 bytes/u)
+
+  // Deliver final assistant message -> pi clears pending request and logs session JSONL
+  const finalResp = {
+    type: 'http_response',
+    id: afterTool.frame.request.id,
+    status: 200,
+    body: JSON.stringify({
+      id: 'chatcmpl-2',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'Created /mnt/shared/hello.txt.' } }],
+    }),
+  }
+  const done = await g.send('pi', 'message', JSON.stringify(finalResp), 'vfs')
+  assert.equal(done.frame?.request, null)
+  assert.match(plain(done.stdoutDelta), /Created \/mnt\/shared\/hello\.txt\./u)
+  assert.match((await g.file('/shared/.pi/session.jsonl')).text, /Created \/mnt\/shared\/hello\.txt/u)
+
+  // Resize + O(1) CoW fork + clean Ctrl+Q exit
+  assert.match(plain((await g.resize('pi', 110, 32)).stdoutDelta), /110x32/u)
+  await g.fork('pi', 'pi-branch')
+  assert.equal((await g.send('pi-branch', 'stdin', '\x11')).exitCode, 0)
+  assert.equal((await g.send('pi', 'stdin', '\x11')).exitCode, 0)
+})

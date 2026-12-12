@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 
 const root = resolve(import.meta.dirname, '..')
 const tools = ['fd', 'jq', 'js', 'py', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools']
-const apps = ['calc-grid', 'canvas-diagram', 'canvas-paint', 'chip8', 'data-explorer', 'kilo', 'life-sim', 'tui-edit', 'tui-repl']
+const apps = ['calc-grid', 'canvas-diagram', 'canvas-paint', 'chip8', 'data-explorer', 'kilo', 'life-sim', 'pi', 'tui-edit', 'tui-repl']
 const packageArtifacts = {
   'wasm-os': ['chronolog-shell.wasm'],
   'wasm-os-tools': tools.map(name => `${name}.wasm`),

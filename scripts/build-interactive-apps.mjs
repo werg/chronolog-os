@@ -25,6 +25,7 @@ const APPS = [
   { name: 'calc-grid', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
   { name: 'canvas-diagram', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
   { name: 'chip8', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
+  { name: 'pi', maxMemoryBytes: 8 * 1024 * 1024, stackMemoryBytes: 512 * 1024 },
 ]
 
 if (!values.prebuilt) execFileSync('cargo', [

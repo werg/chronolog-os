@@ -85,6 +85,13 @@ export const INTERACTIVE_APPS = Object.freeze({
     manifestPath: appArtifact('chip8.continuation.json'),
     description: 'Deterministic CHIP-8 emulator',
   }),
+  'pi': Object.freeze({
+    name: 'pi',
+    kind: 'tui',
+    wasmPath: appArtifact('pi.continuation.wasm'),
+    manifestPath: appArtifact('pi.continuation.json'),
+    description: 'Minimalist POSIX coding agent TUI with virtual OpenAI LLM bridge',
+  }),
 })
 
 /** Load a pre-instrumented Asyncify continuation program (`tui-repl` | `canvas-paint`) with zero binaryen at runtime. */
