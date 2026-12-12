@@ -97,8 +97,8 @@ test('auto discovery registers the starter shell and an explicitly selected WASI
   skip: !existsSync(native) && 'Run npm run build --prefix packages/wasi-jet first',
 }, async () => {
   const { createAutoJetRegistry } = await import('../packages/wasm-os/src/jets.mjs')
-  const { createHash } = await import('node:crypto')
-  const shellHash = createHash('sha256').update(readFileSync(SHELL_WASM_PATH)).digest('hex')
+  const cas = new k.ContentAddressedStore({ store: new k.MemoryBytesStore() })
+  const { hash: shellHash } = await k.putBlobDag(cas, readFileSync(SHELL_WASM_PATH), 'public')
   const explicitHash = 'f'.repeat(64)
   const automatic = await createAutoJetRegistry()
   assert.deepEqual(automatic.errors, [])

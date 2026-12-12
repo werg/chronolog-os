@@ -412,6 +412,13 @@ export async function bindProcTree(app, {
   return { topic, domain, programRef: firstProgramRef, descriptorRef: firstDescriptorRef, descriptors, programs: byName }
 }
 
+class ProcRefused extends Error {}
+
+function submissionError(refused, reason) {
+  const ErrorType = refused ? ProcRefused : Error
+  return new ErrorType(`PROC_TREE_REFUSED:${reason ?? 'refused'}`)
+}
+
 async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = null, input, attest = true }) {
   const updates = [
     { topic, input },
@@ -419,18 +426,18 @@ async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = n
   ]
   if (typeof app.sync !== 'function') {
     const preview = await app.submit({ updates })
-    if (!preview.accepted) throw new Error(`PROC_TREE_REFUSED:${preview.outcomes?.[0]?.reason ?? 'refused'}`)
+    if (!preview.accepted) throw submissionError(preview.accepted === false, preview.outcomes?.[0]?.reason)
     return { outcome: 'accepted', preview }
   }
   const op = await app.submit({ domain, attest, updates })
   if (attest === 'deferred') {
     await app.sync()
     const done = await op.finalized()
-    if (done.outcome !== 'accepted') throw new Error(`PROC_TREE_REFUSED:${done.rejectionCode ?? 'refused'}`)
+    if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', done.rejectionCode)
     return done
   }
   const done = await op.materialized()
-  if (done.outcome !== 'accepted') throw new Error(`PROC_TREE_REFUSED:${done.rejectionCode ?? 'refused'}`)
+  if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', done.rejectionCode)
   await app.sync()
   return done
 }
@@ -738,14 +745,23 @@ export function createProcTreeDriver(app, {
         : JSON.stringify(await app.query(w.topic, { query: 'treeRoot', arguments: {} }).catch(() =>
             app.query(w.topic, null).catch(() => null)))
       if (watchDigests.has(key) && watchDigests.get(key) !== digest) {
+        const previous = watchDigests.get(key)
         watchDigests.set(key, digest)
-        await deliverToProc(app, {
-          topic, domain, pid: w.pid,
-          kind: 'watch',
-          data: JSON.stringify({ type: 'watch', topic: w.topic, prefix: w.prefix ?? '/' }),
-          attest,
-          returnProc: false,
-        })
+        try {
+          await deliverToProc(app, {
+            topic, domain, pid: w.pid,
+            kind: 'watch',
+            data: JSON.stringify({ type: 'watch', topic: w.topic, prefix: w.prefix ?? '/' }),
+            attest,
+            returnProc: false,
+          })
+        } catch (error) {
+          // A refused enqueue consumed no watch. Revisit it on the next scan.
+          // A transport failure may have happened after the message landed.
+          if (error instanceof ProcRefused) watchDigests.set(key, previous)
+          dirtyWatchTopics = null
+          throw error
+        }
       } else {
         watchDigests.set(key, digest)
       }

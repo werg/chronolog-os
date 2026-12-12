@@ -8,11 +8,11 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = resolve(import.meta.dirname, '..')
-const tools = ['fd', 'jq', 'js', 'py', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools']
+const tools = ['fd', 'jq', 'js', 'py', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc']
 const apps = ['calc-grid', 'canvas-diagram', 'canvas-paint', 'chip8', 'data-explorer', 'kilo', 'life-sim', 'pi', 'tui-edit', 'tui-repl']
 const packageArtifacts = {
   'wasm-os': ['chronolog-shell.wasm'],
-  'wasm-os-tools': tools.map(name => `${name}.wasm`),
+  'wasm-os-tools': [...tools.map(name => `${name}.wasm`), 'wcc.lib.zip'],
   'wasm-os-apps': apps.flatMap(name => [`${name}.continuation.json`, `${name}.continuation.wasm`]),
 }
 
@@ -47,7 +47,7 @@ function checkPackages() {
       const files = packageArtifacts[pack.name.replace('@chronolog/', '')]
       assert.deepEqual(pack.files.filter(f => f.path.startsWith('artifacts/')).map(f => f.path).sort(),
         files.map(file => `artifacts/${file}`).sort(), pack.name)
-      assert.ok(!pack.files.some(f => /specialty|\.node$|\.lib\.zip$/u.test(f.path)))
+      assert.ok(!pack.files.some(f => /specialty|\.node$|(?<!\/wcc)\.lib\.zip$/u.test(f.path)))
       if (pack.name === '@chronolog/wasm-os') assert.ok(pack.unpackedSize < 2 * 1024 * 1024, 'core tarball must stay below 2 MiB unpacked')
       for (const file of files) if (file.endsWith('.wasm')) {
         const bytes = execFileSync('tar', ['-xOzf', join(cwd, pack.filename), `package/artifacts/${file}`], { maxBuffer: 32 * 1024 * 1024 })

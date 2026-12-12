@@ -77,7 +77,7 @@
           '';
           installPhase = ''
             mkdir -p "$out/share/chronolog" "$out/interactive"
-            cp packages/wasm-os/target/wasm32-wasip1/release/{calc-grid,canvas-diagram,canvas-paint,chip8,data-explorer,kilo,life-sim,tui-edit,tui-repl}.wasm "$out/interactive/"
+            cp packages/wasm-os/target/wasm32-wasip1/release/{calc-grid,canvas-diagram,canvas-paint,chip8,data-explorer,kilo,life-sim,pi,tui-edit,tui-repl}.wasm "$out/interactive/"
             cp packages/wasm-os/artifacts/*.wasm packages/wasm-os-tools/artifacts/*.wasm "$out/"
             cp packages/wasm-os/Cargo.lock flake.lock rust-toolchain.toml "$out/share/chronolog/"
             for crate in chronolog-shell chronolog-wat; do
@@ -87,6 +87,10 @@
           '';
         };
     in {
+      lib.mkWasiChronologPkg = import ./lib/mkWasiChronologPkg.nix;
+      legacyPackages = forEach (system: {
+        wasi = import ./packages/wasi-ports { pkgs = forSystem system; };
+      });
       packages = forEach (system: {
         default = build system;
         specialty = import ./packages/specialty { pkgs = forSystem system; };
@@ -96,6 +100,11 @@
         wcc = import ./packages/specialty/wcc.nix { pkgs = forSystem system; };
         dot = import ./packages/specialty/dot.nix { pkgs = forSystem system; };
         wasm-tools = self.packages.${system}.default;
+        wasi-ports-manifest = (forSystem system).writeText "wasi-ports.json" (builtins.toJSON
+          (lib.mapAttrs (name: port: {
+            inherit (port) version buildSystem;
+            installable = ".#wasi.${name}";
+          }) self.legacyPackages.${system}.wasi));
       });
       checks = forEach (system: {
         inherit (self.packages.${system}) c-tools specialty dot cc wcc;

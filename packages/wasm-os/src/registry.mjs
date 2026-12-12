@@ -9,6 +9,7 @@ import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag, seedStandar
 import { ensurePackages } from './converge.mjs'
 import { installOsPackage } from './os.mjs'
 
+export { DEFAULT_TRUST_POLICY, TRUST_POLICIES, normalizeTrustPolicy, evaluateArtifactTrust } from './trust-policy.mjs'
 export const PACKAGE_REGISTRY_FORMAT = 'chronolog/registry'
 
 /**

@@ -214,7 +214,7 @@ export function isMachineRunModifying(simState, beforeState = null, { session = 
  * - `ephemeral`: `'never'` (default for heavy RV64 VMs), `'auto'` (simulate first and skip log
  *   write when proven non-modifying), or `'always'`.
  */
-export async function runOnMachine(app, { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, writes = [], domain = 'os', drive = 'vfs', operationId = null, attest = true, wait = true, ephemeral = 'never' }) {
+export async function runOnMachine(app, { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, writes = [], domain = 'os', drive = 'vfs', operationId = null, authorTimeMs = Date.now(), attest = true, wait = true, ephemeral = 'never' }) {
   const topic = machineTopic(name)
   const id = operationId ?? `vm.${globalThis.crypto.randomUUID()}`
   const command = {
@@ -231,7 +231,6 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
     ...[drive, ...writes].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
   ]
 
-  const authorTimeMs = Date.now()
   if (ephemeral === 'always' || (ephemeral === 'auto' && wait !== false && session === null && typeof app.simulate === 'function')) {
     const before = ephemeral === 'always' ? null : await app.query(topic, { query: 'accountCount' }).catch(() => null)
     const sim = await app.simulate({ updates, operationId: id, authorTimeMs })

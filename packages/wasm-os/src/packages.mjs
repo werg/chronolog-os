@@ -71,6 +71,13 @@ export const STARTER_PACKAGES = Object.freeze({
     wasmPath: toolArtifact('wasm-tools.wasm'),
     description: 'Compile WAT, print and validate core Wasm modules with Bytecode Alliance tooling',
   }),
+  wcc: Object.freeze({
+    name: 'wcc',
+    version: '0.1.0',
+    wasmPath: toolArtifact('wcc.wasm'),
+    libZipPath: toolArtifact('wcc.lib.zip'),
+    description: 'Self-hosted C99 to WebAssembly compiler with bundled libc sysroot (wcc.lib.zip)',
+  }),
   rg: Object.freeze({
     name: 'rg',
     version: '0.1.0',

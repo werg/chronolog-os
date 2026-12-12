@@ -11,6 +11,8 @@
 </p>
 
 <p align="center">
+  <a href="https://chronolog-os-demo-f4fg.tendriller.site/"><strong>Open the shared Desktop ↗</strong></a>
+  &nbsp;&bull;&nbsp;
   <a href="docs/GUIDE.md"><strong>Guide &rarr;</strong></a>
   &nbsp;&bull;&nbsp;
   <a href="docs/ARCHITECTURE.md"><strong>Architecture &rarr;</strong></a>
@@ -83,6 +85,11 @@ one instruction at a time.
 | [`packages/linux-image`](packages/linux-image) | Reproducible Linux 6.6.75 and Alpine 3.21 rootfs builds, `chronolog-execd`, and the guest `chronolog` command (`sql`, `query`, `utc`, `nscd`). |
 
 ## Documentation
+
+- [Nix-style content-addressed dev environment & attested Wasm builds](docs/NIX_DERIVATION_ARCHITECTURE.md) covers `npm`/`pip`/`cargo` FOD vendoring, in-sandbox C (`/pkg/wcc`) & WAT (`/pkg/wasm-tools`) compilation, opt-in native Rust and encrypted web publishers, and dynamic Room App publication.
+- [Replay and fork GUI interactions in Chronolog Desktop](docs/DESKTOP_APPS.md) with the built-in Fifteen demo, Qt Robot Arm, OpenSCAD, NetHack, Portable Puzzles, Piskel and Freedoom.
+- [Install Wasm apps and delegate execution to a peer](docs/EXECUTION_PROVIDERS.md) with a standalone Mandelbrot explorer.
+- [How shared interactions work](docs/SHARED_INTERACTIONS.md) covers provisional input, checkpoints, replay and direct peer sessions.
 
 - **[`docs/PROCESS_REDUCERS.md`](docs/PROCESS_REDUCERS.md)**: svelte Wasm OS (`os/<name>`), resumable Merkle-paged continuations (`proc/<id>`), O(1) CoW fork, unified `chronolog-tool/v1`, and RV64 compatibility VM (`vm/<name>`).
 - **[`docs/CPOSIX.md`](docs/CPOSIX.md)**: `cposix/v1` deterministic Chronolog-native POSIX semantics.

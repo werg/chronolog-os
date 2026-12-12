@@ -9,6 +9,8 @@ import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
 import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { pythonPackages, putPythonLibrary } from './python-libs.mjs'
+import { executionPolicy } from './posix/runtime-router.mjs'
+export { inspectBinaryFormat, resolveExecutionBackend, createUnifiedLauncher } from './posix/runtime-router.mjs'
 import { assertMount } from './converge.mjs'
 export { diffEnv, applyEnv } from './converge.mjs'
 import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.mjs'
@@ -305,6 +307,7 @@ export async function lockEnv(manifest, {
     throw new Error(`ENV_MANIFEST_INVALID:${manifest?.format}`)
   }
   if ((manifest.runtime ?? 'wasm-os') !== 'wasm-os') throw new Error('ENV_UNSUPPORTED_RUNTIME')
+  const execution = executionPolicy(manifest.executionBackend ?? manifest.policy?.env?.CHRONOLOG_EXECUTION_BACKEND)
   let resolveChannel = null
   const getResolveChannel = async () => {
     if (resolveChannel === null) {
@@ -426,6 +429,7 @@ export async function lockEnv(manifest, {
     }
   }
   const policy = { ...manifest.policy, ...(manifest.egress !== undefined ? { egress: manifest.egress } : {}) }
+  if (manifest.executionBackend !== undefined) policy.env = { ...policy.env, CHRONOLOG_EXECUTION_BACKEND: execution }
   if (Object.keys(modules).length) policy.env = { ...policy.env, CHRONOLOG_JS_MODULES: JSON.stringify(modules) }
   if (python.length) policy.env = { ...policy.env, PYTHONPATH: [...python, policy.env?.PYTHONPATH].filter(Boolean).join(':') }
   return {
