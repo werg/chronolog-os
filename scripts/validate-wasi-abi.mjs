@@ -25,7 +25,7 @@ export function validateWasiAbi(bytes, allow = []) {
   }
   for (const { module, name, kind } of WebAssembly.Module.imports(mod)) {
     const permitted = (module === 'wasi_snapshot_preview1' && preview1.has(name)) ||
-      (module === 'chronolog_proc' && allow.includes(`chronolog_proc.${name}`))
+      ((module === 'chronolog_proc' || module === 'wasi_ext') && allow.includes(`${module}.${name}`))
     if (kind !== 'function' || !permitted) throw new Error(`Forbidden host import: ${module}.${name}`)
   }
 }

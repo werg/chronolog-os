@@ -62,6 +62,10 @@ const sites = [
       ['signers.size < (k ?? 1)', 'signers.size < 1', 'one signer cannot satisfy quorum'],
       ['verifyBuilder?.(proof, binding) !== true', '!verifyBuilder?.(proof, binding)', 'builder must be explicitly verified'],
     ]],
+  ['tests/wasi-porter-abi.test.mjs', 'wasi_ext imports require an explicit grant for the exact module and function',
+    'scripts/validate-wasi-abi.mjs', [
+      ['allow.includes(`${module}.${name}`)', 'true', 'wasi_ext must default to denied'],
+    ]],
   ['tests/wasi-porter-abi.test.mjs', 'wasi-proc-v3 requires both exports and rejects unknown host capabilities',
     'scripts/validate-wasi-abi.mjs', [
       ["kind !== 'function' || !permitted", "kind !== 'function'", 'unexpected host import must fail'],
@@ -145,5 +149,5 @@ await verifyMutations({
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
   sites,
-  expected: 53,
+  expected: 54,
 })
