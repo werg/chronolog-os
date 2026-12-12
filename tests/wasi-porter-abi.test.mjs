@@ -34,6 +34,13 @@ test('wasi-proc-v3 requires both exports and rejects unknown host capabilities',
   validateWasiAbi(extension, ['chronolog_proc.await_input'])
 })
 
+test('wasi_ext imports require an explicit grant for the exact module and function', () => {
+  const pipe = guest({ host: 'wasi_ext', name: 'pipe' })
+  assert.throws(() => validateWasiAbi(pipe), /Forbidden host import: wasi_ext\.pipe/, 'wasi_ext must default to denied')
+  assert.throws(() => validateWasiAbi(pipe, ['chronolog_proc.pipe', 'wasi_ext.dup2']), /Forbidden host import/)
+  validateWasiAbi(pipe, ['wasi_ext.pipe'])
+})
+
 test('packaged starter commands must pass the same ABI gate as ported tools', () => {
   assertCleanWasm(valid, 'jq.wasm')
   assertCleanWasm(guest({ host: 'chronolog_proc', name: 'sha256' }), 'js.wasm')
