@@ -40,3 +40,7 @@ path = "src/bin/canvas_diagram.rs"
 [[bin]]
 name = "chip8"
 path = "src/bin/chip8.rs"
+
+[[bin]]
+name = "pi"
+path = "src/bin/pi.rs"
