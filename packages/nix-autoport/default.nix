@@ -1,0 +1,186 @@
+# SPDX-License-Identifier: MIT
+# Automatic nixpkgs -> Chronolog OS conversion.
+#
+#   autoport.wasi.<attr>      converted WASI Preview 1 commands (wasm32-wasip1, `wasi-proc-v3`)
+#   autoport.rv64.<attr>      converted static riscv64 Linux executables (run in a reducer machine)
+#   autoport.raw.<target>.<attr>  the unconverted nixpkgs build for that target
+#   autoport.recipe           what a converted output's identity covers
+#
+# The WASI target is nixpkgs' own `pkgsCross.wasi32` with a replacement cross stdenv: WASI emulation
+# libraries, LLVM setjmp/longjmp over exnref exceptions, a small set of compat headers and weak
+# definitions (compat/), checks and threads and NLS off, and runtime-only script interpreters taken
+# from the build platform. Nothing here edits a package recipe.
+{ nixpkgs, system ? "x86_64-linux", nixpkgsRev ? "unknown", extraCompat ? null }:
+let
+  lib = import (nixpkgs + "/lib");
+  native = import nixpkgs { localSystem = system; };
+  compatSrc = builtins.path { path = ./compat; name = "chronolog-wasi-compat-src"; };
+
+  # A POSIX layer (termios, processes) published as headers and static libraries plugs in here:
+  # `{ include = <dir>; lib = <dir>; libs = [ "name" ... ]; }`. By default the sibling
+  # packages/wasi-posix supplies it once it has an `autoport.nix`.
+  posixHook = let file = ../wasi-posix/autoport.nix; in
+    if extraCompat != null then extraCompat
+    else if builtins.pathExists file then import file { pkgs = native; inherit nixpkgs system; }
+    else null;
+
+  # What a converted output's identity covers, besides nixpkgs and the attribute.
+  recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ]
+    ++ lib.filesystem.listFilesRecursive ./compat;
+  overlaySha256 = builtins.hashString "sha256" (lib.concatMapStrings (f:
+    "${lib.removePrefix (toString ./.) (toString f)}:${builtins.hashFile "sha256" f}\n") recipeFiles
+    + lib.optionalString (posixHook != null) "posix:${toString (posixHook.include or "")}:${toString (posixHook.lib or "")}\n");
+
+  sjljCflags = [ "-mexception-handling" "-mllvm" "-wasm-enable-sjlj" "-mllvm" "-wasm-use-legacy-eh=false" ];
+  wasiCflags = [
+    "-D_WASI_EMULATED_SIGNAL" "-D_WASI_EMULATED_PROCESS_CLOCKS" "-D_WASI_EMULATED_GETPID" "-D_WASI_EMULATED_MMAN"
+    # Strict -std= modes hide POSIX declarations that wasi-libc defines; Linux code gets them from
+    # feature macros keyed on __linux__.
+    "-D_DEFAULT_SOURCE" "-Wno-macro-redefined"
+    # wasi-libc has mempcpy; tzcode-style headers otherwise declare a static one that conflicts.
+    "-DHAVE_MEMPCPY=1"
+    "-D__unix__=1" "-isystem" "${compatSrc}/wrap" "-idirafter" "${compatSrc}/include"
+  ] ++ sjljCflags
+    ++ lib.optionals (posixHook != null) [ "-isystem" "${posixHook.include}" ];
+  wasiLdflags = [ "-lwasi-emulated-signal" "-lwasi-emulated-process-clocks" "-lwasi-emulated-getpid"
+    "-lwasi-emulated-mman" "-lsetjmp"
+    # wasm-ld's default 64 KiB stack overflows silently into data for programs written for Linux's
+    # 8 MiB (nixpkgs' tinyxxd traps on --version); match Linux.
+    "-z" "stack-size=8388608" ]
+    ++ lib.optionals (posixHook != null) ([ "-L${posixHook.lib}" ] ++ map (l: "-l${l}") (posixHook.libs or []));
+
+  # Configure answers for things gnulib cannot probe when cross compiling to WASI. WASI locales are
+  # C/UTF-8 only, and there is no mount table (compat's setmntent fails with ENOENT).
+  configureCache = {
+    gt_cv_locale_fake = "yes";
+    fu_cv_sys_mounted_getmntent1 = "yes";
+    enable_threads = "no";
+    enable_nls = "no";
+  };
+  # Exported from the compiler's setup hook so structured-attrs builds see them too.
+  configureExports = lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=${v}\n") configureCache);
+
+  # Runtime-only script interpreters (wrapper scripts, *-config scripts) come from the build
+  # platform. The converter drops scripts from bin/, so these are never executed in the guest.
+  # tzdata is platform-independent data; packages only embed its path.
+  pruneNames = [ "bash" "bashNonInteractive" "bashInteractive" "runtimeShellPackage" "coreutils"
+    "gnugrep" "gnused" "gawk" "perl" "python3" "tzdata" ];
+  prune = keep: final: prev: lib.genAttrs (lib.filter (n: n != keep && prev ? ${n}) pruneNames)
+    (n: prev.buildPackages.${n});
+
+  wasiSet = keep: import nixpkgs {
+    localSystem = system;
+    crossSystem = lib.systems.examples.wasi32;
+    config.allowUnsupportedSystem = true;
+    config.replaceCrossStdenv = { buildPackages, baseStdenv }:
+      let
+        compatLib = baseStdenv.mkDerivation {
+          name = "chronolog-wasi-compat";
+          src = compatSrc;
+          dontConfigure = true;
+          buildPhase = ''
+            $CC -O2 -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_DEFAULT_SOURCE \
+              -isystem wrap -idirafter include -c compat.c -o compat.o
+            $AR rcs libchronolog-wasi-compat.a compat.o
+          '';
+          installPhase = "install -Dm444 libchronolog-wasi-compat.a $out/lib/libchronolog-wasi-compat.a";
+        };
+        # wasm-ld rejects --undefined-version, which nixpkgs adds for lld >= 17.
+        realLd = "${baseStdenv.cc.bintools.bintools}/bin/wasm32-unknown-wasip1-wasm-ld";
+        ldFilter = buildPackages.writeShellScriptBin "wasm-ld" ''
+          for __a; do shift; [ "$__a" = --undefined-version ] || set -- "$@" "$__a"; done
+          exec ${realLd} "$@"
+        '';
+        cc = baseStdenv.cc.overrideAttrs (o: {
+          postFixup = (o.postFixup or "") + ''
+            echo ${lib.escapeShellArgs wasiCflags} -B${ldFilter}/bin >> $out/nix-support/cc-cflags
+            echo ${lib.escapeShellArgs wasiLdflags} -L${compatLib}/lib -lchronolog-wasi-compat >> $out/nix-support/cc-ldflags
+            printf '${configureExports}' >> $out/nix-support/setup-hook
+          '';
+        });
+      in buildPackages.addAttrsToDerivation { doCheck = false; doInstallCheck = false; }
+           (baseStdenv.override { inherit cc; allowedRequisites = null; });
+    crossOverlays = [ (prune keep) wasiChoices ];
+  };
+
+  # Build-option choices (never source patches) for libraries many commands need. Each turns off a
+  # feature that needs processes, which pcre2grep's callout scripts do.
+  wasiChoices = final: prev: {
+    pcre2 = prev.pcre2.overrideAttrs (o: { configureFlags = (o.configureFlags or []) ++ [ "--disable-pcre2grep-callout" ]; });
+  };
+
+  rv64Set = keep: import nixpkgs {
+    localSystem = system;
+    # nixpkgs' own static musl platform (pkgsStatic), so package recipes see isStatic.
+    crossSystem = lib.systems.examples.riscv64-musl // { isStatic = true; };
+    crossOverlays = [ (prune keep) ];
+  };
+
+  sets = { wasi = wasiSet; rv64 = rv64Set; };
+  shared = lib.mapAttrs (_: f: f null) sets;
+  setFor = target: attr: if lib.elem attr pruneNames then sets.${target} attr else shared.${target};
+  rawFor = target: attr: lib.getAttrFromPath (lib.splitString "." attr) (setFor target attr);
+
+  convert = target: attr: let
+    drv = rawFor target attr;
+    outs = map (o: drv.${o}) (drv.outputs or [ "out" ]);
+    binOut = lib.getBin drv;
+    tools = if target == "rv64" then [ shared.rv64.stdenv.cc.bintools.bintools ] else [ native.binaryen ];
+    strip = lib.optionalString (target == "rv64") "${shared.rv64.stdenv.cc.targetPrefix}strip";
+  in native.runCommand "chronolog-autoport-${target}-${lib.replaceStrings ["."] ["-"] attr}" {
+    nativeBuildInputs = [ native.nodejs_24 ] ++ tools;
+    passthru = { raw = drv; inherit target attr; pname = drv.pname or (lib.getName drv);
+      version = drv.version or (lib.getVersion drv); };
+    meta = builtins.removeAttrs (drv.meta or {}) [ "outputsToInstall" ];
+  } ''
+    node ${./postprocess.mjs} --target ${target} --attr ${lib.escapeShellArg attr} \
+      --pname ${lib.escapeShellArg (drv.pname or (lib.getName drv))} \
+      --version ${lib.escapeShellArg (drv.version or (lib.getVersion drv))} \
+      --bin ${binOut} ${lib.concatMapStringsSep " " (o: "--output ${o}") outs} \
+      --stubs ${./compat-stubs.json} ${lib.optionalString (strip != "") "--strip ${strip}"} \
+      --nixpkgs-rev ${nixpkgsRev} --overlay ${overlaySha256} --out "$out"
+  '';
+
+  lazy = target: builtins.mapAttrs (name: _: convert target name) shared.${target};
+
+  # Eval-only facts for `check` (no build, no outPath of the package itself).
+  names = ds: map (d: d.pname or (lib.getName d)) (lib.filter lib.isDerivation ds);
+  info = target: attr: let
+    d = rawFor target attr;
+    host = (setFor target attr).stdenv.hostPlatform;
+    deps = x: lib.filter lib.isDerivation ((x.buildInputs or []) ++ (x.propagatedBuildInputs or []));
+    closure = builtins.genericClosure {
+      startSet = [ { key = d.name; inherit d; } ];
+      operator = x: map (c: { key = c.name; d = c; }) (deps x.d);
+    };
+    src = if d ? src && lib.isDerivation d.src then d.src.outPath else null;
+  in {
+    inherit target attr;
+    name = d.name;
+    pname = d.pname or (lib.getName d);
+    version = d.version or (lib.getVersion d);
+    available = lib.meta.availableOn host d;
+    broken = d.meta.broken or false;
+    unfree = !(d.meta.license.free or true);
+    platformsDeclared = d.meta ? platforms;
+    # Dependencies built for the guest; pruned interpreters come from the build platform instead.
+    closure = lib.sort (a: b: a < b) (lib.unique (map (x: x.d.pname or (lib.getName x.d))
+      (lib.filter (x: (x.d.stdenv.hostPlatform.config or host.config) == host.config) (lib.tail closure))));
+    buildPlatformRuntime = lib.sort (a: b: a < b) (lib.unique (map (x: x.d.pname or (lib.getName x.d))
+      (lib.filter (x: (x.d.stdenv.hostPlatform.config or host.config) != host.config) (lib.tail closure))));
+    native = lib.sort (a: b: a < b) (lib.unique (names (d.nativeBuildInputs or [])));
+    rust = d ? cargoDeps;
+    go = d ? goModules || d ? vendorHash && lib.any (n: n == "go") (names (d.nativeBuildInputs or []));
+    outputs = d.outputs or [ "out" ];
+    inherit src;
+  };
+in {
+  info = lib.genAttrs [ "wasi" "rv64" ] (target: builtins.mapAttrs (name: _: info target name) shared.${target});
+  wasi = lazy "wasi";
+  rv64 = lazy "rv64";
+  raw = lib.genAttrs [ "wasi" "rv64" ] (target: builtins.mapAttrs (name: _: rawFor target name) shared.${target});
+  # For attributes nested below the top level (e.g. "luaPackages.foo").
+  port = convert;
+  recipe = { inherit nixpkgsRev overlaySha256; format = "chronolog-autoport-recipe/v1";
+    posix = posixHook != null; };
+}
