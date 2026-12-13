@@ -1,4 +1,7 @@
 # A small self-hosted C compiler. Only the first-stage bootstrap runs natively.
+# xcc-import-names.patch keeps an import's field name apart from its C symbol, so a libc function
+# can wrap a same-named host import (pipe, dup2, posix_spawn, waitpid). xcc-posix.patch adds
+# libchronolog-posix's process, signal and terminal support to wlibc (see packages/wasi-posix).
 { pkgs }:
 pkgs.stdenv.mkDerivation {
   pname = "chronolog-wasi-wcc";
@@ -8,7 +11,10 @@ pkgs.stdenv.mkDerivation {
     name = "xcc.tar.gz";
     sha256 = "2080feaf809c0203da90bc986b8a69ada86d66f6c4a65234555dd1fa890362b5";
   };
-  patches = [ ./xcc.patch ];
+  patches = [ ./xcc.patch ./xcc-import-names.patch ./xcc-posix.patch ];
+  postPatch = ''
+    cp ${../wasi-posix/include/termios.h} include/termios.h
+  '';
   nativeBuildInputs = [ pkgs.llvmPackages.llvm pkgs.python3 ];
   strictDeps = true;
   dontConfigure = true;
