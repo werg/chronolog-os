@@ -150,12 +150,6 @@ Fifteen and Qt Robot Arm compare three successor actions after replay in disposa
 
 IndexedDB holds up to 24 private copies and eight shared recovery copies per page. Each copy is limited to 48 points or 64 MiB after compression, with each input at most 32 MiB. Browser writes update the payload and branch together and reject stale heads. Reopen checks the app build, byte length and SHA-256 digest. The Resume drawer can delete a closed copy's Desktop history. This does not clear an upstream app's own databases. Browser storage eviction or a build change can make saves unavailable. Keep important work separately.
 
-## Linux display experiments
-
-`packages/riscv-core/ts/display.mjs` exposes `createDisplay(canvas)`. Pass raw reactor device snapshot bytes to `display.snapshot(bytes)` or a completed BGRA frame to `display.present({width,height,pixels})`. Treat the frame as immutable through the next animation frame. A missing scanout returns null. Close the display with `destroy()`. A caller can use `onLost` to replace the canvas after WebGPU device loss. This presentation API is independent of the app launcher.
-
-The reader understands CRVSNP05 and CA64SNP1. Frame presentation is local, coalesces pending frames, and falls back to Canvas2D if WebGPU is unavailable. Neither GPU results nor browser timing enter the VM. The Linux default remains headless. Both emulators have the same 2D VirtIO device. The tested RISC-V image registered fb0 with modesetting enabled, but the live probe did not produce a flushed frame. The current ARM64 kernel recipe lacks the RISC-V DRM options. Neither emulated machine advertises 3D acceleration. The Qt demo uses its own browser graphics path.
-
 ## Browser checks
 
 Run `checkActionHistory(page, screenshotPath)` from [browser-check.mjs](../scripts/desktop-apps/browser-check.mjs) with Playwright Chromium on a clean Desktop at 1440 × 940. It exercises three verified moves, interrupted playback, rewind, link replay in a clean browser context and a fork. The check writes a replay URL to the browser clipboard. `checkProjectEdits()` loads the sibling template modules to exercise exact and rejected edits.
@@ -167,5 +161,5 @@ From a built Tendriller checkout, run `DESKTOP_GUI_RECONCILE=1 node --test scrip
 Run the portable contract checks on Node 24 with the following command.
 
 ```sh
-node scripts/test-strict.mjs tests/desktop-apps.test.mjs tests/scanout.test.mjs
+node scripts/test-strict.mjs tests/desktop-apps.test.mjs
 ```
