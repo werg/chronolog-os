@@ -73,7 +73,10 @@ test('runOnOs auto simulates and submits a mutating command with one Wasm execut
   await createOs(app, { name: 'dev' })
   await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
   const executions = countShellExecutions(t)
-  const result = await runOnOs(app, { name: 'dev', operationId: 'auto-write', cmd: 'echo once > /mnt/once' })
+  // Inline attestation: the claim rides in the command's own fact. An explicit author time is kept
+  // for the submit however long the simulation takes (see submitAuthorTime for the default).
+  const result = await runOnOs(app, { name: 'dev', operationId: 'auto-write', cmd: 'echo once > /mnt/once', attest: true,
+    authorTimeMs: app.session.nextAuthorTime('os') })
   assert.equal(result.modified, true)
   assert.equal(result.result.exitCode, 0, result.result.stderr)
   assert.equal(executions(), 1, 'one shell execution for simulate plus submit')
