@@ -139,6 +139,7 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
   const genesis = await createLog(host, {
+    watermarkLagMs: 0,
     creator: alice,
     domains: [{
       domain: 'os',
@@ -259,6 +260,7 @@ test('Unlock 2: sleep-at-zero-cost resident WASI+Asyncify daemon driven by creat
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
   const genesis = await createLog(host, {
+    watermarkLagMs: 0,
     creator: alice,
     domains: [{
       domain: 'os',
@@ -348,6 +350,7 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
   const regHost = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
   const regGenesis = await createLog(regHost, {
+    watermarkLagMs: 0,
     creator: alice,
     domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'], order: 'arrival' }],
   })
@@ -364,6 +367,7 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
     const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
     const id = createLogIdentity({ accountId })
     const genesis = await createLog(host, {
+      watermarkLagMs: 0,
       creator: id,
       domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'], order: 'arrival' }],
     })
@@ -479,6 +483,8 @@ test('Unlock 5: zero-trust compute offloading (0-Wasm claims-only client + creat
   const rogueId = createLogIdentity({ accountId: 'rogue' })
 
   const genesis = await createLog(host, {
+
+    watermarkLagMs: 0,
     creator: executorId,
     domains: [{
       domain: 'os',

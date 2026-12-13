@@ -133,10 +133,12 @@ test('inferred library paths retain the configured environment and ceilings', as
   const { diffEnv } = await import('../packages/wasm-os/src/converge.mjs')
   const policy = { writes: [], maxFuel: 100, env: { LANG: 'C' } }
   const app = { query: async () => ({ envRevision: 1, policy }) }
-  const lock = await lockEnv({ format, egress: { mode: 'outbox', allow: ['example.com'] } }, { cas: store() })
-  lock.policy.env = { PYTHONPATH: '/pkg/example/lib' }
+  await assert.rejects(lockEnv({ format, egress: { mode: 'outbox', allow: ['example.com'] } }, { cas: store() }), /ENV_EGRESS_REMOVED/)
+  const lock = await lockEnv({ format, libraries: {} }, { cas: store() })
+  lock.policy = { env: { PYTHONPATH: '/pkg/example/lib' } }
+  lock.mergePolicy = true
   const diff = await diffEnv(app, { lock })
-  assert.deepEqual(diff.updates[0].input.policy, { ...policy, egress: lock.policy.egress, env: { ...policy.env, ...lock.policy.env } })
+  assert.deepEqual(diff.updates[0].input.policy, { ...policy, env: { ...policy.env, ...lock.policy.env } })
 })
 
 test('host-only OCI routes preserve content and lock provenance for both import and lock', async t => {

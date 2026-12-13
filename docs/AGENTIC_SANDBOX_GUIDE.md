@@ -59,8 +59,9 @@ npm run chronolog -- env apply --session ./host.mjs --os dev --lock report.lock.
 - Seeds only create missing files. The OS remembers the digest of the **last**
   SQL batch. Make migrations safe to repeat if you switch between locks.
   An unchanged environment submits nothing.
-- An explicit `policy` replaces the policy. Inferred library paths and a top-level
-  `egress` alone merge into the existing policy. `writes` limits additional
+- An explicit `policy` replaces the policy. Inferred library paths alone merge
+  into the existing policy. A manifest with `egress` is refused
+  (`ENV_EGRESS_REMOVED`): outbound HTTP is each owner's own decision, below. `writes` limits additional
   write topics such as `db` and `source`. The drive is separate.
 - A `daemons` entry names a resident process and a previously bound
   `descriptorRef`. New processes start paused. Handle conflicts with existing
@@ -254,73 +255,71 @@ For a private working copy, use `forkComputer(app)`, run commands with
 `fork.run`, review `fork.diff()`, then call `fork.publish()` or
 `fork.discard()`.
 
-## Release a mediated HTTP request
+## Release a guest's HTTP request
 
-Include the OS, drive, `http/dev` and `effects` in one domain. A guest
-only stages a request. For example, apply this manifest before running
-the command below.
-
-```json
-{
-  "format": "chronolog-env/v1",
-  "egress": {
-    "rules": [
-      { "host": "api.example.org", "methods": ["POST"], "pathPrefix": "/v2/items", "secret": "secret:catalog" }
-    ]
-  }
-}
-```
+The account that owns a request releases it on its own device. A guest
+process asks with `chronolog_proc.await_http` and waits; `chronolog fetch`
+stages a request file in `/mnt/.chronolog/requests/`. Neither performs
+network I/O. There is no room-wide allowlist and no administrator gateway:
+the process tree accepts the response only from a device of the process
+owner's account, and a request file only from the device that wrote it.
 
 ```sh
-chronolog fetch https://api.example.org/v2/items --id item-42 -X POST --json '{"name":"sample"}' --secret secret:catalog
+chronolog fetch https://api.example.org/v2/items --id item-42 -X POST --json '{"name":"sample"}'
 ```
 
-Bind effects once. The trusted host supplies the credential provider and
-the approval decision. Keep both outside the guest.
+Run the [gateway](../packages/wasm-os/src/http.mjs) where that person is.
+The same module runs in a browser tab and in Node.
 
 ```js
-import { bindHttpEffects, createEgressGateway } from '@chronolog/wasm-os/http'
+import { createEgressGateway, tendrillerRelay } from '@chronolog/wasm-os/http'
 
-await bindHttpEffects(app, { destinations: ['api.example.org'] })
 const gateway = createEgressGateway(app, {
-  approve: (request, context) => operator.review(request, context),
-  credentials: new Map([['secret:catalog', {
-    hostname: 'api.example.org',
-    header: 'authorization',
-    resolve: ({ signal }) => catalog.currentToken(signal),
-    refresh: ({ signal }) => catalog.refreshToken(signal),
-    fields: ['$.item.id', '$.item.name'],
-  }]]),
+  owner: accountId, // the account the process tree records as proc.owner
+  approve: ({ origin, program, method, url }) => person.ask(origin, program), // 'once' | 'origin' | 'denied'
+  relay: tendrillerRelay(new URL('_tendril/peers/fetch', pageBase).href), // optional
+  journal, // durable dispatch journal; defaults to memory
 })
 gateway.start()
-// Call gateway.stop() when the host shuts down.
+// Call gateway.stop() on shutdown.
 ```
 
-Return a token string or `{ accessToken, expiresAtMs }` from `resolve`.
-An expiring token triggers `refresh`. The gateway accepts Bearer
-authorization and `x-api-key`. A credential binding needs either a
-projection function or selected scalar fields. Use the smallest useful
-projection. Do not place secrets in URLs, guest JSON, CAS uploads or logs.
-The credential echo check cannot recognize arbitrary transformations.
+For each of the owner's waiting processes (and each request file the device
+wrote) the gateway shows the request's origin, `https://host[:port]`, and
+asks. A remembered `origin` approval is the caller's to keep. It then fetches
+with the platform's `fetch` (`credentials: 'omit'`, `redirect: 'manual'`).
+Every write carries a non-safelisted content type, so a browser asks the
+origin first and a refused preflight means nothing was sent. Only when that
+direct fetch fails with a `TypeError` (a refused cross-origin request or an
+unreachable host) does the gateway use `relay`; the receipt records which
+path served it. Redirects are not followed. Requests are `https:` only:
+a page served over https cannot reach an `http:` origin directly.
 
-Use `gateway.tick()` for an externally scheduled scan. The gateway
-observes settled files and HTTP waits on bound processes, validates
-policy and commits an ML-DSA-65 observation. A write interrupted after
-dispatch stays uncertain. Reconcile its effect ID with the provider
-before considering a new request. GET may be retried. The signature
-identifies the observing gateway. It does not authenticate the server
-independently of that gateway.
+The result is a `chronolog-http-response/v2` receipt with the request
+digest, the approved `origin`, the `approval` (`once`, `origin` or
+`denied`), `via` (`direct` or `tendriller-relay`), and either the status,
+SHA-256, content type and body (inline up to 4 KiB, otherwise in domain
+content storage), or an `error` (`denied`, `invalid`, `blocked`, `network`,
+`timeout`, `redirect`, `too_large`, `rate_limited`, `uncertain`). A
+refusal also ends the wait, so a guest never hangs on a denied request.
+The receipt travels in the owner device's ML-DSA-65 signed fact. A process
+receives it as one `deliver` with an exact continuation fence; a request
+file gets `/mnt/.chronolog/responses/<id>.json`, which
+`verifyHttpResponseFile` checks against the drive's recorded authors.
+Read bodies with `readHttpBody(app, receipt)`, which checks the digest.
 
-The request envelope fits in 8 KiB. `--body-ref` names a public CAS blob
-with a default 1 MiB upload limit. Responses above 4 KiB, or smaller
-responses whose signature would overfill the envelope, go into domain
-content storage. The response limit defaults to 16 MiB. The receipt at
-`/mnt/.chronolog/responses/item-42.json` contains the digest and either
-inline bytes or a reference. Verify it with `verifyHttpReceipt(receipt,
-{ signer, logId, payload })` against the trusted signer and original
-request before calling `readHttpBody(app, receipt)`. See the
-[public](../tests/http.test.mjs) and [encrypted](../tests/http-private.test.mjs)
-integration tests.
+The journal marks a dispatch before the network call. After a restart a GET
+is asked and fetched again; an interrupted write completes with
+`error: 'uncertain'` instead of being sent twice. The request envelope fits
+in 8 KiB; `--body-ref` names a public CAS blob up to 1 MiB. Responses are
+limited to 8 MiB and 30 seconds, the same bounds as the Tendriller relay.
+
+A Node owner can hold `secret:<name>` handles in `credentials` (a
+`Map` of `{ hostname, header, resolve, refresh, fields | project }`).
+The token goes only to the bound host and only projected fields enter the
+receipt. A request naming a handle the device does not hold is refused as
+`invalid`, and a credential is never sent through the relay. See the
+[integration tests](../tests/http.test.mjs).
 
 ## Run resident processes and deferred workers
 
@@ -328,7 +327,7 @@ Use the [process helpers](../packages/wasm-os/src/proc-tree.mjs) to bind
 an Asyncify program. Pass `capabilities` such as
 `{ vfsAllow: ['/mnt/home/bot/'], topicWrites: [], fuelBudget: 50000 }`
 when spawning a PID. A guest can yield through
-`chronolog_proc.await_http` and consume the signed receipt through
+`chronolog_proc.await_http` and consume the owner's receipt through
 `read_last_out`. Delivery checks the incarnation, checkpoint and consumed
 step before resuming. The host's next deadline drives scheduled wakeups.
 
@@ -416,7 +415,7 @@ driver.start()
 A live session wakes the driver on materialization. The driver handles
 ready processes and queued messages, then sets a single timer for the next
 deadline. When there is no deadline it leaves no polling timer running.
-HTTP waits belong to the egress gateway. Session transport and sync can
+HTTP waits belong to the owner's egress gateway. Session transport and sync can
 still do their own work. If the host has disabled live sync and needs to
 pull external changes, set an explicit `pollMs` interval. For deterministic
 tests, inject `now` and call `await driver.tick()` without starting it.
