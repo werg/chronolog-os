@@ -99,6 +99,14 @@ impl AnyMachine {
         }
     }
 
+    /// Instructions retired by the RV64 native JIT. The ARM64 JIT keeps no counter.
+    pub fn jit_instructions(&self) -> Option<u64> {
+        match self {
+            AnyMachine::Riscv(m) => Some(m.jit_instructions()),
+            AnyMachine::Arm64(_) => None,
+        }
+    }
+
     /// Deterministic machine time (`mtime` / `CNTVCT`).
     pub fn mtime(&self) -> u64 {
         match self {

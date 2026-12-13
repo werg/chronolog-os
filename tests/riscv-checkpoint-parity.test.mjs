@@ -68,13 +68,20 @@ test('RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same
   const registry = new JetRegistry()
   const jet = registerRiscvMachineJet(registry, emulator)
   assert.ok(jet)
-  let opens = 0, resumes = 0
+  let opens = 0, resumes = 0, jitted = 0n
   const invoke = jet.invoke
   jet.invoke = (...args) => {
     opens++
     const outcome = invoke(...args)
-    const resume = outcome.value.resume
-    outcome.value.resume = n => { resumes++; return resume(n) }
+    const backend = outcome.value
+    const { resume, close } = backend
+    backend.resume = n => { resumes++; return resume(n) }
+    let closed = false
+    backend.close = () => {
+      if (!closed) jitted += backend.jitInstructions()
+      closed = true
+      return close()
+    }
     return outcome
   }
   const canonical = new QuickJsSandbox({ jetRegistry: registry, auditMode: true })
@@ -108,6 +115,8 @@ test('RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same
   const bytes = file(cas, hashOf(end.ramRoot)).readRange(2 * pageSize, 8)
   assert.equal(Buffer.from(bytes).readBigUInt64LE(), 16_384n * 41n + 1n)
   assert.deepEqual(await run(native, total), warm, 'warm jet checkpoint and usage')
+  // Once the loop is hot, compiled code must retire most of its 49,152 instructions.
+  assert.ok(jitted > 3n * 8192n, 'the Cranelift JIT retired the hot loop (' + jitted + ' instructions)')
 
   for (const engine of [canonical, native]) {
     const cold = new ContentAddressedStore({ store })
