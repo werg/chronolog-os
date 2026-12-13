@@ -16,6 +16,7 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   const domain = 'tools'
   const topic = 'releases'
   const genesis = await createLog(host, {
+    watermarkLagMs: 0,
     creator: identity,
     domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic], order: 'arrival' }],
   })

@@ -12,6 +12,7 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'builder' })
   const genesis = await createLog(host, {
+    watermarkLagMs: 0,
     creator: identity,
     domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'], order: 'arrival' }],
   })
@@ -56,6 +57,7 @@ test('install-built admits standardized exceptions only with an explicit OS prof
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'builder' })
   const genesis = await createLog(host, {
+    watermarkLagMs: 0,
     creator: identity,
     domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'os/eh'], order: 'arrival' }],
   })
