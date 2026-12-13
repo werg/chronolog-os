@@ -20,8 +20,9 @@ const autoportTest = 'tests/nix-autoport.test.mjs'
 const sites = [
   ['tests/install-built.test.mjs', 'install exactly the reviewed /mnt bytes as a public WASI package in one fact',
     'packages/wasm-os/src/install-built.mjs', [
+      // The guard's module test has no mutation: the instrumenter refuses every module
+      // other than wasi_ext that could carry a POSIX import name, so a change is equivalent.
       ["i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS.includes(i.name)", "i.module === 'wasi_ext'", 'only the POSIX process imports are admitted'],
-      ["(i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS", "(i.module !== 'chronolog_proc' && POSIX_WASI_EXT_IMPORTS", 'the import module is checked'],
     ]],
   ['tests/wizer-snapshot.test.mjs', 'initialization is metered and implicit starts cannot run during admission',
     'packages/wasm-os/src/wizer-snapshot.mjs', [
@@ -112,10 +113,40 @@ const sites = [
       ['signal?.throwIfAborted()\n  return { leftOnly', 'return { leftOnly', 'cancelled results must be discarded'],
       ['out.fuel > maxFuel - cost', 'false', 'aggregate fuel must be bounded'],
     ]],
-  ['tests/env-convergence.test.mjs', 'environment operations preserve complete mount records and require settlement',
+  ['tests/env-convergence.test.mjs', 'environment operations preserve complete mount records and require a signed write',
     'packages/wasm-os/src/converge.mjs', [
       ['if (done.conflictRecorded)', 'if (false)', 'a conflict fact must never acknowledge installation'],
-      ["if (typeof op.finalized !== 'function')", "if (false)", 'a preview must never acknowledge installation'],
+      ["if (typeof op.materialized !== 'function')", "if (false)", 'a preview must never acknowledge installation'],
+    ]],
+  ['tests/env-publish.test.mjs', 'a publish on owner-anchored settlement returns once final; a timed-out one resumes its own write',
+    'packages/wasm-os/src/registry.mjs', [
+      ['return await op.finalized({ signal: controller.signal })', 'return await op.materialized()', 'a publish must not report success before the log settles it'],
+    ]],
+  // Finality is an opt-in hook (registry claims); no OS operation may wait for it.
+  ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles',
+    'packages/wasm-os/src/converge.mjs', [
+      ['const done = await op.materialized()', 'const done = await op.finalized()', 'an install must not wait for finality'],
+    ]],
+  ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles', osBrowser, [
+    ['not finality, answers.\n    await app.sync()\n    const done = await op.materialized()', 'not finality, answers.\n    await app.sync()\n    const done = await op.finalized()', 'a deferred command must not wait for finality'],
+  ]],
+  ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles',
+    'packages/vm/src/db.mjs', [
+      ['const mat = await op.materialized()', 'const mat = await op.finalized()', 'a SQL write must not wait for finality'],
+    ]],
+  ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles', scheduler, [
+    ['not finality, answers.\n    await app.sync()\n    const done = await op.materialized()', 'not finality, answers.\n    await app.sync()\n    const done = await op.finalized()', 'a process step must not wait for finality'],
+  ]],
+  ['tests/env-proc-driver.test.mjs', 'a watch wakes on provisional state, without a final read', scheduler, [
+    ['const read = (target, input) => app.query(target, input)', 'const read = (target, input) => app.session.queryFinal(app.session.domainOfTopic(target), target, input).then(r => r.value)', 'a watch must not wait for a final read'],
+  ]],
+  ['tests/http.test.mjs', 'a delivery completes on a log that never settles; a refused delivery is sent again without a second fetch', 'packages/wasm-os/src/http.mjs', [
+    ['const result = await op.materialized()', 'const result = await op.finalized()', 'a delivery must not wait for finality'],
+    ['if (!row?.receipt) {', 'if (true) {', 'a refused delivery must not fetch again'],
+  ]],
+  ['tests/env-publish.test.mjs', 'a publish on owner-anchored settlement returns once final; a timed-out one resumes its own write',
+    'packages/wasm-os/src/registry.mjs', [
+      ['if (release) onPending(', 'if (false) onPending(', 'the claim must show as pending at once'],
     ]],
   ['tests/python-libs.test.mjs', 'putPythonLibrary locks loadable Wasm PIC members and rejects native wheels',
     'packages/wasm-os/src/python-libs.mjs', [
@@ -169,6 +200,12 @@ const sites = [
     ["record.claimToken === claimToken && record.status === 'claimed'", "record.status === 'claimed'", 'only the winning claim can complete'],
     ["['type', 'action', 'op', 'kind'].some(key => data?.[key] === 'http_response')", 'false', 'a raw message cannot bypass the receipt boundary'],
     ["if (inherited) claims =", 'if (false) claims =', 'forks cannot dispatch inherited effects'],
+  ]],
+  ['tests/http.test.mjs', "an approved request resumes the owner's process with a receipt every replica replays", 'packages/wasm-os/src/http.mjs', [
+    ['proc.owner === owner && ', '', "the gateway releases only its owner's processes"],
+  ]],
+  ['tests/http.test.mjs', 'a large body goes through content, a redirect is refused and an interrupted write is never sent twice', 'packages/wasm-os/src/http.mjs', [
+    ["row?.phase === 'dispatching' && method !== 'GET'", 'false', 'an uncertain write must not be sent again'],
   ]],
   ['tests/proc-schedule.test.mjs', 'only runnable work is scheduled at an exact clock boundary', scheduler, [
     ['if (p.httpRequest) continue', '', 'runnable set'],
@@ -238,7 +275,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs'],
+    'tests/helpers.mjs', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src'],
   sites,
-  expected: 109,
+  expected: 119,
 })

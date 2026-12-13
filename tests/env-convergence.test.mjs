@@ -8,13 +8,14 @@ import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { bindProcTree, listDueProcs, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { applyEnv, diffEnv, ENV_PRESETS, lockEnv } from '../packages/wasm-os/src/env.mjs'
 import { importLibraryTreeToCas } from '../packages/wasm-os/src/env.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 test('one signed environment fact, stale diffs, idempotence and multi-topic rollback', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'alice' })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db', 'procs'], order: 'arrival' }],
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -92,7 +93,7 @@ test('verified transfer walks past the single collectSubgraph page and deduplica
   await ensurePackages(target, [ref], { getRaw: () => assert.fail('unnecessary transfer') })
 })
 
-test('environment operations preserve complete mount records and require settlement', async () => {
+test('environment operations preserve complete mount records and require a signed write', async () => {
   const { mergeLocks } = await import('../packages/wasm-os/src/converge.mjs')
   const pkg = n => ({ ref: 'cas:sha256-' + n.repeat(64) })
   const base = { format: 'chronolog-env-lock/v1', packages: { core: pkg('a') } }
@@ -106,15 +107,16 @@ test('environment operations preserve complete mount records and require settlem
     query: async () => ({ envRevision: 7, packages: base.packages }),
     submit: async ({ operationId }) => {
       assert.equal(operationId, 'edit-policy')
-      return { materialized: async () => ({ outcome: 'accepted' }) }
+      // A preview: accepted, but nothing was written
+      return { accepted: true, outcomes: [{ outcome: 'accepted' }] }
     },
   }
   const options = { lock: { ...base, policy: { maxFuel: 42 } }, operationId: 'edit-policy' }
   const { task } = await diffEnv(app, options)
   assert.equal(task.reads['os/dev'], '7')
   assert.deepEqual(task.writes, ['os/dev'])
-  await assert.rejects(applyEnv(app, options), /ENV_SETTLEMENT_REQUIRED/, 'a preview must never acknowledge installation')
-  app.submit = async () => ({ finalized: async () => ({ outcome:'accepted', conflictRecorded:true }) })
+  await assert.rejects(applyEnv(app, options), /ENV_WRITE_REQUIRED/, 'a preview must never acknowledge installation')
+  app.submit = async () => ({ materialized: async () => ({ outcome:'accepted', conflictRecorded:true }) })
   await assert.rejects(applyEnv(app, options), /ENV_APPLY_CONFLICT/, 'a conflict fact must never acknowledge installation')
   const signal = AbortSignal.abort(Error('interrupted'))
   await assert.rejects(applyEnv(app, { ...options, signal }), /interrupted/)

@@ -8,6 +8,7 @@ import { createLog, createLogIdentity, LogApplicationSession, LogService } from 
 import { createBytesStoreCasMirrorStore, createCasMirrorClient, createCasMirrorHandler } from '@chronolog/peer-session/mirror'
 import { MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { createPackageRegistry, putWasiToolPackage } from '../wasm-os/src/registry.mjs'
+import { osSettlement } from '../wasm-os/src/os-browser.mjs'
 import { extractZipEntries } from '../wasm-os/src/env.mjs'
 import { buildPython } from './python.mjs'
 import { presets, publishCore } from './publish.mjs'
@@ -16,9 +17,11 @@ import { expectedFiles } from '../../scripts/verify-wasi-builds.mjs'
 async function localRegistry() {
   const identity = createLogIdentity({ accountId: 'test-publisher' })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  // The in-process service anchors the trial registry as its notary.
   const genesis = await createLog(host, {
+    settlement: osSettlement(host.info()),
     creator: identity,
-    domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'], order: 'arrival' }],
+    domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'] }],
   })
   const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   await app.sync()

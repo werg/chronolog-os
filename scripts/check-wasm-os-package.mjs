@@ -88,7 +88,6 @@ function checkPackages() {
       for (const key of ${JSON.stringify(Object.keys(pkg.exports))}) {
         await import('@chronolog/wasm-os' + key.slice(1))
       }
-      const os = await import('@chronolog/wasm-os')
       assert.equal(typeof bindOsServices, 'function')
       assert.equal(typeof bindOsVfs, 'function')
       assert.ok(WebAssembly.validate(readFileSync(SHELL_WASM_PATH)))

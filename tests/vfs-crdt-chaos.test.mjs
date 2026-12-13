@@ -82,11 +82,15 @@ async function runChaos(seed, t) {
   net.enabled = true
 
   const trace = []
-  const models = Object.fromEntries(names.map(n => [n, new Map()])) // own-dir path -> text
+  const models = Object.fromEntries(names.map(n => [n, new Map()])) // own-dir path -> text, as each writer intends
+  // Each writer's submitted own-dir operations in program order. The expected tree replays only the
+  // accepted ones: a write that reached the signers after its window closed is refused as `late`.
+  const history = Object.fromEntries(names.map(n => [n, []]))
+  const own = (p, op, apply) => { apply(models[p.name]); history[p.name].push({ op, apply }) }
   const uncertain = new Set() // own-dir paths whose last op's submit failed ambiguously
   const shared = [] // { token, saw }
   const ledger = [] // { token, op }
-  const counters = { submits: 0, uncertainSubmits: 0, crashes: 0, offline: 0, partitions: 0 }
+  const counters = { submits: 0, uncertainSubmits: 0, refusedOwn: 0, crashes: 0, offline: 0, partitions: 0 }
   let seq = 0
   let currentStep = -1
   const token = p => `${p.name}#${seed}.${++seq}.${rng.int(1e6).toString(36)}`
@@ -111,7 +115,7 @@ async function runChaos(seed, t) {
       const path = ownPath(p, rng.int(6))
       const text = token(p)
       const op = await submit(p, [vfsUpdate('writeFile', { path, text, concurrency: 'lww' })], `write ${path}`)
-      if (op) models[p.name].set(path, text)
+      if (op) own(p, op, m => m.set(path, text))
       else uncertain.add(path)
     },
     async append(p) {
@@ -120,7 +124,7 @@ async function runChaos(seed, t) {
       const path = rng.pick(files)
       const text = `+${token(p)}`
       const op = await submit(p, [vfsUpdate('append', { path, text })], `append ${path}`)
-      if (op) models[p.name].set(path, models[p.name].get(path) + text)
+      if (op) own(p, op, m => m.set(path, (m.get(path) ?? '') + text))
       else uncertain.add(path)
     },
     async remove(p) {
@@ -128,7 +132,7 @@ async function runChaos(seed, t) {
       if (files.length === 0) return actions.write(p)
       const path = rng.pick(files)
       const op = await submit(p, [vfsUpdate('delete', { path })], `delete ${path}`)
-      if (op) models[p.name].delete(path)
+      if (op) own(p, op, m => m.delete(path))
       else uncertain.add(path)
     },
     async move(p) {
@@ -138,8 +142,11 @@ async function runChaos(seed, t) {
       const from = rng.pick(files)
       const op = await submit(p, [vfsUpdate('move', { from, to, overwrite: false })], `move ${from} -> ${to}`)
       if (op) {
-        models[p.name].set(to, models[p.name].get(from))
-        models[p.name].delete(from)
+        own(p, op, m => {
+          if (!m.has(from)) return
+          m.set(to, m.get(from))
+          m.delete(from)
+        })
       } else {
         uncertain.add(from).add(to)
       }
@@ -154,8 +161,7 @@ async function runChaos(seed, t) {
         vfsUpdate('writeFile', { path: b, text: tb, concurrency: 'lww' }),
       ], `batch ${a} ${b}`)
       if (op) {
-        models[p.name].set(a, ta)
-        models[p.name].set(b, tb)
+        own(p, op, m => m.set(a, ta).set(b, tb))
       } else {
         uncertain.add(a).add(b)
       }
@@ -170,7 +176,7 @@ async function runChaos(seed, t) {
         concurrency: 'conflict-fork',
         expectedOpId: seen ? seen.opId : null,
       })], `contested ${path}`)
-      shared.push({ token: text, saw: seen?.text ?? null, certain: op !== null })
+      shared.push({ token: text, saw: seen?.text ?? null, certain: op !== null, op, peer: p })
     },
     async ledgerAppend(p) {
       const seen = await localStat(p.app, LEDGER)
@@ -245,7 +251,16 @@ async function runChaos(seed, t) {
   }
   }
 
+  // Once healed, every write is decided (accepted, or refused as `late` when it reached the signers
+  // after its window closed). Wait for that, then compare the trees again: a refusal learnt late
+  // removes a write some replica had folded provisionally.
+  await healAndConverge(peers, net, rng)
+  for (const p of peers) await p.app.whenFinal('os', { signal: AbortSignal.timeout(60_000) })
   const { rounds, snapshots } = await healAndConverge(peers, net, rng)
+  const finalOutcome = async (p, op) => {
+    const recovered = await p.app.operations.get(op.id)
+    return recovered ? (await recovered.finalized({ signal: AbortSignal.timeout(10_000) })).outcome : 'unknown'
+  }
 
   // 1. Convergence (identical canonical dumps) + late-joiner replay from an empty device
   for (let i = 1; i < snapshots.length; i++) {
@@ -265,7 +280,11 @@ async function runChaos(seed, t) {
   for (const p of peers) {
     const prefix = `/peers/${p.name}/`
     const actual = new Map(Object.entries(final.entries).filter(([k, e]) => k.startsWith(prefix) && e.kind === 'file').map(([k, e]) => [k, e.text]))
-    const expected = models[p.name]
+    const expected = new Map()
+    for (const { op, apply } of history[p.name]) {
+      if (await finalOutcome(p, op) === 'accepted') apply(expected)
+      else counters.refusedOwn++
+    }
     for (const path of new Set([...actual.keys(), ...expected.keys()])) {
       if (uncertain.has(path)) continue
       assert.equal(actual.get(path), expected.get(path), `seed ${seed}: ${path} (writer ${p.name}, ${p.crashes} crashes)`)
@@ -280,7 +299,7 @@ async function runChaos(seed, t) {
   const seenBySomeone = new Set(shared.map(s => s.saw).filter(Boolean))
   const written = new Set(shared.map(s => s.token))
   for (const s of shared) {
-    if (!s.certain) continue
+    if (!s.certain || await finalOutcome(s.peer, s.op) !== 'accepted') continue
     assert.ok(present.has(s.token) || seenBySomeone.has(s.token), `seed ${seed}: contested write ${s.token} lost without anyone having read it`)
   }
   for (const text of sharedTexts) assert.ok(written.has(text), `seed ${seed}: shared content nobody wrote: ${text}`)
@@ -421,21 +440,24 @@ test('vfs replay after a lost submit reply and restart applies only the winning 
       ? { concurrency: 'lww' } : { concurrency: 'strict-cas', expectedOpId: null }) }),
   ] })
 
-  bob.setPartitioned(true)
-  const losing = await bob.app.submit(batch('bob'))
-  assert.equal((await losing.materialized()).outcome, 'accepted')
-  await bob.trySync()
-  assert.ok(net.stats.partitioned > 0)
-  assert.equal((await losing.inspect()).finalized, false)
-
-  // The service sees Alice's batch first. The writer crashes before it can
-  // learn that the append succeeded. Bob's tentative append must roll back.
+  // Every replica folds in authored order, so the batch authored first wins wherever it
+  // arrives. Alice authors first and crashes before she can learn that her append was
+  // stored; Bob, partitioned and unaware of it, authors a competing batch afterwards.
   alice.link.loseNextSubmitReply = true
   const winning = await alice.app.submit(batch('alice'))
   await alice.trySync()
   assert.equal(net.stats.droppedAfter, 1)
   assert.equal(alice.link.partitioned, true)
   assert.equal((await winning.inspect()).finalized, false)
+
+  bob.setPartitioned(true)
+  const losing = await bob.app.submit(batch('bob'))
+  assert.equal((await losing.materialized()).outcome, 'accepted', 'provisional: Bob has not seen Alice yet')
+  await bob.trySync()
+  assert.ok(net.stats.partitioned > 0)
+  assert.equal((await losing.inspect()).finalized, false)
+
+  // Bob's tentative append must roll back once he folds Alice's earlier batch.
   bob.setPartitioned(false)
   await bob.app.sync()
   const rejected = await losing.finalized({ signal: AbortSignal.timeout(10_000) })

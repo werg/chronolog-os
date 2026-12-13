@@ -1,315 +1,417 @@
 // SPDX-License-Identifier: MIT
-// Host-side only. A staged file is untrusted data and never authorizes network I/O.
-import { readFileSync } from 'node:fs'
-import { createHash, randomUUID } from 'node:crypto'
-import { canonicalJson, signMLDSA65Sync, verifyMLDSA65Sync } from '@chronolog/peer-session'
-import { bindLogEffects, effectPayloadDigest, isVerifiedEffectRelease } from '@chronolog/peer-session/effects'
-import { putPackageDag } from '@chronolog/peer-session/kernel'
-import { osTopic } from './os.mjs'
-import { authorizeHttp, validId, credentialHeaders, casRefPattern } from './http-policy.mjs'
+// Portable HTTP egress for the owner of a request. One implementation runs in a
+// browser tab, a Worker and Node: Web Crypto, Uint8Array and the session's own
+// methods (query, simulate, submit, content.put, onChange), no Node built-in modules.
+//
+// A guest process asks with `chronolog_proc.await_http`, or `chronolog fetch`
+// stages a request file. Only the device of the account that made the request
+// releases it: it asks the person per origin, fetches with its own fetch, falls
+// back to a host relay only when the origin refuses cross-origin requests, and
+// records the decision and the response in one receipt. The receipt travels in
+// the owner device's signed fact, so every replica replays the same response.
+import { canonicalJson } from '@chronolog/peer-session/browser'
+import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.mjs'
 
-const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const inFlight = new WeakMap()
-const limit = 16 * 1024 * 1024
-const witness = body => Buffer.from('chronolog/http/witness/v1:' + canonicalJson(body, 16384))
+export { httpRequestOrigin } from './http-policy.mjs'
+export const HTTP_RECEIPT_FORMAT = 'chronolog-http-response/v2'
+/** Limits shared with the Tendriller relay: request body 1 MiB, response 8 MiB, 30 s. */
+export const HTTP_LIMITS = Object.freeze({ requestBytes: 1024 * 1024, responseBytes: 8 * 1024 * 1024, timeoutMs: 30_000 })
+const INLINE_BYTES = 4096
+const REQUESTS = '/.chronolog/requests'
+const RESPONSES = '/.chronolog/responses'
+const encoder = new TextEncoder()
 
-export async function bindHttpEffects(app, { osName = 'dev', destinations, topic = 'effects' }) {
-  const source = 'http/' + osName
-  const domain = app.session.domainOfTopic(osTopic(osName))
-  const { ref: module } = await putPackageDag(app.cas, {
-    name: 'chronolog-os/http-topic', version: '2.0.0', runtime: 'esm-quickjs',
-    files: { 'index.mjs': readFileSync(new URL('./http-topic.mjs', import.meta.url), 'utf8') },
-    exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'],
-  }, 'public')
-  const bound = await app.session.bindTopic({ domain, topic: source, module, initialState: { http: {} } })
-  if (!bound.ok) throw new Error('HTTP_BIND_REFUSED:' + bound.code)
-  await app.sync()
-  await bindLogEffects(app, {
-    format: 'chronolog-effect-program/v1',
-    source: { topic: source, query: 'intention' },
-    capability: 'administrator',
-    destinations: [...new Set(destinations)].sort(),
-  }, topic)
-  await app.sync()
+const hex = bytes => Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('')
+export const sha256Hex = async bytes => hex(await crypto.subtle.digest('SHA-256', bytes))
+
+function base64(bytes) {
+  let text = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(text)
+}
+function fromBase64(text) {
+  const raw = atob(text)
+  const out = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i)
+  return out
 }
 
-async function settled(app, topic, input) {
-  const result = await app.session.queryFinal(app.session.domainOfTopic(topic), topic, input)
-  if (result.kind !== 'final') throw new Error('HTTP_NOT_FINAL:' + topic)
-  return result.value
-}
+/** The digest a receipt binds: SHA-256 of `chronolog/http/request/v2:` and the canonical request. */
+export const httpRequestDigest = request => sha256Hex(encoder.encode('chronolog/http/request/v2:' + canonicalJson(request)))
 
-async function commit(app, op, signal) {
-  await app.sync()
-  const result = await op.finalized({ signal })
-  if (result.outcome !== 'accepted') throw new Error('HTTP_REFUSED:' + result.rejectionCode)
-}
-
-async function readBody(response, maxBytes) {
-  if (Number(response.headers.get('content-length')) > maxBytes) {
-    await response.body?.cancel()
-    throw new Error('HTTP_RESPONSE_TOO_LARGE')
+/** A process waiting for its own HTTP request, owned by `owner` (an account id, or a device key without one). */
+export function ownedHttpWaits(procs, owner) {
+  const out = []
+  for (const proc of Object.values(procs ?? {})) {
+    const request = proc?.httpRequest
+    if (proc.owner === owner && proc.status === 'waiting' && request && proc.waitReason === 'http:' + request.id &&
+        proc.pendingContinuation?.stepId) out.push(proc)
   }
+  return out
+}
+
+class HttpFailure extends Error {
+  constructor(code, detail) { super(detail ?? code); this.code = code }
+}
+
+/** Map a relay refusal to the receipt's error code. */
+function relayError(status, code) {
+  if (status === 429) return 'rate_limited'
+  if (status === 504) return 'timeout'
+  if (code === 'fetch_destination_blocked' || status === 403) return 'blocked'
+  if (code === 'fetch_response_too_large' || code === 'fetch_request_too_large' || status === 413) return 'too_large'
+  if (code === 'fetch_redirect_refused') return 'redirect'
+  return 'network'
+}
+
+/**
+ * The Tendriller relay client: `POST <page>/_tendril/peers/fetch`. The page
+ * host forwards no cookies or credentials and refuses private destinations.
+ * The target travels in `Tendril-Fetch-Url` / `Tendril-Fetch-Method` (the host
+ * strips the `X-Tendril-*` namespace from incoming requests); errors are
+ * `{ error: { code, message } }`.
+ */
+export function tendrillerRelay(endpoint, { fetchFn = globalThis.fetch, credentials = 'same-origin', headers = {} } = {}) {
+  return async ({ url, method, body, contentType, signal }) => {
+    const response = await fetchFn(endpoint, {
+      method: 'POST', credentials, signal, body: body ?? null,
+      headers: { ...headers, 'tendril-fetch-url': url.href, 'tendril-fetch-method': method,
+        ...(contentType ? { 'content-type': contentType } : {}) },
+    })
+    const upstream = Number(response.headers.get('x-tendril-upstream-status'))
+    if (response.status !== 200 || !Number.isSafeInteger(upstream)) {
+      let code = null
+      try { const error = (await response.json())?.error; code = typeof error === 'string' ? error : error?.code ?? null } catch { /* no JSON */ }
+      throw new HttpFailure(relayError(response.status, code), `relay refused: ${response.status} ${code ?? ''}`.trim())
+    }
+    return { status: upstream, contentType: response.headers.get('content-type') ?? '', body: response.body, length: response.headers.get('content-length') }
+  }
+}
+
+async function readBounded(body, length, maxBytes) {
+  if (Number(length) > maxBytes) { await body?.cancel?.(); throw new HttpFailure('too_large') }
   const chunks = []
   let bytes = 0
-  if (response.body) {
-    for await (const chunk of response.body) {
-      bytes += chunk.length
-      if (bytes > maxBytes) throw new Error('HTTP_RESPONSE_TOO_LARGE')
-      chunks.push(chunk)
+  if (body) {
+    const reader = body.getReader()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.length
+      if (bytes > maxBytes) { await reader.cancel(); throw new HttpFailure('too_large') }
+      chunks.push(value)
     }
   }
-  return Buffer.concat(chunks, bytes)
+  const out = new Uint8Array(bytes)
+  let at = 0
+  for (const chunk of chunks) { out.set(chunk, at); at += chunk.length }
+  return out
 }
 
-/** Check the witness against a trusted gateway key, log and optional intent. */
-export function verifyHttpReceipt(receipt, { signer, logId, payload } = {}) {
+/** Whether a fetch failure is the browser refusing a cross-origin request (or an unreachable host). */
+const crossOriginRefusal = error => error instanceof TypeError
+
+/**
+ * Perform one approved request: direct first, then the relay only when the
+ * direct fetch failed with the browser's cross-origin/network `TypeError`.
+ * Returns `{ via, status, contentType, bytes }` or throws an `HttpFailure`.
+ */
+async function perform({ url, method, request, body, auth, fetchFn, relay, maxBytes, signal }) {
+  const headers = auth?.headers ?? new Headers()
+  // Every write carries a non-safelisted content type, so the browser asks the
+  // origin first (CORS preflight). A refused preflight means the write was not
+  // sent, and only then may the relay send it.
+  let contentType = null
+  if ('body' in request) contentType = 'application/json'
+  else if (method !== 'GET') contentType = 'application/octet-stream'
+  if (contentType) headers.set('content-type', contentType)
+  let response
   try {
-    const { signature, ...body } = receipt
-    return body.format === 'chronolog-http-response/v1' && body.logId === logId && body.signer === signer &&
-      typeof signer === 'string' && /^[a-f0-9]{3904}$/u.test(signer) && /^[a-f0-9]{6618}$/u.test(signature) &&
-      (!payload || (payload.id === body.id && effectPayloadDigest(payload) === body.requestDigest)) &&
-      verifyMLDSA65Sync(Buffer.from(signer, 'hex'), witness(body), Buffer.from(signature, 'hex'))
-  } catch { return false }
+    response = await fetchFn(url.href, { method, headers, body: body ?? undefined, redirect: 'manual', credentials: 'omit', mode: 'cors', signal })
+  } catch (error) {
+    if (signal.aborted) throw signal.reason?.name === 'TimeoutError' ? new HttpFailure('timeout') : signal.reason
+    // A credential is never sent to the relay.
+    if (!crossOriginRefusal(error) || !relay || auth) throw new HttpFailure('network', error?.message)
+    try {
+      const relayed = await relay({ url, method, body, contentType, signal })
+      if (relayed.status >= 300 && relayed.status < 400) throw new HttpFailure('redirect')
+      return { via: 'tendriller-relay', status: relayed.status, contentType: relayed.contentType, bytes: await readBounded(relayed.body, relayed.length, maxBytes) }
+    } catch (failure) {
+      const wrapped = failure instanceof HttpFailure ? failure
+        : signal.aborted && signal.reason?.name === 'TimeoutError' ? new HttpFailure('timeout')
+          : signal.aborted ? null : new HttpFailure('network', failure?.message)
+      if (!wrapped) throw signal.reason
+      wrapped.via = 'tendriller-relay'
+      throw wrapped
+    }
+  }
+  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+    await response.body?.cancel?.()
+    throw new HttpFailure('redirect')
+  }
+  const raw = await readBounded(response.body, response.headers.get('content-length'), maxBytes)
+  const bytes = auth ? await auth.project(raw, response.status) : raw
+  return { via: 'direct', status: response.status, contentType: auth ? null : response.headers.get('content-type') ?? '', bytes }
 }
 
-/** Resolve an already verified receipt and check the plaintext digest as well. */
-export async function readHttpBody(app, receipt, { maxBytes = limit, signal } = {}) {
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > limit) throw new Error('HTTP_LIMIT_INVALID')
+/**
+ * Release one request for its owner. `approve({ origin, request, program, pid })`
+ * resolves to `'once'`, `'origin'` (remembered for that origin) or `'denied'`.
+ * Always resolves to a receipt: a refusal or failed fetch is an error receipt
+ * that ends the guest's wait instead of leaving it pending.
+ */
+export async function releaseHttpRequest(app, request, {
+  approve, program = null, pid = null, fetchFn = globalThis.fetch, relay = null, credentials = new Map(),
+  contentOptions = { visibility: 'public' }, maxBytes = HTTP_LIMITS.responseBytes, timeoutMs = HTTP_LIMITS.timeoutMs,
+  now = Date.now, signal: outer = null, onDispatch = null,
+} = {}) {
+  if (typeof approve !== 'function') throw new Error('HTTP_APPROVAL_REQUIRED')
+  const base = {
+    format: HTTP_RECEIPT_FORMAT, id: request?.id, requestDigest: await httpRequestDigest(request),
+    origin: httpRequestOrigin(request?.url), signer: app.publicKeyHex, logId: app.logId,
+  }
+  const refuse = error => ({ ...base, approval: 'denied', error, fetchedAtMs: now() })
+  let checked
+  try {
+    checked = checkHttpRequest(request)
+    if (request.secret !== undefined && !credentials.has(request.secret)) throw new Error('HTTP_INVALID')
+  } catch { return base.origin ? refuse('invalid') : null }
+  const { url, method, origin } = checked
+  const approval = await approve({ origin, request: structuredClone(request), program, pid, method, url: url.href })
+  if (approval !== 'once' && approval !== 'origin') return refuse('denied')
+  const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(outer ? [outer] : [])])
+  try {
+    let body
+    if (request.bodyRef) {
+      // A guest reference names a public blob only, never a private attachment.
+      body = await app.content.get(request.bodyRef.slice(11), { maxBytes: HTTP_LIMITS.requestBytes, signal })
+      if (!body) throw new HttpFailure('network', 'request body missing')
+    } else if ('body' in request) body = encoder.encode(canonicalJson(request.body))
+    if (body?.length > HTTP_LIMITS.requestBytes) throw new HttpFailure('too_large')
+    let auth = null
+    if (request.secret) {
+      try { auth = await credentialHeaders(credentials.get(request.secret), url.hostname, signal) } catch { return refuse('invalid') }
+    }
+    await onDispatch?.()
+    const result = await perform({ url, method, request, body, auth, fetchFn, relay, maxBytes, signal })
+    const receipt = {
+      ...base, approval, via: result.via, fetchedAtMs: now(), status: result.status, sha256: await sha256Hex(result.bytes),
+      headers: result.contentType === null ? {} : { 'content-type': result.contentType.slice(0, 256) },
+    }
+    if (result.bytes.length <= INLINE_BYTES) receipt.base64 = base64(result.bytes)
+    else {
+      const content = await app.content.put(result.bytes, { ...contentOptions, signal })
+      receipt.bodyRef = 'cas:sha256-' + (content.hash ?? content.id)
+      receipt.content = content
+    }
+    return receipt
+  } catch (error) {
+    if (outer?.aborted) throw error
+    const failure = error instanceof HttpFailure ? error
+      : error?.message === 'HTTP_PROJECTION_DENIED' ? new HttpFailure('blocked')
+        : signal.aborted ? new HttpFailure('timeout') : null
+    if (!failure) throw error
+    return { ...base, approval, via: failure.via ?? 'direct', error: failure.code, fetchedAtMs: now() }
+  }
+}
+
+/** Resolve a receipt's response bytes and check them against its digest. */
+export async function readHttpBody(app, receipt, { maxBytes = HTTP_LIMITS.responseBytes, signal } = {}) {
+  if (receipt?.error !== undefined) throw new Error('HTTP_NO_RESPONSE:' + receipt.error)
   const ref = receipt.bodyRef
   if (ref && (!casRefPattern.test(ref) || ref !== 'cas:sha256-' + (receipt.content?.hash ?? receipt.content?.id))) {
     throw new Error('HTTP_BODY_REF_INVALID')
   }
-  const bytes = ref ? await app.content.get(receipt.content, { maxBytes, signal }) : Buffer.from(receipt.base64, 'base64')
-  if (!bytes || bytes.length > maxBytes || digest(bytes) !== receipt.sha256) throw new Error('HTTP_BODY_MISMATCH')
+  const bytes = ref ? await app.content.get(receipt.content, { maxBytes, signal }) : fromBase64(receipt.base64)
+  if (!bytes || bytes.length > maxBytes || await sha256Hex(bytes) !== receipt.sha256) throw new Error('HTTP_BODY_MISMATCH')
   return bytes
 }
 
-function releaseOnce(app, options, proc) {
-  const { id, osName = 'dev' } = options
-  if (!validId(id)) throw new Error('HTTP_ID_INVALID')
-  const key = osTopic(osName) + '/' + id + (proc ? '/' + effectPayloadDigest(proc.httpRequest) : '')
-  if (!inFlight.has(app)) inFlight.set(app, new Map())
-  const requests = inFlight.get(app)
-  if (!requests.has(key)) requests.set(key, release(app, options, proc).finally(() => requests.delete(key)))
-  return requests.get(key)
+/**
+ * Check a response file written by the gateway: the drive entry's `createdBy`
+ * (set by the VFS reducer from the signed fact) must be the receipt's signer
+ * and the device that staged the request.
+ */
+export async function verifyHttpResponseFile({ request, requestEntry, responseEntry, receipt, logId }) {
+  return Boolean(receipt && requestEntry && responseEntry && receipt.format === HTTP_RECEIPT_FORMAT && receipt.logId === logId &&
+    receipt.id === request?.id && receipt.signer === responseEntry.createdBy && receipt.signer === requestEntry.createdBy &&
+    receipt.requestDigest === await httpRequestDigest(request) && receipt.origin === httpRequestOrigin(request.url))
 }
 
-export function releaseHttpRequest(app, options) {
-  return releaseOnce(app, options, null)
+/** An in-memory dispatch journal. A browser passes a durable one (IndexedDB). */
+export function memoryHttpJournal() {
+  const rows = new Map()
+  return { async get(key) { return rows.get(key) ?? null }, async set(key, value) { rows.set(key, value) }, async delete(key) { rows.delete(key) } }
 }
 
-async function release(app, {
-  id, osName = 'dev', effectsTopic = 'effects', approve, fetchFn = globalThis.fetch,
-  credentials = new Map(), maxBytes = limit, maxRequestBytes = 1024 * 1024,
-  signal = AbortSignal.timeout(30000),
-}, proc) {
-  for (const n of [maxBytes, maxRequestBytes]) {
-    if (!Number.isSafeInteger(n) || n < 1 || n > limit) throw new Error('HTTP_LIMIT_INVALID')
-  }
-  const topic = 'http/' + osName
-  await app.sync()
-  const { drive, policy } = await settled(app, osTopic(osName), { query: 'environment' })
-  const domain = app.session.domainOfTopic(topic)
-  const label = app.session.domains.find(d => d.domain === domain)?.label
-  if (!label || [drive, osTopic(osName)].some(t => app.session.domainOfTopic(t) !== domain)) throw new Error('HTTP_DOMAIN_MISMATCH')
-  let payload = proc?.httpRequest
-  if (!proc) {
-    const file = await settled(app, drive, { query: 'readRange', arguments: {
-      path: '/.chronolog/requests/' + id + '.json', encoding: 'utf8', length: 8192,
-    } })
-    if (!file?.text || file.size > 8192) throw new Error('HTTP_REQUEST_MISSING')
-    payload = JSON.parse(file.text)
-  }
-  if (payload?.id !== id) throw new Error('HTTP_ID_MISMATCH')
-  const { url, method } = authorizeHttp(payload, policy.egress)
-  const requestDigest = effectPayloadDigest(payload)
-  const key = digest(topic + '/' + id)
-  const lookup = () => settled(app, topic, { query: 'http', id })
-  let entry = await lookup()
-  if (entry && effectPayloadDigest(entry.payload) !== requestDigest) throw new Error('HTTP_ID_CONFLICT')
-  if (entry?.receipt) return entry.receipt
-  if (entry?.dispatch) throw new Error('HTTP_DISPATCH_UNCERTAIN')
-  if (!entry) {
-    // Completed requests rotate out of the small reducer window. A surviving
-    // VFS file can suppress another dispatch, but only a valid observation
-    // from this gateway may be returned to a suspended caller.
-    const prior = await settled(app, drive, { query: 'readRange', arguments: {
-      path: '/.chronolog/responses/' + id + '.json', encoding: 'utf8', length: 16384,
-    } })
-    if (prior) {
-      let receipt
-      try { if (prior.size <= 16384) receipt = JSON.parse(prior.text) } catch { /* fail closed */ }
-      if (!verifyHttpReceipt(receipt, { signer: app.publicKeyHex, logId: app.logId, payload })) {
-        throw new Error('HTTP_ID_CONFLICT')
-      }
-      return receipt
-    }
-  }
-  if (typeof approve !== 'function' || await approve(structuredClone(payload), { pid: proc?.pid ?? null, osName }) !== true) {
-    throw new Error('HTTP_APPROVAL_REQUIRED')
-  }
-  let requestBody
-  if (payload.bodyRef) {
-    // Guest references name public blobs only. Never interpret a guest-provided
-    // hash as permission to open arbitrary private attachments on the host.
-    requestBody = await app.content.get(payload.bodyRef.slice(11), { maxBytes: maxRequestBytes, signal })
-    if (!requestBody) throw new Error('HTTP_REQUEST_BODY_MISSING')
-  } else if ('body' in payload) requestBody = Buffer.from(canonicalJson(payload.body))
-  if (requestBody?.length > maxRequestBytes) throw new Error('HTTP_REQUEST_TOO_LARGE')
-  if (!entry) {
-    await commit(app, await app.submit({
-      operationId: 'http.' + key,
-      updates: [{ topic, command: 'intendHttp', input: payload }],
-    }), signal)
-    entry = await lookup()
-  }
-  if (!entry || effectPayloadDigest(entry.payload) !== requestDigest) throw new Error('HTTP_ID_CONFLICT')
-  const effects = app.effects({ topic: effectsTopic })
-  await commit(app, await effects.request({
-    effectId: entry.effectId, destination: url.hostname, payloadDigest: requestDigest,
-  }, { operationId: 'release.' + key }), signal)
-  const { release } = await effects.release(entry.effectId)
-  if (!isVerifiedEffectRelease(release) || release.record.payloadDigest !== requestDigest ||
-      release.record.topic !== topic || release.record.destination !== url.hostname) throw new Error('HTTP_NOT_RELEASED')
-  const auth = payload.secret ? await credentialHeaders(credentials.get(payload.secret), url.hostname, signal) : null
-  const headers = auth?.headers ?? new Headers()
-  if ('body' in payload) headers.set('content-type', 'application/json')
-  if (method !== 'GET') {
-    // One durable winner across replicas. A crash after this transition leaves
-    // an uncertain write for operator reconciliation, never an automatic retry.
-    const nonce = randomUUID()
-    await commit(app, await app.submit({
-      updates: [{ topic, command: 'dispatchHttp', input: { id, nonce, effectId: entry.effectId } }],
-    }), signal)
-    if ((await lookup())?.dispatch !== nonce) throw new Error('HTTP_DISPATCH_UNCERTAIN')
-    headers.set('idempotency-key', entry.effectId)
-  }
-  const current = await settled(app, osTopic(osName), { query: 'environment' })
-  authorizeHttp(payload, current.policy.egress)
-  const response = await fetchFn(url, { method, body: requestBody, redirect: 'error', credentials: 'omit', headers, signal })
-  if (response.redirected || (response.status >= 300 && response.status < 400)) throw new Error('HTTP_REDIRECT_DENIED')
-  const raw = await readBody(response, maxBytes)
-  const body = auth ? await auth.project(raw, response.status) : raw
-  if (body.length > maxBytes) throw new Error('HTTP_RESPONSE_TOO_LARGE')
-  const receipt = {
-    format: 'chronolog-http-response/v1', id, effectId: entry.effectId, requestDigest,
-    status: response.status, sha256: digest(body), fetchedAtMs: Date.now(), signer: app.publicKeyHex, logId: app.logId,
-    headers: auth ? {} : { 'content-type': (response.headers.get('content-type') ?? '').slice(0, 256) },
-  }
-  if (body.length <= 4096) receipt.base64 = body.toString('base64')
-  if (body.length > 4096 || Buffer.byteLength(canonicalJson(receipt, 16384)) + 6650 > 16384) {
-    delete receipt.base64
-    const content = await app.content.put(body, label === 'public' ? { visibility: 'public', signal }
-      : { visibility: 'private', group: label, deduplicate: true, signal })
-    receipt.bodyRef = 'cas:sha256-' + (content.hash ?? content.id)
-    receipt.content = content
-  }
-  receipt.signature = Buffer.from(signMLDSA65Sync(app.identity.signingSeed, witness(receipt))).toString('hex')
-  await commit(app, await app.submit({
-    operationId: 'receipt.' + key,
-    updates: [
-      { topic, command: 'completeHttp', input: receipt },
-      { topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } },
-    ],
-  }), signal)
-  return (await lookup()).receipt
-}
+const withLock = (name, fn) => globalThis.navigator?.locks?.request
+  ? globalThis.navigator.locks.request('chronolog-http:' + name, fn) : fn()
 
-/** React to log changes without an idle polling loop. Only final views may
- * cause network I/O. A failed delivery retries the receipt, never the write. */
+/**
+ * Release this owner's requests as they appear, without polling. `owner` is the
+ * account id the process tree records as `proc.owner` (a device key for a device
+ * without an account); `approve` asks the person. Request files in the drive are
+ * released only for the device that staged them.
+ *
+ * The gateway acts on what this device has folded, provisional or not, and never
+ * waits for finality. A journal row, keyed by the intent (process incarnation,
+ * request id and digest), marks a dispatch before the network call and then keeps
+ * the receipt: a reordered history that moves the wait, or a refused delivery,
+ * gets the same response again rather than a second fetch. After a reload, a GET
+ * is fetched again, but an uncertain write is completed with `error: 'uncertain'`
+ * instead of being sent twice. A delivery that loses its fence is dropped.
+ * `submitOptions` is spread into each submission (a page passes `{ attest: true }`).
+ */
 export function createEgressGateway(app, {
-  osName = 'dev', procTopic = 'procs', watchFiles = true, onError = null, ...options
+  owner, approve, procTopic = 'procs', driveTopic = 'vfs', domain = null, watchFiles = true,
+  journal = memoryHttpJournal(), onError = null, onReceipt = null, programOf = proc => proc.argv?.[0] ?? proc.pid,
+  submitOptions = {},
+  ...options
 } = {}) {
-  if (typeof options.approve !== 'function') throw new Error('HTTP_APPROVAL_REQUIRED')
-  let unsubscribe, running, dirty = false
-  const os = osTopic(osName)
-  async function scan() {
-    await app.sync()
-    const { drive } = await settled(app, os, { query: 'environment' })
-    const domain = app.session.domainOfTopic(os)
-    const jobs = []
-    if (procTopic && app.session.domainOfTopic(procTopic) === domain &&
-        app.session.bindings().some(binding => binding.topic === procTopic && binding.domain === domain)) {
-      const state = await settled(app, procTopic, { query: 'list', arguments: {} })
-      for (const proc of Object.values(state?.procs ?? {})) {
-        if (proc.status === 'waiting' && proc.httpRequest && proc.waitReason === 'http:' + proc.httpRequest.id) {
-          jobs.push({ id: proc.httpRequest.id, proc })
+  if (typeof approve !== 'function') throw new Error('HTTP_APPROVAL_REQUIRED')
+  if (typeof owner !== 'string' || !owner) throw new Error('HTTP_OWNER_REQUIRED')
+  const running = new Map()
+  const controller = new AbortController()
+  let unsubscribe = null, scanning = null, dirty = false
+
+  // Act on this device's fold, like any write: the delivery is done when it folds here. A later
+  // refusal (say a `late` write) leaves the process waiting, and the next scan delivers the
+  // journaled response again; nothing waits for finality.
+  const check = async op => {
+    const result = await op.materialized()
+    if (result?.outcome !== 'accepted') throw new Error('HTTP_REFUSED:' + (result?.rejectionCode ?? result?.outcome))
+    // A Node session syncs on request; a browser tab's owner Worker syncs by itself.
+    if (typeof app.sync === 'function') await app.sync()
+  }
+
+  async function settle(key, method, release) {
+    return withLock(key, async () => {
+      let row = await journal.get(key)
+      if (!row?.receipt) {
+        if (row?.phase === 'dispatching' && method !== 'GET') {
+          row = { phase: 'receipt', receipt: await release(true) }
+        } else {
+          const receipt = await release(false)
+          if (!receipt) return null
+          row = { phase: 'receipt', receipt }
         }
+        await journal.set(key, row)
       }
+      return row.receipt
+    })
+  }
+
+  async function processJob(proc, drive) {
+    const request = proc.httpRequest
+    const c = proc.pendingContinuation
+    // One fetch per intent (process incarnation, request id and digest), whatever step it is
+    // waiting at: if a reordered history moves the wait, the journaled response is delivered
+    // again at the new fence instead of being fetched twice.
+    const key = [app.logId, 'proc', proc.pid, proc.incarnation, request.id, await httpRequestDigest(request)].join('/')
+    const receipt = await settle(key, request.method ?? 'GET', uncertain => uncertain
+      ? uncertainReceipt(request)
+      : releaseHttpRequest(app, request, { ...options, approve, pid: proc.pid, program: programOf(proc), signal: controller.signal,
+        onDispatch: () => journal.set(key, { phase: 'dispatching' }) }))
+    if (!receipt) return
+    const updates = [{ topic: procTopic, input: { command: 'deliver', arguments: {
+      pid: proc.pid, kind: 'http', requestId: request.id, data: receipt, step: true,
+      fence: { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId },
+    } } }]
+    const operationId = 'http-deliver:' + (await sha256Hex(encoder.encode(key + '/' + c.stepId))).slice(0, 32)
+    // Simulate and submit at one author time from the session's clock (above the newest anchor).
+    const authorTimeMs = app.session?.nextAuthorTime?.(domain ?? app.session.domainOfTopic(procTopic)) ?? Date.now()
+    const submission = { ...submitOptions, ...(domain ? { domain } : {}), operationId, authorTimeMs, updates }
+    // applyFrom rejects an empty driveOutput: include the drive only when the
+    // resumed quantum staged files, keeping the fact atomic.
+    const preview = await app.simulate(submission)
+    if (preview?.states?.[procTopic]?.driveOutput?.commands?.length) {
+      updates.push({ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: procTopic } } })
+    }
+    try { await check(await app.submit(submission)) } catch (error) {
+      // A changed continuation (killed, forked away, delivered by another device) cannot take it.
+      if (!/continuation_fenced|terminated|unknown_pid/u.test(error.message)) throw error
+    }
+    onReceipt?.(receipt, { pid: proc.pid, id: request.id })
+  }
+
+  async function uncertainReceipt(request) {
+    return { format: HTTP_RECEIPT_FORMAT, id: request.id, requestDigest: await httpRequestDigest(request),
+      origin: httpRequestOrigin(request.url), approval: 'once', via: 'direct', error: 'uncertain',
+      fetchedAtMs: Date.now(), signer: app.publicKeyHex, logId: app.logId }
+  }
+
+  async function fileJob(id, requestEntry) {
+    const key = [app.logId, 'file', id].join('/')
+    const file = await app.query(driveTopic, { query: 'readRange', arguments: { path: REQUESTS + '/' + id + '.json', encoding: 'utf8', length: 8192 } })
+    let request
+    try { if (file?.size <= 8192) request = JSON.parse(file.text) } catch { /* refused below */ }
+    if (!request || request.id !== id) return
+    const receipt = await settle(key, request.method ?? 'GET', uncertain => uncertain
+      ? uncertainReceipt(request)
+      : releaseHttpRequest(app, request, { ...options, approve, program: 'chronolog fetch', signal: controller.signal,
+        onDispatch: () => journal.set(key, { phase: 'dispatching' }) }))
+    if (!receipt) return
+    const op = await app.submit({ ...submitOptions, ...(domain ? { domain } : {}), operationId: 'http-file:' + (await sha256Hex(encoder.encode(key))).slice(0, 32),
+      updates: [{ topic: driveTopic, command: 'writeFile', input: { command: 'writeFile', arguments: {
+        path: RESPONSES + '/' + id + '.json', text: JSON.stringify(receipt), expectedVersion: 0, onConflict: 'reject',
+      } } }] })
+    try { await check(op) } catch (error) {
+      if (!/vfs:/u.test(error.message)) throw error
+    }
+    onReceipt?.(receipt, { pid: null, id, requestEntry })
+  }
+
+  function launch(key, run) {
+    if (running.has(key)) return
+    running.set(key, run().catch(error => {
+      if (!controller.signal.aborted) onError?.(error, key)
+    }).finally(() => running.delete(key)))
+  }
+
+  async function scan() {
+    const jobs = []
+    const state = await app.query(procTopic, { query: 'list', arguments: {} }).catch(() => null)
+    for (const proc of ownedHttpWaits(state?.procs, owner)) {
+      const key = 'proc:' + proc.pid + ':' + proc.pendingContinuation.stepId
+      jobs.push(key)
+      launch(key, () => processJob(proc, state.drive ?? driveTopic))
     }
     if (watchFiles) {
-      const list = path => settled(app, drive, { query: 'readdir', arguments: { path } })
-      const [requests, responses] = await Promise.all([
-        list('/.chronolog/requests'),
-        list('/.chronolog/responses'),
-      ])
-      const completed = new Set((responses ?? []).map(row => row.path.split('/').at(-1)))
+      const list = path => app.query(driveTopic, { query: 'readdir', arguments: { path } }).catch(() => null)
+      const [requests, responses] = await Promise.all([list(REQUESTS), list(RESPONSES)])
+      const answered = new Set((responses ?? []).map(row => row.path.split('/').at(-1)))
       for (const row of requests ?? []) {
         const name = row.path.split('/').at(-1)
         const id = name.slice(0, -5)
-        if (row.kind === 'file' && name.endsWith('.json') && validId(id) && !completed.has(name)) jobs.push({ id })
+        if (row.kind !== 'file' || !name.endsWith('.json') || !validId(id) || answered.has(name) || row.createdBy !== app.publicKeyHex) continue
+        const key = 'file:' + id
+        jobs.push(key)
+        launch(key, () => fileJob(id, row))
       }
     }
-    const released = [], errors = []
-    for (const { id, proc } of jobs) {
-      try {
-        const receipt = await releaseOnce(app, { ...options, osName, id }, proc)
-        if (proc) {
-          if (!verifyHttpReceipt(receipt, { signer: app.publicKeyHex, logId: app.logId, payload: proc.httpRequest })) {
-            throw new Error('HTTP_WITNESS_INVALID')
-          }
-          const { incarnation, checkpointRoot, stepId } = proc.pendingContinuation
-          const updates = [
-            { topic: procTopic, input: { command: 'deliver', arguments: {
-              pid: proc.pid, kind: 'http', requestId: id, data: receipt, step: true,
-              fence: { incarnation, expectedCheckpointRoot: checkpointRoot, consumedStepId: stepId },
-            } } },
-          ]
-          // applyFrom rejects an empty driveOutput. Include the drive only when
-          // the resumed quantum actually staged files, keeping the fact atomic.
-          const operationId = `http-deliver:${id}`
-          const authorTimeMs = Date.now()
-          const preview = await app.simulate({ updates, operationId, authorTimeMs })
-          if (preview.states?.[procTopic]?.driveOutput?.commands?.length) {
-            updates.push({ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: procTopic } } })
-          }
-          await commit(app, await app.submit({ domain, operationId, authorTimeMs, updates }), options.signal ?? AbortSignal.timeout(30000))
-        }
-        released.push({ id, pid: proc?.pid ?? null })
-      } catch (error) {
-        const code = /^HTTP_[A-Z_]+/u.exec(error.message)?.[0] ?? 'HTTP_GATEWAY_FAILED'
-        errors.push({ id, code })
-        onError?.(new Error(code), id)
-      }
-    }
-    return { released, errors }
+    return jobs
   }
+
   function tick() {
-    if (!running) running = scan().finally(() => {
-      running = null
-      if (dirty && unsubscribe) schedule()
+    if (scanning) { dirty = true; return scanning }
+    scanning = scan().finally(() => {
+      scanning = null
+      if (dirty && unsubscribe) { dirty = false; void tick() }
     })
-    return running
+    return scanning
   }
-  const relevantTopics = new Set([os, 'http/' + osName, options.effectsTopic ?? 'effects', ...(procTopic ? [procTopic] : [])])
-  function schedule(event) {
-    if (event?.changedTopics && !event.changedTopics.some(t => relevantTopics.has(t) || (watchFiles && t === 'vfs'))) return
-    dirty = true
-    if (running) return
-    queueMicrotask(() => {
-      if (!unsubscribe || !dirty || running) return
-      dirty = false
-      void tick().catch(() => onError?.(new Error('HTTP_GATEWAY_SCAN_FAILED')))
-    })
-  }
+  const relevant = new Set([procTopic, driveTopic])
   return {
     tick,
+    /** Wait for every running release to finish (tests and shutdown). */
+    async idle() { while (scanning || running.size) await Promise.allSettled([scanning, ...running.values()]) },
     start() {
       if (unsubscribe) return
-      unsubscribe = app.onChange(schedule)
-      schedule()
+      unsubscribe = app.onChange(change => {
+        if (!change?.changedTopics || change.changedTopics.some(t => relevant.has(t))) void tick().catch(error => onError?.(error))
+      })
+      void tick().catch(error => onError?.(error))
     },
-    stop() { unsubscribe?.(); unsubscribe = null; dirty = false },
+    stop() { unsubscribe?.(); unsubscribe = null; controller.abort() },
   }
 }

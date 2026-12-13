@@ -419,7 +419,9 @@ export async function lockEnv(manifest, {
       lockedPackages[mountName] = await (await getResolveChannel())(spec)
     }
   }
-  const policy = { ...manifest.policy, ...(manifest.egress !== undefined ? { egress: manifest.egress } : {}) }
+  // Egress is the requesting owner's per-origin decision (`http.mjs`), not an environment allowlist.
+  if (manifest.egress !== undefined || manifest.policy?.egress !== undefined) throw new Error('ENV_EGRESS_REMOVED')
+  const policy = { ...manifest.policy }
   if (manifest.executionBackend !== undefined) policy.env = { ...policy.env, CHRONOLOG_EXECUTION_BACKEND: execution }
   if (Object.keys(modules).length) policy.env = { ...policy.env, CHRONOLOG_JS_MODULES: JSON.stringify(modules) }
   if (python.length) policy.env = { ...policy.env, PYTHONPATH: [...python, policy.env?.PYTHONPATH].filter(Boolean).join(':') }
@@ -432,7 +434,7 @@ export async function lockEnv(manifest, {
     ...(manifest.sql !== undefined ? { sql: manifest.sql } : {}),
     ...(manifest.daemons !== undefined ? { daemons: manifest.daemons } : {}),
     ...(manifest.policy !== undefined || Object.keys(policy).length ? { policy } : {}),
-    // Library paths and egress alone must never clear an existing write or fuel ceiling.
+    // Library paths alone must never clear an existing write or fuel ceiling.
     ...(manifest.policy === undefined && Object.keys(policy).length ? { mergePolicy: true } : {}),
   }
 }

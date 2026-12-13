@@ -30,6 +30,7 @@ import {
 import { installStarterPackages, readStarterPackageBytes } from '../packages/wasm-os/src/packages.mjs'
 import { createAutoJetRegistry, enableAutoJets } from '../packages/wasm-os/src/jets.mjs'
 import { setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
+import { quickSettlement } from './helpers.mjs'
 
 /** Tiny WASI preview1 filter tool: reads stdin, uppercases ASCII letters, writes to stdout. */
 function buildShoutWasm() {
@@ -79,14 +80,13 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
   const bob = createLogIdentity({ accountId: 'bob' })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: alice,
     domains: [{
       domain: 'os',
       label: 'public',
       isDefaultDomain: true,
       topics: ['vfs', 'db', 'source', 'os/dev'],
-      order: 'arrival',
     }],
   })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
@@ -276,7 +276,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
       const published = await branch.publish({ attest: true })
       assert.equal(published.length, 1)
       await submitter.sync()
-      assert.equal((await published[0].finalized()).outcome, 'accepted')
+      assert.equal((await published[0].materialized()).outcome, 'accepted')
     } finally {
       await branch.close()
     }
@@ -394,7 +394,7 @@ echo "$XARGS_OUT"
     assert.ok(defaultJets.hostAbi)
 
     // 12. Shared-machine fast path (`attest: 'deferred', wait: false`): enqueue intent immediately
-    //     without blocking on local computation, then settle + publish deferred claim asynchronously!
+    //     without blocking on local computation; it folds (and publishes its claim) once synced.
     const tEnqueue = performance.now()
     const q1 = await runOnOs(submitter, {
       name: 'dev',
@@ -413,10 +413,10 @@ echo "$XARGS_OUT"
     assert.equal(q1.queued, true)
     assert.equal(q2.queued, true)
     assert.ok(enqueueMs < 150, `expected non-blocking fast-path enqueue, got ${enqueueMs.toFixed(1)} ms`)
-    // Settle in global order + publish deferred execution claims
+    // The intents fold here once the service has them back; nobody waits for finality
     await submitter.sync()
-    assert.equal((await q1.operation.finalized()).outcome, 'accepted')
-    assert.equal((await q2.operation.finalized()).outcome, 'accepted')
+    assert.equal((await q1.operation.materialized()).outcome, 'accepted')
+    assert.equal((await q2.operation.materialized()).outcome, 'accepted')
     // Trusting replica converges with ZERO local Wasm execution!
     await truster.sync()
     assert.equal((await truster.query('vfs', { query: 'readRange', arguments: { path: '/notes/fast1.txt', encoding: 'utf8' } }))?.text, 'fast-path-1')
