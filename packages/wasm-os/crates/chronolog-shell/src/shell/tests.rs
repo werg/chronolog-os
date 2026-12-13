@@ -244,3 +244,57 @@ fn shell_env_override_cannot_spoof_process_identity_or_traverse_mailboxes() {
     assert_eq!(spawned.get("CHRONOLOG_PACKAGES"), None);
     assert_eq!(spawned.get("FOO").map(String::as_str), Some("bar"));
 }
+
+fn run_with(env: &[(&str, &str)], script: &str) -> (i32, String, String) {
+    let env = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let mut sh = Shell::new("/mnt/work".into(), env, vec![]);
+    let (mut out, mut err) = (vec![], vec![]);
+    let status = sh.run_script(script, b"", &mut out, &mut err);
+    (status, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+}
+
+#[test]
+fn sudo_quorum_is_a_majority_of_the_people_present() {
+    let quorum = |present: Option<&str>| {
+        let env = present.map(|n| ("CHRONOLOG_PRESENT".to_string(), n.to_string())).into_iter().collect();
+        crate::chronolog_cli::sudo_quorum(&env)
+    };
+    assert_eq!(quorum(None), (1, 1));
+    assert_eq!(quorum(Some("0")), (1, 1));
+    assert_eq!(quorum(Some("garbage")), (1, 1));
+    assert_eq!(quorum(Some("2")), (2, 2));
+    assert_eq!(quorum(Some("3")), (3, 2));
+    assert_eq!(quorum(Some("4")), (4, 3));
+    assert_eq!(quorum(Some("1000")), (127, 64));
+}
+
+#[test]
+fn bare_sudo_matches_chronolog_sudo_and_rejects_malformed_use() {
+    // The host build has no topic_write import, so a well-formed request reaches the stage step and fails there.
+    for script in ["sudo echo hi", "chronolog sudo echo hi"] {
+        let (status, out, err) = run_with(&[("CHRONOLOG_PRESENT", "3")], script);
+        assert_eq!((status, out.as_str()), (1, ""), "{script}");
+        assert_eq!(err, "chronolog sudo: chronolog_proc:topic_write_failed:-1\n", "{script}");
+    }
+    let (status, _, err) = run_with(&[], "sudo");
+    assert_eq!(status, 2);
+    assert_eq!(err, "usage: sudo <command...> | sudo --vote <request-id> yes|no\n");
+    let (status, _, err) = run_with(&[], "sudo --vote abc maybe");
+    assert_eq!(status, 2);
+    assert_eq!(err, "usage: sudo --vote <request-id> yes|no\n");
+    let (status, out, _) = run_with(&[], "which sudo");
+    assert_eq!((status, out.as_str()), (0, "builtin:sudo\n"));
+}
+
+#[test]
+fn package_changes_need_a_root_run() {
+    let (status, _, err) = run_with(&[], "chronolog pkg install rg cas:sha256-00");
+    assert_eq!(status, 1);
+    assert_eq!(err, "chronolog pkg install: needs root; ask the people present with: sudo chronolog pkg install rg cas:sha256-00\n");
+    let (status, _, err) = run_with(&[("CHRONOLOG_OS_TOPIC", "os/dev")], "chronolog pkg remove");
+    assert_eq!(status, 2);
+    assert!(err.starts_with("usage: chronolog pkg install"), "{err}");
+    let (status, _, err) = run_with(&[("CHRONOLOG_OS_TOPIC", "os/dev")], "chronolog pkg remove rg");
+    assert_eq!(status, 1);
+    assert_eq!(err, "chronolog pkg: chronolog_proc:topic_write_failed:-1\n");
+}

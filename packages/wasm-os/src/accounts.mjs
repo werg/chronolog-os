@@ -173,3 +173,42 @@ export function normalizeAnonymousNamesConfig(anonymousNames, errorCode) {
   if (anonymousNames === 'allow') return 'allow'
   throw new Error(errorCode)
 }
+
+// Root by consensus. A sudo request passes by vote; its requester may then run exactly the voted
+// argv and cwd as root once, in one fact that starts with the `os/<name>` run and ends with the
+// sudo topic's `execute`. The OS topic checks these rules before it runs the command, and the
+// sudo topic checks them again when it records the single execution.
+export const SUDO_VOTE_MS = 120_000
+export const SUDO_EXECUTE_MS = 120_000
+export const SUDO_MAX_QUORUM = 64
+
+/** The request ID when this fact's last update is `execute` on the configured sudo topic. */
+export function sudoExecution(tx, sudoTopic) {
+  const updates = tx?.updates
+  if (typeof sudoTopic !== 'string' || !Array.isArray(updates) || updates.length < 2) return null
+  const last = updates[updates.length - 1]
+  if (last?.topic !== sudoTopic || last.input?.command !== 'execute') return null
+  const id = last.input.arguments?.id
+  return typeof id === 'string' && id !== '' ? id : null
+}
+
+export const sameArgv = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((arg, i) => arg === b[i])
+
+/** Null when `principal` may run `command` ({argv, cwd}) as root at `nowMs`, else a reason. */
+export function sudoGrantCode(request, principal, command, nowMs) {
+  if (!request || typeof request !== 'object') return 'sudo_unknown_request'
+  if (request.status !== 'approved') return 'sudo_not_approved'
+  if (request.executed) return 'sudo_already_executed'
+  if (request.requestedBy?.principal !== principal) return 'sudo_not_requester'
+  if (!Number.isSafeInteger(nowMs) || nowMs >= request.deadlineMs + SUDO_EXECUTE_MS) return 'sudo_expired'
+  if (!command || !sameArgv(command.argv, request.argv) || command.cwd !== request.cwd) return 'sudo_command_mismatch'
+  return null
+}
+
+/** A request as seen at `nowMs`: an open vote or an unused approval past its window is expired. */
+export function sudoView(request, nowMs) {
+  if (!request || !Number.isSafeInteger(nowMs)) return request ?? null
+  const expired = (request.status === 'voting' && nowMs >= request.deadlineMs) ||
+    (request.status === 'approved' && !request.executed && nowMs >= request.deadlineMs + SUDO_EXECUTE_MS)
+  return expired ? { ...request, status: 'expired' } : request
+}
