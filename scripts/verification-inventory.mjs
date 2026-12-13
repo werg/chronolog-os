@@ -21,6 +21,7 @@ export const groups = {
       'native-replay', 'native-snapshot-admission', 'nix-autoport', 'nix-autoport-install', 'optimistic-os', 'os-hardening', 'proc-schedule', 'slow-derivation', 'reproducible-wasi', 'sql-db', 'sudo-consensus',
       'python-libs', 'wasi-posix', 'wcc-posix',
       'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
+      'zk-processes',
     ),
   ],
   chaos: tests('vfs-crdt-chaos'),

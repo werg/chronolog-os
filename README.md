@@ -186,6 +186,7 @@ one instruction at a time.
 
 - **[`docs/PROCESS_REDUCERS.md`](docs/PROCESS_REDUCERS.md)**: Wasm OS (`os/<name>`), resumable Merkle-paged continuations (`proc/<id>`), O(1) CoW fork, unified `chronolog-tool/v1`, and RV64 compatibility VM (`vm/<name>`).
 - **[`docs/CPOSIX.md`](docs/CPOSIX.md)**: `cposix/v1` deterministic Chronolog-native POSIX semantics.
+- **[`docs/ZK_PROCESSES.md`](docs/ZK_PROCESSES.md)**: zero-knowledge process proofs: `chronolog zk prove` on the owner's host (reference or jet), `zk verify` anywhere.
 - **[`docs/JETS.md`](docs/JETS.md)**: `JetRegistry`, `chronolog-jet-manifest/v1`, differential quarantine, and native jets (Cranelift RV64GC, crypto, zlib, VFS, SQLite).
 - **[`docs/GUIDE.md`](docs/GUIDE.md)**: shared machines, users and homes, sessions, and the log from inside a command (`chronolog sql`, `chronolog query`).
 - **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**: the machine platform, checkpoints, and how a command becomes one attested fact.

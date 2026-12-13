@@ -26,6 +26,7 @@
     "artifacts/wasm-tools.wasm",
     "artifacts/tendril-build.wasm",
     "artifacts/wcc.wasm",
+    "artifacts/zk.wasm",
     "artifacts/wcc.lib.zip"
   ]
 }
