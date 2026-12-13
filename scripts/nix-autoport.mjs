@@ -7,7 +7,7 @@
 //   node scripts/nix-autoport.mjs convert <attr> [--target wasi|rv64] [--rebuild] [--no-smoke]
 //   node scripts/nix-autoport.mjs coverage [--corpus file] [--target wasi|wasi-posix] [--jobs N] [--out file]
 //   node scripts/nix-autoport.mjs preinstall                    convert the curated list into the OS image
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
@@ -119,11 +119,13 @@ async function main(argv) {
   }
 }
 
-/** Store copies keep their read-only modes; make the tree removable on the next run. */
-function writable(path) {
-  const st = statSync(path)
-  chmodSync(path, st.mode | 0o200)
-  if (st.isDirectory()) for (const name of readdirSync(path)) writable(join(path, name))
+/** Copy a store tree as plain files (symlinks resolved), writable by the owner, executables 0755. */
+function copyTree(from, to) {
+  const st = statSync(from)
+  if (st.isDirectory()) {
+    mkdirSync(to, { recursive: true })
+    for (const name of readdirSync(from)) copyTree(join(from, name), join(to, name))
+  } else writeFileSync(to, readFileSync(from), { mode: st.mode & 0o111 ? 0o755 : 0o644 })
 }
 
 /**
@@ -147,8 +149,7 @@ async function preinstall() {
     if (row.smoke?.pass && total + size > curated.maxBytes) { skipped.push({ attr: row.attr, reason: `image size cap (${curated.maxBytes} bytes)` }); continue }
     if (!row.smoke?.pass) { skipped.push({ attr: row.attr, reason: row.build?.ok === false ? row.build.failure : row.validation?.ok === false ? row.validation.errors : 'smoke' }); continue }
     total += size
-    cpSync(row.build.outPath, join(dir, row.attr), { recursive: true, dereference: true })
-    writable(join(dir, row.attr))
+    copyTree(row.build.outPath, join(dir, row.attr))
     packages.push({ attr: row.attr, pname: row.output.pname, version: row.output.version, primary: row.output.primary,
       narHash: row.build.narHash, data: Object.keys(dataFiles(row.build.outPath) ?? {}).sort(), commands: row.pkg.commands.filter(c => row.smoke.commands[c.name]?.pass !== false)
         .map(c => ({ name: c.name, exceptions: c.exceptions, sha256: c.sha256, bytes: c.bytes, ...(c.aliasOf ? { aliasOf: c.aliasOf } : {}) })) })

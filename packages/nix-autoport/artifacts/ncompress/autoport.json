@@ -1,0 +1,44 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "ncompress",
+  "pname": "ncompress",
+  "version": "5.0",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "compress",
+  "binaries": [
+    {
+      "name": "compress",
+      "kind": "wasm",
+      "sourceSha256": "d037495d533f97dbfa9f62e6613156136c3b751c31d39a24e2a995ea680a3fb0",
+      "sourceBytes": 53770,
+      "exceptions": null,
+      "compatStubs": [
+        "chown"
+      ],
+      "file": "bin/compress",
+      "sha256": "bc955d4b5e5e5acc857410a747ea98de41a8be11070ff878ab3a344c09a2d707",
+      "bytes": 41562
+    },
+    {
+      "name": "uncompress-ncompress",
+      "kind": "wasm",
+      "sourceSha256": "6130477a2ef6d2d283c99deb5a070909e401c612c1250b00e7306c501033c3b9",
+      "sourceBytes": 72819,
+      "exceptions": null,
+      "compatStubs": [
+        "chown"
+      ],
+      "file": "bin/uncompress-ncompress",
+      "sha256": "bc955d4b5e5e5acc857410a747ea98de41a8be11070ff878ab3a344c09a2d707",
+      "bytes": 41562
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

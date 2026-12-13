@@ -1,0 +1,29 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "md4c",
+  "pname": "md4c",
+  "version": "0.5.3",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "md2html",
+  "binaries": [
+    {
+      "name": "md2html",
+      "kind": "wasm",
+      "sourceSha256": "c01b002e0ca295a635b82deca49a341eea7367ea3adf970af5085e17937d3cbc",
+      "sourceBytes": 168466,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/md2html",
+      "sha256": "b486e4f3f49fb1261f1ab2550fc9130b85579f1d966cdf117bd46f557b0ff198",
+      "bytes": 151674
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

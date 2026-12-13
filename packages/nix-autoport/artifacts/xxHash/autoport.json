@@ -1,0 +1,29 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "xxHash",
+  "pname": "xxhash",
+  "version": "0.8.3",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "xxhsum",
+  "binaries": [
+    {
+      "name": "xxhsum",
+      "kind": "wasm",
+      "sourceSha256": "cef749ef4ff0f0ab6e6c2d28dce391a9f24b8e1002fffe4a59fcaa05b8016c29",
+      "sourceBytes": 128186,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/xxhsum",
+      "sha256": "4b26ac3ac7fb2d7aa30de801a4ecc07e2d013d416ef62630aa2f410bf0313697",
+      "bytes": 110052
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

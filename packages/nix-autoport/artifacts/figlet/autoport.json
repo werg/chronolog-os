@@ -1,0 +1,64 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "figlet",
+  "pname": "figlet",
+  "version": "2.2.5",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "figlet",
+  "binaries": [
+    {
+      "name": "chkfont",
+      "kind": "wasm",
+      "sourceSha256": "5cbe2361a198fb94a737e04d36a858e9cce22a2e2c25769a946b2f2e6aa1beb8",
+      "sourceBytes": 60513,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/chkfont",
+      "sha256": "554bddbd0eaae7c7078c05b250604767c7a350ae44da882b09ea8549e15cc132",
+      "bytes": 48675
+    },
+    {
+      "name": "figlet",
+      "kind": "wasm",
+      "sourceSha256": "1f1f7542ee1c2449c2d86c41e76214f4414c7426ac94df8f3e49749ab5ce4e39",
+      "sourceBytes": 94992,
+      "exceptions": null,
+      "compatStubs": [
+        "mkstemp",
+        "tmpfile"
+      ],
+      "file": "bin/figlet",
+      "sha256": "0275e2216254c9833325e117e3b8dc889569964013560006e8bc51485d43e29a",
+      "bytes": 76892
+    }
+  ],
+  "dropped": [
+    {
+      "name": "figlist",
+      "reason": "script",
+      "interpreter": "/bin/sh -"
+    },
+    {
+      "name": "showfigfonts",
+      "reason": "script",
+      "interpreter": "/bin/sh -"
+    }
+  ],
+  "data": {
+    "root": "share",
+    "dirs": [
+      "figlet"
+    ],
+    "files": 653,
+    "bytes": 5933151,
+    "prefix": "/pkg/figlet/lib"
+  },
+  "storePaths": {
+    "rewritten": [
+      "/nix/store/r16snksw21yk3rk8xfpp7z7f37rgz5ha-figlet-static-wasm32-unknown-wasip1-2.2.5/share/figlet"
+    ],
+    "unresolved": []
+  }
+}

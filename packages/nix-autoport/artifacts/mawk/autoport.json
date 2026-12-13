@@ -1,0 +1,29 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "mawk",
+  "pname": "mawk",
+  "version": "1.3.4-20240819",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "mawk",
+  "binaries": [
+    {
+      "name": "mawk",
+      "kind": "wasm",
+      "sourceSha256": "6557e43256cb64f97e1b321171fa8b82af359612f375d8618602cae6efd17f3e",
+      "sourceBytes": 244727,
+      "exceptions": "wasm-eh-v1",
+      "compatStubs": [],
+      "file": "bin/mawk",
+      "sha256": "64eb997cf1b571a0cc3f0f7e3a62ab012550b89986a41894b70a5cf78989f2eb",
+      "bytes": 205389
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

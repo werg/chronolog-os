@@ -1,0 +1,32 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "lzop",
+  "pname": "lzop",
+  "version": "1.04",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "lzop",
+  "binaries": [
+    {
+      "name": "lzop",
+      "kind": "wasm",
+      "sourceSha256": "95ded8eb8c1d8d5f2a29b100af8ed386defe2d49f0a15c121087a743d872539f",
+      "sourceBytes": 128575,
+      "exceptions": null,
+      "compatStubs": [
+        "chown",
+        "umask"
+      ],
+      "file": "bin/lzop",
+      "sha256": "bd6e7b5f252cd14c0ece74c6e4217a8166183543a326a94504c34d08cce5be0b",
+      "bytes": 100470
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "gzip",
+  "pname": "gzip",
+  "version": "1.15",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "gzip",
+  "binaries": [
+    {
+      "name": "gzip",
+      "kind": "wasm",
+      "sourceSha256": "b81afa377710cd618057940ab5f00264f6c762f6ef8ac0ad974bda3bbee2008a",
+      "sourceBytes": 144161,
+      "exceptions": null,
+      "compatStubs": [
+        "fchown",
+        "flockfile",
+        "funlockfile",
+        "sigaction",
+        "sigaddset",
+        "sigemptyset",
+        "sigismember",
+        "sigprocmask"
+      ],
+      "file": "bin/gzip",
+      "sha256": "aaeb54af74a49e6d38b1e36910bc85ca7f74217471667dc4f36d327dcaa62419",
+      "bytes": 112336
+    }
+  ],
+  "dropped": [
+    {
+      "name": "gunzip",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    },
+    {
+      "name": "gzexe",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    },
+    {
+      "name": "uncompress",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    },
+    {
+      "name": "zcat",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    },
+    {
+      "name": "zcmp",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    },
+    {
+      "name": "zdiff",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    },
+    {
+      "name": "zegrep",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    },
+    {
+      "name": "zfgrep",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    },
+    {
+      "name": "zforce",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    },
+    {
+      "name": "zgrep",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    },
+    {
+      "name": "zless",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    },
+    {
+      "name": "zmore",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    },
+    {
+      "name": "znew",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    }
+  ],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

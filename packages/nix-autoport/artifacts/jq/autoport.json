@@ -1,0 +1,32 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "jq",
+  "pname": "jq",
+  "version": "1.8.2",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "jq",
+  "binaries": [
+    {
+      "name": "jq",
+      "kind": "wasm",
+      "sourceSha256": "ca42f3bad208f34cacc71aa7e5f4ab595199d317ae38f06479c0537bdc65eaec",
+      "sourceBytes": 1092125,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/jq",
+      "sha256": "d2d8b05ee8d2cb4d19e96a1f126869fd4c6f13db5ddc55d9158315b8864a4a53",
+      "bytes": 966183
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": [
+      "jq-static-wasm32-unknown-wasip1-1.8.2",
+      "jq-static-wasm32-unknown-wasip1-1.8.2-bin"
+    ]
+  }
+}

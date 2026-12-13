@@ -1,0 +1,33 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "zstd",
+  "pname": "zstd",
+  "version": "1.5.7",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "zstd",
+  "binaries": [
+    {
+      "name": "zstd",
+      "kind": "wasm",
+      "sourceSha256": "46e58ebb054ee4cf2c78d067aeb058cb30dacb90aabd9b1e3c4687d894d0bc0e",
+      "sourceBytes": 789976,
+      "exceptions": null,
+      "compatStubs": [
+        "chown",
+        "fchown",
+        "setpriority"
+      ],
+      "file": "bin/zstd",
+      "sha256": "c7bdc710e75d0ca963e4b39f37ac4c13bb353fd1c1eba423a72a3b59fdfb0167",
+      "bytes": 655140
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

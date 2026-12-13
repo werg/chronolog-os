@@ -1,0 +1,29 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "pngcrush",
+  "pname": "pngcrush",
+  "version": "1.8.13",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "pngcrush",
+  "binaries": [
+    {
+      "name": "pngcrush",
+      "kind": "wasm",
+      "sourceSha256": "8d4a3ca17f5e6b712c9e2e83fcdf0a505f53a9eed1fe00d236ea0885f2408d86",
+      "sourceBytes": 1241763,
+      "exceptions": "wasm-eh-v1",
+      "compatStubs": [],
+      "file": "bin/pngcrush",
+      "sha256": "0cb5b5fb42cfb7078118b17627990479c6cee104e4ab8ea89d0028e60eb8bbe0",
+      "bytes": 1186293
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

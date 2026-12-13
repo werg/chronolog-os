@@ -1,0 +1,29 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "scdoc",
+  "pname": "scdoc",
+  "version": "1.11.5",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "scdoc",
+  "binaries": [
+    {
+      "name": "scdoc",
+      "kind": "wasm",
+      "sourceSha256": "a9bfda77da654f2b34939df689b5cd158cfbd8405072a43ed3e08808252c2cc5",
+      "sourceBytes": 61079,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/scdoc",
+      "sha256": "dd6912776b215d0dc04d95450b879e4021cde2c098d4a5d3fb3b02d0b862448e",
+      "bytes": 47293
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

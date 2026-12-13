@@ -1,0 +1,32 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "lz4",
+  "pname": "lz4",
+  "version": "1.10.0",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "lz4",
+  "binaries": [
+    {
+      "name": "lz4",
+      "kind": "wasm",
+      "sourceSha256": "59ee8ee1b006b35e0c36116c0c4503c2b04cae968176b01e0dc93cd4d8766f4f",
+      "sourceBytes": 222416,
+      "exceptions": null,
+      "compatStubs": [
+        "chown",
+        "setpriority"
+      ],
+      "file": "bin/lz4",
+      "sha256": "d49bab3f4c8face92aeb28f4a95b1f20442afa961a6b50190a955cc792a2948d",
+      "bytes": 187106
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

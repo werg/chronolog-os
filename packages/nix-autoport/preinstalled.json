@@ -1,0 +1,1591 @@
+{
+  "format": "chronolog-autoport-preinstalled/v1",
+  "bytes": 13157029,
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "packages": [
+    {
+      "attr": "hello",
+      "pname": "hello",
+      "version": "2.12.3",
+      "primary": "hello",
+      "narHash": "sha256-M8wdYmxTSwYoVigz6TZZVRtfZSZ1ygUS1ezuhevKmvI=",
+      "data": [],
+      "commands": [
+        {
+          "name": "hello",
+          "exceptions": null,
+          "sha256": "e5fc428f3855076934a1e7a5bdca2124645533942732a5255a5ba4485802ea95",
+          "bytes": 55774
+        }
+      ]
+    },
+    {
+      "attr": "tree",
+      "pname": "tree",
+      "version": "2.3.2",
+      "primary": "tree",
+      "narHash": "sha256-jhiXNouHXnncrO3fq/2VGHAcId9I2A0hApI2qgkAj44=",
+      "data": [],
+      "commands": [
+        {
+          "name": "tree",
+          "exceptions": null,
+          "sha256": "5618e3ae968f5d6c68363ca651734bd0ed3f8380ce091eebad4b0675e4ac21d1",
+          "bytes": 110438
+        }
+      ]
+    },
+    {
+      "attr": "cmark",
+      "pname": "cmark",
+      "version": "0.31.2",
+      "primary": "cmark",
+      "narHash": "sha256-o70QWdL3JILUMvdNMomOFp+D95bAZ/6vYTaiHXi8a0M=",
+      "data": [],
+      "commands": [
+        {
+          "name": "cmark",
+          "exceptions": null,
+          "sha256": "c6a466a21c8ce5f178487ae7e2f177e224cedd4bef5ef9cfb2add6217c70434d",
+          "bytes": 163082
+        }
+      ]
+    },
+    {
+      "attr": "md4c",
+      "pname": "md4c",
+      "version": "0.5.3",
+      "primary": "md2html",
+      "narHash": "sha256-jfq/0sWMEoGeWGMLh3kX44TeqZAQe+FF/0+SXVPk73c=",
+      "data": [],
+      "commands": [
+        {
+          "name": "md2html",
+          "exceptions": null,
+          "sha256": "b486e4f3f49fb1261f1ab2550fc9130b85579f1d966cdf117bd46f557b0ff198",
+          "bytes": 151674
+        }
+      ]
+    },
+    {
+      "attr": "scdoc",
+      "pname": "scdoc",
+      "version": "1.11.5",
+      "primary": "scdoc",
+      "narHash": "sha256-jCXHZtX2/1fZJYzniwqMkfR3vuW0aBOgHbWN9oYt/v0=",
+      "data": [],
+      "commands": [
+        {
+          "name": "scdoc",
+          "exceptions": null,
+          "sha256": "dd6912776b215d0dc04d95450b879e4021cde2c098d4a5d3fb3b02d0b862448e",
+          "bytes": 47293
+        }
+      ]
+    },
+    {
+      "attr": "bzip2",
+      "pname": "bzip2",
+      "version": "1.0.8",
+      "primary": "bzip2",
+      "narHash": "sha256-9BNjpql2rKj7T8QfAxfZcZJxSn0ODc4Tp/9PH345JsU=",
+      "data": [],
+      "commands": [
+        {
+          "name": "bunzip2",
+          "exceptions": null,
+          "sha256": "abe251832e0d49f0af59fdca0c42b1ee68aa7bfaeeb294ed0876f2a0ada74aaf",
+          "bytes": 115884
+        },
+        {
+          "name": "bzcat",
+          "exceptions": null,
+          "sha256": "abe251832e0d49f0af59fdca0c42b1ee68aa7bfaeeb294ed0876f2a0ada74aaf",
+          "bytes": 115884,
+          "aliasOf": "bunzip2"
+        },
+        {
+          "name": "bzip2",
+          "exceptions": null,
+          "sha256": "abe251832e0d49f0af59fdca0c42b1ee68aa7bfaeeb294ed0876f2a0ada74aaf",
+          "bytes": 115884,
+          "aliasOf": "bunzip2"
+        },
+        {
+          "name": "bzip2recover",
+          "exceptions": null,
+          "sha256": "99dd9faf628ac95b2dfba7f1a47062c223ad054fefd7435eefd79b9b43ebe879",
+          "bytes": 33735
+        }
+      ]
+    },
+    {
+      "attr": "lz4",
+      "pname": "lz4",
+      "version": "1.10.0",
+      "primary": "lz4",
+      "narHash": "sha256-zCykxuUA+S99XW0w5XXeO7UcF1ihSKPborSk33qGpKQ=",
+      "data": [],
+      "commands": [
+        {
+          "name": "lz4",
+          "exceptions": null,
+          "sha256": "d49bab3f4c8face92aeb28f4a95b1f20442afa961a6b50190a955cc792a2948d",
+          "bytes": 187106
+        }
+      ]
+    },
+    {
+      "attr": "brotli",
+      "pname": "brotli",
+      "version": "1.2.1",
+      "primary": "brotli",
+      "narHash": "sha256-FMVmFt8TvomDcnkT3CT/B+aVg8/t9QdeVhKtpNUzJ8E=",
+      "data": [],
+      "commands": [
+        {
+          "name": "brotli",
+          "exceptions": null,
+          "sha256": "45fb2aa92b6b98f083997800911d2d798b8a603ee02036e826f58614078d6340",
+          "bytes": 790194
+        }
+      ]
+    },
+    {
+      "attr": "zstd",
+      "pname": "zstd",
+      "version": "1.5.7",
+      "primary": "zstd",
+      "narHash": "sha256-OYCQiQv11ih1qdGtUcwLP95pagYzbRwedOBO4eQdtY0=",
+      "data": [],
+      "commands": [
+        {
+          "name": "zstd",
+          "exceptions": null,
+          "sha256": "c7bdc710e75d0ca963e4b39f37ac4c13bb353fd1c1eba423a72a3b59fdfb0167",
+          "bytes": 655140
+        }
+      ]
+    },
+    {
+      "attr": "gzip",
+      "pname": "gzip",
+      "version": "1.15",
+      "primary": "gzip",
+      "narHash": "sha256-r/01K2Ig33r8gqJTbq9AMOa6zYYu19QKCeGESRdhXYs=",
+      "data": [],
+      "commands": [
+        {
+          "name": "gzip",
+          "exceptions": null,
+          "sha256": "aaeb54af74a49e6d38b1e36910bc85ca7f74217471667dc4f36d327dcaa62419",
+          "bytes": 112336
+        }
+      ]
+    },
+    {
+      "attr": "lzop",
+      "pname": "lzop",
+      "version": "1.04",
+      "primary": "lzop",
+      "narHash": "sha256-PsSpkavEx6bLl4lQy5RYd0wkm7lcaJO33/qQzec8rkM=",
+      "data": [],
+      "commands": [
+        {
+          "name": "lzop",
+          "exceptions": null,
+          "sha256": "bd6e7b5f252cd14c0ece74c6e4217a8166183543a326a94504c34d08cce5be0b",
+          "bytes": 100470
+        }
+      ]
+    },
+    {
+      "attr": "ncompress",
+      "pname": "ncompress",
+      "version": "5.0",
+      "primary": "compress",
+      "narHash": "sha256-mGGqoo6WCSpAsqH77DOWN0KdagAcNAeCXnsBk7bGUCI=",
+      "data": [],
+      "commands": [
+        {
+          "name": "compress",
+          "exceptions": null,
+          "sha256": "bc955d4b5e5e5acc857410a747ea98de41a8be11070ff878ab3a344c09a2d707",
+          "bytes": 41562
+        },
+        {
+          "name": "uncompress-ncompress",
+          "exceptions": null,
+          "sha256": "bc955d4b5e5e5acc857410a747ea98de41a8be11070ff878ab3a344c09a2d707",
+          "bytes": 41562
+        }
+      ]
+    },
+    {
+      "attr": "cabextract",
+      "pname": "cabextract",
+      "version": "1.11",
+      "primary": "cabextract",
+      "narHash": "sha256-uClwIQaz0jLJlY0mX3jBt/0gOXLKwPyrw66haxHyGt0=",
+      "data": [],
+      "commands": [
+        {
+          "name": "cabextract",
+          "exceptions": null,
+          "sha256": "84361a0e8f3280d0a3720c8c0c62e2a1584823821ace65f7aa6ec30723189453",
+          "bytes": 250020
+        }
+      ]
+    },
+    {
+      "attr": "dos2unix",
+      "pname": "dos2unix",
+      "version": "7.5.5",
+      "primary": "dos2unix",
+      "narHash": "sha256-cxq2N2uD43GWKuUI9J2nopAOGSFq+w9Ze0qXUuDyHuk=",
+      "data": [],
+      "commands": [
+        {
+          "name": "dos2unix",
+          "exceptions": null,
+          "sha256": "098859a5f16321edc5637b454656668e87b340eb9db08220c073e14d1b2740ad",
+          "bytes": 68608
+        },
+        {
+          "name": "mac2unix",
+          "exceptions": null,
+          "sha256": "098859a5f16321edc5637b454656668e87b340eb9db08220c073e14d1b2740ad",
+          "bytes": 68608,
+          "aliasOf": "dos2unix"
+        },
+        {
+          "name": "unix2dos",
+          "exceptions": null,
+          "sha256": "37d732dc57524a70deb218d17f00f6a31a6e37309cbba797e8bfdcfbe7da53de",
+          "bytes": 68438
+        },
+        {
+          "name": "unix2mac",
+          "exceptions": null,
+          "sha256": "37d732dc57524a70deb218d17f00f6a31a6e37309cbba797e8bfdcfbe7da53de",
+          "bytes": 68438,
+          "aliasOf": "unix2dos"
+        }
+      ]
+    },
+    {
+      "attr": "which",
+      "pname": "which",
+      "version": "2.25",
+      "primary": "which",
+      "narHash": "sha256-n7ok1b90h4sJk04p2jHLUBCe5CBLoCSUZltmpbg7Tzc=",
+      "data": [],
+      "commands": [
+        {
+          "name": "which",
+          "exceptions": null,
+          "sha256": "82ca2e755baeaf1c6c6ce93e0cfe39c38c9f66a4d106b03e821f2e4ec552589f",
+          "bytes": 41793
+        }
+      ]
+    },
+    {
+      "attr": "xxd",
+      "pname": "tinyxxd",
+      "version": "1.3.17",
+      "primary": "xxd",
+      "narHash": "sha256-Ag7GLv+0qaMTyZmWsUPgOKX91vaVjcp19B/s3JZLUlM=",
+      "data": [],
+      "commands": [
+        {
+          "name": "xxd",
+          "exceptions": null,
+          "sha256": "b578b39dbe2088005c149936fc56a6a38af018f107c6bcb5bf92851aff994d13",
+          "bytes": 52555
+        }
+      ]
+    },
+    {
+      "attr": "figlet",
+      "pname": "figlet",
+      "version": "2.2.5",
+      "primary": "figlet",
+      "narHash": "sha256-yjTXleZ6HyaaxJSwawD76NLpyUVK//JomXXOuurNNEI=",
+      "data": [
+        "share/figlet/3-d.flf",
+        "share/figlet/3x5.flf",
+        "share/figlet/5lineoblique.flf",
+        "share/figlet/646-ca.flc",
+        "share/figlet/646-ca2.flc",
+        "share/figlet/646-cn.flc",
+        "share/figlet/646-cu.flc",
+        "share/figlet/646-de.flc",
+        "share/figlet/646-dk.flc",
+        "share/figlet/646-es.flc",
+        "share/figlet/646-es2.flc",
+        "share/figlet/646-fr.flc",
+        "share/figlet/646-gb.flc",
+        "share/figlet/646-hu.flc",
+        "share/figlet/646-irv.flc",
+        "share/figlet/646-it.flc",
+        "share/figlet/646-jp.flc",
+        "share/figlet/646-kr.flc",
+        "share/figlet/646-no.flc",
+        "share/figlet/646-no2.flc",
+        "share/figlet/646-pt.flc",
+        "share/figlet/646-pt2.flc",
+        "share/figlet/646-se.flc",
+        "share/figlet/646-se2.flc",
+        "share/figlet/646-yu.flc",
+        "share/figlet/8859-2.flc",
+        "share/figlet/8859-3.flc",
+        "share/figlet/8859-4.flc",
+        "share/figlet/8859-5.flc",
+        "share/figlet/8859-7.flc",
+        "share/figlet/8859-8.flc",
+        "share/figlet/8859-9.flc",
+        "share/figlet/C64-fonts/1943____.flf",
+        "share/figlet/C64-fonts/1943____.flf.txt",
+        "share/figlet/C64-fonts/4x4_offr.flf",
+        "share/figlet/C64-fonts/4x4_offr.flf.txt",
+        "share/figlet/C64-fonts/64f1____.flf",
+        "share/figlet/C64-fonts/64f1____.flf.txt",
+        "share/figlet/C64-fonts/a_zooloo.flf",
+        "share/figlet/C64-fonts/a_zooloo.flf.txt",
+        "share/figlet/C64-fonts/advenger.flf",
+        "share/figlet/C64-fonts/advenger.flf.txt",
+        "share/figlet/C64-fonts/aquaplan.flf",
+        "share/figlet/C64-fonts/aquaplan.flf.txt",
+        "share/figlet/C64-fonts/asc_____.flf",
+        "share/figlet/C64-fonts/asc_____.flf.txt",
+        "share/figlet/C64-fonts/ascii___.flf",
+        "share/figlet/C64-fonts/ascii___.flf.txt",
+        "share/figlet/C64-fonts/assalt_m.flf",
+        "share/figlet/C64-fonts/assalt_m.flf.txt",
+        "share/figlet/C64-fonts/asslt__m.flf",
+        "share/figlet/C64-fonts/asslt__m.flf.txt",
+        "share/figlet/C64-fonts/atc_____.flf",
+        "share/figlet/C64-fonts/atc_____.flf.txt",
+        "share/figlet/C64-fonts/atc_gran.flf",
+        "share/figlet/C64-fonts/atc_gran.flf.txt",
+        "share/figlet/C64-fonts/b_m__200.flf",
+        "share/figlet/C64-fonts/b_m__200.flf.txt",
+        "share/figlet/C64-fonts/battle_s.flf",
+        "share/figlet/C64-fonts/battle_s.flf.txt",
+        "share/figlet/C64-fonts/battlesh.flf",
+        "share/figlet/C64-fonts/battlesh.flf.txt",
+        "share/figlet/C64-fonts/baz__bil.flf",
+        "share/figlet/C64-fonts/baz__bil.flf.txt",
+        "share/figlet/C64-fonts/beer_pub.flf",
+        "share/figlet/C64-fonts/beer_pub.flf.txt",
+        "share/figlet/C64-fonts/bubble__.flf",
+        "share/figlet/C64-fonts/bubble__.flf.txt",
+        "share/figlet/C64-fonts/bubble_b.flf",
+        "share/figlet/C64-fonts/bubble_b.flf.txt",
+        "share/figlet/C64-fonts/c1______.flf",
+        "share/figlet/C64-fonts/c1______.flf.txt",
+        "share/figlet/C64-fonts/c2______.flf",
+        "share/figlet/C64-fonts/c2______.flf.txt",
+        "share/figlet/C64-fonts/c_ascii_.flf",
+        "share/figlet/C64-fonts/c_ascii_.flf.txt",
+        "share/figlet/C64-fonts/c_consen.flf",
+        "share/figlet/C64-fonts/c_consen.flf.txt",
+        "share/figlet/C64-fonts/caus_in_.flf",
+        "share/figlet/C64-fonts/caus_in_.flf.txt",
+        "share/figlet/C64-fonts/char1___.flf",
+        "share/figlet/C64-fonts/char1___.flf.txt",
+        "share/figlet/C64-fonts/char2___.flf",
+        "share/figlet/C64-fonts/char2___.flf.txt",
+        "share/figlet/C64-fonts/char3___.flf",
+        "share/figlet/C64-fonts/char3___.flf.txt",
+        "share/figlet/C64-fonts/char4___.flf",
+        "share/figlet/C64-fonts/char4___.flf.txt",
+        "share/figlet/C64-fonts/charact1.flf",
+        "share/figlet/C64-fonts/charact1.flf.txt",
+        "share/figlet/C64-fonts/charact2.flf",
+        "share/figlet/C64-fonts/charact2.flf.txt",
+        "share/figlet/C64-fonts/charact3.flf",
+        "share/figlet/C64-fonts/charact3.flf.txt",
+        "share/figlet/C64-fonts/charact4.flf",
+        "share/figlet/C64-fonts/charact4.flf.txt",
+        "share/figlet/C64-fonts/charact5.flf",
+        "share/figlet/C64-fonts/charact5.flf.txt",
+        "share/figlet/C64-fonts/charact6.flf",
+        "share/figlet/C64-fonts/charact6.flf.txt",
+        "share/figlet/C64-fonts/characte.flf",
+        "share/figlet/C64-fonts/characte.flf.txt",
+        "share/figlet/C64-fonts/charset_.flf",
+        "share/figlet/C64-fonts/charset_.flf.txt",
+        "share/figlet/C64-fonts/coil_cop.flf",
+        "share/figlet/C64-fonts/coil_cop.flf.txt",
+        "share/figlet/C64-fonts/com_sen_.flf",
+        "share/figlet/C64-fonts/com_sen_.flf.txt",
+        "share/figlet/C64-fonts/computer.flf",
+        "share/figlet/C64-fonts/computer.flf.txt",
+        "share/figlet/C64-fonts/convoy__.flf",
+        "share/figlet/C64-fonts/convoy__.flf.txt",
+        "share/figlet/C64-fonts/d_dragon.flf",
+        "share/figlet/C64-fonts/d_dragon.flf.txt",
+        "share/figlet/C64-fonts/dcs_bfmo.flf",
+        "share/figlet/C64-fonts/dcs_bfmo.flf.txt",
+        "share/figlet/C64-fonts/deep_str.flf",
+        "share/figlet/C64-fonts/deep_str.flf.txt",
+        "share/figlet/C64-fonts/demo_1__.flf",
+        "share/figlet/C64-fonts/demo_1__.flf.txt",
+        "share/figlet/C64-fonts/demo_2__.flf",
+        "share/figlet/C64-fonts/demo_2__.flf.txt",
+        "share/figlet/C64-fonts/demo_m__.flf",
+        "share/figlet/C64-fonts/demo_m__.flf.txt",
+        "share/figlet/C64-fonts/devilish.flf",
+        "share/figlet/C64-fonts/devilish.flf.txt",
+        "share/figlet/C64-fonts/druid___.flf",
+        "share/figlet/C64-fonts/druid___.flf.txt",
+        "share/figlet/C64-fonts/e__fist_.flf",
+        "share/figlet/C64-fonts/e__fist_.flf.txt",
+        "share/figlet/C64-fonts/ebbs_1__.flf",
+        "share/figlet/C64-fonts/ebbs_1__.flf.txt",
+        "share/figlet/C64-fonts/ebbs_2__.flf",
+        "share/figlet/C64-fonts/ebbs_2__.flf.txt",
+        "share/figlet/C64-fonts/eca_____.flf",
+        "share/figlet/C64-fonts/eca_____.flf.txt",
+        "share/figlet/C64-fonts/etcrvs__.flf",
+        "share/figlet/C64-fonts/etcrvs__.flf.txt",
+        "share/figlet/C64-fonts/f15_____.flf",
+        "share/figlet/C64-fonts/f15_____.flf.txt",
+        "share/figlet/C64-fonts/faces_of.flf",
+        "share/figlet/C64-fonts/faces_of.flf.txt",
+        "share/figlet/C64-fonts/fair_mea.flf",
+        "share/figlet/C64-fonts/fair_mea.flf.txt",
+        "share/figlet/C64-fonts/fairligh.flf",
+        "share/figlet/C64-fonts/fairligh.flf.txt",
+        "share/figlet/C64-fonts/fantasy_.flf",
+        "share/figlet/C64-fonts/fantasy_.flf.txt",
+        "share/figlet/C64-fonts/fbr12___.flf",
+        "share/figlet/C64-fonts/fbr12___.flf.txt",
+        "share/figlet/C64-fonts/fbr1____.flf",
+        "share/figlet/C64-fonts/fbr1____.flf.txt",
+        "share/figlet/C64-fonts/fbr2____.flf",
+        "share/figlet/C64-fonts/fbr2____.flf.txt",
+        "share/figlet/C64-fonts/fbr_stri.flf",
+        "share/figlet/C64-fonts/fbr_stri.flf.txt",
+        "share/figlet/C64-fonts/fbr_tilt.flf",
+        "share/figlet/C64-fonts/fbr_tilt.flf.txt",
+        "share/figlet/C64-fonts/finalass.flf",
+        "share/figlet/C64-fonts/finalass.flf.txt",
+        "share/figlet/C64-fonts/fireing_.flf",
+        "share/figlet/C64-fonts/fireing_.flf.txt",
+        "share/figlet/C64-fonts/flyn_sh.flf",
+        "share/figlet/C64-fonts/flyn_sh.flf.txt",
+        "share/figlet/C64-fonts/fp1_____.flf",
+        "share/figlet/C64-fonts/fp1_____.flf.txt",
+        "share/figlet/C64-fonts/fp2_____.flf",
+        "share/figlet/C64-fonts/fp2_____.flf.txt",
+        "share/figlet/C64-fonts/funky_dr.flf",
+        "share/figlet/C64-fonts/funky_dr.flf.txt",
+        "share/figlet/C64-fonts/future_1.flf",
+        "share/figlet/C64-fonts/future_1.flf.txt",
+        "share/figlet/C64-fonts/future_2.flf",
+        "share/figlet/C64-fonts/future_2.flf.txt",
+        "share/figlet/C64-fonts/future_3.flf",
+        "share/figlet/C64-fonts/future_3.flf.txt",
+        "share/figlet/C64-fonts/future_4.flf",
+        "share/figlet/C64-fonts/future_4.flf.txt",
+        "share/figlet/C64-fonts/future_5.flf",
+        "share/figlet/C64-fonts/future_5.flf.txt",
+        "share/figlet/C64-fonts/future_6.flf",
+        "share/figlet/C64-fonts/future_6.flf.txt",
+        "share/figlet/C64-fonts/future_7.flf",
+        "share/figlet/C64-fonts/future_7.flf.txt",
+        "share/figlet/C64-fonts/future_8.flf",
+        "share/figlet/C64-fonts/future_8.flf.txt",
+        "share/figlet/C64-fonts/gauntlet.flf",
+        "share/figlet/C64-fonts/gauntlet.flf.txt",
+        "share/figlet/C64-fonts/ghost_bo.flf",
+        "share/figlet/C64-fonts/ghost_bo.flf.txt",
+        "share/figlet/C64-fonts/gothic.flf",
+        "share/figlet/C64-fonts/gothic.flf.txt",
+        "share/figlet/C64-fonts/gothic__.flf",
+        "share/figlet/C64-fonts/gothic__.flf.txt",
+        "share/figlet/C64-fonts/grand_pr.flf",
+        "share/figlet/C64-fonts/grand_pr.flf.txt",
+        "share/figlet/C64-fonts/green_be.flf",
+        "share/figlet/C64-fonts/green_be.flf.txt",
+        "share/figlet/C64-fonts/hades___.flf",
+        "share/figlet/C64-fonts/hades___.flf.txt",
+        "share/figlet/C64-fonts/heavy_me.flf",
+        "share/figlet/C64-fonts/heavy_me.flf.txt",
+        "share/figlet/C64-fonts/heroboti.flf",
+        "share/figlet/C64-fonts/heroboti.flf.txt",
+        "share/figlet/C64-fonts/high_noo.flf",
+        "share/figlet/C64-fonts/high_noo.flf.txt",
+        "share/figlet/C64-fonts/hills___.flf",
+        "share/figlet/C64-fonts/hills___.flf.txt",
+        "share/figlet/C64-fonts/home_pak.flf",
+        "share/figlet/C64-fonts/home_pak.flf.txt",
+        "share/figlet/C64-fonts/house_of.flf",
+        "share/figlet/C64-fonts/house_of.flf.txt",
+        "share/figlet/C64-fonts/hypa_bal.flf",
+        "share/figlet/C64-fonts/hypa_bal.flf.txt",
+        "share/figlet/C64-fonts/hyper___.flf",
+        "share/figlet/C64-fonts/hyper___.flf.txt",
+        "share/figlet/C64-fonts/inc_raw_.flf",
+        "share/figlet/C64-fonts/inc_raw_.flf.txt",
+        "share/figlet/C64-fonts/italics_.flf",
+        "share/figlet/C64-fonts/italics_.flf.txt",
+        "share/figlet/C64-fonts/joust___.flf",
+        "share/figlet/C64-fonts/joust___.flf.txt",
+        "share/figlet/C64-fonts/kgames_i.flf",
+        "share/figlet/C64-fonts/kgames_i.flf.txt",
+        "share/figlet/C64-fonts/kik_star.flf",
+        "share/figlet/C64-fonts/kik_star.flf.txt",
+        "share/figlet/C64-fonts/krak_out.flf",
+        "share/figlet/C64-fonts/krak_out.flf.txt",
+        "share/figlet/C64-fonts/lazy_jon.flf",
+        "share/figlet/C64-fonts/lazy_jon.flf.txt",
+        "share/figlet/C64-fonts/letter_w.flf",
+        "share/figlet/C64-fonts/letter_w.flf.txt",
+        "share/figlet/C64-fonts/letterw3.flf",
+        "share/figlet/C64-fonts/letterw3.flf.txt",
+        "share/figlet/C64-fonts/lexible_.flf",
+        "share/figlet/C64-fonts/lexible_.flf.txt",
+        "share/figlet/C64-fonts/mad_nurs.flf",
+        "share/figlet/C64-fonts/mad_nurs.flf.txt",
+        "share/figlet/C64-fonts/magic_ma.flf",
+        "share/figlet/C64-fonts/magic_ma.flf.txt",
+        "share/figlet/C64-fonts/master_o.flf",
+        "share/figlet/C64-fonts/master_o.flf.txt",
+        "share/figlet/C64-fonts/mayhem_d.flf",
+        "share/figlet/C64-fonts/mayhem_d.flf.txt",
+        "share/figlet/C64-fonts/mcg_____.flf",
+        "share/figlet/C64-fonts/mcg_____.flf.txt",
+        "share/figlet/C64-fonts/mig_ally.flf",
+        "share/figlet/C64-fonts/mig_ally.flf.txt",
+        "share/figlet/C64-fonts/modern__.flf",
+        "share/figlet/C64-fonts/modern__.flf.txt",
+        "share/figlet/C64-fonts/new_asci.flf",
+        "share/figlet/C64-fonts/new_asci.flf.txt",
+        "share/figlet/C64-fonts/nfi1____.flf",
+        "share/figlet/C64-fonts/nfi1____.flf.txt",
+        "share/figlet/C64-fonts/notie_ca.flf",
+        "share/figlet/C64-fonts/notie_ca.flf.txt",
+        "share/figlet/C64-fonts/npn_____.flf",
+        "share/figlet/C64-fonts/npn_____.flf.txt",
+        "share/figlet/C64-fonts/odel_lak.flf",
+        "share/figlet/C64-fonts/odel_lak.flf.txt",
+        "share/figlet/C64-fonts/ok_beer_.flf",
+        "share/figlet/C64-fonts/ok_beer_.flf.txt",
+        "share/figlet/C64-fonts/outrun__.flf",
+        "share/figlet/C64-fonts/outrun__.flf.txt",
+        "share/figlet/C64-fonts/p_s_h_m_.flf",
+        "share/figlet/C64-fonts/p_s_h_m_.flf.txt",
+        "share/figlet/C64-fonts/p_skateb.flf",
+        "share/figlet/C64-fonts/p_skateb.flf.txt",
+        "share/figlet/C64-fonts/pacos_pe.flf",
+        "share/figlet/C64-fonts/pacos_pe.flf.txt",
+        "share/figlet/C64-fonts/panther_.flf",
+        "share/figlet/C64-fonts/panther_.flf.txt",
+        "share/figlet/C64-fonts/pawn_ins.flf",
+        "share/figlet/C64-fonts/pawn_ins.flf.txt",
+        "share/figlet/C64-fonts/phonix__.flf",
+        "share/figlet/C64-fonts/phonix__.flf.txt",
+        "share/figlet/C64-fonts/platoon2.flf",
+        "share/figlet/C64-fonts/platoon2.flf.txt",
+        "share/figlet/C64-fonts/platoon_.flf",
+        "share/figlet/C64-fonts/platoon_.flf.txt",
+        "share/figlet/C64-fonts/pod_____.flf",
+        "share/figlet/C64-fonts/pod_____.flf.txt",
+        "share/figlet/C64-fonts/r2-d2___.flf",
+        "share/figlet/C64-fonts/r2-d2___.flf.txt",
+        "share/figlet/C64-fonts/rad_____.flf",
+        "share/figlet/C64-fonts/rad_____.flf.txt",
+        "share/figlet/C64-fonts/rad_phan.flf",
+        "share/figlet/C64-fonts/rad_phan.flf.txt",
+        "share/figlet/C64-fonts/radical_.flf",
+        "share/figlet/C64-fonts/radical_.flf.txt",
+        "share/figlet/C64-fonts/rainbow_.flf",
+        "share/figlet/C64-fonts/rainbow_.flf.txt",
+        "share/figlet/C64-fonts/rally_s2.flf",
+        "share/figlet/C64-fonts/rally_s2.flf.txt",
+        "share/figlet/C64-fonts/rally_sp.flf",
+        "share/figlet/C64-fonts/rally_sp.flf.txt",
+        "share/figlet/C64-fonts/rampage_.flf",
+        "share/figlet/C64-fonts/rampage_.flf.txt",
+        "share/figlet/C64-fonts/rastan__.flf",
+        "share/figlet/C64-fonts/rastan__.flf.txt",
+        "share/figlet/C64-fonts/raw_recu.flf",
+        "share/figlet/C64-fonts/raw_recu.flf.txt",
+        "share/figlet/C64-fonts/rci_____.flf",
+        "share/figlet/C64-fonts/rci_____.flf.txt",
+        "share/figlet/C64-fonts/ripper!_.flf",
+        "share/figlet/C64-fonts/ripper!_.flf.txt",
+        "share/figlet/C64-fonts/road_rai.flf",
+        "share/figlet/C64-fonts/road_rai.flf.txt",
+        "share/figlet/C64-fonts/rockbox_.flf",
+        "share/figlet/C64-fonts/rockbox_.flf.txt",
+        "share/figlet/C64-fonts/rok_____.flf",
+        "share/figlet/C64-fonts/rok_____.flf.txt",
+        "share/figlet/C64-fonts/roman.flf",
+        "share/figlet/C64-fonts/roman.flf.txt",
+        "share/figlet/C64-fonts/roman___.flf",
+        "share/figlet/C64-fonts/roman___.flf.txt",
+        "share/figlet/C64-fonts/script__.flf",
+        "share/figlet/C64-fonts/script__.flf.txt",
+        "share/figlet/C64-fonts/skate_ro.flf",
+        "share/figlet/C64-fonts/skate_ro.flf.txt",
+        "share/figlet/C64-fonts/skateord.flf",
+        "share/figlet/C64-fonts/skateord.flf.txt",
+        "share/figlet/C64-fonts/skateroc.flf",
+        "share/figlet/C64-fonts/skateroc.flf.txt",
+        "share/figlet/C64-fonts/sketch_s.flf",
+        "share/figlet/C64-fonts/sketch_s.flf.txt",
+        "share/figlet/C64-fonts/sm______.flf",
+        "share/figlet/C64-fonts/sm______.flf.txt",
+        "share/figlet/C64-fonts/space_op.flf",
+        "share/figlet/C64-fonts/space_op.flf.txt",
+        "share/figlet/C64-fonts/spc_demo.flf",
+        "share/figlet/C64-fonts/spc_demo.flf.txt",
+        "share/figlet/C64-fonts/star_war.flf",
+        "share/figlet/C64-fonts/star_war.flf.txt",
+        "share/figlet/C64-fonts/stealth_.flf",
+        "share/figlet/C64-fonts/stealth_.flf.txt",
+        "share/figlet/C64-fonts/stencil1.flf",
+        "share/figlet/C64-fonts/stencil1.flf.txt",
+        "share/figlet/C64-fonts/stencil2.flf",
+        "share/figlet/C64-fonts/stencil2.flf.txt",
+        "share/figlet/C64-fonts/street_s.flf",
+        "share/figlet/C64-fonts/street_s.flf.txt",
+        "share/figlet/C64-fonts/subteran.flf",
+        "share/figlet/C64-fonts/subteran.flf.txt",
+        "share/figlet/C64-fonts/super_te.flf",
+        "share/figlet/C64-fonts/super_te.flf.txt",
+        "share/figlet/C64-fonts/t__of_ap.flf",
+        "share/figlet/C64-fonts/t__of_ap.flf.txt",
+        "share/figlet/C64-fonts/tav1____.flf",
+        "share/figlet/C64-fonts/tav1____.flf.txt",
+        "share/figlet/C64-fonts/taxi____.flf",
+        "share/figlet/C64-fonts/taxi____.flf.txt",
+        "share/figlet/C64-fonts/tec1____.flf",
+        "share/figlet/C64-fonts/tec1____.flf.txt",
+        "share/figlet/C64-fonts/tec_7000.flf",
+        "share/figlet/C64-fonts/tec_7000.flf.txt",
+        "share/figlet/C64-fonts/tecrvs__.flf",
+        "share/figlet/C64-fonts/tecrvs__.flf.txt",
+        "share/figlet/C64-fonts/ti_pan__.flf",
+        "share/figlet/C64-fonts/ti_pan__.flf.txt",
+        "share/figlet/C64-fonts/timesofl.flf",
+        "share/figlet/C64-fonts/timesofl.flf.txt",
+        "share/figlet/C64-fonts/tomahawk.flf",
+        "share/figlet/C64-fonts/tomahawk.flf.txt",
+        "share/figlet/C64-fonts/top_duck.flf",
+        "share/figlet/C64-fonts/top_duck.flf.txt",
+        "share/figlet/C64-fonts/trashman.flf",
+        "share/figlet/C64-fonts/trashman.flf.txt",
+        "share/figlet/C64-fonts/triad_st.flf",
+        "share/figlet/C64-fonts/triad_st.flf.txt",
+        "share/figlet/C64-fonts/ts1_____.flf",
+        "share/figlet/C64-fonts/ts1_____.flf.txt",
+        "share/figlet/C64-fonts/tsm_____.flf",
+        "share/figlet/C64-fonts/tsm_____.flf.txt",
+        "share/figlet/C64-fonts/tsn_base.flf",
+        "share/figlet/C64-fonts/tsn_base.flf.txt",
+        "share/figlet/C64-fonts/twin_cob.flf",
+        "share/figlet/C64-fonts/twin_cob.flf.txt",
+        "share/figlet/C64-fonts/type_set.flf",
+        "share/figlet/C64-fonts/type_set.flf.txt",
+        "share/figlet/C64-fonts/ucf_fan_.flf",
+        "share/figlet/C64-fonts/ucf_fan_.flf.txt",
+        "share/figlet/C64-fonts/ugalympi.flf",
+        "share/figlet/C64-fonts/ugalympi.flf.txt",
+        "share/figlet/C64-fonts/unarmed_.flf",
+        "share/figlet/C64-fonts/unarmed_.flf.txt",
+        "share/figlet/C64-fonts/usa_____.flf",
+        "share/figlet/C64-fonts/usa_____.flf.txt",
+        "share/figlet/C64-fonts/usa_pq__.flf",
+        "share/figlet/C64-fonts/usa_pq__.flf.txt",
+        "share/figlet/C64-fonts/vortron_.flf",
+        "share/figlet/C64-fonts/vortron_.flf.txt",
+        "share/figlet/C64-fonts/war_of_w.flf",
+        "share/figlet/C64-fonts/war_of_w.flf.txt",
+        "share/figlet/C64-fonts/yie-ar__.flf",
+        "share/figlet/C64-fonts/yie-ar__.flf.txt",
+        "share/figlet/C64-fonts/yie_ar_k.flf",
+        "share/figlet/C64-fonts/yie_ar_k.flf.txt",
+        "share/figlet/C64-fonts/z-pilot_.flf",
+        "share/figlet/C64-fonts/z-pilot_.flf.txt",
+        "share/figlet/C64-fonts/zig_zag_.flf",
+        "share/figlet/C64-fonts/zig_zag_.flf.txt",
+        "share/figlet/C64-fonts/zone7___.flf",
+        "share/figlet/C64-fonts/zone7___.flf.txt",
+        "share/figlet/Obanner-canon.tgz",
+        "share/figlet/Obanner.README",
+        "share/figlet/Obanner.tgz",
+        "share/figlet/acrobatic.flf",
+        "share/figlet/alligator.flf",
+        "share/figlet/alligator2.flf",
+        "share/figlet/alphabet.flf",
+        "share/figlet/avatar.flf",
+        "share/figlet/banner.flf",
+        "share/figlet/banner3-D.flf",
+        "share/figlet/banner3.flf",
+        "share/figlet/banner4.flf",
+        "share/figlet/barbwire.flf",
+        "share/figlet/basic.flf",
+        "share/figlet/bdffonts/5x7.flf",
+        "share/figlet/bdffonts/5x8.flf",
+        "share/figlet/bdffonts/6x10.flf",
+        "share/figlet/bdffonts/6x9.flf",
+        "share/figlet/bdffonts/README",
+        "share/figlet/bdffonts/bdf2flf.pl",
+        "share/figlet/bdffonts/bdffont1.txt",
+        "share/figlet/bdffonts/brite.flf",
+        "share/figlet/bdffonts/briteb.flf",
+        "share/figlet/bdffonts/britebi.flf",
+        "share/figlet/bdffonts/britei.flf",
+        "share/figlet/bdffonts/chartr.flf",
+        "share/figlet/bdffonts/chartri.flf",
+        "share/figlet/bdffonts/clb6x10.flf",
+        "share/figlet/bdffonts/clb8x10.flf",
+        "share/figlet/bdffonts/clb8x8.flf",
+        "share/figlet/bdffonts/cli8x8.flf",
+        "share/figlet/bdffonts/clr4x6.flf",
+        "share/figlet/bdffonts/clr5x10.flf",
+        "share/figlet/bdffonts/clr5x6.flf",
+        "share/figlet/bdffonts/clr5x8.flf",
+        "share/figlet/bdffonts/clr6x10.flf",
+        "share/figlet/bdffonts/clr6x6.flf",
+        "share/figlet/bdffonts/clr6x8.flf",
+        "share/figlet/bdffonts/clr7x10.flf",
+        "share/figlet/bdffonts/clr7x8.flf",
+        "share/figlet/bdffonts/clr8x10.flf",
+        "share/figlet/bdffonts/clr8x8.flf",
+        "share/figlet/bdffonts/cour.flf",
+        "share/figlet/bdffonts/courb.flf",
+        "share/figlet/bdffonts/courbi.flf",
+        "share/figlet/bdffonts/couri.flf",
+        "share/figlet/bdffonts/helv.flf",
+        "share/figlet/bdffonts/helvb.flf",
+        "share/figlet/bdffonts/helvbi.flf",
+        "share/figlet/bdffonts/helvi.flf",
+        "share/figlet/bdffonts/sans.flf",
+        "share/figlet/bdffonts/sansb.flf",
+        "share/figlet/bdffonts/sansbi.flf",
+        "share/figlet/bdffonts/sansi.flf",
+        "share/figlet/bdffonts/sbook.flf",
+        "share/figlet/bdffonts/sbookb.flf",
+        "share/figlet/bdffonts/sbookbi.flf",
+        "share/figlet/bdffonts/sbooki.flf",
+        "share/figlet/bdffonts/times.flf",
+        "share/figlet/bdffonts/tty.flf",
+        "share/figlet/bdffonts/ttyb.flf",
+        "share/figlet/bdffonts/utopia.flf",
+        "share/figlet/bdffonts/utopiab.flf",
+        "share/figlet/bdffonts/utopiabi.flf",
+        "share/figlet/bdffonts/utopiai.flf",
+        "share/figlet/bdffonts/xbrite.flf",
+        "share/figlet/bdffonts/xbriteb.flf",
+        "share/figlet/bdffonts/xbritebi.flf",
+        "share/figlet/bdffonts/xbritei.flf",
+        "share/figlet/bdffonts/xchartr.flf",
+        "share/figlet/bdffonts/xchartri.flf",
+        "share/figlet/bdffonts/xcour.flf",
+        "share/figlet/bdffonts/xcourb.flf",
+        "share/figlet/bdffonts/xcourbi.flf",
+        "share/figlet/bdffonts/xcouri.flf",
+        "share/figlet/bdffonts/xhelv.flf",
+        "share/figlet/bdffonts/xhelvb.flf",
+        "share/figlet/bdffonts/xhelvbi.flf",
+        "share/figlet/bdffonts/xhelvi.flf",
+        "share/figlet/bdffonts/xsans.flf",
+        "share/figlet/bdffonts/xsansb.flf",
+        "share/figlet/bdffonts/xsansbi.flf",
+        "share/figlet/bdffonts/xsansi.flf",
+        "share/figlet/bdffonts/xsbook.flf",
+        "share/figlet/bdffonts/xsbookb.flf",
+        "share/figlet/bdffonts/xsbookbi.flf",
+        "share/figlet/bdffonts/xsbooki.flf",
+        "share/figlet/bdffonts/xtimes.flf",
+        "share/figlet/bdffonts/xtty.flf",
+        "share/figlet/bdffonts/xttyb.flf",
+        "share/figlet/bell.flf",
+        "share/figlet/big.flf",
+        "share/figlet/bigchief.flf",
+        "share/figlet/binary.flf",
+        "share/figlet/block.flf",
+        "share/figlet/broadway.flf",
+        "share/figlet/bubble.flf",
+        "share/figlet/bulbhead.flf",
+        "share/figlet/calgphy2.flf",
+        "share/figlet/caligraphy.flf",
+        "share/figlet/catwalk.flf",
+        "share/figlet/chunky.flf",
+        "share/figlet/coinstak.flf",
+        "share/figlet/colossal.flf",
+        "share/figlet/computer.flf",
+        "share/figlet/contessa.flf",
+        "share/figlet/contrast.flf",
+        "share/figlet/cosmic.flf",
+        "share/figlet/cosmike.flf",
+        "share/figlet/crawford.flf",
+        "share/figlet/cricket.flf",
+        "share/figlet/cursive.flf",
+        "share/figlet/cyberlarge.flf",
+        "share/figlet/cybermedium.flf",
+        "share/figlet/cybersmall.flf",
+        "share/figlet/decimal.flf",
+        "share/figlet/diamond.flf",
+        "share/figlet/digital.flf",
+        "share/figlet/doh.flf",
+        "share/figlet/doom.flf",
+        "share/figlet/dotmatrix.flf",
+        "share/figlet/double.flf",
+        "share/figlet/drpepper.flf",
+        "share/figlet/dwhistled.flf",
+        "share/figlet/eftichess.flf",
+        "share/figlet/eftichessChart",
+        "share/figlet/eftifont.flf",
+        "share/figlet/eftipiti.flf",
+        "share/figlet/eftirobot.flf",
+        "share/figlet/eftitalic.flf",
+        "share/figlet/eftiwall-chart.txt",
+        "share/figlet/eftiwall.flf",
+        "share/figlet/eftiwall.txt",
+        "share/figlet/eftiwater.flf",
+        "share/figlet/epic.flf",
+        "share/figlet/fender.flf",
+        "share/figlet/fourtops.flf",
+        "share/figlet/fraktur.flf",
+        "share/figlet/frango.flc",
+        "share/figlet/fuzzy.flf",
+        "share/figlet/goofy.flf",
+        "share/figlet/gothic.flf",
+        "share/figlet/graceful.flf",
+        "share/figlet/gradient.flf",
+        "share/figlet/graffiti.flf",
+        "share/figlet/hex.flf",
+        "share/figlet/hollywood.flf",
+        "share/figlet/hz.flc",
+        "share/figlet/ilhebrew.flc",
+        "share/figlet/invita.flf",
+        "share/figlet/isometric1.flf",
+        "share/figlet/isometric2.flf",
+        "share/figlet/isometric3.flf",
+        "share/figlet/isometric4.flf",
+        "share/figlet/italic.flf",
+        "share/figlet/ivrit.flf",
+        "share/figlet/jazmine.flf",
+        "share/figlet/jis0201.flc",
+        "share/figlet/katakana.flf",
+        "share/figlet/kban.flf",
+        "share/figlet/koi8r.flc",
+        "share/figlet/l4me.flf",
+        "share/figlet/larry3d.flf",
+        "share/figlet/lcd.flf",
+        "share/figlet/lean.flf",
+        "share/figlet/letters.flf",
+        "share/figlet/linux.flf",
+        "share/figlet/lockergnome.flf",
+        "share/figlet/lower.flc",
+        "share/figlet/madrid.flf",
+        "share/figlet/marquee.flf",
+        "share/figlet/maxfour.flf",
+        "share/figlet/mike.flf",
+        "share/figlet/mini.flf",
+        "share/figlet/mirror.flf",
+        "share/figlet/mnemonic.flf",
+        "share/figlet/moscow.flc",
+        "share/figlet/nancyj-fancy.flf",
+        "share/figlet/nancyj-underlined.flf",
+        "share/figlet/nancyj.flf",
+        "share/figlet/nipples.flf",
+        "share/figlet/null.flc",
+        "share/figlet/nvscript.flf",
+        "share/figlet/o8.flf",
+        "share/figlet/octal.flf",
+        "share/figlet/ogre.flf",
+        "share/figlet/os2.flf",
+        "share/figlet/pawp.flf",
+        "share/figlet/peaks.flf",
+        "share/figlet/pebbles.flf",
+        "share/figlet/pepper.flf",
+        "share/figlet/poison.flf",
+        "share/figlet/puffy.flf",
+        "share/figlet/pyramid.flf",
+        "share/figlet/rectangles.flf",
+        "share/figlet/relief.flf",
+        "share/figlet/relief2.flf",
+        "share/figlet/rev.flf",
+        "share/figlet/roman.flf",
+        "share/figlet/rot13.flc",
+        "share/figlet/rot13.flf",
+        "share/figlet/rounded.flf",
+        "share/figlet/rowancap.flf",
+        "share/figlet/rozzo.flf",
+        "share/figlet/runyc.flf",
+        "share/figlet/sblood.flf",
+        "share/figlet/script.flf",
+        "share/figlet/serifcap.flf",
+        "share/figlet/shadow.flf",
+        "share/figlet/short.flf",
+        "share/figlet/slant.flf",
+        "share/figlet/slide.flf",
+        "share/figlet/slscript.flf",
+        "share/figlet/small.flf",
+        "share/figlet/smisome1.flf",
+        "share/figlet/smkeyboard.flf",
+        "share/figlet/smscript.flf",
+        "share/figlet/smshadow.flf",
+        "share/figlet/smslant.flf",
+        "share/figlet/speed.flf",
+        "share/figlet/stacey.flf",
+        "share/figlet/stampatello.flf",
+        "share/figlet/standard.flf",
+        "share/figlet/starwars.flf",
+        "share/figlet/stellar.flf",
+        "share/figlet/stop.flf",
+        "share/figlet/straight.flf",
+        "share/figlet/swap.flc",
+        "share/figlet/tanja.flf",
+        "share/figlet/term.flf",
+        "share/figlet/thick.flf",
+        "share/figlet/thin.flf",
+        "share/figlet/threepoint.flf",
+        "share/figlet/ticks.flf",
+        "share/figlet/ticksslant.flf",
+        "share/figlet/tinker-toy.flf",
+        "share/figlet/tombstone.flf",
+        "share/figlet/trek.flf",
+        "share/figlet/tsalagi.flc",
+        "share/figlet/tsalagi.flf",
+        "share/figlet/twopoint.flf",
+        "share/figlet/univers.flf",
+        "share/figlet/upper.flc",
+        "share/figlet/usaflag.flf",
+        "share/figlet/ushebrew.flc",
+        "share/figlet/uskata.flc",
+        "share/figlet/utf8.flc",
+        "share/figlet/weird.flf",
+        "share/figlet/whimsy.flf"
+      ],
+      "commands": [
+        {
+          "name": "chkfont",
+          "exceptions": null,
+          "sha256": "554bddbd0eaae7c7078c05b250604767c7a350ae44da882b09ea8549e15cc132",
+          "bytes": 48675
+        },
+        {
+          "name": "figlet",
+          "exceptions": null,
+          "sha256": "0275e2216254c9833325e117e3b8dc889569964013560006e8bc51485d43e29a",
+          "bytes": 76892
+        }
+      ]
+    },
+    {
+      "attr": "getopt",
+      "pname": "getopt",
+      "version": "1.1.6",
+      "primary": "getopt",
+      "narHash": "sha256-fqj9bBCM6Xu4Juni8dB586+qtNTDkvMtmlPCrIYkBA0=",
+      "data": [],
+      "commands": [
+        {
+          "name": "getopt",
+          "exceptions": null,
+          "sha256": "7014685f85d415590311818dc4d6cf6c9f88e56a87e5d5280080a4b5f8290a26",
+          "bytes": 36107
+        }
+      ]
+    },
+    {
+      "attr": "duktape",
+      "pname": "duktape",
+      "version": "2.7.0",
+      "primary": "duk",
+      "narHash": "sha256-ldYKGd16JmcbjqO+ywp4VtJ4AQ63yheBWb3bkFaJEDg=",
+      "data": [],
+      "commands": [
+        {
+          "name": "duk",
+          "exceptions": "wasm-eh-v1",
+          "sha256": "769f6a98b9ac5f75945c43f915f9f74332a2d52497404713647fac89ad9a914c",
+          "bytes": 327638
+        }
+      ]
+    },
+    {
+      "attr": "jq",
+      "pname": "jq",
+      "version": "1.8.2",
+      "primary": "jq",
+      "narHash": "sha256-9QDv3CEy+2ihCDOT/efXo5YKLJ9vpb6pNTjqqebKya8=",
+      "data": [],
+      "commands": [
+        {
+          "name": "jq",
+          "exceptions": null,
+          "sha256": "d2d8b05ee8d2cb4d19e96a1f126869fd4c6f13db5ddc55d9158315b8864a4a53",
+          "bytes": 966183
+        }
+      ]
+    },
+    {
+      "attr": "mawk",
+      "pname": "mawk",
+      "version": "1.3.4-20240819",
+      "primary": "mawk",
+      "narHash": "sha256-Iu/YKEPfs1+L6zDmoyCxASg3bfaORXe08ms75nWmpf0=",
+      "data": [],
+      "commands": [
+        {
+          "name": "mawk",
+          "exceptions": "wasm-eh-v1",
+          "sha256": "64eb997cf1b571a0cc3f0f7e3a62ab012550b89986a41894b70a5cf78989f2eb",
+          "bytes": 205389
+        }
+      ]
+    },
+    {
+      "attr": "byacc",
+      "pname": "byacc",
+      "version": "20260126",
+      "primary": "byacc",
+      "narHash": "sha256-U1Onsfmx5CWR0TIIs56RKQsuMKz0/bJOWSt634xu8oE=",
+      "data": [],
+      "commands": [
+        {
+          "name": "byacc",
+          "exceptions": null,
+          "sha256": "f67f36ee173ee5caa96d445b24048ba004c5f816e920742bb34eb27bd06b0a24",
+          "bytes": 162942
+        },
+        {
+          "name": "yacc",
+          "exceptions": null,
+          "sha256": "f67f36ee173ee5caa96d445b24048ba004c5f816e920742bb34eb27bd06b0a24",
+          "bytes": 162942,
+          "aliasOf": "byacc"
+        }
+      ]
+    },
+    {
+      "attr": "flac",
+      "pname": "flac",
+      "version": "1.5.0",
+      "primary": "flac",
+      "narHash": "sha256-kJP/zgyHyxddIL3yCjf1xpA1BHTbkHP093h6MS/rDZs=",
+      "data": [],
+      "commands": [
+        {
+          "name": "flac",
+          "exceptions": null,
+          "sha256": "a4c3e820647b1506bcf1ebf9d8aa569985f260d685bb7a04adfdd23dc5370f8a",
+          "bytes": 401805
+        },
+        {
+          "name": "metaflac",
+          "exceptions": null,
+          "sha256": "b8f3179cd9bd23455e99d13a165316624dae6ca4a4380e15d64cdb5375c8be54",
+          "bytes": 236774
+        }
+      ]
+    },
+    {
+      "attr": "optipng",
+      "pname": "optipng",
+      "version": "7.9.1",
+      "primary": "optipng",
+      "narHash": "sha256-5cTPFEorfKd+E0KWbUCKdfuI/Cm2iYnotzp+JU4tl78=",
+      "data": [],
+      "commands": [
+        {
+          "name": "optipng",
+          "exceptions": "wasm-eh-v1",
+          "sha256": "4fbcc4f42854d028b6ae012680b964bd4b73b1e66ae1801d54682436989118af",
+          "bytes": 283245
+        }
+      ]
+    },
+    {
+      "attr": "pngcrush",
+      "pname": "pngcrush",
+      "version": "1.8.13",
+      "primary": "pngcrush",
+      "narHash": "sha256-rY+ZpiX//ayohLMsu1RBICjc8UzwjwYSNXq1QuLBLh4=",
+      "data": [],
+      "commands": [
+        {
+          "name": "pngcrush",
+          "exceptions": "wasm-eh-v1",
+          "sha256": "0cb5b5fb42cfb7078118b17627990479c6cee104e4ab8ea89d0028e60eb8bbe0",
+          "bytes": 1186293
+        }
+      ]
+    },
+    {
+      "attr": "xxHash",
+      "pname": "xxhash",
+      "version": "0.8.3",
+      "primary": "xxhsum",
+      "narHash": "sha256-3EdJCr/yLe9QqovEzyUKtsnvCbNfxhnQpcfl7HTcpV4=",
+      "data": [],
+      "commands": [
+        {
+          "name": "xxhsum",
+          "exceptions": null,
+          "sha256": "4b26ac3ac7fb2d7aa30de801a4ecc07e2d013d416ef62630aa2f410bf0313697",
+          "bytes": 110052
+        }
+      ]
+    },
+    {
+      "attr": "cksfv",
+      "pname": "cksfv",
+      "version": "1.3.15",
+      "primary": "cksfv",
+      "narHash": "sha256-3K2IwAHsI0PUM4lhiSt5P1fmjhNkkHx14V8S645Kaio=",
+      "data": [],
+      "commands": [
+        {
+          "name": "cksfv",
+          "exceptions": null,
+          "sha256": "fdb59a6c256730deb7b88ba354668dfa463ffd9a506aa498606a045fe0c82d51",
+          "bytes": 46293
+        }
+      ]
+    },
+    {
+      "attr": "basez",
+      "pname": "basez",
+      "version": "1.6.2",
+      "primary": "basez",
+      "narHash": "sha256-HiHSTEvcnSQbqTmNn0cOJIXk2xn+a57P21s+up92J5o=",
+      "data": [],
+      "commands": [
+        {
+          "name": "base16",
+          "exceptions": null,
+          "sha256": "f2a0f30b50886133aaafe1ca5bea918b4418caa7cf9cd50fb732e4c418dbf6e2",
+          "bytes": 47926
+        },
+        {
+          "name": "base32",
+          "exceptions": null,
+          "sha256": "f2a0f30b50886133aaafe1ca5bea918b4418caa7cf9cd50fb732e4c418dbf6e2",
+          "bytes": 47926,
+          "aliasOf": "base16"
+        },
+        {
+          "name": "base32hex",
+          "exceptions": null,
+          "sha256": "f2a0f30b50886133aaafe1ca5bea918b4418caa7cf9cd50fb732e4c418dbf6e2",
+          "bytes": 47926,
+          "aliasOf": "base16"
+        },
+        {
+          "name": "base32plain",
+          "exceptions": null,
+          "sha256": "f2a0f30b50886133aaafe1ca5bea918b4418caa7cf9cd50fb732e4c418dbf6e2",
+          "bytes": 47926,
+          "aliasOf": "base16"
+        },
+        {
+          "name": "base64",
+          "exceptions": null,
+          "sha256": "f2a0f30b50886133aaafe1ca5bea918b4418caa7cf9cd50fb732e4c418dbf6e2",
+          "bytes": 47926,
+          "aliasOf": "base16"
+        },
+        {
+          "name": "base64mime",
+          "exceptions": null,
+          "sha256": "f2a0f30b50886133aaafe1ca5bea918b4418caa7cf9cd50fb732e4c418dbf6e2",
+          "bytes": 47926,
+          "aliasOf": "base16"
+        },
+        {
+          "name": "base64pem",
+          "exceptions": null,
+          "sha256": "f2a0f30b50886133aaafe1ca5bea918b4418caa7cf9cd50fb732e4c418dbf6e2",
+          "bytes": 47926,
+          "aliasOf": "base16"
+        },
+        {
+          "name": "base64plain",
+          "exceptions": null,
+          "sha256": "f2a0f30b50886133aaafe1ca5bea918b4418caa7cf9cd50fb732e4c418dbf6e2",
+          "bytes": 47926,
+          "aliasOf": "base16"
+        },
+        {
+          "name": "base64url",
+          "exceptions": null,
+          "sha256": "f2a0f30b50886133aaafe1ca5bea918b4418caa7cf9cd50fb732e4c418dbf6e2",
+          "bytes": 47926,
+          "aliasOf": "base16"
+        },
+        {
+          "name": "basez",
+          "exceptions": null,
+          "sha256": "f2a0f30b50886133aaafe1ca5bea918b4418caa7cf9cd50fb732e4c418dbf6e2",
+          "bytes": 47926,
+          "aliasOf": "base16"
+        },
+        {
+          "name": "hex",
+          "exceptions": null,
+          "sha256": "f2a0f30b50886133aaafe1ca5bea918b4418caa7cf9cd50fb732e4c418dbf6e2",
+          "bytes": 47926,
+          "aliasOf": "base16"
+        },
+        {
+          "name": "unhex",
+          "exceptions": null,
+          "sha256": "f2a0f30b50886133aaafe1ca5bea918b4418caa7cf9cd50fb732e4c418dbf6e2",
+          "bytes": 47926,
+          "aliasOf": "base16"
+        }
+      ]
+    }
+  ],
+  "skipped": [
+    {
+      "attr": "lowdown",
+      "reason": {
+        "dependency": null,
+        "kind": "missing-header",
+        "category": "posix-gap",
+        "detail": "resolv.h"
+      }
+    },
+    {
+      "attr": "discount",
+      "reason": {
+        "dependency": null,
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/57r77j7gryw9y1s76zqci64dxv2ayrqi-discount-static-wasm32-unknown-wasip1-3.0.2.0.drv' failed with exit code 1;"
+      }
+    },
+    {
+      "attr": "mandoc",
+      "reason": {
+        "dependency": null,
+        "kind": "eval",
+        "category": "eval",
+        "detail": "Refusing to evaluate package 'chronolog-autoport-wasi-mandoc' in /nix/store/3mvbl6wb2lnf08kx93nzp5lzs5jy3186-source/pkgs/by-name/ma/mandoc/package.nix:79 because it has problems:"
+      }
+    },
+    {
+      "attr": "xz",
+      "reason": {
+        "dependency": null,
+        "kind": "undeclared",
+        "category": "posix-gap",
+        "detail": "mythread_sigmask"
+      }
+    },
+    {
+      "attr": "lzip",
+      "reason": {
+        "dependency": null,
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/9gfmhs7ihakx4wh5ba5cpbzl12rnlz69-lzip-static-wasm32-unknown-wasip1-1.26.drv' failed with exit code 2;"
+      }
+    },
+    {
+      "attr": "snappy",
+      "reason": {
+        "dependency": null,
+        "kind": "no-executables",
+        "category": "no-executables",
+        "detail": ""
+      }
+    },
+    {
+      "attr": "cpio",
+      "reason": {
+        "dependency": null,
+        "kind": "configure",
+        "category": "configure",
+        "detail": "cannot determine type"
+      }
+    },
+    {
+      "attr": "sharutils",
+      "reason": {
+        "dependency": "gettext-1.0",
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/g8gq5n833zkrd4la7155f6dkmj5mqah6-gettext-static-wasm32-unknown-wasip1-1.0.drv' failed with exit code 2;"
+      }
+    },
+    {
+      "attr": "libarchive",
+      "reason": {
+        "dependency": null,
+        "kind": "compile",
+        "category": "other",
+        "detail": "Not sure what configuration to use for wasm32-unknown-wasip1"
+      }
+    },
+    {
+      "attr": "toilet",
+      "reason": {
+        "dependency": "ncurses-6.6",
+        "kind": "missing-header",
+        "category": "termios",
+        "detail": "No termio/termios/sgtty found"
+      }
+    },
+    {
+      "attr": "fortune",
+      "reason": {
+        "dependency": "gettext-1.0",
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/g8gq5n833zkrd4la7155f6dkmj5mqah6-gettext-static-wasm32-unknown-wasip1-1.0.drv' failed with exit code 2;"
+      }
+    },
+    {
+      "attr": "units",
+      "reason": {
+        "dependency": "ncurses-6.6",
+        "kind": "missing-header",
+        "category": "termios",
+        "detail": "No termio/termios/sgtty found"
+      }
+    },
+    {
+      "attr": "calc",
+      "reason": {
+        "dependency": "ncurses-6.6",
+        "kind": "missing-header",
+        "category": "termios",
+        "detail": "No termio/termios/sgtty found"
+      }
+    },
+    {
+      "attr": "datamash",
+      "reason": {
+        "dependency": null,
+        "kind": "configure",
+        "category": "configure",
+        "detail": "in '/build/datamash-1.9':"
+      }
+    },
+    {
+      "attr": "indent",
+      "reason": {
+        "dependency": "gettext-1.0",
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/g8gq5n833zkrd4la7155f6dkmj5mqah6-gettext-static-wasm32-unknown-wasip1-1.0.drv' failed with exit code 2;"
+      }
+    },
+    {
+      "attr": "recode",
+      "reason": {
+        "dependency": "gettext-1.0",
+        "kind": "undeclared",
+        "category": "processes",
+        "detail": "dup2"
+      }
+    },
+    {
+      "attr": "enca",
+      "reason": {
+        "dependency": "gettext-1.0",
+        "kind": "undeclared",
+        "category": "processes",
+        "detail": "dup"
+      }
+    },
+    {
+      "attr": "tcl",
+      "reason": {
+        "dependency": null,
+        "kind": "missing-header",
+        "category": "network",
+        "detail": "netdb.h"
+      }
+    },
+    {
+      "attr": "jimtcl",
+      "reason": {
+        "dependency": null,
+        "kind": "compile",
+        "category": "other",
+        "detail": "Not sure what configuration to use for wasm32-unknown-wasip1"
+      }
+    },
+    {
+      "attr": "lua5_1",
+      "reason": {
+        "dependency": "ncurses-6.6",
+        "kind": "missing-header",
+        "category": "termios",
+        "detail": "No termio/termios/sgtty found"
+      }
+    },
+    {
+      "attr": "lua5_2",
+      "reason": {
+        "dependency": "ncurses-6.6",
+        "kind": "missing-header",
+        "category": "termios",
+        "detail": "No termio/termios/sgtty found"
+      }
+    },
+    {
+      "attr": "lua5_3",
+      "reason": {
+        "dependency": "ncurses-6.6",
+        "kind": "missing-header",
+        "category": "termios",
+        "detail": "No termio/termios/sgtty found"
+      }
+    },
+    {
+      "attr": "lua5_4",
+      "reason": {
+        "dependency": "ncurses-6.6",
+        "kind": "missing-header",
+        "category": "termios",
+        "detail": "No termio/termios/sgtty found"
+      }
+    },
+    {
+      "attr": "janet",
+      "reason": {
+        "dependency": null,
+        "kind": "missing-header",
+        "category": "termios",
+        "detail": "termios.h' file not found"
+      }
+    },
+    {
+      "attr": "mruby",
+      "reason": {
+        "dependency": null,
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/642priirxr4fc71996iq7ym008w2v9x7-mruby-static-wasm32-unknown-wasip1-4.0.0.drv' failed with exit code 2;"
+      }
+    },
+    {
+      "attr": "nawk",
+      "reason": {
+        "dependency": null,
+        "kind": "undeclared",
+        "category": "posix-gap",
+        "detail": "FPE_FLTDIV"
+      }
+    },
+    {
+      "attr": "gnum4",
+      "reason": {
+        "dependency": null,
+        "kind": "missing-header",
+        "category": "processes",
+        "detail": "sys/wait.h"
+      }
+    },
+    {
+      "attr": "flex",
+      "reason": {
+        "dependency": "gnum4-1.4.21",
+        "kind": "missing-header",
+        "category": "processes",
+        "detail": "sys/wait.h"
+      }
+    },
+    {
+      "attr": "bison",
+      "reason": {
+        "dependency": "gnum4-1.4.21",
+        "kind": "missing-header",
+        "category": "processes",
+        "detail": "sys/wait.h"
+      }
+    },
+    {
+      "attr": "re2c",
+      "reason": "image size cap (16777216 bytes)"
+    },
+    {
+      "attr": "gperf",
+      "reason": {
+        "dependency": null,
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/hw9s7ps4vyskrqwgvsmrb5krijx6va16-gperf-static-wasm32-unknown-wasip1-3.3.drv' failed with exit code 2;"
+      }
+    },
+    {
+      "attr": "mpg123",
+      "reason": {
+        "dependency": null,
+        "kind": "missing-header",
+        "category": "processes",
+        "detail": "sys/wait.h"
+      }
+    },
+    {
+      "attr": "gifsicle",
+      "reason": {
+        "dependency": null,
+        "kind": "undeclared",
+        "category": "processes",
+        "detail": "popen"
+      }
+    },
+    {
+      "attr": "libwebp",
+      "reason": {
+        "dependency": "libjpeg-turbo-3.2.0",
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/7waw20fm2q552jggzrnm7bwpkdsblhvd-libjpeg-turbo-static-wasm32-unknown-wasip1-3.2.0.drv' failed to produce output path for output 'man' at '/nix/store/7waw20fm2q552jggzrnm7bwpkds"
+      }
+    },
+    {
+      "attr": "qrencode",
+      "reason": {
+        "dependency": null,
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/kva8njy3329i001nahiwgzmp9mlfdjad-qrencode-static-wasm32-unknown-wasip1-4.1.1.drv' failed with exit code 2;"
+      }
+    },
+    {
+      "attr": "rhash",
+      "reason": {
+        "dependency": null,
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/yhsj6v1cz58jcl00h5fliv4bdzqixf9g-rhash-static-wasm32-unknown-wasip1-1.4.6.drv' failed with exit code 1;"
+      }
+    },
+    {
+      "attr": "b3sum",
+      "reason": {
+        "dependency": null,
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/9pp7kmg06mr8dzzxqqp2pxn8zrmk3bg5-b3sum-static-wasm32-unknown-wasip1-1.8.7.drv' failed with exit code 101;"
+      }
+    },
+    {
+      "attr": "base16384",
+      "reason": {
+        "dependency": null,
+        "kind": "undeclared",
+        "category": "posix-gap",
+        "detail": "be32toh"
+      }
+    }
+  ]
+}

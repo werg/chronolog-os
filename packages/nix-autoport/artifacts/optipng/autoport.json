@@ -1,0 +1,29 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "optipng",
+  "pname": "optipng",
+  "version": "7.9.1",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "optipng",
+  "binaries": [
+    {
+      "name": "optipng",
+      "kind": "wasm",
+      "sourceSha256": "3f839c777d8cc2e029e50a050c24d065223b59a40c15ad3f287880b1b8ebdb95",
+      "sourceBytes": 322765,
+      "exceptions": "wasm-eh-v1",
+      "compatStubs": [],
+      "file": "bin/optipng",
+      "sha256": "4fbcc4f42854d028b6ae012680b964bd4b73b1e66ae1801d54682436989118af",
+      "bytes": 283245
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

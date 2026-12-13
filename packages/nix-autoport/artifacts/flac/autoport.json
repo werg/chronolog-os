@@ -1,0 +1,44 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "flac",
+  "pname": "flac",
+  "version": "1.5.0",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "flac",
+  "binaries": [
+    {
+      "name": "flac",
+      "kind": "wasm",
+      "sourceSha256": "b49df9eaef6789e71762a8e88abe156440a18e5c95c75673794ec42e85eeb4ce",
+      "sourceBytes": 480025,
+      "exceptions": null,
+      "compatStubs": [
+        "chown"
+      ],
+      "file": "bin/flac",
+      "sha256": "a4c3e820647b1506bcf1ebf9d8aa569985f260d685bb7a04adfdd23dc5370f8a",
+      "bytes": 401805
+    },
+    {
+      "name": "metaflac",
+      "kind": "wasm",
+      "sourceSha256": "76404069856dba5fd16f144419dadf575f2852bbef78a45d61005880ed1b3fa1",
+      "sourceBytes": 285722,
+      "exceptions": null,
+      "compatStubs": [
+        "chown"
+      ],
+      "file": "bin/metaflac",
+      "sha256": "b8f3179cd9bd23455e99d13a165316624dae6ca4a4380e15d64cdb5375c8be54",
+      "bytes": 236774
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "duktape",
+  "pname": "duktape",
+  "version": "2.7.0",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "duk",
+  "binaries": [
+    {
+      "name": "duk",
+      "kind": "wasm",
+      "sourceSha256": "d9849d361710f4b0690139736ea3af91edf3a157c6e5c293090bf9c1e671b252",
+      "sourceBytes": 399973,
+      "exceptions": "wasm-eh-v1",
+      "compatStubs": [],
+      "file": "bin/duk",
+      "sha256": "769f6a98b9ac5f75945c43f915f9f74332a2d52497404713647fac89ad9a914c",
+      "bytes": 327638
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "brotli",
+  "pname": "brotli",
+  "version": "1.2.1",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "brotli",
+  "binaries": [
+    {
+      "name": "brotli",
+      "kind": "wasm",
+      "sourceSha256": "370592b685b24d2d1edf5580b3acfab691974e459a1cb6e0ef3a2a11567b41e0",
+      "sourceBytes": 883832,
+      "exceptions": null,
+      "compatStubs": [
+        "chown"
+      ],
+      "file": "bin/brotli",
+      "sha256": "45fb2aa92b6b98f083997800911d2d798b8a603ee02036e826f58614078d6340",
+      "bytes": 790194
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

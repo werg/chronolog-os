@@ -1,0 +1,32 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "tree",
+  "pname": "tree",
+  "version": "2.3.2",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "tree",
+  "binaries": [
+    {
+      "name": "tree",
+      "kind": "wasm",
+      "sourceSha256": "3d8f11ea6b53d29484e761313275fcbb77bc41196c910d60e573c0ed21bd0130",
+      "sourceBytes": 147569,
+      "exceptions": null,
+      "compatStubs": [
+        "getgrgid",
+        "getpwuid"
+      ],
+      "file": "bin/tree",
+      "sha256": "5618e3ae968f5d6c68363ca651734bd0ed3f8380ce091eebad4b0675e4ac21d1",
+      "bytes": 110438
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "cabextract",
+  "pname": "cabextract",
+  "version": "1.11",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "cabextract",
+  "binaries": [
+    {
+      "name": "cabextract",
+      "kind": "wasm",
+      "sourceSha256": "23e57a2b94c040103e9d578ab73af60ae5837bb6ca3df59df663d374a2561f0f",
+      "sourceBytes": 280046,
+      "exceptions": null,
+      "compatStubs": [
+        "umask"
+      ],
+      "file": "bin/cabextract",
+      "sha256": "84361a0e8f3280d0a3720c8c0c62e2a1584823821ace65f7aa6ec30723189453",
+      "bytes": 250020
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "hello",
+  "pname": "hello",
+  "version": "2.12.3",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "hello",
+  "binaries": [
+    {
+      "name": "hello",
+      "kind": "wasm",
+      "sourceSha256": "80134fee48e39d2203d432b51d3e6eb4ff3ce7b2d1e6a7ff02a1622d2104cd5a",
+      "sourceBytes": 69399,
+      "exceptions": null,
+      "compatStubs": [
+        "flockfile",
+        "funlockfile"
+      ],
+      "file": "bin/hello",
+      "sha256": "e5fc428f3855076934a1e7a5bdca2124645533942732a5255a5ba4485802ea95",
+      "bytes": 55774
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

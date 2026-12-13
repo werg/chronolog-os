@@ -1,0 +1,29 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "getopt",
+  "pname": "getopt",
+  "version": "1.1.6",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "getopt",
+  "binaries": [
+    {
+      "name": "getopt",
+      "kind": "wasm",
+      "sourceSha256": "f5908b62adf5b125cd52f9c5ac112eb75b20748f9292db95816aea4f8224c7fb",
+      "sourceBytes": 44524,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/getopt",
+      "sha256": "7014685f85d415590311818dc4d6cf6c9f88e56a87e5d5280080a4b5f8290a26",
+      "bytes": 36107
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

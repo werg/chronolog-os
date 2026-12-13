@@ -1,0 +1,58 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "dos2unix",
+  "pname": "dos2unix",
+  "version": "7.5.5",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "dos2unix",
+  "binaries": [
+    {
+      "name": "dos2unix",
+      "kind": "wasm",
+      "sourceSha256": "580edf319d1141b739e113c59e9288064ead57c701da310bff822539d2999883",
+      "sourceBytes": 89623,
+      "exceptions": null,
+      "compatStubs": [
+        "chown",
+        "mkstemp",
+        "umask"
+      ],
+      "file": "bin/dos2unix",
+      "sha256": "098859a5f16321edc5637b454656668e87b340eb9db08220c073e14d1b2740ad",
+      "bytes": 68608
+    },
+    {
+      "name": "mac2unix",
+      "aliasOf": "dos2unix"
+    },
+    {
+      "name": "unix2dos",
+      "kind": "wasm",
+      "sourceSha256": "ad747a85989770efccb56926297ceb35a47fec30312b728b6018df3f5771086c",
+      "sourceBytes": 89388,
+      "exceptions": null,
+      "compatStubs": [
+        "chown",
+        "mkstemp",
+        "umask"
+      ],
+      "file": "bin/unix2dos",
+      "sha256": "37d732dc57524a70deb218d17f00f6a31a6e37309cbba797e8bfdcfbe7da53de",
+      "bytes": 68438
+    },
+    {
+      "name": "unix2mac",
+      "aliasOf": "unix2dos"
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": [
+      "dos2unix-static-wasm32-unknown-wasip1-7.5.5"
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi",
+  "attr": "cmark",
+  "pname": "cmark",
+  "version": "0.31.2",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "primary": "cmark",
+  "binaries": [
+    {
+      "name": "cmark",
+      "kind": "wasm",
+      "sourceSha256": "94db855c3bfe4273de10a8d6353c9905cfb364d7a43edaeb012c0f3f95b9c9c4",
+      "sourceBytes": 193052,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/cmark",
+      "sha256": "c6a466a21c8ce5f178487ae7e2f177e224cedd4bef5ef9cfb2add6217c70434d",
+      "bytes": 163082
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}
