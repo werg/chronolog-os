@@ -59,7 +59,7 @@ See [build routes](NIX_DERIVATION_ARCHITECTURE.md) for the distinction between m
 - `dispatchLatest` coalesces observations and withdraws obsolete work. The portable provider, native publisher and browser process scheduler use it. The scheduler observes process continuations independently of the visible app type. A pending HTTP request blocks autonomous resumption. An inbox wins over the timer. The OS checks incarnation, predecessor and consumed step on settlement. Browser and agent may race, so duplicate computation is possible.
 - `gui-runtime` checks checkpoint integrity, application identity, semantic commands and observations. A failed replay restores the retained checkpoint.
 - `simulation-runtime` validates bounded seat inputs and recordings, connects the fixed clock to an engine, and checks tick and digest before presenting replay. Live peer traffic stays on the opted-in session.
-- `effect-runtime` supervises final effect delivery. A sink must provide a deduplication contract before ambiguous writes can be retried. The HTTP gateway requires both signed egress policy and operator approval. Set `DESKTOP_HTTP_ALLOWLIST` only for explicitly selected origins. A provider assignment alone authorizes no network effects.
+- `effect-runtime` supervises final effect delivery. A sink must provide a deduplication contract before ambiguous writes can be retried. Guest HTTP is released only by the requesting owner's device after that person's per-origin approval (`@chronolog/wasm-os/http`). A provider assignment alone authorizes no network effects.
 
 ## Integrate another runtime
 

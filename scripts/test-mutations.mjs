@@ -176,6 +176,12 @@ const sites = [
     ["['type', 'action', 'op', 'kind'].some(key => data?.[key] === 'http_response')", 'false', 'a raw message cannot bypass the receipt boundary'],
     ["if (inherited) claims =", 'if (false) claims =', 'forks cannot dispatch inherited effects'],
   ]],
+  ['tests/http.test.mjs', "an approved request resumes the owner's process with a receipt every replica replays", 'packages/wasm-os/src/http.mjs', [
+    ['proc.owner === owner && ', '', "the gateway releases only its owner's processes"],
+  ]],
+  ['tests/http.test.mjs', 'a large body goes through content, a redirect is refused and an interrupted write is never sent twice', 'packages/wasm-os/src/http.mjs', [
+    ["row?.phase === 'dispatching' && method !== 'GET'", 'false', 'an uncertain write must not be sent again'],
+  ]],
   ['tests/proc-schedule.test.mjs', 'only runnable work is scheduled at an exact clock boundary', scheduler, [
     ['if (p.httpRequest) continue', '', 'runnable set'],
     ['p.nextDeadlineMs <= nowMs) due.push', 'p.nextDeadlineMs < nowMs) due.push', 'runnable set'],
@@ -245,5 +251,5 @@ await verifyMutations({
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
   sites,
-  expected: 103,
+  expected: 105,
 })
