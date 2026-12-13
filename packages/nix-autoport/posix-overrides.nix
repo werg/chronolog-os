@@ -21,20 +21,13 @@ final: prev: {
     env = (o.env or { }) // { NIX_CFLAGS_COMPILE = "-DPIPES_SIMULATED -include ${./patches/nofork.h}"; };
   });
 
-  # less: POSIX regex instead of pcre2.
-  less = (prev.less.override { pcre2 = null; }).overrideAttrs (o: {
-    configureFlags = (builtins.filter (f: !(final.lib.hasPrefix "--with-regex" f)) (o.configureFlags or [ ]))
-      ++ [ "--with-regex=posix" ];
+  # lua 5.4: the POSIX platform (popen, WEXITSTATUS) instead of linux, which wants dlopen.
+  lua5_4 = prev.lua5_4.overrideAttrs (o: {
+    makeFlags = map (f: if final.lib.hasPrefix "PLAT=" f then "PLAT=posix" else f) o.makeFlags;
   });
 
-  # lua 5.4: the POSIX platform (popen, WEXITSTATUS), without readline or ncurses.
-  lua5_4 = (prev.lua5_4.override { readline = null; }).overrideAttrs (o: {
-    makeFlags = map (f: if final.lib.hasPrefix "PLAT=" f then "PLAT=posix" else f)
-      (builtins.filter (f: f != "MYLIBS=-lncurses") o.makeFlags);
-  });
-
-  # bc: no readline, and no flex (the release ships the generated scanner; flex propagates a
-  # host m4 that gnulib cannot port).
+  # bc: no flex (the release ships the generated scanner; flex propagates a guest m4, and the guest
+  # flex calls fork), and so no readline: bc's configure accepts readline only with flex.
   bc = prev.bc.overrideAttrs (o: {
     buildInputs = [ ];
     propagatedBuildInputs = [ ];
