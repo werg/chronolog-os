@@ -11,6 +11,7 @@
 // the owner device's signed fact, so every replica replays the same response.
 import { canonicalJson } from '@chronolog/peer-session/browser'
 import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.mjs'
+import { submitAuthorTime } from './author-time.mjs'
 
 export { httpRequestOrigin } from './http-policy.mjs'
 export const HTTP_RECEIPT_FORMAT = 'chronolog-http-response/v2'
@@ -318,8 +319,10 @@ export function createEgressGateway(app, {
       fence: { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId },
     } } }]
     const operationId = 'http-deliver:' + (await sha256Hex(encoder.encode(key + '/' + c.stepId))).slice(0, 32)
-    // Simulate and submit at one author time from the session's clock (above the newest anchor).
-    const authorTimeMs = app.session?.nextAuthorTime?.(domain ?? app.session.domainOfTopic(procTopic)) ?? Date.now()
+    // Simulate and submit at one author time from the session's clock (above the newest anchor),
+    // unless the simulation ran so long that the time went stale (submitAuthorTime).
+    const procDomain = domain ?? app.session?.domainOfTopic?.(procTopic) ?? 'os'
+    const authorTimeMs = app.session?.nextAuthorTime?.(procDomain) ?? Date.now()
     const submission = { ...submitOptions, ...(domain ? { domain } : {}), operationId, authorTimeMs, updates }
     // applyFrom rejects an empty driveOutput: include the drive only when the
     // resumed quantum staged files, keeping the fact atomic.
@@ -327,6 +330,7 @@ export function createEgressGateway(app, {
     if (preview?.states?.[procTopic]?.driveOutput?.commands?.length) {
       updates.push({ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: procTopic } } })
     }
+    submission.authorTimeMs = submitAuthorTime(app, procDomain, authorTimeMs)
     try { await check(await app.submit(submission)) } catch (error) {
       // A changed continuation (killed, forked away, delivered by another device) cannot take it.
       if (!/continuation_fenced|terminated|unknown_pid/u.test(error.message)) throw error

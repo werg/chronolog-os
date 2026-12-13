@@ -24,6 +24,13 @@
           vendor = pkgs.rustPlatform.importCargoLock {
             lockFile = ./packages/wasm-os/Cargo.lock;
           };
+          # build-wasm-tools.mjs shrinks the commands with the npm binaryen package: the exact
+          # tarball package-lock.json pins (as packages/specialty/dot.nix does).
+          binaryenPin = (builtins.fromJSON (builtins.readFile ./package-lock.json)).packages."node_modules/binaryen";
+          binaryen = pkgs.fetchurl {
+            url = binaryenPin.resolved;
+            hash = binaryenPin.integrity;
+          };
           src = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
@@ -64,6 +71,8 @@
             [source.vendored-sources]
             directory = "$CHRONOLOG_CARGO_VENDOR"
             CONFIG
+            mkdir -p node_modules/binaryen
+            tar xzf ${binaryen} --strip-components=1 -C node_modules/binaryen
             node scripts/build-wasm-tools.mjs chronolog-shell jq wasm-tools rg fd tendril-build
             # Avoid unifying Python dependency features with unrelated tools.
             node scripts/build-wasm-tools.mjs py

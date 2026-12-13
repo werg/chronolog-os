@@ -4,6 +4,7 @@
 //! `chronolog-shell.wasm` and `os-topic.mjs` source text are loaded via `fetch()` or bundled assets.
 
 import { DEFAULT_PROGRAM_BUILTINS, notaryPolicy } from '@chronolog/peer-session'
+import { submitAuthorTime } from './author-time.mjs'
 import {
   casRef,
   putBlobDag,
@@ -14,6 +15,8 @@ import {
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig } from './accounts.mjs'
+
+export { submitAuthorTime }
 
 export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
 
@@ -304,12 +307,19 @@ export async function runOnOs(app, {
   domain = 'os',
   drive = 'vfs',
   operationId = null,
-  // The session's author clock: this device's time, kept above the newest anchor and its own last write.
-  authorTimeMs = app.session?.nextAuthorTime?.(domain) ?? Date.now(),
+  // The session's author clock (this device's time, kept above the newest anchor and its own last
+  // write) when the command starts; see submitAuthorTime for the submit after a simulation.
+  authorTimeMs = null,
   ephemeral = 'auto',
-  attest = true,
+  // Queue the intent at once and run the command afterwards, recording the execution claim as its
+  // own fact: a command of any length is then never refused as late. `true` runs it before
+  // signing and puts the claim in the same fact; use it only for commands far shorter than the
+  // settlement window (offline, 'deferred' does the same).
+  attest = 'deferred',
   wait = true,
 } = {}) {
+  const startedAtMs = authorTimeMs ?? app.session?.nextAuthorTime?.(domain) ?? Date.now()
+  let submitAtMs = startedAtMs
   const topic = osTopic(name)
   const id = operationId ?? `os.${globalThis.crypto.randomUUID()}`
   const command = {
@@ -340,7 +350,8 @@ export async function runOnOs(app, {
   }
   if (ephemeral === 'always' || (ephemeral === 'auto' && wait !== false && typeof app.simulate === 'function')) {
     const before = ephemeral === 'always' ? null : await app.query(topic, { query: 'accountCount' }).catch(() => null)
-    const sim = await app.simulate({ updates, operationId: id, authorTimeMs })
+    const sim = await app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs })
+    if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)
     const simState = sim.states?.[topic]
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
     const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, before)
@@ -355,7 +366,7 @@ export async function runOnOs(app, {
       return { operationId: id, result: last?.result ?? null, ephemeral: true, modified: false }
     }
   }
-  const op = await app.submit({ domain, operationId: id, authorTimeMs, attest, updates })
+  const op = await app.submit({ domain, operationId: id, authorTimeMs: submitAtMs, attest, updates })
   if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
   let rejectionCode = 'os:not_settled'
   if (attest === 'deferred') {
