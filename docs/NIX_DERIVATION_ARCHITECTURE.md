@@ -113,11 +113,89 @@ After the build, `postprocess.mjs` (inside Nix) keeps only executables of the ta
 
 `packages/nix-autoport/preinstall.json` lists curated attributes per target: `wasi`, and `wasi-posix` for programs that need processes, pipes or terminals. `preinstall` converts them, keeps those that validate and pass the smoke run within a 32 MiB image cap, and writes the outputs to `packages/nix-autoport/artifacts/<attr>/` with an index, `preinstalled.json`. `createOs` pins every indexed command as `/pkg/<command>` in the OS descriptor unless the caller passes `packages` (`{}` is a bare image). Commands that need `wasm-eh-v1` are included only in an OS created with that profile. The shell's built-in coreutils keep their short names (`which`, `gzip`, `jq`, ...); the converted programs are always reachable as `/pkg/<name>`. A page serves the same files and calls `imagePackages(cas, { index, readFile })` from `@chronolog/wasm-os/preinstalled`, then passes the map to `createOsFromBytes`.
 
-{{PREINSTALLED_TABLE}}
+| Package | Version | Commands | Size |
+|---|---|---|---|
+| hello | 2.12.3 | `hello` | 54 KiB |
+| tree | 2.3.2 | `tree` | 108 KiB |
+| cmark | 0.31.2 | `cmark` | 159 KiB |
+| md4c | 0.5.3 | `md2html` | 148 KiB |
+| scdoc | 1.11.5 | `scdoc` | 46 KiB |
+| bzip2 | 1.0.8 | `bunzip2` `bzcat` `bzip2` `bzip2recover` | 146 KiB |
+| lz4 | 1.10.0 | `lz4` | 183 KiB |
+| brotli | 1.2.1 | `brotli` | 772 KiB |
+| zstd | 1.5.7 | `zstd` | 640 KiB |
+| gzip | 1.15 | `gzip` | 110 KiB |
+| lzop | 1.04 | `lzop` | 98 KiB |
+| ncompress | 5.0 | `compress` `uncompress-ncompress` | 81 KiB |
+| cabextract | 1.11 | `cabextract` | 244 KiB |
+| dos2unix | 7.5.5 | `dos2unix` `mac2unix` `unix2dos` `unix2mac` | 134 KiB |
+| which | 2.25 | `which` | 41 KiB |
+| xxd | 1.3.17 | `xxd` | 51 KiB |
+| figlet | 2.2.5 | `chkfont` `figlet` | 123 KiB |
+| getopt | 1.1.6 | `getopt` | 35 KiB |
+| duktape | 2.7.0 | `duk`* | 320 KiB |
+| jq | 1.8.2 | `jq` | 944 KiB |
+| mawk | 1.3.4-20240819 | `mawk`* | 201 KiB |
+| byacc | 20260126 | `byacc` `yacc` | 159 KiB |
+| re2c | 4.6 | `re2c` `re2d` `re2go` `re2hs` `re2js` `re2ocaml` `re2py` `re2rust` `re2swift` `re2v` `re2zig` | 9784 KiB |
+| flac | 1.5.0 | `flac` `metaflac` | 624 KiB |
+| optipng | 7.9.1 | `optipng`* | 277 KiB |
+| pngcrush | 1.8.13 | `pngcrush`* | 1158 KiB |
+| xxHash | 0.8.3 | `xxhsum` | 107 KiB |
+| cksfv | 1.3.15 | `cksfv` | 45 KiB |
+| basez | 1.6.2 | `base16` `base32` `base32hex` `base32plain` `base64` `base64mime` `base64pem` `base64plain` `base64url` `basez` `hex` `unhex` | 47 KiB |
+| gawk | 5.4.1 | `awk`* `gawk`* | 744 KiB |
+| gnused | 4.10 | `sed` | 236 KiB |
+| diffutils | 3.12 | `cmp` `diff`* `diff3` `sdiff` | 462 KiB |
+| ed | 1.22.6 | `ed`* | 129 KiB |
+| less | 710 | `less`* | 586 KiB |
+| bc | 1.08.2 | `bc` `dc` | 174 KiB |
+| xz | 5.8.4 | `lzcat` `lzma` `lzmadec` `lzmainfo` `unlzma` `unxz` `xz` `xzcat` `xzdec` | 419 KiB |
+| lua5_4 | 5.4.9 | `lua`* `luac`* | 445 KiB |
+| sqlite | 3.54.0 | `sqlite3` | 1910 KiB |
+| nano | 9.3 | `nano` `rnano` | 749 KiB |
+| gnum4 | 1.4.21 | `m4` | 428 KiB |
+| bison | 3.8.2 | `bison` | 641 KiB |
+| gifsicle | 1.98 | `gifdiff` `gifsicle` | 323 KiB |
+| mpg123 | 1.33.7 | `mpg123` `mpg123-id3dump` `mpg123-strip` `out123` | 1140 KiB |
+| lua5_1 | 5.1.5 | `lua`* `luac`* | 328 KiB |
+
+44 packages, 95 commands, 31.8 MiB (cap 32 MiB). `*` needs the `wasm-eh-v1` profile. 30 curated attributes were left out; `preinstalled.json` records why for each.
 
 ### Measured coverage
 
-{{COVERAGE}}
+These are samples, not the corpus. `packages/nix-autoport/corpus.json` lists 180 attributes; `node scripts/nix-autoport.mjs coverage` measures all of them and writes `docs/data/autoport-coverage.{json,md}`. A smoke pass means `--version` or `--help` started and exited without a trap. The wasi-posix outputs of gawk, ed, xz, diffutils, sqlite, less, lua, bc and file also pass `scripts/wasi-posix-packages.mjs`, which checks real pipes, `system`, `popen` and shell escapes. The predicted column is the classifier's verdict before building; it is pessimistic about thread and socket call sites that configure turns off.
+
+**Target wasi** (6 of 10 pass):
+
+| Attribute | Predicted | Built | Valid | Smoke |
+|---|---|---|---|---|
+| hello | wasi-A | yes | yes | yes |
+| cmark | wasi-A | yes | yes | yes |
+| figlet | wasi-A | yes | yes | yes |
+| gzip | wasi-A | yes | yes | yes |
+| zstd | rv64-static | yes | yes | yes |
+| jq | rv64-static | yes | yes | yes |
+| tcl | rv64-static | no: other (builder for '/nix/store/bdysywky33vf4x0m) | - | - |
+| gnused | wasi-posix | no: processes (pipe) | - | - |
+| gawk | rv64-static | no: processes (execvp) | - | - |
+| less | wasi-posix | no: termios (No termio/termios/sgtty found) | - | - |
+
+**Target wasi-posix** (11 of 11 pass):
+
+| Attribute | Predicted | Built | Valid | Smoke |
+|---|---|---|---|---|
+| gawk | rv64-static | yes | yes | yes |
+| ed | wasi-A | yes | yes | yes |
+| xz | rv64-static | yes | yes | yes |
+| diffutils | wasi-posix | yes | yes | yes |
+| sqlite | rv64-static | yes | yes | yes |
+| less | wasi-posix | yes | yes | yes |
+| lua5_4 | wasi-posix | yes | yes | yes |
+| bc | wasi-posix | yes | yes | yes |
+| gnused | wasi-posix | yes | yes | yes |
+| nano | wasi-posix | yes | yes | yes |
+| file | wasi-posix | yes | yes | yes |
 
 ### Why so few WASI ports came from nixpkgs before
 

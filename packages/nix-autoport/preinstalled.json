@@ -1,15 +1,16 @@
 {
   "format": "chronolog-autoport-preinstalled/v1",
-  "bytes": 13157029,
+  "bytes": 33373649,
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "3b1b3299820e409d8d7bc6c8ac8a8af1723bfcd7fb99792d32aee8f9e517988a",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
   "packages": [
     {
       "attr": "hello",
+      "target": "wasi",
       "pname": "hello",
       "version": "2.12.3",
       "primary": "hello",
-      "narHash": "sha256-M8wdYmxTSwYoVigz6TZZVRtfZSZ1ygUS1ezuhevKmvI=",
+      "narHash": "sha256-ryF09IMY60nTcLBar0UcCwDyJF294/4wS3pbu0BwdBc=",
       "data": [],
       "commands": [
         {
@@ -22,10 +23,11 @@
     },
     {
       "attr": "tree",
+      "target": "wasi",
       "pname": "tree",
       "version": "2.3.2",
       "primary": "tree",
-      "narHash": "sha256-jhiXNouHXnncrO3fq/2VGHAcId9I2A0hApI2qgkAj44=",
+      "narHash": "sha256-Rh2YbTsLfvVH8+0NxAQdNRkSbt2TrCVLDs8DwZLI/94=",
       "data": [],
       "commands": [
         {
@@ -38,10 +40,11 @@
     },
     {
       "attr": "cmark",
+      "target": "wasi",
       "pname": "cmark",
       "version": "0.31.2",
       "primary": "cmark",
-      "narHash": "sha256-o70QWdL3JILUMvdNMomOFp+D95bAZ/6vYTaiHXi8a0M=",
+      "narHash": "sha256-Oy0i1wcPsSpJbZdR4j6MuwbG86JzveucU0Alm0pQ4d0=",
       "data": [],
       "commands": [
         {
@@ -54,10 +57,11 @@
     },
     {
       "attr": "md4c",
+      "target": "wasi",
       "pname": "md4c",
       "version": "0.5.3",
       "primary": "md2html",
-      "narHash": "sha256-jfq/0sWMEoGeWGMLh3kX44TeqZAQe+FF/0+SXVPk73c=",
+      "narHash": "sha256-TIAWJ07x4M9XJgD2f9gtRU3L80yg3gaNSA0yRLYadsI=",
       "data": [],
       "commands": [
         {
@@ -70,10 +74,11 @@
     },
     {
       "attr": "scdoc",
+      "target": "wasi",
       "pname": "scdoc",
       "version": "1.11.5",
       "primary": "scdoc",
-      "narHash": "sha256-jCXHZtX2/1fZJYzniwqMkfR3vuW0aBOgHbWN9oYt/v0=",
+      "narHash": "sha256-bfLfRQ54zfMSy2QguGPKqOgkrY+SXwWDm9V4YgDgo+g=",
       "data": [],
       "commands": [
         {
@@ -86,10 +91,11 @@
     },
     {
       "attr": "bzip2",
+      "target": "wasi",
       "pname": "bzip2",
       "version": "1.0.8",
       "primary": "bzip2",
-      "narHash": "sha256-9BNjpql2rKj7T8QfAxfZcZJxSn0ODc4Tp/9PH345JsU=",
+      "narHash": "sha256-BmkjrxB9oXj0Xv+V5pZ5WpkxWHmD3vZpKVxW31uJBuM=",
       "data": [],
       "commands": [
         {
@@ -122,10 +128,11 @@
     },
     {
       "attr": "lz4",
+      "target": "wasi",
       "pname": "lz4",
       "version": "1.10.0",
       "primary": "lz4",
-      "narHash": "sha256-zCykxuUA+S99XW0w5XXeO7UcF1ihSKPborSk33qGpKQ=",
+      "narHash": "sha256-PD9fZq+znl/XLOD4kQBWLXKiVKRKHD8fKumtjeqkpOs=",
       "data": [],
       "commands": [
         {
@@ -138,10 +145,11 @@
     },
     {
       "attr": "brotli",
+      "target": "wasi",
       "pname": "brotli",
       "version": "1.2.1",
       "primary": "brotli",
-      "narHash": "sha256-FMVmFt8TvomDcnkT3CT/B+aVg8/t9QdeVhKtpNUzJ8E=",
+      "narHash": "sha256-Z00fr04uUEIs65CEJ3iSczsO2qnNdGrjROS+6KrcvXc=",
       "data": [],
       "commands": [
         {
@@ -154,10 +162,11 @@
     },
     {
       "attr": "zstd",
+      "target": "wasi",
       "pname": "zstd",
       "version": "1.5.7",
       "primary": "zstd",
-      "narHash": "sha256-OYCQiQv11ih1qdGtUcwLP95pagYzbRwedOBO4eQdtY0=",
+      "narHash": "sha256-7N9bXTb57JUKR2C3zpFjJzzgARehbtg+wNpnpWBeo3Y=",
       "data": [],
       "commands": [
         {
@@ -170,10 +179,11 @@
     },
     {
       "attr": "gzip",
+      "target": "wasi",
       "pname": "gzip",
       "version": "1.15",
       "primary": "gzip",
-      "narHash": "sha256-r/01K2Ig33r8gqJTbq9AMOa6zYYu19QKCeGESRdhXYs=",
+      "narHash": "sha256-djFpv/YmwDWgQrXf5A0U9EnZFz69ZktUPD1VJA7Og5o=",
       "data": [],
       "commands": [
         {
@@ -186,10 +196,11 @@
     },
     {
       "attr": "lzop",
+      "target": "wasi",
       "pname": "lzop",
       "version": "1.04",
       "primary": "lzop",
-      "narHash": "sha256-PsSpkavEx6bLl4lQy5RYd0wkm7lcaJO33/qQzec8rkM=",
+      "narHash": "sha256-MimWtGZN1EP0Fln8GjRJU7OCKI8gGoPLmjUzreL4+mg=",
       "data": [],
       "commands": [
         {
@@ -202,10 +213,11 @@
     },
     {
       "attr": "ncompress",
+      "target": "wasi",
       "pname": "ncompress",
       "version": "5.0",
       "primary": "compress",
-      "narHash": "sha256-mGGqoo6WCSpAsqH77DOWN0KdagAcNAeCXnsBk7bGUCI=",
+      "narHash": "sha256-n1B1FQHuUE8/ZIzXYSPWmUy0cwdBiBn2d1LGxfFBISI=",
       "data": [],
       "commands": [
         {
@@ -224,10 +236,11 @@
     },
     {
       "attr": "cabextract",
+      "target": "wasi",
       "pname": "cabextract",
       "version": "1.11",
       "primary": "cabextract",
-      "narHash": "sha256-uClwIQaz0jLJlY0mX3jBt/0gOXLKwPyrw66haxHyGt0=",
+      "narHash": "sha256-Btg9SAKCn/KXSEQAsifzn9APsWRYK9xdbiWqrbhNGp8=",
       "data": [],
       "commands": [
         {
@@ -240,10 +253,11 @@
     },
     {
       "attr": "dos2unix",
+      "target": "wasi",
       "pname": "dos2unix",
       "version": "7.5.5",
       "primary": "dos2unix",
-      "narHash": "sha256-cxq2N2uD43GWKuUI9J2nopAOGSFq+w9Ze0qXUuDyHuk=",
+      "narHash": "sha256-HK/L/Oy1PbgwiCEeo8o4HTVPw3KTN4VhXy/EkwTkbS8=",
       "data": [],
       "commands": [
         {
@@ -276,10 +290,11 @@
     },
     {
       "attr": "which",
+      "target": "wasi",
       "pname": "which",
       "version": "2.25",
       "primary": "which",
-      "narHash": "sha256-n7ok1b90h4sJk04p2jHLUBCe5CBLoCSUZltmpbg7Tzc=",
+      "narHash": "sha256-eNHR0il92NS4a+SnviLjYQcdeXqCh4jhFmLwfEwF1Dk=",
       "data": [],
       "commands": [
         {
@@ -292,10 +307,11 @@
     },
     {
       "attr": "xxd",
+      "target": "wasi",
       "pname": "tinyxxd",
       "version": "1.3.17",
       "primary": "xxd",
-      "narHash": "sha256-Ag7GLv+0qaMTyZmWsUPgOKX91vaVjcp19B/s3JZLUlM=",
+      "narHash": "sha256-iL13C+91P0KKEaasixFyc0cMPJtjoSg6zRnNy+H/Q08=",
       "data": [],
       "commands": [
         {
@@ -308,10 +324,11 @@
     },
     {
       "attr": "figlet",
+      "target": "wasi",
       "pname": "figlet",
       "version": "2.2.5",
       "primary": "figlet",
-      "narHash": "sha256-yjTXleZ6HyaaxJSwawD76NLpyUVK//JomXXOuurNNEI=",
+      "narHash": "sha256-IGhNukzD8KYWQGd3Zu6jIJeLtzRa5u+e27zRTFSVH00=",
       "data": [
         "share/figlet/3-d.flf",
         "share/figlet/3x5.flf",
@@ -984,10 +1001,11 @@
     },
     {
       "attr": "getopt",
+      "target": "wasi",
       "pname": "getopt",
       "version": "1.1.6",
       "primary": "getopt",
-      "narHash": "sha256-fqj9bBCM6Xu4Juni8dB586+qtNTDkvMtmlPCrIYkBA0=",
+      "narHash": "sha256-Eefk9TNribVCKtJ6xd/KuO3BA06/k/3RBmqwR7hHNv0=",
       "data": [],
       "commands": [
         {
@@ -1000,10 +1018,11 @@
     },
     {
       "attr": "duktape",
+      "target": "wasi",
       "pname": "duktape",
       "version": "2.7.0",
       "primary": "duk",
-      "narHash": "sha256-ldYKGd16JmcbjqO+ywp4VtJ4AQ63yheBWb3bkFaJEDg=",
+      "narHash": "sha256-o9DT+8m9uqnem9ePP5F9XsTGrT6mvex8AKNIPD2qFOY=",
       "data": [],
       "commands": [
         {
@@ -1016,10 +1035,11 @@
     },
     {
       "attr": "jq",
+      "target": "wasi",
       "pname": "jq",
       "version": "1.8.2",
       "primary": "jq",
-      "narHash": "sha256-9QDv3CEy+2ihCDOT/efXo5YKLJ9vpb6pNTjqqebKya8=",
+      "narHash": "sha256-hGLNcnP5LYOAWWUhxJVQwPFzIq0J7JMC/6WV6l0KkJ0=",
       "data": [],
       "commands": [
         {
@@ -1032,10 +1052,11 @@
     },
     {
       "attr": "mawk",
+      "target": "wasi",
       "pname": "mawk",
       "version": "1.3.4-20240819",
       "primary": "mawk",
-      "narHash": "sha256-Iu/YKEPfs1+L6zDmoyCxASg3bfaORXe08ms75nWmpf0=",
+      "narHash": "sha256-IJndKfHKRPtA9fz/KDvsG8N+FhEObOl/Ibj4osQGJLc=",
       "data": [],
       "commands": [
         {
@@ -1048,10 +1069,11 @@
     },
     {
       "attr": "byacc",
+      "target": "wasi",
       "pname": "byacc",
       "version": "20260126",
       "primary": "byacc",
-      "narHash": "sha256-U1Onsfmx5CWR0TIIs56RKQsuMKz0/bJOWSt634xu8oE=",
+      "narHash": "sha256-dCp3g7ucgmGkOAF8g89WtPGfl+Ra2/5GwxEu0JRS2Eo=",
       "data": [],
       "commands": [
         {
@@ -1070,11 +1092,105 @@
       ]
     },
     {
+      "attr": "re2c",
+      "target": "wasi",
+      "pname": "re2c",
+      "version": "4.6",
+      "primary": "re2c",
+      "narHash": "sha256-qqLe03srlHpBeOhqxmO7vsnIMpp7g7RxpMqNF3QCH64=",
+      "data": [
+        "share/re2c/stdlib/c",
+        "share/re2c/stdlib/d",
+        "share/re2c/stdlib/go",
+        "share/re2c/stdlib/haskell",
+        "share/re2c/stdlib/java",
+        "share/re2c/stdlib/js",
+        "share/re2c/stdlib/ocaml",
+        "share/re2c/stdlib/python",
+        "share/re2c/stdlib/rust",
+        "share/re2c/stdlib/swift",
+        "share/re2c/stdlib/unicode_blocks.re",
+        "share/re2c/stdlib/unicode_categories.re",
+        "share/re2c/stdlib/unicode_properties.re",
+        "share/re2c/stdlib/v",
+        "share/re2c/stdlib/zig"
+      ],
+      "commands": [
+        {
+          "name": "re2c",
+          "exceptions": null,
+          "sha256": "b0386f8ec89f79aaafb037198abdc73c2a487375c7c078f072cd657d9880e87c",
+          "bytes": 910744
+        },
+        {
+          "name": "re2d",
+          "exceptions": null,
+          "sha256": "f0bab2a410c7046999d6572494ed7ccdf12cbc7007d0f604e9999e111ac9e20a",
+          "bytes": 910744
+        },
+        {
+          "name": "re2go",
+          "exceptions": null,
+          "sha256": "3c29ae9b4acda778015bfa21460bc9f5bcd0f44fad5dd3b23050d5385fad0fcf",
+          "bytes": 910763
+        },
+        {
+          "name": "re2hs",
+          "exceptions": null,
+          "sha256": "3e4edbd193fc44cf1c7935ab3e46b699478220d6a58da923741ddb4dcbe5e58c",
+          "bytes": 910763
+        },
+        {
+          "name": "re2js",
+          "exceptions": null,
+          "sha256": "176dc2769999361e2dc276d6d27815418bb3d228e7bdab4baf4025f039b62689",
+          "bytes": 910763
+        },
+        {
+          "name": "re2ocaml",
+          "exceptions": null,
+          "sha256": "3da985add4810d6e24717946b17ef68e7fc4c45d653a65dd7cf548637b2f13ca",
+          "bytes": 910848
+        },
+        {
+          "name": "re2py",
+          "exceptions": null,
+          "sha256": "03f2ceeff81a328aaa22d7200b3e7fcb12fe855bb1c2f13fc050561b55458f26",
+          "bytes": 910763
+        },
+        {
+          "name": "re2rust",
+          "exceptions": null,
+          "sha256": "dc33787c88dd483bdd6dddd9d6bd6afb0c136344d57e0ac060ca7d6ea7d4cc0f",
+          "bytes": 910816
+        },
+        {
+          "name": "re2swift",
+          "exceptions": null,
+          "sha256": "273a443ebc3fd165856ad92c34a6d64a669bc4b061c6e845bbcfb39f27b139d7",
+          "bytes": 910848
+        },
+        {
+          "name": "re2v",
+          "exceptions": null,
+          "sha256": "02f5f115fb7d16680711cda1dab3e68e5721ba5928ee199077f72910210ab908",
+          "bytes": 910744
+        },
+        {
+          "name": "re2zig",
+          "exceptions": null,
+          "sha256": "1a25b3ef8d9363149cd16cb7a6f7179c0179f5b79c2cb66e33e62c5fa2d9f321",
+          "bytes": 910796
+        }
+      ]
+    },
+    {
       "attr": "flac",
+      "target": "wasi",
       "pname": "flac",
       "version": "1.5.0",
       "primary": "flac",
-      "narHash": "sha256-kJP/zgyHyxddIL3yCjf1xpA1BHTbkHP093h6MS/rDZs=",
+      "narHash": "sha256-J38VIdo11ahmtK0YquWlLpaC61miyxG05V9xArD+44o=",
       "data": [],
       "commands": [
         {
@@ -1093,10 +1209,11 @@
     },
     {
       "attr": "optipng",
+      "target": "wasi",
       "pname": "optipng",
       "version": "7.9.1",
       "primary": "optipng",
-      "narHash": "sha256-5cTPFEorfKd+E0KWbUCKdfuI/Cm2iYnotzp+JU4tl78=",
+      "narHash": "sha256-2UXq0AfdqW6sch5TUZ9ld9zftgiSvlWUxlEAiBpumY4=",
       "data": [],
       "commands": [
         {
@@ -1109,10 +1226,11 @@
     },
     {
       "attr": "pngcrush",
+      "target": "wasi",
       "pname": "pngcrush",
       "version": "1.8.13",
       "primary": "pngcrush",
-      "narHash": "sha256-rY+ZpiX//ayohLMsu1RBICjc8UzwjwYSNXq1QuLBLh4=",
+      "narHash": "sha256-ezoCR+Eq79eZLagaZhPKpZBALqSpx0IjZXM/rWh5yIw=",
       "data": [],
       "commands": [
         {
@@ -1125,10 +1243,11 @@
     },
     {
       "attr": "xxHash",
+      "target": "wasi",
       "pname": "xxhash",
       "version": "0.8.3",
       "primary": "xxhsum",
-      "narHash": "sha256-3EdJCr/yLe9QqovEzyUKtsnvCbNfxhnQpcfl7HTcpV4=",
+      "narHash": "sha256-WUNS7auLCHdIlZh/Vc1JPwXTLksdzwbC5ZniBBZyuKg=",
       "data": [],
       "commands": [
         {
@@ -1141,10 +1260,11 @@
     },
     {
       "attr": "cksfv",
+      "target": "wasi",
       "pname": "cksfv",
       "version": "1.3.15",
       "primary": "cksfv",
-      "narHash": "sha256-3K2IwAHsI0PUM4lhiSt5P1fmjhNkkHx14V8S645Kaio=",
+      "narHash": "sha256-wn6B35VuvVk0oBBDMTrh+osbkPKnxgngEPqp9pKolNY=",
       "data": [],
       "commands": [
         {
@@ -1157,10 +1277,11 @@
     },
     {
       "attr": "basez",
+      "target": "wasi",
       "pname": "basez",
       "version": "1.6.2",
       "primary": "basez",
-      "narHash": "sha256-HiHSTEvcnSQbqTmNn0cOJIXk2xn+a57P21s+up92J5o=",
+      "narHash": "sha256-J33xIXsnYauki+RZNXKfXIAwYMpS8w1oJ4jVDW20xrw=",
       "data": [],
       "commands": [
         {
@@ -1247,11 +1368,500 @@
           "aliasOf": "base16"
         }
       ]
+    },
+    {
+      "attr": "gawk",
+      "target": "wasi-posix",
+      "pname": "gawk",
+      "version": "5.4.1",
+      "primary": "gawk",
+      "narHash": "sha256-1X/X/UHBba6rdlmMGqtYBZKKSvDsHHO8qXguODPXm2I=",
+      "data": [
+        "share/awk/assert.awk",
+        "share/awk/bits2str.awk",
+        "share/awk/cliff_rand.awk",
+        "share/awk/ctime.awk",
+        "share/awk/ftrans.awk",
+        "share/awk/getopt.awk",
+        "share/awk/gettime.awk",
+        "share/awk/group.awk",
+        "share/awk/have_mpfr.awk",
+        "share/awk/inplace.awk",
+        "share/awk/intdiv0.awk",
+        "share/awk/isnumeric.awk",
+        "share/awk/join.awk",
+        "share/awk/libintl.awk",
+        "share/awk/noassign.awk",
+        "share/awk/ns_passwd.awk",
+        "share/awk/ord.awk",
+        "share/awk/passwd.awk",
+        "share/awk/processarray.awk",
+        "share/awk/quicksort.awk",
+        "share/awk/readable.awk",
+        "share/awk/readfile.awk",
+        "share/awk/rewind.awk",
+        "share/awk/round.awk",
+        "share/awk/shellquote.awk",
+        "share/awk/strtonum.awk",
+        "share/awk/tocsv.awk",
+        "share/awk/walkarray.awk",
+        "share/awk/zerofile.awk"
+      ],
+      "commands": [
+        {
+          "name": "awk",
+          "exceptions": "wasm-eh-v1",
+          "sha256": "ce609a0cd8cd4f5d477607f2d29f1393b694b19247b9f70a16c109d7cfd17039",
+          "bytes": 761446
+        },
+        {
+          "name": "gawk",
+          "exceptions": "wasm-eh-v1",
+          "sha256": "ce609a0cd8cd4f5d477607f2d29f1393b694b19247b9f70a16c109d7cfd17039",
+          "bytes": 761446,
+          "aliasOf": "awk"
+        }
+      ]
+    },
+    {
+      "attr": "gnused",
+      "target": "wasi-posix",
+      "pname": "gnused",
+      "version": "4.10",
+      "primary": "sed",
+      "narHash": "sha256-HjcBcsWqubtdh/hgQur5c1VNmMiIiMoAr4wsoWavwYQ=",
+      "data": [],
+      "commands": [
+        {
+          "name": "sed",
+          "exceptions": null,
+          "sha256": "c6b821e68bd22f6471174c846a5f603a53a0158620073f60d6a19bad4a55854a",
+          "bytes": 241583
+        }
+      ]
+    },
+    {
+      "attr": "diffutils",
+      "target": "wasi-posix",
+      "pname": "diffutils",
+      "version": "3.12",
+      "primary": "cmp",
+      "narHash": "sha256-vORZMho3THIWZM5yR0BG9j8JhJ6800RvUtjQY5YkFpQ=",
+      "data": [],
+      "commands": [
+        {
+          "name": "cmp",
+          "exceptions": null,
+          "sha256": "79a417599c1783dc93a8b66a4f6aa96d336c51936cbf8cf06ea54a370a55953b",
+          "bytes": 71159
+        },
+        {
+          "name": "diff",
+          "exceptions": "wasm-eh-v1",
+          "sha256": "9478577bddb23d5b6ba05c098f01952604895440af1da1328e3f1c5f570902f9",
+          "bytes": 248436
+        },
+        {
+          "name": "diff3",
+          "exceptions": null,
+          "sha256": "da4a64954d665c16a564306e3d295fd8ddf000060e238854d2f37105e3709b0d",
+          "bytes": 76197
+        },
+        {
+          "name": "sdiff",
+          "exceptions": null,
+          "sha256": "4e6c74c0fdf687c6490e1186194978b1132d2208ea849e8112ec200b9a897c14",
+          "bytes": 77170
+        }
+      ]
+    },
+    {
+      "attr": "ed",
+      "target": "wasi-posix",
+      "pname": "ed",
+      "version": "1.22.6",
+      "primary": "ed",
+      "narHash": "sha256-ZgQl+n8EcE1zv2Yue9NXqudtB0VVIjqfC0BKLw6IyK0=",
+      "data": [],
+      "commands": [
+        {
+          "name": "ed",
+          "exceptions": "wasm-eh-v1",
+          "sha256": "cdb7f47d0d92f8fef77e38043ebe78df78e7fdfba3bd1862a96a72047d155198",
+          "bytes": 131960
+        }
+      ]
+    },
+    {
+      "attr": "less",
+      "target": "wasi-posix",
+      "pname": "less",
+      "version": "710",
+      "primary": "less",
+      "narHash": "sha256-v0z+5CVAwWyS070X62PtNUcKzjl1DIxHrWCU+6Q8bVk=",
+      "data": [],
+      "commands": [
+        {
+          "name": "less",
+          "exceptions": "wasm-eh-v1",
+          "sha256": "e4323f0134ba7f3f499e705a795799527436911acd6ceb8189eed26c5ed3aef7",
+          "bytes": 600370
+        }
+      ]
+    },
+    {
+      "attr": "bc",
+      "target": "wasi-posix",
+      "pname": "bc",
+      "version": "1.08.2",
+      "primary": "bc",
+      "narHash": "sha256-X+B9CIsF135S/KUEiZwKDpKxfSzH5O48y+p8+qXksEM=",
+      "data": [],
+      "commands": [
+        {
+          "name": "bc",
+          "exceptions": null,
+          "sha256": "664e35a53babc55e87f4c1160c0ac32fbb4770a596eb7e1815f938e746869485",
+          "bytes": 103924
+        },
+        {
+          "name": "dc",
+          "exceptions": null,
+          "sha256": "a4526ebb07ab5614fba117baee92884f8ecd742db2b4b4d4cd438f6c07b36b04",
+          "bytes": 74658
+        }
+      ]
+    },
+    {
+      "attr": "xz",
+      "target": "wasi-posix",
+      "pname": "xz",
+      "version": "5.8.4",
+      "primary": "xz",
+      "narHash": "sha256-TR2Z75WW27o7CC1Hcg2337Zq01fPC2amGqfrES8GqHs=",
+      "data": [],
+      "commands": [
+        {
+          "name": "lzcat",
+          "exceptions": null,
+          "sha256": "3644997493ce555421ba5e4e7be9e5d64f5bcde8d66a5405202772128e32016d",
+          "bytes": 219359
+        },
+        {
+          "name": "lzma",
+          "exceptions": null,
+          "sha256": "3644997493ce555421ba5e4e7be9e5d64f5bcde8d66a5405202772128e32016d",
+          "bytes": 219359,
+          "aliasOf": "lzcat"
+        },
+        {
+          "name": "lzmadec",
+          "exceptions": null,
+          "sha256": "cbe76d366db0b0794aa418797825dc540bb10b5bc4a051780c8e73b325d37ef6",
+          "bytes": 61627
+        },
+        {
+          "name": "lzmainfo",
+          "exceptions": null,
+          "sha256": "37bb29b1e267f1f21d1703b1838730558ea658b37169f6c603a9189d483441d3",
+          "bytes": 50684
+        },
+        {
+          "name": "unlzma",
+          "exceptions": null,
+          "sha256": "3644997493ce555421ba5e4e7be9e5d64f5bcde8d66a5405202772128e32016d",
+          "bytes": 219359,
+          "aliasOf": "lzcat"
+        },
+        {
+          "name": "unxz",
+          "exceptions": null,
+          "sha256": "3644997493ce555421ba5e4e7be9e5d64f5bcde8d66a5405202772128e32016d",
+          "bytes": 219359,
+          "aliasOf": "lzcat"
+        },
+        {
+          "name": "xz",
+          "exceptions": null,
+          "sha256": "3644997493ce555421ba5e4e7be9e5d64f5bcde8d66a5405202772128e32016d",
+          "bytes": 219359,
+          "aliasOf": "lzcat"
+        },
+        {
+          "name": "xzcat",
+          "exceptions": null,
+          "sha256": "3644997493ce555421ba5e4e7be9e5d64f5bcde8d66a5405202772128e32016d",
+          "bytes": 219359,
+          "aliasOf": "lzcat"
+        },
+        {
+          "name": "xzdec",
+          "exceptions": null,
+          "sha256": "97ae60f11bebec5604976e0bccb3a36614bcee24e26c8c005e64bbebcf090aa5",
+          "bytes": 97415
+        }
+      ]
+    },
+    {
+      "attr": "lua5_4",
+      "target": "wasi-posix",
+      "pname": "lua",
+      "version": "5.4.9",
+      "primary": "lua",
+      "narHash": "sha256-av478C+iCHp5zv40PLnchMaH8Z/PCnqCsb1sk+uTkDA=",
+      "data": [],
+      "commands": [
+        {
+          "name": "lua",
+          "exceptions": "wasm-eh-v1",
+          "sha256": "4cf51534a06c0305f7f7f28cfffd871f0cfb6b445921f2d152903ce22081add8",
+          "bytes": 277772
+        },
+        {
+          "name": "luac",
+          "exceptions": "wasm-eh-v1",
+          "sha256": "7ad867227b634f16f71eef8d77a697200a18ef425322ff01a4d981f00e7367dc",
+          "bytes": 178284
+        }
+      ]
+    },
+    {
+      "attr": "sqlite",
+      "target": "wasi-posix",
+      "pname": "sqlite",
+      "version": "3.54.0",
+      "primary": "sqlite3",
+      "narHash": "sha256-IwceKsZvT/CQ5r/Sq6wmPWz2BEeNScAogYahF5sPybo=",
+      "data": [],
+      "commands": [
+        {
+          "name": "sqlite3",
+          "exceptions": null,
+          "sha256": "945993dcc2f1a67a513b39283cf9d6e2f9e68f1fffcdfcc374bb2da5cc7e16da",
+          "bytes": 1955798
+        }
+      ]
+    },
+    {
+      "attr": "nano",
+      "target": "wasi-posix",
+      "pname": "nano",
+      "version": "9.3",
+      "primary": "nano",
+      "narHash": "sha256-VsgAtVtsFH3fK2KYQyu+vKLFJwDoLuAGoPqRBN7pLvw=",
+      "data": [
+        "share/nano/asm.nanorc",
+        "share/nano/autoconf.nanorc",
+        "share/nano/awk.nanorc",
+        "share/nano/c.nanorc",
+        "share/nano/changelog.nanorc",
+        "share/nano/cmake.nanorc",
+        "share/nano/css.nanorc",
+        "share/nano/default.nanorc",
+        "share/nano/email.nanorc",
+        "share/nano/extra/ada.nanorc",
+        "share/nano/extra/fortran.nanorc",
+        "share/nano/extra/haskell.nanorc",
+        "share/nano/extra/povray.nanorc",
+        "share/nano/extra/spec.nanorc",
+        "share/nano/go.nanorc",
+        "share/nano/groff.nanorc",
+        "share/nano/guile.nanorc",
+        "share/nano/html.nanorc",
+        "share/nano/java.nanorc",
+        "share/nano/javascript.nanorc",
+        "share/nano/json.nanorc",
+        "share/nano/lua.nanorc",
+        "share/nano/makefile.nanorc",
+        "share/nano/man.nanorc",
+        "share/nano/markdown.nanorc",
+        "share/nano/nanohelp.nanorc",
+        "share/nano/nanorc.nanorc",
+        "share/nano/nftables.nanorc",
+        "share/nano/nix.nanorc",
+        "share/nano/objc.nanorc",
+        "share/nano/ocaml.nanorc",
+        "share/nano/patch.nanorc",
+        "share/nano/perl.nanorc",
+        "share/nano/php.nanorc",
+        "share/nano/po.nanorc",
+        "share/nano/python.nanorc",
+        "share/nano/ruby.nanorc",
+        "share/nano/rust.nanorc",
+        "share/nano/sh.nanorc",
+        "share/nano/sql.nanorc",
+        "share/nano/tcl.nanorc",
+        "share/nano/tex.nanorc",
+        "share/nano/texinfo.nanorc",
+        "share/nano/xml.nanorc",
+        "share/nano/yaml.nanorc"
+      ],
+      "commands": [
+        {
+          "name": "nano",
+          "exceptions": null,
+          "sha256": "6f3d05062ef5120560f1b85568d9ef11e8d80595099a1cbc462b5bc2ca310eba",
+          "bytes": 767182
+        },
+        {
+          "name": "rnano",
+          "exceptions": null,
+          "sha256": "6f3d05062ef5120560f1b85568d9ef11e8d80595099a1cbc462b5bc2ca310eba",
+          "bytes": 767182,
+          "aliasOf": "nano"
+        }
+      ]
+    },
+    {
+      "attr": "gnum4",
+      "target": "wasi-posix",
+      "pname": "gnum4",
+      "version": "1.4.21",
+      "primary": "m4",
+      "narHash": "sha256-ascF0WI+IApe8eLnB9v3AFfvGwXmF7KsGFzODy80nPg=",
+      "data": [],
+      "commands": [
+        {
+          "name": "m4",
+          "exceptions": null,
+          "sha256": "26fcc1a2ad240ae1f0a308e268bb72d9738af1e04334c4697ef387b3da4db402",
+          "bytes": 438481
+        }
+      ]
+    },
+    {
+      "attr": "bison",
+      "target": "wasi-posix",
+      "pname": "bison",
+      "version": "3.8.2",
+      "primary": "bison",
+      "narHash": "sha256-J/9wbtD0uV8LJltPf1tYpyUiRgIcqqFNT1PnmyvCqrA=",
+      "data": [
+        "share/bison/README.md",
+        "share/bison/bison-default.css",
+        "share/bison/m4sugar/foreach.m4",
+        "share/bison/m4sugar/m4sugar.m4",
+        "share/bison/skeletons/bison.m4",
+        "share/bison/skeletons/c++-skel.m4",
+        "share/bison/skeletons/c++.m4",
+        "share/bison/skeletons/c-like.m4",
+        "share/bison/skeletons/c-skel.m4",
+        "share/bison/skeletons/c.m4",
+        "share/bison/skeletons/d-skel.m4",
+        "share/bison/skeletons/d.m4",
+        "share/bison/skeletons/glr.c",
+        "share/bison/skeletons/glr.cc",
+        "share/bison/skeletons/glr2.cc",
+        "share/bison/skeletons/java-skel.m4",
+        "share/bison/skeletons/java.m4",
+        "share/bison/skeletons/lalr1.cc",
+        "share/bison/skeletons/lalr1.d",
+        "share/bison/skeletons/lalr1.java",
+        "share/bison/skeletons/location.cc",
+        "share/bison/skeletons/stack.hh",
+        "share/bison/skeletons/traceon.m4",
+        "share/bison/skeletons/variant.hh",
+        "share/bison/skeletons/yacc.c",
+        "share/bison/xslt/bison.xsl",
+        "share/bison/xslt/xml2dot.xsl",
+        "share/bison/xslt/xml2text.xsl",
+        "share/bison/xslt/xml2xhtml.xsl"
+      ],
+      "commands": [
+        {
+          "name": "bison",
+          "exceptions": null,
+          "sha256": "178efd79d0bdc35e064c0c0d0d02e9a731f18510b7ad07afe9b04d461ed03c4d",
+          "bytes": 656442
+        }
+      ]
+    },
+    {
+      "attr": "gifsicle",
+      "target": "wasi-posix",
+      "pname": "gifsicle",
+      "version": "1.98",
+      "primary": "gifsicle",
+      "narHash": "sha256-eaI9hDYVIwx/YONRwCeH+G0+Q9PWR886oWOJxmv8PRs=",
+      "data": [],
+      "commands": [
+        {
+          "name": "gifdiff",
+          "exceptions": null,
+          "sha256": "0ab1a4bbee2f25f8c778395264d0dbbcf462a3b30c6180682e2086441387378f",
+          "bytes": 78633
+        },
+        {
+          "name": "gifsicle",
+          "exceptions": null,
+          "sha256": "be1ed9bda87415908137b07d706b8bc43eb29a902fb6cee725082bccf2099df8",
+          "bytes": 251619
+        }
+      ]
+    },
+    {
+      "attr": "mpg123",
+      "target": "wasi-posix",
+      "pname": "mpg123",
+      "version": "1.33.7",
+      "primary": "mpg123",
+      "narHash": "sha256-edwNnSlZFgb20trYiGE5bb5OTa+pK9lCSwOTL82ryQM=",
+      "data": [],
+      "commands": [
+        {
+          "name": "mpg123",
+          "exceptions": null,
+          "sha256": "0f2d58c7c7fb18a6739da407fa6a5eab51a0b658aef88638d10188dca628f129",
+          "bytes": 441130
+        },
+        {
+          "name": "mpg123-id3dump",
+          "exceptions": null,
+          "sha256": "eef33a6754074416318a4a95191ff8f92e003bb9c0ed331628463f4713ef52ca",
+          "bytes": 265637
+        },
+        {
+          "name": "mpg123-strip",
+          "exceptions": null,
+          "sha256": "cc3ecf8cb5ae8aa0784be358fa25b4251d11c8f576d37180add7a0572113530c",
+          "bytes": 254732
+        },
+        {
+          "name": "out123",
+          "exceptions": null,
+          "sha256": "8184c4146223e33922f6e97735b873f0c92b3f76ba699475ac272c656e2cc8ca",
+          "bytes": 206182
+        }
+      ]
+    },
+    {
+      "attr": "lua5_1",
+      "target": "wasi-posix",
+      "pname": "lua",
+      "version": "5.1.5",
+      "primary": "lua",
+      "narHash": "sha256-W+PYHHhQ3ojTAJe3C1lHIPF6DUhMElbPVjkpRQ92IdA=",
+      "data": [],
+      "commands": [
+        {
+          "name": "lua",
+          "exceptions": "wasm-eh-v1",
+          "sha256": "d54f7fc482e9b208b5875cf5203caf33606928c7499ba19d34ced796a8de57bc",
+          "bytes": 208293
+        },
+        {
+          "name": "luac",
+          "exceptions": "wasm-eh-v1",
+          "sha256": "e3f04b1e0da74b62deadfde09dec66ce4a89504d156b6c445a54e385859011ae",
+          "bytes": 127406
+        }
+      ]
     }
   ],
   "skipped": [
     {
       "attr": "lowdown",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "missing-header",
@@ -1261,6 +1871,7 @@
     },
     {
       "attr": "discount",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "compile",
@@ -1270,6 +1881,7 @@
     },
     {
       "attr": "mandoc",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "eval",
@@ -1278,16 +1890,8 @@
       }
     },
     {
-      "attr": "xz",
-      "reason": {
-        "dependency": null,
-        "kind": "undeclared",
-        "category": "posix-gap",
-        "detail": "mythread_sigmask"
-      }
-    },
-    {
       "attr": "lzip",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "compile",
@@ -1297,6 +1901,7 @@
     },
     {
       "attr": "snappy",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "no-executables",
@@ -1306,6 +1911,7 @@
     },
     {
       "attr": "cpio",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "configure",
@@ -1315,6 +1921,7 @@
     },
     {
       "attr": "sharutils",
+      "target": "wasi",
       "reason": {
         "dependency": "gettext-1.0",
         "kind": "compile",
@@ -1324,6 +1931,7 @@
     },
     {
       "attr": "libarchive",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "compile",
@@ -1332,43 +1940,18 @@
       }
     },
     {
-      "attr": "toilet",
-      "reason": {
-        "dependency": "ncurses-6.6",
-        "kind": "missing-header",
-        "category": "termios",
-        "detail": "No termio/termios/sgtty found"
-      }
-    },
-    {
       "attr": "fortune",
+      "target": "wasi",
       "reason": {
         "dependency": "gettext-1.0",
-        "kind": "compile",
-        "category": "other",
-        "detail": "builder for '/nix/store/g8gq5n833zkrd4la7155f6dkmj5mqah6-gettext-static-wasm32-unknown-wasip1-1.0.drv' failed with exit code 2;"
-      }
-    },
-    {
-      "attr": "units",
-      "reason": {
-        "dependency": "ncurses-6.6",
-        "kind": "missing-header",
-        "category": "termios",
-        "detail": "No termio/termios/sgtty found"
-      }
-    },
-    {
-      "attr": "calc",
-      "reason": {
-        "dependency": "ncurses-6.6",
-        "kind": "missing-header",
-        "category": "termios",
-        "detail": "No termio/termios/sgtty found"
+        "kind": "undeclared",
+        "category": "processes",
+        "detail": "dup2"
       }
     },
     {
       "attr": "datamash",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "configure",
@@ -1378,6 +1961,7 @@
     },
     {
       "attr": "indent",
+      "target": "wasi",
       "reason": {
         "dependency": "gettext-1.0",
         "kind": "compile",
@@ -1386,34 +1970,18 @@
       }
     },
     {
-      "attr": "recode",
-      "reason": {
-        "dependency": "gettext-1.0",
-        "kind": "undeclared",
-        "category": "processes",
-        "detail": "dup2"
-      }
-    },
-    {
-      "attr": "enca",
-      "reason": {
-        "dependency": "gettext-1.0",
-        "kind": "undeclared",
-        "category": "processes",
-        "detail": "dup"
-      }
-    },
-    {
       "attr": "tcl",
+      "target": "wasi",
       "reason": {
         "dependency": null,
-        "kind": "missing-header",
-        "category": "network",
-        "detail": "netdb.h"
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/bdysywky33vf4x0ml5hs2a97xj1rrfrj-tcl-static-wasm32-unknown-wasip1-8.6.16.drv' failed with exit code 2;"
       }
     },
     {
       "attr": "jimtcl",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "compile",
@@ -1422,52 +1990,8 @@
       }
     },
     {
-      "attr": "lua5_1",
-      "reason": {
-        "dependency": "ncurses-6.6",
-        "kind": "missing-header",
-        "category": "termios",
-        "detail": "No termio/termios/sgtty found"
-      }
-    },
-    {
-      "attr": "lua5_2",
-      "reason": {
-        "dependency": "ncurses-6.6",
-        "kind": "missing-header",
-        "category": "termios",
-        "detail": "No termio/termios/sgtty found"
-      }
-    },
-    {
-      "attr": "lua5_3",
-      "reason": {
-        "dependency": "ncurses-6.6",
-        "kind": "missing-header",
-        "category": "termios",
-        "detail": "No termio/termios/sgtty found"
-      }
-    },
-    {
-      "attr": "lua5_4",
-      "reason": {
-        "dependency": "ncurses-6.6",
-        "kind": "missing-header",
-        "category": "termios",
-        "detail": "No termio/termios/sgtty found"
-      }
-    },
-    {
-      "attr": "janet",
-      "reason": {
-        "dependency": null,
-        "kind": "missing-header",
-        "category": "termios",
-        "detail": "termios.h' file not found"
-      }
-    },
-    {
       "attr": "mruby",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "compile",
@@ -1477,6 +2001,7 @@
     },
     {
       "attr": "nawk",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "undeclared",
@@ -1485,38 +2010,8 @@
       }
     },
     {
-      "attr": "gnum4",
-      "reason": {
-        "dependency": null,
-        "kind": "missing-header",
-        "category": "processes",
-        "detail": "sys/wait.h"
-      }
-    },
-    {
-      "attr": "flex",
-      "reason": {
-        "dependency": "gnum4-1.4.21",
-        "kind": "missing-header",
-        "category": "processes",
-        "detail": "sys/wait.h"
-      }
-    },
-    {
-      "attr": "bison",
-      "reason": {
-        "dependency": "gnum4-1.4.21",
-        "kind": "missing-header",
-        "category": "processes",
-        "detail": "sys/wait.h"
-      }
-    },
-    {
-      "attr": "re2c",
-      "reason": "image size cap (16777216 bytes)"
-    },
-    {
       "attr": "gperf",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "compile",
@@ -1525,25 +2020,8 @@
       }
     },
     {
-      "attr": "mpg123",
-      "reason": {
-        "dependency": null,
-        "kind": "missing-header",
-        "category": "processes",
-        "detail": "sys/wait.h"
-      }
-    },
-    {
-      "attr": "gifsicle",
-      "reason": {
-        "dependency": null,
-        "kind": "undeclared",
-        "category": "processes",
-        "detail": "popen"
-      }
-    },
-    {
       "attr": "libwebp",
+      "target": "wasi",
       "reason": {
         "dependency": "libjpeg-turbo-3.2.0",
         "kind": "compile",
@@ -1553,6 +2031,7 @@
     },
     {
       "attr": "qrencode",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "compile",
@@ -1562,6 +2041,7 @@
     },
     {
       "attr": "rhash",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "compile",
@@ -1571,6 +2051,7 @@
     },
     {
       "attr": "b3sum",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "compile",
@@ -1580,12 +2061,93 @@
     },
     {
       "attr": "base16384",
+      "target": "wasi",
       "reason": {
         "dependency": null,
         "kind": "undeclared",
         "category": "posix-gap",
         "detail": "be32toh"
       }
+    },
+    {
+      "attr": "flex",
+      "target": "wasi-posix",
+      "reason": {
+        "dependency": null,
+        "kind": "undeclared",
+        "category": "processes",
+        "detail": "fork"
+      }
+    },
+    {
+      "attr": "units",
+      "target": "wasi-posix",
+      "reason": {
+        "dependency": null,
+        "kind": "link",
+        "category": "posix-gap",
+        "detail": "tputs"
+      }
+    },
+    {
+      "attr": "calc",
+      "target": "wasi-posix",
+      "reason": {
+        "dependency": null,
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/8r8x06r9i9y7k3hvhh5v62nf41x87q6b-calc-static-wasm32-unknown-wasip1-2.17.0.2.drv' failed with exit code 2;"
+      }
+    },
+    {
+      "attr": "recode",
+      "target": "wasi-posix",
+      "reason": {
+        "dependency": "gettext-1.0",
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/6lqw3dqslccpjrcha9679ymkr3w7sxc7-gettext-static-wasm32-unknown-wasip1-1.0.drv' failed with exit code 2;"
+      }
+    },
+    {
+      "attr": "enca",
+      "target": "wasi-posix",
+      "reason": {
+        "dependency": "gettext-1.0",
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/6lqw3dqslccpjrcha9679ymkr3w7sxc7-gettext-static-wasm32-unknown-wasip1-1.0.drv' failed with exit code 2;"
+      }
+    },
+    {
+      "attr": "toilet",
+      "target": "wasi-posix",
+      "reason": {
+        "dependency": "libjpeg-turbo-3.2.0",
+        "kind": "compile",
+        "category": "other",
+        "detail": "builder for '/nix/store/h1gs1kjkzb8ym3p9a3sp055gdjdnv6v8-libjpeg-turbo-static-wasm32-unknown-wasip1-3.2.0.drv' failed to produce output path for output 'man' at '/nix/store/h1gs1kjkzb8ym3p9a3sp055gdjd"
+      }
+    },
+    {
+      "attr": "janet",
+      "target": "wasi-posix",
+      "reason": {
+        "dependency": null,
+        "kind": "missing-header",
+        "category": "network",
+        "detail": "netdb.h"
+      }
+    },
+    {
+      "attr": "lua5_2",
+      "target": "wasi-posix",
+      "reason": "image size cap (33554432 bytes)"
+    },
+    {
+      "attr": "lua5_3",
+      "target": "wasi-posix",
+      "reason": "image size cap (33554432 bytes)"
     }
   ]
 }

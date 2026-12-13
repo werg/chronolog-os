@@ -23,7 +23,7 @@
   },
   "recipe": {
     "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-    "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6"
+    "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6"
   },
   "rows": [
     {
@@ -57,9 +57,9 @@
       "target": "wasi",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/4pspzqc7z6vdczjqhb468hh0xb57nynh-chronolog-autoport-wasi-hello.drv",
-        "outPath": "/nix/store/bnlbbh0zl8d04qj7hh6xw565707hmadq-chronolog-autoport-wasi-hello",
-        "narHash": "sha256-R653OzqtB9xOHgtAWGH2CHoGcYmkG1a4T5aDrFVvoZI="
+        "drvPath": "/nix/store/qb0vb38cf7w2pj1sri5f38dv7jqvr9c8-chronolog-autoport-wasi-hello.drv",
+        "outPath": "/nix/store/j2qg0vvkwbhyjnpw65rm5hbismx317gw-chronolog-autoport-wasi-hello",
+        "narHash": "sha256-ryF09IMY60nTcLBar0UcCwDyJF294/4wS3pbu0BwdBc="
       },
       "validation": {
         "ok": true,
@@ -75,7 +75,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "hello",
         "binaries": 1,
         "dropped": [],
@@ -140,9 +140,9 @@
       "target": "wasi",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/xh6ah48g33r273vy06bysh0f7fi441h9-chronolog-autoport-wasi-cmark.drv",
-        "outPath": "/nix/store/gb17brxxmvs3z3asbrlcahvk3kqgg86d-chronolog-autoport-wasi-cmark",
-        "narHash": "sha256-sWiCFzExPDlQEw6sP+kmwAWw3xow5d00pMDnIGuKvmc="
+        "drvPath": "/nix/store/1ip9lspamjbvv7pljhlh87570ddb8mrx-chronolog-autoport-wasi-cmark.drv",
+        "outPath": "/nix/store/babr0gw550s4nxakcqmqimpq4mz05wfg-chronolog-autoport-wasi-cmark",
+        "narHash": "sha256-Oy0i1wcPsSpJbZdR4j6MuwbG86JzveucU0Alm0pQ4d0="
       },
       "validation": {
         "ok": true,
@@ -158,7 +158,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "cmark",
         "binaries": 1,
         "dropped": [],
@@ -224,9 +224,9 @@
       "target": "wasi",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/1wrgg621ids9jx7ccm8c74pgm9jhjjax-chronolog-autoport-wasi-figlet.drv",
-        "outPath": "/nix/store/9i52dz454q6gw4k8z6iybvrmv87kcyyr-chronolog-autoport-wasi-figlet",
-        "narHash": "sha256-Q7ExueXDoGayf0S2mLVBSgW+/Bid/UCasp6ZO+CWblU="
+        "drvPath": "/nix/store/l1pxvcz9lhpd9bkdjgglh9k8j5shx3cw-chronolog-autoport-wasi-figlet.drv",
+        "outPath": "/nix/store/xgxad6p7nbfv87akrd6b5zm9gi1jwzxb-chronolog-autoport-wasi-figlet",
+        "narHash": "sha256-IGhNukzD8KYWQGd3Zu6jIJeLtzRa5u+e27zRTFSVH00="
       },
       "validation": {
         "ok": true,
@@ -248,7 +248,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "figlet",
         "binaries": 2,
         "dropped": [
@@ -345,9 +345,9 @@
       "target": "wasi",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/07jad91v2xgvr55f1qlbmaqqsqw8xs0c-chronolog-autoport-wasi-gzip.drv",
-        "outPath": "/nix/store/npmjzdcix755j04l2gry23v3fg3bwfqa-chronolog-autoport-wasi-gzip",
-        "narHash": "sha256-+YCshhJZiqIF9zYSMfMyjL/tfsJydbg3F8He+24laG8="
+        "drvPath": "/nix/store/fqb9v268jcmm4ljjf73i4my4i0n8acj4-chronolog-autoport-wasi-gzip.drv",
+        "outPath": "/nix/store/sb9lb57hd2izw5fm1ck058plwwbgic0s-chronolog-autoport-wasi-gzip",
+        "narHash": "sha256-djFpv/YmwDWgQrXf5A0U9EnZFz69ZktUPD1VJA7Og5o="
       },
       "validation": {
         "ok": true,
@@ -363,7 +363,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "gzip",
         "binaries": 1,
         "dropped": [
@@ -510,9 +510,9 @@
       "target": "wasi",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/c5nj2sha03app8yrlb295y64ij4ka1b0-chronolog-autoport-wasi-zstd.drv",
-        "outPath": "/nix/store/m22v2l1a055l8y38waj0kwxy5xi5hw9h-chronolog-autoport-wasi-zstd",
-        "narHash": "sha256-8bMGd/lZP8NfgHzkbuRgkLnTDtY2ppiB7A6pQGWaUOI="
+        "drvPath": "/nix/store/jnkrxwv1k9gq1v7d77206q4hlpvwwzab-chronolog-autoport-wasi-zstd.drv",
+        "outPath": "/nix/store/gmhqa33cdc0vi8yhvhl8nsx2mxhpl7d0-chronolog-autoport-wasi-zstd",
+        "narHash": "sha256-7N9bXTb57JUKR2C3zpFjJzzgARehbtg+wNpnpWBeo3Y="
       },
       "validation": {
         "ok": true,
@@ -528,7 +528,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "zstd",
         "binaries": 1,
         "dropped": [],
@@ -608,9 +608,9 @@
       "target": "wasi",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/rxk4xfc3k0ckqiyf8dw9icafvzqnv0xg-chronolog-autoport-wasi-jq.drv",
-        "outPath": "/nix/store/1inkwn5vjfdqyqjnmqchqfqadnqwkm0y-chronolog-autoport-wasi-jq",
-        "narHash": "sha256-rqawFB0JecCnL1gEmOf/cdFz4Z00jIPpYfx2YoqAAc0="
+        "drvPath": "/nix/store/d9x5g0inf9qx7h6204y4hxpnllda2z3h-chronolog-autoport-wasi-jq.drv",
+        "outPath": "/nix/store/ham0jc6qmqc91fbi7lsag38c8hmp94lw-chronolog-autoport-wasi-jq",
+        "narHash": "sha256-hGLNcnP5LYOAWWUhxJVQwPFzIq0J7JMC/6WV6l0KkJ0="
       },
       "validation": {
         "ok": true,
@@ -626,7 +626,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "jq",
         "binaries": 1,
         "dropped": [],
@@ -870,7 +870,7 @@
           "dependency": null,
           "kind": "undeclared",
           "category": "processes",
-          "detail": "execl"
+          "detail": "execvp"
         }
       }
     },

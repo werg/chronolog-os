@@ -6,8 +6,8 @@
     "predicted": {
       "wasi-A": 1,
       "wasi-B": 0,
-      "wasi-posix": 4,
-      "rv64-static": 6,
+      "wasi-posix": 7,
+      "rv64-static": 3,
       "no": 0
     },
     "target": "wasi-posix",
@@ -20,7 +20,7 @@
   },
   "recipe": {
     "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-    "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6"
+    "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6"
   },
   "rows": [
     {
@@ -96,9 +96,9 @@
       "target": "wasi-posix",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/vg92yk1n6fh5qxhxcn4hcx8vm79civqg-chronolog-autoport-wasi-posix-gawk.drv",
-        "outPath": "/nix/store/gj1az8wp004hkclg3frhfxa73hkah9an-chronolog-autoport-wasi-posix-gawk",
-        "narHash": "sha256-cdLqq4zP/VF6WoYgbmmM8oR/7h1fwMmIGabZ8x09DU8="
+        "drvPath": "/nix/store/00zhv1l51prx4a0g2djyi8zxrai3y711-chronolog-autoport-wasi-posix-gawk.drv",
+        "outPath": "/nix/store/1195dm2xi9hnmni10zhbyml1hrywlawr-chronolog-autoport-wasi-posix-gawk",
+        "narHash": "sha256-1X/X/UHBba6rdlmMGqtYBZKKSvDsHHO8qXguODPXm2I="
       },
       "validation": {
         "ok": true,
@@ -114,13 +114,13 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "gawk",
         "binaries": 2,
         "dropped": [],
         "storePaths": {
           "rewritten": [
-            "/nix/store/3kfcd349f3g9dli974r9fmq6rlwdwxhh-gawk-static-wasm32-unknown-wasip1-5.4.1/share/awk"
+            "/nix/store/600r7gf9d9qafyvirrvk3a1rndhbdvqn-gawk-static-wasm32-unknown-wasip1-5.4.1/share/awk"
           ],
           "unresolved": [
             "gawk-static-wasm32-unknown-wasip1-5.4.1"
@@ -208,9 +208,9 @@
       "target": "wasi-posix",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/nasr18njxwlgs937df5axqp4zc02i979-chronolog-autoport-wasi-posix-ed.drv",
-        "outPath": "/nix/store/248qzrvm1gsywra0s8v8xs5wg3fx1whk-chronolog-autoport-wasi-posix-ed",
-        "narHash": "sha256-axAPAcXLwDY741sbvfIWjLdPFgNudgEHEZthJ51qTxA="
+        "drvPath": "/nix/store/asbx70541rdjd92ci5ggnzaj8xq0fh7z-chronolog-autoport-wasi-posix-ed.drv",
+        "outPath": "/nix/store/bx4yg7fifhczh0974g3gmic5jg0gqghd-chronolog-autoport-wasi-posix-ed",
+        "narHash": "sha256-ZgQl+n8EcE1zv2Yue9NXqudtB0VVIjqfC0BKLw6IyK0="
       },
       "validation": {
         "ok": true,
@@ -226,7 +226,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "ed",
         "binaries": 1,
         "dropped": [
@@ -316,9 +316,9 @@
       "target": "wasi-posix",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/9p0yyag8jzkc6q2gdnyq7y4rddn4lzrb-chronolog-autoport-wasi-posix-xz.drv",
-        "outPath": "/nix/store/038zymckxa7yhqzrisihmczlnv3anl1r-chronolog-autoport-wasi-posix-xz",
-        "narHash": "sha256-7MjH0nb22XDStwUkvXbFXPoPabvJGhdWmbNwfcpK71E="
+        "drvPath": "/nix/store/fxh4v9fyxir5p0k01ryfqdikpkzrdl6b-chronolog-autoport-wasi-posix-xz.drv",
+        "outPath": "/nix/store/azya6j94hhwpk1x05asbqyhmywjk5vby-chronolog-autoport-wasi-posix-xz",
+        "narHash": "sha256-TR2Z75WW27o7CC1Hcg2337Zq01fPC2amGqfrES8GqHs="
       },
       "validation": {
         "ok": true,
@@ -352,7 +352,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "xz",
         "binaries": 9,
         "dropped": [
@@ -581,7 +581,7 @@
     },
     {
       "attr": "diffutils",
-      "verdict": "rv64-static",
+      "verdict": "wasi-posix",
       "predicted": {
         "wasi": {
           "ok": false,
@@ -590,10 +590,6 @@
             {
               "kind": "processes",
               "detail": "24 call sites, e.g. diffutils-3.12/src/diff3.c, diffutils-3.12/src/sdiff.c"
-            },
-            {
-              "kind": "threads",
-              "detail": "pthread_create in diffutils-3.12/lib/glthread/threadlib.c"
             }
           ],
           "needs": [
@@ -608,14 +604,9 @@
           ]
         },
         "wasi-posix": {
-          "ok": false,
-          "tier": null,
-          "blockers": [
-            {
-              "kind": "threads",
-              "detail": "pthread_create in diffutils-3.12/lib/glthread/threadlib.c"
-            }
-          ],
+          "ok": true,
+          "tier": "B",
+          "blockers": [],
           "needs": [
             {
               "kind": "posix-processes",
@@ -644,9 +635,9 @@
       "target": "wasi-posix",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/5rib9r0qbyhvgdj55ycf3pfbrha4amdj-chronolog-autoport-wasi-posix-diffutils.drv",
-        "outPath": "/nix/store/zvsw0y6s8qv67pi5bq5k3cpyzqs57g5s-chronolog-autoport-wasi-posix-diffutils",
-        "narHash": "sha256-CUy4hAagRhK2o01PMedzXFfdNnCvPJeuDV/MgW+17zI="
+        "drvPath": "/nix/store/g8r9fwyw11n718izyrzmixa4rky9011c-chronolog-autoport-wasi-posix-diffutils.drv",
+        "outPath": "/nix/store/zya1bg1vb6q6gja8gsyaqnas5xya4mm4-chronolog-autoport-wasi-posix-diffutils",
+        "narHash": "sha256-vORZMho3THIWZM5yR0BG9j8JhJ6800RvUtjQY5YkFpQ="
       },
       "validation": {
         "ok": true,
@@ -680,7 +671,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "cmp",
         "binaries": 4,
         "dropped": [],
@@ -819,9 +810,9 @@
       "target": "wasi-posix",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/4vql4jnylnjznd8fqs7x3xi8n78fqx6w-chronolog-autoport-wasi-posix-sqlite.drv",
-        "outPath": "/nix/store/8dlya0wbi35mq83x7wcvai99bi630pf5-chronolog-autoport-wasi-posix-sqlite",
-        "narHash": "sha256-Q/CyJ0FnKzpxbnWCmqYyswppLJQq3pW6B6hMiOCXH8E="
+        "drvPath": "/nix/store/rb0y0ldb7xx3p4c3nzn38g9dw6cv6f5c-chronolog-autoport-wasi-posix-sqlite.drv",
+        "outPath": "/nix/store/yxqnlf7h2b3sfrybmr5gw4ywgdws7xg2-chronolog-autoport-wasi-posix-sqlite",
+        "narHash": "sha256-IwceKsZvT/CQ5r/Sq6wmPWz2BEeNScAogYahF5sPybo="
       },
       "validation": {
         "ok": true,
@@ -837,7 +828,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "sqlite3",
         "binaries": 1,
         "dropped": [],
@@ -913,10 +904,6 @@
               "detail": "24 call sites, e.g. less-710/edit.c, less-710/filename.c"
             },
             {
-              "kind": "posix-termios",
-              "detail": "4 call sites, e.g. less-710/lesstest/term.c, less-710/screen.c"
-            },
-            {
               "kind": "exceptions",
               "detail": "setjmp/longjmp over exnref (wasm-eh-v1 profile)"
             }
@@ -938,9 +925,9 @@
       "target": "wasi-posix",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/gcfbshilq2g6fxbr8awh70yxkv6mnb9q-chronolog-autoport-wasi-posix-less.drv",
-        "outPath": "/nix/store/al1z3iq96rlrm9j3f0mrpvrvkspxv1y7-chronolog-autoport-wasi-posix-less",
-        "narHash": "sha256-QyidUplrTZN7XX7sx1EWSIlPV9XY0rPWjO7rb48Riy0="
+        "drvPath": "/nix/store/3vlrasn3lgmp7j7byybzd6xxwjyj1n2f-chronolog-autoport-wasi-posix-less.drv",
+        "outPath": "/nix/store/vgrchz9hbzmgh0yc1z5wgw7r56ldrczi-chronolog-autoport-wasi-posix-less",
+        "narHash": "sha256-v0z+5CVAwWyS070X62PtNUcKzjl1DIxHrWCU+6Q8bVk="
       },
       "validation": {
         "ok": true,
@@ -948,7 +935,7 @@
         "binaries": [
           {
             "name": "less",
-            "bytes": 341805,
+            "bytes": 600370,
             "errors": [],
             "exceptions": "wasm-eh-v1"
           }
@@ -956,7 +943,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "less",
         "binaries": 1,
         "dropped": [],
@@ -981,7 +968,7 @@
                 ],
                 "pass": true,
                 "exitCode": 0,
-                "firstLine": "less 710 (POSIX regular expressions)",
+                "firstLine": "less 710 (PCRE2 regular expressions)",
                 "enosys": false
               }
             ]
@@ -1053,9 +1040,9 @@
       "target": "wasi-posix",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/dic8y6ywrxshy6707gqlqwlq3xhdx3fy-chronolog-autoport-wasi-posix-lua5_4.drv",
-        "outPath": "/nix/store/2z18hf15r9ic93i8w5y6qjwkm8cfr4b1-chronolog-autoport-wasi-posix-lua5_4",
-        "narHash": "sha256-QNfmE2i1edoqmh+dcP3lz7e9DOw/NlotzbNcuRxb6hw="
+        "drvPath": "/nix/store/ywj399x24qwdmw465jnww8bsyksbgj79-chronolog-autoport-wasi-posix-lua5_4.drv",
+        "outPath": "/nix/store/nf44dq5k3gzqn4knn6dx4mdgd4pch54y-chronolog-autoport-wasi-posix-lua5_4",
+        "narHash": "sha256-av478C+iCHp5zv40PLnchMaH8Z/PCnqCsb1sk+uTkDA="
       },
       "validation": {
         "ok": true,
@@ -1077,7 +1064,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "lua",
         "binaries": 2,
         "dropped": [],
@@ -1175,9 +1162,9 @@
       "target": "wasi-posix",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/czpxdybj13va9v9936cs87f5wgavxgdz-chronolog-autoport-wasi-posix-bc.drv",
-        "outPath": "/nix/store/c84l72p063mgl6l7jf47cfr206d9cssq-chronolog-autoport-wasi-posix-bc",
-        "narHash": "sha256-CAdSsr/ZY2leAbA+ow5nO5O2Vg77RharcPICGEYXY2Y="
+        "drvPath": "/nix/store/d4xvac2wf54vib8blqpk68ipj11qd66c-chronolog-autoport-wasi-posix-bc.drv",
+        "outPath": "/nix/store/igii2wc8n37v40f98gimgxxkd8v95vbn-chronolog-autoport-wasi-posix-bc",
+        "narHash": "sha256-X+B9CIsF135S/KUEiZwKDpKxfSzH5O48y+p8+qXksEM="
       },
       "validation": {
         "ok": true,
@@ -1199,7 +1186,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "bc",
         "binaries": 2,
         "dropped": [],
@@ -1247,7 +1234,7 @@
     },
     {
       "attr": "gnused",
-      "verdict": "rv64-static",
+      "verdict": "wasi-posix",
       "predicted": {
         "wasi": {
           "ok": false,
@@ -1256,10 +1243,6 @@
             {
               "kind": "processes",
               "detail": "3 call sites, e.g. sed-4.10/sed/execute.c"
-            },
-            {
-              "kind": "threads",
-              "detail": "pthread_create in sed-4.10/lib/glthread/threadlib.c"
             }
           ],
           "needs": [],
@@ -1268,14 +1251,9 @@
           ]
         },
         "wasi-posix": {
-          "ok": false,
-          "tier": null,
-          "blockers": [
-            {
-              "kind": "threads",
-              "detail": "pthread_create in sed-4.10/lib/glthread/threadlib.c"
-            }
-          ],
+          "ok": true,
+          "tier": "B",
+          "blockers": [],
           "needs": [
             {
               "kind": "posix-processes",
@@ -1299,9 +1277,9 @@
       "target": "wasi-posix",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/gshwxqb9zpky2yi79rmw03v506xs2agh-chronolog-autoport-wasi-posix-gnused.drv",
-        "outPath": "/nix/store/y5hilnvafvhadm6hjjsvbjmamzxm4ama-chronolog-autoport-wasi-posix-gnused",
-        "narHash": "sha256-fAHiDzL59BaGUUSx/jsZmfy/jMUpAZ6PIIEgqYA2e3A="
+        "drvPath": "/nix/store/prribvg6j6pc0g07xkksqrykw983d4r2-chronolog-autoport-wasi-posix-gnused.drv",
+        "outPath": "/nix/store/z24v58l6pgpgrwvf489mklnkr0av27kn-chronolog-autoport-wasi-posix-gnused",
+        "narHash": "sha256-HjcBcsWqubtdh/hgQur5c1VNmMiIiMoAr4wsoWavwYQ="
       },
       "validation": {
         "ok": true,
@@ -1317,7 +1295,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "sed",
         "binaries": 1,
         "dropped": [],
@@ -1355,7 +1333,7 @@
     },
     {
       "attr": "nano",
-      "verdict": "rv64-static",
+      "verdict": "wasi-posix",
       "predicted": {
         "wasi": {
           "ok": false,
@@ -1372,24 +1350,15 @@
             {
               "kind": "termios",
               "detail": "15 call sites, e.g. nano-9.3/src/nano.c"
-            },
-            {
-              "kind": "threads",
-              "detail": "pthread_create in nano-9.3/lib/glthread/threadlib.c"
             }
           ],
           "needs": [],
           "notes": []
         },
         "wasi-posix": {
-          "ok": false,
-          "tier": null,
-          "blockers": [
-            {
-              "kind": "threads",
-              "detail": "pthread_create in nano-9.3/lib/glthread/threadlib.c"
-            }
-          ],
+          "ok": true,
+          "tier": "B",
+          "blockers": [],
           "needs": [
             {
               "kind": "posix-termios",
@@ -1398,10 +1367,6 @@
             {
               "kind": "posix-processes",
               "detail": "41 call sites, e.g. nano-9.3/src/files.c, nano-9.3/src/nano.c"
-            },
-            {
-              "kind": "posix-termios",
-              "detail": "15 call sites, e.g. nano-9.3/src/nano.c"
             }
           ],
           "notes": []
@@ -1419,9 +1384,9 @@
       "target": "wasi-posix",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/m195pihksv7df0407qsny0mq9qvpyhz4-chronolog-autoport-wasi-posix-nano.drv",
-        "outPath": "/nix/store/z98043h04bcqkw5fa03y06mc0nnligrh-chronolog-autoport-wasi-posix-nano",
-        "narHash": "sha256-dylW43clGvHLS3JJ8WZnF1VXTz48LZOQX42dirDgk7Y="
+        "drvPath": "/nix/store/8n173bnq1n748mlyys31gx11wd3gwxxj-chronolog-autoport-wasi-posix-nano.drv",
+        "outPath": "/nix/store/5vs7liaxb9nz0ixgm2wcqyglfngjryc7-chronolog-autoport-wasi-posix-nano",
+        "narHash": "sha256-VsgAtVtsFH3fK2KYQyu+vKLFJwDoLuAGoPqRBN7pLvw="
       },
       "validation": {
         "ok": true,
@@ -1437,7 +1402,7 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "nano",
         "binaries": 2,
         "dropped": [],
@@ -1539,9 +1504,9 @@
       "target": "wasi-posix",
       "build": {
         "ok": true,
-        "drvPath": "/nix/store/zx4szy0mzniai816m5nfy711phs9q5lc-chronolog-autoport-wasi-posix-file.drv",
-        "outPath": "/nix/store/amqwihy3nsj1bjqj4m2nhlicyxh7gi2y-chronolog-autoport-wasi-posix-file",
-        "narHash": "sha256-xKnEUiGukMKCvd5fe9e3tClL5P/nmX1meE4UgLi/58Q="
+        "drvPath": "/nix/store/p655vrwhh2z7w2hkc0aqcdsr2bgc3q9m-chronolog-autoport-wasi-posix-file.drv",
+        "outPath": "/nix/store/7rd1sr4nfsgfmf9zw45gbznm40lwp6v4-chronolog-autoport-wasi-posix-file",
+        "narHash": "sha256-vprfZxJvbK4iO/PNvQOdZVh9aMoHd2NqujuBcHplhZA="
       },
       "validation": {
         "ok": true,
@@ -1557,13 +1522,13 @@
       },
       "output": {
         "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
         "primary": "file",
         "binaries": 1,
         "dropped": [],
         "storePaths": {
           "rewritten": [
-            "/nix/store/23gmmwf37baf8awpl8lq84f2v79y7sgi-file-static-wasm32-unknown-wasip1-5.48/share/misc"
+            "/nix/store/ra0hrbj8dsc7z6sjn22xswb0dm0ldqfj-file-static-wasm32-unknown-wasip1-5.48/share/misc"
           ],
           "unresolved": []
         },

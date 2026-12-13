@@ -139,12 +139,13 @@ and `npm run test:sandbox` to exercise the checked-in commands.
 
 ## Packages from nixpkgs
 
-Every new OS starts with {{PRE_COUNT}} commands converted automatically from nixpkgs ({{PRE_LIST}}),
+Every new OS starts with 82 commands converted automatically from nixpkgs, 95 with the `wasm-eh-v1` profile (hello, tree, cmark, md4c, scdoc, bzip2, lz4, brotli, zstd, gzip, lzop, ncompress, cabextract, dos2unix, which, xxd, figlet, getopt, duktape, jq, mawk, byacc, re2c, flac, optipng, pngcrush, xxHash, cksfv, basez, gawk, gnused, diffutils, ed, less, bc, xz, lua5_4, sqlite, nano, gnum4, bison, gifsicle, mpg123, lua5_1),
 pinned as `/pkg/<name>`. The converter in [`packages/nix-autoport`](packages/nix-autoport) checks
 whether an attribute can become a WASI command or a static RISC-V machine command, builds it
 unmodified with one overlay, validates and smoke-runs the result, and publishes it to a signed
-registry log that pages install from. Of {{CORPUS}} small nixpkgs CLIs and libraries, {{SMOKE}} build,
-validate and run as WASI today; the rest are blocked mostly by processes, pipes and terminals.
+registry log that pages install from. In a sample of 10 packages, 6 build, validate and run as plain WASI;
+linked against libchronolog-posix (target `wasi-posix`), all 11 of a sample of 11 programs
+that use processes, pipes or terminals do.
 See [packages from nixpkgs](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs).
 
 ```sh
