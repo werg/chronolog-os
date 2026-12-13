@@ -56,6 +56,8 @@ export function createRiscvMachineJet(emulatorHash, { addonPath = RISCV_JET_NODE
         stopArg1: () => addon.stopArg1(handle),
         cycles: () => addon.cycles(handle),
         mtime: () => addon.mtime(handle),
+        // Instructions the native JIT retired, or null for an ISA without a counter
+        jitInstructions: () => addon.jitInstructions(handle),
         read9p: () => toU8(addon.read9p(handle)),
         complete9p: bytes => addon.complete9p(handle, bytes),
         vsockPush: bytes => addon.vsockPush(handle, bytes),

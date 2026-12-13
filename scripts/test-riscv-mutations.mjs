@@ -10,11 +10,12 @@ const name = 'RV64 native jet and Wasm exchange checkpoints mid-loop and charge 
 const mutations = [
   ['addon.step(handle, maxCycles, advanceMtime)', 'addon.step(handle, maxCycles, advanceMtime + 1)', 'warm jet checkpoint and usage'],
   ['addon.resume(handle, maxCycles)', 'addon.resume(handle, maxCycles - 1)', 'cold resume checkpoint and usage'],
+  ['jitInstructions: () => addon.jitInstructions(handle)', 'jitInstructions: () => 0n', 'the Cranelift JIT retired the hot loop'],
 ]
 
 await verifyMutations({
   inputs: ['packages/riscv-core/ts', 'packages/wasm-os/src/bytes.mjs',
     relative(root, REACTOR_WASM_PATH), relative(root, RISCV_JET_NODE_PATH)],
   sites: [[file, name, 'packages/riscv-core/ts/riscv-jet.mjs', mutations]],
-  expected: 2,
+  expected: 3,
 })
