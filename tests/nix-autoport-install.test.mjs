@@ -13,6 +13,7 @@ import { matchRelease, publishConverted, readPackageManifest } from '../packages
 import { verifyRelease } from '../packages/wasm-os/src/release-trust.mjs'
 import { openScratchLog, smokeWasi } from '../packages/nix-autoport/smoke.mjs'
 import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { quickSettlement } from './helpers.mjs'
 import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { attestBuild, createPackageRegistry, installFromRegistry, publishRegistryPackage, rootInstallRequest, runMachineCommand, searchRegistry } from '../packages/wasm-os/src/registry.mjs'
 import { staticElf } from './nix-autoport-fixtures/elf.mjs'
@@ -24,7 +25,7 @@ const update = (topic, command, args) => ({ topic, command, input: { command, ar
 async function openLog(t, topics, names) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { creator, domains: [{ domain: topics[0].domain, label: 'public', isDefaultDomain: true, topics: topics.map(x => x.topic), order: 'arrival' }] })
+  const genesis = await createLog(host, { settlement: quickSettlement(host), creator, domains: [{ domain: topics[0].domain, label: 'public', isDefaultDomain: true, topics: topics.map(x => x.topic), order: 'arrival' }] })
   const apps = {}
   for (const name of names) {
     const identity = name === names[0] ? creator : createLogIdentity()
@@ -45,7 +46,7 @@ async function openLog(t, topics, names) {
 }
 
 async function settle(app, updates, operationId = `op.${globalThis.crypto.randomUUID()}`) {
-  const done = await (await app.submit({ domain: 'os', operationId, updates, attest: true })).finalized()
+  const done = await (await app.submit({ domain: 'os', operationId, updates, attest: true })).materialized()
   await app.sync()
   return done.outcome === 'accepted' ? 'accepted' : done.rejectionCode
 }
@@ -76,7 +77,8 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
   const [release] = await publishConverted(publisher, pkg)
   assert.deepEqual([release.name, release.version, release.runtime, release.drvRef, release.pkgRef],
     ['cmark', entry.version, 'wasi-proc-v3', pkg.ref, pkg.commands[0].pkgRef])
-  await assert.rejects(publishConverted(publisher, pkg), /version_already_exists/u, 'a release version is published once')
+  const [again] = await publishConverted(publisher, pkg)
+  assert.deepEqual([again.pkgRef, again.publishedAt], [release.pkgRef, release.publishedAt], 'publishing the same release again resumes the first write')
   assert.deepEqual((await searchRegistry(publisher, { query: 'CommonMark OR cmark' })).map(hit => hit.name), ['cmark'])
   const manifest = await readPackageManifest(publisher.cas, release.drvRef)
   assert.deepEqual(manifest.recipe, { format: 'chronolog-autoport-recipe/v1', nixpkgsRev: index.nixpkgsRev, attr: 'cmark', target: 'wasi',
@@ -108,6 +110,9 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
   ], operationId)
   assert.equal(await rootRun(), 'os:sudo_not_approved', 'no install before the vote passes')
   assert.equal((await bob.query('os/dev', null)).packages.cmark, undefined)
+  // cat votes once its device has bob's request; no finality wait (a passed vote is checked when
+  // the root run folds, and a refusal there is an ordinary rejection).
+  await cat.sync()
   assert.equal(await settle(cat, [update('sudo', 'vote', { id: vote.id, approve: true })]), 'accepted')
   await bob.sync()
   assert.equal(await rootRun('root-install'), 'accepted')
@@ -177,7 +182,7 @@ test('a static rv64 release installs into the drive for reducer machines, never 
     'root votes install OS packages; machine commands are drive files')
   const installed = await installFromRegistry(app, { registryApp: publisher, osName: 'dev', pkgName: 'hello' })
   assert.deepEqual([installed.backend, installed.path], ['linux-rv64', '/pkg/hello/bin/hello'], 'a linux-rv64-static release goes to the drive')
-  const query = async input => (await app.session.queryFinal('os', 'vfs', input)).value
+  const query = input => app.query('vfs', input)
   const read = async path => {
     const { size } = await query({ query: 'stat', arguments: { path } })
     const parts = []

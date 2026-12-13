@@ -264,14 +264,15 @@ export async function applyEnv(app, options = {}) {
     await ensurePackages(app.cas, refs, sourceCas)
     options.signal?.throwIfAborted()
     const op = await app.submit({ domain, operationId: task.id, updates, content: refs.map(parseCasRef) })
-    if (typeof app.sync === 'function') await app.sync()
-    // A provisional local fold can still be refused by the service.
-    if (typeof op.finalized !== 'function') throw new Error('ENV_SETTLEMENT_REQUIRED')
-    const done = await op.finalized({ signal: options.signal })
+    // The environment is installed once the write folds here; a preview cannot acknowledge it.
+    // A later refusal (a late write) is an ordinary rejection the next read shows, not a wait.
+    if (typeof op.materialized !== 'function') throw new Error('ENV_WRITE_REQUIRED')
+    const done = await op.materialized()
     if (done.conflictRecorded) throw new Error('ENV_APPLY_CONFLICT:' + task.id)
     if (done.outcome !== 'accepted') {
       throw new Error('ENV_APPLY_REFUSED:' + (done.rejectionCode ?? done.outcomes?.[0]?.reason ?? 'refused'))
     }
+    if (typeof app.sync === 'function') await app.sync()
   }
   return { osName, operationId: task?.id ?? null, installed, removed: remove, totalPackages: keys(lock.packages).length, changed }
 }

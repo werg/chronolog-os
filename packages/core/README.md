@@ -39,7 +39,12 @@ configuration, independently of the downloaded JSON. The `locks` map
 contains the complete signed documents indexed by preset. A reader can
 omit `mirror` if its local registry session already has the public CAS.
 The CLI checks missing nodes against their requested hashes and rechecks
-settled registry metadata even when the local cache is complete.
+the registry metadata (releases and revocations, as the registry session
+holds them after a sync) even when the local cache is complete. Publishing is
+the one place the OS uses Chronolog's finality hook: a release claims its name
+and version for every replica and every installer that pins it, so a new
+release shows as pending at once and the publish returns when the log has made
+the claim final.
 
 Use `requiredPreset` to enforce a preset for a managed host, including
 when there is no project manifest. Omit it for hosts that accept custom

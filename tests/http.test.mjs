@@ -1,173 +1,29 @@
 // SPDX-License-Identifier: MIT
+// The owner's device releases its own processes' HTTP requests after a per-origin
+// approval, direct first and through the host relay only when the origin refuses
+// cross-origin requests, and every replica replays the recorded receipt.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
+import { readFileSync } from 'node:fs'
+import binaryen from 'binaryen'
+import { LogApplicationSession, LogService, admitPrincipal, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
-import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
-import { applyEnv, lockEnv } from '../packages/wasm-os/src/env.mjs'
-import { bindHttpEffects, releaseHttpRequest } from '../packages/wasm-os/src/http.mjs'
+import { bindProcTree, spawnProc } from '../packages/wasm-os/src/proc-tree.mjs'
+import {
+  createEgressGateway, httpRequestDigest, memoryHttpJournal, readHttpBody, releaseHttpRequest,
+  tendrillerRelay, verifyHttpResponseFile,
+} from '../packages/wasm-os/src/http.mjs'
+import { neverAnchors, promptly, quickSettlement } from './helpers.mjs'
 
-test('guest GET requires host review, exact allowlist and a sealed final effect', { timeout: 60000 }, async t => {
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'reviewer' })
-  const genesis = await createLog(host, {
-    creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/lab', 'http/lab', 'effects'], order: 'arrival' }],
-  })
-  const app = await LogApplicationSession.open({
-    genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: false },
-  })
-  t.after(() => app.close())
-  await app.sync()
-  const imports = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok, true)
-  await app.sync()
-  const osName = 'lab'
-  await createOs(app, { name: osName })
-  const destinations = ['api.example.org']
-  await bindHttpEffects(app, { osName, destinations })
-  const lock = await lockEnv({ format: 'chronolog-env/v1', egress: { mode: 'outbox', allow: destinations } }, { cas: app.cas })
-  await applyEnv(app, { osName, lock })
-  const run = async cmd => {
-    const r = await runOnOs(app, { name: osName, cmd })
-    assert.equal(r.result?.exitCode, 0, r.result?.stderr ?? r.code)
-    return r.result.stdout
-  }
-  await run('chronolog fetch https://api.example.org/no --id todo --secret secret:demo')
-  await run('chronolog fetch https://api.example.org.other.org/no --id denied')
-  let calls = 0
-  const options = {
-    osName, id: 'todo',
-    fetchFn: async (url, init) => {
-      calls++
-      assert.equal(url.href, 'https://api.example.org/no')
-      assert.equal(init.headers.get('authorization'), 'Bearer fake-test-value')
-      assert.equal(init.redirect, 'error')
-      assert.equal((await app.effects().releases()).releases.length, 1)
-      return new Response('{"ok":true,"private":"test"}', { headers: { 'set-cookie': 'test' } })
-    },
-    credentials: new Map([['secret:demo', {
-      hostname: 'api.example.org', resolve: async () => 'fake-test-value',
-      project: raw => String(JSON.parse(raw).ok),
-    }]]),
-  }
-  await assert.rejects(releaseHttpRequest(app, options), /HTTP_APPROVAL_REQUIRED/)
-  options.approve = p => p.id === options.id
-  await assert.rejects(releaseHttpRequest(app, { ...options, id: 'denied' }), /HTTP_DESTINATION_DENIED/)
-  assert.equal(calls, 0)
-  const receipt = await releaseHttpRequest(app, options)
-  assert.equal(receipt.sha256, createHash('sha256').update('true').digest('hex'))
-  assert.equal(Buffer.from(receipt.base64, 'base64').toString(), 'true')
-  assert.deepEqual(receipt.headers, {})
-  assert.deepEqual(await releaseHttpRequest(app, options), receipt)
-  assert.equal(calls, 1)
-  assert.deepEqual(JSON.parse(await run('cat .chronolog/responses/todo.json')), receipt)
-})
-
-import { createEgressGateway, readHttpBody, verifyHttpReceipt } from '../packages/wasm-os/src/http.mjs'
-
-async function setup(t) {
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'gateway' })
-  const genesis = await createLog(host, {
-    creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'http/dev', 'effects', 'procs'], order: 'arrival' }],
-  })
-  const app = await LogApplicationSession.open({
-    genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: false },
-  })
-  t.after(() => app.close())
-  await app.sync()
-  const imports = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok, true)
-  await app.sync()
-  await createOs(app, { name: 'dev' })
-  await bindHttpEffects(app, { destinations: ['api.example.org'] })
-  const egress = { rules: [{ host: 'api.example.org', methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], pathPrefix: '/v2' }] }
-  const lock = await lockEnv({ format: 'chronolog-env/v1', egress }, { cas: app.cas })
-  await applyEnv(app, { lock })
-  const stage = async cmd => {
-    const r = await runOnOs(app, { name: 'dev', cmd: 'chronolog fetch https://api.example.org/v2/notes ' + cmd })
-    assert.equal(r.result?.exitCode, 0, r.result?.stderr ?? r.code)
-  }
-  return { app, stage }
+const requests = {
+  get: { format: 'chronolog-http/v2', id: 'news', url: 'https://api.example.org/v2/list', method: 'GET' },
+  post: { format: 'chronolog-http/v2', id: 'note', url: 'https://api.example.org/v2/notes', method: 'POST', body: { title: 'hi' } },
+  closed: { format: 'chronolog-http/v2', id: 'closed', url: 'https://closed.example.net/data', method: 'GET' },
 }
 
-test('HTTP v2 witnesses a large response, reads it through CAS and refuses uncertain write retries', { timeout: 90000 }, async t => {
-  const { app, stage } = await setup(t)
-  await stage(`--id posted --json '{"title":"news"}'`)
-  let calls = 0
-  const large = Buffer.alloc(1024 * 1024, 65)
-  const opts = {
-    id: 'posted', approve: p => p.method === 'POST',
-    fetchFn: async (_, init) => {
-      calls++
-      assert.equal(init.method, 'POST')
-      assert.equal(String(init.body), '{"title":"news"}')
-      assert.equal(init.headers.get('content-type'), 'application/json')
-      assert.match(init.headers.get('idempotency-key'), /^[0-9a-f]{64}$/u)
-      return new Response(large, { status: 201 })
-    },
-  }
-  const [a, b] = await Promise.all([releaseHttpRequest(app, opts), releaseHttpRequest(app, opts)])
-  assert.deepEqual(a, b)
-  assert.equal(a.status, 201)
-  assert.equal('base64' in a, false)
-  assert.equal(a.bodyRef, 'cas:sha256-' + a.content.hash)
-  assert.deepEqual(Buffer.from(await readHttpBody(app, a)), large)
-  const binding = { logId: app.logId, signer: app.publicKeyHex }
-  assert.equal(verifyHttpReceipt(a, binding), true)
-  assert.equal(verifyHttpReceipt({ ...a, status: 200 }, binding), false)
-  await assert.rejects(readHttpBody(app, { ...a, sha256: '0'.repeat(64) }), /HTTP_BODY_MISMATCH/)
-  assert.deepEqual(await releaseHttpRequest(app, opts), a)
-  assert.equal(calls, 1)
-  // 4 KiB inline plus the witness key exceeds the default JSON encoder's
-  // 8 KiB limit. Compare the final envelope with the reducer's 16 KiB limit.
-  await stage('--id edge -X GET')
-  const edge = await releaseHttpRequest(app, {
-    id: 'edge', approve: () => true, fetchFn: async () => new Response(Buffer.alloc(4096, 99)),
-  })
-  assert.equal(verifyHttpReceipt(edge, binding), true)
-  assert.equal((await readHttpBody(app, edge)).length, 4096)
-  await stage('--id failed -X PUT --body-ref ' + a.bodyRef)
-  const retry = {
-    id: 'failed', approve: () => true,
-    fetchFn: async (_, init) => {
-      calls++
-      assert.deepEqual(Buffer.from(init.body), large)
-      throw new Error('lost response')
-    },
-  }
-  await assert.rejects(releaseHttpRequest(app, retry), /lost response/)
-  await assert.rejects(releaseHttpRequest(app, retry), /HTTP_DISPATCH_UNCERTAIN/)
-  assert.equal(calls, 2)
-})
-
-test('gateway scans the settled outbox and leaves denied requests untouched', async t => {
-  const { app, stage } = await setup(t)
-  await stage('--id visible -X GET')
-  await stage('--id denied -X GET')
-  let calls = 0
-  const gateway = createEgressGateway(app, {
-    approve: p => p.id === 'visible',
-    fetchFn: async () => { calls++; return new Response('ok') },
-  })
-  const result = await gateway.tick()
-  assert.deepEqual(result.released, [{ id: 'visible', pid: null }])
-  assert.deepEqual(result.errors, [{ id: 'denied', code: 'HTTP_APPROVAL_REQUIRED' }])
-  assert.deepEqual((await gateway.tick()).released, [])
-  assert.equal(calls, 1)
-})
-
-test('a suspended guest resumes with the signed observation and performs no guest network I/O', { timeout: 60000 }, async t => {
-  const { bindProcTree, spawnProc, listDueProcs } = await import('../packages/wasm-os/src/proc-tree.mjs')
-  const { default: binaryen } = await import('binaryen')
-  const { app } = await setup(t)
-  const request = { format: 'chronolog-http/v2', id: 'news', url: 'https://api.example.org/v2/list', method: 'GET' }
+// Ask once, then print the receipt the owner recorded.
+function httpGuest(request) {
   const json = JSON.stringify(request)
   const m = binaryen.parseText(`(module
     (import "chronolog_proc" "await_http" (func $await (param i32 i32) (result i32)))
@@ -177,63 +33,257 @@ test('a suspended guest resumes with the signed observation and performs no gues
     (data (i32.const 128) ${JSON.stringify(json)})
     (func (export "_start")
       (loop $wait (br_if $wait (i32.eqz (call $await (i32.const 128) (i32.const ${json.length})))))
-      (i32.store (i32.const 0) (i32.const 1024))
-      (i32.store (i32.const 4) (call $read (i32.const 1024) (i32.const 16384)))
+      (i32.store (i32.const 0) (i32.const 10240))
+      (i32.store (i32.const 4) (call $read (i32.const 10240) (i32.const 16384)))
       (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 16)))))`)
   m.setFeatures(binaryen.Features.All)
-  const wasmBytes = m.emitBinary()
+  const bytes = m.emitBinary()
   m.dispose()
-  const { descriptorRef } = await bindProcTree(app, { wasmBytes, maxMemoryBytes: 262144 })
-  const pid = 'watcher'
-  const waiting = await spawnProc(app, { pid, descriptorRef })
-  assert.equal(waiting.waitReason, 'http:news')
-  assert.deepEqual(await listDueProcs(app), [])
-  let calls = 0
-  const gateway = createEgressGateway(app, {
-    approve: (p, ctx) => p.id === request.id && ctx.pid === pid,
-    fetchFn: async () => { calls++; return new Response('ok') },
+  return bytes
+}
+
+async function setup(t, { settlement = null } = {}) {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const alice = createLogIdentity({ accountId: 'alice' })
+  const bob = createLogIdentity({ accountId: 'bob' })
+  const genesis = await createLog(host, { settlement: settlement ?? quickSettlement(host),
+    creator: alice,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
-  const result = await gateway.tick()
-  assert.deepEqual(result, { released: [{ id: 'news', pid }], errors: [] })
-  const done = await app.query('procs', { query: 'get', arguments: { pid } })
+  await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
+  const open = async (identity, mode = 'execute') => {
+    const app = await LogApplicationSession.open({
+      genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
+      derive: { policy: mode === 'execute' ? { mode } : { mode, trustedSigners: '*', threshold: 1 }, attest: true },
+    })
+    t.after(() => app.close())
+    await app.sync()
+    return app
+  }
+  const app = await open(alice)
+  const std = await seedStandardModules(app.cas)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  await app.sync()
+  const { programs } = await bindProcTree(app, {
+    maxMemoryBytes: 262144,
+    programs: Object.entries(requests).map(([name, request]) => ({ name, wasmBytes: httpGuest(request), maxMemoryBytes: 262144 })),
+  })
+  const other = await open(bob)
+  const spawn = async (who, pid, kind) => {
+    const proc = await spawnProc(who, { pid, descriptorRef: programs[kind].descriptorRef, argv: ['fetcher'] })
+    assert.equal(proc.waitReason, 'http:' + requests[kind].id)
+    await app.sync()
+    await other.sync()
+    return proc
+  }
+  const get = async (pid, who = app) => {
+    await who.sync()
+    return who.query('procs', { query: 'get', arguments: { pid } })
+  }
+  return { app, other, open, spawn, get }
+}
+
+function fetchStub(handler) {
+  const calls = []
+  const fn = async (url, init) => {
+    calls.push({ url, init })
+    return handler(url, init)
+  }
+  return Object.assign(fn, { calls })
+}
+
+const run = async gateway => {
+  await gateway.tick()
+  await gateway.idle()
+}
+
+test('an approved request resumes the owner\'s process with a receipt every replica replays', { timeout: 180000 }, async t => {
+  const { app, other, open, spawn, get } = await setup(t)
+  await spawn(app, 'reader', 'get')
+  await spawn(other, 'bobs', 'get')
+  const asked = []
+  const fetchFn = fetchStub(() => new Response('ok', { headers: { 'content-type': 'text/plain', 'set-cookie': 'a=b' } }))
+  const gateway = createEgressGateway(app, {
+    owner: 'alice', watchFiles: false, fetchFn,
+    approve: async prompt => { asked.push(prompt); return 'origin' },
+  })
+  await run(gateway)
+  // Only alice's own process was shown to her, with its program and origin.
+  assert.deepEqual(asked.map(({ origin, program, pid, method }) => ({ origin, program, pid, method })),
+    [{ origin: 'https://api.example.org', program: 'fetcher', pid: 'reader', method: 'GET' }], "the gateway releases only its owner's processes")
+  assert.equal(fetchFn.calls.length, 1)
+  const [{ url, init }] = fetchFn.calls
+  assert.equal(url, requests.get.url)
+  assert.deepEqual([init.method, init.credentials, init.redirect, init.mode], ['GET', 'omit', 'manual', 'cors'])
+  assert.equal(init.headers.get('content-type'), null)
+  const done = await get('reader')
   assert.equal(done.status, 'exited')
   const receipt = JSON.parse(done.stdout)
-  assert.equal(verifyHttpReceipt(receipt, { signer: app.publicKeyHex, logId: app.logId, payload: request }), true)
-  assert.equal(String(await readHttpBody(app, receipt)), 'ok')
-  assert.deepEqual((await gateway.tick()).released, [])
-  assert.equal(calls, 1)
+  assert.deepEqual(receipt, {
+    format: 'chronolog-http-response/v2', id: 'news', requestDigest: await httpRequestDigest(requests.get),
+    origin: 'https://api.example.org', approval: 'origin', via: 'direct', status: 200,
+    sha256: '2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df',
+    headers: { 'content-type': 'text/plain' }, base64: 'b2s=', fetchedAtMs: receipt.fetchedAtMs,
+    signer: app.publicKeyHex, logId: app.logId,
+  })
+  assert.equal(new TextDecoder().decode(await readHttpBody(app, receipt)), 'ok')
+  // Bob's process waits for bob, untouched.
+  assert.equal((await get('bobs')).status, 'waiting')
+  // Executing and trusting replicas that start from nothing read the same process.
+  for (const mode of ['execute', 'trust']) {
+    const cold = await open(createLogIdentity(), mode)
+    assert.deepEqual(await cold.query('procs', { query: 'get', arguments: { pid: 'reader' } }), done)
+  }
+  await run(gateway)
+  assert.equal(fetchFn.calls.length, 1)
 })
 
-test('a running file gateway accepts new work with an unbound process topic and ignores a forged response', { timeout: 60000 }, async t => {
-  const { app, stage } = await setup(t)
-  await stage('--id forged -X PATCH')
-  const fake = await runOnOs(app, { name: 'dev', cmd: 'mkdir -p .chronolog/responses && echo "{}" > .chronolog/responses/forged.json' })
-  assert.equal(fake.result.exitCode, 0)
-  let calls = 0
-  const started = Promise.withResolvers()
-  const opts = {
-    approve: () => true,
-    fetchFn: async () => {
-      calls++
-      started.resolve()
-      return new Response('observed')
-    },
+test('a delivery completes on a log that never settles; a refused delivery is sent again without a second fetch', { timeout: 180000 }, async t => {
+  const { app, spawn, get } = await setup(t, { settlement: neverAnchors() })
+  await spawn(app, 'reader', 'get')
+  const fetchFn = fetchStub(() => new Response('ok', { headers: { 'content-type': 'text/plain' } }))
+  const journal = memoryHttpJournal()
+  // The first delivery is refused (as a late write would be): the receipt stays in the journal
+  const errors = []
+  app.submit = async () => { throw new Error('HTTP_REFUSED:late') }
+  await run(createEgressGateway(app, { owner: 'alice', watchFiles: false, fetchFn, journal,
+    approve: async () => 'origin', onError: error => errors.push(error.message) }))
+  delete app.submit
+  assert.deepEqual(errors, ['HTTP_REFUSED:late'])
+  assert.equal((await get('reader')).status, 'waiting')
+  // The next delivery takes the journaled response; the owner's device acts on its provisional fold
+  const gateway = createEgressGateway(app, { owner: 'alice', watchFiles: false, fetchFn, journal, approve: async () => 'origin' })
+  await promptly(run(gateway), 'a delivery must not wait for finality')
+  assert.equal(fetchFn.calls.length, 1, 'a refused delivery must not fetch again')
+  const done = await get('reader')
+  assert.equal(done.status, 'exited')
+  assert.equal(JSON.parse(done.stdout).base64, 'b2s=')
+})
+
+test('a denial ends the wait with an error receipt and makes no request', { timeout: 180000 }, async t => {
+  const { app, spawn, get } = await setup(t)
+  await spawn(app, 'reader', 'get')
+  const fetchFn = fetchStub(() => assert.fail('a denied request must not be fetched'))
+  await run(createEgressGateway(app, { owner: 'alice', watchFiles: false, fetchFn, approve: () => 'denied' }))
+  const done = await get('reader')
+  assert.equal(done.status, 'exited')
+  const receipt = JSON.parse(done.stdout)
+  assert.deepEqual([receipt.approval, receipt.error, receipt.via, receipt.status], ['denied', 'denied', undefined, undefined])
+  assert.equal(fetchFn.calls.length, 0)
+  await assert.rejects(readHttpBody(app, receipt), /HTTP_NO_RESPONSE:denied/)
+})
+
+test('a cross-origin refusal goes through the Tendriller relay, and relay refusals are recorded', { timeout: 180000 }, async t => {
+  const { app, spawn, get } = await setup(t)
+  await spawn(app, 'writer', 'post')
+  await spawn(app, 'blocked', 'closed')
+  const direct = fetchStub(() => { throw new TypeError('Failed to fetch') })
+  const relayed = fetchStub(async (endpoint, init) => {
+    assert.equal(endpoint, 'https://host.example/s/page/_tendril/peers/fetch')
+    assert.equal(init.method, 'POST')
+    assert.equal(init.credentials, 'same-origin')
+    const target = init.headers['tendril-fetch-url']
+    if (target === requests.closed.url) return Response.json({ error: { code: 'fetch_destination_blocked', message: 'private' } }, { status: 403 })
+    assert.equal(target, requests.post.url)
+    assert.equal(init.headers['tendril-fetch-method'], 'POST')
+    assert.equal(init.headers['content-type'], 'application/json')
+    assert.equal(new TextDecoder().decode(init.body), '{"title":"hi"}')
+    return new Response('created', { headers: { 'x-tendril-upstream-status': '201', 'content-type': 'text/plain' } })
+  })
+  await run(createEgressGateway(app, {
+    owner: 'alice', watchFiles: false, fetchFn: direct, approve: () => 'once',
+    relay: tendrillerRelay('https://host.example/s/page/_tendril/peers/fetch', { fetchFn: relayed }),
+  }))
+  // The write was preflighted directly: application/json is not a CORS-safelisted type.
+  const post = direct.calls.find(call => call.url === requests.post.url)
+  assert.equal(post.init.headers.get('content-type'), 'application/json')
+  assert.equal(relayed.calls.length, 2)
+  const written = JSON.parse((await get('writer')).stdout)
+  assert.deepEqual([written.via, written.approval, written.status], ['tendriller-relay', 'once', 201])
+  assert.equal(new TextDecoder().decode(await readHttpBody(app, written)), 'created')
+  const blocked = JSON.parse((await get('blocked')).stdout)
+  assert.deepEqual([blocked.via, blocked.approval, blocked.error, blocked.status], ['tendriller-relay', 'once', 'blocked', undefined])
+})
+
+test('a large body goes through content, a redirect is refused and an interrupted write is never sent twice', { timeout: 180000 }, async t => {
+  const { app, spawn, get } = await setup(t)
+  await spawn(app, 'large', 'get')
+  const large = new Uint8Array(64 * 1024).fill(65)
+  const journal = memoryHttpJournal()
+  await run(createEgressGateway(app, { owner: 'alice', watchFiles: false, journal, approve: () => 'once', fetchFn: async () => new Response(large) }))
+  const receipt = JSON.parse((await get('large')).stdout)
+  assert.equal(receipt.base64, undefined)
+  assert.equal(receipt.bodyRef, 'cas:sha256-' + receipt.content.hash)
+  assert.deepEqual(await readHttpBody(app, receipt), large)
+
+  // A write whose tab went away mid-flight completes as uncertain after reload.
+  await spawn(app, 'writer', 'post')
+  const hanging = fetchStub((_, init) => new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason))))
+  const first = createEgressGateway(app, { owner: 'alice', watchFiles: false, journal, approve: () => 'origin', fetchFn: hanging })
+  await first.tick()
+  while (hanging.calls.length === 0) await new Promise(resolve => setTimeout(resolve, 10))
+  first.stop()
+  await first.idle()
+  assert.equal((await get('writer')).status, 'waiting')
+  const again = fetchStub(() => assert.fail('an uncertain write must not be sent again'))
+  await run(createEgressGateway(app, { owner: 'alice', watchFiles: false, journal, approve: () => 'origin', fetchFn: again }))
+  const uncertain = JSON.parse((await get('writer')).stdout)
+  assert.deepEqual([uncertain.error, uncertain.approval, hanging.calls.length, again.calls.length], ['uncertain', 'once', 1, 0],
+    'an uncertain write must not be sent again')
+
+  await spawn(app, 'moved', 'get')
+  await run(createEgressGateway(app, { owner: 'alice', watchFiles: false, approve: () => 'once',
+    fetchFn: async () => new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/' } }) }))
+  assert.equal(JSON.parse((await get('moved')).stdout).error, 'redirect')
+})
+
+test('a staged request file is released only for the device that wrote it', { timeout: 180000 }, async t => {
+  const { app, other } = await setup(t)
+  const stage = async (who, request) => {
+    const op = await who.write('vfs', 'writeFile', { command: 'writeFile', arguments: { path: '/.chronolog/requests/' + request.id + '.json', text: JSON.stringify(request) } })
+    await who.sync()
+    assert.equal((await op.materialized()).outcome, 'accepted')
   }
-  await assert.rejects(releaseHttpRequest(app, { ...opts, id: 'forged' }), /HTTP_ID_CONFLICT/)
-  const gateway = createEgressGateway(app, { ...opts, onError: e => started.reject(e) })
-  try {
-    gateway.start()
-    gateway.start()
-    await gateway.tick()
-    assert.equal(calls, 0)
-    await stage('--id background -X DELETE')
-    await started.promise
-    await gateway.tick()
-    const receipt = await releaseHttpRequest(app, { ...opts, id: 'background' })
-    assert.equal(verifyHttpReceipt(receipt, { logId: app.logId, signer: app.publicKeyHex }), true)
-    assert.equal(calls, 1)
-  } finally {
-    gateway.stop()
-    gateway.stop()
+  await stage(app, requests.get)
+  await stage(other, requests.closed)
+  await app.sync()
+  const fetchFn = fetchStub(() => new Response('ok'))
+  await run(createEgressGateway(app, { owner: 'alice', fetchFn, approve: () => 'once' }))
+  assert.deepEqual(fetchFn.calls.map(call => call.url), [requests.get.url])
+  await app.sync()
+  const read = path => app.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })
+  const stat = path => app.query('vfs', { query: 'stat', arguments: { path } })
+  const receipt = JSON.parse((await read('/.chronolog/responses/news.json')).text)
+  assert.equal(receipt.via, 'direct')
+  const requestEntry = await stat('/.chronolog/requests/news.json')
+  assert.equal(await verifyHttpResponseFile({
+    request: requests.get, receipt, logId: app.logId, requestEntry, responseEntry: await stat('/.chronolog/responses/news.json'),
+  }), true)
+  // A response file another device wrote does not verify.
+  assert.equal(await verifyHttpResponseFile({
+    request: requests.get, receipt, logId: app.logId, requestEntry, responseEntry: { createdBy: other.publicKeyHex },
+  }), false)
+  assert.equal(await read('/.chronolog/responses/closed.json'), null)
+})
+
+test('release refuses malformed requests without asking and requires an approval callback', async () => {
+  const app = { publicKeyHex: 'ab', logId: 'log', content: {} }
+  await assert.rejects(releaseHttpRequest(app, requests.get, {}), /HTTP_APPROVAL_REQUIRED/)
+  const approve = () => assert.fail('a malformed request must not be shown')
+  for (const url of ['https://user@api.example.org/', 'https://api.example.org:443/x', 'https://ex%61mple.org/x']) {
+    const receipt = await releaseHttpRequest(app, { ...requests.get, url }, { approve })
+    assert.deepEqual([receipt.approval, receipt.error, receipt.origin], ['denied', 'invalid', url.slice(0, url.indexOf('/', 8)).toLowerCase()])
+  }
+  const secret = await releaseHttpRequest(app, { ...requests.get, secret: 'secret:none' }, { approve })
+  assert.deepEqual([secret.approval, secret.error], ['denied', 'invalid'])
+})
+
+test('the gateway is portable: no node: imports, Buffer or process in its module graph', () => {
+  for (const file of ['http.mjs', 'http-policy.mjs']) {
+    const source = readFileSync(new URL('../packages/wasm-os/src/' + file, import.meta.url), 'utf8')
+    const imports = [...source.matchAll(/^\s*(?:import|export)\s[^'"]*?from\s+['"]([^'"]+)['"]/gmu)].map(m => m[1])
+    assert.ok(imports.length > 0, file)
+    assert.deepEqual(imports.filter(spec => !['@chronolog/peer-session/browser', './http-policy.mjs'].includes(spec)), [], file)
+    assert.doesNotMatch(source, /\bBuffer\b|\bprocess\.|require\(|node:/u, file)
   }
 })

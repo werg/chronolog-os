@@ -10,13 +10,14 @@ import { bindOsServices, bindOsVfs, claimOsAccount, createOs, runOnOs } from '..
 import { applyEnv, lockEnv } from '../packages/wasm-os/src/env.mjs'
 import { bindProcTree, createProcTreeDriver, deliverToProc, readInteractiveAppProgram, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createHash } from 'node:crypto'
+import { quickSettlement } from './helpers.mjs'
 
 async function openSession(t, { topics = ['os/dev', 'vfs', 'db', 'source', 'procs'] } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics, order: 'arrival' }],
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics }],
   })
   const app = await LogApplicationSession.open({
     genesis,
@@ -41,7 +42,7 @@ async function openPeer(t, { host, genesis }, identity = createLogIdentity(), de
 
 const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
 async function submitUpdates(app, updates) {
-  return (await app.submit({ domain: 'os', updates })).finalized()
+  return (await app.submit({ domain: 'os', updates })).materialized()
 }
 const writeFile = (path, text) => update('vfs', 'writeFile', { path, text })
 const readFile = (app, path) => app.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })
@@ -61,7 +62,7 @@ function countShellExecutions(t) {
 
 async function commandClaims(app, operationId) {
   const operation = await app.operations.get(operationId)
-  assert.equal((await operation.finalized()).outcome, 'accepted')
+  assert.equal((await operation.materialized()).outcome, 'accepted')
   const history = await app.exportHistory({ factIds: [operation.id] })
   assert.equal(history.facts.length, 1)
   return extractClaimAssertions(history.facts[0].fact)
@@ -434,9 +435,9 @@ test('anonymous participants get friendly anon word-list names by default and ca
 test('per-log derivation_deciders excludes anonymous guests by default and allows opt-in for public OS demos', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/demo', 'vfs'], order: 'arrival' }],
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/demo', 'vfs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis,

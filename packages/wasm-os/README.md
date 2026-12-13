@@ -51,6 +51,17 @@ const res = await runOnOs(app, {
 console.log(res.result.stdout)
 ```
 
+Every OS operation (installs, commands, SQL writes, process steps, watches, HTTP
+deliveries) acts on this device's fold at once, like any optimistic app; a write the log
+later refuses is an ordinary rejection. Finality is an opt-in hook (`op.finalized()`,
+`whenFinal`, `factStatus`, `queryFinal`) for a transaction that needs global agreement. The
+package uses it only for registry `name@version` claims, which show as pending at once. Create
+the log's OS domain with `settlement: osSettlement(host.info())` (exported here and from
+`/browser`): a host with an anchor key (a Tendriller page service) is the notary; without one
+the owner and admin devices anchor (`OWNER_SETTLEMENT`). Either way a write may reach the
+signers up to 2 minutes late. See
+[order and finality](../../docs/ARCHITECTURE.md#order-and-finality).
+
 ## Signed mail, root by consensus and process commands
 
 Declare `os/dev`, `vfs`, and any service topics you use in the same log domain.
@@ -115,8 +126,8 @@ Set either service topic to `null` to omit it. The CLI accepts
   same-fact `applyFrom` adapter. Declare `writes: ['procs']` for shell `proc send`
   and `proc signal`. The component applies deliveries/signals as the original
   signer and enforces the process's permissions. `writers` requires a member
-  writer; use `anyone` if the process should accept guest input. Stage and
-  settle the proc fact before the driver steps it. `busDir`, `allowBusSignals`
+  writer; use `anyone` if the process should accept guest input. Stage the
+  proc fact and let it fold before the driver steps it. `busDir`, `allowBusSignals`
   and `canRelayBusAction` were removed; VFS files do not enqueue messages or
   send signals. Explicit driver `watches` still work.
 
@@ -139,7 +150,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/registry` | Signed `chronolog/registry` FTS5 package channels |
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |
 | `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost Asyncify resident daemons |
-| `@chronolog/wasm-os/http` | Effect-mediated allowlisted HTTPS egress & secret projection |
+| `@chronolog/wasm-os/http` | Portable owner-approved HTTPS egress (direct fetch, relay fallback) with recorded receipts |
 | `@chronolog/wasm-os/jets` | Zero-config `enableAutoJets()` & `createAutoJetRegistry()` |
 | `@chronolog/wasm-os/install-built` | Install digest-approved WASI commands from a public drive |
 | `@chronolog/wasm-os/preview` | Verify staged branch outputs and construct a preview tree |

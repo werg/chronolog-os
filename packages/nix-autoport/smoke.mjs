@@ -4,7 +4,7 @@
 // it does not mean every feature works.
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
-import { createOs, runOnOs } from '../wasm-os/src/os.mjs'
+import { createOs, osSettlement, runOnOs } from '../wasm-os/src/os.mjs'
 
 const TRAP = /\b(?:trap|unreachable|RuntimeError|out of bounds|stack overflow|fuel exhausted|out of fuel)\b/iu
 const ENOSYS = /function not implemented|not supported|ENOSYS|Operation not permitted/iu
@@ -23,7 +23,8 @@ export function judgeRun(result, code = null) {
 export async function openScratchLog(topics = ['vfs', 'os/smoke', 'os/smoke-eh']) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
-  const genesis = await createLog(host, { creator: identity,
+  // The OS's own settlement; nothing here waits for finality.
+  const genesis = await createLog(host, { settlement: osSettlement(host.info()), creator: identity,
     domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics, order: 'arrival' }] })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     prefetch: false, derive: { policy: { mode: 'execute' }, attest: false } })

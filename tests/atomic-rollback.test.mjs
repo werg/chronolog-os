@@ -5,6 +5,7 @@ import { seedStandardModules } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 async function snapshot(app) {
   const os = await app.query('os/dev', null)
@@ -17,8 +18,8 @@ async function snapshot(app) {
 test('a late SQL constraint rolls back an entire shell fact, including staged writes and command results', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { creator,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db'], order: 'arrival' }] })
+  const genesis = await createLog(host, { settlement: quickSettlement(host), creator,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db'] }] })
   async function open(identity) {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
       syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })
@@ -39,7 +40,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
     const { operation } = await runOnOs(app, { name: 'dev', writes: ['db'], operationId, cmd,
       ephemeral: 'never', wait: false, attest })
     await app.sync()
-    return operation.finalized({ signal: AbortSignal.timeout(15_000) })
+    return operation.materialized()
   }
   const setup = await run('setup', [
     'echo pending > /mnt/status',
@@ -83,7 +84,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
       { topic, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'os/dev' } } },
     ] })
     await app.sync()
-    const result = await stale.finalized({ signal: AbortSignal.timeout(15_000) })
+    const result = await stale.materialized()
     assert.equal(result.outcome, 'rejected')
     assert.equal(result.rejectionCode, expected)
     assert.deepEqual(await snapshot(app), after)

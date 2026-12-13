@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
-import { SHELL_WASM_PATH, createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { osSettlement, SHELL_WASM_PATH, createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 
 const programs = { current: SHELL_WASM_PATH }
 if (process.argv[2]) programs.baseline = process.argv[2]
@@ -16,8 +16,9 @@ const names = Object.keys(programs)
 const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
 const identity = createLogIdentity({ accountId: 'bench' })
 const genesis = await createLog(host, {
+  settlement: osSettlement(host.info()),
   creator: identity,
-  domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', ...names.map(n => 'os/' + n)], order: 'arrival' }],
+  domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', ...names.map(n => 'os/' + n)] }],
 })
 const app = await LogApplicationSession.open({
   genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,

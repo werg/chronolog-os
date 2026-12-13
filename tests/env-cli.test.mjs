@@ -13,7 +13,7 @@ import { ENV_MANIFEST_FORMAT as format, ENV_PRESETS, lockEnv, importLibraryTreeT
 
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 
-test('CLI creates a durable package cache, never overwrites init and closes after finality', async t => {
+test('CLI creates a durable package cache, never overwrites init and closes after the write folds', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'chronolog-test-'))
   t.after(() => rm(dir, { force: true, recursive: true }))
   const args = ['--manifest', join(dir, 'manifest'), '--lock', join(dir, 'lock'), '--store', join(dir, 'cache')]
@@ -31,7 +31,7 @@ test('CLI creates a durable package cache, never overwrites init and closes afte
         submit: async ({ content }) => {
           assert.deepEqual(content, [parseCasRef(lock.packages.jq.ref)])
           assert.ok(await cas.get(content[0]))
-          return { finalized: async () => { assert.equal(closed, false); return { outcome: 'accepted' } } }
+          return { materialized: async () => { assert.equal(closed, false); return { outcome: 'accepted' } } }
         },
       },
       close: () => { closed = true },
@@ -112,10 +112,12 @@ test('inferred library paths retain the configured environment and ceilings', as
   const { diffEnv } = await import('../packages/wasm-os/src/converge.mjs')
   const policy = { writes: [], maxFuel: 100, env: { LANG: 'C' } }
   const app = { query: async () => ({ envRevision: 1, policy }) }
-  const lock = await lockEnv({ format, egress: { mode: 'outbox', allow: ['example.com'] } }, { cas: store() })
-  lock.policy.env = { PYTHONPATH: '/pkg/example/lib' }
+  await assert.rejects(lockEnv({ format, egress: { mode: 'outbox', allow: ['example.com'] } }, { cas: store() }), /ENV_EGRESS_REMOVED/)
+  const lock = await lockEnv({ format, libraries: {} }, { cas: store() })
+  lock.policy = { env: { PYTHONPATH: '/pkg/example/lib' } }
+  lock.mergePolicy = true
   const diff = await diffEnv(app, { lock })
-  assert.deepEqual(diff.updates[0].input.policy, { ...policy, egress: lock.policy.egress, env: { ...policy.env, ...lock.policy.env } })
+  assert.deepEqual(diff.updates[0].input.policy, { ...policy, env: { ...policy.env, ...lock.policy.env } })
 })
 
 test('host-only OCI routes preserve content and lock provenance for both import and lock', async t => {

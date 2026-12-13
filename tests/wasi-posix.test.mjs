@@ -14,6 +14,7 @@ import {
 import { compileResumableWasm, deliverToProc, resizeProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 import { validateWasiAbi } from '../scripts/validate-wasi-abi.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 const artifacts = new URL('../packages/wasi-posix/artifacts/', import.meta.url)
 const sums = Object.fromEntries(readFileSync(new URL('SHA256SUMS', artifacts), 'utf8').trim().split('\n')
@@ -91,8 +92,8 @@ async function terminalLog(t) {
   const alice = createLogIdentity({ accountId: 'alice-posix' })
   const store = new MemoryBytesStore()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const genesis = await createLog(host, {
-    creator: alice, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['procs'], order: 'arrival' }],
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
+    creator: alice, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['procs'] }],
   })
   const open = async () => {
     const app = await LogApplicationSession.open({

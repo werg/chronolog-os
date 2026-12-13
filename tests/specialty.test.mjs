@@ -13,6 +13,7 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import { createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
   const path = new URL('../packages/specialty/artifacts/' + pkgName + '.wasm', import.meta.url)
@@ -22,9 +23,9 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
   }, async t => {
     const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
     const identity = createLogIdentity({ accountId: 'specialty' })
-    const genesis = await createLog(host, {
+    const genesis = await createLog(host, { settlement: quickSettlement(host),
       creator: identity,
-      domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'], order: 'arrival' }],
+      domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
     })
     const app = await LogApplicationSession.open({
       genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,

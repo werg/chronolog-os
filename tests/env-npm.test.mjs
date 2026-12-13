@@ -9,6 +9,7 @@ import { seedStandardModules } from '@chronolog/materializer'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { lockEnv, applyEnv, ENV_MANIFEST_FORMAT as format } from '../packages/wasm-os/src/env.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 
@@ -80,9 +81,9 @@ test('a remote dependency runs through QuickJS from a transferred lock without a
   assert.match(lock.packages.base.integrity, /^sha512-/u)
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'developer' })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'], order: 'arrival' }],
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,

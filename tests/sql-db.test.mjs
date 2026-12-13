@@ -8,14 +8,14 @@ import { createLog, createLogIdentity, LogApplicationSession, LogService, LogSes
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { decodeUtf8, utf8 } from '../packages/wasm-os/src/bytes.mjs'
 import { bindOsTopics, ensureSqlTopic, osBuiltins, sqlErrorFrom, sqlExec, sqlQuery } from '../packages/vm/src/db.mjs'
-import { createOsTestSession } from './helpers.mjs'
+import { createOsTestSession, quickSettlement } from './helpers.mjs'
 
 test('SQL reads the rest of the log: topic state, topic queries and the topic list, in reads and writes', async () => {
   const { app } = await createOsTestSession()
   try {
     const sub = await app.submit({ updates: [{ topic: 'vfs', input: { command: 'writeFile', arguments: { path: '/a.txt', text: 'hi', label: 'public' } } }] })
     await app.sync()
-    assert.equal((await sub.finalized()).outcome, 'accepted')
+    assert.equal((await sub.materialized()).outcome, 'accepted')
     const stat = "chronolog_topic_query('vfs', json_object('query', 'stat', 'arguments', json_object('path', '/a.txt')))"
     const read = await sqlQuery(app, { sql: `SELECT json_extract(${stat}, '$.size') AS size, json_extract(chronolog_topic('vfs'), '$.format') AS format`, params: [] })
     assert.deepEqual(read.rows, [[2, 'chronolog-vfs/v2']], 'a read runs the topic query, not just returns the topic state')
@@ -31,7 +31,7 @@ test('SQL reads the rest of the log: topic state, topic queries and the topic li
 test('host helpers: ensureSqlTopic binds a database into a log made without one', async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'old-sandbox' })
-  const genesis = await createLog(host, { creator: identity, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs'], order: 'arrival' }] })
+  const genesis = await createLog(host, { settlement: quickSettlement(host), creator: identity, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs'] }] })
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const sandbox = new QuickJsSandbox({ builtins: osBuiltins() })
   const setup = new LogSession({ logId: genesis.logId, identity, host, domains: genesis.domains, modules: { cas, sandbox } })
@@ -77,7 +77,7 @@ test('persistent VFS and SQLite observations reconcile changes from independent 
   async function commit(operationId, updates) {
     const op = await app.submit({ operationId, updates })
     await app.sync()
-    assert.equal((await op.finalized()).outcome, 'accepted')
+    assert.equal((await op.materialized()).outcome, 'accepted')
   }
   async function capture(source) {
     const [tree, db, rows] = await Promise.all([
