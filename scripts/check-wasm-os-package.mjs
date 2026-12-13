@@ -11,7 +11,7 @@ import { validateWasiAbi } from './validate-wasi-abi.mjs'
 const root = resolve(import.meta.dirname, '..')
 const tools = ['fd', 'jq', 'js', 'py', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
 // Import-free libraries the host runs (Chronolog's pinned process-proof verifier), not WASI commands.
-const libraries = ['wasi-process-verifier.wasm']
+const libraries = ['sequence-verifier.wasm']
 const apps = ['calc-grid', 'canvas-diagram', 'canvas-paint', 'chip8', 'data-explorer', 'kilo', 'life-sim', 'pi', 'tui-edit', 'tui-repl']
 const packageArtifacts = {
   'wasm-os': ['chronolog-shell.wasm'],
