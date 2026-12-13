@@ -12,6 +12,12 @@
 //! - `applyEnv { packages, remove, expected, policy?, seeds?, migration? }`
 //! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, maxFuel? }`
 //!
+//! Root by consensus: with `config.sudo` naming the sudo vote topic, a `run` whose fact ends with
+//! `<sudo> execute {id}` runs as root (`USER=root`, `UID=0`, `HOME=/root`) when that request
+//! passed, belongs to the signer, is unused and names this run's exact argv and cwd. A root run
+//! may stage `installPackage {name, ref, description?}` and `removePackage {name}` to this topic
+//! (`chronolog pkg install|remove`). Its drive and other staged writes still apply as the signer.
+//!
 //! Queries:
 //! - `null` / `{ query: 'state' }` — topic summary
 //! - `{ query: 'result', operationId }` — settled result for one invocation
@@ -29,6 +35,8 @@ import {
   mayWrite,
   resolveAccountForRun,
   signerPrincipal as resolveSignerPrincipal,
+  sudoExecution,
+  sudoGrantCode,
 } from './accounts.mjs'
 
 export const OS_TOPIC_FORMAT = 'chronolog-os/v1'
@@ -41,7 +49,8 @@ const CUSTOM_WRITE_TOPIC_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}(?:\/[A-Za-z0-9_.-]{
 const FORBIDDEN_WRITE_TOPIC = t => t === 'vfs' || t === 'effects' || t.startsWith('os/') || t.startsWith('vm/')
 const PKG_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/u
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
-const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL', 'CHRONOLOG_IDENTITY'])
+const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL',
+  'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'SUDO_USER', 'SUDO_UID'])
 const isMount = name => typeof name === 'string' && PKG_NAME_RE.test(name) &&
   name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
 const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -111,6 +120,38 @@ function validPolicy(policy, limit = DEFAULT_MAX_FUEL) {
   return true
 }
 
+function packageEntry(input, tx, extra = {}) {
+  return {
+    ref: input.ref,
+    ...(typeof input.description === 'string' ? { description: input.description } : {}),
+    ...(input.schema && typeof input.schema === 'object' ? { schema: input.schema } : {}),
+    addedBy: signerPrincipal(tx),
+    addedAtMs: tx.authorTimestampMs,
+    ...extra,
+  }
+}
+
+// A root run's staged package changes, applied in order to this topic's own package map.
+function applyRootPackages(packages, writes, tx, sudo) {
+  const next = { ...packages }
+  for (const write of writes) {
+    const args = write?.arguments
+    if (!isObject(args) || !isMount(args.name)) return { ok: false, code: 'os:invalid_package_name' }
+    if (write.command === 'installPackage') {
+      if (Object.keys(args).some(k => !['name', 'ref', 'description'].includes(k)) ||
+          typeof args.ref !== 'string' || !CAS_REF_RE.test(args.ref) ||
+          (args.description !== undefined && typeof args.description !== 'string')) return { ok: false, code: 'os:invalid_package_ref' }
+      next[args.name] = packageEntry(args, tx, { sudo })
+    } else if (write.command === 'removePackage') {
+      if (Object.keys(args).length !== 1 || !Object.hasOwn(next, args.name)) return { ok: false, code: 'os:unknown_package' }
+      delete next[args.name]
+    } else {
+      return { ok: false, code: 'os:invalid_package_write' }
+    }
+  }
+  return { ok: true, packages: next }
+}
+
 // Validate every mount against the same prior state. No partial changes on a stale diff.
 function applyEnvironment(state, input, tx, ctx) {
   if (!isAdmin(tx, ctx)) return { ok: false, code: 'os:admin_only' }
@@ -168,6 +209,19 @@ function runCommand(state, input, tx, ctx) {
   if (!resolved.ok) return { ok: false, code: resolved.code }
   const { principal, accounts, nextUid, account } = resolved
 
+  // Root by consensus: decided from the prior sudo state before anything runs.
+  const sudo = sudoExecution(tx, ctx.config?.sudo)
+  const self = sudo === null ? null : tx.updates[tx.updateIndex]?.topic
+  if (sudo !== null) {
+    if (input.pure === true || tx.updateIndex !== 0 || typeof self !== 'string' || !self.startsWith('os/')) {
+      return { ok: false, code: 'os:sudo_execute_outside_run' }
+    }
+    const requests = ctx.topic(ctx.config.sudo)?.requests
+    const request = requests && Object.hasOwn(requests, sudo) ? requests[sudo] : null
+    const denied = sudoGrantCode(request, principal, { argv: command.argv, cwd: command.cwd }, tx.authorTimestampMs)
+    if (denied !== null) return { ok: false, code: `os:${denied}` }
+  }
+
   const pkgRefs = {}
   let hasDynamicPkgs = false
   if (state.packages) {
@@ -194,9 +248,9 @@ function runCommand(state, input, tx, ctx) {
     : {
         ...callerEnv,
         ...state.policy?.env,
-        USER: account.user,
-        UID: String(account.uid),
-        HOME: `/mnt/home/${account.user}`,
+        ...(sudo !== null
+          ? { USER: 'root', UID: '0', HOME: '/root', SUDO_USER: account.user, SUDO_UID: String(account.uid), CHRONOLOG_OS_TOPIC: self }
+          : { USER: account.user, UID: String(account.uid), HOME: `/mnt/home/${account.user}` }),
         CHRONOLOG_PRINCIPAL: principal,
         CHRONOLOG_IDENTITY: identityKind(tx),
         PWD: cwd,
@@ -215,7 +269,7 @@ function runCommand(state, input, tx, ctx) {
       env,
       cwd,
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
-      ...(writes.length > 0 ? { writes } : {}),
+      ...(writes.length > 0 || sudo !== null ? { writes: sudo !== null ? [...writes, self] : writes } : {}),
       ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
       // Clang distinguishes mounted headers by inode. Commit this ABI choice to the derivation.
       ...(pkgRefs.llvm ? { packageInodes: 'path-v1' } : {}),
@@ -227,9 +281,17 @@ function runCommand(state, input, tx, ctx) {
   })
   if (out.rejected !== undefined) return { ok: false, code: `os:${out.rejected}` }
 
-  const staged = out.writes && typeof out.writes === 'object' ? out.writes : {}
+  const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
+  let packages = state.packages
+  if (sudo !== null && Object.hasOwn(staged, self)) {
+    const changed = applyRootPackages(state.packages ?? {}, Array.isArray(staged[self]) ? staged[self] : [null], tx, sudo)
+    if (!changed.ok) return changed
+    packages = changed.packages
+    delete staged[self]
+  }
   const undeclared = Object.keys(staged).find(t => !writes.includes(t))
   if (undeclared !== undefined) return { ok: false, code: 'os:undeclared_write', detail: undeclared }
+  const user = sudo !== null ? 'root' : account.user
 
   const ran = command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }
   const result = {
@@ -237,7 +299,7 @@ function runCommand(state, input, tx, ctx) {
     stdout: out.stdout ?? '',
     stderr: out.stderr ?? '',
     cwd: typeof out.cwd === 'string' && out.cwd.startsWith('/') ? out.cwd : cwd,
-    user: account.user,
+    user,
     usage: out.usage ?? null,
   }
   return {
@@ -246,12 +308,14 @@ function runCommand(state, input, tx, ctx) {
       ...state,
       accounts,
       nextUid,
+      ...(packages !== state.packages ? { packages } : {}),
       commands: state.commands + 1,
       results: [...state.results, {
         operationId: tx.operationId,
         principal,
-        user: account.user,
+        user,
         command: { ...ran, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
+        ...(sudo !== null ? { sudo } : {}),
         timeMs: tx.authorTimestampMs,
         result,
       }].slice(-RESULTS_KEPT),
@@ -285,16 +349,7 @@ export default {
       if (!isAdmin(tx, ctx)) return { ok: false, code: 'os:admin_only' }
       if (!isMount(input.name)) return { ok: false, code: 'os:invalid_package_name' }
       if (typeof input.ref !== 'string' || !CAS_REF_RE.test(input.ref)) return { ok: false, code: 'os:invalid_package_ref' }
-      const packages = {
-        ...(state.packages || {}),
-        [input.name]: {
-          ref: input.ref,
-          ...(typeof input.description === 'string' ? { description: input.description } : {}),
-          ...(input.schema && typeof input.schema === 'object' ? { schema: input.schema } : {}),
-          addedBy: signerPrincipal(tx),
-          addedAtMs: tx.authorTimestampMs,
-        },
-      }
+      const packages = { ...(state.packages || {}), [input.name]: packageEntry(input, tx) }
       return { ok: true, state: { ...state, packages, driveOutput: null, staged: null } }
     }
 
@@ -335,7 +390,7 @@ export default {
           'sh', 'git', 'chronolog', 'ls', 'cat', 'echo', 'printf', 'mkdir', 'rm', 'cp', 'mv',
           'touch', 'head', 'tail', 'wc', 'grep', 'rg', 'awk', 'xargs', 'sort', 'uniq', 'tr',
           'cut', 'tee', 'find', 'stat', 'diff', 'sed', 'jq', 'sha256sum', 'sha1sum', 'base64',
-          'test', 'uname', 'whoami', 'eval', 'patch', 'cmp', 'comm', 'realpath',
+          'test', 'uname', 'whoami', 'sudo', 'eval', 'patch', 'cmp', 'comm', 'realpath',
           'tar', 'gzip', 'gunzip', 'zcat', 'zstd', 'unzstd', 'zstdcat',
         ],
         packages: Object.entries(state.packages || {}).map(([name, info]) => ({

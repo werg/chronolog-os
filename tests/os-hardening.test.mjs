@@ -244,7 +244,7 @@ test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES'
       'cat /etc/passwd | grep alice',
       'cat /proc/self/uid',
       'chronolog mail send alice "hello world"',
-      'chronolog sudo "install rg" | grep "sudo approval requested"',
+      'chronolog sudo "install rg" | grep "your own vote approves"',
       'f=$(mktemp); (echo o; echo e >&2) &> "$f"; cat "$f"',
     ].join(' && '),
   })
@@ -254,7 +254,7 @@ test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES'
   assert.ok(multi.result.stdout.includes('alice:x:1001:1000:alice:/mnt/home/alice:/bin/sh'))
   const mailbox = await runOnOs(app, { name: 'dev', cmd: 'chronolog mail read alice' })
   assert.equal(JSON.parse(mailbox.result.stdout)[0].body, 'hello world')
-  assert.ok(multi.result.stdout.includes('sudo approval requested'))
+  assert.ok(multi.result.stdout.includes('sudo: only you are present, so your own vote approves `install rg`'))
 })
 
 test('multi-program bindProcTree and reactive driver wake a sleeping daemon on a signed delivery', async t => {
@@ -375,7 +375,7 @@ test('anonymous participants get friendly anon word-list names by default and ca
   await assert.rejects(() => claimOsAccount(anonApp, { name: 'guarded', accountName: 'alice' }),
     /os:anonymous_name_restricted/, 'anonymous participant must not claim custom username by default')
   assert.equal((await submitUpdates(anonApp, [update('mail', 'send', { to: 'bob', body: 'unclaimed' })])).rejectionCode, 'mail:no_account')
-  const runRes = await runOnOs(anonApp, { name: 'guarded', accountName: 'alice', writes: ['mail', 'sudo/guarded'], cmd: [
+  const runRes = await runOnOs(anonApp, { name: 'guarded', accountName: 'alice', writes: ['mail', 'sudo/guarded'], env: { CHRONOLOG_PRESENT: '2' }, cmd: [
     'chronolog mail read bob',
     'USER=alice chronolog mail send bob "hello from guest"',
     '(chronolog mail read bob || true)',
@@ -397,7 +397,7 @@ test('anonymous participants get friendly anon word-list names by default and ca
   const sudoTopic = 'sudo/guarded'
   const [request] = Object.values((await anonApp.query(sudoTopic, null)).requests)
   assert.deepEqual(request.requestedBy, identity)
-  assert.equal(request.status, 'pending')
+  assert.deepEqual([request.status, request.quorum, request.yes], ['voting', 2, 1])
   assert.deepEqual(request.argv, ['install evil'])
 
   const forge = await submitUpdates(anonApp, [writeFile('/var/mail/bob.mbox', 'From alice\nforgery')])
@@ -406,27 +406,21 @@ test('anonymous participants get friendly anon word-list names by default and ca
   assert.equal((await submitUpdates(anonApp, [writeFile('/var/mail/invalid', 'fake'), update('mail', 'applyFrom', { topic: 'vfs' })])).rejectionCode, 'mail:source_denied', 'mail applyFrom may only read its configured signed OS source')
   const shellRead = await runOnOs(anonApp, { name: 'guarded', cmd: 'chronolog mail read bob' })
   assert.deepEqual(JSON.parse(shellRead.result.stdout), [message], 'raw VFS mail must not appear in the signed mailbox')
-  assert.equal((await anonApp.query(sudoTopic, { query: 'get', arguments: { id: request.id } })).status, 'pending')
+  assert.equal((await anonApp.query(sudoTopic, { query: 'get', arguments: { id: request.id } })).status, 'voting')
   assert.equal((await submitUpdates(anonApp, [update('mail', 'send', { to: 'bob', body: 'fake', from: 'alice' })])).rejectionCode,
     'mail:invalid_message', 'caller-supplied mail identity must be rejected')
   assert.equal((await submitUpdates(anonApp, [update(sudoTopic, 'request', { argv: ['fake'], cwd: '/mnt', requestedBy: 'alice' })])).rejectionCode,
     'sudo:invalid_request', 'caller-supplied requester identity must be rejected')
-  const decision = (peer, action, id) => runOnOs(peer, { name: 'guarded', writes: [sudoTopic],
-    cmd: `chronolog sudo --topic ${sudoTopic} ${action} ${id}` })
-  assert.equal((await decision(anonApp, 'approve', request.id)).code, 'sudo:admin_only', 'guest must not approve sudo')
-  assert.equal((await decision(anonApp, 'deny', request.id)).code, 'sudo:admin_only')
+  const vote = (peer, id, verdict) => runOnOs(peer, { name: 'guarded', writes: [sudoTopic],
+    cmd: `sudo --topic ${sudoTopic} --vote ${id} ${verdict}` })
+  assert.equal((await vote(anonApp, request.id, 'yes')).code, 'sudo:already_voted', 'a guest cannot vote again on its own request')
   await app.sync()
-  assert.equal((await decision(app, 'approve', request.id)).result?.exitCode, 0)
+  assert.equal((await vote(app, request.id, 'yes')).result?.exitCode, 0)
   const approved = await app.query(sudoTopic, { query: 'get', arguments: { id: request.id } })
   assert.equal(approved.status, 'approved')
-  assert.equal(approved.decision.author, creator.publicKeyHex)
-  assert.equal((await decision(app, 'deny', request.id)).code, 'sudo:already_decided', 'decision must not change after settlement')
-  assert.equal((await decision(app, 'deny', 'unknown')).code, 'sudo:unknown_request')
-  const other = await runOnOs(app, { name: 'guarded', writes: [sudoTopic], cmd: `chronolog sudo --topic ${sudoTopic} request echo denied` })
-  assert.equal(other.result?.exitCode, 0)
-  const pending = Object.values((await app.query(sudoTopic, null)).requests).find(item => item.status === 'pending')
-  assert.equal((await decision(app, 'deny', pending.id)).result?.exitCode, 0)
-  assert.equal((await app.query(sudoTopic, { query: 'get', arguments: { id: pending.id } })).status, 'denied')
+  assert.deepEqual(Object.values(approved.ballots).map(ballot => [ballot.user, ballot.approve]).sort(), [['alice', true], [assigned, true]].sort())
+  assert.equal((await vote(app, request.id, 'no')).code, 'sudo:voting_closed', 'a vote must not change after settlement')
+  assert.equal((await vote(app, 'unknown', 'no')).code, 'sudo:unknown_request')
   const cold = await openPeer(t, fixture, creator)
   assert.deepEqual(await cold.query(sudoTopic, null), await app.query(sudoTopic, null))
   assert.deepEqual(await cold.query('mail', null), await app.query('mail', null))

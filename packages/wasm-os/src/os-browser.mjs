@@ -56,7 +56,9 @@ export function osTopicConfig(descriptor, {
   claimedAccounts = false,
   anonymousNames = 'generated',
   maxFuel = DEFAULT_MAX_FUEL,
+  sudoTopic = null,
 } = {}) {
+  if (sudoTopic !== null && (typeof sudoTopic !== 'string' || sudoTopic === '')) throw new Error('OS_SUDO_TOPIC_INVALID')
   const normalizedOwners = normalizeOwnersConfig(owners, 'OS_OWNERS_INVALID')
   const anonMode = normalizeAnonymousNamesConfig(anonymousNames, 'OS_ANONYMOUS_NAMES_INVALID')
   return {
@@ -65,6 +67,7 @@ export function osTopicConfig(descriptor, {
     ...(normalizedOwners !== null ? { owners: normalizedOwners } : {}),
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
     ...(anonMode !== 'generated' ? { anonymousNames: anonMode } : {}),
+    ...(sudoTopic !== null ? { sudo: sudoTopic } : {}),
   }
 }
 
@@ -145,10 +148,15 @@ export async function bindOsVfs(app, { accountsTopic, drive = 'vfs', domain = 'o
   return drive
 }
 
-/** Bind opt-in mail and sudo ledgers against the same OS account namespace. */
+/**
+ * Bind the opt-in mail ledger and sudo vote against the same OS account namespace. `minQuorum`
+ * raises every sudo request's quorum to at least that many yes votes. For root runs, bind the OS
+ * topic with `sudoTopic` set to the same sudo topic.
+ */
 export async function bindOsServicesFromBytes(app, {
-  accountsTopic, domain = 'os', mail = 'mail', sudo = 'sudo', servicesSource, accountsSource, stagedTopicSource,
+  accountsTopic, domain = 'os', mail = 'mail', sudo = 'sudo', minQuorum = 1, servicesSource, accountsSource, stagedTopicSource,
 } = {}) {
+  if (!Number.isSafeInteger(minQuorum) || minQuorum < 1 || minQuorum > 64) throw new Error('OS_SUDO_MIN_QUORUM_INVALID')
   const topics = [['mail', mail], ['sudo', sudo]].filter(([, topic]) => topic !== null)
   if (!topics.length || new Set(topics.map(([, topic]) => topic)).size !== topics.length ||
       app.session.domainOfTopic(accountsTopic) !== domain || topics.some(([, topic]) =>
@@ -162,7 +170,8 @@ export async function bindOsServicesFromBytes(app, {
     exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'],
   }, 'public')
   for (const [exportName, topic] of topics) {
-    const bound = await app.session.bindTopic({ domain, topic, module, exportName, imports, config: { accountsTopic } })
+    const config = exportName === 'sudo' && minQuorum !== 1 ? { accountsTopic, minQuorum } : { accountsTopic }
+    const bound = await app.session.bindTopic({ domain, topic, module, exportName, imports, config })
     if (!bound.ok) throw new Error(`OS_SERVICE_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   }
   await app.sync()
@@ -194,13 +203,14 @@ export async function createOsFromBytes(app, {
   packages = null,
   exceptions,
   maxFuel, maxMemoryBytes,
+  sudoTopic = null,
 } = {}) {
   const topic = osTopic(name)
   const host = await installOsHostFromBytes(app.cas, {
     shellWasmBytes, osTopicSource, accountsSource, packages, exceptions, maxFuel, maxMemoryBytes,
   })
   return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
-    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel }) })
+    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic }) })
 }
 
 /** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists in `drive`. */
@@ -220,12 +230,15 @@ export async function claimOsAccount(app, { name, accountName, domain = 'os', dr
 }
 
 /**
- * Return `true` iff a simulated `os/<name>` run actually mutated VFS, staged writes, or accounts.
+ * Return `true` iff a simulated `os/<name>` run actually mutated VFS, staged writes, or accounts,
+ * or ran as root.
  */
 export function isOsRunModifying(simState, beforeState = null) {
   if (!simState || typeof simState !== 'object') return false
   if (Array.isArray(simState.driveOutput?.commands) && simState.driveOutput.commands.length > 0) return true
   if (simState.staged?.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
+  // A root run always commits: it consumes its sudo approval even when it changes nothing else.
+  if (typeof simState.results?.at?.(-1)?.sudo === 'string') return true
   const beforeAccounts = typeof beforeState?.count === 'number'
     ? beforeState.count
     : beforeState && typeof beforeState.accounts === 'object' && beforeState.accounts !== null
