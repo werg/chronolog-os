@@ -42,7 +42,7 @@ async function openPeer(t, { host, genesis }, identity = createLogIdentity(), de
 
 const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
 async function submitUpdates(app, updates) {
-  return (await app.submit({ domain: 'os', updates })).finalized()
+  return (await app.submit({ domain: 'os', updates })).materialized()
 }
 const writeFile = (path, text) => update('vfs', 'writeFile', { path, text })
 const readFile = (app, path) => app.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })
@@ -62,7 +62,7 @@ function countShellExecutions(t) {
 
 async function commandClaims(app, operationId) {
   const operation = await app.operations.get(operationId)
-  assert.equal((await operation.finalized()).outcome, 'accepted')
+  assert.equal((await operation.materialized()).outcome, 'accepted')
   const history = await app.exportHistory({ factIds: [operation.id] })
   assert.equal(history.facts.length, 1)
   return extractClaimAssertions(history.facts[0].fact)

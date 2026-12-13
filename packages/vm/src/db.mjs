@@ -115,9 +115,10 @@ export async function sqlExec(app, { topic = DEFAULT_SQL_TOPIC, statements, sql,
   if (dryRun) return { opId: null, dbRoot: sim.states?.[topic]?.dbRoot ?? null }
 
   const op = await app.submit({ updates })
-  await app.sync()
-  const mat = await op.finalized()
+  // Answer from this device's fold, like any optimistic write; finality is not waited for.
+  const mat = await op.materialized()
   if (mat.outcome !== 'accepted') throw sqlErrorFrom(mat.rejectionCode ?? 'rejected')
+  await app.sync()
   const state = await app.query(topic, null)
   return { opId: mat.opId ?? op.id, dbRoot: state?.dbRoot ?? null }
 }

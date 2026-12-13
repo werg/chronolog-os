@@ -40,7 +40,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
     const { operation } = await runOnOs(app, { name: 'dev', writes: ['db'], operationId, cmd,
       ephemeral: 'never', wait: false, attest })
     await app.sync()
-    return operation.finalized({ signal: AbortSignal.timeout(15_000) })
+    return operation.materialized()
   }
   const setup = await run('setup', [
     'echo pending > /mnt/status',
@@ -84,7 +84,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
       { topic, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'os/dev' } } },
     ] })
     await app.sync()
-    const result = await stale.finalized({ signal: AbortSignal.timeout(15_000) })
+    const result = await stale.materialized()
     assert.equal(result.outcome, 'rejected')
     assert.equal(result.rejectionCode, expected)
     assert.deepEqual(await snapshot(app), after)

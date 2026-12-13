@@ -19,14 +19,16 @@ export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
 
 /**
  * How long a write may take to reach the signers, and so how far it may be backdated: two
- * minutes, generous for flaky networks and short offline spells. A domain is final this long
- * after a write; a write arriving later than this is refused as `late` and must be resubmitted.
+ * minutes, generous for flaky networks and short offline spells. A write arriving later is
+ * refused as `late`, an ordinary rejection its author resubmits. OS operations never wait for
+ * finality; only an app that hooks into it (a registry claim) waits about this long.
  */
 export const OS_SETTLEMENT_WINDOW_MS = 120_000
 
 /**
  * Self-hosted or serverless settlement: the log's owner and admin devices anchor it (majority),
- * so no service is trusted. Finality waits while too few of them are online. `osSettlement`
+ * so no service is trusted. Nothing becomes final while too few of them are online, which only
+ * delays transactions that opt into finality (registry claims). `osSettlement`
  * falls back to it only when the host offers no anchor key.
  */
 export const OWNER_SETTLEMENT = Object.freeze({
@@ -42,7 +44,7 @@ export const OWNER_SETTLEMENT = Object.freeze({
  *
  * A host that offers an anchor key (`info.anchorKeyHex`, e.g. a Tendriller page service) is the
  * notary by default: it anchors alone, debounced (at most every 10 s, only when the log changed),
- * so finality never waits for the owner to be online. The log does not depend on it: its order
+ * so finality never depends on the owner being online. The log does not depend on it: its order
  * is authored, and with no host key this returns `OWNER_SETTLEMENT`. `overrides` adjusts the
  * window (tests use a short one).
  */
@@ -357,8 +359,9 @@ export async function runOnOs(app, {
   if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
   let rejectionCode = 'os:not_settled'
   if (attest === 'deferred') {
+    // A deferred intent folds here once the service has it back; that fold, not finality, answers.
     await app.sync()
-    const done = await op.finalized()
+    const done = await op.materialized()
     if (done.outcome !== 'accepted') rejectionCode = done.rejectionCode ?? 'os:refused'
   } else {
     const done = await op.materialized()

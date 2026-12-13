@@ -80,14 +80,40 @@ const sites = [
       ['signal?.throwIfAborted()\n  return { leftOnly', 'return { leftOnly', 'cancelled results must be discarded'],
       ['out.fuel > maxFuel - cost', 'false', 'aggregate fuel must be bounded'],
     ]],
-  ['tests/env-convergence.test.mjs', 'environment operations preserve complete mount records and require settlement',
+  ['tests/env-convergence.test.mjs', 'environment operations preserve complete mount records and require a signed write',
     'packages/wasm-os/src/converge.mjs', [
       ['if (done.conflictRecorded)', 'if (false)', 'a conflict fact must never acknowledge installation'],
-      ["if (typeof op.finalized !== 'function')", "if (false)", 'a preview must never acknowledge installation'],
+      ["if (typeof op.materialized !== 'function')", "if (false)", 'a preview must never acknowledge installation'],
     ]],
   ['tests/env-publish.test.mjs', 'a publish on owner-anchored settlement returns once final; a timed-out one resumes its own write',
     'packages/wasm-os/src/registry.mjs', [
       ['return await op.finalized({ signal: controller.signal })', 'return await op.materialized()', 'a publish must not report success before the log settles it'],
+    ]],
+  // Finality is an opt-in hook (registry claims); no OS operation may wait for it.
+  ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles',
+    'packages/wasm-os/src/converge.mjs', [
+      ['const done = await op.materialized()', 'const done = await op.finalized()', 'an install must not wait for finality'],
+    ]],
+  ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles', osBrowser, [
+    ['not finality, answers.\n    await app.sync()\n    const done = await op.materialized()', 'not finality, answers.\n    await app.sync()\n    const done = await op.finalized()', 'a deferred command must not wait for finality'],
+  ]],
+  ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles',
+    'packages/vm/src/db.mjs', [
+      ['const mat = await op.materialized()', 'const mat = await op.finalized()', 'a SQL write must not wait for finality'],
+    ]],
+  ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles', scheduler, [
+    ['not finality, answers.\n    await app.sync()\n    const done = await op.materialized()', 'not finality, answers.\n    await app.sync()\n    const done = await op.finalized()', 'a process step must not wait for finality'],
+  ]],
+  ['tests/env-proc-driver.test.mjs', 'a watch wakes on provisional state, without a final read', scheduler, [
+    ['const read = (target, input) => app.query(target, input)', 'const read = (target, input) => app.session.queryFinal(app.session.domainOfTopic(target), target, input).then(r => r.value)', 'a watch must not wait for a final read'],
+  ]],
+  ['tests/http.test.mjs', 'a delivery completes on a log that never settles; a refused delivery is sent again without a second fetch', 'packages/wasm-os/src/http.mjs', [
+    ['const result = await op.materialized()', 'const result = await op.finalized()', 'a delivery must not wait for finality'],
+    ['if (!row?.receipt) {', 'if (true) {', 'a refused delivery must not fetch again'],
+  ]],
+  ['tests/env-publish.test.mjs', 'a publish on owner-anchored settlement returns once final; a timed-out one resumes its own write',
+    'packages/wasm-os/src/registry.mjs', [
+      ['if (release) onPending(', 'if (false) onPending(', 'the claim must show as pending at once'],
     ]],
   ['tests/python-libs.test.mjs', 'putPythonLibrary locks loadable Wasm PIC members and rejects native wheels',
     'packages/wasm-os/src/python-libs.mjs', [
@@ -238,7 +264,8 @@ await verifyMutations({
   inputs: ['experiments/linux-reentry', 'packages/wasm-os/src',
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
-    'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
+    'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
+    'tests/helpers.mjs', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src'],
   sites,
-  expected: 104,
+  expected: 112,
 })

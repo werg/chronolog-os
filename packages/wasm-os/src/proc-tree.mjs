@@ -436,8 +436,9 @@ async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = n
   }
   const op = await app.submit({ domain, attest, updates, ...(operationId ? { operationId } : {}) })
   if (attest === 'deferred') {
+    // A deferred intent folds here once the service has it back; that fold, not finality, answers.
     await app.sync()
-    const done = await op.finalized()
+    const done = await op.materialized()
     if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', done.rejectionCode)
     return done
   }
@@ -746,12 +747,9 @@ export function createProcTreeDriver(app, {
 
   async function processWatches(topicsFilter) {
     if (typeof app.sync === 'function') await app.sync()
-    const read = async (target, input) => {
-      if (typeof app.session?.queryFinal !== 'function') return app.query(target, input)
-      const result = await app.session.queryFinal(app.session.domainOfTopic(target), target, input)
-      if (result.kind !== 'final') throw new Error('PROC_WATCH_NOT_FINAL')
-      return result.value
-    }
+    // Watches wake on this device's provisional state. The wake is a normal write fenced by the
+    // cursor it read, so a reorder that changes the observation is a refused wake and a rescan.
+    const read = (target, input) => app.query(target, input)
     const procs = (await read(topic, { query: 'list', arguments: {} }))?.procs ?? {}
     for (const w of watches) {
       if (!w?.pid || !w?.topic) continue

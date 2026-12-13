@@ -51,13 +51,16 @@ const res = await runOnOs(app, {
 console.log(res.result.stdout)
 ```
 
-Create the log's OS domain with `settlement: osSettlement(host.info())` (exported here and
-from `/browser`). A host with an anchor key (a Tendriller page service) is the notary, so
-finality never waits for the owner; without one the owner and admin devices anchor it
-(`OWNER_SETTLEMENT`). Either way the window is 2 minutes: installs, deferred commands and
-registry claims are final about 2 minutes after the write instead of Chronolog's default 10,
-and a write that reaches the signers later than that is refused as `late`. See
-[order and settlement](../../docs/ARCHITECTURE.md#order-and-settlement).
+Every OS operation (installs, commands, SQL writes, process steps, watches, HTTP
+deliveries) acts on this device's fold at once, like any optimistic app; a write the log
+later refuses is an ordinary rejection. Finality is an opt-in hook (`op.finalized()`,
+`whenFinal`, `factStatus`, `queryFinal`) for a transaction that needs global agreement. The
+package uses it only for registry `name@version` claims, which show as pending at once. Create
+the log's OS domain with `settlement: osSettlement(host.info())` (exported here and from
+`/browser`): a host with an anchor key (a Tendriller page service) is the notary; without one
+the owner and admin devices anchor (`OWNER_SETTLEMENT`). Either way a write may reach the
+signers up to 2 minutes late. See
+[order and finality](../../docs/ARCHITECTURE.md#order-and-finality).
 
 ## Signed mail, root by consensus and process commands
 
@@ -123,8 +126,8 @@ Set either service topic to `null` to omit it. The CLI accepts
   same-fact `applyFrom` adapter. Declare `writes: ['procs']` for shell `proc send`
   and `proc signal`. The component applies deliveries/signals as the original
   signer and enforces the process's permissions. `writers` requires a member
-  writer; use `anyone` if the process should accept guest input. Stage and
-  settle the proc fact before the driver steps it. `busDir`, `allowBusSignals`
+  writer; use `anyone` if the process should accept guest input. Stage the
+  proc fact and let it fold before the driver steps it. `busDir`, `allowBusSignals`
   and `canRelayBusAction` were removed; VFS files do not enqueue messages or
   send signals. Explicit driver `watches` still work.
 

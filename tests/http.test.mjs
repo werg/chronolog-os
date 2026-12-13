@@ -14,7 +14,7 @@ import {
   createEgressGateway, httpRequestDigest, memoryHttpJournal, readHttpBody, releaseHttpRequest,
   tendrillerRelay, verifyHttpResponseFile,
 } from '../packages/wasm-os/src/http.mjs'
-import { quickSettlement } from './helpers.mjs'
+import { neverAnchors, promptly, quickSettlement } from './helpers.mjs'
 
 const requests = {
   get: { format: 'chronolog-http/v2', id: 'news', url: 'https://api.example.org/v2/list', method: 'GET' },
@@ -42,11 +42,11 @@ function httpGuest(request) {
   return bytes
 }
 
-async function setup(t) {
+async function setup(t, { settlement = null } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
   const bob = createLogIdentity({ accountId: 'bob' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
+  const genesis = await createLog(host, { settlement: settlement ?? quickSettlement(host),
     creator: alice,
     domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
@@ -138,6 +138,28 @@ test('an approved request resumes the owner\'s process with a receipt every repl
   assert.equal(fetchFn.calls.length, 1)
 })
 
+test('a delivery completes on a log that never settles; a refused delivery is sent again without a second fetch', { timeout: 180000 }, async t => {
+  const { app, spawn, get } = await setup(t, { settlement: neverAnchors() })
+  await spawn(app, 'reader', 'get')
+  const fetchFn = fetchStub(() => new Response('ok', { headers: { 'content-type': 'text/plain' } }))
+  const journal = memoryHttpJournal()
+  // The first delivery is refused (as a late write would be): the receipt stays in the journal
+  const errors = []
+  app.submit = async () => { throw new Error('HTTP_REFUSED:late') }
+  await run(createEgressGateway(app, { owner: 'alice', watchFiles: false, fetchFn, journal,
+    approve: async () => 'origin', onError: error => errors.push(error.message) }))
+  delete app.submit
+  assert.deepEqual(errors, ['HTTP_REFUSED:late'])
+  assert.equal((await get('reader')).status, 'waiting')
+  // The next delivery takes the journaled response; the owner's device acts on its provisional fold
+  const gateway = createEgressGateway(app, { owner: 'alice', watchFiles: false, fetchFn, journal, approve: async () => 'origin' })
+  await promptly(run(gateway), 'a delivery must not wait for finality')
+  assert.equal(fetchFn.calls.length, 1, 'a refused delivery must not fetch again')
+  const done = await get('reader')
+  assert.equal(done.status, 'exited')
+  assert.equal(JSON.parse(done.stdout).base64, 'b2s=')
+})
+
 test('a denial ends the wait with an error receipt and makes no request', { timeout: 180000 }, async t => {
   const { app, spawn, get } = await setup(t)
   await spawn(app, 'reader', 'get')
@@ -220,7 +242,7 @@ test('a staged request file is released only for the device that wrote it', { ti
   const stage = async (who, request) => {
     const op = await who.write('vfs', 'writeFile', { command: 'writeFile', arguments: { path: '/.chronolog/requests/' + request.id + '.json', text: JSON.stringify(request) } })
     await who.sync()
-    assert.equal((await op.finalized()).outcome, 'accepted')
+    assert.equal((await op.materialized()).outcome, 'accepted')
   }
   await stage(app, requests.get)
   await stage(other, requests.closed)

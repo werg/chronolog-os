@@ -114,26 +114,39 @@ When multiple people or agents share a single `os/<name>` or heavy RV64 `vm/<nam
 
 Pass **`attest: 'deferred'`** (and `wait: false` when queueing interactively):
 1. **Instant Intent Enqueue (~1–2 ms):** `LogApplicationSession.submit({ updates, attest: 'deferred' })` signs and persists the command intent straight into the outbox without running `#attestDerivations` preflight or blocking on a provisional local fold, kicking sync to peers and the service immediately.
-2. **Global-Order Execution (Zero Wasted Speculation):** Concurrent users' commands fold in authored order (`(authorTime, factId)`), wherever they arrive. The fastest executor (a native Cranelift-jetted worker/agent or the submitter's own background `syncWithHost()`) executes each command **once** against its true settled predecessor state and publishes the standalone execution claim via `publishAttestations()` (also supported for signed-in guests scoped strictly to their own settled `factId`).
+2. **Global-Order Execution (Zero Wasted Speculation):** Concurrent users' commands fold in authored order (`(authorTime, factId)`), wherever they arrive. The fastest executor (a native Cranelift-jetted worker/agent or the submitter's own background `syncWithHost()`) executes each command **once** against its predecessors in that order, as soon as the service has the intent back (not when it is final), and publishes the standalone execution claim via `publishAttestations()` (also supported for signed-in guests scoped strictly to their own `factId`).
 3. **Zero-Exec Convergence:** Every trusting / `claims-only` tab ingests the deferred claim and converges with zero local computation. When offline, `attest: 'deferred'` transparently falls back to normal local folding.
 
 Use `attest: 'deferred'` by default for interactive multi-user shared machines (`commons` mode in Tendriller's Commons demo, shared RV64 VMs); keep `attest: true` for single-writer batch workflows or offline-first atomic commits that must carry inline claims inside one fact.
 
 
-### Order and settlement
+### Order and finality
 
-No service orders or finalizes an OS log. Every replica folds the domain in authored order, and a domain is final through the cut that its settlement signers' anchor statements seal (Chronolog's `docs/FINALITY.md`). OS code waits for finality only where agreement matters: `applyEnv`, deferred commands (`attest: 'deferred'`), proc-tree deliveries from the HTTP gateway, registry claims on `name@version` (bounded by `settleTimeoutMs`) and process watches, which read the final state with `queryFinal`. Commands, shell runs and reads of a device's own results use its local fold.
+No service orders an OS log. Every replica folds a domain in authored order (`(authorTime, factId)`), and every OS operation acts on this device's fold as soon as the write is folded: installs (`applyEnv`), shell and deferred commands, SQL writes, process steps, timers and watches, HTTP gateway deliveries, previews and env or lock reads. The OS behaves like any optimistic app. A write the log later refuses (one that reached the settlement signers after the window is refused `late`) is an ordinary rejection: the next read or `op.inspect()` shows it, the UI reports it, and the author resubmits under a new author time. The HTTP gateway keeps the response in its journal under the request's intent, so a refused or moved delivery is sent again without a second fetch.
 
-Create a log (or a domain) that hosts an OS with `settlement: osSettlement(host.info())` (`@chronolog/wasm-os` or `/browser`):
+Finality is a separate feature that an app hooks into for the few transactions that need global agreement. The hooks are Chronolog's: `op.finalized()`, `app.whenFinal(domain)`, `session.factStatus(domain, factId)` and `session.queryFinal(...)`, which reads only the final prefix (effect release uses it). No OS operation calls them by default.
+
+The OS uses the hook for one transaction: claiming a registry release. A release claims `name@version` for every replica and for installers outside the log, and another publisher's concurrent claim can come first in authored order. A claim reported as published before it is final could be withdrawn after someone pinned it. So `publishRegistryPackage` shows the claim at once, as pending, and returns only when it is final. The Core locks signed from those releases are exported the same way:
+
+```js
+// Genuine transaction: a registry name claim others will pin. Not a pattern for ordinary writes.
+const op = await app.submit({ domain: 'registry', operationId, updates: [publish], content: [pkgHash] })
+const local = await op.materialized()            // this device's fold: show the claim now
+if (local.outcome !== 'accepted') throw new Error('REGISTRY_PUBLISH_REFUSED:' + local.rejectionCode)
+onPending({ name, version, status: 'pending' })
+const final = await op.finalized({ signal })     // global agreement, bounded by settleTimeoutMs
+```
+
+Who signs the anchor statements that make a cut final is the domain's settlement policy. Create a log (or a domain) that hosts an OS with `settlement: osSettlement(host.info())` (`@chronolog/wasm-os` or `/browser`):
 
 | Host | Policy | Meaning |
 | --- | --- | --- |
-| Offers an anchor key (`info.anchorKeyHex`, e.g. a Tendriller page service) | `notaryPolicy(anchorKeyHex)`, window 2 min, statements at most every 10 s | The host's time notary is trusted for finality. It anchors alone, only when the log changed, so finality never waits for the owner to be online |
-| No anchor key (self-hosted, serverless) | `OWNER_SETTLEMENT`: owner and admin devices, majority, window 2 min, every 10 s | No service is trusted. Finality waits while too few admin devices are online |
+| Offers an anchor key (`info.anchorKeyHex`, e.g. a Tendriller page service) | `notaryPolicy(anchorKeyHex)`, window 2 min, statements at most every 10 s | The host's time notary is trusted for finality. It anchors alone, only when the log changed, so a registry claim never waits for the owner to be online |
+| No anchor key (self-hosted, serverless) | `OWNER_SETTLEMENT`: owner and admin devices, majority, window 2 min, every 10 s | No service is trusted. A registry claim stays pending while too few admin devices are online |
 
-The log never depends on the notary: order is authored, and a log created with `OWNER_SETTLEMENT` runs with no service at all. The window (`OS_SETTLEMENT_WINDOW_MS`, 2 minutes) is generous for flaky networks and short offline spells: a write that reaches the signers within it is accepted, a later one is refused as `late` and its author can resubmit it under a new author time. The window is also the finality lag, so installs, deferred commands, gateway deliveries and registry claims (`settleTimeoutMs`, default 5 minutes) finish about 2 minutes after the write, and watches see changes that late. It also bounds backdating: a sudo vote (120 s period) can be dated at most one window before it reached the notary. Chronolog's own default (owners and admins, 10 minutes) would make each of those waits take ten minutes.
+The log never depends on the notary: order is authored, every OS operation runs without finality, and a log created with `OWNER_SETTLEMENT` runs with no service at all. The window (`OS_SETTLEMENT_WINDOW_MS`, 2 minutes) is how late a write may reach the signers and still be accepted, generous for flaky networks and short offline spells. It also bounds backdating: a sudo vote (120 s period) can be dated at most one window before it reached the notary. Chronolog's own default is 10 minutes.
 
-The trial registry in `packages/core/release.mjs` and the OS scripts use `osSettlement` with their in-process service. Tests use a 2.5 s window anchored by that service (`tests/helpers.mjs`). `tests/env-publish.test.mjs` checks both policies: a hosted log finalizes with the owner's device closed, and an owner-anchored log finalizes from the owner's own statements.
+The trial registry in `packages/core/release.mjs` and the OS scripts use `osSettlement` with their in-process service. Tests use a 2.5 s window anchored by that service (`tests/helpers.mjs`). `tests/optimistic-os.test.mjs` runs installs, deferred commands, SQL writes and process steps on a log whose only signer never anchors, and the HTTP and driver tests do the same for gateway deliveries and watches; mutations that reintroduce a finality wait fail them. `tests/env-publish.test.mjs` checks the registry claim under both policies.
 
 ---
 

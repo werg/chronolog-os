@@ -163,7 +163,7 @@ async function openRoom(t) {
 }
 
 async function settle(app, updates, operationId = `op.${globalThis.crypto.randomUUID()}`) {
-  const done = await (await app.submit({ domain: 'os', operationId, updates, attest: true })).finalized()
+  const done = await (await app.submit({ domain: 'os', operationId, updates, attest: true })).materialized()
   await app.sync()
   return done.outcome === 'accepted' ? 'accepted' : done.rejectionCode
 }
@@ -258,7 +258,10 @@ test('a denied or expired request never runs as root, and shell votes are signed
 
   // A request cannot be backdated past its vote period: that window has closed, so the
   // session refuses the write as `late` and no replica ever folds it (the reducer's own
-  // deadline rule is checked at exact times above).
+  // deadline rule is checked at exact times above). Commands never wait for finality, so the
+  // test waits here, once, until bob's device has seen an anchor past that window; a device
+  // that has not yet would fold the write provisionally and then show the same `late` refusal.
+  await bob.whenFinal('os', { signal: AbortSignal.timeout(60_000) })
   const now = admin.session.nowMs()
   const backdated = await runOnOs(bob, { name: 'dev', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' }, cmd: 'sudo whoami',
     authorTimeMs: now - SUDO_VOTE_MS - 1000 })

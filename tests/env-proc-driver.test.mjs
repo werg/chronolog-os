@@ -136,3 +136,27 @@ test('a reopened watch cursor retains a missed change and a lost reply enqueues 
   await driver().tick()
   assert.equal(seen.length, 2, 'a new process incarnation establishes a new baseline')
 })
+
+test('a watch wakes on provisional state, without a final read', async () => {
+  const proc = { pid: 'indexer', incarnation: 'process-a', stateRoot: 'before', status: 'waiting' }
+  const wakes = []
+  const app = {
+    async sync() {},
+    session: {
+      domainOfTopic: () => 'os',
+      // Nothing on this log is final yet; an OS watch must not need it to be
+      queryFinal: async () => assert.fail('a watch must not wait for a final read'),
+    },
+    async query(topic, input) {
+      if (topic === 'vfs') return { provisional: true }
+      if (input.query === 'watchCursor') return null
+      return { procs: { indexer: proc } }
+    },
+    async submit({ updates: [{ input }] }) {
+      wakes.push(input.arguments.digest)
+      return { materialized: async () => ({ outcome: 'accepted' }) }
+    },
+  }
+  await createProcTreeDriver(app, { watches: [{ topic: 'vfs', pid: 'indexer' }] }).tick()
+  assert.equal(wakes.length, 1, 'a provisional change must wake the watch at once')
+})

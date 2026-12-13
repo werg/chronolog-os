@@ -131,10 +131,12 @@ export const REGISTRY_SETTLE_TIMEOUT_MS = 300_000
  * Publish a `wasi-proc-v3` Wasm tool package (`chronolog-pkg/v1`, with optional `libFiles` / `libRoot`
  * and `env`) into a signed `chronolog/registry` channel log in ONE fact.
  *
- * A release claims name@version for every replica, and a concurrent claim by another publisher
- * can win, so this waits until the log settles the write (`finalized()`, at most
- * `settleTimeoutMs`) and reports its settled outcome. The release is then read back from this
- * replica's fold, which holds the settled write.
+ * This is the OS's one genuine transaction on finality. A release claims name@version for every
+ * replica and for installers outside this log, and a concurrent claim by another publisher can
+ * win the authored order, so a provisional "published" could be withdrawn after others pinned it.
+ * The claim is shown at once: `onPending(release)` gets this replica's provisional release as
+ * soon as the write folds here (`status: 'pending'`). Only the publish result waits for the
+ * log's finality hook (`finalized()`, at most `settleTimeoutMs`) and reports the settled outcome.
  */
 export async function publishRegistryPackage(app, {
   topic = 'packages',
@@ -151,6 +153,7 @@ export async function publishRegistryPackage(app, {
   description = '',
   schema = null,
   settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS,
+  onPending = null,
 } = {}) {
   let resolvedPkgRef = pkgRef
   if (resolvedPkgRef === null) {
@@ -190,6 +193,7 @@ export async function publishRegistryPackage(app, {
     }],
     content: [pkgHash],
   })
+  await pendingClaim(app, op, { topic, name, version, onPending })
   await app.sync()
   const done = await settled(op, settleTimeoutMs, `REGISTRY_PUBLISH_NOT_SETTLED:${name}@${version}`)
   if (done.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${done.rejectionCode ?? 'refused'}`)
@@ -202,6 +206,15 @@ export async function publishRegistryPackage(app, {
     ref: resolved.pkgRef,
     publisherKey: resolved.publisher,
   }
+}
+
+/** Show this device's claim as pending once it folds here; a claim refused already fails now. */
+async function pendingClaim(app, op, { topic, name, version, onPending }) {
+  const local = await op.materialized()
+  if (local.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${local.rejectionCode ?? 'refused'}`)
+  if (typeof onPending !== 'function') return
+  const release = await localRelease(app, { topic, name, version })
+  if (release) onPending({ ...release, ref: release.pkgRef, publisherKey: release.publisher, status: 'pending' })
 }
 
 /**
@@ -236,9 +249,10 @@ export function publishOperationId({ topic, name, version, pkgRef }) {
  * settle yet (an interrupted run): wait for it, as a new publish would. A release published from
  * elsewhere has no local operation and is taken as found.
  */
-export async function settleOwnRelease(app, { topic, name, version, pkgRef, settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS }) {
+export async function settleOwnRelease(app, { topic, name, version, pkgRef, settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS, onPending = null }) {
   const op = await app.operations?.get(publishOperationId({ topic, name, version, pkgRef }))
   if (!op) return
+  await pendingClaim(app, op, { topic, name, version, onPending })
   const done = await settled(op, settleTimeoutMs, `REGISTRY_PUBLISH_NOT_SETTLED:${name}@${version}`)
   if (done.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${done.rejectionCode ?? 'refused'}`)
 }
@@ -253,7 +267,7 @@ async function localRelease(app, { topic, name, version }) {
 }
 
 /** Publish a checked-in starter only if its locally reconstructed graph matches the reviewed lock. */
-export async function publishLockedStarter(app, { lock, name, topic = 'packages', settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS }) {
+export async function publishLockedStarter(app, { lock, name, topic = 'packages', settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS, onPending = null }) {
   const item = lock?.packages && Object.hasOwn(lock.packages, name) && lock.packages[name]
   if (typeof name !== 'string' || lock?.format !== 'chronolog-env-lock/v1' || lock.runtime !== 'wasm-os' ||
       typeof item?.source !== 'string' || !item.source.startsWith('starter:')) {
@@ -268,14 +282,14 @@ export async function publishLockedStarter(app, { lock, name, topic = 'packages'
   const domain = app.session.domainOfTopic(topic)
   await app.sync()
   // An existing release, settled or still provisional (an earlier run's own publish), is checked
-  // rather than claimed twice; a new publish waits for settlement
+  // rather than claimed twice; a new claim shows as pending at once and waits for settlement
   const existing = await localRelease(app, { topic, name, version })
   if (existing) {
     if (existing.pkgRef !== ref || existing.runtime !== 'wasi-proc-v3' || existing.publisher !== app.publicKeyHex ||
         existing.drvRef != null || existing.describeSchema != null) throw new Error('REGISTRY_VERSION_CONFLICT:' + name)
-    await settleOwnRelease(app, { topic, name, version, pkgRef: ref, settleTimeoutMs })
+    await settleOwnRelease(app, { topic, name, version, pkgRef: ref, settleTimeoutMs, onPending })
   } else {
-    await publishRegistryPackage(app, { topic, domain, name, version, pkgRef: ref, description, settleTimeoutMs })
+    await publishRegistryPackage(app, { topic, domain, name, version, pkgRef: ref, description, settleTimeoutMs, onPending })
   }
   return { logId: app.logId, topic, name, version, ref, publisher: app.publicKeyHex, changed: !existing }
 }
