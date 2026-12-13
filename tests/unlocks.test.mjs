@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT
-// End-to-End Verification for Chronolog-Native Unlocks 1, 2, 4, 5 + Structured cwd:
+// End-to-End Verification for Chronolog-Native Unlocks 1, 2, 4 + Structured cwd:
 //   - Structured `cwd` emitted directly from chronolog-shell.wasm (zero WRAP hack!)
 //   - Unlock 1: Fork the Entire Computer (`forkComputer`) across VFS + SQL + Git + suspended proc-tree
 //   - Unlock 2: Sleep-at-Zero-Cost Resident Daemons & Reactive Agent Loops (`createProcTreeDriver`)
 //   - Unlock 4: 1-Fact CAS Package Registry Logs + Cross-Log Pure Build Cache (`registry.mjs`)
-//   - Unlock 5: Zero-Trust Compute Offloading (`createComputeExecutor`) with 0-Wasm claims-only client
-//               AND cryptographic dishonest-claim detection (`derivationEvidence` / `verifyClaimed`)
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -44,7 +42,6 @@ import {
   installFromRegistry,
   publishRegistryPackage,
 } from '../packages/wasm-os/src/registry.mjs'
-import { createComputeExecutor } from '../packages/wasm-os/src/offload.mjs'
 
 function wasmFromWat(wat) {
   const m = binaryen.parseText(wat)
@@ -466,136 +463,5 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
     }
   } finally {
     await Promise.all([regApp.close(), logA.close(), logB.close()])
-  }
-})
-
-test('Unlock 5: zero-trust compute offloading (0-Wasm claims-only client + createComputeExecutor + dishonest claim detection)', {
-  skip: !existsSync(SHELL_WASM_PATH) && 'run npm run build:wasm-os first',
-  timeout: 60_000,
-}, async () => {
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const executorId = createLogIdentity({ accountId: 'executor' })
-  const clientId = createLogIdentity({ accountId: 'phone-client' })
-  const rogueId = createLogIdentity({ accountId: 'rogue' })
-
-  const genesis = await createLog(host, {
-    creator: executorId,
-    domains: [{
-      domain: 'os',
-      label: 'public',
-      isDefaultDomain: true,
-      topics: ['vfs', 'os/shared'],
-      order: 'arrival',
-    }],
-  })
-  const executorApp = await LogApplicationSession.open({
-    genesis,
-    identity: executorId,
-    host,
-    store: new MemoryBytesStore(),
-    syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: 'deferred' },
-  })
-  await executorApp.sync()
-  await admitPrincipal(host, genesis.logId, { admitter: executorId, principalHex: clientId.publicKeyHex, accountId: 'phone-client', role: 'writer' })
-  await admitPrincipal(host, genesis.logId, { admitter: executorId, principalHex: rogueId.publicKeyHex, accountId: 'rogue', role: 'writer' })
-  await executorApp.sync()
-
-  const std = await seedStandardModules(executorApp.cas)
-  assert.equal((await executorApp.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
-  await executorApp.sync()
-  const { shellRef } = await createOs(executorApp, { name: 'shared', domain: 'os', drive: 'vfs' })
-  const shellHash = parseCasRef(shellRef)
-
-  // Lightweight client: `claims-only`, NEVER fetches or executes chronolog-shell.wasm!
-  const clientApp = await LogApplicationSession.open({
-    genesis,
-    identity: clientId,
-    host,
-    store: new MemoryBytesStore(),
-    syncIntervalMs: 0,
-    derive: {
-      policy: { mode: 'claims-only', trustedSigners: new Set([executorId.publicKeyHex]), threshold: 1 },
-      attest: false,
-    },
-  })
-
-  // Verifier peer: trusts claims initially, then runs `verifyClaimed()` to spot-check honesty!
-  const verifierApp = await LogApplicationSession.open({
-    genesis,
-    identity: rogueId,
-    host,
-    store: new MemoryBytesStore(),
-    syncIntervalMs: 0,
-    derive: {
-      policy: { mode: 'trust', trustedSigners: new Set([executorId.publicKeyHex]), threshold: 1 },
-      attest: false,
-    },
-  })
-
-  try {
-    await clientApp.sync()
-    // Prove lightweight client NEVER fetched chronolog-shell.wasm at join!
-    assert.equal(await clientApp.cas.get(shellHash, 'public'), null, 'claims-only client must not fetch shell Wasm on join')
-
-    const OrigInstance = WebAssembly.Instance
-    let wasmInstancesOnClient = 0
-    const countWasm = async (fn) => {
-      WebAssembly.Instance = new Proxy(OrigInstance, {
-        construct(target, args, newTarget) {
-          wasmInstancesOnClient++
-          return Reflect.construct(target, args, newTarget)
-        },
-      })
-      try { return await fn() } finally { WebAssembly.Instance = OrigInstance }
-    }
-
-    // 1. Client enqueues a modifying command with attest:'deferred', wait:false -> ~2 ms, ZERO local Wasm execution!
-    const t0 = performance.now()
-    const queued = await countWasm(async () => {
-      const q = await runOnOs(clientApp, {
-        name: 'shared',
-        cmd: 'echo "computed-remotely" > /mnt/remote.txt && cat /mnt/remote.txt',
-        ephemeral: 'never',
-        attest: 'deferred',
-        wait: false,
-      })
-      await clientApp.sync()
-      return q
-    })
-    const enqueueMs = performance.now() - t0
-    assert.equal(queued.queued, true)
-    assert.ok(enqueueMs < 500, `Expected instant client enqueue, got ${enqueueMs.toFixed(1)}ms`)
-    assert.equal(wasmInstancesOnClient, 0, 'claims-only client must NEVER instantiate Wasm on submit')
-
-    // 2. Compute Executor pulls, folds once in global order, and publishes signed execution claim!
-    const executor = createComputeExecutor(executorApp)
-    const tick = await executor.tick()
-    assert.ok(tick.published >= 1, `Expected executor to publish >= 1 claim, got ${tick.published}`)
-
-    // 3. Lightweight `claims-only` client syncs and converges with ZERO local Wasm execution!
-    await countWasm(() => clientApp.sync())
-    const settled = await osResult(clientApp, { name: 'shared', operationId: queued.operationId })
-    assert.equal(settled?.result?.exitCode, 0)
-    assert.equal(settled?.result?.stdout, 'computed-remotely\n')
-    assert.equal(wasmInstancesOnClient, 0, 'claims-only client converged with ZERO local Wasm executions!')
-
-    // 4. Lightweight client is provisional (never ran locally), whereas Verifier calling `queryFinal`
-    //    independently re-executes the derivation via `verifyClaimed()`, confirms the executor's claim
-    //    is 100% honest, and records zero overturns in `derivationEvidence`!
-    const clientFinal = await clientApp.session.queryFinal('os', 'os/shared', { query: 'result', operationId: queued.operationId })
-    assert.equal(clientFinal.kind, 'pending')
-    assert.equal(clientFinal.reason, 'unverified-claims')
-
-    await verifierApp.sync()
-    // Even the verifier didn't download chronolog-shell.wasm until it explicitly decides to audit!
-    assert.equal(await verifierApp.cas.get(shellHash, 'public'), null, 'trusting verifier skips Wasm download until audit')
-    await verifierApp.session.fetchContent([shellHash])
-    const verified = await verifierApp.session.queryFinal('os', 'os/shared', { query: 'result', operationId: queued.operationId })
-    assert.equal(verified.kind, 'final', 'verifier should confirm executor claim by independent re-execution')
-    assert.equal(verified.value?.result?.stdout, 'computed-remotely\n')
-    assert.deepEqual(verifierApp.session.derivationEvidence, [], 'honest executor claim must produce zero overturn evidence')
-  } finally {
-    await Promise.all([executorApp.close(), clientApp.close(), verifierApp.close()])
   }
 })

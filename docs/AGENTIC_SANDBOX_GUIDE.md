@@ -322,7 +322,7 @@ request before calling `readHttpBody(app, receipt)`. See the
 [public](../tests/http.test.mjs) and [encrypted](../tests/http-private.test.mjs)
 integration tests.
 
-## Run resident processes and deferred workers
+## Run resident processes
 
 Use the [process helpers](../packages/wasm-os/src/proc-tree.mjs) to bind
 an Asyncify program. Pass `capabilities` such as
@@ -331,30 +331,6 @@ when spawning a PID. A guest can yield through
 `chronolog_proc.await_http` and consume the signed receipt through
 `read_last_out`. Delivery checks the incarnation, checkpoint and consumed
 step before resuming. The host's next deadline drives scheduled wakeups.
-
-The [offload module](../packages/wasm-os/src/offload.mjs) supports both
-a long-lived session and an on-demand worker pool. Provision each public
-log with a host, genesis and identity authorized to issue claims. Pass only
-the log ID from the queue. Use a durable store per target if repeated
-cold sync costs matter.
-
-```js
-import { createComputePool } from '@chronolog/wasm-os/offload'
-const pool = createComputePool({ targets, concurrency: 4, auditMode: true })
-try {
-  const results = await Promise.all(logIds.map(id => pool.wake(id)))
-  for (const result of results) await operator.reviewStatus(result)
-} finally {
-  await pool.close()
-}
-```
-
-Each worker closes after its sync. The caller owns queue acknowledgements
-and retries. Check status and derivation evidence before acknowledging.
-The pool coalesces duplicate wakes per log and never accepts a signing
-identity from a message. It runs on public logs only. See the
-[optional native engine](../packages/wasi-jet/README.md) for differential
-audit configuration.
 
 ## Rebuild the checked-in tools
 

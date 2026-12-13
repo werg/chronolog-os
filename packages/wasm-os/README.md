@@ -141,13 +141,12 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost Asyncify resident daemons |
 | `@chronolog/wasm-os/http` | Effect-mediated allowlisted HTTPS egress & secret projection |
 | `@chronolog/wasm-os/jets` | Zero-config `enableAutoJets()` & `createAutoJetRegistry()` |
-| `@chronolog/wasm-os/offload` | Non-blocking `attest: 'deferred'` zero-trust compute offloading |
 | `@chronolog/wasm-os/core` | Sign, verify and resolve trusted Core preset locks |
 | `@chronolog/wasm-os/install-built` | Install digest-approved WASI commands from a public drive |
 | `@chronolog/wasm-os/preview` | Verify staged branch outputs and construct a preview tree |
 
 See the [sandbox guide](../../docs/AGENTIC_SANDBOX_GUIDE.md) for CPython,
-mediated HTTP, preview publication and compute pools. The [specialty
+mediated HTTP and preview publication. The [specialty
 toolchains](../specialty/README.md) are built separately.
 
 ## CLI
