@@ -1,6 +1,12 @@
 import { fail } from './common.mjs'
 
 const WASI = 'wasi-proc-v3'
+/** Package runtime (registry `runtime`) -> execution backend. */
+export const RUNTIME_BACKENDS = Object.freeze({ 'wasi-proc-v3': WASI, 'linux-rv64-static': 'linux-rv64' })
+export function backendForRuntime(runtime) {
+  if (!Object.hasOwn(RUNTIME_BACKENDS, runtime)) throw new Error(`RUNTIME_UNSUPPORTED:${runtime}`)
+  return RUNTIME_BACKENDS[runtime]
+}
 export function executionPolicy(value = 'auto') {
   if (!['auto', 'wasm-only', 'linux-rv64', 'linux-arm64'].includes(value)) fail('EINVAL')
   return value
