@@ -65,7 +65,7 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
     (import "wasi_ext" "munmap" (func $unmap (param i32 i32) (result i32)))
     (memory (export "memory") 1)
     (func (export "_start") (drop (call $unmap (i32.const 0) (i32.const 0))) (call $exit (i32.const 0))))`, 'munmap.wasm')
-  await assert.rejects(installOsPackageFromVfs(app, { ...munmap, pkgName: 'munmap' }), /OS_BUILD_ABI_INVALID/, 'wasi_ext.munmap')
+  await assert.rejects(installOsPackageFromVfs(app, { ...munmap, pkgName: 'munmap' }), /OS_BUILD_ABI_INVALID/, 'only the POSIX process imports are admitted: wasi_ext.munmap')
   const ids = await stage(guest('wasi_ext', 'proc_ids'), 'ids.wasm')
   await installOsPackageFromVfs(app, { ...ids, pkgName: 'ids' })
   const own = await runOnOs(app, { name, cmd: 'ids' })
