@@ -1,0 +1,170 @@
+/* SPDX-License-Identifier: MIT */
+/* Descriptors and process identity over wasi_ext: pipe, dup, getpid, the child table. */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <string.h>
+#include <unistd.h>
+#include <wasi/api.h>
+#include "internal.h"
+
+#define MAX_FDS 1024
+#define MAX_CHILDREN 128
+
+static unsigned char cloexec[MAX_FDS / 8];
+static int children[MAX_CHILDREN];
+static int child_count;
+
+void __chronolog_cloexec_set(int fd, int on) {
+  if (fd < 0 || fd >= MAX_FDS) return;
+  if (on) cloexec[fd / 8] |= 1u << (fd % 8);
+  else cloexec[fd / 8] &= ~(1u << (fd % 8));
+}
+
+int __chronolog_cloexec_get(int fd) {
+  return fd >= 0 && fd < MAX_FDS && (cloexec[fd / 8] >> (fd % 8)) & 1;
+}
+
+void __chronolog_child_add(int pid) {
+  if (child_count < MAX_CHILDREN) children[child_count++] = pid;
+}
+
+int __chronolog_child_known(int pid) {
+  for (int i = 0; i < child_count; i++) if (children[i] == pid) return 1;
+  return 0;
+}
+
+int __chronolog_child_take(int pid) {
+  for (int i = 0; i < child_count; i++) {
+    if (pid > 0 && children[i] != pid) continue;
+    int found = children[i];
+    memmove(children + i, children + i + 1, (size_t)(child_count - i - 1) * sizeof *children);
+    child_count--;
+    return found;
+  }
+  return 0;
+}
+
+static int fail(int error) {
+  errno = error;
+  return -1;
+}
+
+static int is_open(int fd) {
+  __wasi_fdstat_t st;
+  return __wasi_fd_fdstat_get(fd, &st) != __WASI_ERRNO_BADF;
+}
+
+int pipe2(int fds[2], int flags) {
+  if (flags & ~(O_NONBLOCK | O_CLOEXEC)) return fail(EINVAL);
+  int32_t out[2];
+  int rc = __chronolog_ext_pipe(out);
+  if (rc) return fail(rc);
+  /* Pipe ends never wait: an empty read or a full write answers EAGAIN. */
+  fds[0] = out[0];
+  fds[1] = out[1];
+  __chronolog_cloexec_set(fds[0], 0);
+  __chronolog_cloexec_set(fds[1], 0);
+  return 0;
+}
+
+int pipe(int fds[2]) { return pipe2(fds, 0); }
+
+static int dup_at(int fd, int min, int close_on_exec) {
+  if (min < 0 || min >= MAX_FDS) return fail(EINVAL);
+  if (!is_open(fd)) return fail(EBADF);
+  for (int to = min; to < MAX_FDS; to++) {
+    if (is_open(to)) continue;
+    int rc = __chronolog_ext_dup2(fd, to);
+    if (rc) return fail(rc);
+    __chronolog_cloexec_set(to, close_on_exec);
+    return to;
+  }
+  return fail(EMFILE);
+}
+
+int dup(int fd) { return dup_at(fd, 0, 0); }
+
+int dup2(int from, int to) {
+  if (to < 0 || to >= MAX_FDS) return fail(EBADF);
+  int rc = __chronolog_ext_dup2(from, to);
+  if (rc) return fail(rc);
+  if (from != to) __chronolog_cloexec_set(to, 0);
+  return to;
+}
+
+int dup3(int from, int to, int flags) {
+  if (from == to || (flags & ~O_CLOEXEC)) return fail(EINVAL);
+  if (dup2(from, to) < 0) return -1;
+  return to;
+}
+
+/* wasi-libc's fcntl plus F_DUPFD, F_DUPFD_CLOEXEC and a tracked close-on-exec bit. */
+int fcntl(int fd, int cmd, ...) {
+  va_list ap;
+  va_start(ap, cmd);
+  int arg = cmd == F_GETFD || cmd == F_GETFL ? 0 : va_arg(ap, int);
+  va_end(ap);
+  switch (cmd) {
+  case F_DUPFD:
+  case F_DUPFD_CLOEXEC:
+    return dup_at(fd, arg, cmd == F_DUPFD_CLOEXEC);
+  case F_GETFD:
+    if (!is_open(fd)) return fail(EBADF);
+    return __chronolog_cloexec_get(fd) ? FD_CLOEXEC : 0;
+  case F_SETFD:
+    if (!is_open(fd)) return fail(EBADF);
+    __chronolog_cloexec_set(fd, arg & FD_CLOEXEC);
+    return 0;
+  case F_GETFL: {
+    __wasi_fdstat_t st;
+    int rc = __wasi_fd_fdstat_get(fd, &st);
+    if (rc) return fail(rc);
+    int flags = st.fs_flags;
+    if (st.fs_rights_base & (__WASI_RIGHTS_FD_READ | __WASI_RIGHTS_FD_READDIR))
+      flags |= st.fs_rights_base & __WASI_RIGHTS_FD_WRITE ? O_RDWR : O_RDONLY;
+    else if (st.fs_rights_base & __WASI_RIGHTS_FD_WRITE)
+      flags |= O_WRONLY;
+    else
+      flags |= O_SEARCH;
+    return flags;
+  }
+  case F_SETFL: {
+    int rc = __wasi_fd_fdstat_set_flags(fd, arg & 0xfff);
+    if (rc) return fail(rc);
+    return 0;
+  }
+  default:
+    return fail(EINVAL);
+  }
+}
+
+static int32_t ids[2] = {-1, -1};
+
+static void load_ids(void) {
+  if (ids[0] < 0 && __chronolog_ext_proc_ids(ids)) ids[0] = ids[1] = 0;
+}
+
+pid_t getpid(void) { load_ids(); return ids[0]; }
+pid_t getppid(void) { load_ids(); return ids[1]; }
+/* No sessions or job control: every process is its own process group. */
+pid_t getpgrp(void) { return getpid(); }
+pid_t getpgid(pid_t pid) {
+  if (pid != 0 && pid != getpid()) return fail(ESRCH);
+  return getpid();
+}
+
+int __chronolog_command_path(const char *path, char out[70]) {
+  static const char *const dirs[] = {"/pkg/", "/bin/", "/usr/bin/", "/usr/local/bin/", "/sbin/", "/usr/sbin/"};
+  const char *name = NULL;
+  for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) {
+    size_t n = strlen(dirs[i]);
+    if (!strncmp(path, dirs[i], n)) { name = path + n; break; }
+  }
+  if (!name) name = strchr(path, '/') ? NULL : path;
+  size_t len = name ? strlen(name) : 0;
+  if (!name || !len || len > 64 || strchr(name, '/')) return ENOENT;
+  memcpy(out, "/pkg/", 5);
+  memcpy(out + 5, name, len + 1);
+  return 0;
+}
