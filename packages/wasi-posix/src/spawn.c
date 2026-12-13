@@ -1,0 +1,220 @@
+/* SPDX-License-Identifier: MIT */
+/* posix_spawn over wasi_ext.posix_spawn. The host runs the child to completion inside the call,
+ * with a copy of this process's descriptor table; file actions edit that copy. The child gets
+ * the given environment and this process's working directory. */
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <wasi/api.h>
+#include "internal.h"
+
+extern char **environ;
+int __chronolog_cloexec_get(int fd);
+
+enum { FA_CLOSE, FA_DUP2, FA_OPEN, FA_CHDIR };
+
+struct __chronolog_spawn_action {
+  int kind, fd, newfd, oflag;
+  mode_t mode;
+  char *path;
+};
+
+int posix_spawnattr_init(posix_spawnattr_t *attr) { memset(attr, 0, sizeof *attr); return 0; }
+int posix_spawnattr_destroy(posix_spawnattr_t *attr) { (void)attr; return 0; }
+
+int posix_spawnattr_setflags(posix_spawnattr_t *attr, short flags) {
+  if ((unsigned short)flags & ~0xffu) return EINVAL;
+  attr->__flags = flags;
+  return 0;
+}
+int posix_spawnattr_getflags(const posix_spawnattr_t *restrict attr, short *restrict flags) { *flags = (short)attr->__flags; return 0; }
+int posix_spawnattr_setpgroup(posix_spawnattr_t *attr, pid_t pgrp) { attr->__pgrp = pgrp; return 0; }
+int posix_spawnattr_getpgroup(const posix_spawnattr_t *restrict attr, pid_t *restrict pgrp) { *pgrp = attr->__pgrp; return 0; }
+int posix_spawnattr_setsigmask(posix_spawnattr_t *restrict attr, const sigset_t *restrict mask) { attr->__mask = *mask; return 0; }
+int posix_spawnattr_getsigmask(const posix_spawnattr_t *restrict attr, sigset_t *restrict mask) { *mask = attr->__mask; return 0; }
+int posix_spawnattr_setsigdefault(posix_spawnattr_t *restrict attr, const sigset_t *restrict def) { attr->__def = *def; return 0; }
+int posix_spawnattr_getsigdefault(const posix_spawnattr_t *restrict attr, sigset_t *restrict def) { *def = attr->__def; return 0; }
+
+int posix_spawn_file_actions_init(posix_spawn_file_actions_t *fa) { memset(fa, 0, sizeof *fa); return 0; }
+
+int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t *fa) {
+  for (int i = 0; i < fa->__count; i++) free(fa->__actions[i].path);
+  free(fa->__actions);
+  memset(fa, 0, sizeof *fa);
+  return 0;
+}
+
+static int add(posix_spawn_file_actions_t *fa, struct __chronolog_spawn_action action, const char *path) {
+  if (fa->__count == fa->__capacity) {
+    int capacity = fa->__capacity ? fa->__capacity * 2 : 4;
+    struct __chronolog_spawn_action *next = realloc(fa->__actions, (size_t)capacity * sizeof *next);
+    if (!next) return ENOMEM;
+    fa->__actions = next;
+    fa->__capacity = capacity;
+  }
+  if (path && !(action.path = strdup(path))) return ENOMEM;
+  fa->__actions[fa->__count++] = action;
+  return 0;
+}
+
+int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t *fa, int fd) {
+  if (fd < 0) return EBADF;
+  return add(fa, (struct __chronolog_spawn_action){.kind = FA_CLOSE, .fd = fd}, NULL);
+}
+
+int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *fa, int fd, int newfd) {
+  if (fd < 0 || newfd < 0) return EBADF;
+  return add(fa, (struct __chronolog_spawn_action){.kind = FA_DUP2, .fd = fd, .newfd = newfd}, NULL);
+}
+
+int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *restrict fa, int fd, const char *restrict path, int oflag, mode_t mode) {
+  if (fd < 0) return EBADF;
+  return add(fa, (struct __chronolog_spawn_action){.kind = FA_OPEN, .fd = fd, .oflag = oflag, .mode = mode}, path);
+}
+
+int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *restrict fa, const char *restrict path) {
+  return add(fa, (struct __chronolog_spawn_action){.kind = FA_CHDIR}, path);
+}
+
+/* Join `path` onto the directory `base` and remove "." and ".." components. */
+static int resolve(const char *base, const char *path, char *out, size_t cap) {
+  char joined[PATH_MAX * 2];
+  size_t n = (size_t)snprintf(joined, sizeof joined, "%s/%s", path[0] == '/' ? "" : base, path);
+  if (n >= sizeof joined) return ENAMETOOLONG;
+  size_t len = 0;
+  out[0] = '\0';
+  for (char *save = NULL, *part = strtok_r(joined, "/", &save); part; part = strtok_r(NULL, "/", &save)) {
+    if (!strcmp(part, ".")) continue;
+    if (!strcmp(part, "..")) {
+      while (len && out[len - 1] != '/') len--;
+      if (len) len--;
+      out[len] = '\0';
+      continue;
+    }
+    size_t part_len = strlen(part);
+    if (len + part_len + 2 > cap) return ENAMETOOLONG;
+    out[len++] = '/';
+    memcpy(out + len, part, part_len + 1);
+    len += part_len;
+  }
+  if (!len) { out[0] = '/'; out[1] = '\0'; }
+  return 0;
+}
+
+struct buffer { char *data; size_t len, cap; };
+
+static int append(struct buffer *b, const char *s, size_t n) {
+  if (b->len + n > b->cap) {
+    size_t cap = b->cap ? b->cap * 2 : 256;
+    while (cap < b->len + n) cap *= 2;
+    char *next = realloc(b->data, cap);
+    if (!next) return ENOMEM;
+    b->data = next;
+    b->cap = cap;
+  }
+  memcpy(b->data + b->len, s, n);
+  b->len += n;
+  return 0;
+}
+
+static int is_preopen(int fd) {
+  __wasi_prestat_t pre;
+  return __wasi_fd_prestat_get(fd, &pre) == 0;
+}
+
+static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_file_actions_t *fa,
+                 const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[]) {
+  char path[70];
+  int rc = __chronolog_command_path(command, path);
+  if (rc) return rc;
+  if (attr) {
+    int flags = attr->__flags;
+    sigset_t empty;
+    sigemptyset(&empty);
+    /* Children start with default dispositions and an empty mask; there are no sessions,
+     * process groups, user IDs or schedulers to set. */
+    if (flags & (POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER)) return ENOTSUP;
+    if (flags & POSIX_SPAWN_SETSIGMASK && memcmp(&attr->__mask, &empty, sizeof empty)) return ENOTSUP;
+  }
+  struct buffer args = {0}, env = {0};
+  struct chronolog_action *actions = NULL;
+  int count = 0, opened[64], open_count = 0;
+  char cwd[PATH_MAX], dir[PATH_MAX];
+  rc = 0;
+  if (!getcwd(cwd, sizeof cwd)) { rc = errno; goto done; }
+  for (char *const *a = argv; *a; a++) if ((rc = append(&args, *a, strlen(*a) + 1))) goto done;
+  /* PWD names the child's starting directory, set below. */
+  for (char *const *e = envp ? envp : environ; e && *e; e++) {
+    if (!strncmp(*e, "PWD=", 4)) continue;
+    if (!strchr(*e, '=') || **e == '=') { rc = EINVAL; goto done; }
+    if ((rc = append(&env, *e, strlen(*e) + 1))) goto done;
+  }
+  int capacity = (fa ? fa->__count * 2 : 0) + 1024 + 2;
+  if (!(actions = malloc((size_t)capacity * sizeof *actions))) { rc = ENOMEM; goto done; }
+  strcpy(dir, cwd);
+  for (int i = 0; fa && i < fa->__count; i++) {
+    const struct __chronolog_spawn_action *a = &fa->__actions[i];
+    if (a->kind == FA_CLOSE) actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CLOSE, a->fd, 0};
+    else if (a->kind == FA_DUP2) actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_DUP2, a->fd, a->newfd};
+    else if (a->kind == FA_CHDIR) {
+      char next[PATH_MAX];
+      if ((rc = resolve(dir, a->path, next, sizeof next))) goto done;
+      strcpy(dir, next);
+    } else {
+      /* Open in this process, move the description to the child's slot, close the extra slot. */
+      char full[PATH_MAX];
+      if (open_count == 64) { rc = EMFILE; goto done; }
+      if ((rc = resolve(dir, a->path, full, sizeof full))) goto done;
+      int fd = open(full, a->oflag, a->mode);
+      if (fd < 0) { rc = errno; goto done; }
+      opened[open_count++] = fd;
+      if (fd != a->fd) {
+        actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_DUP2, fd, a->fd};
+        actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CLOSE, fd, 0};
+      }
+    }
+  }
+  /* Close-on-exec descriptors do not reach the child. Preopened directories always do. */
+  for (int fd = 3; fd < 1024 && count < capacity - 2; fd++) {
+    if (!__chronolog_cloexec_get(fd) || is_preopen(fd)) continue;
+    int target = 0;
+    for (int i = 0; i < count; i++) if (actions[i].op == CHRONOLOG_ACTION_DUP2 && actions[i].b == fd) target = 1;
+    if (!target) actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CLOSE, fd, 0};
+  }
+  {
+    char pwd[PATH_MAX + 5];
+    int n = snprintf(pwd, sizeof pwd, "PWD=%s", dir);
+    if ((rc = append(&env, pwd, (size_t)n + 1))) goto done;
+  }
+  if (args.len > 65536 || env.len > 65536) { rc = E2BIG; goto done; }
+  actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_ENV, (int32_t)env.data, (int32_t)env.len};
+  actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CHDIR, (int32_t)dir, (int32_t)strlen(dir)};
+  int32_t child = 0;
+  rc = __chronolog_ext_spawn(path, strlen(path), args.data ? args.data : "", args.len, actions, (size_t)count, &child);
+  if (!rc) {
+    __chronolog_child_add(child);
+    if (pid) *pid = child;
+  }
+done:
+  for (int i = 0; i < open_count; i++) close(opened[i]);
+  free(args.data);
+  free(env.data);
+  free(actions);
+  return rc;
+}
+
+int posix_spawn(pid_t *restrict pid, const char *restrict path, const posix_spawn_file_actions_t *fa,
+                const posix_spawnattr_t *restrict attr, char *const argv[restrict], char *const envp[restrict]) {
+  return spawn(pid, path, fa, attr, argv, envp);
+}
+
+/* Every PATH entry that names a command directory resolves to the package namespace. */
+int posix_spawnp(pid_t *restrict pid, const char *restrict file, const posix_spawn_file_actions_t *fa,
+                 const posix_spawnattr_t *restrict attr, char *const argv[restrict], char *const envp[restrict]) {
+  return spawn(pid, file, fa, attr, argv, envp);
+}
