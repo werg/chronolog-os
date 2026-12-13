@@ -19,6 +19,8 @@
 int32_t __chronolog_real_fd_read(int32_t, int32_t, int32_t, int32_t) PREVIEW1(fd_read);
 int32_t __chronolog_real_fd_write(int32_t, int32_t, int32_t, int32_t) PREVIEW1(fd_write);
 int32_t __chronolog_real_poll_oneoff(int32_t, int32_t, int32_t, int32_t) PREVIEW1(poll_oneoff);
+int32_t __chronolog_real_fd_close(int32_t) PREVIEW1(fd_close);
+void __chronolog_cloexec_set(int fd, int on);
 
 int __chronolog_waits_on_terminal(int fd) {
   __wasi_fdstat_t st;
@@ -39,6 +41,24 @@ int32_t __imported_wasi_snapshot_preview1_fd_read(int32_t fd, int32_t iovs, int3
 int32_t __imported_wasi_snapshot_preview1_fd_write(int32_t fd, int32_t iovs, int32_t count, int32_t nwritten) {
   int32_t rc = __chronolog_real_fd_write(fd, iovs, count, nwritten);
   if (rc == __WASI_ERRNO_PIPE) raise(SIGPIPE);
+  return rc;
+}
+
+/* A closed descriptor forgets its close-on-exec mark, so a later spawn does not close it again. */
+int32_t __imported_wasi_snapshot_preview1_fd_close(int32_t fd) {
+  int32_t rc = __chronolog_real_fd_close(fd);
+  if (rc == 0) __chronolog_cloexec_set(fd, 0);
+  return rc;
+}
+
+/* fd_renumber (freopen) moves a descriptor; the runtime implements it as wasi_ext.dup2 + close. */
+int32_t __imported_wasi_snapshot_preview1_fd_renumber(int32_t from, int32_t to) {
+  int32_t rc = __chronolog_ext_dup2(from, to);
+  if (rc) return rc;
+  if (from != to) {
+    __chronolog_cloexec_set(to, 0);
+    rc = __imported_wasi_snapshot_preview1_fd_close(from);
+  }
   return rc;
 }
 

@@ -22,9 +22,10 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
   and a `sigset_t` with a bit per signal (`__typedef_sigset_t.h`, musl's layout). `signal.h`,
   `unistd.h`, `stdio.h`, `stdlib.h`, `fcntl.h` and `sys/ioctl.h` add declarations and include
   wasi-libc's header with `#include_next`. Including `signal.h` defines `_WASI_EMULATED_SIGNAL`.
+- The library replaces wasi-libc's `fcntl` (adds `F_DUPFD`, close-on-exec) and `fstat` (pipes).
 - The library defines `signal`, `raise`, `getpid` and `ioctl`, so do not link
   `-lwasi-emulated-getpid`. `-lwasi-emulated-signal` is only needed for `psignal`/`strsignal`.
-- The library interposes wasi-libc's Preview 1 imports for `fd_read`, `fd_write` and
+- The library interposes wasi-libc's Preview 1 imports for `fd_read`, `fd_write`, `fd_close`, `fd_renumber` and
   `poll_oneoff` by defining `__imported_wasi_snapshot_preview1_*`. Link it as an archive so the
   linker takes these definitions; a program that defines them itself must not use this library.
 - Programs with `setjmp` that run as proc-tree processes must be built without Wasm exception
@@ -71,6 +72,9 @@ the parent's descriptor table. That makes the following exact, not approximate:
   not an unreaped child is `ECHILD`.
 - A pipe holds up to 4 MiB, so a child can write its whole output before the parent reads it.
   A child that reads from a pipe sees EOF only if the parent closed its write end before the spawn.
+- Pipe ends never wait: an empty pipe answers `EAGAIN` while a writer remains, and `O_NONBLOCK` is
+  their only mode (`fcntl(F_SETFL)` on a pipe end succeeds and changes nothing). `fstat` reports
+  them as `S_IFIFO`; Preview 1 itself has no FIFO type.
 - `popen(cmd, "r")` runs the command when called; `popen(cmd, "w")` collects what the caller
   writes and runs the command in `pclose`, with that input on its standard input.
 - `exec*` runs the new program as a child with the same descriptors and environment, then exits
@@ -106,6 +110,8 @@ Dispositions, masks and pending sets are per process and live in its memory.
   (`si_signo` and `si_code` are set). `sigprocmask`, `pthread_sigmask`, `sigpending` and
   `siginterrupt` work on the process's own state. There are no timers (`alarm`, `setitimer`),
   real-time signal queues or `sigsuspend`.
+- `sigsetjmp`/`siglongjmp` keep the mask in the `jmp_buf` when `savemask` is nonzero. They use
+  wasi-libc's `setjmp`, so callers compile with `-mllvm -wasm-enable-sjlj`, as for `setjmp`.
 
 ## Terminal
 
@@ -133,5 +139,7 @@ input and output from then on.
 ## Identity and directories
 
 `getpid` and `getppid` are the runtime's PIDs (the first process is 1, its children 2 and up).
-`getpgrp`/`getpgid` equal the PID. The working directory comes from `PWD` at startup, and
+`getpgrp`/`getpgid` equal the PID. `getlogin` returns `LOGNAME` or `USER` (the OS sets `USER` to
+the account running the command), else fails with `ENXIO`. `tmpnam` names a file in `P_tmpdir`
+(`/tmp`) from the PID and a counter, skipping names that exist. The working directory comes from `PWD` at startup, and
 `posix_spawn` passes the caller's directory to the child as both its starting directory and `PWD`.

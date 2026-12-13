@@ -9,8 +9,6 @@ import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
 import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { pythonPackages, putPythonLibrary, putWheelFiles } from './python-libs.mjs'
-import { executionPolicy } from './posix/runtime-router.mjs'
-export { inspectBinaryFormat, resolveExecutionBackend, createUnifiedLauncher } from './posix/runtime-router.mjs'
 import { assertMount } from './converge.mjs'
 export { diffEnv, applyEnv, mergeLocks } from './converge.mjs'
 import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.mjs'
@@ -97,6 +95,14 @@ function sha256Hex(bytes) {
  * Minimal deterministic ZIP reader (zero external dependencies) for unpacking
  * Python wheels and other archives into canonical CAS trees.
  */
+/** The locked `executionBackend` policy: where the environment's commands may execute. */
+export function executionPolicy(value = 'auto') {
+  if (!['auto', 'wasm-only', 'linux-rv64', 'linux-arm64'].includes(value)) {
+    throw Object.assign(new Error('EINVAL'), { code: 'EINVAL' })
+  }
+  return value
+}
+
 export function extractZipEntries(zipBytes) {
   const buf = zipBytes instanceof Uint8Array ? Buffer.from(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength) : Buffer.from(zipBytes)
   // Locate End of Central Directory (EOCD, signature 0x06054b50)

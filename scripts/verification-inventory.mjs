@@ -19,7 +19,7 @@ export const groups = {
       'native-auto-state', 'native-checkpoint-cas', 'native-frontiers', 'native-gate-evidence',
       'native-lifetimes', 'native-linux-step-state', 'native-receipt', 'native-reentry-reducer',
       'native-replay', 'native-snapshot-admission', 'nix-autoport', 'nix-autoport-install', 'os-hardening', 'proc-schedule', 'reproducible-wasi', 'sql-db', 'sudo-consensus',
-      'posix-spawn-fork-mmap', 'posix-pthreads-sockets', 'posix-dlopen-router',
+      'python-libs', 'wasi-posix', 'wcc-posix',
       'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
     ),
   ],

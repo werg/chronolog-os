@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <wasi/api.h>
@@ -130,7 +131,14 @@ int fcntl(int fd, int cmd, ...) {
     return flags;
   }
   case F_SETFL: {
-    int rc = __wasi_fd_fdstat_set_flags(fd, arg & 0xfff);
+    __wasi_fdstat_t st;
+    int rc = __wasi_fd_fdstat_get(fd, &st);
+    if (rc) return fail(rc);
+    /* Pipe and socket ends never wait (O_NONBLOCK is their only mode); their flags are fixed. */
+    if (st.fs_rights_base & __WASI_RIGHTS_POLL_FD_READWRITE && st.fs_flags & __WASI_FDFLAGS_NONBLOCK &&
+        (st.fs_filetype == __WASI_FILETYPE_UNKNOWN || st.fs_filetype == __WASI_FILETYPE_SOCKET_STREAM ||
+         st.fs_filetype == __WASI_FILETYPE_SOCKET_DGRAM)) return 0;
+    rc = __wasi_fd_fdstat_set_flags(fd, arg & 0xfff);
     if (rc) return fail(rc);
     return 0;
   }
@@ -167,4 +175,12 @@ int __chronolog_command_path(const char *path, char out[70]) {
   memcpy(out, "/pkg/", 5);
   memcpy(out + 5, name, len + 1);
   return 0;
+}
+
+/* The OS names the account running the command in USER (LOGNAME where a caller sets it). */
+char *getlogin(void) {
+  char *name = getenv("LOGNAME");
+  if (!name || !*name) name = getenv("USER");
+  if (!name || !*name) { errno = ENXIO; return NULL; }
+  return name;
 }

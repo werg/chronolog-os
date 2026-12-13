@@ -7,6 +7,11 @@ import { installOsPackage, osTopic } from './os.mjs'
 import { WASI_PROC_V3_EXCEPTIONS_V1 } from './os-browser.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 
+/** The `wasi_ext` imports of libchronolog-posix (wcc's wlibc binds the same set): processes,
+ * pipes, signals and terminal modes, all state of the wasi-proc-v3 process itself. */
+export const POSIX_WASI_EXT_IMPORTS = Object.freeze(
+  ['dup2', 'pipe', 'posix_spawn', 'proc_ids', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
+
 /**
  * Install a digest-approved WASI command from a settled /mnt file in one fact.
  * Package DAGs are public. Refuse private drives before reading any bytes.
@@ -58,12 +63,14 @@ export async function installOsPackageFromVfs(app, {
   if (!exports.some(e => e.name === '_start' && e.kind === 'function') ||
       !exports.some(e => e.name === 'memory' && e.kind === 'memory') ||
       exports.some(e => e.kind === 'tag') ||
-      WebAssembly.Module.imports(mod).some(i => i.module !== 'wasi_snapshot_preview1' || i.kind !== 'function')) {
+      WebAssembly.Module.imports(mod).some(i => i.kind !== 'function' || (i.module !== 'wasi_snapshot_preview1' &&
+        !(i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS.includes(i.name))))) {
     throw new Error('OS_BUILD_ABI_INVALID')
   }
   try {
     instrumentWasmModule(bytes, {
       allowWasiImports: true,
+      allowProcImports: true,
       allowExceptions: exceptions === WASI_PROC_V3_EXCEPTIONS_V1,
       memoryMaxBytes: 64 * 1024 * 1024,
     })
