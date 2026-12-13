@@ -27,3 +27,4 @@ packages/wasi-jet/target/
 /.os-mutations-*/
 docs/data/*.rows.jsonl
 packages/wasi-posix/build/
+!packages/nix-autoport/artifacts/**/*.tgz
