@@ -284,6 +284,9 @@ function runCommand(state, input, tx, ctx) {
     exitCode: out.exitCode,
     stdout: out.stdout ?? '',
     stderr: out.stderr ?? '',
+    // A stream too large for the run's output is a blob it names (runOnOs reads it back).
+    ...(typeof out.stdoutRef === 'string' ? { stdoutRef: out.stdoutRef } : {}),
+    ...(typeof out.stderrRef === 'string' ? { stderrRef: out.stderrRef } : {}),
     cwd: typeof out.cwd === 'string' && out.cwd.startsWith('/') ? out.cwd : cwd,
     user,
     usage: out.usage ?? null,

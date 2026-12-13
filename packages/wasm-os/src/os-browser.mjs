@@ -293,7 +293,27 @@ export function isOsRunModifying(simState, beforeState = null) {
 }
 
 /** Browser-safe `runOnOs` supporting execution-proven auto-ephemeral reads, `attest: 'deferred'` fast path, and `LogBranch`. */
-export async function runOnOs(app, {
+export async function runOnOs(app, options = {}) {
+  return withStreams(app, await runCommand(app, options))
+}
+
+/**
+ * A run result with each stream recorded as a blob (`stdoutRef`, `stderrRef`: one too large to
+ * keep inline) read back into `stdout` / `stderr`, through `app.content`.
+ */
+async function withStreams(app, run) {
+  const result = run?.result
+  if (!result || (result.stdoutRef === undefined && result.stderrRef === undefined)) return run
+  const streams = {}
+  for (const stream of ['stdout', 'stderr']) {
+    const ref = result[stream + 'Ref']
+    if (typeof ref !== 'string' || !/^cas:sha256-[0-9a-f]{64}$/u.test(ref)) continue
+    streams[stream] = TEXT_DECODER.decode(await app.content.get(ref.slice('cas:sha256-'.length)))
+  }
+  return { ...run, result: { ...result, ...streams } }
+}
+
+async function runCommand(app, {
   name,
   cmd = null,
   argv = null,
