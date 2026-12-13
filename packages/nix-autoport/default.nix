@@ -15,6 +15,10 @@ let
   lib = import (nixpkgs + "/lib");
   native = import nixpkgs { localSystem = system; };
   compatSrc = builtins.path { path = ./compat; name = "chronolog-wasi-compat-src"; };
+  # For wasi-posix, libchronolog-posix's signal.h supplies what wrap/signal.h declares.
+  compatPosixSrc = builtins.path { path = ./compat; name = "chronolog-wasi-compat-posix-src";
+    filter = path: type: baseNameOf path != "signal.h" || baseNameOf (dirOf path) != "wrap"; };
+  compatFor = posix: if posix then compatPosixSrc else compatSrc;
 
   # A POSIX layer (processes, pipes, signals, termios) as headers and a static library plugs in
   # here as `{ include = <dir>; lib = <dir>; libs = [ "name" ... ]; }`: `extraCompat`, or else the
@@ -28,28 +32,33 @@ let
 
   # What a converted output's identity covers, besides nixpkgs and the attribute.
   recipeFiles = [ ./default.nix ./postprocess.mjs ./compat-stubs.json ]
-    ++ lib.filesystem.listFilesRecursive ./compat;
+    ++ lib.filesystem.listFilesRecursive ./compat ++ [ ./posix-overrides.nix ] ++ lib.filesystem.listFilesRecursive ./patches;
   overlaySha256 = builtins.hashString "sha256" (lib.concatMapStrings (f:
     "${lib.removePrefix (toString ./.) (toString f)}:${builtins.hashFile "sha256" f}\n") recipeFiles
     + lib.optionalString (posixHook != null) "posix:${toString (posixHook.include or "")}:${toString (posixHook.lib or "")}\n");
 
   sjljCflags = [ "-mexception-handling" "-mllvm" "-wasm-enable-sjlj" "-mllvm" "-wasm-use-legacy-eh=false" ];
-  # `posix`: link libchronolog-posix (target wasi-posix). Its processes run as resumable proc-tree
-  # quanta, which reject Wasm exception handling, so that target has no setjmp; and the library
-  # defines getpid, signal and raise itself.
-  wasiCflags = posix: [
-    "-D_WASI_EMULATED_SIGNAL" "-D_WASI_EMULATED_PROCESS_CLOCKS" "-D_WASI_EMULATED_GETPID" "-D_WASI_EMULATED_MMAN"
+  # `posix`: link libchronolog-posix (target wasi-posix). Its headers come first: they replace
+  # wasi-libc's signal, wait, spawn and termios placeholders and include the rest with
+  # #include_next. The library defines getpid, signal and raise (CONTRACT.md), so the emulated
+  # getpid and signal declarations are not requested. setjmp still needs Wasm exception handling,
+  # as on plain wasi; such a command runs under the wasm-eh-v1 profile.
+  wasiCflags = posix: (if posix
+    then [ "-D_WASI_EMULATED_PROCESS_CLOCKS" "-D_WASI_EMULATED_MMAN" ]
+    else [ "-D_WASI_EMULATED_SIGNAL" "-D_WASI_EMULATED_PROCESS_CLOCKS" "-D_WASI_EMULATED_GETPID" "-D_WASI_EMULATED_MMAN" ])
+  ++ [
     # Strict -std= modes hide POSIX declarations that wasi-libc defines; Linux code gets them from
     # feature macros keyed on __linux__.
     "-D_DEFAULT_SOURCE" "-Wno-macro-redefined"
     # wasi-libc has mempcpy; tzcode-style headers otherwise declare a static one that conflicts.
     "-DHAVE_MEMPCPY=1"
-    "-D__unix__=1" "-isystem" "${compatSrc}/wrap" "-idirafter" "${compatSrc}/include"
-  ] ++ (if posix then [ "-DCHRONOLOG_POSIX=1" "-isystem" "${posixHook.include}" ] else sjljCflags);
+    "-D__unix__=1"
+  ] ++ lib.optionals posix [ "-DCHRONOLOG_POSIX=1" "-isystem" "${posixHook.include}" ]
+  ++ [ "-isystem" "${compatFor posix}/wrap" "-idirafter" "${compatFor posix}/include" ] ++ sjljCflags;
   wasiLdflags = posix:
     lib.optionals posix ([ "-L${posixHook.lib}" ] ++ map (l: "-l${l}") (posixHook.libs or []))
     ++ [ "-lwasi-emulated-signal" "-lwasi-emulated-process-clocks" ]
-    ++ (if posix then [ "-lwasi-emulated-mman" ] else [ "-lwasi-emulated-getpid" "-lwasi-emulated-mman" "-lsetjmp" ])
+    ++ lib.optional (!posix) "-lwasi-emulated-getpid" ++ [ "-lwasi-emulated-mman" "-lsetjmp" ]
     # wasm-ld's default 64 KiB stack overflows silently into data for programs written for Linux's
     # 8 MiB (nixpkgs' tinyxxd traps on --version); match Linux.
     ++ [ "-z" "stack-size=8388608" ];
@@ -81,11 +90,13 @@ let
       let
         compatLib = baseStdenv.mkDerivation {
           name = "chronolog-wasi-compat";
-          src = compatSrc;
+          src = compatFor posix;
           dontConfigure = true;
+          # With libchronolog-posix, the library's signal set, mask and sigaction functions replace
+          # compat's no-op stubs, which are filtered out.
           buildPhase = ''
-            $CC -O2 -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_DEFAULT_SOURCE \
-              -isystem wrap -idirafter include -c compat.c -o compat.o
+            ${lib.optionalString posix "awk '/^W int (sig[a-z]*|pthread_sigmask)\\(/ { skip = !/}$/; next } skip { skip = !/^}/; next } { print }' compat.c > c && mv c compat.c && "}$CC -O2 -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_DEFAULT_SOURCE \
+              ${lib.optionalString posix "-DCHRONOLOG_POSIX=1 -isystem ${posixHook.include} "}-isystem wrap -idirafter include -c compat.c -o compat.o
             $AR rcs libchronolog-wasi-compat.a compat.o
           '';
           installPhase = "install -Dm444 libchronolog-wasi-compat.a $out/lib/libchronolog-wasi-compat.a";
@@ -105,7 +116,7 @@ let
         });
       in buildPackages.addAttrsToDerivation { doCheck = false; doInstallCheck = false; }
            (baseStdenv.override { inherit cc; allowedRequisites = null; });
-    crossOverlays = [ (prune keep) wasiChoices ];
+    crossOverlays = [ (prune keep) wasiChoices ] ++ lib.optional posix (import ./posix-overrides.nix);
   };
 
   # Build-option choices (never source patches) for libraries many commands need. Each turns off a

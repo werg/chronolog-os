@@ -191,7 +191,9 @@ export function main(argv) {
     if (target === 'wasi') {
       const { functionNames, usesExceptions } = wasmSections(bytes)
       entry.exceptions = usesExceptions ? 'wasm-eh-v1' : null
-      entry.compatStubs = Object.keys(stubs).filter(s => functionNames.includes(s)).sort()
+      // With libchronolog-posix linked (wasi-posix), its signal functions replace compat's stubs.
+      const real = values.variant === 'wasi-posix' ? /^(?:sig[a-z]*|pthread_sigmask)$/u : /^$/u
+      entry.compatStubs = Object.keys(stubs).filter(s => functionNames.includes(s) && !real.test(s)).sort()
       const flags = ['-Oz', '--strip-debug', '--strip-producers', '--enable-bulk-memory', '--enable-sign-ext',
         '--enable-nontrapping-float-to-int', '--enable-mutable-globals',
         ...(usesExceptions ? ['--enable-exception-handling', '--enable-reference-types'] : [])]

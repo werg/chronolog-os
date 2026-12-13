@@ -128,8 +128,7 @@ function wasiTarget(wasi, scan, posix) {
       if (hits.threads.count) w.blockers.push({ kind: 'threads', detail: `pthread_create in ${hits.threads.files.slice(0, 2).join(', ')}` })
       if (hits.network.count) w.blockers.push({ kind: 'network', detail: `${hits.network.count} socket call sites, e.g. ${hits.network.files[0]}` })
       if (hits.dlopen.count) w.notes.push('dlopen: plugins cannot load; static parts only')
-      if (hits.setjmp.count && posix) w.blockers.push({ kind: 'setjmp', detail: 'proc-tree processes reject Wasm exception handling, which setjmp needs' })
-      else if (hits.setjmp.count) w.needs.push({ kind: 'exceptions', detail: 'setjmp/longjmp over exnref (wasm-eh-v1 profile)' })
+      if (hits.setjmp.count) w.needs.push({ kind: 'exceptions', detail: 'setjmp/longjmp over exnref (wasm-eh-v1 profile)' })
     } else w.notes.push('sources not scanned')
     w.ok = w.blockers.length === 0
     if (w.ok) w.tier = w.needs.length ? 'B' : 'A'

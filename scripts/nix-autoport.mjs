@@ -4,7 +4,7 @@
 // CI); pages install the signed results from a registry log.
 //
 //   node scripts/nix-autoport.mjs check <attr>...                 eval-only verdicts (JSON)
-//   node scripts/nix-autoport.mjs convert <attr> [--target wasi|rv64] [--rebuild] [--no-smoke]
+//   node scripts/nix-autoport.mjs convert <attr> [--target wasi|wasi-posix|rv64] [--rebuild] [--no-smoke]
 //   node scripts/nix-autoport.mjs coverage [--corpus file] [--target wasi|wasi-posix] [--jobs N] [--out file]
 //   node scripts/nix-autoport.mjs preinstall                    convert the curated list into the OS image
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
