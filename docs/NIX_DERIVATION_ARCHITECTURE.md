@@ -68,7 +68,7 @@ cargo fetch                         # vendors all [dependencies] from /shared/Ca
 
 ## Packages from nixpkgs
 
-Chronolog OS converts nixpkgs packages automatically. `packages/nix-autoport` cross-builds an unmodified nixpkgs attribute for `wasm32-wasip1` (a `wasi-proc-v3` command) or, failing that, as a static `riscv64-linux-musl` executable for a reducer machine. There is no hand-written recipe per package. Conversion needs Nix, so it runs on a developer machine or in CI. A page cannot run Nix; it installs the signed results from a registry log.
+Chronolog OS converts nixpkgs packages automatically. `packages/nix-autoport` cross-builds an unmodified nixpkgs attribute for `wasm32-wasip1` (a `wasi-proc-v3` command, target `wasi`), for `wasm32-wasip1` linked against the POSIX layer in `packages/wasi-posix` (target `wasi-posix`), or as a static `riscv64-linux-musl` executable for a reducer machine (target `rv64`). There is no hand-written recipe per package. Conversion needs Nix, so it runs on a developer machine or in CI. A page cannot run Nix; it installs the signed results from a registry log.
 
 ```sh
 node scripts/nix-autoport.mjs check jq gawk cowsay      # eval only: verdict and reasons (JSON)
@@ -86,7 +86,8 @@ node scripts/nix-autoport.mjs preinstall                # refresh the OS image's
 | Verdict | Meaning |
 | --- | --- |
 | `wasi-A` | Expected to build against WASI Preview 1 with the compat layer alone. |
-| `wasi-B` | Expected to build with a named extension: `exceptions` (setjmp/longjmp over exnref, the OS `wasm-eh-v1` profile) or, with the POSIX layer linked, `posix-processes` / `posix-termios`. |
+| `wasi-B` | Expected to build with a named extension: `exceptions` (setjmp/longjmp over exnref, the OS `wasm-eh-v1` profile). |
+| `wasi-posix` | Blocked on plain WASI only by processes, pipes or terminals, which libchronolog-posix provides. |
 | `rv64-static` | Not a WASI candidate; a static RISC-V build for a reducer machine. |
 | `no` | Neither evaluates (broken, Haskell, excluded platform for rv64). |
 
@@ -101,7 +102,7 @@ The overlay (`packages/nix-autoport/default.nix`) replaces the cross stdenv once
 - setjmp/longjmp compiled to exnref (`-mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false`, `-lsetjmp`). A module that uses it has a tag section and needs an OS created with `exceptions: 'wasm-eh-v1'`; its manifest records that.
 - gnulib configure cache answers (`gt_cv_locale_fake`, `fu_cv_sys_mounted_getmntent1`), exported from the compiler's setup hook so structured-attrs derivations see them, and `--disable-nls`, no threads, no tests.
 - Build-time interpreters (bash, perl, python3, coreutils, gnused, gawk, tzdata) come from the build platform. Only scripts would have needed them at run time, and scripts are dropped.
-- A POSIX hook: if `packages/wasi-posix` provides a library, its include directory and static library are added to every compile and link.
+- The `wasi-posix` target adds `packages/wasi-posix`'s headers ahead of wasi-libc's and links libchronolog-posix first (processes, pipes, signals, termios over the runtime's `wasi_ext` imports; see its `CONTRACT.md`). It drops the emulated getpid, which the library defines, and Wasm exception handling, which proc-tree processes reject, so setjmp blocks that target. Validation grants the library's `wasi_ext` imports and reports any the runtime refuses.
 
 After the build, `postprocess.mjs` (inside Nix) keeps only executables of the target format in `bin/`, drops scripts with their interpreter, runs `wasm-opt -Oz` with exactly the features the runtime admits (adding exception handling only for modules with a tag section) or strips the ELF, copies `share/` data (no man, info, doc or locale), and rewrites the package's own store paths to `/pkg/<name>/lib/share/...` (`/mnt/pkg/...` for rv64) at equal length. Paths it cannot carry are listed as unresolved. It writes `autoport.json` with every binary's digest, exception profile and the compat symbols it links.
 
