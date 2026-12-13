@@ -48,7 +48,7 @@ async function batch() {
 }
 
 const expected = {
-  pipe: "read 'round trip' then 0\n",
+  pipe: "fifo=1 nonblock=0 read 'round trip' then 0\n",
   dup2: 'pipe had 14 bytes: captured line\nF_DUPFD -> 10, dup3 same fd -> -1 errno=EINVAL\n',
   spawn: [
     'exit: WIFEXITED=1 WEXITSTATUS=7', 'upper: HELLO CHILD', 'parent pid=1 ppid=0', 'child pid=4 ppid=1',

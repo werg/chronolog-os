@@ -22,6 +22,7 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
   and a `sigset_t` with a bit per signal (`__typedef_sigset_t.h`, musl's layout). `signal.h`,
   `unistd.h`, `stdio.h`, `stdlib.h`, `fcntl.h` and `sys/ioctl.h` add declarations and include
   wasi-libc's header with `#include_next`. Including `signal.h` defines `_WASI_EMULATED_SIGNAL`.
+- The library replaces wasi-libc's `fcntl` (adds `F_DUPFD`, close-on-exec) and `fstat` (pipes).
 - The library defines `signal`, `raise`, `getpid` and `ioctl`, so do not link
   `-lwasi-emulated-getpid`. `-lwasi-emulated-signal` is only needed for `psignal`/`strsignal`.
 - The library interposes wasi-libc's Preview 1 imports for `fd_read`, `fd_write` and
@@ -71,6 +72,9 @@ the parent's descriptor table. That makes the following exact, not approximate:
   not an unreaped child is `ECHILD`.
 - A pipe holds up to 4 MiB, so a child can write its whole output before the parent reads it.
   A child that reads from a pipe sees EOF only if the parent closed its write end before the spawn.
+- Pipe ends never wait: an empty pipe answers `EAGAIN` while a writer remains, and `O_NONBLOCK` is
+  their only mode (`fcntl(F_SETFL)` on a pipe end succeeds and changes nothing). `fstat` reports
+  them as `S_IFIFO`; Preview 1 itself has no FIFO type.
 - `popen(cmd, "r")` runs the command when called; `popen(cmd, "w")` collects what the caller
   writes and runs the command in `pclose`, with that input on its standard input.
 - `exec*` runs the new program as a child with the same descriptors and environment, then exits
