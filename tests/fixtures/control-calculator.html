@@ -1,0 +1,17 @@
+<!doctype html>
+<title>Sum</title>
+<label>Left <input type="number" id="left" value="2"></label>
+<label>Right <input type="number" id="right" value="3"></label>
+<strong id="answer"></strong>
+<script>
+  // (module (func (export "sum") (param i32 i32) (result i32)
+  //   (i32.add (local.get 0) (local.get 1))))
+  const program = Uint8Array.from(atob('AGFzbQEAAAABBwFgAn9/AX8DAgEABwcBA3N1bQAACgkBBwAgACABags='), c => c.charCodeAt(0));
+  const {sum} = new WebAssembly.Instance(new WebAssembly.Module(program)).exports;
+  const refresh = () => {
+    document.getElementById('answer').textContent =
+      sum(document.getElementById('left').valueAsNumber, document.getElementById('right').valueAsNumber);
+  };
+  document.addEventListener('input',refresh);
+  refresh();
+</script>

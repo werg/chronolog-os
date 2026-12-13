@@ -91,3 +91,31 @@ test('verified transfer walks past the single collectSubgraph page and deduplica
   assert.deepEqual(await target.reachable(roots), await source.reachable(roots))
   await ensurePackages(target, [ref], { getRaw: () => assert.fail('unnecessary transfer') })
 })
+
+test('environment operations preserve complete mount records and require settlement', async () => {
+  const { mergeLocks } = await import('../packages/wasm-os/src/converge.mjs')
+  const pkg = n => ({ ref: 'cas:sha256-' + n.repeat(64) })
+  const base = { format: 'chronolog-env-lock/v1', packages: { core: pkg('a') } }
+  const mine = { ...base, packages: { core: pkg('b'), mine: pkg('d') } }
+  const theirs = { ...base, packages: { core: { ...pkg('a'), description: 'original' }, theirs: pkg('e') } }
+  const merged = mergeLocks(base, mine, theirs)
+  assert.deepEqual(merged.conflicts, ['/packages/core'], 'mount metadata must stay bound to its content')
+  assert.deepEqual(merged.value.packages, { ...theirs.packages, mine: pkg('d') })
+  assert.deepEqual(mergeLocks(base, mine, base), { value: mine, conflicts: [] })
+  const app = {
+    query: async () => ({ envRevision: 7, packages: base.packages }),
+    submit: async ({ operationId }) => {
+      assert.equal(operationId, 'edit-policy')
+      return { materialized: async () => ({ outcome: 'accepted' }) }
+    },
+  }
+  const options = { lock: { ...base, policy: { maxFuel: 42 } }, operationId: 'edit-policy' }
+  const { task } = await diffEnv(app, options)
+  assert.equal(task.reads['os/dev'], '7')
+  assert.deepEqual(task.writes, ['os/dev'])
+  await assert.rejects(applyEnv(app, options), /ENV_SETTLEMENT_REQUIRED/, 'a preview must never acknowledge installation')
+  app.submit = async () => ({ finalized: async () => ({ outcome:'accepted', conflictRecorded:true }) })
+  await assert.rejects(applyEnv(app, options), /ENV_APPLY_CONFLICT/, 'a conflict fact must never acknowledge installation')
+  const signal = AbortSignal.abort(Error('interrupted'))
+  await assert.rejects(applyEnv(app, { ...options, signal }), /interrupted/)
+})

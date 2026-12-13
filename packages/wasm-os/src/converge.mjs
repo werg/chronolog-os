@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Keep this module browser-safe. The lock and all source bytes are supplied by the caller.
 import { decodePackageNode, parseCasRef } from '@chronolog/peer-session/kernel'
+import { mergeFields, operation } from './operation.mjs'
 import { bindOsVfs, osTopic } from './os-browser.mjs'
 
 const object = v => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -30,6 +31,24 @@ function validateLock(lock) {
   }
 }
 
+// Reconcile whole mount descriptions by name. Keep policy, SQL, topic
+// bindings and grants together. A merge must never synthesize authority.
+export function mergeLocks(base, mine, theirs) {
+  function project(lock) {
+    validateLock(lock)
+    const { packages, ...settings } = lock
+    return {
+      settings: normalize(settings),
+      packages: Object.fromEntries(keys(packages).map(k => [k, normalize(packages[k])])),
+    }
+  }
+  const { value, conflicts } = mergeFields(...[base, mine, theirs].map(project))
+  return { conflicts, value: {
+    ...JSON.parse(value.settings),
+    packages: Object.fromEntries(keys(value.packages).map(k => [k, JSON.parse(value.packages[k])])),
+  } }
+}
+
 // Compare the normalized grants the reducer persists, ignoring inherited
 // ceilings on fields the manifest leaves unspecified.
 function daemonGrantsMatch(grants, requested) {
@@ -50,7 +69,7 @@ async function migrationId(sql) {
 
 // Read only environment metadata, never retained command output. An old topic cannot
 // implement these semantics, so fail explicitly instead of silently doing N installs.
-export async function diffEnv(app, { lock, osName = 'dev', prune = false } = {}) {
+export async function diffEnv(app, { lock, osName = 'dev', prune = false, operationId = 'env.' + crypto.randomUUID() } = {}) {
   validateLock(lock)
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(osName)) throw new Error('OS_NAME_INVALID')
   const topic = 'os/' + osName
@@ -128,7 +147,15 @@ export async function diffEnv(app, { lock, osName = 'dev', prune = false } = {})
       permissions: spec.permissions ?? {}, argv: spec.argv ?? [pid], env: spec.env ?? {}, runFirstQuantum: false })
   }
   const changed = keys(expected).length > 0 || input.policy !== undefined || updates.length > 1
-  return { osName, changed, packages, remove, updates: changed ? updates : [] }
+  const task = changed ? operation({
+    scope: app.applicationId ?? topic, id: operationId, basis: current.envRevision,
+    intent: { updates }, reads: { [topic]: String(current.envRevision),
+      ...Object.fromEntries(keys(expected).map(name => [topic + '/pkg/' + name, expected[name]])),
+      ...Object.fromEntries(keys(seeds).map(path => [current.drive + ':' + path.slice(4), null])),
+    },
+    writes: [...new Set(updates.map(update => update.topic))],
+  }) : null
+  return { osName, changed, packages, remove, updates: task?.intent.updates ?? [], task }
 }
 
 // Transfer shared subgraphs once. Check the closure even for an existing root, as a
@@ -193,6 +220,7 @@ export async function ensurePackages(cas, refs, sourceCas) {
 }
 
 export async function applyEnv(app, options = {}) {
+  options.signal?.throwIfAborted()
   const { domain = 'os', sourceCas = null, lock } = options
   if (options.ensureTopics !== false && Array.isArray(lock?.topics) && lock.topics.length && app.session?.bindTopic) {
     const { seedStandardModules } = await import('@chronolog/peer-session/kernel')
@@ -223,19 +251,21 @@ export async function applyEnv(app, options = {}) {
     }
     if (boundAny && typeof app.sync === 'function') await app.sync()
   }
-  const { osName, changed, packages, remove, updates } = await diffEnv(app, options)
+  const { osName, changed, packages, remove, updates, task } = await diffEnv(app, options)
   const installed = keys(packages).map(name => ({ name, ref: packages[name].ref }))
   if (changed) {
     const refs = [...new Set(installed.map(item => item.ref))]
     await ensurePackages(app.cas, refs, sourceCas)
-    const op = await app.submit({ domain, updates, content: refs.map(parseCasRef) })
+    options.signal?.throwIfAborted()
+    const op = await app.submit({ domain, operationId: task.id, updates, content: refs.map(parseCasRef) })
     if (typeof app.sync === 'function') await app.sync()
     // A provisional local fold can still be refused by the service.
-    const done = typeof op.finalized === 'function' ? await op.finalized({ signal: options.signal })
-      : typeof op.materialized === 'function' ? await op.materialized() : op
-    if (done.outcome !== undefined ? done.outcome !== 'accepted' : done.accepted !== true) {
+    if (typeof op.finalized !== 'function') throw new Error('ENV_SETTLEMENT_REQUIRED')
+    const done = await op.finalized({ signal: options.signal })
+    if (done.conflictRecorded) throw new Error('ENV_APPLY_CONFLICT:' + task.id)
+    if (done.outcome !== 'accepted') {
       throw new Error('ENV_APPLY_REFUSED:' + (done.rejectionCode ?? done.outcomes?.[0]?.reason ?? 'refused'))
     }
   }
-  return { osName, installed, removed: remove, totalPackages: keys(lock.packages).length, changed }
+  return { osName, operationId: task?.id ?? null, installed, removed: remove, totalPackages: keys(lock.packages).length, changed }
 }

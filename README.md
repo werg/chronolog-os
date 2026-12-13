@@ -5,13 +5,14 @@
 <h1 align="center">Chronolog OS</h1>
 
 <p align="center">
-  <strong>Share a computer, rewind its history, and fork it at a checkpoint.</strong><br/>
-  Linux-on-<a href="https://github.com/werg/chronolog">Chronolog</a> runs a shared machine on a replicated log.<br/>
-  Unmodified Linux 6.6 + Alpine 3.21 (<code>riscv64</code>, <code>aarch64</code>) on a deterministic emulator, run only as reducers.
+  <strong>A UNIX computer you can share, rewind and fork.</strong><br/>
+  Run a process in one browser. Pick it up in another. Keep both futures.
 </p>
 
 <p align="center">
   <a href="https://chronolog-os-demo-f4fg.tendriller.site/"><strong>Open the shared Desktop ↗</strong></a>
+  &nbsp;&bull;&nbsp;
+  <a href="https://chronolog-os-demo-f4fg.tendriller.site/?demo=replay#fifteen=9.13.11"><strong>Replay three moves ↗</strong></a>
   &nbsp;&bull;&nbsp;
   <a href="docs/GUIDE.md"><strong>Guide &rarr;</strong></a>
   &nbsp;&bull;&nbsp;
@@ -22,23 +23,99 @@
 
 ---
 
-A shared machine is a `vm/<name>` topic on a log. Its state (an image, plus any sessions) is a
-checkpoint: device snapshot, RAM page roots and 9P device state, all content-addressed. **Linux
-runs in exactly one way: inside a derivation that a log fact asks for.** There is no daemon, no
-long-running VM, no SSH, and no other runner.
+Imagine a program waiting for its next line of input. You want to try one answer. A friend wants to try another. **Fork the waiting process.** Both copies start with the same memory and call stack, right down to the read that was waiting for you. Each copy can take a different input. Neither of you needs to reconstruct the session from a transcript.
 
-- **`boot`** (an administrator's) boots a kernel and initramfs in a derivation and makes the
-  result the machine's image.
-- **`run`** is one command as its signer's Linux user. The fact holds the command. Its derivation
-  restores the image (or the named `session`) and runs the command against the drive (`vfs`,
-  mounted at `/mnt`) as the fold finds it. The same fact applies the drive writes and declared SQL
-  writes the command made, all or none.
-- The submitter's device runs the command and attests the output in the fact. Every other replica
-  takes the attestation while what the command read is unchanged, or runs it itself. A stale read
-  costs a recomputation and never fails the command.
+Chronolog OS brings that idea to a shared desktop. Its shell and interactive processes run as WebAssembly (Wasm) in a browser or Node. A separate emulator runs unmodified Linux when you need the full kernel. Both use [Chronolog](https://github.com/werg/chronolog) to give computation a history.
 
-So the log holds the invocation, and everyone who folds it gets the same machine: one computer
-with many users. Each member is one Linux user (`/home/<user>` on the drive), in log order.
+## Try it in under a minute
+
+1. [Replay a game of Fifteen](https://chronolog-os-demo-f4fg.tendriller.site/?demo=replay#fifteen=9.13.11). Look at the end of the URL. **`9.13.11` is the game so far.** Your browser runs the three moves against the bundled starting board.
+2. If the timeline is hidden, open **History**. Select **Slide 9 left**, then **Fork here**. Try a different move. Choose **Latest** in the original window to compare the two boards.
+3. [Enter the shared Desktop](https://chronolog-os-demo-f4fg.tendriller.site/). Sign in and invite someone to the same URL. Open a shared app together. The **Private Sandbox** gives you a place to experiment without changing the room.
+
+The puzzle gives you a small, inspectable example of a larger question. **What information would another computer need to continue from here?**
+
+## How a UNIX process becomes a CRDT
+
+A conflict-free replicated data type (CRDT) lets replicas converge after receiving updates in different orders. A UNIX process poses a puzzle for that model. Typing `cd src` and then `pwd` gives a different answer if you swap the commands.
+
+Chronolog puts the merge at the level of **signed facts**. Each operation has an identity. Replicas can exchange missing facts and recognize a duplicate. A program pinned to the log specifies how to order and interpret them. In Chronolog’s default chronological order, a late fact can change an earlier step. A replica restores a prior state and replays the affected work. Logs can also select other ordering rules.
+
+**The whole process is the CRDT.** Its replicated representation consists of the accepted history and the rules that fold it, including refusals. The shell, editor or game inside that fold can be completely sequential. A saved heap speeds up resuming the fold. Combining two heaps would lose the order that gave the bytes their meaning.
+
+The [operation program](docs/SHARED_INTERACTIONS.md#the-operation-program) follows a change from the first preview to a settled receipt. It describes what survives disconnection, what two authors can merge and what a new replica can check.
+
+| What happens | What the replicas agree on |
+| --- | --- |
+| Two people submit different commands | The selected order determines which state each command sees. |
+| Two workers resume the same waiting process | A resume names the branch, process incarnation, checkpoint and step. Once one consumes that step, the other cannot commit a second result against it. |
+| You deliberately fork before answering | Both branches initially reference the same saved pages. Each branch can advance independently, allocating new pages as it writes. |
+| Someone edits a file while a command is running | A recorded read tells the runtime whether the old computation still applies. An unrelated edit can leave it reusable. A changed dependency can require recomputation. |
+
+**Convergence includes agreeing on a refusal.** A fork is how you keep two incompatible outcomes on purpose. See [process reducers](docs/PROCESS_REDUCERS.md) and [the rules for shared interactions](docs/SHARED_INTERACTIONS.md).
+
+## What counts as a meaningful operation?
+
+In Fifteen, a pointer gesture becomes `["slide",9]`. That is **11 bytes** of JSON. A second game instance can try the move and compare the resulting board. The displayed save in this example was about 12.5 KiB. The 11 bytes describe the move alone. Shared play also carries checkpoint data and metadata.
+
+Different applications need different evidence. A drawing tool can preview a stroke immediately and commit its geometry when you lift the pen. A terminal may need the exact input bytes, working directory and suspended program. Two identical prompts can conceal different futures.
+
+- **Previews** give other people immediate feedback. They can expire or be replaced without committing a write.
+- **Operations** describe what someone meant to do and which state they saw.
+- **Checkpoints** let a new participant resume without replaying the entire history.
+- **Receipts** record what was accepted, refused or consumed. Replaying a historical answer must never send a second external request.
+
+Try changing different pixels in the same Piskel frame from two browsers. The edits can combine. If the two people give one pixel different colors, the losing proposal stays on its author's device for review. Fifteen and Qt Robot Arm check a saved board or pose and try a short sequence of future actions in disposable copies. A deterministic process can be checked more deeply, including memory, output, reads, writes and metered work. [Desktop apps](docs/DESKTOP_APPS.md) describes the guarantee for each app.
+
+**Can two actions trade places?** Install [Mandelbrot Explorer](examples/portable/mandelbrot.json) in a Desktop with the updated runtime. Zoom, reset, and watch **Evidence** in another browser. Desktop checks new pairs automatically. Choose **Compare orders** to run the experiment yourself. The browser forks the same checkpoint twice and runs both orders. Two zooms agree. A zoom and reset disagree. In **Strict** mode, a delayed input can cross a whole sequence of edits if it commutes at every checkpoint. The demo defaults to **High trust**, which can apply your input once on the latest state even when order matters. Choose [Concurrent edits](docs/GENERIC_INTERACTIONS.md#choosing-how-to-handle-a-race) in Apps to switch. No fractal-specific merge rule is involved. [See the six mechanisms and wrap an ordinary offline form](docs/GENERIC_INTERACTIONS.md).
+
+**Try Undo as a test of the past.** Rotate two different tiles in Net. Either order can leave the same board, yet Undo can reveal which tile moved last. In the updated Desktop template, open **Evidence** to see how disposable copies compare those histories. The same interface can check a terminal frame, a sprite, a robot pose or a paused multiplayer input tape. [What each experiment observes and where it stops](docs/GENERIC_INTERACTIONS.md#what-the-desktop-learns-from-other-processes).
+
+## From source code to a process you can rewind
+
+**Compile.** The Rust shell targets `wasm32-wasip1`. Its WASI host supplies files, clocks and input through a [defined UNIX interface](docs/CPOSIX.md). A command sees the shared drive at `/mnt` and immutable programs at `/pkg`. The time and randomness available to a replay come from the operation’s context.
+
+**Suspend.** For interactive programs, [`compileResumableWasm`](packages/wasm-os/src/proc-tree.mjs) uses Binaryen’s Asyncify transformation to capture the call stack. A process runs in bounded steps. At a yield, the runtime saves its continuation and references linear memory as a tree of 4 KiB pages. Unchanged pages keep their hashes. This is what makes a fork cheap even when the process has a large heap.
+
+**Resume.** A participant supplies the next input. The reducer checks the saved predecessor, runs the next step and stages its effects. One accepted operation can advance the process, update files and apply declared SQL changes together. An external service call goes through a separate request and recorded result so replay can use the answer already obtained.
+
+## Build a command, then share it
+
+There are two places a build can happen. They share a useful distinction. **The recipe identifies what you asked for. The output hash identifies what you got.**
+
+### With Nix on a development machine
+
+The [flake](flake.nix) and [lock file](flake.lock) pin Nixpkgs and the Rust overlay. The WASI port builder takes a pinned source, cross-compiles it, optimizes the module and checks its imports. Try the CommonMark reference implementation on Linux with Node 24 and Nix flakes enabled.
+
+```sh
+nix build .#wasi.cmark
+node scripts/validate-wasi-abi.mjs --verify "$(readlink -f result)"
+cat result/drv.json result/pkg.json
+```
+
+Compare `drvHash` and `outputSha256` in `drv.json` with the [example on the demo page](https://chronolog-os-demo-f4fg.tendriller.site/#chronolog-crdt). A second builder can compare bytes for the same recipe. The manifest also tells you what the program needs from its host. The [port catalog and trust policies](docs/NIX_DERIVATION_ARCHITECTURE.md) explain how to add a command and decide whose builds to accept.
+
+### Inside the shared computer
+
+Open **Packages → Wasm Build Studio**. With the appropriate room tools installed, you can turn C or WebAssembly text into a module. The build records source, compiler and validator references, output digest and usage. Someone else can inspect the receipt, install the package or reproduce the work. Execution permission is a separate decision.
+
+A trusted room can accept a signed result and save every other laptop the cost of recompiling. A stricter replica can execute the derivation itself. A signature identifies the author of a claim. Independent execution checks the computation. [Execution providers](docs/EXECUTION_PROVIDERS.md) also let a room opt into a native publisher with an explicit trust boundary.
+
+## Where the computer lives
+
+| Layer | Responsibility |
+| --- | --- |
+| [Chronolog](https://github.com/werg/chronolog) | Replicates signed facts and content-addressed data. Pinned programs interpret changes across files, SQLite, source trees and processes. Membership and evidence policies govern who can act and which results a replica accepts. |
+| **Chronolog OS** | Supplies the shell, process scheduler, continuations, filesystem interface, compiler tools and Linux emulator. |
+| [Tendriller](https://tendriller.dev/) | Publishes the Desktop as a shareable web page, connects participants to its log and supplies sign-in, discovery, synchronization, windows and chat. Browsers run the apps and render their own views. |
+
+You can close the tab that ran a step. A later participant with access to the retained history and data can resume from a checkpoint. Computation that needs to make progress while everybody is away still needs an available execution provider.
+
+## Linux compatibility and a thank-you
+
+Credit to the [Unkernel project](https://github.com/pithings/unkernel) for showing how far a real Linux kernel compiled to WebAssembly can take a browser computer. Unkernel takes on the challenge of running Linux and its software efficiently inside Wasm. Chronolog OS asks a complementary question. **How can two people share the history of a running program and disagree about what happens next?**
+
+The implementations take different routes. The Desktop’s usual path runs WASI commands directly. For Linux compatibility, Chronolog OS emulates a RISC-V 64 or ARM64 machine running Linux 6.6 and Alpine 3.21. Its `vm/<name>` checkpoint covers the devices, memory pages and 9P drive state. An administrator boots the image once. A signed command restores the image or a named session, runs as its signer’s Linux user and commits the resulting drive and declared SQL writes together.
 
 ```js
 import { createMachine, runOnMachine } from './packages/vm/src/machines.mjs'
@@ -79,7 +156,7 @@ one instruction at a time.
 
 | Package | What it does |
 | :--- | :--- |
-| [`packages/wasm-os`](packages/wasm-os) | Svelte Chronolog-native Wasm OS (`os/<name>` on `wasi-proc-v3`): Rust shell + coreutils + `chronolog` CLI + CAS-native `git`, zero boot, hot `/pkg/<name>` install, and `chronolog-tool/v1`. |
+| [`packages/wasm-os`](packages/wasm-os) | Chronolog-native Wasm OS (`os/<name>` on `wasi-proc-v3`): Rust shell + coreutils + `chronolog` CLI + CAS-native `git`, zero boot, hot `/pkg/<name>` install, and `chronolog-tool/v1`. |
 | [`packages/riscv-core`](packages/riscv-core) | The deterministic RV64GC and ARMv8-A cores and devices, compiled to the canonical emulator reactor (`reactor/`, wasm32) plus optional native Cranelift N-API jet (`jet/`). `ts/boot.mjs` packs a kernel, initramfs and boot arguments into a boot bundle; `ts/reactor.mjs` loads the reactor in Node. |
 | [`packages/vm`](packages/vm) | Compatibility shared Linux machines: the `vm/<name>` topic reducer (`machine-host/vm-topic.mjs`), the device host that runs inside the derivation (9P server over the drive, `chronolog-execd` conversation, control files answered from the log), the host API (`machines.mjs`) and the host helpers for the log's SQL topics (`db.mjs`). |
 | [`packages/linux-image`](packages/linux-image) | Reproducible Linux 6.6.75 and Alpine 3.21 rootfs builds, `chronolog-execd`, and the guest `chronolog` command (`sql`, `query`, `utc`, `nscd`). |
@@ -91,7 +168,7 @@ one instruction at a time.
 - [Install Wasm apps and delegate execution to a peer](docs/EXECUTION_PROVIDERS.md) with a standalone Mandelbrot explorer.
 - [How shared interactions work](docs/SHARED_INTERACTIONS.md) covers provisional input, checkpoints, replay and direct peer sessions.
 
-- **[`docs/PROCESS_REDUCERS.md`](docs/PROCESS_REDUCERS.md)**: svelte Wasm OS (`os/<name>`), resumable Merkle-paged continuations (`proc/<id>`), O(1) CoW fork, unified `chronolog-tool/v1`, and RV64 compatibility VM (`vm/<name>`).
+- **[`docs/PROCESS_REDUCERS.md`](docs/PROCESS_REDUCERS.md)**: Wasm OS (`os/<name>`), resumable Merkle-paged continuations (`proc/<id>`), O(1) CoW fork, unified `chronolog-tool/v1`, and RV64 compatibility VM (`vm/<name>`).
 - **[`docs/CPOSIX.md`](docs/CPOSIX.md)**: `cposix/v1` deterministic Chronolog-native POSIX semantics.
 - **[`docs/JETS.md`](docs/JETS.md)**: `JetRegistry`, `chronolog-jet-manifest/v1`, differential quarantine, and native jets (Cranelift RV64GC, crypto, zlib, VFS, SQLite).
 - **[`docs/GUIDE.md`](docs/GUIDE.md)**: shared machines, users and homes, sessions, and the log from inside a command (`chronolog sql`, `chronolog query`).

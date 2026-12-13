@@ -20,6 +20,9 @@ type Hooks = {
   save: () => Promise<Uint8Array>;
   restore: (bytes: Uint8Array) => Promise<void>;
   label: () => string;
+  observe: () => string;
+  describe: () => { summary:string; scope:string; command:string[] | null };
+  perform: (command:unknown) => Promise<void>;
 };
 
 export const desktopCheckpoint = (globalThis as typeof globalThis & {
@@ -98,9 +101,34 @@ export function registerCheckpoint(current: () => NetHack, restart: (playerName:
   if (!bridge) return;
   let operation = false;
   let label = 'NetHack';
+  let last: string[] | null = null;
 
   bridge.register({
     manual: true,
+    observe() {
+      const game = current();
+      if (!isPlaying(game)) throw Error('Finish the NetHack prompt before saving a dungeon checkpoint.');
+      const values = game.status.values;
+      const position = game.windows[nethackGlobal.globals.WIN_MAP] as {cursor?:{x:number;y:number}} | undefined;
+      return JSON.stringify([turnAt(game),position?.cursor,values.BL_HP?.value,values.BL_LEVELDESC?.value,
+        values.BL_GOLD?.value,values.BL_XP?.value,values.BL_ENE?.value]);
+    },
+    describe() {
+      return { summary: last ? 'Play ' + last[1].length + ' dungeon commands' : label,
+        scope:'Turn, location and player status', command:last };
+    },
+    async perform(command) {
+      if (!Array.isArray(command) || command.length!==2 || command[0]!=='turns' ||
+          typeof command[1]!=='string' || !/^[.shjklyubn]{1,32}$/.test(command[1]))
+        throw Error('Invalid dungeon commands.');
+      for (const key of command[1]) {
+        const game = current();
+        if (!isPlaying(game)) throw Error('Dungeon needs input.');
+        game.resolveInput(key);
+        await until(()=>game.waitingForInput, 'Dungeon did not reach a prompt.');
+        if (!isPlaying(game)) throw Error('Dungeon needs a decision.');
+      }
+    },
     label: () => {
       const turn = turnAt(current());
       return turn ? 'NetHack · Turn ' + turn : label;
@@ -110,6 +138,7 @@ export function registerCheckpoint(current: () => NetHack, restart: (playerName:
       const game = current();
       if (!isPlaying(game)) throw new Error('Finish the NetHack prompt before saving a dungeon checkpoint.');
       const turn = turnAt(game);
+      last = game.replayKeys && game.replayKeys.length <= 32 ? ['turns',game.replayKeys] : null;
       const settings = loadSettings();
       const playerName = nethackGlobal.globals.svp.plname;
       if (turn) label = 'NetHack · Turn ' + turn;
@@ -144,6 +173,7 @@ export function registerCheckpoint(current: () => NetHack, restart: (playerName:
         saveSettings(saved.settings);
         window.dispatchEvent(new Event('nethack:checkpoint-settings'));
         pending = files;
+        last = null;
         const resumed = restart(saved.playerName);
         await until(() => isPlaying(resumed), 'NetHack could not reopen the saved dungeon.');
         if (saved.turn && turnAt(resumed) !== saved.turn) throw new Error('NetHack reopened at a different turn.');
@@ -191,6 +221,7 @@ export const STORAGE_KEY = branch ? "nethackweb:" + branch : "nethackweb";`)
     '\tresolveInput: (input: Input) => void = () => {};',
     `	private removeInputListener = () => {};
 	private nextCommandInput = false;
+	replayKeys: string | null = '';
 	atCommandBoundary = false;
 	detachInputForRestore() {
 		this.removeInputListener();
@@ -209,7 +240,7 @@ export const STORAGE_KEY = branch ? "nethackweb:" + branch : "nethackweb";`)
 		this.nextCommandInput = true;
 	}`)
   await edit(project, 'src/nethack.ts', '\tasync getInput(): Promise<Input> {',
-    '\tasync getInput(): Promise<Input> {\n\t\tthis.nextCommandInput = false;')
+    '\tasync getInput(): Promise<Input> {\n\t\tthis.nextCommandInput = false;\n\t\tif (!this.atCommandBoundary && this.replayKeys) this.replayKeys = null;')
   await edit(project, 'src/nethack.ts',
     '\t\tconst result = await this.getCharOrPos();',
     `		this.reopeningCheckpoint = false;
@@ -221,6 +252,10 @@ export const STORAGE_KEY = branch ? "nethackweb:" + branch : "nethackweb";`)
 			desktopCheckpoint.changed();
 		}
 		const result = await resultPromise;
+		if (this.atCommandBoundary && result !== -1) {
+			this.replayKeys = this.replayKeys!==null && this.replayKeys.length<32 && typeof result==='string' && /^[.shjklyubn]$/.test(result)
+				? this.replayKeys + result : null;
+		}
 		this.atCommandBoundary = false;`)
   await edit(project, 'src/nethack.ts',
     '\t\twin.displayed = true;\n\t\treturn await win.selectMenu',

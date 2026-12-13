@@ -420,3 +420,22 @@ HTTP waits belong to the egress gateway. Session transport and sync can
 still do their own work. If the host has disabled live sync and needs to
 pull external changes, set an explicit `pollMs` interval. For deterministic
 tests, inject `now` and call `await driver.tick()` without starting it.
+
+Opt-in `watches: [{ pid, topic, prefix }]` establish a settled baseline for a
+process incarnation. A later observation with a different digest advances the
+cursor and enqueues the same signed watch event in one transition. A new driver
+reads the cursor after restart. Concurrent scans compete on its sequence, and
+the guest receives the event ID and sequence. A watch observes the latest
+settled view at each scan, so intermediate states between scans can coalesce.
+
+The Desktop Pi process publishes a virtual HTTP request to `llm.local`. The
+browser with live input first settles a claim for that exact process incarnation
+and request digest. It records dispatch in its IndexedDB journal before calling
+the selected model and stores the result before resuming the process. Reopening
+can deliver the retained result with the original operation ID. A crash during
+dispatch leaves the outcome unknown until the user cancels or starts a new
+request. Forking a pending Pi continuation carries the request beyond its
+original live dispatch boundary, so the child must issue a new request. Shared
+logs need the OS proc-tree wrapper bound by Desktop provisioning before these
+commands are available. Private execution uses the local branch and its browser
+journal for recovery while that branch survives.

@@ -197,6 +197,7 @@ export async function checkActionHistory(page, screenshot) {
   await page.context().grantPermissions(['clipboard-write','clipboard-read'], {origin:new URL(page.url()).origin})
   await page.locator('#watch-history').click()
   await journal.locator('[data-verdict=matched]').nth(2).waitFor()
+  await journal.getByText(/Successor checks · Undo a move · Redo a move · Refuse an invalid tile/).waitFor()
   assert.deepEqual(await steps.locator('b').allTextContents(), [
     'Opened Fifteen','Slide 9 left','Slide 13 down','Slide 11 down',
   ])

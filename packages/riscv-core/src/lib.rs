@@ -3,6 +3,8 @@ pub mod bb_cache;
 pub mod cpu;
 #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
 pub mod jit;
+#[cfg(any(test, all(feature = "jit", not(target_arch = "wasm32"))))]
+mod jit_chain;
 pub mod devices;
 pub mod fdt;
 pub mod fp;

@@ -340,6 +340,18 @@ export async function compileReplProgram(name, options = {}) {
 /**
  * Compile (if `asyncify: true`) and bind a `chronolog/proc-tree` topic on `app`.
  */
+export async function putProcTreeProgram(cas) {
+  const { ref } = await putPackageDag(cas, {
+    name: 'chronolog-os/proc-tree-topic', version: '1.0.0', runtime: 'esm-quickjs',
+    files: {
+      'index.mjs': readFileSync(new URL('./proc-tree-topic.mjs', import.meta.url), 'utf8'),
+      'staged-topic.mjs': readFileSync(new URL('./staged-topic.mjs', import.meta.url), 'utf8'),
+    },
+    exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto'],
+  }, 'public')
+  return ref
+}
+
 export async function bindProcTree(app, {
   topic = 'procs',
   domain = 'os',
@@ -356,7 +368,7 @@ export async function bindProcTree(app, {
   const specs = Array.isArray(programs) && programs.length > 0
     ? programs
     : [{ name: 'default', wasmBytes, compiledProgram, asyncify, allowWasi, maxMemoryBytes, maxFuel }]
-  const [std, resolvedSpecs, { ref: module }] = await Promise.all([
+  const [std, resolvedSpecs, module] = await Promise.all([
     seedStandardModules(app.cas),
     Promise.all(specs.map(async spec => {
       const mem = spec.maxMemoryBytes ?? maxMemoryBytes
@@ -378,14 +390,7 @@ export async function bindProcTree(app, {
       })
       return { name: spec.name, programRef, descriptorRef }
     })),
-    putPackageDag(app.cas, {
-      name: 'chronolog-os/proc-tree-topic', version: '1.0.0', runtime: 'esm-quickjs',
-      files: {
-        'index.mjs': readFileSync(new URL('./proc-tree-topic.mjs', import.meta.url), 'utf8'),
-        'staged-topic.mjs': readFileSync(new URL('./staged-topic.mjs', import.meta.url), 'utf8'),
-      },
-      exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto'],
-    }, 'public'),
+    putProcTreeProgram(app.cas),
   ])
   const descriptors = []
   const byName = {}
@@ -419,17 +424,17 @@ function submissionError(refused, reason) {
   return new ErrorType(`PROC_TREE_REFUSED:${reason ?? 'refused'}`)
 }
 
-async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = null, input, attest = true }) {
+async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = null, input, attest = true, operationId }) {
   const updates = [
     { topic, input },
     ...(drive ? [{ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } }] : []),
   ]
   if (typeof app.sync !== 'function') {
-    const preview = await app.submit({ updates })
+    const preview = await app.submit({ updates, ...(operationId ? { operationId } : {}) })
     if (!preview.accepted) throw submissionError(preview.accepted === false, preview.outcomes?.[0]?.reason)
     return { outcome: 'accepted', preview }
   }
-  const op = await app.submit({ domain, attest, updates })
+  const op = await app.submit({ domain, attest, updates, ...(operationId ? { operationId } : {}) })
   if (attest === 'deferred') {
     await app.sync()
     const done = await op.finalized()
@@ -588,6 +593,7 @@ export async function stepProc(app, {
   proc = null,
   quantumFuel = null,
   deadlineMs = null,
+  operationId,
   attest = 'deferred',
 } = {}) {
   const cur = proc ?? await app.query(topic, { query: 'get', arguments: { pid } })
@@ -604,6 +610,7 @@ export async function stepProc(app, {
     domain,
     drive,
     attest,
+    operationId,
     input: {
       command: 'step',
       arguments: {
@@ -675,7 +682,11 @@ async function runQuantum(app, {
   let nextDeadline = deadline
   let needsFollowUp = due.length > maxSteps
   for (const item of due.slice(0, maxSteps)) {
+    const basis = item.proc.pendingContinuation
+    const operationId = basis ? 'wake.' + sha256Hex(JSON.stringify([topic, item.pid, basis.incarnation,
+      basis.checkpointRoot, basis.stepId, item.proc.stateRoot ?? null, item.reason])) : undefined
     const after = await stepProc(app, { topic, domain, drive, pid: item.pid, proc: item.proc, attest,
+      operationId,
       deadlineMs: item.reason === 'deadline' ? item.proc.nextDeadlineMs : null })
     stepped.push({ pid: item.pid, reason: item.reason, status: after?.status ?? null, step: after?.step ?? null })
     if (after && after.status !== 'exited' && after.status !== 'killed') {
@@ -729,41 +740,40 @@ export function createProcTreeDriver(app, {
   let dirty = false
   let ticks = 0
   let totalSteps = 0
-  const watchDigests = new Map()
   const watchedTopics = new Set([topic])
   let dirtyWatchTopics = null // null => scan all watches (initial / direct tick() / unknown event)
   for (const w of watches) { if (w?.topic) watchedTopics.add(w.topic) }
 
   async function processWatches(topicsFilter) {
-    // Reactive topic/VFS prefix watches (`inotify` for resident daemons)
+    if (typeof app.sync === 'function') await app.sync()
+    const read = async (target, input) => {
+      if (typeof app.session?.queryFinal !== 'function') return app.query(target, input)
+      const result = await app.session.queryFinal(app.session.domainOfTopic(target), target, input)
+      if (result.kind !== 'final') throw new Error('PROC_WATCH_NOT_FINAL')
+      return result.value
+    }
+    const procs = (await read(topic, { query: 'list', arguments: {} }))?.procs ?? {}
     for (const w of watches) {
       if (!w?.pid || !w?.topic) continue
       if (topicsFilter !== null && !topicsFilter.has(w.topic)) continue
-      const key = `${w.pid}:${w.topic}:${w.prefix ?? ''}`
-      const digest = w.prefix && w.topic === (drive ?? 'vfs')
-        ? JSON.stringify(await app.query(w.topic, { query: 'readdir', arguments: { path: w.prefix } }).catch(() => null))
-        : JSON.stringify(await app.query(w.topic, { query: 'treeRoot', arguments: {} }).catch(() =>
-            app.query(w.topic, null).catch(() => null)))
-      if (watchDigests.has(key) && watchDigests.get(key) !== digest) {
-        const previous = watchDigests.get(key)
-        watchDigests.set(key, digest)
-        try {
-          await deliverToProc(app, {
-            topic, domain, pid: w.pid,
-            kind: 'watch',
-            data: JSON.stringify({ type: 'watch', topic: w.topic, prefix: w.prefix ?? '/' }),
-            attest,
-            returnProc: false,
-          })
-        } catch (error) {
-          // A refused enqueue consumed no watch. Revisit it on the next scan.
-          // A transport failure may have happened after the message landed.
-          if (error instanceof ProcRefused) watchDigests.set(key, previous)
-          dirtyWatchTopics = null
-          throw error
-        }
-      } else {
-        watchDigests.set(key, digest)
+      const proc = Object.hasOwn(procs, w.pid) ? procs[w.pid] : null
+      if (!proc?.incarnation || proc.status === 'exited' || proc.status === 'killed') continue
+      const args = { pid: w.pid, subject: w.topic, prefix: w.prefix ?? '/', incarnation: proc.incarnation }
+      const readCursor = await read(topic, { query: 'watchCursor', arguments: args })
+      const cursor = readCursor?.incarnation === proc.incarnation ? readCursor : null
+      const observed = w.prefix && w.topic === (drive ?? 'vfs')
+        ? await read(w.topic, { query: 'readdir', arguments: { path: w.prefix } })
+        : await read(w.topic, null)
+      const digest = sha256Hex(JSON.stringify(observed ?? null))
+      if (cursor?.digest === digest) continue
+      const sequence = cursor?.sequence ?? -1
+      const operationId = 'watch.' + sha256Hex(JSON.stringify([topic, args, sequence, digest, proc.stateRoot ?? null]))
+      try {
+        await submitProcAction(app, { topic, domain, attest, operationId,
+          input: { command: 'watch', arguments: { ...args, sequence, digest } } })
+      } catch (error) {
+        dirtyWatchTopics = null
+        throw error
       }
     }
 

@@ -2,7 +2,9 @@
 // Interactive Asyncify WASI TUI (`tui-repl`) and Canvas2D (`canvas-paint`) apps on `chronolog/proc-tree`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import {
+  canonicalJson,
   LogApplicationSession,
   LogService,
   createLog,
@@ -277,8 +279,24 @@ async function openGuests(t, programs) {
     }))
     return next
   }
+  const reopen = async (read, trust = true) => {
+    const replica = await LogApplicationSession.open({
+      genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
+      derive: { policy: trust ? { mode: 'trust', trustedSigners: new Set([identity.publicKeyHex]), threshold: 1 } : { mode: 'execute' } },
+    })
+    try { await replica.sync(); return await read(replica) }
+    finally { await replica.close() }
+  }
   return {
     proc,
+    reopen,
+    async command(command, args, drive = null) {
+      const updates = [{ topic: 'procs', input: { command, arguments: args } }]
+      if (drive) updates.push({ topic: drive, input: { command: 'applyFrom', arguments: { topic: 'procs' } } })
+      const op = await app.submit({ updates })
+      await app.sync()
+      return op.finalized()
+    },
     spawn: (pid, name = pid, argv = [name], tty = null, stdin = '') => spawnProc(app, {
       pid, descriptorRef: descriptors[name].descriptorRef, argv, tty, stdin,
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 30_000_000, quantumFuel: 20_000_000 },
@@ -287,18 +305,7 @@ async function openGuests(t, programs) {
     signal: (pid, signal, drive) => signalProc(app, { pid, signal, drive, step: true }).then(settle),
     resize: (pid, cols, rows) => resizeProc(app, { pid, cols, rows }).then(settle),
     file: path => readFile(app, path),
-    reopenFile: async path => {
-      const replica = await LogApplicationSession.open({
-        genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
-        derive: { policy: { mode: 'trust', trustedSigners: new Set([identity.publicKeyHex]), threshold: 1 } },
-      })
-      try {
-        await replica.sync()
-        return await readFile(replica, path)
-      } finally {
-        await replica.close()
-      }
-    },
+    reopenFile: path => reopen(replica => readFile(replica, path)),
     fork: async (pid, childPid) => {
       const parent = await proc(pid)
       assert.equal(parent.status, 'waiting')
@@ -541,6 +548,26 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes,
   assert.equal(asked.frame?.request?.body?.model, 'lfm3-1.7b')
   assert.ok(Array.isArray(asked.frame?.request?.body?.tools))
   const reqId1 = asked.frame.request.id
+  const hash = value => createHash('sha256').update(canonicalJson(value)).digest('hex')
+  const claim = proc => ({ pid: proc.pid,
+    effectId: hash([proc.pid, proc.incarnation, hash(proc.frame.request)]), claimToken: '1'.repeat(32) })
+  const firstClaim = claim(asked)
+  const watch = { pid: asked.pid, incarnation: asked.incarnation, subject: 'vfs', prefix: '/shared', digest: 'a'.repeat(64), sequence: -1 }
+  assert.equal((await g.command('watch', watch)).outcome, 'accepted')
+  const changed = { ...watch, digest: 'b'.repeat(64), sequence: 0 }
+  assert.equal((await g.command('watch', changed)).outcome, 'accepted')
+  assert.equal((await g.command('watch', changed)).rejectionCode, 'proc:watch_cursor_changed', 'a cursor can consume each observation only once')
+  const observed = (await g.proc('pi')).inbox
+  assert.equal(observed.length, 1)
+  assert.equal(JSON.parse(observed[0].data).sequence, 1)
+  assert.equal((await g.command('claimVirtualHttp', firstClaim)).outcome, 'accepted')
+  const otherClaim = { ...firstClaim, claimToken: '2'.repeat(32) }
+  assert.equal((await g.command('claimVirtualHttp', otherClaim)).rejectionCode,
+    'proc:virtual_http_claimed', 'only one tab can claim an effect')
+  const fork = await g.fork('pi', 'pi-pending')
+  assert.equal(fork.frame.request.id, reqId1)
+  assert.equal((await g.command('claimVirtualHttp', claim(fork))).rejectionCode,
+    'proc:virtual_http_claimed', 'forks cannot dispatch inherited effects')
 
   // Deliver an OpenAI tool_call response -> pi writes /mnt/shared/hello.txt and emits turn 2!
   const toolResp = {
@@ -563,7 +590,12 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes,
       }],
     }),
   }
-  const afterTool = await g.send('pi', 'message', JSON.stringify(toolResp), 'vfs')
+  assert.equal((await g.command('deliver', { pid: 'pi', kind: 'message', data: { ...toolResp, type: '', action: 'http_response' }, step: true })).rejectionCode,
+    'proc:virtual_http_receipt_required', 'a raw message cannot bypass the receipt boundary')
+  assert.equal((await g.command('completeVirtualHttp', { ...otherClaim, response: toolResp })).rejectionCode,
+    'proc:virtual_http_claimed', 'only the winning claim can complete')
+  assert.equal((await g.command('completeVirtualHttp', { ...firstClaim, response: toolResp }, 'vfs')).outcome, 'accepted')
+  const afterTool = await g.proc('pi')
   assert.equal((await g.file('/shared/hello.txt')).text, 'Hello from pi.rs!\n')
   assert.equal(afterTool.frame?.format, 'chronolog-virtual-http/v1')
   assert.ok(afterTool.frame?.request?.id && afterTool.frame.request.id !== reqId1)
@@ -581,10 +613,27 @@ test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes,
       choices: [{ index: 0, message: { role: 'assistant', content: 'Created /mnt/shared/hello.txt.' } }],
     }),
   }
-  const done = await g.send('pi', 'message', JSON.stringify(finalResp), 'vfs')
+  assert.equal((await g.command('completeVirtualHttp', { ...firstClaim, response: toolResp })).rejectionCode,
+    'proc:virtual_http_fenced', 'a stale response cannot complete a later request')
+  const nextClaim = claim(afterTool)
+  assert.equal((await g.command('claimVirtualHttp', nextClaim)).outcome, 'accepted')
+  assert.equal((await g.command('completeVirtualHttp', { ...nextClaim, response: finalResp }, 'vfs')).outcome, 'accepted')
+  const done = await g.proc('pi')
   assert.equal(done.frame?.request, null)
   assert.match(plain(done.stdoutDelta), /Created \/mnt\/shared\/hello\.txt\./u)
   assert.match((await g.file('/shared/.pi/session.jsonl')).text, /Created \/mnt\/shared\/hello\.txt/u)
+  for (const trust of [true, false]) {
+    const copied = await g.reopen(async replica => ({
+      receipt: await replica.query('procs', { query: 'virtualHttp', arguments: { pid: 'pi' } }),
+      cursor: await replica.query('procs', { query: 'watchCursor', arguments: watch }),
+      proc: await replica.query('procs', { query: 'get', arguments: { pid: 'pi' } }),
+    }), trust)
+    assert.equal(copied.receipt.receiptDigest, hash(finalResp))
+    assert.equal(copied.cursor.sequence, 1)
+    assert.equal(copied.proc.stateRoot, done.stateRoot)
+    assert.equal(copied.proc.ramRoot, done.ramRoot)
+    assert.equal(copied.proc.fuelUsed, done.fuelUsed)
+  }
 
   // Resize + O(1) CoW fork + clean Ctrl+Q exit
   assert.match(plain((await g.resize('pi', 110, 32)).stdoutDelta), /110x32/u)

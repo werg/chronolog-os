@@ -59,6 +59,14 @@ const models = {
       ['MatchesDriver', 'step = 0', 'TRUE'],
     ],
   },
+  ServiceRendezvous: {
+    states: 80,
+    mutations: [
+      ['OneWakePerCursor', 'basis = cursor', 'TRUE'],
+      ['SingleDispatch', 'phase = "claimed" /\\ live', 'phase \\in {"claimed", "unknown"} /\\ live'],
+      ['LiveCompletion', 'phase = "retained" /\\ live', 'phase = "retained"'],
+    ],
+  },
   ReceiptProjection: {
     states: 240, observe: receiptProjection,
     mutations: [
