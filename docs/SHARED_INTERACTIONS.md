@@ -117,7 +117,7 @@ The [HTTP gateway](../packages/wasm-os/src/http.mjs) dispatches authorized exter
 
 Build Studio hashes the recipe including the source, compiler and validator references. WAT and conservative single-file C builds can reuse a retained compiler receipt after rereading the raw bytes, comparing the digest and checking the executable ABI. C with possible external preprocessing dependencies takes the compiler path. A changed or missing derived file is repaired independently. The final sandbox command hashes the current source and the ordered package chunks. The window manager checks those results, tool references, artifact and package predecessor together. An obsolete install can leave reusable staged files. It cannot change the launcher.
 
-Native publishers have four bounded request slots keyed by package. Different packages can progress independently. Each result names the immutable source request and package predecessor. A trusted publisher’s receipt identifies the publisher and compiler. It makes no claim to a metered guest execution. Multi-file build systems still need a complete dependency capture before sharing intermediate compilation results.
+Multi-file build systems still need a complete dependency capture before sharing intermediate compilation results.
 
 `mergeLocks` reconciles whole package records by mount. Policy, migrations, daemon grants and other settings move as a unit. Resolve every conflict before calling `applyEnv`. The returned diff names one guarded operation across OS, drive, database and process updates. Installation requires a finalized receipt. Retrying an interrupted session starts with the original operation ID.
 

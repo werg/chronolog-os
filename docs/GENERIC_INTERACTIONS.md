@@ -3,9 +3,9 @@
 Try two experiments with [Mandelbrot Explorer](../examples/portable/mandelbrot.json). Install it through **Room apps** and let a second writer open the same window. No function in the collaboration layer knows what a fractal is.
 
 1. Choose **Zoom in**, then **Reset view**. Look under **Evidence** in the other browser before choosing **Compare orders**. Reset followed by zoom leaves a different picture. The displayed digests cover every state byte and every pixel. The window stays at its current checkpoint. For a writer, a new observation also appears under **Evidence** in the other browser.
-2. Select **Apps → Concurrent edits → Strict**. With no delegated provider, zoom at the same time from two browsers. When both commands address the same predecessor and one is refused as stale, Desktop runs them both ways. If the results match, it submits the second zoom at the new head. If they differ, choose **Keep on fork** to use the original predecessor or discard the held input. The original shared window stays put.
+2. Select **Apps → Concurrent edits → Strict**. Zoom at the same time from two browsers. When both commands address the same predecessor and one is refused as stale, Desktop runs them both ways. If the results match, it submits the second zoom at the new head. If they differ, choose **Keep on fork** to use the original predecessor or discard the held input. The original shared window stays put.
 
-This works for any installed package that meets the [portable step ABI](EXECUTION_PROVIDERS.md). Live shared input, historical checkpoints, branches and finite replay checks also work for self-contained documents whose state is represented by standard controls. These classes expose different evidence.
+This works for any installed package that meets the [portable step ABI](PORTABLE_APPS.md). Live shared input, historical checkpoints, branches and finite replay checks also work for self-contained documents whose state is represented by standard controls. These classes expose different evidence.
 
 ## Bring an ordinary HTML or Wasm document
 
@@ -60,7 +60,7 @@ Try **Apps → Concurrent edits**. Your choice applies to your inputs on this de
 | Structured project | Keep unrelated edits. Apply the later edit to a contested pixel, number, boolean or identical replacement range. Keep simultaneous insertions at one cursor in accepted order. The guest must reopen the resulting project. Changes to geometry or identity, incompatible ranges and opaque snapshots can still require recovery. |
 | Terminal | Retry a whole printable typing batch at a newer cursor if the same process retained its starting point and simulation shows no outgoing effect. Enter, control keys, explicit saves, signals and Pi prompts stay tied to the original input boundary. |
 
-Neither setting retries an ambiguous submission. A second race stops the automatic attempt. A delegated execution, fixed-step input tape, daemon wake or external effect keeps its own protocol. Changing the setting cannot change permissions, metering, provider selection or receipt checks.
+Neither setting retries an ambiguous submission. A second race stops the automatic attempt. A fixed-step input tape, daemon wake or external effect keeps its own protocol. Changing the setting cannot change permissions, metering, provider selection or receipt checks.
 
 ## Separating experiments from signed edits
 
@@ -68,7 +68,7 @@ The shared object is the ordered interpretation of signed facts. Experiment resu
 
 The portable interpreter has no external dispatch channel. Each trial starts from the same pinned code and declared image, with fresh memory outside it. A trial rejects impure reads, staged writes, emitted commands, failed exits and invalid image lengths. The general helper requires the supplied interpreter to enforce isolation. An effects array alone cannot contain arbitrary code. Desktop checks at most eight follow-up actions on matching projections when complete state differs. The shortest observed failing prefix becomes a hint.
 
-When exact checkpoints agree, the next signed proposal names the new head, original predecessor and predicted digest. The reducer checks the normal authority and provider rules and requires the derived bytes to match that digest in the same transaction. The experiment itself is local evidence. Another replica need only apply its ordinary derivation policy to the actual accepted step. Signed metadata about a rebase is provenance supplied by the writer, never proof that both orders were tried. A second race does not trigger a retry loop.
+When exact checkpoints agree, the next signed proposal names the new head, original predecessor and predicted digest. The reducer checks the normal authority rules and requires the derived bytes to match that digest in the same transaction. The experiment itself is local evidence. Another replica need only apply its ordinary derivation policy to the actual accepted step. Signed metadata about a rebase is provenance supplied by the writer, never proof that both orders were tried. A second race does not trigger a retry loop.
 
 The tab retains a held portable input in page-scoped browser storage when available. Recovery needs the same tab, signer, window and build, and the predecessor must still be among the 48 retained points. Browser GUI document proposals use the separate IndexedDB recovery shelf. Historical restoration never substitutes a speculative result for a stored checkpoint.
 

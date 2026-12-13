@@ -1,6 +1,6 @@
 # Shared applications for Chronolog Desktop
 
-See [Install apps and delegate execution](EXECUTION_PROVIDERS.md) for portable Wasm packages. Browser and optional Node providers submit metered actions through Chronolog. The other GUI apps below retain their own checkpoint and replay formats.
+See [Install portable Wasm apps](PORTABLE_APPS.md) for portable Wasm packages. The acting browser submits each metered action through Chronolog. The other GUI apps below retain their own checkpoint and replay formats.
 
 ## Talk and build together
 
@@ -25,7 +25,7 @@ To rebuild the self-contained document, run `node scripts/desktop-apps/vector-ed
 | Terminal, canvas and view processes | Private browser VM or shared Chronolog processes with browser rendering. |
 | Files, package inspector and developer tools | Browser interfaces over the workspace. A local window can still read and edit shared files. |
 | Pi | In-browser demo responder or WebGPU inference after downloading model assets. Ollama or another compatible endpoint is optional. |
-| Installed Wasm packages | Requesting browser by default. A window owner can explicitly accept a browser or Node participant for pure steps. |
+| Installed Wasm packages | The requesting browser runs each step. |
 
 The page still needs access to its published assets and a room session for collaboration. The catalog does not require a visitor-side agent.
 

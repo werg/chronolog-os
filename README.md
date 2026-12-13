@@ -99,7 +99,7 @@ Compare `drvHash` and `outputSha256` in `drv.json` with the [example on the demo
 
 Open **Packages → Wasm Build Studio**. With the appropriate room tools installed, you can turn C or WebAssembly text into a module. The build records source, compiler and validator references, output digest and usage. Someone else can inspect the receipt, install the package or reproduce the work. Execution permission is a separate decision.
 
-A trusted room can accept a signed result and save every other laptop the cost of recompiling. A stricter replica can execute the derivation itself. A signature identifies the author of a claim. Independent execution checks the computation. [Execution providers](docs/EXECUTION_PROVIDERS.md) also let a room opt into a native publisher with an explicit trust boundary.
+A trusted room can accept a signed result and save every other laptop the cost of recompiling. A stricter replica can execute the derivation itself. A signature identifies the author of a claim. Independent execution checks the computation.
 
 ## Where the computer lives
 
@@ -109,7 +109,7 @@ A trusted room can accept a signed result and save every other laptop the cost o
 | **Chronolog OS** | Supplies the shell, process scheduler, continuations, filesystem interface, compiler tools and Linux emulator. |
 | [Tendriller](https://tendriller.dev/) | Publishes the Desktop as a shareable web page, connects participants to its log and supplies sign-in, discovery, synchronization, windows and chat. Browsers run the apps and render their own views. |
 
-You can close the tab that ran a step. A later participant with access to the retained history and data can resume from a checkpoint. Computation that needs to make progress while everybody is away still needs an available execution provider.
+You can close the tab that ran a step. A later participant with access to the retained history and data can resume from a checkpoint. Nothing runs while everybody is away: the next participant to act resumes the computation.
 
 ## Linux compatibility and a thank-you
 
@@ -165,7 +165,7 @@ one instruction at a time.
 
 - [Nix-style content-addressed dev environment & attested Wasm builds](docs/NIX_DERIVATION_ARCHITECTURE.md) covers `npm`/`pip`/`cargo` FOD vendoring, in-sandbox C (`/pkg/wcc`) & WAT (`/pkg/wasm-tools`) compilation, opt-in native Rust and encrypted web publishers, and dynamic Room App publication.
 - [Replay and fork GUI interactions in Chronolog Desktop](docs/DESKTOP_APPS.md) with the built-in Fifteen demo, Qt Robot Arm, OpenSCAD, NetHack, Portable Puzzles, Piskel and Freedoom.
-- [Install Wasm apps and delegate execution to a peer](docs/EXECUTION_PROVIDERS.md) with a standalone Mandelbrot explorer.
+- [Install portable Wasm apps](docs/PORTABLE_APPS.md) with a standalone Mandelbrot explorer.
 - [How shared interactions work](docs/SHARED_INTERACTIONS.md) covers provisional input, checkpoints, replay and direct peer sessions.
 
 - **[`docs/PROCESS_REDUCERS.md`](docs/PROCESS_REDUCERS.md)**: Wasm OS (`os/<name>`), resumable Merkle-paged continuations (`proc/<id>`), O(1) CoW fork, unified `chronolog-tool/v1`, and RV64 compatibility VM (`vm/<name>`).
