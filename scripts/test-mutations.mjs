@@ -16,6 +16,8 @@ const packageCheck = 'scripts/check-wasm-os-package.mjs'
 const hardening = 'tests/os-hardening.test.mjs'
 const sudoTest = 'tests/sudo-consensus.test.mjs'
 const posix = 'packages/wasm-os/src/posix/'
+const autoport = 'packages/nix-autoport/'
+const autoportTest = 'tests/nix-autoport.test.mjs'
 const sites = [
   ['tests/wizer-snapshot.test.mjs', 'initialization is metered and implicit starts cannot run during admission',
     'packages/wasm-os/src/wizer-snapshot.mjs', [
@@ -29,6 +31,24 @@ const sites = [
     'packages/wasm-os/src/wizer-snapshot.mjs', [
       ['computeCasHash(page.bytes) !== hash', 'false', 'corrupted page must not execute'],
       ['source?.wasmHash !== wasmHash', 'false', 'snapshot must agree with the compiled wasm hash'],
+    ]],
+  [autoportTest, 'validation admits a Preview 1 command and rejects SIMD, threads, legacy exceptions and scripts', autoport + 'convert.mjs', [
+    ["kind === 'script' ? 'BIN_SCRIPT'", "false ? 'BIN_SCRIPT'", 'a script in bin/ is reported as a script'],
+    ['else if (entry.sha256 !== sha256(bytes))', 'else if (false)', 'a changed binary no longer matches its recorded digest'],
+    ["if (usesExceptions !== (entry.exceptions === 'wasm-eh-v1'))", 'if (false)', 'the profile a module needs must be recorded'],
+    ['if (info.machine !== 243)', 'if (false)', 'an x86-64 ELF is refused'],
+    ['if (!info.static)', 'if (false)', 'a dynamically linked ELF is refused'],
+  ]],
+  [autoportTest, 'check verdicts from real nixpkgs eval output and source scans', autoport + 'check.mjs', [
+    ['if (posix) w.needs.push({ kind: `posix-${kind}`, detail })', 'if (false) w.needs.push({ kind: `posix-${kind}`, detail })',
+      'a linked POSIX layer turns terminals and processes into tier B needs'],
+    ['if (hits.threads.count) w.blockers', 'if (false) w.blockers', 'threads block WASI'],
+    ['if (wasi.go) w.blockers', 'if (false) w.blockers', 'Go modules are not cross-compiled to wasip1'],
+    ['if (scan.files === 0 && !wasi.rust && !wasi.go)', 'if (false)', 'cowsay is a Perl program'],
+  ]],
+  ['tests/nix-autoport-install.test.mjs', 'a static rv64 release installs into the drive for reducer machines, never into the OS image',
+    'packages/wasm-os/src/registry.mjs', [
+      ["if (backendForRuntime(entry.runtime) !== 'wasi-proc-v3') throw", 'if (false) throw', 'root votes install OS packages; machine commands are drive files'],
     ]],
   ['tests/interaction.test.mjs', 'replay processes restore isolated copies, validate traces and dispose interrupted probes',
     'packages/wasm-os/src/interaction.mjs', [
@@ -252,7 +272,8 @@ await verifyMutations({
   inputs: ['experiments/linux-reentry', 'packages/wasm-os/src',
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
-    'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
+    'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
+    'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs'],
   sites,
-  expected: 106,
+  expected: 116,
 })

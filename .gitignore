@@ -14,9 +14,12 @@ artifacts/
 !packages/wasm-os-apps/artifacts/
 !packages/wasm-os-apps/artifacts/*.continuation.wasm
 !packages/wasm-os-apps/artifacts/*.continuation.json
+!packages/nix-autoport/artifacts/
+!packages/nix-autoport/artifacts/**
 *.tgz
 !vendor/chronolog/*.tgz
 /.chronolog/
 packages/wasi-jet/target/
 
 /.os-mutations-*/
+docs/data/*.rows.jsonl
