@@ -279,11 +279,11 @@ test('release refuses malformed requests without asking and requires an approval
 })
 
 test('the gateway is portable: no node: imports, Buffer or process in its module graph', () => {
-  for (const file of ['http.mjs', 'http-policy.mjs']) {
+  for (const file of ['http.mjs', 'http-policy.mjs', 'author-time.mjs']) {
     const source = readFileSync(new URL('../packages/wasm-os/src/' + file, import.meta.url), 'utf8')
     const imports = [...source.matchAll(/^\s*(?:import|export)\s[^'"]*?from\s+['"]([^'"]+)['"]/gmu)].map(m => m[1])
-    assert.ok(imports.length > 0, file)
-    assert.deepEqual(imports.filter(spec => !['@chronolog/peer-session/browser', './http-policy.mjs'].includes(spec)), [], file)
+    assert.ok(imports.length > 0 || file === 'author-time.mjs', file)
+    assert.deepEqual(imports.filter(spec => !['@chronolog/peer-session/browser', './http-policy.mjs', './author-time.mjs'].includes(spec)), [], file)
     assert.doesNotMatch(source, /\bBuffer\b|\bprocess\.|require\(|node:/u, file)
   }
 })

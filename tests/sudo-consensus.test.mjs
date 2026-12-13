@@ -263,8 +263,10 @@ test('a denied or expired request never runs as root, and shell votes are signed
   // that has not yet would fold the write provisionally and then show the same `late` refusal.
   await bob.whenFinal('os', { signal: AbortSignal.timeout(60_000) })
   const now = admin.session.nowMs()
+  // Signed inline, so bob's own session judges it while authoring. (A deferred intent dated two
+  // minutes back would first be refused by the service: bob was not a member yet.)
   const backdated = await runOnOs(bob, { name: 'dev', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' }, cmd: 'sudo whoami',
-    authorTimeMs: now - SUDO_VOTE_MS - 1000 })
+    authorTimeMs: now - SUDO_VOTE_MS - 1000, attest: true })
   assert.equal(backdated.code, 'late', 'a request authored before a closed window is refused')
   await admin.sync()
   assert.equal((await admin.query('sudo', { query: 'recent', arguments: {} })).some(r => r.argv.join(' ') === 'whoami'), false)

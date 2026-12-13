@@ -3,11 +3,32 @@ name: Reproducible WASI commands
 on:
   workflow_call:
   workflow_dispatch:
+  # On main, rebuild when what the Nix builds read changes (about 30-70 min on two free public
+  # runners; a newer push cancels an older run). Source and test changes run here only on PRs:
+  # the OS verification workflows test them on every push.
+  push:
+    branches: [main]
+    paths:
+      - 'flake.*'
+      - 'rust-toolchain.toml'
+      - 'package-lock.json'
+      - 'packages/specialty/**'
+      - 'packages/wasi-posix/include/**'
+      - 'packages/wasm-os/crates/**'
+      - 'packages/wasm-os/Cargo.*'
+      - 'packages/wasm-os/*.nix'
+      - 'packages/wasm-os/rustpython-reproducible.patch'
+      - 'scripts/build-*.mjs'
+      - 'scripts/build-cc.py'
+      - 'scripts/package_notices.py'
+      - 'scripts/verify-wasi-builds.mjs'
+      - '.github/workflows/reproducible-wasi.yml'
   pull_request:
     paths:
       - 'flake.*'
       - 'rust-toolchain.toml'
       - 'packages/specialty/**'
+      - 'packages/wasi-posix/include/**'
       - 'packages/core/**'
       - 'packages/wasm-os/src/**'
       - 'packages/wasm-os/crates/**'
@@ -32,8 +53,8 @@ on:
       - '.github/workflows/reproducible-wasi.yml'
 
 concurrency:
-  group: reproduce-wasi-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: reproduce-wasi-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 permissions:
   contents: read
