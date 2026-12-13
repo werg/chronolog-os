@@ -12,7 +12,6 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'builder' })
   const genesis = await createLog(host, {
-    watermarkLagMs: 0,
     creator: identity,
     domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'], order: 'arrival' }],
   })
@@ -57,7 +56,6 @@ test('install-built admits standardized exceptions only with an explicit OS prof
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'builder' })
   const genesis = await createLog(host, {
-    watermarkLagMs: 0,
     creator: identity,
     domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'os/eh'], order: 'arrival' }],
   })
@@ -86,15 +84,24 @@ test('install-built admits standardized exceptions only with an explicit OS prof
   }
   const opts = await stage(wasmEhGuest(), 'caught.wasm')
   const exported = await stage(wasmEhGuest({ exportTag: true }), 'exported.wasm')
-  const factCount = () => app.history({ topics: ['os/eh'] }).commands.length
-  const before = factCount()
+  // Every write this device folded, settled or not: the install reports its own write's outcome
+  // and does not wait for the log's watermark
+  const factCount = async () => {
+    const view = await app.readView()
+    try {
+      return new Set((await view.readEvents({ topics: ['os/eh'], limit: 1000 })).events.map(e => e.opId)).size
+    } finally {
+      view.release()
+    }
+  }
+  const before = await factCount()
   await assert.rejects(installOsPackageFromVfs(app, opts), /OS_BUILD_ABI_INVALID/, 'default profile rejects exceptions')
   await assert.rejects(installOsPackageFromVfs(app, { ...opts, name: 'eh', exceptions: 'legacy' }), /OS_EXCEPTIONS_PROFILE_INVALID/)
   await assert.rejects(installOsPackageFromVfs(app, { ...exported, name: 'eh', exceptions }), /OS_BUILD_ABI_INVALID/, 'exported tag rejected')
-  assert.equal(factCount(), before)
+  assert.equal(await factCount(), before)
   const installed = await installOsPackageFromVfs(app, { ...opts, name: 'eh', exceptions })
   assert.match(installed.ref, /^cas:sha256-[a-f0-9]{64}$/u)
-  assert.equal(factCount(), before + 1)
+  assert.equal(await factCount(), before + 1)
 
   const reopened = await open()
   t.after(() => reopened.close())

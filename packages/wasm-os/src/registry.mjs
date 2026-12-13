@@ -124,9 +124,17 @@ export async function createPackageRegistry(app, {
   return { topic, domain, module: std['chronolog/registry'] }
 }
 
+/** How long a publish waits for the log to settle its claim on name@version by default. */
+export const REGISTRY_SETTLE_TIMEOUT_MS = 60_000
+
 /**
  * Publish a `wasi-proc-v3` Wasm tool package (`chronolog-pkg/v1`, with optional `libFiles` / `libRoot`
  * and `env`) into a signed `chronolog/registry` channel log in ONE fact.
+ *
+ * A release claims name@version for every replica, and a concurrent claim by another publisher
+ * can win, so this waits until the log settles the write (`finalized()`, at most
+ * `settleTimeoutMs`) and reports its settled outcome. The release is then read back from this
+ * replica's fold, which holds the settled write.
  */
 export async function publishRegistryPackage(app, {
   topic = 'packages',
@@ -142,6 +150,7 @@ export async function publishRegistryPackage(app, {
   drvRef = null,
   description = '',
   schema = null,
+  settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS,
 } = {}) {
   let resolvedPkgRef = pkgRef
   if (resolvedPkgRef === null) {
@@ -159,7 +168,9 @@ export async function publishRegistryPackage(app, {
     resolvedPkgRef = stored.ref
   }
   const pkgHash = parseCasRef(resolvedPkgRef)
+  // A retry of the same release (after a timeout, or a restart) continues the original write
   const op = await app.submit({
+    operationId: publishOperationId({ topic, name, version, pkgRef: resolvedPkgRef }),
     domain,
     updates: [{
       topic,
@@ -180,9 +191,9 @@ export async function publishRegistryPackage(app, {
     content: [pkgHash],
   })
   await app.sync()
-  const done = await op.finalized()
+  const done = await settled(op, settleTimeoutMs, `REGISTRY_PUBLISH_NOT_SETTLED:${name}@${version}`)
   if (done.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${done.rejectionCode ?? 'refused'}`)
-  const resolved = await finalRelease(app, { domain, topic, name, version })
+  const resolved = await localRelease(app, { topic, name, version })
   if (resolved?.pkgRef !== resolvedPkgRef || resolved.publisher !== app.publicKeyHex) {
     throw new Error('REGISTRY_RELEASE_MISMATCH:' + name)
   }
@@ -193,10 +204,42 @@ export async function publishRegistryPackage(app, {
   }
 }
 
-async function finalRelease(app, { domain, topic, name, version }) {
-  const result = await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name, version } })
-  if (result.kind !== 'final') throw new Error('REGISTRY_NOT_FINAL:' + topic)
-  const entry = result.value
+/**
+ * Wait for the log to settle `op` (the generic `finalized()`, whatever settles the log), at most
+ * `timeoutMs`. The write stays queued after a timeout; the caller can retry with the same input.
+ */
+export async function settled(op, timeoutMs, code) {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error('SETTLE_TIMEOUT_INVALID')
+  try {
+    return await op.finalized({ signal: AbortSignal.timeout(timeoutMs) })
+  } catch (err) {
+    if (/ABORTED/u.test(String(err?.message ?? err))) {
+      throw new Error(`${code}: the log did not settle the write within ${timeoutMs} ms`, { cause: err })
+    }
+    throw err
+  }
+}
+
+/** The stable operation id of this device's publish of one release (`app.operations.get`). */
+export function publishOperationId({ topic, name, version, pkgRef }) {
+  return 'registry-publish:' + createHash('sha256').update(JSON.stringify([topic, name, version, pkgRef])).digest('hex').slice(0, 48)
+}
+
+/**
+ * A release this replica already holds may be this device's own earlier publish that did not
+ * settle yet (an interrupted run): wait for it, as a new publish would. A release published from
+ * elsewhere has no local operation and is taken as found.
+ */
+export async function settleOwnRelease(app, { topic, name, version, pkgRef, settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS }) {
+  const op = await app.operations?.get(publishOperationId({ topic, name, version, pkgRef }))
+  if (!op) return
+  const done = await settled(op, settleTimeoutMs, `REGISTRY_PUBLISH_NOT_SETTLED:${name}@${version}`)
+  if (done.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${done.rejectionCode ?? 'refused'}`)
+}
+
+/** This replica's release of name@version after a sync: settled and provisional writes alike. */
+async function localRelease(app, { topic, name, version }) {
+  const entry = await app.query(topic, { query: 'resolve', arguments: { name, version } })
   if (entry?.revoked || entry?.attestations?.some(a => a.kind === 'audit' && a.verdict === 'revoked')) {
     throw new Error('REGISTRY_PACKAGE_REVOKED:' + name + '@' + version)
   }
@@ -204,7 +247,7 @@ async function finalRelease(app, { domain, topic, name, version }) {
 }
 
 /** Publish a checked-in starter only if its locally reconstructed graph matches the reviewed lock. */
-export async function publishLockedStarter(app, { lock, name, topic = 'packages' }) {
+export async function publishLockedStarter(app, { lock, name, topic = 'packages', settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS }) {
   const item = lock?.packages && Object.hasOwn(lock.packages, name) && lock.packages[name]
   if (typeof name !== 'string' || lock?.format !== 'chronolog-env-lock/v1' || lock.runtime !== 'wasm-os' ||
       typeof item?.source !== 'string' || !item.source.startsWith('starter:')) {
@@ -218,12 +261,15 @@ export async function publishLockedStarter(app, { lock, name, topic = 'packages'
   if (ref !== item.ref || version !== item.version) throw new Error('REGISTRY_STARTER_MISMATCH:' + name)
   const domain = app.session.domainOfTopic(topic)
   await app.sync()
-  const existing = await finalRelease(app, { domain, topic, name, version })
+  // An existing release, settled or still provisional (an earlier run's own publish), is checked
+  // rather than claimed twice; a new publish waits for settlement
+  const existing = await localRelease(app, { topic, name, version })
   if (existing) {
     if (existing.pkgRef !== ref || existing.runtime !== 'wasi-proc-v3' || existing.publisher !== app.publicKeyHex ||
         existing.drvRef != null || existing.describeSchema != null) throw new Error('REGISTRY_VERSION_CONFLICT:' + name)
+    await settleOwnRelease(app, { topic, name, version, pkgRef: ref, settleTimeoutMs })
   } else {
-    await publishRegistryPackage(app, { topic, domain, name, version, pkgRef: ref, description })
+    await publishRegistryPackage(app, { topic, domain, name, version, pkgRef: ref, description, settleTimeoutMs })
   }
   return { logId: app.logId, topic, name, version, ref, publisher: app.publicKeyHex, changed: !existing }
 }

@@ -8,8 +8,12 @@ import { WASI_PROC_V3_EXCEPTIONS_V1 } from './os-browser.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 
 /**
- * Install a digest-approved WASI command from a settled /mnt file in one fact.
+ * Install a digest-approved WASI command from a /mnt file in one fact.
  * Package DAGs are public. Refuse private drives before reading any bytes.
+ * The file is read from one snapshot of this replica's fold after a sync, not
+ * from a service-final view: the approved digest fixes the bytes, so a
+ * provisional read can at worst fail the digest check, never install other
+ * bytes. The install is this device's own write and reports its own outcome.
  */
 export async function installOsPackageFromVfs(app, {
   name = 'dev', pkgName, path, sha256, version = '1.0.0', exceptions,
@@ -28,29 +32,12 @@ export async function installOsPackageFromVfs(app, {
   await app.sync()
   const domain = app.session.domainOfTopic(topic)
   if (!app.session.domains.some(d => d.domain === domain && d.label === 'public')) throw new Error('OS_BUILD_PRIVATE')
-  const query = async (target, input) => {
-    const result = await app.session.queryFinal(domain, target, input)
-    if (result.kind !== 'final') throw new Error('OS_BUILD_NOT_SETTLED')
-    return result.value
-  }
-  const { drive } = await query(topic, { query: 'environment' })
-  if (app.session.domainOfTopic(drive) !== domain) throw new Error('OS_BUILD_DOMAIN_MISMATCH')
-  const file = path.slice(4)
-  const stat = await query(drive, { query: 'stat', arguments: { path: file } })
-  if (stat?.kind !== 'file' || !stat.pageRoot || !Number.isSafeInteger(stat.size) ||
-      stat.size < 8 || stat.size > 16 * 1024 * 1024) throw new Error('OS_BUILD_FILE_INVALID')
-  const bytes = Buffer.alloc(stat.size)
-  for (let offset = 0; offset < stat.size;) {
-    const length = Math.min(65536, stat.size - offset)
-    const chunk = await query(drive, { query: 'readRange', arguments: { path: file, offset, length } })
-    if (chunk?.pageRoot !== stat.pageRoot || chunk.size !== stat.size || chunk.offset !== offset ||
-        chunk.version !== stat.version || chunk.length !== length || typeof chunk.base64 !== 'string') {
-      throw new Error('OS_BUILD_FILE_CHANGED')
-    }
-    const part = Buffer.from(chunk.base64, 'base64')
-    if (part.length !== length) throw new Error('OS_BUILD_FILE_CHANGED')
-    part.copy(bytes, offset)
-    offset += length
+  const view = await app.readView()
+  let bytes
+  try {
+    bytes = await readApproved(view, { topic, domain, file: path.slice(4), session: app.session })
+  } finally {
+    view.release()
   }
   if (createHash('sha256').update(bytes).digest('hex') !== sha256) throw new Error('OS_BUILD_DIGEST_MISMATCH')
   const mod = new WebAssembly.Module(bytes)
@@ -72,4 +59,28 @@ export async function installOsPackageFromVfs(app, {
   }
   const { ref } = await putWasiToolPackage(app.cas, { name: pkgName, version, wasmBytes: bytes })
   return installOsPackage(app, { name, pkgName, ref, domain })
+}
+
+/** The file's bytes, from one read view; a change between chunks is refused. */
+async function readApproved(view, { topic, domain, file, session }) {
+  const query = (target, input) => view.query(target, input)
+  const { drive } = await query(topic, { query: 'environment' })
+  if (session.domainOfTopic(drive) !== domain) throw new Error('OS_BUILD_DOMAIN_MISMATCH')
+  const stat = await query(drive, { query: 'stat', arguments: { path: file } })
+  if (stat?.kind !== 'file' || !stat.pageRoot || !Number.isSafeInteger(stat.size) ||
+      stat.size < 8 || stat.size > 16 * 1024 * 1024) throw new Error('OS_BUILD_FILE_INVALID')
+  const bytes = Buffer.alloc(stat.size)
+  for (let offset = 0; offset < stat.size;) {
+    const length = Math.min(65536, stat.size - offset)
+    const chunk = await query(drive, { query: 'readRange', arguments: { path: file, offset, length } })
+    if (chunk?.pageRoot !== stat.pageRoot || chunk.size !== stat.size || chunk.offset !== offset ||
+        chunk.version !== stat.version || chunk.length !== length || typeof chunk.base64 !== 'string') {
+      throw new Error('OS_BUILD_FILE_CHANGED')
+    }
+    const part = Buffer.from(chunk.base64, 'base64')
+    if (part.length !== length) throw new Error('OS_BUILD_FILE_CHANGED')
+    part.copy(bytes, offset)
+    offset += length
+  }
+  return bytes
 }

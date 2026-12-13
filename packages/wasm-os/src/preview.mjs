@@ -15,20 +15,26 @@ function toHex(bytes) {
 }
 
 /** Read only the named outputs and hash the actual bytes. A query-only client
- * builds a temporary DAG. Private outputs never enter a public session CAS. */
+ * builds a temporary DAG. Private outputs never enter a public session CAS.
+ * The preview is this device's view of its own build output: it is read from
+ * one snapshot of the local fold after a sync (no service-final view needed),
+ * and every file must match the manifest's digest in that snapshot. */
 export async function readPreviewTree(app, { osName = 'dev', branch = 'preview' } = {}) {
   if (typeof branch !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,47}$/u.test(branch) || branch === 'main') {
     throw new Error('PREVIEW_BRANCH_INVALID')
   }
   if (typeof osName !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(osName)) throw new Error('OS_NAME_INVALID')
   await app.sync?.()
-  const session = app.session
-  const query = async (topic, input) => {
-    if (!session?.queryFinal) return app.query(topic, input)
-    const result = await session.queryFinal(session.domainOfTopic(topic), topic, input)
-    if (result.kind !== 'final') throw new Error('PREVIEW_NOT_SETTLED')
-    return result.value
+  const view = typeof app.readView === 'function' ? await app.readView() : null
+  try {
+    return await readTree(app, view ? (topic, input) => view.query(topic, input) : (topic, input) => app.query(topic, input), osName, branch)
+  } finally {
+    view?.release()
   }
+}
+
+async function readTree(app, query, osName, branch) {
+  const session = app.session
   const os = 'os/' + osName
   const { drive } = await query(os, { query: 'environment' })
   const read = args => query(drive, { query: 'readRange', arguments: args })

@@ -16,7 +16,6 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'core' })
   const genesis = await createLog(host, {
-    watermarkLagMs: 0,
     creator: identity,
     domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'], order: 'arrival' }],
   })
