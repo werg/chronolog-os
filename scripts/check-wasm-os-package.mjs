@@ -86,7 +86,7 @@ function checkPackages() {
     `
     smoke(imports + `
       for (const key of ${JSON.stringify(Object.keys(pkg.exports))}) {
-        if (key !== './topic') await import('@chronolog/wasm-os' + key.slice(1))
+        await import('@chronolog/wasm-os' + key.slice(1))
       }
       const os = await import('@chronolog/wasm-os')
       const posix = await import('@chronolog/wasm-os/posix')
