@@ -388,21 +388,16 @@ fn stage_fetch(args: &[String], stdin: &[u8]) -> Result<String, String> {
         }
     }
 
-    let mut request = json!({ "format": "chronolog-http/v1", "url": url });
-    // Preserve legacy GET intents and their IDs unless the caller opts in to v2.
-    if method.is_some() || body.is_some() || body_ref.is_some() {
-        let verb = method.as_deref().unwrap_or("POST");
-        if verb == "GET" && (body.is_some() || body_ref.is_some()) {
-            return Err("GET does not accept a body".into());
-        }
-        request["format"] = json!("chronolog-http/v2");
-        request["method"] = json!(verb);
-        if let Some(value) = body {
-            request["body"] = value;
-        }
-        if let Some(reference) = body_ref {
-            request["bodyRef"] = json!(reference);
-        }
+    let verb = method.as_deref().unwrap_or(if body.is_some() || body_ref.is_some() { "POST" } else { "GET" });
+    if verb == "GET" && (body.is_some() || body_ref.is_some()) {
+        return Err("GET does not accept a body".into());
+    }
+    let mut request = json!({ "format": "chronolog-http/v2", "url": url, "method": verb });
+    if let Some(value) = body {
+        request["body"] = value;
+    }
+    if let Some(reference) = body_ref {
+        request["bodyRef"] = json!(reference);
     }
     if let Some(handle) = secret {
         request["secret"] = json!(handle);
