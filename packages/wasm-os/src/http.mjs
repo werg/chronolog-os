@@ -253,7 +253,11 @@ const withLock = (name, fn) => globalThis.navigator?.locks?.request
  * without an account); `approve` asks the person. Request files in the drive are
  * released only for the device that staged them.
  *
- * A journal row marks a dispatch before the network call. After a reload, a GET
+ * The gateway acts on what this device has folded, provisional or not, and never
+ * waits for finality. A journal row, keyed by the intent (process incarnation,
+ * request id and digest), marks a dispatch before the network call and then keeps
+ * the receipt: a reordered history that moves the wait, or a refused delivery,
+ * gets the same response again rather than a second fetch. After a reload, a GET
  * is fetched again, but an uncertain write is completed with `error: 'uncertain'`
  * instead of being sent twice. A delivery that loses its fence is dropped.
  * `submitOptions` is spread into each submission (a page passes `{ attest: true }`).
@@ -270,17 +274,19 @@ export function createEgressGateway(app, {
   const controller = new AbortController()
   let unsubscribe = null, scanning = null, dirty = false
 
-  const check = async (op, signal) => {
+  // Act on this device's fold, like any write: the delivery is done when it folds here. A later
+  // refusal (say a `late` write) leaves the process waiting, and the next scan delivers the
+  // journaled response again; nothing waits for finality.
+  const check = async op => {
+    const result = await op.materialized()
+    if (result?.outcome !== 'accepted') throw new Error('HTTP_REFUSED:' + (result?.rejectionCode ?? result?.outcome))
     // A Node session syncs on request; a browser tab's owner Worker syncs by itself.
     if (typeof app.sync === 'function') await app.sync()
-    const result = await op.finalized({ signal })
-    if (result?.outcome !== 'accepted') throw new Error('HTTP_REFUSED:' + (result?.rejectionCode ?? result?.outcome))
   }
 
   async function settle(key, method, release) {
     return withLock(key, async () => {
       let row = await journal.get(key)
-      if (row?.phase === 'done') return null
       if (!row?.receipt) {
         if (row?.phase === 'dispatching' && method !== 'GET') {
           row = { phase: 'receipt', receipt: await release(true) }
@@ -298,7 +304,10 @@ export function createEgressGateway(app, {
   async function processJob(proc, drive) {
     const request = proc.httpRequest
     const c = proc.pendingContinuation
-    const key = [app.logId, 'proc', proc.pid, proc.incarnation, c.stepId, request.id].join('/')
+    // One fetch per intent (process incarnation, request id and digest), whatever step it is
+    // waiting at: if a reordered history moves the wait, the journaled response is delivered
+    // again at the new fence instead of being fetched twice.
+    const key = [app.logId, 'proc', proc.pid, proc.incarnation, request.id, await httpRequestDigest(request)].join('/')
     const receipt = await settle(key, request.method ?? 'GET', uncertain => uncertain
       ? uncertainReceipt(request)
       : releaseHttpRequest(app, request, { ...options, approve, pid: proc.pid, program: programOf(proc), signal: controller.signal,
@@ -308,7 +317,7 @@ export function createEgressGateway(app, {
       pid: proc.pid, kind: 'http', requestId: request.id, data: receipt, step: true,
       fence: { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId },
     } } }]
-    const operationId = 'http-deliver:' + (await sha256Hex(encoder.encode(key))).slice(0, 32)
+    const operationId = 'http-deliver:' + (await sha256Hex(encoder.encode(key + '/' + c.stepId))).slice(0, 32)
     // Simulate and submit at one author time from the session's clock (above the newest anchor).
     const authorTimeMs = app.session?.nextAuthorTime?.(domain ?? app.session.domainOfTopic(procTopic)) ?? Date.now()
     const submission = { ...submitOptions, ...(domain ? { domain } : {}), operationId, authorTimeMs, updates }
@@ -318,11 +327,10 @@ export function createEgressGateway(app, {
     if (preview?.states?.[procTopic]?.driveOutput?.commands?.length) {
       updates.push({ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: procTopic } } })
     }
-    try { await check(await app.submit(submission), controller.signal) } catch (error) {
+    try { await check(await app.submit(submission)) } catch (error) {
       // A changed continuation (killed, forked away, delivered by another device) cannot take it.
       if (!/continuation_fenced|terminated|unknown_pid/u.test(error.message)) throw error
     }
-    await journal.set(key, { phase: 'done' })
     onReceipt?.(receipt, { pid: proc.pid, id: request.id })
   }
 
@@ -347,10 +355,9 @@ export function createEgressGateway(app, {
       updates: [{ topic: driveTopic, command: 'writeFile', input: { command: 'writeFile', arguments: {
         path: RESPONSES + '/' + id + '.json', text: JSON.stringify(receipt), expectedVersion: 0, onConflict: 'reject',
       } } }] })
-    try { await check(op, controller.signal) } catch (error) {
+    try { await check(op) } catch (error) {
       if (!/vfs:/u.test(error.message)) throw error
     }
-    await journal.set(key, { phase: 'done' })
     onReceipt?.(receipt, { pid: null, id, requestEntry })
   }
 

@@ -83,8 +83,11 @@ test('a publish on owner-anchored settlement returns once final; a timed-out one
   // wait and a clear error, offline or not
   app.setOnline(false)
   const submitted = Date.now()
-  await assert.rejects(publishLockedStarter(app, { name, topic, lock, settleTimeoutMs: 300 }),
+  // The claim shows at once, as pending, while the publish result waits for finality
+  const pending = []
+  await assert.rejects(publishLockedStarter(app, { name, topic, lock, settleTimeoutMs: 300, onPending: r => pending.push(r) }),
     /REGISTRY_PUBLISH_NOT_SETTLED:filter@/u, 'a publish must not report success before the log settles it')
+  assert.deepEqual(pending.map(r => [r.status, r.name, r.version, r.ref]), [['pending', name, version, ref]], 'the claim must show as pending at once')
   const queued = await app.operations.get(operationId)
   assert.equal((await queued.inspect()).finalized, false)
 

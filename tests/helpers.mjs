@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { QuickJsSandbox } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogApplicationSession, LogService, LogSession, notaryPolicy } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
@@ -14,6 +15,24 @@ export const TEST_SLACK_MS = 2_500
  * Production OS logs use osSettlement (the host's notary, or OWNER_SETTLEMENT without one) and a two-minute window.
  */
 export const quickSettlement = host => notaryPolicy(host.info().anchorKeyHex, { slackMs: TEST_SLACK_MS, intervalMs: 0 })
+
+/**
+ * A settlement whose only signer is a key nobody holds: no write ever becomes final. A log on it
+ * shows which operations still complete, as every OS operation must, without waiting for finality.
+ */
+export const neverAnchors = () => notaryPolicy(createLogIdentity().publicKeyHex, { slackMs: 120_000, intervalMs: 10_000 })
+
+/** `promise`, or a failed `witness` assertion if it is still pending after `ms`: a wait for finality never ends. */
+export async function promptly(promise, witness, ms = 60_000) {
+  let timer
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => { try { assert.fail(witness) } catch (error) { reject(error) } }, ms)
+    })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 export async function createOsTestSession({ host: existingHost, identity: existingIdentity, genesis: existingGenesis } = {}) {
   const host = existingHost ?? new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })

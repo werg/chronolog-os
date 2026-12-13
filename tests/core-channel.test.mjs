@@ -107,7 +107,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
     topic: 'packages', command: 'revoke', input: { command: 'revoke', arguments: { name: 'js', version: '1.0.0' } },
   }] })
   await app.sync()
-  assert.equal((await op.finalized()).outcome, 'accepted')
+  assert.equal((await op.materialized()).outcome, 'accepted')
   await assert.rejects(runCli(['env', 'apply', ...args], {
     openSession: () => ({ app, core }),
   }), /REVOKED|NOT_FOUND/)

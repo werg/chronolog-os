@@ -206,11 +206,11 @@ export function isMachineRunModifying(simState, beforeState = null, { session = 
  *   - `'deferred'`: **shared-VM fast path** — enqueue the signed command intent to the sequencer
  *     immediately (~1–2 ms) without waiting for this machine to finish running Linux! Avoids
  *     head-of-line lag contention and stale read-sets when multiple people share a VM. Once
- *     sequenced, the fastest executor (or this peer's background sync) folds it once in settled
- *     order and publishes the execution claim via `publishAttestations()`.
+ *     sequenced, the fastest executor (or this peer's background sync) folds it once in authored
+ *     order (provisionally; nothing waits for finality) and publishes the execution claim via `publishAttestations()`.
  *   - `false`: submit without attesting.
  * - `wait`: when `false` (paired with `attest: 'deferred'`), returns `{ operationId, operation, queued: true }`
- *   immediately without waiting for VM execution or settlement.
+ *   immediately without waiting for VM execution.
  * - `ephemeral`: `'never'` (default for heavy RV64 VMs), `'auto'` (simulate first and skip log
  *   write when proven non-modifying), or `'always'`.
  */
@@ -252,8 +252,9 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
   if (attest === 'deferred' && typeof app.submit === 'function') {
     const op = await app.submit({ domain, operationId: id, authorTimeMs, attest: 'deferred', updates })
     if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
+    // A deferred intent folds here once the service has it back; that fold, not finality, answers.
     await app.sync()
-    const done = await op.finalized()
+    const done = await op.materialized()
     const found = await machineResult(app, { name, operationId: id })
     if (found !== null) return { operationId: id, result: found.result, ephemeral: false, modified: true }
     return { operationId: id, result: null, code: done.rejectionCode ?? 'vm:not_settled', ephemeral: false, modified: false }

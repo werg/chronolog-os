@@ -13,7 +13,7 @@ import { ENV_MANIFEST_FORMAT as format, ENV_PRESETS, lockEnv, importLibraryTreeT
 
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 
-test('CLI creates a durable package cache, never overwrites init and closes after finality', async t => {
+test('CLI creates a durable package cache, never overwrites init and closes after the write folds', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'chronolog-test-'))
   t.after(() => rm(dir, { force: true, recursive: true }))
   const args = ['--manifest', join(dir, 'manifest'), '--lock', join(dir, 'lock'), '--store', join(dir, 'cache')]
@@ -31,7 +31,7 @@ test('CLI creates a durable package cache, never overwrites init and closes afte
         submit: async ({ content }) => {
           assert.deepEqual(content, [parseCasRef(lock.packages.jq.ref)])
           assert.ok(await cas.get(content[0]))
-          return { finalized: async () => { assert.equal(closed, false); return { outcome: 'accepted' } } }
+          return { materialized: async () => { assert.equal(closed, false); return { outcome: 'accepted' } } }
         },
       },
       close: () => { closed = true },

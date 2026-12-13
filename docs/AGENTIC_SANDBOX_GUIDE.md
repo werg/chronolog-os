@@ -129,8 +129,10 @@ npm run chronolog -- pkg publish --channel core --name jq --lock report.lock.jso
 
 Publication recreates the selected `starter:` package from local artifact
 bytes and checks its reference and version against the lock. The mount
-becomes the published name. The command waits for a final result and
-returns the log ID, topic, publisher, name, version, reference and `changed`.
+becomes the published name. A release claims that name and version for
+everyone who pins it, so this is the one OS command that uses Chronolog's
+finality hook: it prints `pending:` as soon as the claim folds locally, then
+waits until the log makes the claim final and returns the log ID, topic, publisher, name, version, reference and `changed`.
 An identical, unrevoked release from that publisher returns `changed: false`.
 A different graph at the same version is a conflict. Update the starter
 version and review a fresh lock before publishing changed bytes. This
@@ -246,7 +248,7 @@ The command calls `tendril-build`, verifies each output and stages a
 `/mnt/.chronolog/previews/draft.json`. It prints the branch route, with
 the origin when `CHRONOLOG_PAGE_URL` is set. This is a prospective URL.
 The host calls `readPreviewTree(app, { branch: 'draft' })` from
-`@chronolog/wasm-os/preview` to verify settled files and obtain a tree
+`@chronolog/wasm-os/preview` to verify the files as folded locally and obtain a tree
 root. Tendriller's `page_os_preview` handles review and publication. The
 route goes live after the page host accepts the publication. The guest
 cannot select the main branch.
@@ -307,9 +309,12 @@ receives it as one `deliver` with an exact continuation fence; a request
 file gets `/mnt/.chronolog/responses/<id>.json`, which
 `verifyHttpResponseFile` checks against the drive's recorded authors.
 Read bodies with `readHttpBody(app, receipt)`, which checks the digest.
-The guest resumes as soon as the delivery folds locally. The gateway closes
-the request's journal entry only once the log finalizes the delivery, about
-2 minutes later on a domain created with `osSettlement`.
+The owner's device acts on the request as soon as it sees it, provisional or
+not, and the guest resumes as soon as the delivery folds there. Nothing waits
+for finality. The journal is keyed by the intent (process incarnation, request
+id and digest) and keeps the response, so a delivery the log refuses (say, a
+late write) or a wait that a reorder moved is answered again from the journal,
+never fetched twice.
 
 The journal marks a dispatch before the network call. After a restart a GET
 is asked and fetched again; an interrupted write completes with
@@ -399,13 +404,15 @@ still do their own work. If the host has disabled live sync and needs to
 pull external changes, set an explicit `pollMs` interval. For deterministic
 tests, inject `now` and call `await driver.tick()` without starting it.
 
-Opt-in `watches: [{ pid, topic, prefix }]` establish a baseline from the
-domain's final state (`queryFinal`) for a process incarnation, so the domain
-needs settlement signers (`osSettlement`) and sees changes one window late. A later observation with a different digest advances the
+Opt-in `watches: [{ pid, topic, prefix }]` establish a baseline from this
+device's current, provisional state for a process incarnation. A later
+observation with a different digest advances the
 cursor and enqueues the same signed watch event in one transition. A new driver
 reads the cursor after restart. Concurrent scans compete on its sequence, and
 the guest receives the event ID and sequence. A watch observes the latest
-final view at each scan, so intermediate states between scans can coalesce.
+view at each scan, so intermediate states between scans can coalesce. A wake
+is an ordinary write fenced by the cursor it read: if a reorder changes the
+observation, the wake is refused and the next scan sees the new state.
 
 The Desktop Pi process publishes a virtual HTTP request to `llm.local`. The
 browser with live input first settles a claim for that exact process incarnation

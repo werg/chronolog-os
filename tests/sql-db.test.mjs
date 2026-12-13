@@ -15,7 +15,7 @@ test('SQL reads the rest of the log: topic state, topic queries and the topic li
   try {
     const sub = await app.submit({ updates: [{ topic: 'vfs', input: { command: 'writeFile', arguments: { path: '/a.txt', text: 'hi', label: 'public' } } }] })
     await app.sync()
-    assert.equal((await sub.finalized()).outcome, 'accepted')
+    assert.equal((await sub.materialized()).outcome, 'accepted')
     const stat = "chronolog_topic_query('vfs', json_object('query', 'stat', 'arguments', json_object('path', '/a.txt')))"
     const read = await sqlQuery(app, { sql: `SELECT json_extract(${stat}, '$.size') AS size, json_extract(chronolog_topic('vfs'), '$.format') AS format`, params: [] })
     assert.deepEqual(read.rows, [[2, 'chronolog-vfs/v2']], 'a read runs the topic query, not just returns the topic state')
@@ -77,7 +77,7 @@ test('persistent VFS and SQLite observations reconcile changes from independent 
   async function commit(operationId, updates) {
     const op = await app.submit({ operationId, updates })
     await app.sync()
-    assert.equal((await op.finalized()).outcome, 'accepted')
+    assert.equal((await op.materialized()).outcome, 'accepted')
   }
   async function capture(source) {
     const [tree, db, rows] = await Promise.all([

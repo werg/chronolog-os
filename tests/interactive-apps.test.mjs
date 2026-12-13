@@ -296,7 +296,7 @@ async function openGuests(t, programs) {
       if (drive) updates.push({ topic: drive, input: { command: 'applyFrom', arguments: { topic: 'procs' } } })
       const op = await app.submit({ updates })
       await app.sync()
-      return op.finalized()
+      return op.materialized()
     },
     spawn: (pid, name = pid, argv = [name], tty = null, stdin = '') => spawnProc(app, {
       pid, descriptorRef: descriptors[name].descriptorRef, argv, tty, stdin,

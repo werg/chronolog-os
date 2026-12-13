@@ -65,8 +65,10 @@ export async function runCli(args, { openSession } = {}) {
     if (publishing) {
       const channel = owner?.channels && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
       if (!channel) throw new Error('ENV_CHANNEL_MISSING:' + values.channel)
+      // The claim is visible at once; the command returns when the log settles it.
       return await publishLockedStarter(channel.app ?? channel, {
         lock: await json(values.lock), name: values.name, topic: channel.topic,
+        onPending: release => process.stderr.write(`pending: ${release.name}@${release.version} claimed; waiting for the log to settle it\n`),
       })
     }
     if (action === 'diff' || action === 'apply') {
