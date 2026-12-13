@@ -1,37 +1,5 @@
 [
   {
-    "name": "brotli",
-    "version": "1.2.1",
-    "category": "Compression",
-    "description": "Compress and decompress files with Brotli.",
-    "abi": "wasi-proc-v3",
-    "tier": "B",
-    "sizeBytes": 789804,
-    "drvHash": "c2a6effb5e354d79f9c3d2c396419a611250ccbd852c8f1289d57fa51fc43541",
-    "outputSha256": "7cc24c054564aec58e58b794fd474a1de289ed60598e95c890adf41e9f295dbb",
-    "casRef": "cas:sha256-7cc24c054564aec58e58b794fd474a1de289ed60598e95c890adf41e9f295dbb",
-    "nixpkgsAttr": "wasi.brotli",
-    "sample": "brotli -c notes.txt > notes.txt.br",
-    "publisher": "chronolog-official",
-    "verdict": "active"
-  },
-  {
-    "name": "cmark",
-    "version": "0.31.2",
-    "category": "Text",
-    "description": "Convert CommonMark Markdown to HTML.",
-    "abi": "wasi-proc-v3",
-    "tier": "A",
-    "sizeBytes": 163057,
-    "drvHash": "7237f53c376ed7a47b851400bd858c31ecb9c0accd9d982f968db1f15b32b85a",
-    "outputSha256": "9206db4bd92b0897418c5c619d6da0ec69559e8c84fdd3458eaad47e2751f7a1",
-    "casRef": "cas:sha256-9206db4bd92b0897418c5c619d6da0ec69559e8c84fdd3458eaad47e2751f7a1",
-    "nixpkgsAttr": "wasi.cmark",
-    "sample": "echo '# Hello' | cmark",
-    "publisher": "chronolog-official",
-    "verdict": "active"
-  },
-  {
     "name": "fd",
     "version": "0.1.0",
     "category": "Search",
@@ -204,22 +172,6 @@
     "casRef": "cas:sha256-606e6bf8329cdaf027cec26035f66e94e27cbfe1316fc84dabb6a0d990722448",
     "nixpkgsAttr": "wcc",
     "sample": "wcc hello.c -o hello.wasm",
-    "publisher": "chronolog-official",
-    "verdict": "active"
-  },
-  {
-    "name": "xxd",
-    "version": "9.2.1252",
-    "category": "Data",
-    "description": "Create and reverse hexadecimal dumps of binary data.",
-    "abi": "wasi-proc-v3",
-    "tier": "A",
-    "sizeBytes": 39263,
-    "drvHash": "80ea272f0bba04d7d76bb90b45b8fa3e1445975b6194edf5929ff88fabe7a7fc",
-    "outputSha256": "1d0ed554782d215593e1483f1d089239d7f3dad1f9b8d6035d2669db393d9d0c",
-    "casRef": "cas:sha256-1d0ed554782d215593e1483f1d089239d7f3dad1f9b8d6035d2669db393d9d0c",
-    "nixpkgsAttr": "wasi.xxd",
-    "sample": "echo 'Hello' | xxd",
     "publisher": "chronolog-official",
     "verdict": "active"
   }

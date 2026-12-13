@@ -66,36 +66,74 @@ cargo fetch                         # vendors all [dependencies] from /shared/Ca
 
 ---
 
-## Choosing a porting tier
+## Packages from nixpkgs
 
-| Tier | Use when | Build and execution path |
-|---|---|---|
-| A — generic WASI | A CLI needs only WASI Preview 1 and ordinary file or stream I/O. | `lib.mkWasiChronologPkg` uses `pkgsCross.wasi32` for C/Make, CMake, Meson or Autotools, locked Cargo for `wasm32-wasip1`, or Zig for `wasm32-wasi`. Examples: `cmark`, `xxd`, `fd`. |
-| B — adapted WASI | The program needs a small sysroot or source patch, an explicit Chronolog import, or suspension at a blocking call. | Apply a narrow `buildAttrs` patch (e.g. Brotli's optional Unix ownership copy), allow named extensions only, and use the interactive Asyncify pipeline for continuations. The generic porter does not add Asyncify. |
-| C — Linux compatibility | The program requires Linux processes, devices or syscalls that cannot be represented faithfully in WASI. | For transparent fallback, use the matching Linux emulator with a `pkgsCross.riscv64` or `pkgsCross.aarch64-multiplatform` Linux executable and rootfs. This is a separate execution provider, not a way to admit an invalid `.wasm` as a WASI command. |
-
-The starter catalog contains three Nixpkgs C sources (`cmark`, `xxd`, `brotli`) and nine locked Rust adapters (`jq`, `rg`, `fd`, `wasm-tools`, `tendril-build`, `resvg`, `ruff`, `biome`, `typst`). They are independent installables, not additions to the default shipping set.
+Chronolog OS converts nixpkgs packages automatically. `packages/nix-autoport` cross-builds an unmodified nixpkgs attribute for `wasm32-wasip1` (a `wasi-proc-v3` command) or, failing that, as a static `riscv64-linux-musl` executable for a reducer machine. There is no hand-written recipe per package. Conversion needs Nix, so it runs on a developer machine or in CI. A page cannot run Nix; it installs the signed results from a registry log.
 
 ```sh
-nix eval .#legacyPackages.x86_64-linux.wasi --apply builtins.attrNames --json
-nix build .#wasi-ports-manifest && cat result
-nix build .#wasi.cmark
-node scripts/validate-wasi-abi.mjs result/bin/cmark.wasm
-node scripts/validate-wasi-abi.mjs --verify "$(readlink -f result)"
+node scripts/nix-autoport.mjs check jq gawk cowsay      # eval only: verdict and reasons (JSON)
+node scripts/nix-autoport.mjs convert figlet            # build, validate, smoke-run, package
+chronolog pkg convert figlet --channel core --session host.mjs   # ... and publish
+nix build .#autoport.wasi.hello .#autoport.rv64.hello   # the raw flake outputs
+node scripts/nix-autoport.mjs coverage                  # the corpus table in docs/data/
+node scripts/nix-autoport.mjs preinstall                # refresh the OS image's preinstalled set
 ```
 
-To add a port, supply a pinned `src` and the executable's path relative to the build directory (an optional `.wasm` suffix is detected). For Cargo provide `cargoLock` and `cargoPackage` and use `pkgs` with the flake's Rust overlay. For Zig, `zigSource` defaults to `src/main.zig`.
+### check
 
-```nix
-(chronologOS.lib.mkWasiChronologPkg { inherit pkgs; }) {
-  pname = "cmark";
-  inherit (pkgs.cmark) src version;
-  buildSystem = "cmake";
-  binary = "src/cmark";
-}
-```
+`check` evaluates `autoport.info.{wasi,rv64}.<attr>` and scans the fetched source. It needs no build. The verdict is one of:
 
-Each build runs `wasm-opt -Oz --strip-debug` before validation. To package an already built command, run `node scripts/validate-wasi-abi.mjs command.wasm --emit out --name command --version 1.0.0 --recipe <pinned-build-identity>`. The output directory must be new. `--lib-root DIR` (Nix `libRoot`) copies regular files into `lib/` and computes the canonical CAS tree reference in `pkg.json` (`chronolog-pkg/v1`). `--allow chronolog_proc.sha256` (Nix `allow = [ "chronolog_proc.sha256" ];`) grants exactly one import; repeat the flag during verification. The checker inspects the module without running it. It regenerates the package manifest, `drv.json` (`chronolog-drv/v1`) and `SHA256SUMS` from the directory, rejecting extra or changed files. `drvHash` covers the input recipe, not `outputSha256`; two builds can disagree on output for one derivation. Self-consistency is not a signature.
+| Verdict | Meaning |
+| --- | --- |
+| `wasi-A` | Expected to build against WASI Preview 1 with the compat layer alone. |
+| `wasi-B` | Expected to build with a named extension: `exceptions` (setjmp/longjmp over exnref, the OS `wasm-eh-v1` profile) or, with the POSIX layer linked, `posix-processes` / `posix-termios`. |
+| `rv64-static` | Not a WASI candidate; a static RISC-V build for a reducer machine. |
+| `no` | Neither evaluates (broken, Haskell, excluded platform for rv64). |
+
+Each target lists `blockers`, `needs` and `notes`. Reasons come from three places: `meta` (broken, platforms), the guest dependency closure (ncurses or readline mean terminals; libuv, openssl network stacks; Go and GHC have no wasip1 backend in nixpkgs), and call sites in the package's own C sources (`fork`, `popen`, `system`, `pipe`, `dup2`, `kill`, `waitpid`, `tcgetattr`, `sigaction`, sockets, `pthread_create`, `setjmp`). Test directories and gnulib replacement modules are not counted. `meta.platforms` is reported but not obeyed: most C packages list Unix or Linux platforms, which says nothing about whether they build for WASI.
+
+### convert and validate
+
+The overlay (`packages/nix-autoport/default.nix`) replaces the cross stdenv once for every package:
+
+- Compat headers and a weak-symbol library (`compat/`, documented per symbol in `compat-stubs.json`): ownership calls succeed without effect, `getrlimit` reports unlimited, `tzset` is UTC, `sigaction` maps to `signal`, `setmntent` finds no mounts. A stub either does what a single-user Preview 1 system would do or fails with `ENOSYS`. No stub pretends a process or terminal exists.
+- wasi-libc's emulated signal, process-clock, getpid and mman libraries, and an 8 MiB stack (wasm-ld's 64 KiB default silently overflows into data in programs written for Linux).
+- setjmp/longjmp compiled to exnref (`-mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false`, `-lsetjmp`). A module that uses it has a tag section and needs an OS created with `exceptions: 'wasm-eh-v1'`; its manifest records that.
+- gnulib configure cache answers (`gt_cv_locale_fake`, `fu_cv_sys_mounted_getmntent1`), exported from the compiler's setup hook so structured-attrs derivations see them, and `--disable-nls`, no threads, no tests.
+- Build-time interpreters (bash, perl, python3, coreutils, gnused, gawk, tzdata) come from the build platform. Only scripts would have needed them at run time, and scripts are dropped.
+- A POSIX hook: if `packages/wasi-posix` provides a library, its include directory and static library are added to every compile and link.
+
+After the build, `postprocess.mjs` (inside Nix) keeps only executables of the target format in `bin/`, drops scripts with their interpreter, runs `wasm-opt -Oz` with exactly the features the runtime admits (adding exception handling only for modules with a tag section) or strips the ELF, copies `share/` data (no man, info, doc or locale), and rewrites the package's own store paths to `/pkg/<name>/lib/share/...` (`/mnt/pkg/...` for rv64) at equal length. Paths it cannot carry are listed as unresolved. It writes `autoport.json` with every binary's digest, exception profile and the compat symbols it links.
+
+`validateOutput` then checks, outside Nix: every `bin/` file is of the target format and recorded with a matching digest, the size caps hold (16 MiB per binary, 48 MiB per package), the module passes `validateWasiAbi` and the kernel's own `instrumentWasmModule` admission with its recorded exception profile (no SIMD, threads, shared memory or legacy try/catch), and an rv64 ELF is `EM_RISCV` with no interpreter and no `DT_NEEDED`. A smoke run follows: `--version`, then `--help`, under the OS runtime (WASI) or as an ephemeral command in a reducer machine (rv64). A pass means the program started and exited without a trap, not that every feature works; `ENOSYS` text in the output is recorded.
+
+### package, publish, install
+
+`packageOutput` stores each command as a `chronolog-pkg/v1` (WASI; aliases share one module blob and one `libRoot` tree) or a `chronolog-tree/v1` with `bin/<command>` and `lib/...` (rv64). The package manifest (`chronolog-autoport-package/v1`) names the recipe (nixpkgs revision from `flake.lock`, attribute, target, overlay SHA-256, `drvPath`) and the output (store path, `narHash`). `publishConverted` refuses an output that failed validation or its smoke run, and publishes one `chronolog/registry` release per command with `runtime` `wasi-proc-v3` or `linux-rv64-static` and `drvRef` set to the manifest. Anyone holding the log can rebuild the recipe and compare `narHash`; `nix build --rebuild` reproduced hello and cmark bit for bit, both the cross-compiled package and the converted output.
+
+`installFromRegistry` routes by runtime. A `wasi-proc-v3` release becomes `/pkg/<name>` on `os/<name>`, which only an OS administrator may change directly (`os:admin_only`). A member gets the argv from `rootInstallRequest`, asks the room with `sudo chronolog pkg install <name> <ref> <description>`, and runs it once as root after the vote passes. A `linux-rv64-static` release is written to the drive at `/pkg/<name>/` (the binary mode 0755, one drive fact per 30 KB part) and runs on any machine as `/mnt/pkg/<name>/bin/<name>` through `runMachineCommand`, which checks the file's format first.
+
+### The preinstalled image
+
+`packages/nix-autoport/preinstall.json` lists curated attributes. `preinstall` converts them, keeps those that validate and pass the smoke run within a 16 MiB image cap, and writes the outputs to `packages/nix-autoport/artifacts/<attr>/` with an index, `preinstalled.json`. `createOs` pins every indexed command as `/pkg/<command>` in the OS descriptor unless the caller passes `packages` (`{}` is a bare image). Commands that need `wasm-eh-v1` are included only in an OS created with that profile. The shell's built-in coreutils keep their short names (`which`, `gzip`, `jq`, ...); the converted programs are always reachable as `/pkg/<name>`. A page serves the same files and calls `imagePackages(cas, { index, readFile })` from `@chronolog/wasm-os/preinstalled`, then passes the map to `createOsFromBytes`.
+
+{{PREINSTALLED_TABLE}}
+
+### Measured coverage
+
+{{COVERAGE}}
+
+### Why so few WASI ports came from nixpkgs before
+
+The repository history gives no reason. The earlier recipes (`lib/mkWasiChronologPkg.nix`, `packages/wasi-ports`) borrowed nixpkgs sources but not nixpkgs builds: each port re-described its build system by hand, so each new package cost a recipe, and only three C programs (cmark, xxd, brotli) were written. Building nixpkgs attributes unmodified with `pkgsCross.wasi32` fails for other reasons, and fixing those once in the overlay is what this converter does:
+
+- **Platform metadata.** Most packages declare `platforms = unix` or `linux`, so nixpkgs refuses to evaluate them for wasi32. The overlay evaluates them anyway and lets the build decide.
+- **Dependency closures.** A package that builds alone fails because a dependency does: ncurses has no termios to configure against, jq pulled in tzdata, coreutils and bash through its test and patch phases, and every autotools package pulls perl. The overlay takes interpreters from the build platform and drops scripts.
+- **POSIX gaps.** Preview 1 has no processes, pipes, terminals, signals or user database. Most remaining failures are gnulib refusing to build without `pipe` or `dup2`, or programs calling `fork`, `system` and `tcgetattr`. Those wait for the POSIX layer (`packages/wasi-posix`), which emulates processes and terminals on the OS, rather than for stubs that pretend.
+
+### Hand-written ports that remain
+
+cmark, xxd and brotli are now nixpkgs conversions in the preinstalled image; their recipes are gone. The ports left in `packages/wasi-ports` are Chronolog's own Rust programs and adapters (`jq` is jaq with Chronolog bindings, `rg`/`fd` are a shared search crate, `wasm-tools`, `tendril-build`, `resvg`, `ruff`, `biome`, `typst`), compiled from this repository's Cargo workspaces. nixpkgs cannot produce them: they are not nixpkgs packages, and nixpkgs' Rust and Go builds do not cross-compile those crates to wasip1 unmodified. `lib.mkWasiChronologPkg` stays as the way to build them.
 
 ## Per-workspace artifact trust
 
