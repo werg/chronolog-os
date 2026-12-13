@@ -11,7 +11,7 @@ export const TEST_SLACK_MS = 2_500
 /**
  * Test logs settle on the in-process service's anchors with a short window, so a test that
  * waits for `finalized()` or reads final state does not wait Chronolog's default 10 minutes.
- * Production OS domains use OS_SETTLEMENT (owner and admin devices, no service).
+ * Production OS logs use osSettlement (the host's notary, or OWNER_SETTLEMENT without one) and a two-minute window.
  */
 export const quickSettlement = host => notaryPolicy(host.info().anchorKeyHex, { slackMs: TEST_SLACK_MS, intervalMs: 0 })
 
