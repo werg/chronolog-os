@@ -137,6 +137,21 @@ For a shell, package installs and a log drive without building Linux, see the
 [Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md). Run `npm ci --ignore-scripts`
 and `npm run test:sandbox` to exercise the checked-in commands.
 
+## Packages from nixpkgs
+
+Every new OS starts with {{PRE_COUNT}} commands converted automatically from nixpkgs ({{PRE_LIST}}),
+pinned as `/pkg/<name>`. The converter in [`packages/nix-autoport`](packages/nix-autoport) checks
+whether an attribute can become a WASI command or a static RISC-V machine command, builds it
+unmodified with one overlay, validates and smoke-runs the result, and publishes it to a signed
+registry log that pages install from. Of {{CORPUS}} small nixpkgs CLIs and libraries, {{SMOKE}} build,
+validate and run as WASI today; the rest are blocked mostly by processes, pipes and terminals.
+See [packages from nixpkgs](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs).
+
+```sh
+node scripts/nix-autoport.mjs check gawk          # verdict and reasons, eval only
+node scripts/nix-autoport.mjs convert figlet      # build, validate, smoke-run, package
+```
+
 ## Linux quickstart
 
 ```bash
@@ -163,7 +178,7 @@ one instruction at a time.
 
 ## Documentation
 
-- [Nix-style content-addressed dev environment & attested Wasm builds](docs/NIX_DERIVATION_ARCHITECTURE.md) covers `npm`/`pip`/`cargo` FOD vendoring, in-sandbox C (`/pkg/wcc`) & WAT (`/pkg/wasm-tools`) compilation, opt-in native Rust and encrypted web publishers, and dynamic Room App publication.
+- [Nix-style content-addressed dev environment & attested Wasm builds](docs/NIX_DERIVATION_ARCHITECTURE.md) covers automatic nixpkgs conversion (check, convert, validate, publish, install), `npm`/`pip`/`cargo` FOD vendoring, in-sandbox C (`/pkg/wcc`) & WAT (`/pkg/wasm-tools`) compilation, opt-in native Rust and encrypted web publishers, and dynamic Room App publication.
 - [Replay and fork GUI interactions in Chronolog Desktop](docs/DESKTOP_APPS.md) with the built-in Fifteen demo, Qt Robot Arm, OpenSCAD, NetHack, Portable Puzzles, Piskel and Freedoom.
 - [Install portable Wasm apps](docs/PORTABLE_APPS.md) with a standalone Mandelbrot explorer.
 - [How shared interactions work](docs/SHARED_INTERACTIONS.md) covers provisional input, checkpoints, replay and direct peer sessions.

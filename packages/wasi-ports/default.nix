@@ -31,29 +31,8 @@ let
     done < files
   '';
 in {
-  cmark = port {
-    inherit (pkgs.cmark) src version;
-    pname = "cmark";
-    buildSystem = "cmake";
-    binary = "src/cmark";
-  };
-  xxd = port {
-    inherit (pkgs.vim) src version;
-    pname = "xxd";
-    buildSystem = "make";
-    buildAttrs.buildPhase = ''$CC -Os -DUNIX src/xxd/xxd.c -o xxd.wasm'';
-  };
-  brotli = port {
-    inherit (pkgs.brotli) src version;
-    pname = "brotli";
-    buildSystem = "cmake";
-    buildAttrs = {
-      cmakeFlags = [ "-DBROTLI_DISABLE_TESTS=ON" "-DCMAKE_C_FLAGS=-D_WASI_EMULATED_PROCESS_CLOCKS"
-        "-DCMAKE_EXE_LINKER_FLAGS=-lwasi-emulated-process-clocks" ];
-      # Preview 1 has file times, but no Unix ownership or permission changes.
-      postPatch = ''sed -i '/^  res = chmod(/,/^}/c\}' c/tools/brotli.c'';
-    };
-  };
+  # cmark, xxd and brotli come unmodified from nixpkgs through packages/nix-autoport and are
+  # preinstalled in every OS image; the ports below are Chronolog's own Rust adapters.
   jq = cargo "jq" "jq" {};
   rg = cargo "rg" "search" {};
   fd = cargo "fd" "search" {};
