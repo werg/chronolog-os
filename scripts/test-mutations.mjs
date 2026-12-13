@@ -41,7 +41,7 @@ const sites = [
   ]],
   [autoportTest, 'check verdicts from real nixpkgs eval output and source scans', autoport + 'check.mjs', [
     ['if (posix) w.needs.push({ kind: `posix-${kind}`, detail })', 'if (false) w.needs.push({ kind: `posix-${kind}`, detail })',
-      'a linked POSIX layer turns terminals and processes into tier B needs'],
+      'a linked POSIX layer turns terminals and processes into needs'],
     ['if (hits.threads.count) w.blockers', 'if (false) w.blockers', 'threads block WASI'],
     ['if (wasi.go) w.blockers', 'if (false) w.blockers', 'Go modules are not cross-compiled to wasip1'],
     ['if (scan.files === 0 && !wasi.rust && !wasi.go)', 'if (false)', 'cowsay is a Perl program'],

@@ -12,7 +12,12 @@ import { elfInfo, fileKind, wasmSections } from './postprocess.mjs'
 import { nix, nixErrorLine } from './check.mjs'
 
 export const PACKAGE_FORMAT = 'chronolog-autoport-package/v1'
-export const RUNTIME_BY_TARGET = Object.freeze({ wasi: 'wasi-proc-v3', rv64: 'linux-rv64-static' })
+export const RUNTIME_BY_TARGET = Object.freeze({ wasi: 'wasi-proc-v3', 'wasi-posix': 'wasi-proc-v3', rv64: 'linux-rv64-static' })
+/** Executable format of a target's outputs. */
+export const formatOf = target => target === 'rv64' ? 'elf' : target === 'wasi' || target === 'wasi-posix' ? 'wasm' : null
+/** The wasi_ext imports libchronolog-posix may pull in (packages/wasi-posix/CONTRACT.md). */
+export const POSIX_IMPORTS = Object.freeze(['pipe', 'dup2', 'posix_spawn', 'waitpid', 'proc_ids', 'sig_next', 'tty_get', 'tty_set']
+  .map(name => `wasi_ext.${name}`))
 export const LIMITS = Object.freeze({ binaryBytes: 16 * 1024 * 1024, packageBytes: 48 * 1024 * 1024, memoryBytes: 64 * 1024 * 1024 })
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
@@ -95,7 +100,8 @@ export function validateOutput(dir, { limits = LIMITS } = {}) {
   const manifestPath = join(dir, 'autoport.json')
   if (!existsSync(manifestPath)) return { ok: false, errors: ['AUTOPORT_MANIFEST_MISSING'], binaries: [] }
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  const want = manifest.target === 'wasi' ? 'wasm' : manifest.target === 'rv64' ? 'elf' : null
+  const want = formatOf(manifest.target)
+  const posix = manifest.target === 'wasi-posix'
   if (!want) errors.push(`AUTOPORT_TARGET_INVALID:${manifest.target}`)
   const recorded = new Map(manifest.binaries.filter(b => b.file).map(b => [b.file, b]))
   const binDir = join(dir, 'bin')
@@ -116,10 +122,10 @@ export function validateOutput(dir, { limits = LIMITS } = {}) {
     if (!b.errors.length && want === 'wasm') {
       const usesExceptions = wasmSections(bytes).usesExceptions
       if (usesExceptions !== (entry.exceptions === 'wasm-eh-v1')) b.errors.push('BIN_EXCEPTIONS_MISMATCH')
-      try { validateWasiAbi(bytes) } catch (error) { b.errors.push(`ABI:${error.message}`) }
+      try { validateWasiAbi(bytes, posix ? POSIX_IMPORTS : []) } catch (error) { b.errors.push(`ABI:${error.message}`) }
       try {
-        instrumentWasmModule(bytes, { allowWasiImports: true, allowExceptions: usesExceptions, memoryMaxBytes: limits.memoryBytes })
-      } catch (error) { b.errors.push(`ADMISSION:${error.code ?? error.reason ?? error.message}`) }
+        instrumentWasmModule(bytes, { allowWasiImports: true, allowProcImports: posix, allowExceptions: usesExceptions, memoryMaxBytes: limits.memoryBytes })
+      } catch (error) { b.errors.push(`ADMISSION:${error.message ?? error.code}`) }
       b.exceptions = usesExceptions ? 'wasm-eh-v1' : null
     }
     if (!b.errors.length && want === 'elf') {
@@ -151,7 +157,7 @@ export async function packageOutput(cas, dir, { build: built = null, validation 
   const manifest = JSON.parse(readFileSync(join(dir, 'autoport.json'), 'utf8'))
   const runtime = RUNTIME_BY_TARGET[manifest.target]
   const data = dataFiles(dir)
-  const libRoot = data && manifest.target === 'wasi' ? (await putTreeDag(cas, data, 'public')).ref : null
+  const libRoot = data && formatOf(manifest.target) === 'wasm' ? (await putTreeDag(cas, data, 'public')).ref : null
   const blobs = new Map()
   const commands = []
   const description = `${manifest.pname} ${manifest.version} from nixpkgs (${manifest.attr}), converted for ${runtime}`
@@ -159,7 +165,7 @@ export async function packageOutput(cas, dir, { build: built = null, validation 
     const source = b.aliasOf ? manifest.binaries.find(x => x.name === b.aliasOf) : b
     const bytes = new Uint8Array(readFileSync(join(dir, source.file)))
     let pkgRef
-    if (manifest.target === 'wasi') {
+    if (formatOf(manifest.target) === 'wasm') {
       if (!blobs.has(source.name)) blobs.set(source.name, casRef((await putBlobDag(cas, bytes, 'public')).hash))
       pkgRef = (await putWasiToolPackage(cas, { name: b.name, version: manifest.version, wasmRef: blobs.get(source.name),
         binName: b.name, libRoot, description })).ref
