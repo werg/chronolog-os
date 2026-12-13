@@ -4,7 +4,6 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { extractZipEntries } from './env.mjs'
-export { installWasmWheelExtension, loadCpythonExtension } from './posix/dlopen.mjs'
 
 export const CPYTHON_WASI = Object.freeze({
   version: '3.13.17',
