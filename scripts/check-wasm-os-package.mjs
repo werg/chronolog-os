@@ -9,11 +9,13 @@ import { pathToFileURL } from 'node:url'
 import { validateWasiAbi } from './validate-wasi-abi.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const tools = ['fd', 'jq', 'js', 'py', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc']
+const tools = ['fd', 'jq', 'js', 'py', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
+// Import-free libraries the host runs (Chronolog's pinned process-proof verifier), not WASI commands.
+const libraries = ['wasi-process-verifier.wasm']
 const apps = ['calc-grid', 'canvas-diagram', 'canvas-paint', 'chip8', 'data-explorer', 'kilo', 'life-sim', 'pi', 'tui-edit', 'tui-repl']
 const packageArtifacts = {
   'wasm-os': ['chronolog-shell.wasm'],
-  'wasm-os-tools': [...tools.map(name => `${name}.wasm`), 'wcc.lib.zip'],
+  'wasm-os-tools': [...tools.map(name => `${name}.wasm`), 'wcc.lib.zip', ...libraries],
   'wasm-os-apps': apps.flatMap(name => [`${name}.continuation.json`, `${name}.continuation.wasm`]),
 }
 
@@ -24,6 +26,7 @@ const procImports = {
   'js.wasm': interpreter,
   'py.wasm': interpreter,
   'tendril-build.wasm': ['sha256'],
+  'zk.wasm': ['zk_verify'],
   'chronolog-shell.wasm': [...interpreter, 'topic_write', 'source_push', 'user_lookup', 'source_query',
     'spawn', 'cas_get', 'sha1', 'cas_put'],
 }
@@ -36,7 +39,9 @@ export function assertCleanWasm(bytes, artifact) {
   if (!WebAssembly.validate(bytes)) throw new Error(`INVALID_PACKAGED_WASM:${artifact}`)
   const text = Buffer.from(bytes).toString('latin1')
   if (buildEnv.test(text) || credential.test(text)) throw new Error(`PACKAGED_WASM_BUILD_ENV_OR_CREDENTIAL:${artifact}`)
-  if (packageArtifacts['wasm-os'].includes(artifact) || packageArtifacts['wasm-os-tools'].includes(artifact)) {
+  if (libraries.includes(artifact)) {
+    if (WebAssembly.Module.imports(new WebAssembly.Module(bytes)).length > 0) throw new Error(`PACKAGED_LIBRARY_IMPORTS:${artifact}`)
+  } else if (packageArtifacts['wasm-os'].includes(artifact) || packageArtifacts['wasm-os-tools'].includes(artifact)) {
     validateWasiAbi(bytes, (procImports[artifact] ?? []).map(name => 'chronolog_proc.' + name))
   }
 }

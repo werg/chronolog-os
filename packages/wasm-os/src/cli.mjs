@@ -23,7 +23,7 @@ chronolog pkg convert <nixpkgs attr> [--target wasi|wasi-posix|rv64] [--channel 
 chronolog pkg attest <release name> --channel core --session host.mjs   (rebuild, compare, sign)
 chronolog zk prove [--jet] [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--out proof.json]
   [--work dir] [--prover path] -- <module.wasm|starter-package> [args...]
-chronolog zk verify <proof.json> [--jet-image hex]
+chronolog zk verify <proof.json> [--jet-image hex]   (a chronolog-wasi-process-proof/v2 bundle)
 Options: --manifest path --lock path --store path`
 const encode = value => JSON.stringify(value, null, 2) + '\n'
 const json = async path => JSON.parse(await readFile(path, 'utf8'))
@@ -53,21 +53,22 @@ async function runZk(args) {
     if (at <= 0) throw new Error(`ZK_ENV_INVALID:${kv}`)
     return [kv.slice(0, at), kv.slice(at + 1)]
   }))
-  const { certificate, stats } = await proveProcess({
+  const { bundle, stats } = await proveProcess({
     wasmBytes, args: [command.replace(/^.*\//u, '').replace(/\.wasm$/u, ''), ...commandArgs], env,
     stdin: values.stdin ? new Uint8Array(await readFile(values.stdin)) : new Uint8Array(0),
     maxFuel: Number(values.fuel), maxMemoryBytes: Number(values.memory), jet: values.jet === true,
     prover: values.prover, workDir: values.work, po2: values.po2 === undefined ? undefined : Number(values.po2),
   })
-  const text = JSON.stringify(certificate) + '\n'
+  const text = JSON.stringify(bundle) + '\n'
   await writeFile(values.out, text)
-  // Keep the certificate in the local content store as well: `cas:` names it everywhere.
+  // Keep the bundle in the local content store as well: `cas:` names it everywhere.
   await mkdir(dirname(resolve(values.store)), { recursive: true })
   const store = await NativeBytesStore.open(resolve(values.store))
   try {
     const { putBlobDag } = await import('@chronolog/peer-session/kernel')
     const { hash } = await putBlobDag(new ContentAddressedStore({ store }), new TextEncoder().encode(text), 'public')
-    return { out: values.out, ref: `cas:sha256-${hash}`, statement: JSON.parse(certificate.journal), stats }
+    const journal = Buffer.from(bundle.blobs[bundle.certificate.proof.journalRef], 'base64').toString('utf8')
+    return { out: values.out, ref: `cas:sha256-${hash}`, statement: JSON.parse(journal), stats }
   } finally {
     await store.close()
   }

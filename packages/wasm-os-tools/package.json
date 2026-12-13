@@ -27,6 +27,7 @@
     "artifacts/tendril-build.wasm",
     "artifacts/wcc.wasm",
     "artifacts/zk.wasm",
+    "artifacts/wasi-process-verifier.wasm",
     "artifacts/wcc.lib.zip"
   ]
 }

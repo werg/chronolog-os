@@ -3,11 +3,12 @@
 A process proof shows that a command ran on Chronolog OS and produced its output, without
 anyone re-running it. Chronolog's zk computation system (RISC Zero zkVM 3.1, `proofs/wasi` in
 Chronolog, specified in its `docs/WASI_PROCESS_PROOFS.md`) proves one `wasi-proc-v3` run: this
-module, these arguments, environment and stdin, this stdout, stderr and exit code, this fuel.
+module, these arguments, environment and stdin, the drive entries and topic answers it read,
+this stdout, stderr and exit code, the drive writes it staged, this fuel.
 
 ```sh
 # On the owner's machine (native prover):
-chronolog zk prove --jet --stdin input.txt -- filter --count      # writes proof.json
+chronolog zk prove --jet --stdin input.txt -- filter --count      # writes proof.json (a v2 bundle)
 # Anywhere a WASI command runs (the OS shell, a reducer, a browser):
 zk verify proof.json --jet-image <image id> --print
 ```
@@ -25,14 +26,20 @@ chronolog zk prove [--jet] [--stdin file] [--env K=V]... [--fuel N] [--memory N]
 ```
 
 The command is a starter package name (`filter`, `jq`, ...) or a `.wasm` path; `args[0]` is the
-command name, as the shell passes it. The certificate goes to `--out` and into the local
-content store (`--store`, default `.chronolog/packages.sqlite`); the result prints its `cas:` ref.
-Copy it into the drive like any file to keep it in the VFS.
+command name, as the shell passes it. `chronolog zk prove` first runs the command once with
+Chronolog's runtime (`runWasiProcessForProof`) to record the statement and the guest witness,
+then proves that witness at `nice -n 15` and refuses a receipt for any other statement. The
+result is a `chronolog-wasi-process-proof/v2` bundle: the certificate (receipt and journal named
+by blob reference, as page-observation evidence) with its blobs inline. It goes to `--out` and
+into the local content store (`--store`, default `.chronolog/packages.sqlite`); the result
+prints its `cas:` ref. Copy it into the drive like any file to keep it in the VFS. The host
+command proves runs without a drive; Chronolog's prover also proves drive, pipe and child-process
+runs from a witness recorded with a drive context.
 
 `--jet` (the fast path) translates the module ahead of time to RV32IM (wasm2c and clang, a
 pinned translator) and proves on a per-module image. Jets are cached per module and memory
 limit under `--work`/`jets`. Without `--jet` the reference guest interprets the module; its
-image is the same for every module.
+image is the same for every module, and it is the one that proves runs with child processes.
 
 ## Verifying stands in for re-running
 
@@ -45,37 +52,61 @@ zk image
 
 It checks the succinct receipt against the pinned reference image, or against a jet image the
 user names after checking its build record (the certificate's own `image` is only a claim), and
-that the disclosed output hashes to the proven `outputs` digest. `--print` writes the proven
+that the disclosed output and read set hash to the proven digests. `--print` writes the proven
 stdout and stderr, so a pipeline can consume a proven result instead of re-running the command.
+The receipt check is `chronolog_proc.zk_verify`: the runtime runs Chronolog's pinned verifier
+natively for a fixed charge (20 M fuel), so `zk verify` costs about 70 M of the default 500 M
+budget. `--portable` interprets the verifier in the process instead (over 500 M).
 
-On the host, `verifyProcessProof(certificate, { trustedJetImage, expect })` from
-`packages/wasm-os/src/zk.mjs` runs the same `zk.wasm` in the metered sandbox and binds the
-statement to an expected module and stdout. A replica that receives a command's result with a
-proof can accept it this way instead of re-executing the command.
+On the host, `packages/wasm-os/src/zk.mjs` offers two equivalent checks:
+- `verifyProcessProof(bundle, { trustedJetImage, expect })` loads the bundle's blobs (each must
+  hash to its reference) and runs Chronolog's `verifyWasiProcessProof` with the pinned verifier
+  (`wasm-os-tools/artifacts/wasi-process-verifier.wasm`, about 100 ms), binding the statement to
+  an expected module and stdout;
+- `verifyProcessProofInProcess(bundle, { trustedJetImage })` runs the pinned `zk.wasm` as a
+  `wasi-proc-v3` process with the verifier behind `zk_verify`, on the default budget.
+
+A replica that receives a command's result with a proof can accept it this way instead of
+re-executing the command. Chronolog's `DerivationTable` adopts a proof as a derivation answer
+(`proofs`, basis `proven`) after checking its read set against the replica's own drive.
+
+The shell's `/pkg/zk verify` runs as a derivation inside the OS reducer. Chronolog's derivation
+runner does not yet hand the pinned verifier to `wasi-proc-v3` there, so `zk_verify` raises a
+host fault instead of answering (deterministic: no replica answers differently). Verify on the
+host until that lands.
 
 ## What a proof covers
 
-The `stdio/v1` profile: arguments, environment, working directory, time, the deterministic
-random stream, stdin, stdout, stderr, the exit code or the rejection (`fuel_exhausted`,
-`stack_exhausted`, `trapped`, `module_rejected`), and the fuel used, which equals the fuel the
-runtime meters. Commands that read or write the drive, use CAS, SQL, topics, sockets, `spawn`,
-or the exceptions profile are refused by the prover (`UNSUPPORTED_IMPORT`) rather than proved
-differently. The shell itself spawns, so prove a package command directly, not a shell line.
+The `posix/v1` profile: arguments, environment, working directory, time, the deterministic
+random stream, stdin, stdout, stderr; the `/mnt` drive entries, listings and files the run read
+(bound by digest to the drive) and the drive commands it staged; `/tmp`, `/dev` and `/pkg`;
+pipes, `posix_spawn`/`waitpid` and `chronolog_proc.spawn` children within the run; recorded
+log, SQL and account reads and staged topic writes; the exit code or the rejection
+(`fuel_exhausted`, `stack_exhausted`, `trapped`, `module_rejected`), and the fuel used, which
+equals the fuel the runtime meters. CAS reads and writes, sockets, `poll_oneoff`, compression
+calls, `zk_verify` itself, Asyncify quanta and the exceptions profile are refused by the prover
+(`UNSUPPORTED_IMPORT`) rather than proved differently.
 
 ## Cost
 
-Proving `filter --count` (Chronolog `docs/WASI_PROCESS_PROOFS.md#measurements` has the full
-table): the reference guest needs 6.68 M cycles and took 50 min on a loaded 16-thread machine;
-the jet needs 89 k cycles and took 2 min 11 s. On 49 KB inputs the jet needs 16–26x fewer
-cycles than the reference.
+From Chronolog's `docs/WASI_PROCESS_PROOFS.md#measurements` (16-thread machine, other jobs
+running, `nice -n 15`):
 
-Verifying is the same for both engines: about 522 M metered Wasm instructions (0.3–0.7 s on the
-measuring host) and a 300 KB certificate. That is more than the default per-operation fuel of
-an `os/<name>` topic (500 M), so give an OS that verifies proofs in the shell a larger budget
-(`createOs(app, { maxFuel: 1_000_000_000 })`). `verifyProcessProof` allows 2 G.
+| Run | Engine | Total cycles | Proving |
+| --- | --- | ---: | ---: |
+| `notes` (drive read and write, 1.4 KB module) | reference | 1,835,008 | 25 min 57 s |
+| | jet | 524,288 | 6 min 59 s |
+| `drive-cat` (121 KB Rust module) | jet | 1,572,864 | 21 min |
+| | reference | 47,710,208 | not proved |
+| `pipeline` (pipe and child) | reference | 3,735,552 | 23 min 10 s |
+
+The jet needs about 48 times fewer user cycles than the reference on a real program. Verifying
+is the same for both engines: a 300 KB bundle, about 100 ms natively, about 70 M fuel in a
+process.
 
 ## Verification
 
-`tests/zk-processes.test.mjs` verifies committed reference and jet proofs of
-`filter --count` in the sandbox, refuses a forged output, journal or receipt, refuses a jet
-proof without a trusted image or with the wrong one, and checks the in-OS and host error paths.
+`tests/zk-processes.test.mjs` verifies Chronolog's committed reference proof of a drive and
+pipeline run and jet proof of a drive run, on the host and inside a process on the default
+budget, refuses changed outputs, read sets, journals and receipts, refuses a jet proof without
+a trusted image or with the wrong one, and checks the in-OS and host error paths.
