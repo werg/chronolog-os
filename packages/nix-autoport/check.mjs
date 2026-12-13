@@ -37,7 +37,8 @@ const SOURCE_EXTENSIONS = new Set(['.c', '.h', '.cc', '.cpp', '.cxx', '.hh', '.h
 const SKIP_DIRS = /(?:^|\/)(?:tests?|autosetup|build-aux|tools?|testsuite|gnulib-tests|t|examples?|samples?|contrib|win32|windows|w32|vms|amiga|msdos|os2|djgpp|beos|haiku|macos|darwin|qnx|riscos|doc|docs|bench|benchmarks?|fuzz|third_party\/[^/]*test[^/]*)(?:\/|$)/u
 // gnulib's process helpers exist in lib/ only when a module needs them; a call site in the program
 // itself is what fails to link. Count gnulib replacement files separately.
-const GNULIB_FILE = /(?:^|\/)(?:lib|gl|gnulib|gnu)\/[^/]+\.[ch]$/u
+// One subdirectory deep too: gnulib keeps glthread/ and malloc/ modules under lib/.
+const GNULIB_FILE = /(?:^|\/)(?:lib|gl|gnulib|gnu)\/(?:[^/]+\/)?[^/]+\.[ch]$/u
 
 /** Count capability uses in an unpacked source tree. */
 export function scanSourceTree(root, { maxFiles = 20000, maxBytes = 2 * 1024 * 1024 } = {}) {
@@ -122,7 +123,7 @@ function wasiTarget(wasi, scan, posix) {
       for (const kind of ['processes', 'termios']) {
         if (!hits[kind].count) continue
         const detail = `${hits[kind].count} call sites, e.g. ${hits[kind].files.slice(0, 2).join(', ')}`
-        if (posix) w.needs.push({ kind: `posix-${kind}`, detail })
+        if (posix) { if (!w.needs.some(n => n.kind === `posix-${kind}`)) w.needs.push({ kind: `posix-${kind}`, detail }) }
         else w.blockers.push({ kind, detail })
       }
       if (hits.threads.count) w.blockers.push({ kind: 'threads', detail: `pthread_create in ${hits.threads.files.slice(0, 2).join(', ')}` })
