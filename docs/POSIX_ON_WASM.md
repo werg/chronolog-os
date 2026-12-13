@@ -1,97 +1,90 @@
-# POSIX-on-Wasm host modules
+# POSIX programs on Chronolog OS
 
-`@chronolog/wasm-os/posix` exports `createPosixRuntime` and the Node host
-adapters below, also available at `@chronolog/wasm-os/posix/<module>`.
+A C program from nixpkgs that uses Unix processes and terminal control runs on Chronolog OS as an
+ordinary `wasm32-wasip1` command. There is one stack, from the program down:
 
-```js
-import { createPosixRuntime } from '@chronolog/wasm-os/posix'
+1. **wasi-libc** supplies files, stdio, clocks and the rest of Preview 1.
+2. **libchronolog-posix** ([`packages/wasi-posix`](../packages/wasi-posix/CONTRACT.md)) adds what
+   wasi-libc leaves out: `pipe`, `dup*`, `posix_spawn`, `waitpid`, `popen`, `system`, `exec*`,
+   signals, `getpid`, termios, `ioctl` terminal requests and `isatty`/`ttyname`. It keeps no
+   process or terminal state of its own beyond signal dispositions; it binds each call to the
+   runtime.
+3. **`wasi_ext`** in Chronolog's `wasi-proc-v3` runtime owns the state: the descriptor table with
+   pipes and local sockets, the child table and exit statuses, the terminal mode and line
+   discipline, and pending signals. All of it is part of the process checkpoint, so a suspended
+   process resumes with its pipes, children and terminal mode intact. The ABI is in Chronolog's
+   `docs/WASI_PROCESSES.md`.
 
-const runtime = createPosixRuntime({ files, app, runOnOs, runOnMachine, env: lock.policy?.env })
-const result = await runtime.launch({ argv, operationId, authorTimeMs })
+Nothing on this path runs in a JavaScript host adapter or outside the derivation: a batch command
+is a deterministic `wasi-proc-v3` derivation, and an interactive program is a `chronolog/proc-tree`
+process whose quanta every replica can re-execute.
+
+## Building a program
+
+```sh
+nix build .#wasi-posix          # libchronolog-posix
+nix build .#wasi-posix-ncurses  # ncurses with compiled-in xterm-256color
 ```
 
-`process`, `mmap`, `linker` and `launch` use one staged `vfs`. Pass a prebuilt
-`vfs` instead of `files`, or supply `memory`, `table`, `imports` and options named
-`process`, `mmap`, `linker` or `sockets`. The default mapping range is
-`[4096, 65536)`. Bind each guest with `runtime.fork(options)` or
-`runtime.pthreads(options)`. Threads use process descriptors by default; pass
-`io: runtime.sockets` for loopback I/O. Use per-PID imports for mutable fork state.
+Compile with `-isystem <wasi-posix>/include` and link `-L<wasi-posix>/lib -lchronolog-posix`. The
+WASI auto-porter adds both through the cross compiler's include and extra-libs hook. The package's
+ABI grant must list the `wasi_ext` functions the binary imports (see the contract's admission
+table); `scripts/validate-wasi-abi.mjs` refuses any other.
 
-These adapters do not change the pinned
-kernel's admitted import set. Run independently admitted modules, not arbitrary
-unmetered code. No adapter opens host paths or host sockets. JS failures carry
-`code` and `errno`; `wasi_ext` returns nonnegative results or negated Preview 1
-errno values. The `wasi_snapshot_preview1` imports return positive errno.
+## Processes
 
-- **`page-vfs`**: `createPageVfs({ '/path': bytes })` stages immutable 4 KiB
-  blobs. `await vfs.flush(cas)` returns a linked content-addressed manifest;
-  hydrate a fresh view with `await vfs.hydrate(cas, ref)` before a synchronous
-  Wasm turn. Inspect `reads`, `writes` and `root()` independently of CAS cache
-  hits. Flushing does not by itself publish a signed drive update.
-- **`process-ext`**: `createProcessExt({ vfs }).execute(bytes)` invokes a
-  module's `_start` with exported `memory`, WASI vector I/O, arguments and
-  `proc_exit`. `pipe(out)` writes two little-endian i32s. `dup2(src,dst)` and
-  `close_fd(fd)` operate on shared open descriptions. `posix_spawn(path,len,
-  actions,count)` returns a PID. Each 16-byte action contains four little-endian
-  words `[op, fd, destination-or-path, pathLength]`; `ADDOPEN` opens an existing
-  staged file. `waitpid(pid,status,flags)` reaps once; `WNOHANG` never steps a
-  child. Local children run on `step(pid)` or a blocking wait. For standard
-  proc-tree programs pass `procTree: { app, programs, prefix }` from
-  `bindProcTree` and explicitly `await stepProcTree(pid)` between guest turns.
-  Drain output on `EAGAIN` and retry that cut. The bridge forwards argv and
-  text output, not the local process's entire FD namespace.
-- **`fork-asyncify`**: `createAsyncifyFork({ bytes, stackStart, stackEnd })`
-  expects an Asyncify-transformed `wasi_ext.fork` import, a reserved stack
-  range in primary memory, a no-argument entry, exported mutable numeric
-  globals and no mutable table state. Use fresh imports per PID. `run()` returns
-  `{parent, child}` at a fork; `run(branch)` resumes that branch. The persistent
-  Merkle trie splits in O(1); capturing and materializing a dense Wasm memory
-  takes linear work. `checkpoint(branch)` and `restore(cut)` preserve the stack,
-  globals, PID allocator and page digests.
-- **`mmap`**: reserve a page-aligned `[base,limit)` in `createMmap({memory,
-  vfs,filePath,base,limit})`. Managed `read`/`write` populate on demand and
-  check every touched page. The six-argument guest `mmap` eagerly populates
-  memory. Instrument raw accesses with `mmap_probe(address,length,isWrite)`
-  and check its result: JavaScript cannot trap arbitrary Wasm loads/stores.
-  `MAP_FIXED` replaces overlaps. `msync` stages dirty shared pages; private
-  mappings never write back. Flush the VFS at the host boundary.
-- **`pthreads`**: compile `thread_start(routine,arg)` with the scheduler's
-  `wasi_ext` calls Asyncified. Reserve nonoverlapping thread stack/unwind slices
-  starting at `stackBase`; export `__stack_pointer` for C stacks. Every import,
-  including each explicit `fuel()` poll, costs one unit; rewinds cost none.
-  `pthread_create(out,0,routine,arg)` supports default attributes. Start the
-  first thread from JS with `runtime.pthread_create(routine,arg)` and call
-  `step()` until false. Pass a pipe or socket adapter as `io` for
-  `blocking_read`/`blocking_write`. `EAGAIN` means external I/O is pending;
-  `EDEADLK` means no internal progress. Restore with the same program, layout,
-  `fuelQuantum` and `checkpoint: runtime.checkpoint()`; checkpoint external I/O
-  resources separately. No native threads, shared memory or wall clock.
-- **`loopback-sockets`**: `createLoopbackSockets()` owns a private descriptor
-  and address namespace. Use strings for UNIX names or `{host,port}` for IPv4.
-  `send`/`recv` are nonblocking. `recvfrom` preserves datagram sender identity.
-- **`dlopen`**: `createDynamicLinker({memory,table,vfs,imports})` loads Wasm32
-  PIC side modules. Supply interpreter exports and required WASI imports;
-  preload dependencies globally. Allocation honors `dylink.0` memory/table
-  info; fixtures without the section reserve one Wasm page and one slot.
-  `dlclose` releases symbol visibility, not bump storage. The `cpython` entry
-  point exposes `installWasmWheelExtension(cas,{wheelBytes,path})` and
-  `loadCpythonExtension(cas,linker,installed)`. For a locked wheel with validated
-  Wasm `.so` members, pass a `lock.packages[name].wasmExtensions` entry as
-  `installed` without extracting the archive again. The helpers verify one
-  Wasm wheel member and call its `PyInit_*`; the embedding CPython must supply
-  the matching C ABI and register the returned object. Native ELF libraries
-  are not extensions for this loader.
-- **`runtime-router`**: `lockEnv` accepts `executionBackend` (`auto`,
-  `wasm-only`, `linux-rv64` or `linux-arm64`). Pass `lock.policy?.env`, a
-  staged VFS matching the mounted command namespace, the bound `app`, topic
-  `names`, `runOnOs` and `runOnMachine` to `createUnifiedLauncher`. Call the
-  resulting function with `{ argv, operationId, authorTimeMs, requiresKernel }`.
-  Reuse the same operation ID and clock on retries. Dispatch inspects headers
-  and resolves shebangs before submission, never retries an already executed
-  command on another backend. VM images must already be booted and contain
-  the requested program. No timing threshold participates in routing.
+Children are packages: `posix_spawn("/pkg/sort", ...)`, and `/bin/sort` or a bare `sort` map to the
+same package. A child runs to completion inside `posix_spawn`, on the parent's fuel and with a copy
+of its descriptors, so `waitpid` returns at once and a pipe holds the child's whole output (up to
+4 MiB). `popen(cmd, "r")` runs `/pkg/sh -c cmd` immediately; `popen(cmd, "w")` runs it at `pclose`
+with the written data as input. `exec*` runs the new program and exits with its status.
 
-These host-local transitions do not modify signed process wakeup, receipt,
-worker or machine-fact state machines; existing bounded model domains are
-unchanged. The three strict `tests/posix-*.test.mjs` files exercise the new
-transitions and designated source mutations check their guards/charges.
+`fork` is not available. A forked child must run concurrently with its parent, and `wasi-proc-v3`
+children run to completion inside the spawn call; Asyncify-based fork would also need the runtime
+to split one continuation into two proc-tree processes. Programs that fork and exec need a patch to
+use `posix_spawn` (most have one for platforms without fork).
+
+## Terminals
+
+A proc-tree process spawned with `tty` has a terminal. Its mode belongs to the runtime: in cooked
+mode the runtime edits lines and echoes; after `tcsetattr` with `cfmakeraw` each key reaches the
+program as it arrives. `TIOCGWINSZ` reports the size, which `resize` changes, delivering SIGWINCH.
+`^C` in a mode with `ISIG` delivers SIGINT. A read with nothing to deliver suspends the process until
+the next stdin delivery; that suspension is an ordinary checkpoint. Batch commands have no terminal.
+
+## Signals
+
+Signals come from the terminal and from proc-tree `signal`/`resize`. A program sees them when it
+waits in a terminal read or a poll, where the library runs its handlers. `raise` and `kill` of
+itself deliver at once. Default actions end the process with status 128 + signal, except the
+ignored ones (SIGCHLD, SIGWINCH, SIGURG, SIGCONT) and the stop signals, as there is no job control.
+
+## Ported packages
+
+These nixpkgs packages build for `wasm32-wasip1` with the WASI auto-porter linked against
+libchronolog-posix. `node scripts/wasi-posix-packages.mjs <dir>` runs each one with real input
+(`<dir>/<name>.wasm`) and checks its exact output. The binaries are not committed.
+
+| Package | Check | Build changes |
+| --- | --- | --- |
+| gawk | `print \| "sort"`, `"cmd" \| getline`, `system()` | `--disable-extensions`; the popen path wasm shares with platforms without fork |
+| ed | edit script, `w`, `!` shell escape | none |
+| xz | `xz -c \| xz -d` in a shell pipeline | `--disable-threads`, which keeps the `sigprocmask` wrapper in `mythread.h` |
+| diffutils | `diff` output and status 1 | none |
+| sqlite | SQL, `.system` and `.shell` status | none |
+| file | magic for a script and a gzip header | `magic.mgc` mounted at `/pkg/file/lib` |
+| less | copies its input when stdout is not a terminal | no pcre2 (`--with-regex=posix`) |
+| lua 5.4 | `os.execute`, `io.popen` | `PLAT=posix`, no readline |
+| bc | arbitrary precision, `-l` math library | no readline, no flex (the tarball ships the scanner) |
+| nano | proc-tree terminal: type, `^O` save, `^X` exit | none |
+| ncurses | `curses-demo` in the library's test suite | `.#wasi-posix-ncurses` |
+
+Threads are not supported, so a package that defaults to a threaded path must turn it off. xz's
+threaded encoder, for example, reports the failed `pthread_create` as "Out of memory".
+
+## What is not provided
+
+Threads, `fork`/`vfork`, `dlopen`, file-backed `mmap` (wasi-libc's `-lwasi-emulated-mman` covers
+anonymous maps; the runtime's `wasi_ext.mmap` has no libc binding yet), timers and
+`alarm`, sessions and job control, and host sockets. Programs that need a Linux kernel run in a
+Linux machine (see [VM](../packages/vm)), not through this stack.

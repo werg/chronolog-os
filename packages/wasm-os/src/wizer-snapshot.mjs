@@ -6,10 +6,9 @@ import {
   casRef, computeBlobDagHash, computeCasHash, instrumentWasmModule, parseCasRef,
   putBlobDag, readBlobDag, WASM_FUEL_GLOBAL_EXPORT,
 } from '@chronolog/peer-session/kernel'
-import { PAGE_SIZE } from './posix/common.mjs'
-import { saveGlobals, restoreGlobals } from './posix/fork-asyncify.mjs'
 
 const FORMAT = 'chronolog-wizer-snapshot/v1'
+const PAGE_SIZE = 4096
 const WASM_PAGE = 65536
 const GROUP_PAGES = 256
 const OPS_PER_FUEL = 10_000n
@@ -17,6 +16,25 @@ const ZERO = Buffer.alloc(PAGE_SIZE)
 const cache = new Map()
 const provenance = new WeakMap()
 const json = value => Buffer.from(JSON.stringify(value))
+
+// Exported mutable numeric globals (the C stack pointer among them), as exact values.
+function saveGlobals(exports) {
+  const saved = []
+  for (const [name, g] of Object.entries(exports)) {
+    if (!(g instanceof WebAssembly.Global)) continue
+    try { g.value = g.value } catch { continue }
+    if (typeof g.value === 'bigint') saved.push([name, g.value.toString()])
+    else if (typeof g.value === 'number' && Number.isFinite(g.value)) saved.push([name, Object.is(g.value, -0) ? '-0' : g.value])
+    else throw Object.assign(new Error('ENOTSUP'), { code: 'ENOTSUP' })
+  }
+  return saved
+}
+function restoreGlobals(exports, saved) {
+  for (const [name, value] of saved) {
+    const g = exports[name]
+    g.value = typeof g.value === 'bigint' ? BigInt(value) : Number(value)
+  }
+}
 const copyWasm = bytes => Buffer.from(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const isHash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
