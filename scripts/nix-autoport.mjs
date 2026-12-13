@@ -133,7 +133,8 @@ function writable(path) {
  */
 async function preinstall() {
   const curated = JSON.parse(readFileSync(join(AUTOPORT, 'preinstall.json'), 'utf8'))
-  const rows = await pool(curated.wasi, 1, attr => convertOne(attr, { cwd: ROOT, target: 'wasi', scan: false }))
+  const log = message => process.stderr.write(`# ${message}\n`)
+  const rows = await pool(curated.wasi, 1, (attr, i) => { log(`[${i + 1}/${curated.wasi.length}] ${attr}`); return convertOne(attr, { cwd: ROOT, target: 'wasi', scan: false, log }) })
   await smokeRows(rows)
   const dir = join(AUTOPORT, 'artifacts')
   rmSync(dir, { recursive: true, force: true })
