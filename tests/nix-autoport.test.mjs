@@ -42,13 +42,13 @@ test('check verdicts from real nixpkgs eval output and source scans', () => {
   const withPosix = verdictOf('lua5_4', { posix: true })
   assert.deepEqual(withPosix.targets.wasi, lua.targets.wasi, 'the plain WASI target is predicted without the POSIX layer')
   const posix = withPosix.targets['wasi-posix']
-  assert.deepEqual(kinds(posix.needs).sort(), ['posix-processes', 'posix-termios'],
-    'a linked POSIX layer turns terminals and processes into needs')
-  assert.deepEqual(kinds(posix.blockers), ['setjmp'], 'proc-tree processes have no exception handling for setjmp')
-  assert.equal(withPosix.verdict, 'rv64-static')
+  assert.deepEqual(kinds(posix.needs).sort(), ['exceptions', 'posix-processes', 'posix-termios'],
+    'a linked POSIX layer turns terminals and processes into needs; setjmp still needs wasm-eh-v1')
+  assert.deepEqual(posix.blockers, [])
+  assert.equal(withPosix.verdict, 'wasi-posix')
   const { hits } = facts.lua5_4.scan
   const noSetjmp = verdictOf('lua5_4', { posix: true, scan: { ...facts.lua5_4.scan, hits: { ...hits, setjmp: { count: 0, files: [] } } } })
-  assert.equal(noSetjmp.verdict, 'wasi-posix', 'processes and terminals alone need only the POSIX layer')
+  assert.deepEqual(kinds(noSetjmp.targets['wasi-posix'].needs).sort(), ['posix-processes', 'posix-termios'], 'only setjmp asks for exceptions')
   assert.equal(verdictOf('nano', { posix: true }).verdict, 'rv64-static', 'threads still block with the POSIX layer')
   assert.equal(verdictOf('lua5_4').targets['wasi-posix'], undefined, 'no POSIX target without the library')
 
