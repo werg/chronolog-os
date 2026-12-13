@@ -17,6 +17,8 @@ chronolog env lock [--session host.mjs] [--cpython-zip python.zip [--precompile]
 chronolog env diff|apply --session host.mjs [--os dev] [--prune]
 chronolog pkg import <oci://...|pypi:name==version|npm:name@range> --name mount [--session host.mjs]
 chronolog pkg publish --name starterMount --channel core --session host.mjs
+chronolog pkg check <nixpkgs attr>...                    (needs Nix and this repository's flake)
+chronolog pkg convert <nixpkgs attr> [--target wasi|rv64] [--channel core --session host.mjs]
 Options: --manifest path --lock path --store path`
 const encode = value => JSON.stringify(value, null, 2) + '\n'
 const json = async path => JSON.parse(await readFile(path, 'utf8'))
@@ -29,7 +31,7 @@ export async function runCli(args, { openSession } = {}) {
       'cpython-zip': { type: 'string' }, precompile: { type: 'boolean' },
       channel: { type: 'string' }, session: { type: 'string' }, name: { type: 'string' }, prune: { type: 'boolean' },
       'execution-policy': { type: 'string' },
-      manifest: { type: 'string' },
+      manifest: { type: 'string' }, target: { type: 'string' },
       lock: { type: 'string', default: 'chronolog.lock.json' },
       store: { type: 'string', default: '.chronolog/packages.sqlite' },
       help: { type: 'boolean' },
@@ -53,6 +55,9 @@ export async function runCli(args, { openSession } = {}) {
     return { manifest: values.manifest }
   }
   if (values['execution-policy'] !== undefined) throw new Error(help)
+  if (group === 'pkg' && (action === 'check' || action === 'convert') && positionals.length >= 3) {
+    return nixPackage(action, positionals.slice(2), values, openSession)
+  }
   const importing = group === 'pkg' && action === 'import' && values.name && spec && positionals.length === 3
   const publishing = group === 'pkg' && action === 'publish' && values.name && values.channel && positionals.length === 2
   if (!importing && !publishing && (group !== 'env' || !['lock', 'diff', 'apply'].includes(action) || positionals.length !== 2)) throw new Error(help)
@@ -131,6 +136,40 @@ export async function runCli(args, { openSession } = {}) {
     return lock
   } finally {
     await store?.close()
+    await owner?.close?.()
+  }
+}
+
+// The automatic nixpkgs converter (packages/nix-autoport) ships with the repository, not the npm
+// package: conversion needs Nix, so it runs where Nix is and publishes signed registry entries.
+async function nixPackage(action, attrs, values, openSession) {
+  const load = path => import(new URL(`../../nix-autoport/${path}`, import.meta.url).href).catch(error => {
+    if (error.code === 'ERR_MODULE_NOT_FOUND') throw new Error('NIX_AUTOPORT_UNAVAILABLE: run from a Chronolog OS checkout')
+    throw error
+  })
+  const pipeline = await load('pipeline.mjs')
+  if (action === 'check') {
+    const { check } = await load('check.mjs')
+    const out = await pipeline.pool(attrs, 4, attr => check(attr, { cwd: pipeline.REPO }))
+    return out.length === 1 ? out[0] : out
+  }
+  if (attrs.length !== 1 || (values.channel === undefined) !== (values.session === undefined)) throw new Error(help)
+  const row = await pipeline.convertOne(attrs[0], { target: values.target ?? null })
+  if (!row.validation?.ok) return { ...row, built: undefined }
+  if (values.session) openSession = (await import(pathToFileURL(resolve(values.session)).href)).openSession
+  const owner = values.channel ? await openSession?.() : null
+  try {
+    const channel = owner?.channels && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
+    if (values.channel && !channel) throw new Error('ENV_CHANNEL_MISSING:' + values.channel)
+    await (row.target === 'wasi' ? pipeline.smokeRows([row]) : pipeline.smokeRv64Rows([row]))
+    if (!channel) return { ...row, built: undefined }
+    const registryApp = channel.app ?? channel
+    const { publishConverted } = await load('publish.mjs')
+    // Package again in the channel's CAS, so the published DAGs are where readers fetch them.
+    const { packageOutput } = await load('convert.mjs')
+    const pkg = await packageOutput(registryApp.cas, row.build.outPath, { build: row.built, validation: row.validation, smoke: row.pkg.smoke ?? null })
+    return { package: pkg, releases: await publishConverted(registryApp, pkg, { topic: channel.topic ?? 'packages' }) }
+  } finally {
     await owner?.close?.()
   }
 }

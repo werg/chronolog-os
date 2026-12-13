@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT
+// check -> build -> validate -> package -> smoke, shared by scripts/nix-autoport.mjs and
+// `chronolog pkg check|convert`. Needs Nix; runs on a developer machine or CI, never in a page.
+import { resolve } from 'node:path'
+import { check } from './check.mjs'
+import { build, packageOutput, validateOutput } from './convert.mjs'
+import { openScratchLog, smokeWasi } from './smoke.mjs'
+
+/** The repository whose flake.nix exposes `autoport`. */
+export const REPO = resolve(import.meta.dirname, '..', '..')
+
+export async function pool(items, jobs, fn) {
+  const results = new Array(items.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(jobs, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++
+      results[i] = await fn(items[i], i)
+    }
+  }))
+  return results
+}
+
+/** check -> build -> validate for one attribute and target. Smoke runs are batched by the caller. */
+export async function convertOne(attr, { cwd = REPO, target = null, rebuild = false, scan = true, log = () => {} } = {}) {
+  const verdict = await check(attr, { cwd, scan })
+  const chosen = target ?? (verdict.verdict.startsWith('wasi') ? 'wasi' : verdict.verdict === 'rv64-static' ? 'rv64' : null)
+  const row = { attr, verdict: verdict.verdict, predicted: verdict.targets, package: verdict.package, target: chosen }
+  if (!chosen) return row
+  log(`build ${chosen}.${attr}`)
+  const built = await build(attr, chosen, { cwd, rebuild })
+  row.build = built.ok ? { ok: true, drvPath: built.drvPath, outPath: built.outPath, narHash: built.narHash } : { ok: false, failure: built.failure }
+  if (!built.ok) return row
+  const validation = validateOutput(built.outPath)
+  row.validation = { ok: validation.ok, errors: validation.errors, binaries: validation.binaries }
+  row.output = validation.manifest
+  row.built = built
+  return row
+}
+
+/** Package validated WASI rows into one scratch log and smoke-run them there. */
+export async function smokeRows(rows) {
+  const { app } = await openScratchLog()
+  try {
+    const packages = []
+    for (const row of rows) {
+      if (row.target !== 'wasi' || !row.validation?.ok) continue
+      row.pkg = await packageOutput(app.cas, row.build.outPath, { build: row.built, validation: row.validation })
+      for (const c of row.pkg.commands) packages.push({ name: c.name, pkgRef: c.pkgRef, exceptions: c.exceptions, row })
+    }
+    const results = await smokeWasi(app, packages)
+    for (const row of rows) {
+      if (!row.pkg) continue
+      const own = Object.fromEntries(row.pkg.commands.map(c => [c.name, results[c.name]]).filter(([, r]) => r))
+      row.smoke = { pass: Object.values(own).some(r => r.pass), commands: own }
+      row.pkg.smoke = row.smoke
+    }
+  } finally {
+    await app.close()
+  }
+}
+
+/** Package validated rv64 rows into one scratch log and smoke-run them in a reducer machine there. */
+export async function smokeRv64Rows(rows) {
+  const { smokeRv64 } = await import('./smoke.mjs')
+  const { app } = await openScratchLog(['vfs', 'vm/smoke'])
+  try {
+    const packages = []
+    for (const row of rows) {
+      if (row.target !== 'rv64' || !row.validation?.ok) continue
+      row.pkg = await packageOutput(app.cas, row.build.outPath, { build: row.built, validation: row.validation })
+      for (const c of row.pkg.commands) packages.push({ name: c.name, pkgRef: c.pkgRef })
+    }
+    const results = await smokeRv64(app, packages)
+    for (const row of rows) {
+      if (!row.pkg) continue
+      const own = Object.fromEntries(row.pkg.commands.map(c => [c.name, results[c.name]]).filter(([, r]) => r))
+      row.smoke = { pass: Object.values(own).some(r => r.pass), commands: own }
+      row.pkg.smoke = row.smoke
+    }
+  } finally {
+    await app.close()
+  }
+}
