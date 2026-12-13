@@ -26,7 +26,7 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 - **`sqlite3.wasm`** (956 KiB): SQLite 3.55 batch CLI (JSON, CSV, FTS5, RTree) over `/mnt`.
 - **`tree-sitter.wasm`** (4.2 MiB): Multi-language parser, outliner, and query engine (TS/JS, Python, Rust, Go, C, JSON).
 - **`wasm-tools.wasm`** (1.3 MiB): Bytecode Alliance WAT/Wasm compiler & validator.
-- **`py.wasm`** (7.9 MiB): RustPython runtime with `import chronolog` and PyPI wheel `sys.meta_path` loader (plus optional pinned CPython 3.13 WASI support via `@chronolog/wasm-os/cpython`).
+- **`py.wasm`** (7.9 MiB): RustPython runtime with `import chronolog` and PyPI wheel `sys.meta_path` loader (plus optional pinned CPython 3.13 WASI support through `chronolog env lock --cpython-zip`).
 
 The host needs the matching Area 1 `@chronolog/peer-session` runtime. In this
 checkout, `npm ci --ignore-scripts` installs the exact clean revision in `vendor/chronolog/PIN.json`.
@@ -141,7 +141,6 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost Asyncify resident daemons |
 | `@chronolog/wasm-os/http` | Effect-mediated allowlisted HTTPS egress & secret projection |
 | `@chronolog/wasm-os/jets` | Zero-config `enableAutoJets()` & `createAutoJetRegistry()` |
-| `@chronolog/wasm-os/core` | Sign, verify and resolve trusted Core preset locks |
 | `@chronolog/wasm-os/install-built` | Install digest-approved WASI commands from a public drive |
 | `@chronolog/wasm-os/preview` | Verify staged branch outputs and construct a preview tree |
 

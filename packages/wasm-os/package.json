@@ -31,7 +31,6 @@
   "exports": {
     ".": "./src/os.mjs",
     "./browser": "./src/os-browser.mjs",
-    "./topic": "./src/os-topic.mjs",
     "./accounts": "./src/accounts.mjs",
     "./packages": "./src/packages.mjs",
     "./jets": "./src/jets.mjs",
@@ -40,10 +39,7 @@
     "./proc-tree": "./src/proc-tree.mjs",
     "./registry": "./src/registry.mjs",
     "./trust-policy": "./src/trust-policy.mjs",
-    "./core": "./src/core.mjs",
     "./install-built": "./src/install-built.mjs",
-    "./channels": "./src/channels.mjs",
-    "./imports": "./src/imports.mjs",
     "./posix": "./src/posix.mjs",
     "./posix/page-vfs": "./src/posix/page-vfs.mjs",
     "./posix/process-ext": "./src/posix/process-ext.mjs",
