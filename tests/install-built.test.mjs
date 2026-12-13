@@ -7,13 +7,14 @@ import { LogApplicationSession, LogService, createLog, createLogIdentity } from 
 import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 test('install exactly the reviewed /mnt bytes as a public WASI package in one fact', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'builder' })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'], order: 'arrival' }],
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -77,9 +78,9 @@ test('a private environment cannot export its build into a public package DAG', 
 test('install-built admits standardized exceptions only with an explicit OS profile and private tags', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'builder' })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'os/eh'], order: 'arrival' }],
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'os/eh'] }],
   })
   const store = new MemoryBytesStore()
   const open = () => LogApplicationSession.open({

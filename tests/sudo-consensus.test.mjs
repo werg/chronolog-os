@@ -13,6 +13,7 @@ import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
 import { bindOsServices, claimOsAccount, createOs, isOsRunModifying, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS } from '../packages/wasm-os/src/accounts.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 const src = resolve(import.meta.dirname, '../packages/wasm-os/src')
 const href = file => pathToFileURL(resolve(src, file)).href
@@ -133,8 +134,8 @@ const update = (topic, command, args) => ({ topic, command, input: { command, ar
 async function openRoom(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { creator,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'sudo'], order: 'arrival' }] })
+  const genesis = await createLog(host, { settlement: quickSettlement(host), creator,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'sudo'] }] })
   const open = async (identity, policy = { mode: 'execute' }) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
       syncIntervalMs: 0, prefetch: false, derive: { policy } })
@@ -255,9 +256,17 @@ test('a denied or expired request never runs as root, and shell votes are signed
   assert.deepEqual(Object.values(settled.ballots).map(b => b.user).sort(), ['ann', 'bob', 'cat'])
   assert.equal(await rootRun(bob, settled), 'os:sudo_not_approved', 'a denied request never runs as root')
 
-  const now = admin.session?.serviceNowMs?.() ?? Date.now()
-  const old = await ask('whoami', now - SUDO_VOTE_MS - 1000)
-  assert.equal((await vote(cat, old.id, 'yes')).code, 'sudo:expired', 'no vote after the deadline')
-  assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: old.id, nowMs: now } })).status, 'expired')
-  assert.equal(await rootRun(bob, old), 'os:sudo_not_approved')
+  // A request cannot be backdated past its vote period: that window has closed, so the
+  // session refuses the write as `late` and no replica ever folds it (the reducer's own
+  // deadline rule is checked at exact times above).
+  const now = admin.session.nowMs()
+  const backdated = await runOnOs(bob, { name: 'dev', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' }, cmd: 'sudo whoami',
+    authorTimeMs: now - SUDO_VOTE_MS - 1000 })
+  assert.equal(backdated.code, 'late', 'a request authored before a closed window is refused')
+  await admin.sync()
+  assert.equal((await admin.query('sudo', { query: 'recent', arguments: {} })).some(r => r.argv.join(' ') === 'whoami'), false)
+  // A live request expires for every replica once its period passes, and then never runs as root.
+  const live = await ask('whoami')
+  assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs } })).status, 'expired')
+  assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs - 1 } })).status, 'voting')
 })

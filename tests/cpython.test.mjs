@@ -8,6 +8,7 @@ import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { lockEnv, applyEnv } from '../packages/wasm-os/src/env.mjs'
 import { executeWasiProcV3, seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { CPYTHON_WASI, putCPythonWasiPackage } from '../packages/wasm-os/src/cpython.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 test('CPython builder checks its pinned digest before opening the ZIP or invoking a compiler', async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -59,9 +60,9 @@ test('a locked CPython command reads CSV and commits JSON to the signed drive', 
 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'dev' })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'], order: 'arrival' }],
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,

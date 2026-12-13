@@ -33,6 +33,7 @@ import {
   stepProc,
   spawnProc,
 } from '../packages/wasm-os/src/proc-tree.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 test('interactive Asyncify WASI TUI (tui-repl) and Canvas2D app (canvas-paint) suspend, resume, resize, and O(1) CoW fork', { timeout: 60_000 }, async t => {
   const tuiProg = readInteractiveAppProgram('tui-repl')
@@ -42,9 +43,9 @@ test('interactive Asyncify WASI TUI (tui-repl) and Canvas2D app (canvas-paint) s
 
   const alice = createLogIdentity({ accountId: 'alice-wm' })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: alice,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'], order: 'arrival' }],
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis,
@@ -163,9 +164,9 @@ test('interactive Wasm ecosystem: data-explorer (chronolog-view/v1 + SVG), tui-e
 
   const alice = createLogIdentity({ accountId: 'alice-eco' })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: alice,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'], order: 'arrival' }],
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis,
@@ -248,9 +249,9 @@ test('interactive Wasm ecosystem: data-explorer (chronolog-view/v1 + SVG), tui-e
 async function openGuests(t, programs) {
   const identity = createLogIdentity({ accountId: 'interactive-guests' })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'], order: 'arrival' }],
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,

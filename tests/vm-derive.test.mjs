@@ -11,7 +11,7 @@ import test from 'node:test'
 import { QuickJsSandbox, seedStandardModules } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogSession } from '@chronolog/peer-session'
 import { installMachineHost, linuxBootBundle, putBootBundle, vmTopicConfig, vmTopicState } from '../packages/vm/src/machines.mjs'
-import { createOsTestSession } from './helpers.mjs'
+import { createOsTestSession, quickSettlement } from './helpers.mjs'
 import { osBuiltins } from '../packages/vm/src/db.mjs'
 
 const LINUX_DIR = resolve(import.meta.dirname, '../artifacts/linux')
@@ -43,7 +43,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     // The log: a drive and a machine in one domain
     const { host } = await createOsTestSession()
     const alice = createLogIdentity({ accountId: 'alice' })
-    const genesis = await createLog(host, { creator: alice, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'db', 'vm/dev'], order: 'arrival' }] })
+    const genesis = await createLog(host, { settlement: quickSettlement(host), creator: alice, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'db', 'vm/dev'] }] })
     const session = async (identity, policy, attest = false) => {
       const { sandbox: sb, counter } = countingSandbox(sandbox)
       const s = new LogSession({ logId: genesis.logId, identity, host, domains: genesis.domains, modules: { cas, sandbox: sb, derive: { policy, attest } } })

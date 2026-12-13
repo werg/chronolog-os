@@ -307,6 +307,9 @@ receives it as one `deliver` with an exact continuation fence; a request
 file gets `/mnt/.chronolog/responses/<id>.json`, which
 `verifyHttpResponseFile` checks against the drive's recorded authors.
 Read bodies with `readHttpBody(app, receipt)`, which checks the digest.
+The guest resumes as soon as the delivery folds locally. The gateway closes
+the request's journal entry only once the log finalizes the delivery, about
+15 s later on a domain with `OS_SETTLEMENT`.
 
 The journal marks a dispatch before the network call. After a restart a GET
 is asked and fetched again; an interrupted write completes with
@@ -396,12 +399,13 @@ still do their own work. If the host has disabled live sync and needs to
 pull external changes, set an explicit `pollMs` interval. For deterministic
 tests, inject `now` and call `await driver.tick()` without starting it.
 
-Opt-in `watches: [{ pid, topic, prefix }]` establish a settled baseline for a
-process incarnation. A later observation with a different digest advances the
+Opt-in `watches: [{ pid, topic, prefix }]` establish a baseline from the
+domain's final state (`queryFinal`) for a process incarnation, so the domain
+needs settlement signers and a short window such as `OS_SETTLEMENT`. A later observation with a different digest advances the
 cursor and enqueues the same signed watch event in one transition. A new driver
 reads the cursor after restart. Concurrent scans compete on its sequence, and
 the guest receives the event ID and sequence. A watch observes the latest
-settled view at each scan, so intermediate states between scans can coalesce.
+final view at each scan, so intermediate states between scans can coalesce.
 
 The Desktop Pi process publishes a virtual HTTP request to `llm.local`. The
 browser with live input first settles a claim for that exact process incarnation

@@ -309,7 +309,8 @@ export function createEgressGateway(app, {
       fence: { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId },
     } } }]
     const operationId = 'http-deliver:' + (await sha256Hex(encoder.encode(key))).slice(0, 32)
-    const authorTimeMs = Date.now()
+    // Simulate and submit at one author time from the session's clock (above the newest anchor).
+    const authorTimeMs = app.session?.nextAuthorTime?.(domain ?? app.session.domainOfTopic(procTopic)) ?? Date.now()
     const submission = { ...submitOptions, ...(domain ? { domain } : {}), operationId, authorTimeMs, updates }
     // applyFrom rejects an empty driveOutput: include the drive only when the
     // resumed quantum staged files, keeping the fact atomic.

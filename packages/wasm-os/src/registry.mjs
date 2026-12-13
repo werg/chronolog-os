@@ -210,13 +210,19 @@ export async function publishRegistryPackage(app, {
  */
 export async function settled(op, timeoutMs, code) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error('SETTLE_TIMEOUT_INVALID')
+  // A referenced timer, unlike AbortSignal.timeout: an offline CLI publish has nothing else
+  // pending, and the bounded wait must still end with an error instead of an unsettled promise.
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    return await op.finalized({ signal: AbortSignal.timeout(timeoutMs) })
+    return await op.finalized({ signal: controller.signal })
   } catch (err) {
     if (/ABORTED/u.test(String(err?.message ?? err))) {
       throw new Error(`${code}: the log did not settle the write within ${timeoutMs} ms`, { cause: err })
     }
     throw err
+  } finally {
+    clearTimeout(timer)
   }
 }
 

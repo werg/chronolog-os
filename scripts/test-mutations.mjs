@@ -85,9 +85,9 @@ const sites = [
       ['if (done.conflictRecorded)', 'if (false)', 'a conflict fact must never acknowledge installation'],
       ["if (typeof op.finalized !== 'function')", "if (false)", 'a preview must never acknowledge installation'],
     ]],
-  ['tests/env-publish.test.mjs', 'a publish under the default watermark lag returns once the log settled it; a timed-out one resumes its own write',
+  ['tests/env-publish.test.mjs', 'a publish on owner-anchored OS settlement returns once final; a timed-out one resumes its own write',
     'packages/wasm-os/src/registry.mjs', [
-      ['return await op.finalized({ signal: AbortSignal.timeout(timeoutMs) })', 'return await op.materialized()', 'a publish must not report success before the log settles it'],
+      ['return await op.finalized({ signal: controller.signal })', 'return await op.materialized()', 'a publish must not report success before the log settles it'],
     ]],
   ['tests/python-libs.test.mjs', 'putPythonLibrary locks loadable Wasm PIC members and rejects native wheels',
     'packages/wasm-os/src/python-libs.mjs', [

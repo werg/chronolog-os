@@ -51,6 +51,13 @@ const res = await runOnOs(app, {
 console.log(res.result.stdout)
 ```
 
+Create the log's OS domain with `settlement: OS_SETTLEMENT` (exported here and from
+`/browser`): the owner and admin devices anchor it with a 15 s window, so installs,
+deferred commands, registry claims and process watches reach finality in seconds instead
+of Chronolog's default 10 minutes. A write that reaches those devices more than 15 s
+after its author time is refused as `late`. See
+[order and settlement](../../docs/ARCHITECTURE.md#order-and-settlement).
+
 ## Signed mail, root by consensus and process commands
 
 Declare `os/dev`, `vfs`, and any service topics you use in the same log domain.
