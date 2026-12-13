@@ -45,7 +45,7 @@ const sites = [
     ['if (!info.static)', 'if (false)', 'a dynamically linked ELF is refused'],
   ]],
   [autoportTest, 'check verdicts from real nixpkgs eval output and source scans', autoport + 'check.mjs', [
-    ['if (posix) w.needs.push({ kind: `posix-${kind}`, detail })', 'if (false) w.needs.push({ kind: `posix-${kind}`, detail })',
+    ['if (posix) { if (!w.needs.some(', 'if (false) { if (!w.needs.some(',
       'a linked POSIX layer turns terminals and processes into needs'],
     ['if (hits.threads.count) w.blockers', 'if (false) w.blockers', 'threads block WASI'],
     ['if (wasi.go) w.blockers', 'if (false) w.blockers', 'Go modules are not cross-compiled to wasip1'],
