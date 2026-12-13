@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: MIT
+// A real nixpkgs conversion (cmark, from packages/nix-autoport/artifacts) published to a signed
+// `chronolog/registry` log and installed on an OS: directly by an administrator, and by a member
+// only through a passed root vote. Then the preinstalled image every new OS starts with.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import test from 'node:test'
+import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { MemoryBytesStore } from '@chronolog/records'
+import { packageOutput, validateOutput } from '../packages/nix-autoport/convert.mjs'
+import { publishConverted, readPackageManifest } from '../packages/nix-autoport/publish.mjs'
+import { openScratchLog, smokeWasi } from '../packages/nix-autoport/smoke.mjs'
+import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { putTreeDag } from '@chronolog/peer-session/kernel'
+import { createPackageRegistry, installFromRegistry, publishRegistryPackage, rootInstallRequest, runMachineCommand, searchRegistry } from '../packages/wasm-os/src/registry.mjs'
+import { staticElf } from './nix-autoport-fixtures/elf.mjs'
+
+const preinstalled = () => JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'preinstalled.json'), 'utf8'))
+const artifact = attr => resolve(PREINSTALLED_DIR, 'artifacts', attr)
+const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
+
+async function openLog(t, topics, names) {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const creator = createLogIdentity()
+  const genesis = await createLog(host, { creator, domains: [{ domain: topics[0].domain, label: 'public', isDefaultDomain: true, topics: topics.map(x => x.topic), order: 'arrival' }] })
+  const apps = {}
+  for (const name of names) {
+    const identity = name === names[0] ? creator : createLogIdentity()
+    if (identity !== creator) await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: identity.publicKeyHex, role: 'writer' })
+    apps[name] = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false,
+      derive: { policy: { mode: 'execute' } } })
+    t.after(() => apps[name].close())
+    await apps[name].sync()
+  }
+  apps.replica = async () => {
+    const app = await LogApplicationSession.open({ genesis, host, identity: createLogIdentity(), store: new MemoryBytesStore(), syncIntervalMs: 0,
+      prefetch: false, derive: { policy: { mode: 'execute' } } })
+    t.after(() => app.close())
+    await app.sync()
+    return app
+  }
+  return apps
+}
+
+async function settle(app, updates, operationId = `op.${globalThis.crypto.randomUUID()}`) {
+  const done = await (await app.submit({ domain: 'os', operationId, updates, attest: true })).finalized()
+  await app.sync()
+  return done.outcome === 'accepted' ? 'accepted' : done.rejectionCode
+}
+
+test('a converted nixpkgs package publishes with its recipe and installs by an administrator or a passed root vote', { timeout: 300_000 }, async t => {
+  const index = preinstalled()
+  const dir = artifact('cmark')
+  const entry = index.packages.find(p => p.attr === 'cmark')
+  const validation = validateOutput(dir)
+  assert.equal(validation.ok, true, JSON.stringify(validation.errors))
+
+  // Smoke-run the converted command under the OS runtime, as `convert` does.
+  const scratch = await openScratchLog()
+  t.after(() => scratch.app.close())
+  const trial = await packageOutput(scratch.app.cas, dir, { validation })
+  const smoked = await smokeWasi(scratch.app, trial.commands)
+  assert.equal(smoked.cmark.pass, true, JSON.stringify(smoked.cmark))
+  const smoke = { pass: true, commands: smoked }
+
+  const { publisher } = await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])
+  await createPackageRegistry(publisher)
+  const build = { drvPath: null, outPath: null, narHash: entry.narHash }
+  const pkg = await packageOutput(publisher.cas, dir, { build, validation, smoke })
+  await assert.rejects(publishConverted(publisher, { ...pkg, validation: { ...validation, ok: false } }), /AUTOPORT_PACKAGE_NOT_VALIDATED/u,
+    'an output that failed validation is not published')
+  await assert.rejects(publishConverted(publisher, { ...pkg, smoke: { pass: false, commands: {} } }), /AUTOPORT_PACKAGE_NOT_SMOKE_TESTED/u,
+    'a WASI command that did not run is not published')
+  const [release] = await publishConverted(publisher, pkg)
+  assert.deepEqual([release.name, release.version, release.runtime, release.drvRef, release.pkgRef],
+    ['cmark', entry.version, 'wasi-proc-v3', pkg.ref, pkg.commands[0].pkgRef])
+  await assert.rejects(publishConverted(publisher, pkg), /version_already_exists/u, 'a release version is published once')
+  assert.deepEqual((await searchRegistry(publisher, { query: 'CommonMark OR cmark' })).map(hit => hit.name), ['cmark'])
+  const manifest = await readPackageManifest(publisher.cas, release.drvRef)
+  assert.deepEqual(manifest.recipe, { format: 'chronolog-autoport-recipe/v1', nixpkgsRev: index.nixpkgsRev, attr: 'cmark', target: 'wasi',
+    overlaySha256: index.overlaySha256, drvPath: null }, 'the drvRef names the nixpkgs revision, attribute and overlay')
+  assert.equal(manifest.output.narHash, entry.narHash)
+
+  const room = await openLog(t, [{ domain: 'os', topic: 'os/dev' }, { domain: 'os', topic: 'vfs' }, { domain: 'os', topic: 'sudo' }], ['admin', 'bob', 'cat'])
+  const { admin, bob, cat } = room
+  await createOs(admin, { name: 'dev', sudoTopic: 'sudo', packages: {} })
+  await bindOsServices(admin, { name: 'dev', mail: null })
+  await claimOsAccount(admin, { name: 'dev', accountName: 'ann' })
+  for (const [name, app] of Object.entries({ bob, cat })) await claimOsAccount(app, { name: 'dev', accountName: name })
+  await Promise.all([admin.sync(), bob.sync(), cat.sync()])
+
+  await assert.rejects(installFromRegistry(bob, { registryApp: publisher, osName: 'dev', pkgName: 'cmark' }), /OS_INSTALL_PACKAGE_REFUSED:os:admin_only/u,
+    'a member cannot install without a root vote')
+  const request = await rootInstallRequest(bob, { registryApp: publisher, pkgName: 'cmark' })
+  assert.deepEqual(request.argv, ['chronolog', 'pkg', 'install', 'cmark', release.pkgRef, pkg.description])
+  const asked = await runOnOs(bob, { name: 'dev', cwd: '/mnt', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '2' },
+    cmd: `sudo chronolog pkg install cmark ${release.pkgRef} '${pkg.description}'` })
+  assert.equal(asked.result?.exitCode, 0, asked.code ?? asked.result?.stderr)
+  await admin.sync()
+  const [vote] = await admin.query('sudo', { query: 'recent', arguments: {} })
+  assert.deepEqual([vote.argv, vote.status], [request.argv, 'voting'], 'the room votes on exactly the install argv')
+  const rootRun = operationId => settle(bob, [
+    { topic: 'os/dev', command: 'run', input: { command: { argv: vote.argv, cwd: vote.cwd } } },
+    update('vfs', 'applyFrom', { topic: 'os/dev' }),
+    update('sudo', 'execute', { id: vote.id }),
+  ], operationId)
+  assert.equal(await rootRun(), 'os:sudo_not_approved', 'no install before the vote passes')
+  assert.equal((await bob.query('os/dev', null)).packages.cmark, undefined)
+  assert.equal(await settle(cat, [update('sudo', 'vote', { id: vote.id, approve: true })]), 'accepted')
+  await bob.sync()
+  assert.equal(await rootRun('root-install'), 'accepted')
+  assert.equal((await bob.query('os/dev', null)).packages.cmark.ref, release.pkgRef, 'the passed vote installed the release')
+
+  const rendered = await runOnOs(bob, { name: 'dev', cmd: "printf '# Hello *nix*\\n' | cmark" })
+  assert.deepEqual([rendered.result.exitCode, rendered.result.stdout], [0, '<h1>Hello <em>nix</em></h1>\n'], rendered.result.stderr)
+
+  const direct = await installFromRegistry(admin, { registryApp: publisher, osName: 'dev', pkgName: 'cmark', targetPkgName: 'commonmark' })
+  assert.deepEqual([direct.backend, direct.ref], ['wasi-proc-v3', release.pkgRef], 'an administrator installs directly')
+  await admin.sync()
+  const replica = await room.replica()
+  assert.deepEqual(await replica.query('os/dev', null), await admin.query('os/dev', null), 'a re-executing replica reaches the same OS state')
+})
+
+test('a new OS starts with the preinstalled nixpkgs commands; an empty package map is a bare image', { timeout: 300_000 }, async t => {
+  const { app } = await openScratchLog(['vfs', 'os/smoke', 'os/bare', 'os/smoke-eh'])
+  t.after(() => app.close())
+  const index = preinstalled()
+  const commands = index.packages.flatMap(p => p.commands)
+  assert.ok(commands.length >= 12, `the image carries the converted set (${commands.length} commands)`)
+  await createOs(app, { name: 'smoke' })
+  const hello = await runOnOs(app, { name: 'smoke', cmd: '/pkg/hello; /pkg/cmark --version; echo x | /pkg/xxd' })
+  assert.equal(hello.result.exitCode, 0, hello.result.stderr)
+  assert.equal(hello.result.stdout.split('\n')[0], 'Hello, world!')
+  assert.match(hello.result.stdout, /^cmark \d+\.\d+\.\d+/mu)
+  assert.match(hello.result.stdout, /^00000000: 780a/mu)
+  const figlet = await runOnOs(app, { name: 'smoke', cmd: '/pkg/figlet Hi' })
+  assert.equal(figlet.result.exitCode, 0, 'figlet reads its fonts from the carried share/ tree: ' + figlet.result.stderr)
+  assert.ok(figlet.result.stdout.split('\n').length >= 5)
+
+  await createOs(app, { name: 'bare', packages: {} })
+  const bare = await runOnOs(app, { name: 'bare', cmd: '/pkg/hello' })
+  assert.notEqual(bare.result.exitCode, 0, 'a bare image has no /pkg commands')
+
+  const eh = commands.filter(c => c.exceptions === 'wasm-eh-v1').map(c => c.name)
+  for (const name of eh) {
+    const plain = await runOnOs(app, { name: 'smoke', cmd: `/pkg/${name} --version </dev/null` })
+    assert.notEqual(plain.result.exitCode, 0, `${name} needs the wasm-eh-v1 profile and is absent without it`)
+  }
+  await createOs(app, { name: 'smoke-eh', exceptions: 'wasm-eh-v1' })
+  for (const name of eh) {
+    const run = await runOnOs(app, { name: 'smoke-eh', cmd: `/pkg/${name} --version </dev/null` })
+    assert.equal(run.result.exitCode, 0, `${name} runs under wasm-eh-v1: ${run.result.stderr}`)
+  }
+})
+
+test('a static rv64 release installs into the drive for reducer machines, never into the OS image', { timeout: 120_000 }, async t => {
+  const { publisher } = await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])
+  await createPackageRegistry(publisher)
+  const elf = staticElf()
+  const data = new TextEncoder().encode('x'.repeat(70_000))
+  const { ref } = await putTreeDag(publisher.cas, { 'bin/hello': elf, 'lib/share/hello/big.txt': data }, 'public')
+  await assert.rejects(publishRegistryPackage(publisher, { name: 'hello', runtime: 'linux-rv64-static' }), /REGISTRY_PKG_REF_REQUIRED/u)
+  await assert.rejects(publishRegistryPackage(publisher, { name: 'hello', pkgRef: ref, runtime: 'linux-x86' }), /REGISTRY_RUNTIME_INVALID/u)
+  await publishRegistryPackage(publisher, { name: 'hello', version: '2.12.3', pkgRef: ref, runtime: 'linux-rv64-static' })
+
+  const { app } = await openScratchLog(['vfs'])
+  t.after(() => app.close())
+  await assert.rejects(rootInstallRequest(app, { registryApp: publisher, pkgName: 'hello' }), /REGISTRY_RUNTIME_NOT_WASI:linux-rv64-static/u,
+    'root votes install OS packages; machine commands are drive files')
+  const installed = await installFromRegistry(app, { registryApp: publisher, osName: 'dev', pkgName: 'hello' })
+  assert.deepEqual([installed.backend, installed.path], ['linux-rv64', '/pkg/hello/bin/hello'], 'a linux-rv64-static release goes to the drive')
+  const query = async input => (await app.session.queryFinal('os', 'vfs', input)).value
+  const read = async path => {
+    const { size } = await query({ query: 'stat', arguments: { path } })
+    const parts = []
+    for (let offset = 0; offset < size; offset += 65536) {
+      parts.push(Buffer.from((await query({ query: 'readRange', arguments: { path, offset, length: Math.min(65536, size - offset) } })).base64, 'base64'))
+    }
+    return Buffer.concat(parts)
+  }
+  assert.deepEqual(new Uint8Array(await read('/pkg/hello/bin/hello')), elf)
+  assert.equal((await read('/pkg/hello/lib/share/hello/big.txt')).length, data.length, 'data larger than one drive part is appended in order')
+  assert.equal((await query({ query: 'stat', arguments: { path: '/pkg/hello/bin/hello' } })).mode & 0o777, 0o755, 'the command is executable on the drive')
+  await assert.rejects(runMachineCommand(app, { machine: 'dev', name: 'missing', runOnMachine: () => assert.fail('must not run') }),
+    /MACHINE_COMMAND_NOT_INSTALLED:missing/u)
+  let ran = null
+  await runMachineCommand(app, { machine: 'dev', name: 'hello', args: ['--version'], runOnMachine: (_, options) => { ran = options } })
+  assert.deepEqual([ran.name, ran.argv], ['dev', ['/mnt/pkg/hello/bin/hello', '--version']], 'the machine runs the drive copy through /mnt')
+})

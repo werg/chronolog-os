@@ -1,0 +1,14 @@
+{
+ "format": "chronolog-autoport-preinstall/v1",
+ "note": "Curated nixpkgs attrs for the OS image. `node scripts/nix-autoport.mjs preinstall` keeps the ones that build, validate and pass a smoke run; earlier entries keep a command name another entry also provides.",
+ "maxBytes": 16777216,
+ "wasi": [
+  "hello", "tree", "cmark", "md4c", "lowdown", "discount", "scdoc", "mandoc",
+  "bzip2", "lz4", "brotli", "zstd", "gzip", "xz", "lzip", "lzop", "ncompress", "snappy", "cpio", "sharutils", "libarchive", "cabextract",
+  "dos2unix", "which", "xxd", "figlet", "toilet", "fortune", "units", "calc", "datamash", "getopt", "indent", "recode", "enca",
+  "duktape", "jq", "tcl", "jimtcl", "lua5_1", "lua5_2", "lua5_3", "lua5_4", "janet", "mruby", "mawk", "nawk",
+  "gnum4", "flex", "bison", "byacc", "re2c", "gperf",
+  "flac", "mpg123", "gifsicle", "optipng", "pngcrush", "libwebp", "qrencode",
+  "rhash", "xxHash", "cksfv", "b3sum", "base16384", "basez"
+ ]
+}

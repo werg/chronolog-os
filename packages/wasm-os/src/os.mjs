@@ -10,9 +10,10 @@
 //! `runOnOs`, `installOsHostFromBytes`) live in `./os-browser.mjs` so Node and browser builds
 //! share a single implementation.
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
+import { imagePackages } from './preinstalled.mjs'
 import {
   base64ToBytes,
   base64ToUtf8,
@@ -50,6 +51,7 @@ export { createDefaultJetRegistry } from './jets.mjs'
 export { captureWarmWasiSnapshot, compileWarmWasiModule, instantiateWarmWasiSnapshot, runWarmWasiSnapshot } from './wizer-snapshot.mjs'
 export { fetchImmutableCasBinary, fetchVerifiedPackageBinary } from './registry.mjs'
 export { inspectBinaryFormat, resolveExecutionBackend, createUnifiedLauncher } from './posix/runtime-router.mjs'
+export { imagePackages, PREINSTALLED_FORMAT } from './preinstalled.mjs'
 
 export const SHELL_WASM_PATH = resolve(import.meta.dirname, '..', 'artifacts', 'chronolog-shell.wasm')
 const OS_TOPIC_PATH = resolve(import.meta.dirname, 'os-topic.mjs')
@@ -57,22 +59,45 @@ const ACCOUNTS_PATH = resolve(import.meta.dirname, 'accounts.mjs')
 
 const installed = new WeakMap()
 
+export const PREINSTALLED_DIR = resolve(import.meta.dirname, '../../nix-autoport')
+const imageCache = new WeakMap()
+/**
+ * The preinstalled nixpkgs commands (packages/nix-autoport/preinstalled.json), stored in `cas`, as
+ * `{ command: pkgRef }`. Empty where the repository's artifacts are absent (a published npm package).
+ */
+export function preinstalledPackages(cas, { exceptions } = {}) {
+  const key = exceptions === 'wasm-eh-v1' ? 'eh' : 'base'
+  let perCas = imageCache.get(cas)
+  if (!perCas) imageCache.set(cas, perCas = new Map())
+  if (!perCas.has(key)) {
+    const indexPath = resolve(PREINSTALLED_DIR, 'preinstalled.json')
+    perCas.set(key, existsSync(indexPath)
+      ? imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions,
+        readFile: async path => new Uint8Array(readFileSync(resolve(PREINSTALLED_DIR, 'artifacts', path))) })
+      : Promise.resolve({}))
+  }
+  return perCas.get(key)
+}
+
 /**
  * Install `chronolog-shell.wasm`, its `wasi-proc-v3` descriptor, and the `os/<name>` reducer
- * package into `cas`. Optionally pins static `/pkg/<name>` packages into the descriptor.
+ * package into `cas`. The descriptor pins the image's static `/pkg/<name>` packages: by default the
+ * preinstalled nixpkgs conversions (`preinstalledPackages`); pass `packages` to choose them (`{}`
+ * for a bare image).
  */
-export async function installOsHost(cas, { packages = null, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes } = {}) {
-  const useCache = packages === null && shellWasmBytes === null && exceptions === undefined && maxFuel === undefined && maxMemoryBytes === undefined
+export async function installOsHost(cas, { packages, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes } = {}) {
+  const useCache = packages === undefined && shellWasmBytes === null && exceptions === undefined && maxFuel === undefined && maxMemoryBytes === undefined
   if (useCache) {
     const cached = installed.get(cas)
     if (cached !== undefined) return cached
   }
-  const promise = installOsHostFromBytes(cas, {
+  const promise = (async () => installOsHostFromBytes(cas, {
     shellWasmBytes: shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH)),
     osTopicSource: readFileSync(OS_TOPIC_PATH, 'utf8'),
     accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
-    packages, exceptions, maxFuel, maxMemoryBytes,
-  })
+    packages: packages === undefined ? await preinstalledPackages(cas, { exceptions }) : packages,
+    exceptions, maxFuel, maxMemoryBytes,
+  }))()
   if (useCache) installed.set(cas, promise)
   return promise
 }
@@ -88,7 +113,7 @@ export async function createOs(app, {
   claimedAccounts = false,
   anonymousNames = 'generated',
   drivePolicy,
-  packages = null,
+  packages,
   shellWasmBytes = null,
   exceptions,
   maxFuel, maxMemoryBytes,
