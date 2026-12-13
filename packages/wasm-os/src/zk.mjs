@@ -74,6 +74,16 @@ const zkWasm = () => (zkBytes ??= pinned(ZK_WASM_PATH, ZK_WASM_SHA256, 'COMMAND'
 export const zkVerifierWasm = () => (verifierBytes ??= pinned(ZK_VERIFIER_WASM_PATH, ZK_VERIFIER_SHA256, 'VERIFIER'))
 
 /**
+ * Session options that let this replica's derivations verify process proofs in-process: pass them
+ * in `derive` (`LogApplicationSession.open({ derive: { policy, ...zkDeriveOptions() } })`), and the
+ * shell's `/pkg/zk verify` answers through `chronolog_proc.zk_verify`. A replica without them
+ * stops its fold at such a command (host fault) and never folds a different verdict.
+ */
+export function zkDeriveOptions({ trustedJetImages } = {}) {
+  return { processProofs: { verifierWasm: zkVerifierWasm(), ...(trustedJetImages ? { trustedJetImages: new Set(trustedJetImages) } : {}) } }
+}
+
+/**
  * Prove one command run. Returns the `chronolog-wasi-process-proof/v2` bundle (certificate and
  * blobs, what `zk verify` reads) and the prover's statistics. `jet: true` translates the module
  * ahead of time (wasm2c + clang to RV32IM, cached per module in `workDir/jets`) and proves on that

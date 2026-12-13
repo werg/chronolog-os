@@ -22,6 +22,7 @@ export const groups = {
       'python-libs', 'wasi-posix', 'wcc-posix',
       'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
       'zk-processes',
+      'zk-shell',
     ),
   ],
   chaos: tests('vfs-crdt-chaos'),

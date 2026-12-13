@@ -70,10 +70,15 @@ A replica that receives a command's result with a proof can accept it this way i
 re-executing the command. Chronolog's `DerivationTable` adopts a proof as a derivation answer
 (`proofs`, basis `proven`) after checking its read set against the replica's own drive.
 
-The shell's `/pkg/zk verify` runs as a derivation inside the OS reducer. Chronolog's derivation
-runner does not yet hand the pinned verifier to `wasi-proc-v3` there, so `zk_verify` raises a
-host fault instead of answering (deterministic: no replica answers differently). Verify on the
-host until that lands.
+The shell's `/pkg/zk verify` runs as a derivation inside the OS reducer. A replica answers it
+when its session holds the pinned verifier: open the session with
+`derive: { policy, ...zkDeriveOptions() }` (`zk.mjs`), which passes the verifier bytes as
+Chronolog's `modules.derive.processProofs`. Every replica with the verifier folds the same
+verdict; a replica without it stops its fold at that command with a host fault and never folds
+a different one (`tests/zk-shell.test.mjs`). Install the command with
+`installStarterPackages(app, { name, packages: ['zk'] })` and put a bundle (about 300 KB)
+into the drive through vfs `append`s: a shell run's output, which records what it writes, is
+capped at 64 KiB.
 
 ## What a proof covers
 
