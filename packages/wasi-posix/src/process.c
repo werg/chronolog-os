@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <wasi/api.h>
@@ -174,4 +175,12 @@ int __chronolog_command_path(const char *path, char out[70]) {
   memcpy(out, "/pkg/", 5);
   memcpy(out + 5, name, len + 1);
   return 0;
+}
+
+/* The OS names the account running the command in USER (LOGNAME where a caller sets it). */
+char *getlogin(void) {
+  char *name = getenv("LOGNAME");
+  if (!name || !*name) name = getenv("USER");
+  if (!name || !*name) { errno = ENXIO; return NULL; }
+  return name;
 }
