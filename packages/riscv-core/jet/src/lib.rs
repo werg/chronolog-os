@@ -68,6 +68,7 @@ extern "C" {
         result: *mut napi_value,
     ) -> napi_status;
     fn napi_get_undefined(env: napi_env, result: *mut napi_value) -> napi_status;
+    fn napi_get_null(env: napi_env, result: *mut napi_value) -> napi_status;
     fn napi_create_int32(env: napi_env, value: i32, result: *mut napi_value) -> napi_status;
     fn napi_create_uint32(env: napi_env, value: u32, result: *mut napi_value) -> napi_status;
     fn napi_get_value_int32(env: napi_env, value: napi_value, result: *mut i32) -> napi_status;
@@ -638,6 +639,19 @@ unsafe extern "C" fn js_cycles(env: napi_env, info: napi_callback_info) -> napi_
     res
 }
 
+unsafe extern "C" fn js_jit_instructions(env: napi_env, info: napi_callback_info) -> napi_value {
+    let mut argc: usize = 1;
+    let mut argv = [ptr::null_mut(); 1];
+    napi_get_cb_info(env, info, &mut argc, argv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut());
+    let Some(r) = get_reactor(env, argv[0]) else { return ptr::null_mut() };
+    let mut res: napi_value = ptr::null_mut();
+    match (*r).machine.as_ref().and_then(|m| m.jit_instructions()) {
+        Some(n) => napi_create_bigint_uint64(env, n, &mut res),
+        None => napi_get_null(env, &mut res),
+    };
+    res
+}
+
 unsafe extern "C" fn js_mtime(env: napi_env, info: napi_callback_info) -> napi_value {
     let mut argc: usize = 1;
     let mut argv = [ptr::null_mut(); 1];
@@ -790,6 +804,7 @@ pub unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_va
     export_fn(env, exports, c"stopArg1", js_stop_arg1);
     export_fn(env, exports, c"cycles", js_cycles);
     export_fn(env, exports, c"mtime", js_mtime);
+    export_fn(env, exports, c"jitInstructions", js_jit_instructions);
     export_fn(env, exports, c"read9p", js_read9p);
     export_fn(env, exports, c"complete9p", js_complete9p);
     export_fn(env, exports, c"vsockPush", js_vsock_push);

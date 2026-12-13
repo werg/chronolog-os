@@ -1347,6 +1347,7 @@ impl RiscvMachine {
         }
         let mut second_vpn: u64 = 0;
         let mut second_paddr_base: u64 = 0;
+        let machine_mode = self.mode == PrivMode::Machine;
 
         let mut seen = HashSet::with_capacity(crate::jit::MAX_SUPERBLOCK_BLOCKS);
         let mut queue = VecDeque::with_capacity(crate::jit::MAX_SUPERBLOCK_BLOCKS);
@@ -1362,6 +1363,7 @@ impl RiscvMachine {
                 continue;
             }
             let blk_vpn = blk_pc >> 12;
+            let mut opens_second_page = false;
             let blk_paddr_base = if blk_vpn == start_vpn {
                 paddr_base
             } else if second_vpn != 0 && blk_vpn == second_vpn {
@@ -1375,9 +1377,7 @@ impl RiscvMachine {
                 if !self.mem.in_ram(pb, 0x1000) || self.mem.subpage_ptr_read(pb).is_none() {
                     continue;
                 }
-                self.mark_exec_page(pb);
-                second_vpn = blk_vpn;
-                second_paddr_base = pb;
+                opens_second_page = true;
                 pb
             } else {
                 continue;
@@ -1439,6 +1439,16 @@ impl RiscvMachine {
 
             if ops.is_empty() {
                 continue;
+            }
+            // The JIT has no M-mode RAM path, and one memory op makes it refuse the whole region.
+            // Leave such a successor out so the branch to it becomes an exit to the interpreter.
+            if machine_mode && blk_pc != entry_pc && ops.iter().any(|op| crate::jit::is_ram_access(op.kind)) {
+                continue;
+            }
+            if opens_second_page {
+                self.mark_exec_page(blk_paddr_base);
+                second_vpn = blk_vpn;
+                second_paddr_base = blk_paddr_base;
             }
             let byte_len = cur_pc - blk_pc;
             let ended_at_page = !ops.last().unwrap().kind.is_terminator() && (cur_pc >> 12) != blk_vpn;
@@ -1773,6 +1783,14 @@ impl RiscvMachine {
         self.run(max_cycles)
     }
 
+    /// Instructions the native JIT retired on this machine. Interpreted instructions are not counted.
+    pub fn jit_instructions(&self) -> u64 {
+        #[cfg(all(feature = "jit", not(target_arch = "wasm32")))]
+        return self.jit.as_ref().map_or(0, |j| j.stats_insns);
+        #[cfg(not(all(feature = "jit", not(target_arch = "wasm32"))))]
+        return 0;
+    }
+
     fn page_missing(&self) -> Option<StopReason> {
         self.mem.missing.map(|page| StopReason::PageMissing { page })
     }
@@ -1878,7 +1896,7 @@ impl RiscvMachine {
                             if let Some(ref mut eng) = self.jit {
                                 eng.insert_chain(pc, cur_satp, gen_mode, blk_len as u64, cur_fn);
                             }
-                            let track_stats = self.jit.as_ref().is_some_and(|j| j.stats_enabled);
+                            let mut calls = 0u64;
                             let mut bailed = false;
                             let mut total_exec = 0u64;
                             let mut jit_budget = remaining.min(timer_room);
@@ -1898,15 +1916,7 @@ impl RiscvMachine {
                                 let raw_ret = unsafe { cur_fn(&mut st, jit_budget) };
                                 let did_bail = (raw_ret & (1u64 << 63)) != 0;
                                 let executed = raw_ret & !(1u64 << 63);
-                                if track_stats {
-                                    if let Some(ref mut j) = self.jit {
-                                        j.stats_calls += 1;
-                                        j.stats_insns += executed;
-                                        if did_bail {
-                                            j.stats_bails += 1;
-                                        }
-                                    }
-                                }
+                                calls += 1;
                                 total_exec += executed;
                                 jit_budget -= executed;
                                 if did_bail {
@@ -1946,6 +1956,11 @@ impl RiscvMachine {
                                 break;
                             }
                             self.pc = st.pc;
+                            if let Some(ref mut j) = self.jit {
+                                j.stats_calls += calls;
+                                j.stats_insns += total_exec;
+                                j.stats_bails += bailed as u64;
+                            }
                             if total_exec > 0 {
                                 self.mcycle = self.mcycle.wrapping_add(total_exec);
                                 self.minstret = self.minstret.wrapping_add(total_exec);

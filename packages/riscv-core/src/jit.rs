@@ -171,6 +171,20 @@ pub(crate) fn is_jittable_op(_kind: OpKind) -> bool {
     true
 }
 
+/// Loads and stores go through the Sv39 fast TLB, which is inactive in M-mode.
+#[inline(always)]
+pub(crate) fn is_ram_access(kind: OpKind) -> bool {
+    matches!(
+        kind,
+        OpKind::Lb | OpKind::Lh | OpKind::Lw | OpKind::Ld | OpKind::Lbu | OpKind::Lhu | OpKind::Lwu
+    ) || is_ram_store(kind)
+}
+
+#[inline(always)]
+fn is_ram_store(kind: OpKind) -> bool {
+    matches!(kind, OpKind::Sb | OpKind::Sh | OpKind::Sw | OpKind::Sd)
+}
+
 impl JitEngine {
     pub fn new() -> Self {
         let disabled = std::env::var_os("CHRONOLOG_NO_JIT").is_some();
@@ -314,14 +328,12 @@ impl JitEngine {
                     self.by_paddr.insert((entry_pc, entry_paddr, mode), (u32::MAX, second_vpn, second_paddr_base));
                     return u32::MAX;
                 }
-                match op.kind {
-                    OpKind::Lb | OpKind::Lh | OpKind::Lw | OpKind::Ld | OpKind::Lbu | OpKind::Lhu | OpKind::Lwu => {
+                if is_ram_access(op.kind) {
+                    if is_ram_store(op.kind) {
+                        has_write = true;
+                    } else {
                         has_read = true;
                     }
-                    OpKind::Sb | OpKind::Sh | OpKind::Sw | OpKind::Sd => {
-                        has_write = true;
-                    }
-                    _ => {}
                 }
                 if op.rs1 != 0 {
                     live_mask |= 1u32 << op.rs1;
@@ -1185,8 +1197,8 @@ impl JitEngine {
         self.funcs.push(jit_fn);
         let slot = self.funcs.len() as u32;
         self.by_paddr.insert((entry_pc, entry_paddr, mode), (slot, second_vpn, second_paddr_base));
+        self.stats_compiles += 1;
         if let Some(start) = t0 {
-            self.stats_compiles += 1;
             self.stats_compile_ns += start.elapsed().as_nanos() as u64;
         }
         slot
