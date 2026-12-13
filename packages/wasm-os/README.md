@@ -129,9 +129,8 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 
 | Export | Purpose |
 |---|---|
-| `@chronolog/wasm-os` | Node host API, artifact trust helpers, `inspectBinaryFormat`, `resolveExecutionBackend`, `createUnifiedLauncher` |
+| `@chronolog/wasm-os` | Node host API and artifact trust helpers |
 | `@chronolog/wasm-os/trust-policy` | Browser-safe `DEFAULT_TRUST_POLICY`, `TRUST_POLICIES`, `normalizeTrustPolicy`, `evaluateArtifactTrust` |
-| `@chronolog/wasm-os/posix` | `createPosixRuntime` and individual [POSIX adapters](../../docs/POSIX_ON_WASM.md) |
 | `@chronolog/wasm-os/browser` | Browser / Workers-safe helpers (zero `node:*` imports) |
 | `@chronolog/wasm-os/packages` | Optional `/pkg/*` starter artifact resolution & `installStarterPackages` |
 | `@chronolog/wasm-os/env` | Declarative `chronolog.env.json` manifests, lockfiles, OCI/PyPI/npm importers |

@@ -15,7 +15,6 @@ const services = 'packages/wasm-os/src/os-services-topic.mjs'
 const packageCheck = 'scripts/check-wasm-os-package.mjs'
 const hardening = 'tests/os-hardening.test.mjs'
 const sudoTest = 'tests/sudo-consensus.test.mjs'
-const posix = 'packages/wasm-os/src/posix/'
 const sites = [
   ['tests/wizer-snapshot.test.mjs', 'initialization is metered and implicit starts cannot run during admission',
     'packages/wasm-os/src/wizer-snapshot.mjs', [
@@ -85,7 +84,7 @@ const sites = [
     'packages/wasm-os/src/env.mjs', [
       ['manifest.trustPolicy === undefined', 'manifest.trustPolicy == null', 'invalid trust must fail before package resolution'],
     ]],
-  ['tests/posix-dlopen-router.test.mjs', 'putPythonLibrary locks loadable Wasm PIC members and rejects native wheels',
+  ['tests/python-libs.test.mjs', 'putPythonLibrary locks loadable Wasm PIC members and rejects native wheels',
     'packages/wasm-os/src/python-libs.mjs', [
       ['!WebAssembly.validate(data)', 'false', 'invalid wheel binary must be refused'],
       ["!path.endsWith('.so')", 'false', 'invalid wheel binary must be refused'],
@@ -93,34 +92,6 @@ const sites = [
   ['tests/wasi-porter-abi.test.mjs', 'packaged starter commands must pass the same ABI gate as ported tools',
     packageCheck, [
       ['validateWasiAbi(bytes,', 'void (bytes,', 'packaged command cannot bypass ABI validation'],
-    ]],
-  ['tests/posix-spawn-fork-mmap.test.mjs', 'spawn actions, signal status, nonblocking wait and pipe endpoint lifetimes',
-    posix + 'process-ext.mjs', [
-      ["if (!reader.refs) fail('EPIPE')", '', 'last reader must close'],
-    ]],
-  ['tests/posix-spawn-fork-mmap.test.mjs', 'Asyncify rewinds both branches from the same fork, including locals, globals and CoW pages',
-    posix + 'fork-asyncify.mjs', [
-      ['memory: image.clone(), result: 0', 'memory: image.clone(), result: 1', 'child return from fork'],
-    ]],
-  ['tests/posix-spawn-fork-mmap.test.mjs', 'mmap faults before mutation, lazily pages private data and commits only dirty shared pages to CAS',
-    posix + 'mmap.mjs', [
-      ['touched.some(p =>', 'touched.slice(0, 1).some(p =>', 'cross-page protection'],
-    ]],
-  ['tests/posix-pthreads-sockets.test.mjs', 'fuel quanta replay identical Asyncify stacks, memory and exact charge after a cold cut',
-    posix + 'pthreads.mjs', [
-      ['state.fuel++', 'state.fuel += 2', 'one charge per actual poll'],
-    ]],
-  ['tests/posix-pthreads-sockets.test.mjs', 'loopback datagrams preserve packet boundaries and deny external addresses',
-    posix + 'loopback-sockets.mjs', [
-      ["address?.host !== '127.0.0.1'", 'false', 'external bind denied'],
-    ]],
-  ['tests/posix-dlopen-router.test.mjs', 'real dylink.0 PIC relocates memory and functions, respects visibility and refcounts',
-    posix + 'dlopen.mjs', [
-      ['record.global && Object.hasOwn', 'Object.hasOwn', 'local symbols must stay private'],
-    ]],
-  ['tests/posix-dlopen-router.test.mjs', 'execution policy admits supported ELF64 and Wasm targets only',
-    posix + 'runtime-router.mjs', [
-      ["policy === 'wasm-only' &&", 'false &&', 'no kernel via wasm-only'],
     ]],
   ['tests/trust-policy.test.mjs', 'verified package trust must precede every network request',
     'packages/wasm-os/src/registry.mjs', [

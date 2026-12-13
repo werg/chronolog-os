@@ -8,9 +8,8 @@ import { ContentAddressedStore } from '@chronolog/peer-session/kernel'
 import { NativeBytesStore } from '@chronolog/peer-session/native'
 import { publishLockedStarter } from './registry.mjs'
 import { resolveCoreLock } from './core.mjs'
-import { ENV_PRESETS, lockEnv, diffEnv, applyEnv } from './env.mjs'
+import { ENV_PRESETS, lockEnv, diffEnv, applyEnv, executionPolicy } from './env.mjs'
 import { normalizeTrustPolicy, TRUST_POLICIES } from './trust-policy.mjs'
-import { executionPolicy } from './posix/runtime-router.mjs'
 
 const help = `chronolog env init [--preset web|python|data|systems|full|minimal] [--channel core]
   [--trust-policy ${TRUST_POLICIES.map(p => p.mode).join('|')}]
