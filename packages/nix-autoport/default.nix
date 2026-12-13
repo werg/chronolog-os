@@ -16,12 +16,14 @@ let
   native = import nixpkgs { localSystem = system; };
   compatSrc = builtins.path { path = ./compat; name = "chronolog-wasi-compat-src"; };
 
-  # A POSIX layer (termios, processes) published as headers and static libraries plugs in here:
-  # `{ include = <dir>; lib = <dir>; libs = [ "name" ... ]; }`. By default the sibling
-  # packages/wasi-posix supplies it once it has an `autoport.nix`.
-  posixHook = let file = ../wasi-posix/autoport.nix; in
+  # A POSIX layer (processes, pipes, signals, termios) as headers and a static library plugs in
+  # here as `{ include = <dir>; lib = <dir>; libs = [ "name" ... ]; }`: `extraCompat`, or else the
+  # sibling packages/wasi-posix (libchronolog-posix) when it exists in this checkout.
+  posixHook = let file = ../wasi-posix/default.nix; in
     if extraCompat != null then extraCompat
-    else if builtins.pathExists file then import file { pkgs = native; inherit nixpkgs system; }
+    else if builtins.pathExists file then
+      let drv = import file { pkgs = native; };
+      in { include = "${drv}/include"; lib = "${drv}/lib"; libs = [ "chronolog-posix" ]; }
     else null;
 
   # What a converted output's identity covers, besides nixpkgs and the attribute.
@@ -41,7 +43,7 @@ let
     "-DHAVE_MEMPCPY=1"
     "-D__unix__=1" "-isystem" "${compatSrc}/wrap" "-idirafter" "${compatSrc}/include"
   ] ++ sjljCflags
-    ++ lib.optionals (posixHook != null) [ "-isystem" "${posixHook.include}" ];
+    ++ lib.optionals (posixHook != null) [ "-DCHRONOLOG_POSIX=1" "-isystem" "${posixHook.include}" ];
   wasiLdflags = [ "-lwasi-emulated-signal" "-lwasi-emulated-process-clocks" "-lwasi-emulated-getpid"
     "-lwasi-emulated-mman" "-lsetjmp"
     # wasm-ld's default 64 KiB stack overflows silently into data for programs written for Linux's

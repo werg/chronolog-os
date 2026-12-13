@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: MIT
 // check -> build -> validate -> package -> smoke, shared by scripts/nix-autoport.mjs and
 // `chronolog pkg check|convert`. Needs Nix; runs on a developer machine or CI, never in a page.
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { check } from './check.mjs'
 import { build, packageOutput, validateOutput } from './convert.mjs'
 import { openScratchLog, smokeWasi } from './smoke.mjs'
 
 /** The repository whose flake.nix exposes `autoport`. */
 export const REPO = resolve(import.meta.dirname, '..', '..')
+
+/** Wait until the machine has `minBytes` of available memory (AUTOPORT_MIN_FREE_GB, default 6). */
+export async function waitForMemory(minBytes = Number(process.env.AUTOPORT_MIN_FREE_GB ?? 6) * 2 ** 30, log = () => {}) {
+  for (let waited = false; ; waited = true) {
+    const kb = Number(/MemAvailable:\s+(\d+)/u.exec(readFileSync('/proc/meminfo', 'utf8'))?.[1] ?? Infinity)
+    if (kb * 1024 >= minBytes) return
+    if (!waited) log(`waiting for ${minBytes / 2 ** 30} GiB of available memory`)
+    await sleep(15_000)
+  }
+}
 
 export async function pool(items, jobs, fn) {
   const results = new Array(items.length)
@@ -27,6 +39,7 @@ export async function convertOne(attr, { cwd = REPO, target = null, rebuild = fa
   const chosen = target ?? (verdict.verdict.startsWith('wasi') ? 'wasi' : verdict.verdict === 'rv64-static' ? 'rv64' : null)
   const row = { attr, verdict: verdict.verdict, predicted: verdict.targets, package: verdict.package, target: chosen }
   if (!chosen) return row
+  await waitForMemory(undefined, log)
   log(`build ${chosen}.${attr}`)
   const built = await build(attr, chosen, { cwd, rebuild })
   row.build = built.ok ? { ok: true, drvPath: built.drvPath, outPath: built.outPath, narHash: built.narHash } : { ok: false, failure: built.failure }
