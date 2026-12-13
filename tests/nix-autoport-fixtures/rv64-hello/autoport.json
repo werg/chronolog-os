@@ -1,0 +1,27 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "rv64",
+  "attr": "hello",
+  "pname": "hello",
+  "version": "2.12.3",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "hello",
+  "binaries": [
+    {
+      "name": "hello",
+      "kind": "elf",
+      "sourceSha256": "e8ad0a956a6080be15de20e7418846f77a85aa9ce80241c99d3ac5b4da19f9f5",
+      "sourceBytes": 261104,
+      "file": "bin/hello",
+      "sha256": "3cffc70fa98bad6ef2743c2a181e46ef05c9655b05ce80c5520696017382cafe",
+      "bytes": 239328
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}
