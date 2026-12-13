@@ -160,7 +160,7 @@ test('native OS VFS policy checks direct and staged home/system writes', async t
   const { app } = fixture
   const os = await createOs(app, { name: 'dev', anonymousNames: 'allow', drivePolicy: { maxFileBytes: 16 } })
   const policy = app.session.authority.latest().registers.bindings.get('vfs')
-  assert.equal(policy.builtins['chronolog:blob'], 'blob-stat@1')
+  assert.equal(policy.builtins['chronolog:blob'], 'blob@2')
   await assert.rejects(bindOsVfs(app, { accountsTopic: os.topic }), /OS_VFS_ALREADY_BOUND/)
   for (const reserved of ['guest', 'mail', 'www-data']) {
     await assert.rejects(claimOsAccount(app, { name: 'dev', accountName: reserved }), /os:invalid_name/,
