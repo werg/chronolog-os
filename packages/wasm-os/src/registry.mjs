@@ -4,15 +4,23 @@
 //! with optional `tool: { bin, libRoot, env, description }`) and published into a signed
 //! `chronolog/registry` log (SQLite + FTS5 full-text search, ML-DSA-65 build/audit attestations,
 //! revocation, and `$builders` mount approval).
+//!
+//! A static RISC-V Linux command (`runtime: 'linux-rv64-static'`) is a `chronolog-tree/v1` holding
+//! `bin/<name>` and optional `lib/...`. Installing one writes those files to the drive under
+//! `/pkg/<name>/`, where a reducer machine runs them (`runMachineCommand`).
 
 import { createHash } from 'node:crypto'
-import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag, seedStandardModules } from '@chronolog/peer-session/kernel'
-import { ensurePackages } from './converge.mjs'
+import { casRef, decodeTreeNode, parseCasRef, readBlobDag, seedStandardModules } from '@chronolog/peer-session/kernel'
+import { assertMount, copyDags, ensurePackages } from './converge.mjs'
 import { installOsPackage } from './os.mjs'
 import { evaluateArtifactTrust } from './trust-policy.mjs'
+import { putWasiToolPackage } from './wasi-package.mjs'
+import { backendForRuntime, inspectBinaryFormat, resolveExecutionBackend } from './posix/runtime-router.mjs'
 
 export { DEFAULT_TRUST_POLICY, TRUST_POLICIES, normalizeTrustPolicy, evaluateArtifactTrust } from './trust-policy.mjs'
 export const PACKAGE_REGISTRY_FORMAT = 'chronolog/registry'
+/** Runtimes a release may name: a WASI command for `os/<name>`, or a static rv64 ELF for `vm/<name>`. */
+export const PACKAGE_RUNTIMES = Object.freeze(['wasi-proc-v3', 'linux-rv64-static'])
 
 /** Fetch a raw file by its SHA-256, not the root of a chunked blob or a package DAG. */
 export async function fetchImmutableCasBinary(casRef, {
@@ -62,49 +70,7 @@ export async function fetchVerifiedPackageBinary({ drvHash, outputSha256, attest
   return { bytes, trust: requireTrust() }
 }
 
-/**
- * Package a `wasm32-wasip1` tool binary (and optional read-only library tree `libFiles` / `libRoot`)
- * as a canonical `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) DAG in `cas`.
- */
-export async function putWasiToolPackage(cas, {
-  name,
-  version = '1.0.0',
-  wasmBytes = null,
-  wasmRef = null,
-  binName = null,
-  libFiles = null,
-  libRoot = null,
-  env = null,
-  description = null,
-  schema = null,
-} = {}) {
-  const entryPath = `bin/${binName ?? name}.wasm`
-  let binRef = wasmRef
-  if (binRef === null) {
-    if (!(wasmBytes instanceof Uint8Array)) throw new Error('WASI_TOOL_WASM_REQUIRED')
-    const { hash } = await putBlobDag(cas, wasmBytes, 'public')
-    binRef = casRef(hash)
-  }
-  let resolvedLibRoot = libRoot
-  if (resolvedLibRoot === null && libFiles !== null && Object.keys(libFiles).length > 0) {
-    const tree = await putTreeDag(cas, libFiles, 'public')
-    resolvedLibRoot = tree.ref
-  }
-  return putPackageDag(cas, {
-    name,
-    version,
-    runtime: 'wasi-proc-v3',
-    fileRefs: { [entryPath]: binRef },
-    wasm: { entry: entryPath, abi: 'wasi-proc-v3' },
-    tool: {
-      bin: { [binName ?? name]: entryPath },
-      ...(resolvedLibRoot !== null ? { libRoot: resolvedLibRoot } : {}),
-      ...(env !== null && Object.keys(env).length > 0 ? { env } : {}),
-      ...(schema !== null ? { schema } : {}),
-      ...(description !== null ? { description } : {}),
-    },
-  }, 'public')
-}
+export { putWasiToolPackage } from './wasi-package.mjs'
 
 /** Bind Chronolog's built-in SQLite + FTS5 `chronolog/registry` topic on `app`. */
 export async function createPackageRegistry(app, {
@@ -142,8 +108,11 @@ export async function publishRegistryPackage(app, {
   drvRef = null,
   description = '',
   schema = null,
+  runtime = 'wasi-proc-v3',
 } = {}) {
+  if (!PACKAGE_RUNTIMES.includes(runtime)) throw new Error(`REGISTRY_RUNTIME_INVALID:${runtime}`)
   let resolvedPkgRef = pkgRef
+  if (resolvedPkgRef === null && runtime !== 'wasi-proc-v3') throw new Error('REGISTRY_PKG_REF_REQUIRED')
   if (resolvedPkgRef === null) {
     const stored = await putWasiToolPackage(app.cas, {
       name,
@@ -170,14 +139,14 @@ export async function publishRegistryPackage(app, {
           name,
           version,
           pkgRef: resolvedPkgRef,
-          runtime: 'wasi-proc-v3',
+          runtime,
           description: description ?? '',
           ...(drvRef !== null ? { drvRef } : {}),
           ...(schema !== null ? { describeSchema: schema } : {}),
         },
       },
     }],
-    content: [pkgHash],
+    content: drvRef !== null ? [pkgHash, parseCasRef(drvRef)] : [pkgHash],
   })
   await app.sync()
   const done = await op.finalized()
@@ -265,6 +234,12 @@ export async function installFromRegistry(targetApp, {
   if (typeof verifyPublisher === 'function' && await verifyPublisher(normalized) !== true) {
     throw new Error(`REGISTRY_PUBLISHER_UNTRUSTED:${entry.publisher}`)
   }
+  const backend = backendForRuntime(entry.runtime)
+  if (backend !== 'wasi-proc-v3') {
+    await copyDags(targetApp.cas, [entry.pkgRef], registryApp.cas)
+    const installed = await installMachineCommand(targetApp, { name: targetPkgName ?? pkgName, ref: entry.pkgRef, domain })
+    return { ...installed, backend, entry: normalized }
+  }
   await ensurePackages(targetApp.cas, [entry.pkgRef], registryApp.cas)
   const installed = await installOsPackage(targetApp, {
     name: osName,
@@ -274,5 +249,81 @@ export async function installFromRegistry(targetApp, {
     schema: entry.describeSchema ?? null,
     domain,
   })
-  return { ...installed, entry: normalized }
+  return { ...installed, backend, entry: normalized }
+}
+
+/**
+ * The argv a member asks the room to approve (`sudo ...`) to install a WASI release on `os/<name>`
+ * by root consensus, after copying the package DAG into the target's CAS. Pages show this request;
+ * a passed vote lets the requester run it once as root (see os-topic.mjs).
+ */
+export async function rootInstallRequest(targetApp, { registryApp, registryTopic = 'packages', pkgName, version = null, targetPkgName = null }) {
+  if (typeof registryApp.sync === 'function') await registryApp.sync()
+  const entry = await registryApp.query(registryTopic, { query: 'resolve', arguments: { name: pkgName, ...(version !== null ? { version } : {}) } })
+  if (!entry) throw new Error(`REGISTRY_PACKAGE_NOT_FOUND:${pkgName}`)
+  if (entry.revoked) throw new Error(`REGISTRY_PACKAGE_REVOKED:${pkgName}@${entry.version}`)
+  if (backendForRuntime(entry.runtime) !== 'wasi-proc-v3') throw new Error(`REGISTRY_RUNTIME_NOT_WASI:${entry.runtime}`)
+  const name = targetPkgName ?? pkgName
+  assertMount(name)
+  await ensurePackages(targetApp.cas, [entry.pkgRef], registryApp.cas)
+  return { argv: ['chronolog', 'pkg', 'install', name, entry.pkgRef, ...(entry.description ? [entry.description] : [])], entry }
+}
+
+export const MACHINE_PACKAGE_ROOT = '/pkg'
+const DRIVE_PART_BYTES = 30 * 1024
+
+/** Read a `chronolog-tree/v1` package (a `linux-rv64-static` release) from `cas`. */
+export async function readTreePackage(cas, ref) {
+  const node = await cas.get(parseCasRef(ref), 'public')
+  if (!node) throw new Error('MACHINE_PACKAGE_MISSING:' + ref)
+  const tree = decodeTreeNode(node.bytes)
+  if (tree?.format !== 'chronolog-tree/v1') throw new Error('MACHINE_PACKAGE_NOT_TREE')
+  return tree.entries
+}
+
+/**
+ * Write a static rv64 command package into the drive at `/pkg/<name>/` (`bin/<name>` mode 0755,
+ * `lib/...` 0644), one signed drive fact per 30 KB part. A machine sees it at `/mnt/pkg/<name>/`.
+ * Drive files are ordinary member writes, not a change to the OS image.
+ */
+export async function installMachineCommand(app, { name, ref, drive = 'vfs', domain = 'os' }) {
+  assertMount(name)
+  const entries = await readTreePackage(app.cas, ref)
+  const bin = `bin/${name}`
+  if (!Object.hasOwn(entries, bin)) throw new Error(`MACHINE_PACKAGE_NO_COMMAND:${name}`)
+  const paths = Object.keys(entries).filter(p => p === bin || p.startsWith('lib/'))
+  if (paths.length !== Object.keys(entries).length) throw new Error('MACHINE_PACKAGE_UNEXPECTED_FILE')
+  const submit = async updates => {
+    const op = await app.submit({ domain, updates: updates.map(([command, args]) => ({ topic: drive, command, input: { command, arguments: args } })) })
+    await app.sync()
+    const done = await op.finalized()
+    if (done.outcome !== 'accepted') throw new Error(`MACHINE_INSTALL_REFUSED:${done.rejectionCode ?? 'refused'}`)
+  }
+  const root = `${MACHINE_PACKAGE_ROOT}/${name}`
+  for (const path of paths.sort()) {
+    const bytes = await readBlobDag(app.cas, parseCasRef(entries[path]))
+    if (path === bin) inspectBinaryFormat(bytes)
+    const target = `${root}/${path}`
+    for (let offset = 0; offset === 0 || offset < bytes.length; offset += DRIVE_PART_BYTES) {
+      const base64 = Buffer.from(bytes.subarray(offset, offset + DRIVE_PART_BYTES)).toString('base64')
+      await submit([[offset === 0 ? 'writeFile' : 'append', { path: target, base64 }]])
+    }
+    await submit([['chmod', { path: target, mode: path === bin ? 0o755 : 0o644 }]])
+  }
+  return { name, ref, path: `${root}/${bin}` }
+}
+
+/**
+ * Run an installed machine command on the shared machine `machine` (`vm/<machine>`), routed by
+ * the binary's own format exactly as the unified launcher does. Extra options go to runOnMachine.
+ */
+export async function runMachineCommand(app, { machine, name, args = [], runOnMachine, drive = 'vfs', domain = 'os', ...options }) {
+  assertMount(name)
+  const path = `${MACHINE_PACKAGE_ROOT}/${name}/bin/${name}`
+  const head = await app.session.queryFinal(domain, drive, { query: 'readRange', arguments: { path, offset: 0, length: 258 } })
+  const bytes = head.kind === 'final' && typeof head.value?.base64 === 'string' ? Buffer.from(head.value.base64, 'base64') : null
+  if (!bytes?.length) throw new Error(`MACHINE_COMMAND_NOT_INSTALLED:${name}`)
+  const { backend } = resolveExecutionBackend({ bytes })
+  if (backend !== 'linux-rv64') throw new Error(`MACHINE_COMMAND_BACKEND:${backend}`)
+  return runOnMachine(app, { name: machine, argv: [`/mnt${path}`, ...args.map(String)], drive, domain, ...options })
 }

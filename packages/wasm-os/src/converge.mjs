@@ -160,9 +160,10 @@ export async function diffEnv(app, { lock, osName = 'dev', prune = false, operat
 
 // Transfer shared subgraphs once. Check the closure even for an existing root, as a
 // previously interrupted transfer can leave missing descendants in a local store.
-export async function ensurePackages(cas, refs, sourceCas) {
+/** Copy the DAGs under `refs` from `sourceCas` into `cas` where missing, verifying each node. */
+export async function copyDags(cas, refs, sourceCas) {
   const roots = [...new Set(refs.map(parseCasRef))]
-  if (!roots.length) return
+  if (!roots.length) return roots
   const queue = [...roots]
   const seen = new Set(roots)
   const visit = node => {
@@ -213,6 +214,11 @@ export async function ensurePackages(cas, refs, sourceCas) {
       visit(verified[i])
     }
   }
+  return roots
+}
+
+export async function ensurePackages(cas, refs, sourceCas) {
+  const roots = await copyDags(cas, refs, sourceCas)
   await Promise.all(roots.map(async root => {
     const pkg = decodePackageNode((await cas.get(root, 'public')).bytes)
     if (pkg.runtime !== 'wasi-proc-v3') throw new Error('ENV_RUNTIME_INVALID:' + root)
