@@ -6,6 +6,8 @@ A room can acquire a new Wasm application while the desktop is running. The room
 
 Use a Desktop created from the updated Tendriller template. The updated WM reducer and UI need to be provisioned together once. Subsequent installs need no page deployment.
 
+Desktop 2 uses the same default [learning and replay](GENERIC_INTERACTIONS.md) for ordinary browser execution and delegated browser or Node execution. Only the executing client samples new committed pairs. The report is advisory and has its own operation ID. A delegated command stays bound to the exact request and epoch. A fresh request is required if its predecessor changes.
+
 1. As an administrator choose **Shared → Room apps → Install Wasm app**, select [mandelbrot.json](../examples/portable/mandelbrot.json) and confirm its title and SHA-256. The application is an interactive Mandelbrot set explorer. Its 734-byte package has digest `32e5a51d7c683e2319255aa6e97bc1cca0222ead5b74343f836d107eb358b169`.
 2. In a second signed-in browser with write access, launch **Mandelbrot Explorer** from Room apps. This browser owns the new window. Click a detail to center and zoom or change the palette.
 3. In the first browser choose **Offer this device**. In the second browser review the offer and choose **Accept provider**. The first browser now computes subsequent changes requested by either participant.

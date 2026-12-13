@@ -13,7 +13,7 @@ import { normalizeTrustPolicy } from './trust-policy.mjs'
 import { executionPolicy } from './posix/runtime-router.mjs'
 export { inspectBinaryFormat, resolveExecutionBackend, createUnifiedLauncher } from './posix/runtime-router.mjs'
 import { assertMount } from './converge.mjs'
-export { diffEnv, applyEnv } from './converge.mjs'
+export { diffEnv, applyEnv, mergeLocks } from './converge.mjs'
 import { readStarterPackageBytes, STARTER_PACKAGES } from './packages.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 

@@ -16,7 +16,8 @@ const luaUrl = 'https://www.lua.org/ftp/lua-5.4.8.tar.gz'
 
 async function download(dir, name, url, expected) {
   const path = join(dir, name)
-  await execFile('curl', ['--fail', '--location', '--retry', '3', '--max-time', '90', '--silent', '--show-error', '--output', path, url])
+  if (process.env.DESKTOP_SOURCE_CACHE) await cp(join(process.env.DESKTOP_SOURCE_CACHE,name), path)
+  else await execFile('curl', ['--fail', '--location', '--retry', '3', '--max-time', '90', '--silent', '--show-error', '--output', path, url])
   const actual = createHash('sha256').update(await readFile(path)).digest('hex')
   if (actual !== expected) {
     throw new Error(`${name} SHA-256 mismatch: expected ${expected}, got ${actual}`)

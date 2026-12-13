@@ -280,3 +280,30 @@ test('9P server caches multi-chunk reads and invalidates readdir cache on create
   const d2 = readdirNames(srv.handleFrame(pack(P9_TYPE.Treaddir, w => { w.u32(1); w.u64(0); w.u32(4096) })))
   assert.deepEqual(d2, ['added.txt', 'big.txt', 'chronolog'])
 })
+
+test('9P readdir uses exact UTF-8 byte boundaries and identical cached and restored frames', async () => {
+  const { NinePServer } = await import('../packages/vm/src/machine-host/server.mjs')
+  const { P9_TYPE, encodeP9Message } = await import('../packages/vm/src/machine-host/ninep.mjs')
+  const name = 'é🌱'
+  let listings = 0
+  const drive = {
+    stat: () => ({ kind: 'dir', ino: 1, version: 1 }),
+    readdir() { listings++; return [{ path: '/' + name, kind: 'file', ino: 2, version: 3 }] },
+  }
+  const server = new NinePServer({ drive, timeMs: 0 })
+  server.handleFrame(encodeP9Message({ type: P9_TYPE.Tattach, fid: 1 }))
+  const request = (srv, count) => {
+    const frame = Buffer.alloc(23)
+    frame.writeUInt32LE(23); frame[4] = P9_TYPE.Treaddir; frame.writeUInt16LE(42, 5)
+    frame.writeUInt32LE(1, 7); frame.writeBigUInt64LE(1n, 11); frame.writeUInt32LE(count, 19)
+    return srv.handleFrame(frame)
+  }
+  const reply = entries => encodeP9Message({ type: P9_TYPE.Rreaddir, tag: 42, entries })
+  const expected = reply([{ qid: { type: 0, version: 3, path: 2n }, offset: 2n, type: 8, name }])
+  assert.deepEqual(request(server, 29), reply([]))
+  assert.deepEqual(request(server, 30), expected)
+  assert.equal(listings, 1)
+  const restored = new NinePServer({ drive, timeMs: 0, state: server.exportState() })
+  assert.deepEqual(request(restored, 30), expected)
+  assert.equal(listings, 2)
+})

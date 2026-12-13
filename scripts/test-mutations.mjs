@@ -16,6 +16,19 @@ const packageCheck = 'scripts/check-wasm-os-package.mjs'
 const hardening = 'tests/os-hardening.test.mjs'
 const posix = 'packages/wasm-os/src/posix/'
 const sites = [
+  ['tests/wizer-snapshot.test.mjs', 'initialization is metered and implicit starts cannot run during admission',
+    'packages/wasm-os/src/wizer-snapshot.mjs', [
+      ['fuel.value = BigInt(maxFuel) * OPS_PER_FUEL', 'fuel.value = BigInt(maxFuel) * OPS_PER_FUEL * 2n', 'init cannot overspend its fuel'],
+    ]],
+  ['tests/wizer-snapshot.test.mjs', 'capture rejects shared memory and init changes outside the restorable state',
+    'packages/wasm-os/src/wizer-snapshot.mjs', [
+      ['before.some((v, j) => table.get(j) !== v)', 'false', 'table contents cannot be silently lost'],
+    ]],
+  ['tests/wizer-snapshot.test.mjs', 'warm admission rejects corrupted leaves and mismatched code before entry',
+    'packages/wasm-os/src/wizer-snapshot.mjs', [
+      ['computeCasHash(page.bytes) !== hash', 'false', 'corrupted page must not execute'],
+      ['source?.wasmHash !== wasmHash', 'false', 'snapshot must agree with the compiled wasm hash'],
+    ]],
   ['tests/interaction.test.mjs', 'replay processes restore isolated copies, validate traces and dispose interrupted probes',
     'packages/wasm-os/src/interaction.mjs', [
       ['checkpoint?.build !== build','false','foreign checkpoints must fail'],
@@ -223,5 +236,5 @@ await verifyMutations({
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
   sites,
-  expected: 90,
+  expected: 94,
 })

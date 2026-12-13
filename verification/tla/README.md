@@ -12,9 +12,10 @@ Deadlocks elsewhere fail the check.
 | MachineFact | Two session advances, a competing command, one external edit and an atomic update of the machine, drive and SQL topic. | [Drive read-set checks](../../tests/machine-drive-reads.test.mjs) and [SQL tests](../../tests/sql-db.test.mjs) |
 | SignedOsServices | One staged mail, sudo, or process operation and one administrator decision attempt; signed current, stale and VFS sources; guest, writer and administrator actors. | [Signed topic hardening tests](../../tests/os-hardening.test.mjs) |
 | ProcessWakeup | Scheduling decisions across six statuses, two steps, inbox and HTTP flags and four deadline cases. | Direct comparison with [listDueProcs](../../packages/wasm-os/src/proc-tree.mjs) for 192 inputs |
+| ServiceRendezvous | Two cursor advances, competing virtual HTTP claimants, interrupted dispatch, receipt retention, and cancellation before completion. | [Driver and restart tests](../../tests/env-proc-driver.test.mjs) and [Pi guest](../../tests/interactive-apps.test.mjs) |
 | ReceiptProjection | Release eligibility for three statuses, four sequence numbers and ten payload or context variants. | Direct comparison with [the receipt projection](../../experiments/linux-reentry/kernel-reentry-receipt.mjs) for 120 inputs |
 
-The four protocol models check protocol rules under explicit assumptions.
+The protocol models check their rules under explicit assumptions.
 Checkpoint identity, correct guest execution and durable storage are assumed.
 Exactly-once application requires a transactional sink that commits a receipt
 with the effect. Lost requests may repeat indefinitely. The checks establish

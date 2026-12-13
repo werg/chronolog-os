@@ -9,6 +9,7 @@
 //!   MMIO access, cross-page unaligned access, exec-page write, or trap — guaranteeing 100%
 //!   bit-identical `ramDigest` and `ramRoot` against Canonical WASM!
 
+use crate::jit_chain::JitChain;
 use core::ffi::c_void;
 use core::mem::offset_of;
 use std::collections::HashMap;
@@ -29,7 +30,6 @@ pub const JIT_STRAIGHT_THRESHOLD: u32 = 8192;
 pub const JIT_WAIT_STRAIGHT: u32 = u32::MAX - 1;
 pub const MAX_SUPERBLOCK_BLOCKS: usize = 12;
 const MAX_JIT_FUNCTIONS: usize = 4096;
-pub(crate) const FAST_JIT_CHAIN_SIZE: usize = 2048;
 
 #[derive(Clone, Copy)]
 pub(crate) struct FastJitChainEntry {
@@ -37,19 +37,7 @@ pub(crate) struct FastJitChainEntry {
     pub satp: u64,
     pub gen_mode: u64,
     pub min_budget: u64,
-    pub func: Option<JitBlockFn>,
-}
-
-impl Default for FastJitChainEntry {
-    fn default() -> Self {
-        Self {
-            pc: u64::MAX,
-            satp: 0,
-            gen_mode: 0,
-            min_budget: u64::MAX,
-            func: None,
-        }
-    }
+    pub func: JitBlockFn,
 }
 
 #[derive(Clone, Copy)]
@@ -159,7 +147,7 @@ pub struct JitEngine {
     /// recompilation and ZERO ASLR aliasing!
     by_paddr: HashMap<(u64, u64, u8), (u32, u64, u64)>,
     /// Compact direct-mapped L1/L2-friendly chaining cache for tight JIT-to-JIT transitions.
-    chain: Box<[FastJitChainEntry; FAST_JIT_CHAIN_SIZE]>,
+    chain: JitChain<FastJitChainEntry>,
     enabled: bool,
     pub stats_enabled: bool,
     pub stats_compiles: u64,
@@ -190,10 +178,7 @@ impl JitEngine {
         Self {
             funcs: Vec::with_capacity(256),
             by_paddr: HashMap::with_capacity(256),
-            chain: vec![FastJitChainEntry::default(); FAST_JIT_CHAIN_SIZE]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap_or_else(|_| unreachable!()),
+            chain: JitChain::new(),
             enabled: !disabled,
             stats_enabled,
             stats_compiles: 0,
@@ -224,10 +209,9 @@ impl JitEngine {
 
     #[inline(always)]
     pub(crate) fn lookup_chain(&self, pc: u64, satp: u64, gen_mode: u64, budget: u64) -> Option<JitBlockFn> {
-        let idx = ((pc >> 1) as usize) & (FAST_JIT_CHAIN_SIZE - 1);
-        let e = unsafe { self.chain.get_unchecked(idx) };
+        let e = self.chain.get(pc >> 1)?;
         if e.pc == pc && e.gen_mode == gen_mode && e.satp == satp && budget >= e.min_budget {
-            e.func
+            Some(e.func)
         } else {
             None
         }
@@ -242,21 +226,13 @@ impl JitEngine {
         min_budget: u64,
         func: JitBlockFn,
     ) {
-        let idx = ((pc >> 1) as usize) & (FAST_JIT_CHAIN_SIZE - 1);
-        let e = unsafe { self.chain.get_unchecked_mut(idx) };
-        e.pc = pc;
-        e.satp = satp;
-        e.gen_mode = gen_mode;
-        e.min_budget = min_budget;
-        e.func = Some(func);
+        self.chain.insert(pc >> 1, FastJitChainEntry { pc, satp, gen_mode, min_budget, func });
     }
 
     /// Called ONLY on actual self-modifying code (store to an exec page) or `FENCE.I`.
     pub fn invalidate_code(&mut self) {
         self.by_paddr.clear();
-        for e in self.chain.iter_mut() {
-            e.gen_mode = 0;
-        }
+        self.chain.clear();
     }
 
     /// Compile a connected multi-block superblock (1..=12 basic blocks across up to 2 resident

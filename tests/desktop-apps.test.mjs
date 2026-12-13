@@ -188,3 +188,18 @@ test('appearance messages change only presentation even while a checkpoint is in
   finish(Uint8Array.of(17))
   assert.deepEqual((await once(peer,'message'))[0],{id:1,label:'Test',bytes:Uint8Array.of(17)})
 })
+
+test('the control packer wraps unmodified offline Wasm documents in the Desktop bridge', async () => {
+  const {packControlApp} = await import('../scripts/desktop-apps/control-app.mjs')
+  const {gunzipSync} = await import('node:zlib')
+  const {createHash} = await import('node:crypto')
+  const html = await readFile(new URL('./fixtures/control-calculator.html', import.meta.url), 'utf8')
+  assert.ok(!html.includes('chronologDesktop'))
+  const bundle = packControlApp(html)
+  const source = gunzipSync(Buffer.from(bundle.data, 'base64')).toString()
+  assert.equal(createHash('sha256').update(source).digest('hex'), bundle.digest)
+  assert.ok(source.endsWith(html))
+  assert.ok(source.indexOf("default-src 'none'") < source.indexOf('<script>'))
+  assert.match(source, /createControlSurface/)
+  assert.throws(() => packControlApp(' '), /self-contained/)
+})

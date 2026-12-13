@@ -156,7 +156,8 @@ export function encodeP9Message(msg) {
         w.qid(e.qid)
         w.u64(e.offset)
         w.u8(e.type)
-        w.str(e.name)
+        const name = e.nameBytes ?? utf8Encode(e.name)
+        w.u16(name.byteLength); w.bytes(name)
       }
       w.dv.setUint32(countPos, w.pos - dataStart, true)
       break

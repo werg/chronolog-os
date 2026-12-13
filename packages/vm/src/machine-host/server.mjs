@@ -604,9 +604,11 @@ export class NinePServer {
         let used = 0
         for (let i = Number(req.offset); i < children.length; i++) {
           const [name, c] = children[i]
-          const recBytes = 13 + 8 + 1 + 2 + utf8Encode(name).byteLength
+          // Reuse the exact bytes used for the count check on the wire.
+          const nameBytes = utf8Encode(name)
+          const recBytes = 13 + 8 + 1 + 2 + nameBytes.byteLength
           if (used + recBytes > req.count) break
-          entries.push({ qid: qidOf(c), offset: BigInt(i + 1), type: c.kind === 'dir' ? 4 : c.kind === 'symlink' ? 10 : 8, name })
+          entries.push({ qid: qidOf(c), offset: BigInt(i + 1), type: c.kind === 'dir' ? 4 : c.kind === 'symlink' ? 10 : 8, nameBytes })
           used += recBytes
         }
         return encodeP9Message({ type: P9_TYPE.Rreaddir, tag: req.tag, entries })

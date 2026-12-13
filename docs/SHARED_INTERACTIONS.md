@@ -13,11 +13,45 @@ Those requirements give us four different records. They can share identifiers. T
 
 **The key question for a merge is whether the next action will still mean the same thing.** Showing the same pixels today is a weak test. Two identical terminal prompts can have different working directories. Two identical robot poses can have different active constraints. Two identical dashboards can disagree about whether a notification already went out.
 
+## The operation program
+
+The process is a CRDT through its representation. Replicas merge identified signed facts, obey the log’s order and authorization rules, and fold the same history through the pinned process. Individual guest instructions need no commutativity law. A late fact can invalidate a local prediction. Given the same accepted inputs and interpretation, replicas must agree even on a refusal. A browser save has a narrower guarantee. The shared object there is the guarded checkpoint history.
+
+An **Operation** describes an attempt. Chronolog owns the contract and exposes it in the peer session and browser entry points. The OS exports it at `@chronolog/wasm-os/operation`. The Tendriller kit makes it available at `@tendriller/kit/helpers/operation`.
+
+```js
+const edit = operation({
+  scope: session.applicationId,
+  id: 'editor.save.17',
+  basis: { document: 'sprite', checkpoint: 'v7' },
+  intent: { command: 'paint', x: 7, y: 9, color: '#123456' },
+  reads: { 'sprite/size': '32x32', 'sprite/7/9': null },
+  writes: ['sprite/7/9'],
+})
+```
+
+The example shows the contract a pixel adapter could expose. Desktop currently retains the entire proposed Piskel checkpoint. Keep the ID across uncertain retries. A revised proposal against a different basis gets its own ID. Only the authenticated session identifies the actual signed fact. Attach its author and fact ID when checking a receipt. A local plan cannot confer permission.
+
+| Workstream | Current rule | Failure that must remain visible |
+| --- | --- | --- |
+| 1. User intent | A versioned operation records the action, basis and dependency versions. The signed fold decides its outcome. | A recorded conflict can be an accepted fact without applying the requested edit. |
+| 2. Concurrent edits | Merge independent fields, coordinates and unambiguous text splices against a common ancestor. Keep the original in device storage until settlement. | Overlap, unknown structure or a missing ancestor preserves a separate proposal. |
+| 3. Evidence | Separate reconstruction, observation, interpreted action and checked process transition. Retain the basis for merges. | A browser’s action label alone proves no transition. |
+| 4. Future behavior | Compare disposable interpreters through a finite sequence of accepted and refused actions. | Keep the first divergent step and both observations. |
+| 5. Provisional work | Plan dependencies before execution. Invalidate affected descendants. Inspect signed attempts after interruption. | Unknown delivery cannot justify a new submission ID or an external effect. |
+| 6. Terminals | Guard an ordered batch against its prompt and simulate the exact final updates including staged file writes. | Discarding a rejected prefix must never execute its suffix. |
+| 7. Services | Commit the watch cursor with its wake. Fence external dispatch and response by process incarnation and claim. | The provider may have acted even if the device lost its response. |
+| 8. Builds | Reuse checked outputs, repair missing members and validate source and package in the installation transaction. | A stale publisher cannot install over a different package head. |
+
+`planOperations` orders one dependency graph and rejects missing parents, cycles, duplicate effects and unordered accesses involving a writer. Each effect key names one intended effect. `invalidated` also works on partial graphs with previously settled parents. It returns the transitive dependents of changed reads and rejected IDs. Neither routine decides the log’s fold order. Use schema-specific validation at the accepting reducer even after a successful plan.
+
+[Generic interactions](GENERIC_INTERACTIONS.md) describes the two reusable paths for portable Wasm and ordinary control-driven documents, including how to try both orders of two inputs and inspect the first disagreement.
+
 ## What runs today
 
 The desktop now publishes app assets with the page. Shared GUI windows are replicated in the Tendriller Desktop template's `domain.mjs`. Its `shared-gui.mjs` stores checkpoint data on the shared VFS and advances a guarded window head. Signed-in writers can alternate and fork. In the two-browser fixture the peers played 9 and 1, then reopened the two-move fork. Piskel's second browser observed the exact pixel drawn by the first. Two concurrent writers against the same head produced one accepted point and one rejection in the log test.
 
-This is ordered checkpoint sharing. Browser adapters still execute outside the deterministic process reducer. The WM checks the base and shape of a record. It cannot certify that an arbitrary browser submitted a legal move, a complete application heap, or a truthful action label. Each interpreter and observer defines a narrower claim. The [adapter boundaries](DESKTOP_APPS.md) matter.
+The window head serializes publications. A losing writer can propose a new point incorporating independently edited fields. Browser adapters still execute outside the deterministic process reducer. The WM checks the base and shape of a record. It cannot certify that an arbitrary browser submitted a legal move, a complete application heap, or a truthful action label. Each interpreter and observer defines a narrower claim. The [adapter boundaries](DESKTOP_APPS.md) matter.
 
 For a concrete cost comparison, each of the two slides took **11 bytes** of command JSON. The displayed save was about **12.5 KiB**. The writer still sent a checkpoint and metadata. The smaller number describes the action only. An up-to-date, visible Fifteen replica can execute the command in place and compare its observed digest. A hidden replica can restore the retained surfaces directly because browsers can suspend its animation callbacks.
 
@@ -27,7 +61,7 @@ Three useful levels of verification are available today.
 2. **Observed outcome**. A second interpreter restores a predecessor, executes an action and compares a projection. Fifteen checks the saved game representation with presentation details excluded. Qt checks its declared controls and collision status. An unobserved variable can still affect later behavior.
 3. **Process transition**. For a deterministic process, compare the state and memory roots, output, reads, staged writes, charge and receipts. See [process reducers](PROCESS_REDUCERS.md) and [verification](VERIFICATION.md). A GUI match cannot stand in for these checks.
 
-A useful fourth test would execute a few **successor actions** in disposable copies. For a puzzle, try an allowed move, undo and an illegal move. For a document, try insert, delete and save. For a terminal, inject the same input after a resize. Compare observations, outputs and effect requests at each step. Stop at the first discrepancy and retain the failing prefix. Never dispatch external work from a probe. Passing a finite probe offers additional evidence within that scope.
+Fifteen and Qt Robot Arm execute a few **successor actions** in disposable copies. One copy reaches the saved point by replaying the recorded command from its predecessor. The other opens the retained checkpoint. The journal compares each subsequent observation and checks that a rejected action leaves the observation unchanged. It shows the first discrepancy and keeps the independent checkpoint. The curated probes run only app controls inside the sandbox. Future document probes could try insert, delete and save. A terminal probe could submit the same input after a resize and compare output and effect requests.
 
 ## Choose a merge rule per object
 
@@ -41,15 +75,15 @@ A useful fourth test would execute a few **successor actions** in disposable cop
 | Terminal editor | Source buffer changes where the app exposes them | Merge document edits at the source layer. Use a single ordered input stream for an opaque terminal. | A pasted command, confirmation prompt, resize, signal and Enter are order-sensitive. |
 | Daemon | Input event ID, base checkpoint, consumed cursor and produced work | Deduplicate inputs, fence the consumer and commit state plus outbox together. | Two branches may compute the same proposed effect. Only one authorized branch may release it. |
 
-A conflict-free replicated data type (CRDT) is valuable when disconnected peers must edit the same logical object and independently merge their work. The current log already supplies an order for connected writers. Start with a simpler three-way merge for independently addressable fields. Use a CRDT where offline edits or cross-branch reconciliation justify causal metadata and tombstone retention. Do not merge arbitrary Wasm pages, PNG bytes, serialized JSON offsets or terminal escape streams.
+A conflict-free replicated data type (CRDT) is valuable when disconnected peers must edit the same logical object and independently merge their work. The room log supplies an order for connected writers. Desktop uses three-way reconciliation for independently addressable fields. Use a CRDT where offline edits or cross-branch reconciliation justify causal metadata and tombstone retention. Do not merge arbitrary Wasm pages, PNG bytes, serialized JSON offsets or terminal escape streams.
 
-### A first vertical slice for Piskel
+### How the generic checkpoint merger handles Piskel
 
 The current [adapter](../scripts/desktop-apps/art-checkpoint.mjs) serializes layers through the native project writer and includes tool selection and brush colors. That makes a faithful private recovery point. It also lets a collaborator's brush selection displace yours. Split the state into shared project data, local editing preferences and ephemeral peer cursors.
 
 Assign durable frame and layer IDs when a project enters the room. Keep those IDs through reorder and undo. On pen release, compare only touched tiles against the predecessor and produce runs of changed pixels. Keep exact before-values for conditional undo. A brush drag can send replaceable preview points. Seal one author operation on release. Pin the canvas size and coordinate system. Treat resizing, layer deletion and compositing changes as dependencies.
 
-For a first merge implementation, compare base, proposed and current values at each touched pixel. Accept when current equals base, coalesce when proposed equals current, and retain a conflict otherwise. A stale writer should get **Keep my version as a fork** with the original bytes intact. Today the stale save is rejected and uncommitted changes can be lost. That recovery UI is the first change I would ship.
+The first Piskel merge compares the ancestor, proposed and current values at each changed pixel. It accepts a change when the current pixel equals the ancestor, coalesces identical values and keeps a separate version when they differ. Desktop stages the exact proposed checkpoint in IndexedDB before the shared submit. A losing writer can open it in **Apps → Resume**, or use **Merge into shared** once overlapping work is resolved. This slice covers a single layer and frame with unchanged dimensions. Attaching durable identities to ordered layers and frames would extend that scope.
 
 For a disconnected implementation, attach an author counter and causal context to changes. Keep concurrent values until a later edit observes and resolves them. Use a stable byte ordering for display tie-breaks. Test duplicate, reordered and partitioned delivery, causal undo, concurrent deletion, stale reconnect after compaction and import of an old project with missing IDs. Compare logical document roots after convergence. Compare pixels separately on a fixed renderer.
 
@@ -63,50 +97,44 @@ On public logs the Node and Worker WebSocket services filter full device address
 
 ## Provisional input and cascades
 
-Tendriller's `docs/tutorial/shared/helpers/provisional-proc.mjs` compacts pending process input, sends replaceable signals, previews through `local-sandbox.mjs` and promotes a batch to a durable operation. The GUI checkpoint adapter has its own settle-and-save path. It does not yet broadcast each in-progress gesture through that controller.
+Tendriller separates live previews, prepared attempts, signed operations and settlement. A preview is disposable. The process outbox records the exact submission before handing it to the session. After the session stores it, a reference suffices. On reopening the same tab it checks the original operation before deciding whether delivery can resume. A missing receipt is uncertainty. A known rejection blocks unsent descendants. Signed descendants are observed independently.
 
-A provisional revision needs the author, batch ID, revision, process incarnation, branch, predecessor checkpoint and operation schema. A newer revision supersedes an older one in the same batch. A terminal message must dominate delayed previews. The revised controller remembers completed batches for a bounded signal lifetime, rechecks the full preview signature before painting, and drains a deadline that expired during another commit. This is bounded duplicate suppression. A reconnect still needs a durable head.
-
-A cascade should preserve dependencies. For example, an edit can produce a source revision, which starts a render, which can publish a model, which may trigger an external notification. Render in a disposable worker immediately. Publish only if the source revision and settings still match. Retire superseded workers. Give the notification its own settled outbox entry. A failed render should leave the source edit intact and the previous model visibly labeled.
-
-Two more places to tighten the controller are worth measuring.
-
-- The conflict helper probes individual operations with a step after each. The surviving operations can be submitted with a step only at the end. Intermediate reads, output, fuel and wakeups can differ. Simulate the exact final batch with the same predecessor and operation identity before accepting partial recovery. Require explicit permission from the app to split a group.
-- An acknowledged refusal can allow a new rebase. A timeout can hide a successful commit. Persist the original operation ID, payload digest and author time until settlement, query for the original receipt on reconnect, and let the user inspect uncertainty. The controller now stops automatic rebasing on ambiguous shared failures. A durable pending-operation journal remains future work.
+`operationStatus` reports unknown, pending, provisional, accepted, rejected, conflicted or excluded. Stored and retained are independent facts. A paused subscription must observe intervening settlement when it resumes, even if nobody else types. Chronolog uses the same cancellation-safe observer for log, native and attached sessions. The OS and Tendriller re-export the planning functions from the pinned peer-session package.
 
 ## Terminals
 
-A raw terminal has three different streams. Local echo is speculative. Process input is ordered. The screen is derived from bytes, dimensions, terminal modes and parser state. A screen diff can help the UI seek. Replaying a screen cannot restore an editor, open file or pending prompt.
+The terminal screen is an observation. Process identity also includes the incarnation, step, checkpoint and state roots. Pi groups an editable prompt through Enter. Ctrl+C discards a pending prompt, or interrupts the process when there is no draft. Raw programs receive ordered bursts. An explicit submission ID, author time and topic assumptions follow the exact batch from simulation through commit. If the guest stages files, the second simulation includes the drive update in the same fact. Kilo’s save test compares RAM, checkpoint, fuel and file contents on executing and trusting replicas.
 
-For a shared shell, let everyone draft locally and submit complete commands against a prompt identity. Bind the execution to process incarnation, cwd, environment revision, input roots and a request ID. For a full-screen editor, send bracketed paste, IME composition and escape sequences as indivisible groups. Offer explicit control handoff, with a visible holder and expiry. Distinguish the shared PTY geometry from local viewport scale. Keep passive viewers from generating resize traffic.
-
-The revised controller prevents partial recovery from running a suffix after terminal input was refused. It still needs app-specific grouping for complex sequences. Never log masked input as a convenience for history. A command summary can retain the executable, exit code, changed paths and duration while omitting private arguments and input. Prefer a structured application event over guessing from ANSI output.
+This does not infer a shell language from ANSI escape sequences. Unsigned keystrokes remain local. An outbox in tab storage cannot recover a lost device. A process topic assumption can cause a conservative refusal after unrelated process activity.
 
 ## Services and effects
 
-The [driver](../packages/wasm-os/src/proc-tree.mjs) already selects runnable processes, waits for deadlines, skips HTTP waits and uses continuation fences. Its watch digests are in memory. A refused enqueue now leaves a change due on the next scan. A restart can still establish a fresh baseline and miss offline changes. A lost reply still needs reconciliation. A directory listing may also omit the content changes a subscriber cares about.
+The [driver](../packages/wasm-os/src/proc-tree.mjs) samples the watched query and compares its digest with the cursor retained by the [process reducer](../packages/wasm-os/src/proc-tree-topic.mjs). A matching cursor is idle. Two drivers racing the same previous sequence can advance it only once. The accepted update queues the wake atomically. A cursor tracks changes visible in that query. Changes between samples can coalesce. An audit stream needs an append-only event source.
 
-For an indexer watching a shared folder, store a durable cursor over the relevant tree root. On wake, compare the last consumed root to the current root and derive changed files. Derive a stable event identity from the watch ID, previous cursor and next version. Advance the cursor in the same accepted operation as the index writes. On duplicate delivery return the prior receipt. A directory refresh can coalesce to the latest root. An audit stream must retain every event. Keep idle services asleep.
+The [HTTP gateway](../packages/wasm-os/src/http.mjs) dispatches authorized external requests. Shared Pi uses a claim keyed to its live request, process and incarnation. A settled claim precedes inference. The dispatching browser journals an observed response before delivering it with the same claim. A lost delivery can reuse that response. Another browser cannot complete the claim and a fork cannot inherit dispatch authority. Replay consumes the logged result. A crash during an external call can leave the outcome unknown. Keep it visible and require explicit recovery unless the provider guarantees idempotence.
 
-The [HTTP gateway](../packages/wasm-os/src/http.mjs) provides a useful pattern. It checks settled state, elects a dispatch winner for writes, uses an effect ID for idempotency, and records signed response evidence. An uncertain write requires reconciliation. The desktop's virtual LLM path in `process-views.mjs` has a per-tab set of handled request IDs. Two interacting tabs can still each run inference. A local materialization can precede final settlement.
+## Builds and environments
 
-Move shared virtual inference to an outbox keyed by branch, incarnation, input operation and effect index. Record the request digest, model revision, parameters, authorization, result bytes or content reference and receipt. During replay, consume the prior result. For a fresh experiment, fork and request new inference explicitly. Cancelled or stale workers must be unable to publish results or authorize follow-on effects. For a remote sink without transactional deduplication, surface **outcome unknown** after a lost reply. No local algorithm can guarantee exactly one external effect in that case.
+Build Studio hashes the recipe including the source, compiler and validator references. WAT and conservative single-file C builds can reuse a retained compiler receipt after rereading the raw bytes, comparing the digest and checking the executable ABI. C with possible external preprocessing dependencies takes the compiler path. A changed or missing derived file is repaired independently. The final sandbox command hashes the current source and the ordered package chunks. The window manager checks those results, tool references, artifact and package predecessor together. An obsolete install can leave reusable staged files. It cannot change the launcher.
 
-## Shipping order and measurements
+Native publishers have four bounded request slots keyed by package. Different packages can progress independently. Each result names the immutable source request and package predecessor. A trusted publisher’s receipt identifies the publisher and compiler. It makes no claim to a metered guest execution. Multi-file build systems still need a complete dependency capture before sharing intermediate compilation results.
 
-1. Preserve a losing GUI edit as a fork candidate. Add a visible pending, settled, refused or unknown outcome to each interaction. Exercise offline reload and a concurrent writer.
-2. Separate Piskel document state from local controls. Demonstrate two simultaneous disjoint strokes, a same-pixel conflict and author-scoped undo. Compare against the current whole-project save.
-3. Fence shared inference before dispatch. Fault-inject a disconnect immediately before and after the provider call. Verify a historical replay performs zero calls.
-4. Implement prompt-scoped input, durable watch cursors and exact-batch simulation. Compare retained and restored processes, warm and cold reads, and trusting and executing replicas.
+`mergeLocks` reconciles whole package records by mount. Policy, migrations, daemon grants and other settings move as a unit. Resolve every conflict before calling `applyEnv`. The returned diff names one guarded operation across OS, drive, database and process updates. Installation requires a finalized receipt. Retrying an interrupted session starts with the original operation ID.
 
-Report median and p95 input-to-paint, peer preview latency, durable acknowledgement latency, cold reopen time, bytes per accepted interaction including checkpoints, stale edit rate, rollback count and duplicate external dispatches. Benchmark two active writers under delayed, reordered and missing signals. Keep a fixed build and input trace. A fast local echo can otherwise hide a slow commit or an incorrect replay.
+## Further verification
+
+[Verification evidence](DESKTOP_APPS_VERIFICATION.md#operation-planning-reconciliation-and-settlement) covers the downstream fixtures and upstream controls. When upgrading an existing deployment, provision the OS process reducer and window manager together in the same domain. Refreshing the page alone leaves the previous reducer bound to the existing log. Keep old histories with their pinned interpreter for replay.
+
+
+Keep measuring input-to-paint and settlement separately, along with transferred bytes including checkpoints, cold restore time, conflict frequency and work reused. Extend the pixel adapter only when stable layer and frame identities survive reordering. Broader probes require effect-free adapters and explicit observations of outputs, reads, writes, effects, fuel and receipts. A passing prefix is evidence about that prefix alone.
 
 ## Architectural review and migration
 
-The Desktop spans two repositories. The OS owns process scheduling, execution and effects. The Tendriller kit owns live transport and app-independent input and replay. The Desktop template chooses apps, hosts windows and maps published assets into isolated runtimes. Upstream code and adapter-specific assumptions stay with the adapter.
+The Desktop spans three repositories. Chronolog owns signed history, admission, operation planning and settlement. The OS owns process scheduling, execution and effects. The Tendriller kit owns live transport and app-independent input and replay. The Desktop template chooses apps, hosts windows and maps published assets into isolated runtimes. Upstream code and adapter-specific assumptions stay with the adapter.
 
 | Earlier shortcut | Change | Test of the boundary |
 | --- | --- | --- |
+| Separate process and window submissions | One signed operation for launch, fork or promotion in the OS domain | A denied fork leaves no child process and no new window. |
 | Visitor-side HTTP catalog | Statically declared, integrity-checked page assets | A new browser needs only the published page. |
 | Local saves as the only authority | Shared storage with a conditional head and independent private storage | Two writers race and a cold reader sees the winner. |
 | A puzzle-specific rule in the WM | Validate generic record bounds and a declared app catalog. Keep tile limits in the puzzle adapter. | A new app needs no new reducer command. |

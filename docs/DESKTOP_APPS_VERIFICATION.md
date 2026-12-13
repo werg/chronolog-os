@@ -1,5 +1,208 @@
 # Desktop applications verification · draft
 
+## Desktop peer integration · local draft · December 12, 2026
+
+### Behavior and invariants
+
+The browser tests in Tendriller run against packed artifacts on loopback. Signed participants in separate Chromium contexts open one page with distinct keys. A live stroke must reach the other browser while its pointer is held. Opting out of previews must leave durable updates intact. Reopening must preserve the transcript, files and game turns without duplicate execution. The guest policy for a newly launched shared process follows admission to the process topic. A promoted private process with writer-only controls must continue to reject guest input.
+
+These changes affect the desktop, input scheduling, spawn options and fetch policy. They leave the OS reducer, model state space, reads, writes, outputs, fuel and receipt format for identical submissions unchanged. An ephemeral preview never authorizes a transition. A delayed receipt is checked by its existing operation ID. The peer harness and regression tests live in Tendriller, with no new OS test files or shipping pin updates.
+
+### Verification evidence
+
+Run from Tendriller on Node 24 with the pinned session and Chromium.
+
+```sh
+npm run build:artifacts
+npm run check:boundaries
+npm run check:bootstrap
+node --test --test-concurrency=1 scripts/test/{desktop-domain,gui-runtime,provisional-process,canvas-view,boot-fetch,page-build-preload}.test.mjs
+```
+
+All three build and boundary checks passed. The six regression files passed 86 tests with no skips. The desktop peer runner records TAP logs and a result table under `test-results/desktop-peers-*`. See Tendriller’s `docs/DESKTOP_PEERS.md` for the individual scenarios.
+
+Nine scenarios passed across separate local runs during the fixes. Each runner invocation used its own evidence directory. The direct case failed before the handoff fix when a second drawing was rejected at settlement. Removing the preview’s saved base from the terminal revision in a Node loader mutation triggered the assertion about signing against the pre-preview checkpoint.
+
+```sh
+npm run test:desktop-peers -- shell pi
+npm run test:desktop-peers -- calc
+npm run test:desktop-peers -- piskel
+npm run test:desktop-peers -- life
+npm run test:desktop-peers -- layout startup nethack
+npm run test:desktop-peers -- startup
+npm run test:desktop-peers -- direct
+```
+
+The direct test observed native WebRTC sends before pointer release, checked two saved strokes and compared their pixels after reload. It also checked the terminal calculation and the Data Explorer row count. The other runs checked a single file append after shell handoff, Calc CSV contents from the second replica, Piskel conflict recovery, Life after reconnect, NetHack turn history and private puzzle recovery when configuration was unavailable. Pi used the demo responder.
+
+### Remaining verification
+
+No public deployment, cross-network connectivity test, remote CI run or alternative upstream build is claimed here. The earlier full OS portable run exhausted memory. This desktop work changes no Rust code.
+
+## Desktop startup · publication 63 · December 12, 2026
+
+### Behavior and invariants
+
+Private apps can run while the machine opens. A returning visitor sees a bounded index of window types. The first verified view replaces it. Shared launches wait for that view. No OS reducer, fuel charge, read or write set, output or receipt changed. Fetch order and cache hits must leave the same authenticated state. Public checkpoint bundles prioritize executable dependencies within a 2 MiB payload allowance. A large machine still needs external content.
+
+### Verification evidence
+
+Run from Tendriller with Node 24 and Chromium. Each command ran three times. The local fixture serves the compressed publication with 40 Mbps throughput and 30 ms latency. It excludes the host and shared log. The live test uses the actual network. Each run opens a fresh context and a second tab, opens a prepared private Fifteen board and checks that reshuffling advances history from 1/1 to 2/2.
+
+```sh
+node scripts/bench/desktop-startup.mjs ../agent/pages/chronolog-os-demo/dist
+node scripts/bench/desktop-startup.mjs https://chronolog-os-demo-f4fg.tendriller.site/
+```
+
+| Milestone in milliseconds | Budget | Fixture runs | Live runs |
+| --- | ---: | --- | --- |
+| Desktop frame | <500 | 196, 193, 217 | 4425, 651, 692 |
+| Private controls | <2000 | 190, 176, 207 | 4419, 645, 684 |
+| Private controls on return | <300 | 166, 128, 122 | 136, 222, 262 |
+| Prepared Fifteen, slower of the two launches | <100 | 10, 13, 14 | 13, 8, 10 |
+| First verified room | measured separately | unavailable | 107957, 11676, 3428 |
+| Verified room on return | measured separately | unavailable | 5149, 1028, 1110 |
+
+All three live budget checks exited 1. Frame timing uses the second animation frame after the page module starts. Controls may register earlier. The launch timer starts on click. Cold preparation completed 989–6824 ms after navigation on the live page. A separate Chromium trace with service workers blocked counted 24 distinct module URLs and 26 repeat requests through room readiness, down from 77 and 101 on publication 62. These counts include multiple execution contexts and do not measure bytes transferred.
+
+Two fresh live contexts with service workers blocked restored the shell by 4.8 s. The second showed the existing directory listing including `vendor`. In a private terminal on the first, Python returned 43 for `6 * 7 + 1` in 3.5 s, then printed `value 42` from a multiline script in 0.5 s and exited. Both browsers logged a focus permission warning during startup.
+
+| Variant | Evidence |
+| --- | --- |
+| Package integrity and portable tests | Agent `sha256sum --check SHA256SUMS` passed. Earlier OS Node 24 `npm ci --ignore-scripts` passed. `npm test` reached the portable run after inventory and models, then ran out of memory. |
+| Models, mutations and architecture variants | OS changes here are documentation only. No OS transitions, guards, charges, cancellation, Rust, CPU, SQL or drive semantics changed. |
+| Handoff and unavailable room | Tendriller `npm run build:artifacts` and `DESKTOP_STARTUP=1 DESKTOP_E2E_PORT=8806 node --test scripts/test/browser/desktop-wm-e2e.test.mjs` passed. The same private frame survived handoff, the queued launch ran once and a permanent configuration failure left private editing available. |
+| Cache, packaging and GUI | Tendriller `node --test --test-concurrency=1 scripts/test/{desktop-domain,gui-runtime,boot-fetch,page-build-preload}.test.mjs` passed 59/59. |
+| Chronolog revisions | Isolated f5c6b618 comparison with the session patches passed `pnpm typecheck` and `pnpm exec vitest run packages/peer-session/src/{log-checkpoint,content-fetch,wasi-proc-v3-e2e}.test.ts packages/verify/src/page-log-declared-content.property.test.ts --maxWorkers=1` (34/34). The live build uses a compatibility export with checkpoint patches based on 1f8d9175. The ordinary agent pin alone does not reproduce that export. |
+
+### Remaining verification
+
+The public host still runs the earlier protocol. Edge cache and offline runtime changes await a coordinated host release. Cold desktop and shared readiness still need work. Full OS portable qualification remains open. Separate wider browser checks encountered a pending canvas receipt and a private publication assertion expecting a CAS reference instead of a tree reference.
+
+## Private execution and first use · December 12, 2026
+
+A fresh Chromium guest opened the [Desktop demo](https://chronolog-os-demo-f4fg.tendriller.site/), selected the private Python shell, and evaluated `6 * 7 + 1`. Both versions returned 43. A second script printed `value 42` and exited to the shell. These observations are separate runs on a variable connection.
+
+| Measurement | Publication 59 | Publication 60 |
+| --- | ---: | ---: |
+| Content requests before the expression | 25 | 25 |
+| Content requests from first expression through exit | 127 | 8 |
+| Compressed content bytes in that interval | 3,451,644 | 3,448,792 |
+| First result | 8.6 s | 4.5 s |
+| Second script | 0.5 s | 0.5 s |
+| Time to prompt including page load | 7.4 s | 32.9 s |
+
+The request count measures the change most directly. The second run spent about 15 seconds waiting for the initial publication assets. Neither timing is a service guarantee. NetHack and Vector documents were fetched in the first run and absent in the second. Run `node scripts/bench/desktop.mjs https://chronolog-os-demo-f4fg.tendriller.site/` in Tendriller for a fresh guest probe with two isolated expressions.
+
+Chronolog batches sibling nodes already identified by a public index. A scratchpad fills only its own overlay. The regression compares cold and warm outcomes on 28 leaves, checks the sum of 378, checks that the parent remains cold, and simulates a failed batch. It requires two batches of 24 and four nodes for a successful scan. An unavailable neighbour must not prevent a required read. No OS transitions, fuel rules, receipt formats or shipping pins changed.
+
+In the upstream comparison checkout, `pnpm typecheck` and the following 33 tests passed. The compatible publication checkout passed type checking, targeted lint and the 29 peer-session tests. The draft's full portable suite limitation below still applies.
+
+```sh
+pnpm exec vitest run packages/peer-session/src/{log-checkpoint,content-fetch,wasi-proc-v3-e2e}.test.ts packages/verify/src/page-log-declared-content.property.test.ts --maxWorkers=1
+```
+
+### Slow connections and shared saves
+
+In a second v60 guest probe the prompt took 74.6 seconds, the first answer took 14.9 seconds with eight reads, and the next answer took 81 ms with zero reads. One earlier attempt timed out waiting for an unrelated TUI launcher to enable. The benchmark now waits directly for the private Python launcher. Two independent fresh contexts opened the shared shell at 32.7 and 120.5 seconds, respectively. The second showed the existing listing while the first ran the private Python script. A separate request for the compressed page module took 15.0 seconds for 1,476,065 bytes, including 5.0 seconds of TLS setup. Cold start on this connection remains slow.
+
+The packed split-domain dungeon test timed out on turn two and then turn three with pending receipts. A recoverable GUI save now reports a slow receipt after eight seconds and keeps waiting for the same operation for up to 45 seconds. The recovery copy survives rejection or timeout. In Tendriller, `node --test scripts/test/gui-runtime.test.mjs` passed 18 tests including a delayed receipt, single submission, rejected receipt and interruption. The packed dungeon command below then passed. Two players exchanged turns and a narrow reload left the NetHack tab unmounted with no document request until selection. It restored turn three. The packed run used the default worker RPC timeout. The final unit run also checked an explicit RPC timeout one second beyond the UI deadline.
+
+Publication 61 includes the receipt change. The final guest benchmark measured 29.25 seconds to the prompt, 11.85 seconds and eight content reads for 43, then 85 ms and zero reads for 42. The corresponding v59 launcher probe measured 22.41 seconds, 24.42 seconds with 127 reads, and 82 ms with zero reads. Only configuration JSON loaded at startup on v61. The compatible browser export includes the patched peer session. A rebuild with the unmodified workspace pin alone would lose the read batching changes.
+
+## Shared shells and idle-turn saves · December 12, 2026
+
+### Behavior and invariants
+
+A shared shell retains a bounded projection of each accepted OS result. The stream belongs to one window incarnation. Receiving a transcript must never execute a command. An operation that started in a stale directory must leave the drive and transcript unchanged. When the drive and window manager belong to different log domains, a GUI save waits for the file chunks to settle before advancing the window pointer. A failed pointer update may leave unreferenced chunks. Restoring a point checks the build, length and digest.
+
+### Verification evidence
+
+Run these commands in Tendriller on Node 24 after building its packed engine and tools.
+
+```sh
+TENDRILLER_TOPIC_AFFINITY_BROWSER=1 node --test --test-concurrency=1 scripts/test/{os-bridge-and-view,desktop-domain,page-build-preload,frontend-helpers}.test.mjs
+node --test --test-name-pattern='two browsers share a dungeon' scripts/test/browser/gui-runtime.test.mjs
+DESKTOP_SHELL=1 DESKTOP_E2E_PORT=8974 node --test scripts/test/browser/desktop-wm-e2e.test.mjs
+DESKTOP_DUNGEON=1 DESKTOP_TEST_SESSION="$candidate" DESKTOP_E2E_PORT=8974 node --test scripts/test/browser/desktop-wm-e2e.test.mjs
+```
+
+The first command passed 90 tests. The browser fixture used the real NetHack document and a test save store. In the packed shell test, two users saw the same Python result, working directory and append. Reopening retained one copy of the append.
+
+For the dungeon test, set `candidate` to an absolute path to the peer-session archive produced with `node tools/package-peer-session.mjs --allow-dirty` in a comparison checkout of Chronolog at `a070a4d6` with the pending-receipt timer fix. The clean base timed out waiting for turn one. A diagnostic run found a locally accepted 13,027-byte save with no pending transmission and no final receipt. With the candidate, two signed-in browsers advanced the same dungeon through three turns and reloaded at turn three. In Chronolog, `pnpm exec vitest run packages/peer-session/src/log-application.test.ts --maxWorkers=1` passed 44 tests, including a quiet stream with a delayed watermark.
+
+| Variant | Evidence |
+| --- | --- |
+| Inventory, package integrity and portable tests | Node 24, isolated copy, `npm ci --ignore-scripts` and `npm test`. Inventory, nine pins and package checks passed. Both portable runs hit the test group memory limit, first at 3.5 GB and then at 6 GB. The mutation stage did not run. |
+| Bounded models and negative controls | All seven OS model checks passed. This change schedules a receipt check and projects existing OS results. It adds no OS transition, fuel charge, read or write rule. |
+| Source mutations | No OS implementation guards changed. The new Chronolog test for a 500 ms watermark lag aborted before the timer fix and passed afterward. |
+| Reentry, stale workers and retries | The packed shell retained exactly one append. The split-save regression refuses an ambiguous transport retry. No worker reentry rules changed. |
+| SQL, drive updates, chaos and restart | The drive replay, stale save and cold reopen cases passed in Tendriller. The six focused Chronolog suites covering checkpoints, content, chaos, bridge and assumptions passed 55 tests with one worker. A separate `npm run test:chaos` passed five OS tests including seeds 7 and 31. |
+| Rust, native engines, WASI and Linux | No native implementation changes. No new native equivalence claim. |
+| Python and independent builds | The packaged RustPython interpreter evaluated an expression in a private browser and the packed shared shell. The isolated `node --test --test-name-pattern='python3 -i interactive' tests/interactive-apps.test.mjs` passed. The prompt runs a fresh interpreter per submission. Persistent Python continuation work remains outside this result. |
+| Vendored and upstream Chronolog | The OS pin remains `1f8d9175`. Publications 58 and 59 use the compatible checkpoint changes on that base. The newer notary comparison ran separately. |
+
+### Remaining verification
+
+Two fresh browsers on publication 58 received both `ls` and `ls -l`. One had an HTTP/2 ping failure and took 104 seconds to reach the shell. On publication 59 two clean browser contexts reached the shell in 27.1 and 27.9 seconds. The shared transcript contained both listings from the previous publication. Private Python returned 43 in 15.1 seconds and a second, multiline submission printed `value 42` in 0.5 seconds. These are individual samples. The page and worker each load one module. The public room’s dungeon was left untouched. A separate local test of the published runtime restored three split-domain saves including a multi-chunk save. No full upstream verification or release pin update is claimed.
+
+## Desktop terminal layout
+
+The browser projects Pi’s saved transcript onto the available rows. A spectator can resize the pane without changing the saved frame. Editor cursors retain their grid positions. This change lives in the Tendriller terminal widget. OS transitions, state, stdout, reads, writes, fuel and receipts are unchanged for the same guest inputs.
+
+In Tendriller on Node 24, `node --test --test-name-pattern='a shared transcript' scripts/test/browser/gui-runtime.test.mjs` reproduced a cursor on row 17 of 32 and then eight pixels of overflow at both edges. The corrected test passed across tall, short and narrow panes, a light theme, a fixed-grid editor and a shell split cancelled during resize. The test checks both the xterm buffer and the visible screen bounds.
+
+After `npm run build:artifacts`, `DESKTOP_PI=1 DESKTOP_E2E_PORT=8974 node --test scripts/test/browser/desktop-wm-e2e.test.mjs` passed. The owner opened the pairing guide and launched Pi. Chromium checked the bottom row and screen bounds. The demo responder wrote a file and a second session saw its name in the shared transcript. No external model or paired chat client was exercised.
+
+The 36 frontend, effect and provisional-process tests passed. All nine cases in `scripts/test/browser/gui-runtime.test.mjs` passed across runs. An earlier NetHack observation mismatch passed on retry. The combined rerun was interrupted, and three cases needed the build’s missing local kit symlink restored before rerunning.
+
+## Ordered retries in Desktop
+
+The author can choose to submit one new input after a definitive stale refusal. A retry runs on a different state, so its output, reads, writes and fuel can differ from the original prediction. Replicas must agree on the accepted operation at its actual parent. A retry does not establish that the operations commute. The Desktop client selects an existing transition. No OS reducer, receipt, effect dispatch, bounded model, Rust code or OS test inventory changed for this preference.
+
+On Node 24 in Tendriller, `node --test --test-concurrency=2 scripts/test/{desktop-domain,gui-runtime,provisional-process,frontend-helpers,provider-runtime,simulation-runtime}.test.mjs` passed 89 tests. The retry cases cover private and demo defaults, conflicting edits, lost replies, a second race, changed execution authority and a missing ancestor.
+
+`DESKTOP_PACKAGE=$PWD/../chronolog-os/examples/portable/mandelbrot.json DESKTOP_E2E_PORT=8995 node --test scripts/test/browser/desktop-wm-e2e.test.mjs` passed. Two Chromium sessions matched the known zoom digest after a concurrent reset in high trust. Switching to strict held the conflicting operation for a fork. The test also verified independent replay and reopening. The local fixture honors server-requested backoff during setup.
+
+`node --test scripts/test/browser/gui-runtime.test.mjs` passed all eight cases on a full rerun, including same-cursor insertions and a stale Net click. Piskel and Qt had failed under memory pressure and also passed a targeted rerun.
+
+The rendered demo preview and GitHub use the same teal icon and hero bytes. Production verification remains blocked by the free-tier Durable Objects write limit.
+
+## Replayable processes and the Desktop evidence panel
+
+### Behavior and invariants
+
+A trial can observe two orders of an input pair from independent restores. The original trace must reproduce supplied SHA-256 observations. The live process, checkpoint, files, effect journal, signed output, read and write sets, fuel and receipt remain unchanged by the experiment. An optional, separate signed window manager update carries the bounded observation. It has no authority over the process. A failing restore, cancellation, external effect or exhausted budget cannot count as agreement. A matched application projection can omit hidden state. [Coverage by surface](GENERIC_INTERACTIONS.md#what-the-desktop-learns-from-other-processes) describes those limits.
+
+### Verification evidence
+
+| Variant | Local evidence on Node 24.23.0 |
+| --- | --- |
+| Inventory, package integrity and portable tests | In isolated working copies, `npm ci --ignore-scripts && npm test` passed over OS `3ed2b51` with 191 portable tests and over `805c4a5` with 197. A concurrent dependency installation interrupted two tests in the original checkout. Their reruns and both isolated suites passed. |
+| Models and negative controls | All seven bounded models and their negative controls passed. Experiments consume disposable projections. The guest transition system, public continuation fences and effect delivery states have no additional transitions. |
+| Source mutations | The two full gates caught 84 and 90 mutations respectively. The eight replay additions check build identity, recorded digests, rest, effect absence, aggregate cost, cancellation, class range and result flags with designated assertions. |
+| Reentry and recovery | The Kilo comparison reproduced a different result for reversed letters, refused a file save and left no child or file. The native journal recovered after reopening with exactly one dispatch. The virtual request test lost the completion response, retried the same ID and rejected altered receipt fields. Wake tests exercised stale incarnation and staged topic writes. |
+| Atomic SQL, drive, VFS and restart | Both full gates passed the SQL and drive assertions and five chaos tests including seeds 7 and 31 and the lost reply restart. |
+| Rust, ARM64, RISC-V, WASI and Linux | No Rust, CPU, guest ABI or boot code changed for replay. No separate Rust or machine workflow was run for this change. |
+| Python, native engines and independent builds | No changes to these backends. No independent engine equivalence or reproducible toolchain claim. NetHack used the pinned upstream archives with checksum verification. |
+| Vendored and upstream | The full gates verified nine packages at `55c44bb1`. The prototype, tests and Desktop changes share the same OS interaction source. The separate upstream pin change is tracked below. |
+
+Tendriller over `ea635783` passed `npm run build:artifacts`, `npm run check:boundaries`, `npm run typecheck`, `npm run programs:check`, `npm run contract:check`, `npm run check:bootstrap`, 18 tests in `node --test scripts/test/session-pin.test.mjs` and 125 in `TENDRILLER_TOPIC_AFFINITY_BROWSER=1 node --test --test-concurrency=2 scripts/test/{desktop-domain,os-bridge-and-view,provisional-process,gui-runtime,provider-runtime,simulation-runtime,frontend-helpers,effect-runtime,native-rust}.test.mjs`.
+
+The packed Chromium run `DESKTOP_COOP=1 DESKTOP_E2E_PORT=8993 node --test scripts/test/browser/desktop-wm-e2e.test.mjs` initially timed out closing a canvas during receipt finality and then a terminal during automatic resize. The implementation now waits briefly on the original operation and takes draft controls out of the terminal layout. Both subsequent runs passed live canvas, terminal and view updates, distinct game seats, paused comparisons, replay and disconnect. Fingerprints were `9d3c5bfe71a7c45d` at tick 189 and `2d130bb2d0ceae9a` at tick 190 in separate matches. The latter run also required the second browser to see the room observation.
+
+A staged, offline install of the packed dependencies with `npm ci --ignore-scripts --offline --no-audit` and `buildWorkspacePage` with the prepared demo context built the chronolog-os-demo bundle. The NetHack asset matched the source package byte for byte. No hosted reducer upgrade or publication was performed.
+
+After the concurrent upstream change to `1f8d9175`, an isolated OS checkout over `c43f92a` passed `npm ci --ignore-scripts`, `npm run chronolog:check` and all 26 tests in `node scripts/test-strict.mjs tests/interaction.test.mjs tests/desktop-apps.test.mjs tests/interactive-apps.test.mjs`. Tendriller over `f6e8a50f` passed the 18 session pin checks and all 66 tests in `node --test --test-concurrency=2 scripts/test/{desktop-domain,provisional-process,gui-runtime,effect-runtime,provider-runtime,simulation-runtime}.test.mjs`. The two installed interaction sources compared byte for byte. The full OS and co-op runs above used the previous pin.
+
+All six tests in `node --test scripts/test/browser/gui-runtime.test.mjs` passed. The expanded fixture verified initial saves in fresh frames for 40 distinct bundled puzzle titles and checked both input orders in Net, Qt Robot Arm and NetHack. It also checked that NetHack refused an unsupported prompt and retained the recorded commands through native saves. The other cases exercised Piskel and a previously unknown text application. No exhaustive coverage of every puzzle gesture is implied.
+
+### Remaining verification for replayable processes
+
+The example runs cover selected interaction sequences. The service wake test uses a simulated scheduler fixture. Production load, independent machine workflows and public deployment remain unverified.
+
+---
+
 ## Behavior and invariants
 
 Tested with the uncommitted changes over Chronolog OS `12b888a` and the working Desktop template in Tendriller over `5fe0f005`. The page ships app assets. Browsers run the apps and publish checkpoints against an expected head. The scanout reader takes bytes from a device snapshot and copies the completed pixels. Presenting, dropping or revisiting a frame cannot change the source snapshot, RAM, logical output, read or write sets, receipts or fuel. Shared saves survive across browsers. Private histories stay on this device. Restoring a puzzle should preserve its executable state and drawing surfaces. Project saves and input replay follow the boundaries documented in [Desktop apps](DESKTOP_APPS.md).
@@ -48,6 +251,114 @@ Draft, Node 24.23.0. This addition changes documentation in Chronolog OS. The im
 - In Tendriller, `npm run build:artifacts` and `npm run check:boundaries` passed. `node --test --test-concurrency=2 scripts/test/{connect-agent,room-chat}.test.mjs tools/cli/test/{args,mcp-stdio,room-mcp}.test.mjs runtime/test/{chat-modal-session,group-chat}.test.mjs` passed 42 tests, including browser pairing with the packed CLI. Three focused Playwright checks in `utility-layout.spec.ts` passed for the Agents & MCP dialog and role controls.
 - `npm run test:server -- server/test/cloud-agent.public.test.ts server/test/billing.public.test.ts` passed 16 tests with simulated inference. No provider credits were spent. Live inference, production migration and rollout remain unverified.
 - With `TENDRIL_SANDBOX_WASM_DIR` pointing to the OS tools artifacts, `DESKTOP_CHAT=1 node scripts/test/browser/desktop-wm-e2e.test.mjs` passed in 121 seconds. Two signed-in Chromium contexts exchanged messages, replies, a reaction and a reviewed file. A prior check reported an unexpected successful second save because the browser wait accepted a pending promise. The regression now polls the resolved file contents. The second participant observed `print(42)`, then `print(43)`, and a stale save was refused. Both copies retained the edit. The test also opened the Codex setup instructions and confirmed that reload did not repeat the simulated inference.
+
+The threads and pings follow-up passed the same focused command with 46 tests, all three layout checks, `npm run build:artifacts`, `npm run check:boundaries` and `node_modules/.bin/tsc -p runtime/tsconfig.json`. The initial loading regression received an empty batch before history arrived. The provider now waits for its first snapshot. The final two-browser run passed in 166 seconds. It checked jumping to a ping, isolating replies, two automatically addressed follow-ups, returning to ordinary conversation with no additional inference, and zero revived pings on reload. The local MCP test covered a cancelled listener and delivery to a waiting listener. No OS transitions changed.
+
+### Workers AI trial rollout
+
+On 2026-12-12, Wrangler applied D1 migration 0030 to staging and production. The isolated local release snapshot built with Node 24 and `npm run build:artifacts`. The server and runtime type checks and 27 tests in the cloud agent, billing and agents public suites passed. A live Cloudflare API call to Qwen2.5 Coder 32B returned a valid JSON proposal for hello.py. The request used a synthetic prompt with no room content.
+
+Both environments retained runtime `8043cb1c9ebdde28ea216e40eb7ad41c05ff9aaad96f374478411e3ea9afd0fb` and passed `node scripts/check-deployment.mjs <origin> --assistant`. Staging Worker version `728951c2-8fda-4835-bb3c-c44d3748426b` has no enabled rooms. Production Worker version `9585503b-4248-4c45-bbc0-59dba836ecb2` enables the trial on `f4fgaba2nzk2`. The local CLI ran `page publish chronolog-os-demo` and returned served tree `cas:sha256-d2b1baee944112ab84388be3fc3bd99ddeac41bb6c401453bb814a809b0fa1ab`. The live page module matched the local build by SHA-256. A fresh Chromium session opened the room and the anonymous cloud probe correctly returned participant_required. Signed-in production chat inference remains unverified. These were direct deployments from local source, with no tagged GitHub release.
+
+### README and interactive process guide
+
+The documentation and the static Desktop example leave OS inputs, outputs, read and write sets, fuel, receipts and transition bounds unchanged. No new test files or changed guards. The two example paths switch locally using radio inputs, without submitting room operations.
+
+- In an isolated checkout of `4fafe25` with README edits, Node 24.23.0 `npm ci --ignore-scripts && npm test` passed inventory, package integrity, all six models and their negative controls, 179 portable cases, five chaos cases and 53 designated mutation checks. The change touches no Rust, CPU, guest, native, Python or pin implementations. Those separate workflows were outside this documentation check.
+- `nix --extra-experimental-features 'nix-command flakes' build .#wasi.cmark --no-write-lock-file` and `node scripts/validate-wasi-abi.mjs --verify "$(readlink -f result)"` passed. The cmark 0.31.2 derivation digest starts with `8caa502b713e365a` and the Wasm output SHA-256 starts with `9206db4bd92b0897`. This checks the package locally. It does not establish independent reproducibility.
+- Chromium exercised both illustrative paths at 1280 and 360 pixels with light and dark styling. The content fit at both widths. The production publication reported one uploaded file and served tree `cas:sha256-0379e5bdebc8dce5bbe89ec16ca1c1f4adceef89de6160b139d7f1b771e8fd85`. The real three-move replay link matched all three board observations (11, 12 and 12 bytes of action JSON). An initial attempt to select the first move directly encountered a collapsed history panel. Opening History, selecting Slide 9 left and pressing Fork here opened the second journal in the live demo.
+
+### Automatic learning in Desktop 2
+
+**Behavior and invariants.** The executing client schedules a disposable comparison after a new committed pair. It admits a separate, signed advisory fact only for a novel observation. Sampling never changes the original window bytes, reads, writes, result, fuel or receipt. Read-only participants and other clients do no background replay. Known pairs skip automatic experiments. Closing the lane drops queued work and prevents publication of a late result. Existing signed window data keeps its v4 representation.
+
+| Variant | Evidence |
+| --- | --- |
+| Inventory, package integrity and portable tests | Node 24.23.0, `npm ci --ignore-scripts` and `npm test` passed. 189 portable tests passed with no skips. |
+| Models and negative controls | All seven bounded models passed. The new queue is host-side work over immutable checkpoints and changes no kernel transition or model bound. |
+| Mutations | All 76 detected. Four new designated assertions cover queue pressure, known results, late completion and cancelled pending work. |
+| Reentry and recovery | The headless Node provider executed three actions and a fresh reader recovered its learned pair. The packed two-browser run detected a pair before manual comparison, exchanged files, crossed two intervening inputs and recovered a held fork after reload. |
+| SQL, drive and restart | Five chaos tests passed with seeds 7 and 31. The CLI regression reproduced dropped binding policy, replacement of runtime-owned topics, and publication after reducer refusal. The corrected sync keeps declared policy, excludes reserved slots and stops on refusal. |
+| Rust, CPU, Linux, Python, independent builds and engines | The changed scheduler and adapters are JavaScript. No change to machine code, interpreter, ABI or compiler. No separate architecture, Linux, Python or independent-engine qualification. |
+| Upstream and downstream | OS `67d3623` retains nine pinned dependencies from `602338d3`. Tendriller advanced to `ea635783` with Chronolog `55c44bb1`. Its clean `npm ci --ignore-scripts` installed the intentional OS 0.7.0 archive and the source directory compared equal. |
+
+Tendriller passed `npm run build:artifacts`, `npm run check:boundaries`, `npm run typecheck`, `npm run programs:check`, `npm run contract:check`, `npm run check:bootstrap`, 18 session pin tests and the eight-file command below with 115 tests. Both Chromium GUI tests passed. `node --test tools/cli/test/{templates,upgrade-advisories,session-log}.test.mjs` passed 30 tests and `npm run build:tools` passed. The Mandelbrot packed test on port 8995 passed in 143 seconds and again in 104 seconds on the final Desktop 2 package with device-hint scoping.
+
+**Demo delivery.** The local demo workspace installed the updated kit and tools. `tendril page sync-template chronolog-os-demo --dry-run` detected 1.0.0 to 2.0.0. The owner endpoint returned `SUPERVISOR_PAGE_UNAVAILABLE` for reducer inspection. The previous published worker already included the evidence command, query and multi-edit checks. No live reducer rebind or instance sync was performed. `tendril page build chronolog-os-demo` and `tendril page publish chronolog-os-demo` succeeded for tree `cas:sha256-a2a37b6edb185fc12f1155b3c459929f819bb7e098e807a1a01aef1c1dcb5e57`. Both public JS assets matched the local bytes. A fresh Chromium guest saw the updated explanation, four windows and eleven processes with no page errors. The live smoke test made no shared edits.
+
+### Shared learning and multi-edit reconciliation
+
+The OS checkout at `67d3623` pins Chronolog `602338d3`. Tendriller at `96c326e7` uses the working tree archives for `df2ea805` and the refreshed OS package. This section supersedes earlier single-edit and worker-local behavior.
+
+**Behavior and invariants.** From an immutable image, each adjacent swap reproduces the recorded checkpoint and the same combined digest at the next predecessor. The interpreter admits no effects. Its probe charges accumulate across swaps. The accepted step still uses the normal grant, input, receipt, writes and metered charge. Reports can influence probe order only. A second race holds an input and a lost response permits no automatic retry.
+
+| Variant | Evidence |
+| --- | --- |
+| Inventory, package integrity and portable tests | Node 24, `npm ci --ignore-scripts` and `npm test` passed. The existing interaction suite covers the new behavior. All 188 portable tests passed with no skips. |
+| Models and negative controls | All seven bounded models passed. No change to OS kernel state, clocks, effect release or receipt transitions. Desktop's new advisory index is tested in the downstream signed reducer. |
+| Mutations | All 72 detected. The eight additions remove the history budget, recorded and intermediate digest checks, descriptor and build binding, path length and control validation, or preservation of contrary outcomes. Each failed at its designated assertion. |
+| Reentry and recovery | The real-log test reopens learned outcomes and checks exact state bytes. A signed stale increment crosses two existing increments. A conflicting proposal stays private. Opposite orders on two forks contribute a difference without a report. A held input survives a browser reload. |
+| Drive, atomic SQL and chaos | All five chaos tests passed including seeds 7 and 31. Probe steps have no staged writes. Drive and SQL transaction semantics are unchanged. |
+| Rust, CPU, Linux, Python, independent builds and engines | No Rust code, ABI, compiler or machine implementation changed. No separate architecture, Linux, Python or independent-engine qualification for these client changes. |
+| Vendored and upstream | Nine OS pins passed integrity checks. No change to upstream Chronolog. Tendriller used `npm pack --ignore-scripts` for the intentional local OS refresh. The installed OS sources matched the source directory. |
+
+**Downstream verification.** The first packed browser run showed an open panel stuck at zero after a peer learned a pair. The regression now opens the panel before the other browser compares orders. A scoped revision refreshes it on the new observation. A test receipt lacked the real descriptor and was corrected. A browser build during kit edits lacked the new device helper and required rebuilding artifacts.
+
+The final Tendriller run passed `npm run build:artifacts`, `npm run check:boundaries`, `npm run typecheck`, `npm run programs:check`, `npm run contract:check`, `npm run check:bootstrap`, `node --test scripts/test/session-pin.test.mjs` (18), the following targeted suite (114) and `node --test scripts/test/browser/gui-runtime.test.mjs` (2).
+
+```sh
+TENDRILLER_TOPIC_AFFINITY_BROWSER=1 node --test --test-concurrency=2 scripts/test/{desktop-domain,os-bridge-and-view,provisional-process,gui-runtime,provider-runtime,frontend-helpers,effect-runtime,native-rust}.test.mjs
+DESKTOP_PACKAGE=../chronolog-os/examples/portable/mandelbrot.json DESKTOP_E2E_PORT=8996 node --test scripts/test/browser/desktop-wm-e2e.test.mjs
+```
+
+The final packed two-browser run passed in 133 seconds. It checked live evidence, a digest-named download, an imported pair visible only in the local count, two intervening edits, conflict recovery, uninstall and reopening. The import used a synthesized matching file in one room. No public deployment or real transfer between two hosted rooms was tested.
+
+### Generic collaboration across application classes
+
+This is earlier evidence for [the six mechanisms](GENERIC_INTERACTIONS.md). The OS worktree is based on `67d3623` with the unchanged upstream pin `602338d3`. Tendriller advanced to `96c326e7` with Chronolog `710c5e55` during verification. The worker must run each experiment against the original digest and pinned program. It can release no commands or writes. Only one new signed input may be accepted at the expected predecessor. Its actual output must reproduce the predicted digest. Probe cost is local. The committed receipt includes the actual execution's charge.
+
+| Variant | Evidence |
+| --- | --- |
+| Inventory, package integrity and portable tests | Node 24, `npm ci --ignore-scripts` and `npm test` passed. The full second gate included the new packer fixture and 187 portable tests with no skips. |
+| Models and negative controls | All seven bounded models passed. The OS additions make observations, plans and disposable copies. They add no kernel state, admission authority or effect transition. |
+| Mutation controls | All 64 mutations were detected by the designated assertion. New cases substitute projection equality for complete equality, allow effects or unfinished steps, lose cancellation after the final observation and exceed aggregate fuel. |
+| Concurrent execution, interruption and recovery | The real-log desktop test uses a newly compiled single-word Wasm fixture. It admits two increments, refuses to merge a double with an increment, rejects a false predicted digest and checks the original three points and exact bytes from a cold session. Existing provider audit coverage compares the usage counters. |
+| Drive, SQL and chaos | Five chaos tests passed with seeds 7 and 31. The SQL tests compare diverged branches with a fresh session, detect changes in rows and VFS entries and check ambiguity and schema conflicts. |
+| Rust, CPU, Linux and alternative engines | No Rust code, CPU emulation, compiler, checkpoint encoding or WASI interpreter changed. The Node suite tested native Rust publication. No separate ARM64, RISC-V, Linux, Python or independent-engine qualification was run for these client changes. |
+| Downstream archives | A clean Tendriller `npm ci --ignore-scripts` installed the repacked OS artifact and both Chromium control tests passed from that install. A prior test double assumed all content requests carried POST bodies. The updated production log service handler covers immutable GET requests too. |
+
+In Tendriller, `npm run build:artifacts`, `npm run check:boundaries`, `npm run typecheck`, `npm run programs:check`, `npm run contract:check`, `npm run check:bootstrap`, the 18 session pin tests and the eight-file command below passed with 111 targeted tests. `node --test scripts/test/browser/gui-runtime.test.mjs` passed both Chromium cases using a controlled transport. The unknown application rejected a combined state on restore. Its private proposal survived reload. Piskel reopened and saved the merged pixels.
+
+The two packed browser commands in [the guide](GENERIC_INTERACTIONS.md#run-the-two-browser-examples) passed independently. The Mandelbrot test completed in 204 seconds. It checked the delegated action, both input orders, an automatic rebase, a held input across reload, a fork containing that input, uninstall and reopening. The calculator completed in 185 seconds. An earlier package without stable control addresses kept the edit in recovery and showed 11 where 17 was expected. After rebuilding, the same two independent edits produced 17 on both peers and after reload. One peer then rewound to 11 and forked while the other remained at 17.
+
+### Operation planning, reconciliation and settlement
+
+Draft for the OS changes developed over `88ed4f7` with Chronolog `602338d3`. Concurrent pin commits moved the OS to `67d3623` and Tendriller from `0846a418` to `3d35355c`. The updated OS archive re-exports operations from the pinned peer session. A downstream identity test checks all six functions. See [the eight workstreams](SHARED_INTERACTIONS.md#the-operation-program). A replay must preserve the accepted or refused outcome, exact process and memory roots, observable output, ordered inputs, read versions, staged writes, metered work and the identity of any released effect. A GUI observation has only the scope declared by its adapter.
+
+| Variant | Evidence |
+| --- | --- |
+| Inventory, package integrity and portable tests | Node 24 in an isolated worktree, `npm ci --ignore-scripts` then `npm test`. The first run with the new pin passed inventory, package integrity and models. Two timing assertions failed at 545.0 ms in `unlocks.test.mjs` and 178.2 ms in `wasm-os.test.mjs`. The unchanged retry passed all 181 portable tests, including the same two timings. The two-command enqueue measured 19.4 ms on retry. |
+| Models | `npm run test:models` as part of the gate passed all seven bounded models. ServiceRendezvous adds 80 states, three invariants and three negative controls. Planning and environment lock reconciliation do not add a kernel transition. |
+| Mutations | New controls cover settlement, accepted conflicts, watch suppression, stale cursor sequence, claim ownership, inherited claims and response delivery through ordinary messages. The second full run received SIGTERM after site 57. A separate complete `npm run test:mutations` detected all 59 mutations at their designated assertions. The gate passed by stage across runs. |
+| Stale workers, cancellation, retries | The watch regression first missed the restart wake. A signed Pi request now checks competing claims, a fork and stale delivery. The retained response and cursor agree across trusting and executing cold sessions. |
+| SQL, VFS and recovery | All five chaos tests passed, including three-writer VFS schedules with seeds 7 and 31. The environment test checks atomic rollback on invalid SQL and idempotent application. The Kilo test compares the final file and full process projection after an actual save. |
+| Rust, CPU, WASI and Linux | No Rust implementation, target or CPU transition changed in this work. The portable suite exercises the shipped Wasm modules. Separate native and Linux qualification remains outside this run. |
+| Python and alternative engines | No Python or native engine code changed in this work. No new cross-engine or independent toolchain qualification claimed. |
+| Upstream | `pnpm typecheck`, targeted ESLint, `pnpm docs:check`, `pnpm verify:changes --base origin/main` and `pnpm test:mutations --group operations` passed. Both mutations were detected. Vitest passed the log application, operation plan, observation and independent oracle files. Seeds 12581 and 19067 check graph invalidation and three-way merge. The full clean-commit `pnpm verify:all` matrix has not been qualified. |
+
+The parked-subscriber regression first produced no final update after the consumer resumed. The log application now uses the native and attached operation observer. Downstream tests also reproduced an accepted stale package after a staged chunk changed. The final install hashes both the source and staged bytes in the same fact as the launcher update. A cold session reused the checked compiler result and a separate repair rewrote only the single damaged output.
+
+In an isolated Tendriller worktree, `npm run bump:chronolog -- --from-local <clean-602338d3-checkout> --prune` verified the archive pin and clean provenance for the session, authority and pack packages. `npm ci --ignore-scripts`, `npm run build:artifacts`, `npm run check:boundaries`, `npm run programs:check`, `npm run contract:check`, `npm run check:bootstrap`, `npm run typecheck` and all 18 session pin tests passed.
+
+```sh
+TENDRILLER_TOPIC_AFFINITY_BROWSER=1 node --test --test-concurrency=2 scripts/test/{desktop-domain,os-bridge-and-view,provisional-process,gui-runtime,provider-runtime,frontend-helpers,effect-runtime,native-rust}.test.mjs
+```
+
+All 104 tests passed without skips, including two-browser topic routing, native Rust compilation and cancellation, shared claims and recovery, and a real guest save from Kilo. The packed Desktop test uses separate Chromium profiles. With `DESKTOP_STUDIO=1 DESKTOP_E2E_PORT=8994 node --test scripts/test/browser/desktop-wm-e2e.test.mjs`, both profiles saw shared edits and private history remained isolated. Chromium successor probes checked three steps each for Qt Robot Arm and Fifteen including refusal without a change in the observed digest.
+
+The two-profile Piskel scenario passed on both the previous peer session and `602338d3`. Run `DESKTOP_GUI_RECONCILE=1 DESKTOP_E2E_PORT=8994 node --test scripts/test/browser/desktop-wm-e2e.test.mjs`. It checks actual image pixels after concurrent edits, conditional undo, a refused overlapping edit, private recovery after reload and an explicit merge after repairing the conflict. The test only covers a single frame and layer at fixed dimensions.
+
+The packed default scenario passed in 190 seconds with `DESKTOP_E2E_PORT=8992 node --test scripts/test/browser/desktop-wm-e2e.test.mjs`. An earlier run timed out waiting for a guest fork after the drawing settled. The browser reported `proc:fork_denied`. The original log fixture used the base reducer and incorrectly accepted the same guest fork. Both the scratchpad and Kilo fixtures now bind the deployed OS process program. The browser checks the guest refusal, admits the same browser as a writer, splits the canvas, edits independently, reloads and splits again at a historical step. It also exercises the private shell, two-browser TUI, SQLite and live publishing inside the local fixture.
 
 ### Desktop branding
 

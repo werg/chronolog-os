@@ -99,24 +99,40 @@ test('hosts without push can still request bounded polling and stop it', async t
   assert.equal(driver.stats().ticks, 2)
 })
 
-test('a refused watch remains due on the next scan, an uncertain delivery is not blindly repeated', async () => {
-  for (const ambiguous of [false, true]) {
-    let version = 1
-    let attempts = 0
-    const driver = createProcTreeDriver({
-      async query(topic) { return topic === 'vfs' ? { version } : { procs: {} } },
-      async submit({ updates }) {
-        assert.equal(updates[0].input.arguments.kind, 'watch')
-        attempts++
-        if (ambiguous && attempts === 1) throw Error('reply lost')
-        return { accepted: attempts > 1, outcomes: [{ reason: 'busy' }] }
-      },
-    }, { watches: [{ topic: 'vfs', prefix: '/shared', pid: 'indexer' }] })
-    await driver.tick()
-    version++
-    await assert.rejects(driver.tick(), ambiguous ? /reply lost/ : /PROC_TREE_REFUSED:busy/)
-    await driver.tick()
-    await driver.tick()
-    assert.equal(attempts, ambiguous ? 1 : 2, 'watch retry must depend on definite refusal')
+test('a reopened watch cursor retains a missed change and a lost reply enqueues it once', async () => {
+  let version = 1
+  let cursor = null
+  let loseReply = false
+  const seen = []
+  const proc = { pid: 'indexer', incarnation: 'process-a', stateRoot: 'before', status: 'waiting' }
+  const app = {
+    async query(topic, input) {
+      if (topic === 'vfs') return { version }
+      if (input.query === 'watchCursor') return cursor
+      return { procs: { indexer: proc } }
+    },
+    async submit({ operationId, updates: [{ input }] }) {
+      assert.equal(input.command, 'watch')
+      assert.match(operationId, /^watch\.[a-f0-9]{64}$/u)
+      const a = input.arguments
+      assert.equal(a.sequence, cursor?.incarnation === a.incarnation ? cursor.sequence : -1)
+      if (cursor?.incarnation === a.incarnation) seen.push(a.digest)
+      cursor = { incarnation: a.incarnation, digest: a.digest, sequence: a.sequence + 1 }
+      if (loseReply) { loseReply = false; throw Error('reply lost') }
+      return { accepted: true }
+    },
   }
+  const driver = () => createProcTreeDriver(app, { watches: [{ topic: 'vfs', prefix: '/shared', pid: 'indexer' }] })
+  await driver().tick()
+  version++
+  loseReply = true
+  await assert.rejects(driver().tick(), /reply lost/u)
+  await driver().tick()
+  assert.equal(seen.length, 1, 'a persisted watch cursor must prevent a duplicate wake after a lost reply')
+  version--
+  await driver().tick()
+  assert.equal(seen.length, 2, 'returning to an earlier digest is a distinct event')
+  proc.incarnation = 'process-b'
+  await driver().tick()
+  assert.equal(seen.length, 2, 'a new process incarnation establishes a new baseline')
 })
