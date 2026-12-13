@@ -70,9 +70,16 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
   assert.equal((await (await app.submit({ domain: 'os', updates: [{ topic: 'vfs', command: 'writeFile', input: liar }] })).materialized()).outcome, 'accepted')
   await assert.rejects(hostRange(app, { path: '/liar.txt' }), /OS_DRIVE_BLOB_SIZE_MISMATCH/u, 'a size that differs from the blob is refused')
 
-  // The nearest refusal: printing 300 KB is over a run's output limit. The command is refused
-  // cleanly and the computer keeps working.
-  const loud = await runOnOs(app, { name, cmd: 'cat /mnt/big.txt > /mnt/also.txt; cat /mnt/big.txt' })
+  // Printing 300 KB works: the run records its stdout as a blob, read back for the caller, both
+  // when the command only reads and when it also writes, so its result is in the log.
+  assert.equal(await sh('cat /mnt/big.txt'), big.toString(), 'a large stdout reads back')
+  const teed = await runOnOs(app, { name, cmd: 'cat /mnt/big.txt | tee /mnt/tee.txt' })
+  assert.equal(teed.ephemeral, false)
+  assert.equal(teed.result?.stdout, big.toString(), 'a large stdout reads back')
+  assert.match(teed.result.stdoutRef, /^cas:sha256-[0-9a-f]{64}$/u)
+  // The nearest refusal: 5 MB of stdout is past a run's 4 MiB stream ceiling. The command is
+  // refused cleanly, never cut short, and the computer keeps working.
+  const loud = await runOnOs(app, { name, cmd: 'cat /mnt/five.txt > /mnt/also.txt; cat /mnt/five.txt' })
   assert.equal(loud.result ?? null, null)
   assert.match(String(loud.code), /output_too_large/u)
   assert.equal(await sh('echo still here'), 'still here\n')

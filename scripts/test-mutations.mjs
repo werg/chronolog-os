@@ -34,6 +34,12 @@ const sites = [
       'a file stored by reference reads on the host'],
     ["  if (bytes.byteLength !== res.size) throw new Error('OS_DRIVE_BLOB_SIZE_MISMATCH')\n", '', 'a size that differs from the blob is refused'],
   ]],
+  ['tests/shell-large-files.test.mjs', 'shell commands write and read 300 KB and 5 MB files, the same on every replica', osBrowser, [
+    ["    streams[stream] = TEXT_DECODER.decode(await app.content.get(ref.slice('cas:sha256-'.length)))\n", '', 'a large stdout reads back'],
+  ]],
+  ['tests/shell-large-files.test.mjs', 'shell commands write and read 300 KB and 5 MB files, the same on every replica', osTopic, [
+    ["    ...(typeof out.stdoutRef === 'string' ? { stdoutRef: out.stdoutRef } : {}),\n", '', 'a large stdout reads back'],
+  ]],
   ['tests/wizer-snapshot.test.mjs', 'initialization is metered and implicit starts cannot run during admission',
     'packages/wasm-os/src/wizer-snapshot.mjs', [
       ['fuel.value = BigInt(maxFuel) * OPS_PER_FUEL', 'fuel.value = BigInt(maxFuel) * OPS_PER_FUEL * 2n', 'init cannot overspend its fuel'],
@@ -294,5 +300,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src'],
   sites,
-  expected: 124,
+  expected: 126,
 })
