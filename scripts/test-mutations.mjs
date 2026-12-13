@@ -16,6 +16,11 @@ const packageCheck = 'scripts/check-wasm-os-package.mjs'
 const hardening = 'tests/os-hardening.test.mjs'
 const sudoTest = 'tests/sudo-consensus.test.mjs'
 const sites = [
+  ['tests/install-built.test.mjs', 'install exactly the reviewed /mnt bytes as a public WASI package in one fact',
+    'packages/wasm-os/src/install-built.mjs', [
+      ["i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS.includes(i.name)", "i.module === 'wasi_ext'", 'only the POSIX process imports are admitted'],
+      ["(i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS", "(i.module !== 'chronolog_proc' && POSIX_WASI_EXT_IMPORTS", 'the import module is checked'],
+    ]],
   ['tests/wizer-snapshot.test.mjs', 'initialization is metered and implicit starts cannot run during admission',
     'packages/wasm-os/src/wizer-snapshot.mjs', [
       ['fuel.value = BigInt(maxFuel) * OPS_PER_FUEL', 'fuel.value = BigInt(maxFuel) * OPS_PER_FUEL * 2n', 'init cannot overspend its fuel'],
