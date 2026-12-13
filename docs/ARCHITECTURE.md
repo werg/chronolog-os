@@ -14,8 +14,7 @@ contract:
      CAS `libRoot` mounts).
    - Signed `chronolog/registry` package channels, declarative `chronolog.env.json` manifests, O(1)
      `forkComputer`, sleep-at-zero-cost `chronolog/proc-tree` Asyncify daemons, cross-log `pure: true`
-     build caching, execution-proven auto-ephemeral reads (`ephemeral: 'auto'`), and non-blocking
-     `attest: 'deferred'` zero-trust compute offloading (`createComputeExecutor`).
+     build caching, and execution-proven auto-ephemeral reads (`ephemeral: 'auto'`).
    - See [Agentic Sandbox Guide](AGENTIC_SANDBOX_GUIDE.md).
 2. **Compatibility Tier — Deterministic RV64GC / AArch64 Linux Machines (`vm/<name>`):**
    - Runs unmodified Linux 6.6 + Alpine 3.21 ELF binaries strictly inside Chronolog derivations
