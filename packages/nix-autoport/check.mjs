@@ -155,7 +155,9 @@ export function nixErrorLine(text) {
 
 export async function nix(args, { cwd, timeoutMs = 600_000 } = {}) {
   try {
-    const { stdout, stderr } = await run('nix', ['--extra-experimental-features', 'nix-command flakes', ...args],
+    // One derivation at a time by default: conversions share the machine with other work.
+    const jobs = args[0] === 'build' ? ['--max-jobs', process.env.AUTOPORT_MAX_JOBS ?? '1'] : []
+    const { stdout, stderr } = await run('nix', ['--extra-experimental-features', 'nix-command flakes', ...jobs, ...args],
       { cwd, timeout: timeoutMs, maxBuffer: 1 << 28 })
     return { ok: true, stdout, stderr }
   } catch (error) {
