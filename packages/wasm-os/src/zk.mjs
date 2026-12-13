@@ -21,7 +21,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import {
   executeWasiProcV3, putWasiProcessProof, runWasiProcessForProof, verifyWasiProcessProof, wasiProcessProofBundle,
-  WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE, WASI_PROCESS_VERIFIER_SHA256, WASI_PROCESS_ZK_COMMAND_SHA256,
+  WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE, SEQUENCE_VERIFIER_SHA256, WASI_PROCESS_ZK_COMMAND_SHA256,
 } from '@chronolog/materializer'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
@@ -31,14 +31,14 @@ const run = promisify(execFile)
 
 export const ZK_PROOF_FORMAT = 'chronolog-wasi-process-proof/v2'
 export const ZK_WASM_PATH = optionalArtifactPath('wasm-os-tools', 'zk.wasm')
-export const ZK_VERIFIER_WASM_PATH = optionalArtifactPath('wasm-os-tools', 'wasi-process-verifier.wasm')
+export const ZK_VERIFIER_WASM_PATH = optionalArtifactPath('wasm-os-tools', 'sequence-verifier.wasm')
 /**
  * The pinned `zk` command and verifier, built by Chronolog's `tools/build-wasi-process-proof.mjs`
  * (they embed the reference image id) and pinned by the vendored Chronolog release. Verification
  * never runs other bytes.
  */
 export const ZK_WASM_SHA256 = WASI_PROCESS_ZK_COMMAND_SHA256
-export const ZK_VERIFIER_SHA256 = WASI_PROCESS_VERIFIER_SHA256
+export const ZK_VERIFIER_SHA256 = SEQUENCE_VERIFIER_SHA256
 /** The default `wasi-proc-v3` budget: `zk verify` fits it through `chronolog_proc.zk_verify`. */
 export const ZK_VERIFY_FUEL = 500_000_000
 const ZK_VERIFY_MEMORY = 64 * 1024 * 1024
