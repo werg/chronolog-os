@@ -9,11 +9,12 @@ import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { packageOutput, validateOutput } from '../packages/nix-autoport/convert.mjs'
-import { publishConverted, readPackageManifest } from '../packages/nix-autoport/publish.mjs'
+import { matchRelease, publishConverted, readPackageManifest } from '../packages/nix-autoport/publish.mjs'
+import { verifyRelease } from '../packages/wasm-os/src/release-trust.mjs'
 import { openScratchLog, smokeWasi } from '../packages/nix-autoport/smoke.mjs'
 import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
-import { putTreeDag } from '@chronolog/peer-session/kernel'
-import { createPackageRegistry, installFromRegistry, publishRegistryPackage, rootInstallRequest, runMachineCommand, searchRegistry } from '../packages/wasm-os/src/registry.mjs'
+import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { attestBuild, createPackageRegistry, installFromRegistry, publishRegistryPackage, rootInstallRequest, runMachineCommand, searchRegistry } from '../packages/wasm-os/src/registry.mjs'
 import { staticElf } from './nix-autoport-fixtures/elf.mjs'
 
 const preinstalled = () => JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'preinstalled.json'), 'utf8'))
@@ -187,4 +188,47 @@ test('a static rv64 release installs into the drive for reducer machines, never 
   let ran = null
   await runMachineCommand(app, { machine: 'dev', name: 'hello', args: ['--version'], runOnMachine: (_, options) => { ran = options } })
   assert.deepEqual([ran.name, ran.argv], ['dev', ['/mnt/pkg/hello/bin/hello', '--version']], 'the machine runs the drive copy through /mnt')
+})
+
+test('a release is trusted only from a trusted publisher with a quorum of signed matching rebuilds', { timeout: 120_000 }, async t => {
+  const { publisher } = await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])
+  await createPackageRegistry(publisher)
+  const { ref } = await putTreeDag(publisher.cas, { 'bin/hello': staticElf() }, 'public')
+  const recipe = { format: 'chronolog-autoport-recipe/v1', nixpkgsRev: 'r', attr: 'hello', target: 'rv64', overlaySha256: 'o' }
+  const drvRef = casRef((await putBlobDag(publisher.cas, new TextEncoder().encode(JSON.stringify({ recipe })), 'public')).hash)
+  await publishRegistryPackage(publisher, { name: 'hello', version: '1', pkgRef: ref, runtime: 'linux-rv64-static', drvRef })
+  const resolve = () => publisher.query('packages', { query: 'resolve', arguments: { name: 'hello' } })
+  const [alice, bob, mallory] = [createLogIdentity(), createLogIdentity(), createLogIdentity()]
+  const trust = { publishers: [publisher.publicKeyHex], builders: [alice.publicKeyHex, bob.publicKeyHex], quorum: 2 }
+
+  assert.equal(verifyRelease(await resolve(), { ...trust, publishers: [alice.publicKeyHex] }).reason, 'untrusted-publisher',
+    'a release from an unlisted publisher is refused')
+  assert.deepEqual(verifyRelease(await resolve(), trust), { ok: false, reason: 'rebuild-quorum', builders: [] },
+    'a release without rebuilds is short of the quorum')
+  const attest = (identity, extra = {}) => attestBuild(publisher, { identity, outputRef: ref, drvRef, runtime: 'linux-rv64-static', ...extra })
+  await attest(alice)
+  await attest(mallory)
+  const otherRecipe = casRef((await putBlobDag(publisher.cas, new TextEncoder().encode('{}'), 'public')).hash)
+  await attest(bob, { drvRef: otherRecipe })
+  await attest(bob, { runtime: 'wasi-proc-v3' })
+  const partial = verifyRelease(await resolve(), trust)
+  assert.deepEqual([partial.ok, partial.builders], [false, [alice.publicKeyHex]],
+    'only trusted builders who rebuilt the same recipe for the same runtime count')
+  const forged = attestBuild({ ...publisher, submit: async request => {
+    request.updates[0].input.arguments.attestation.signer = bob.publicKeyHex
+    return publisher.submit(request)
+  }, sync: () => publisher.sync() }, { identity: alice, outputRef: ref, drvRef, runtime: 'linux-rv64-static' })
+  await assert.rejects(forged, /REGISTRY_ATTEST_REFUSED:attestation_signature_failed/u, 'the registry verifies each attestation signature')
+  await assert.rejects(installFromRegistry(publisher, { registryApp: publisher, osName: 'dev', pkgName: 'hello', trust }),
+    /REGISTRY_RELEASE_UNTRUSTED:rebuild-quorum/u, 'install refuses a release short of the rebuild quorum')
+  await attest(bob)
+  assert.deepEqual(verifyRelease(await resolve(), trust), { ok: true, reason: null, builders: [alice.publicKeyHex, bob.publicKeyHex] })
+
+  const release = await resolve()
+  const manifest = { recipe, output: { narHash: 'sha256-x' } }
+  const rebuilt = { recipe, output: { narHash: 'sha256-x' }, runtime: 'linux-rv64-static', commands: [{ name: 'hello', pkgRef: ref }] }
+  assert.deepEqual(matchRelease(release, manifest, rebuilt), { ok: true, mismatch: [] })
+  assert.deepEqual(matchRelease(release, manifest, { ...rebuilt, output: { narHash: 'sha256-y' }, commands: [{ name: 'hello', pkgRef: otherRecipe }] }).mismatch,
+    ['narHash', 'pkgRef'], 'a rebuild that differs is not attested')
+  assert.deepEqual(matchRelease(release, manifest, { ...rebuilt, recipe: { ...recipe, overlaySha256: 'p' } }).mismatch, ['recipe.overlaySha256'])
 })

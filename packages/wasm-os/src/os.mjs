@@ -49,7 +49,6 @@ export {
 
 export { createDefaultJetRegistry } from './jets.mjs'
 export { captureWarmWasiSnapshot, compileWarmWasiModule, instantiateWarmWasiSnapshot, runWarmWasiSnapshot } from './wizer-snapshot.mjs'
-export { fetchImmutableCasBinary, fetchVerifiedPackageBinary } from './registry.mjs'
 export { inspectBinaryFormat, resolveExecutionBackend, createUnifiedLauncher } from './posix/runtime-router.mjs'
 export { imagePackages, PREINSTALLED_FORMAT } from './preinstalled.mjs'
 

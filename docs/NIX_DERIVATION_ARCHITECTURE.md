@@ -4,8 +4,8 @@ Choose a build route based on whose assertion the room can accept. Installing a 
 
 | Build | What peers accept | What they can check |
 | --- | --- | --- |
-| C or WAT in the OS | A Chronolog WASI derivation under the replica’s configured trust policy | Exact recipe, source digest, compiler and validator references, raw output digest, usage and intent |
-| Native Rust | An authorized administrator’s signed publication for an outstanding request | Request identity, exact submitted source, compiler label, output bytes and package hash |
+| C or WAT in the OS | A Chronolog WASI derivation the room's reducer checked | Exact recipe, source digest, compiler and validator references, raw output digest, usage and intent |
+| nixpkgs conversion | A signed registry release, and signed rebuild attestations from builders the reader trusts | nixpkgs revision, attribute, overlay hash, `narHash` and package digest |
 | Private web bundle | The authorized publisher’s encrypted release | Engine and version, hashes of app files before encryption, and source derivation when supplied |
 
 ## Default for an agent-managed private Tendril
@@ -21,12 +21,6 @@ Open **Packages → Wasm Build Studio**. WAT needs `/pkg/wasm-tools`. C also nee
 The kit hashes a canonical `tendriller/build-recipe/v2` and uses `/shared/builds/<digest>/` for outputs. A single intent runs the compiler and validator, applies the drive changes and records the result. The reducer reconstructs the exact command and checks installed package references, operation, status, source SHA-256, output SHA-256 and metered usage. A rejected consumer rolls back the OS result and the drive update. Callers retry an interrupted submission with the same operation ID.
 
 The room retains 24 recent compiler receipts. Publishing an app checks the original compiler output against its receipt and reconstructs the package digest. Existing installed packages keep their receipt when the recent list rolls over. The portable loader strips custom sections and adapts a one-page C memory definition to the shared ABI. These transformations happen after compilation. The retained raw bytes let another participant repeat them. A separate administrator grant pins the executable used for metered application actions.
-
-## Optional native publishing
-
-An agent operator can set `CHRONOLOG_RUST_SYSROOT` to an absolute path ending in `1.94.1-x86_64-unknown-linux-gnu` with the `wasm32-unknown-unknown` target installed. This provider requires Linux x86-64, bubblewrap and prlimit. Choose **Rust pixels** as a room administrator. The log accepts one immutable source request at a time and records its generation and prior package. A publisher that has opted in invokes the pinned compiler with fixed arguments inside a separate filesystem and network namespace. The request supplies a single `#![no_std]` file. No Cargo scripts or project commands run. Cancel the outstanding request to fence a late result. Another participant can see **Native publisher** on the installed package.
-
-A publisher can misrepresent compilation. A native publisher statement carries no WASI usage and grants no right to publish future builds. The resulting app still needs an execution grant. Port recipes saved by `pkg port` are files for inspection. Saving a recipe does not launch a host command.
 
 ## Web releases and performance
 
@@ -136,15 +130,8 @@ The repository history gives no reason. The earlier recipes (`lib/mkWasiChronolo
 
 cmark, xxd and brotli are now nixpkgs conversions in the preinstalled image; their recipes are gone. The ports left in `packages/wasi-ports` are Chronolog's own Rust programs and adapters (`jq` is jaq with Chronolog bindings, `rg`/`fd` are a shared search crate, `wasm-tools`, `tendril-build`, `resvg`, `ruff`, `biome`, `typst`), compiled from this repository's Cargo workspaces. nixpkgs cannot produce them: they are not nixpkgs packages, and nixpkgs' Rust and Go builds do not cross-compile those crates to wasip1 unmodified. `lib.mkWasiChronologPkg` stays as the way to build them.
 
-## Per-workspace artifact trust
+## Trusting a release
 
-`@chronolog/wasm-os/trust-policy` exports `TRUST_POLICIES`, `normalizeTrustPolicy` and `evaluateArtifactTrust`. The caller selects a mode string or a policy object per workspace. For example, `{ "mode": "reproducible-quorum", "k": 2 }` is the global cache default. A `signed-channel` policy lists `channels` with `logId`, `topic` (default `packages`) and `publisher` pinned together.
+A registry release is a fact in a signed `chronolog/registry` log, so its publisher is the key that signed it. A build attestation (`chronolog-attestation/v1`, kind `build`) states that a builder rebuilt the release's recipe (`drvRef`) and got the same package (`outputRef`) for the same runtime; the builder signs it with ML-DSA-65 and the registry reducer verifies the signature before recording it. `chronolog pkg attest <name> --channel core --session host.mjs` (`rebuildAndAttest`) rebuilds the recipe with Nix, compares the recipe, `narHash` and package reference with the release, and attests only on a match.
 
-Call `evaluateArtifactTrust({ drvHash, outputSha256, attestations }, context)` with the requested derivation and the digest recomputed from the candidate bytes. A build attestation binds `builderKey`, `drvHash` and `outputSha256`. **Do not construct `context` from a cache response.** Supply the policy, fresh `revokedBuilders` and externally verified `$builders` `verifiedChallenges` from the host. A challenge identifies `drvHash` and optionally `outputSha256`.
-
-- `local-only` requires `origin: 'local'` and `localBuild` with the same two hashes.
-- `reproducible-quorum` requires independent authenticated builder keys. A verified fault blocks the entire derivation.
-- `signed-channel` requires the current settled `release` (`format: 'chronolog/registry'`, channel fields, hashes and revocation evidence). `verifyPublisher` must check the signed release's membership and binding, not just its key ID.
-- `optimistic-audit` requires the host's `sandboxedAbi: 'wasi-proc-v3'` observation and a verified builder. Schedule the returned `auditJob` when `auditRequired` is true. Re-evaluate on every use; matching verified faults quarantine the output immediately.
-
-`verifyBuilder(proof, binding)` and `verifyPublisher(release, binding)` are synchronous host verifiers. They must authenticate the signer (e.g. ML-DSA-65 with a configured key ID), exact hash pair and relevant log membership. Only boolean `true` admits evidence; cache-provided verification flags are not authoritative. These helpers make a decision only; they do not subscribe to logs, install packages or enqueue jobs.
+`verifyRelease(release, { publishers, builders, quorum })` from `@chronolog/wasm-os/release-trust` (browser-safe) accepts a settled `resolve` result only if a listed publisher signed it, it is not revoked, and at least `quorum` distinct listed builders attested a rebuild of the same recipe and runtime. It verifies nothing cryptographically itself: the log and the reducer already did. `installFromRegistry(..., { trust })` refuses a release that fails it (`REGISTRY_RELEASE_UNTRUSTED:<reason>`). Package bytes come from the registry log's own CAS, by digest, never from an HTTP mirror.

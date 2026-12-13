@@ -18,7 +18,8 @@ chronolog env diff|apply --session host.mjs [--os dev] [--prune]
 chronolog pkg import <oci://...|pypi:name==version|npm:name@range> --name mount [--session host.mjs]
 chronolog pkg publish --name starterMount --channel core --session host.mjs
 chronolog pkg check <nixpkgs attr>...                    (needs Nix and this repository's flake)
-chronolog pkg convert <nixpkgs attr> [--target wasi|rv64] [--channel core --session host.mjs]
+chronolog pkg convert <nixpkgs attr> [--target wasi|wasi-posix|rv64] [--channel core --session host.mjs]
+chronolog pkg attest <release name> --channel core --session host.mjs   (rebuild, compare, sign)
 Options: --manifest path --lock path --store path`
 const encode = value => JSON.stringify(value, null, 2) + '\n'
 const json = async path => JSON.parse(await readFile(path, 'utf8'))
@@ -55,7 +56,7 @@ export async function runCli(args, { openSession } = {}) {
     return { manifest: values.manifest }
   }
   if (values['execution-policy'] !== undefined) throw new Error(help)
-  if (group === 'pkg' && (action === 'check' || action === 'convert') && positionals.length >= 3) {
+  if (group === 'pkg' && ['check', 'convert', 'attest'].includes(action) && positionals.length >= 3) {
     return nixPackage(action, positionals.slice(2), values, openSession)
   }
   const importing = group === 'pkg' && action === 'import' && values.name && spec && positionals.length === 3
@@ -154,6 +155,21 @@ async function nixPackage(action, attrs, values, openSession) {
     return out.length === 1 ? out[0] : out
   }
   if (attrs.length !== 1 || (values.channel === undefined) !== (values.session === undefined)) throw new Error(help)
+  if (action === 'attest') {
+    if (!values.session) throw new Error(help)
+    openSession = (await import(pathToFileURL(resolve(values.session)).href)).openSession
+    const owner = await openSession?.()
+    try {
+      const channel = owner?.channels && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
+      if (!channel) throw new Error('ENV_CHANNEL_MISSING:' + values.channel)
+      const identity = owner.builderIdentity ?? owner.identity
+      if (!identity?.signingSeed) throw new Error('BUILDER_IDENTITY_REQUIRED')
+      const { rebuildAndAttest } = await load('publish.mjs')
+      return await rebuildAndAttest(channel.app ?? channel, identity, { name: attrs[0], topic: channel.topic ?? 'packages', cwd: pipeline.REPO })
+    } finally {
+      await owner?.close?.()
+    }
+  }
   const row = await pipeline.convertOne(attrs[0], { target: values.target ?? null })
   if (!row.validation?.ok) return { ...row, built: undefined }
   if (values.session) openSession = (await import(pathToFileURL(resolve(values.session)).href)).openSession

@@ -39,7 +39,7 @@
     "./proc-tree": "./src/proc-tree.mjs",
     "./registry": "./src/registry.mjs",
     "./preinstalled": "./src/preinstalled.mjs",
-    "./trust-policy": "./src/trust-policy.mjs",
+    "./release-trust": "./src/release-trust.mjs",
     "./install-built": "./src/install-built.mjs",
     "./posix": "./src/posix.mjs",
     "./posix/page-vfs": "./src/posix/page-vfs.mjs",

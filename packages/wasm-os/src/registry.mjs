@@ -9,66 +9,17 @@
 //! `bin/<name>` and optional `lib/...`. Installing one writes those files to the drive under
 //! `/pkg/<name>/`, where a reducer machine runs them (`runMachineCommand`).
 
-import { createHash } from 'node:crypto'
 import { casRef, decodeTreeNode, parseCasRef, readBlobDag, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { assertMount, copyDags, ensurePackages } from './converge.mjs'
 import { installOsPackage } from './os.mjs'
-import { evaluateArtifactTrust } from './trust-policy.mjs'
+import { attestationMessage, buildAttestationPayload, verifyRelease } from './release-trust.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
 import { backendForRuntime, inspectBinaryFormat, resolveExecutionBackend } from './posix/runtime-router.mjs'
 
-export { DEFAULT_TRUST_POLICY, TRUST_POLICIES, normalizeTrustPolicy, evaluateArtifactTrust } from './trust-policy.mjs'
+export { verifyRelease } from './release-trust.mjs'
 export const PACKAGE_REGISTRY_FORMAT = 'chronolog/registry'
 /** Runtimes a release may name: a WASI command for `os/<name>`, or a static rv64 ELF for `vm/<name>`. */
 export const PACKAGE_RUNTIMES = Object.freeze(['wasi-proc-v3', 'linux-rv64-static'])
-
-/** Fetch a raw file by its SHA-256, not the root of a chunked blob or a package DAG. */
-export async function fetchImmutableCasBinary(casRef, {
-  baseUrl, fetchFn = globalThis.fetch, maxBytes = 32 * 1024 * 1024,
-} = {}) {
-  const match = typeof casRef === 'string' && /^(?:cas:sha256-)?([0-9a-f]{64})$/u.exec(casRef)
-  if (!match) throw new Error('INVALID_CAS_REF')
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error('CAS_LIMIT_INVALID')
-  const hex = match[1]
-  const url = `${baseUrl.replace(/\/+$/u, '')}/sha256-${hex}`
-  const response = await fetchFn(url, { method: 'GET', redirect: 'error' })
-  if (!response.ok || Number(response.headers.get('content-length')) > maxBytes) {
-    await response.body?.cancel()
-    throw new Error(response.ok ? 'CAS_TOO_LARGE' : `CAS_HTTP_${response.status}`)
-  }
-  const chunks = []
-  let size = 0
-  for await (const chunk of response.body ?? []) {
-    size += chunk.byteLength
-    if (size > maxBytes) throw new Error('CAS_TOO_LARGE')
-    chunks.push(chunk)
-  }
-  const bytes = new Uint8Array(size)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  if (createHash('sha256').update(bytes).digest('hex') !== hex) throw new Error('CAS_DIGEST_MISMATCH')
-  return bytes
-}
-
-/** Bind the download to the trusted output digest and preserve any required rebuild job. */
-export async function fetchVerifiedPackageBinary({ drvHash, outputSha256, attestations }, {
-  baseUrl, trustContext, fetchFn, maxBytes,
-} = {}) {
-  const artifact = { drvHash, outputSha256, attestations }
-  function requireTrust() {
-    const trust = evaluateArtifactTrust(artifact, { ...trustContext, origin: 'cache' })
-    if (!trust.accepted) throw new Error(`ARTIFACT_TRUST_REJECTED:${trust.reason}`)
-    return trust
-  }
-  requireTrust()
-  const bytes = await fetchImmutableCasBinary(outputSha256, { baseUrl, fetchFn, maxBytes })
-  if (!WebAssembly.validate(bytes)) throw new Error('INVALID_WASM_BINARY')
-  // Revocations or verified challenges may have arrived while fetching.
-  return { bytes, trust: requireTrust() }
-}
 
 export { putWasiToolPackage } from './wasi-package.mjs'
 
@@ -216,6 +167,7 @@ export async function installFromRegistry(targetApp, {
   targetPkgName = null,
   domain = 'os',
   verifyPublisher = null,
+  trust = null,
 } = {}) {
   if (typeof registryApp.sync === 'function') await registryApp.sync()
   const entry = await registryApp.query(registryTopic, {
@@ -234,6 +186,10 @@ export async function installFromRegistry(targetApp, {
   if (typeof verifyPublisher === 'function' && await verifyPublisher(normalized) !== true) {
     throw new Error(`REGISTRY_PUBLISHER_UNTRUSTED:${entry.publisher}`)
   }
+  if (trust !== null) {
+    const verdict = verifyRelease(entry, trust)
+    if (!verdict.ok) throw new Error(`REGISTRY_RELEASE_UNTRUSTED:${verdict.reason}`)
+  }
   const backend = backendForRuntime(entry.runtime)
   if (backend !== 'wasi-proc-v3') {
     await copyDags(targetApp.cas, [entry.pkgRef], registryApp.cas)
@@ -250,6 +206,23 @@ export async function installFromRegistry(targetApp, {
     domain,
   })
   return { ...installed, backend, entry: normalized }
+}
+
+/**
+ * Record, in the registry log, that `identity` rebuilt recipe `drvRef` and produced package
+ * `outputRef` (a signed `chronolog-attestation/v1` build statement the reducer verifies). Only
+ * attest after an independent rebuild matched; verifyRelease counts these toward a quorum.
+ */
+export async function attestBuild(registryApp, { identity, outputRef, drvRef, runtime, narHash = null, topic = 'packages', domain = 'registry' }) {
+  const { signMLDSA65Sync } = await import('@chronolog/peer-session')
+  const payload = buildAttestationPayload({ outputRef, drvRef, runtime, narHash })
+  const signature = Buffer.from(signMLDSA65Sync(identity.signingSeed, attestationMessage(payload))).toString('hex')
+  const op = await registryApp.submit({ domain, content: [outputRef, drvRef].filter(Boolean).map(parseCasRef), updates: [{ topic, command: 'attest',
+    input: { command: 'attest', arguments: { attestation: { payload, signer: identity.publicKeyHex, signature } } } }] })
+  await registryApp.sync()
+  const done = await op.finalized()
+  if (done.outcome !== 'accepted') throw new Error(`REGISTRY_ATTEST_REFUSED:${done.rejectionCode ?? 'refused'}`)
+  return { payload, signer: identity.publicKeyHex }
 }
 
 /**
