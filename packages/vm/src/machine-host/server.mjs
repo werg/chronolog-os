@@ -779,17 +779,3 @@ export class NinePServer {
     }
   }
 }
-
-/** The live bridge's exported state (`chronolog-9p-bridge-state/v1`) as this server's, for a machine booted live. */
-export function fromBridgeState(s, hexToBase64) {
-  if (!s || s.format !== 'chronolog-9p-bridge-state/v1') throw new Error('MACHINE_9P_BRIDGE_STATE_INVALID')
-  if ((s.overlayFiles ?? []).length > 0 || (s.overlayDeleted ?? []).length > 0) throw new Error('MACHINE_9P_BRIDGE_STATE_UNFLUSHED')
-  return {
-    format: DEVICE_STATE_FORMAT,
-    fids: (s.fids ?? []).map(f => ({ fid: f.fid, path: f.path, open: Boolean(f.open), ...(f.orphanId !== null && f.orphanId !== undefined ? { orphanId: f.orphanId } : {}) })),
-    orphans: (s.orphans ?? []).map(o => ({ id: o.id, bytes: hexToBase64(o.bytesHex), mode: o.mode, ino: String(o.ino), version: o.version, refCount: o.refCount })),
-    locks: s.locks ?? [],
-    nextSynthIno: String(s.nextSynthIno ?? '1000000'),
-    nextOrphanId: Number(s.nextOrphanId ?? 1),
-  }
-}
