@@ -1,0 +1,43 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi-posix",
+  "attr": "gifsicle",
+  "pname": "gifsicle",
+  "version": "1.98",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "gifsicle",
+  "binaries": [
+    {
+      "name": "gifdiff",
+      "kind": "wasm",
+      "sourceSha256": "433f8eede89d32f43f3f8a8ce168045844ef56b004e2575a87ac550ead697768",
+      "sourceBytes": 97466,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/gifdiff",
+      "sha256": "0ab1a4bbee2f25f8c778395264d0dbbcf462a3b30c6180682e2086441387378f",
+      "bytes": 78633
+    },
+    {
+      "name": "gifsicle",
+      "kind": "wasm",
+      "sourceSha256": "f88f893bfcc6a1dcd46502c1d43684f76f9ebefdf87f688cf50eb8e5dc36680a",
+      "sourceBytes": 295883,
+      "exceptions": null,
+      "compatStubs": [
+        "mkstemp",
+        "umask"
+      ],
+      "file": "bin/gifsicle",
+      "sha256": "be1ed9bda87415908137b07d706b8bc43eb29a902fb6cee725082bccf2099df8",
+      "bytes": 251619
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

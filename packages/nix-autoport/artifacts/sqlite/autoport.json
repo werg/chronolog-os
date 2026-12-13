@@ -1,0 +1,29 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi-posix",
+  "attr": "sqlite",
+  "pname": "sqlite",
+  "version": "3.54.0",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "sqlite3",
+  "binaries": [
+    {
+      "name": "sqlite3",
+      "kind": "wasm",
+      "sourceSha256": "724648716f5a113c8dc688477f78a779c875aa0ac4c4ffe569256bd81d96223f",
+      "sourceBytes": 2404210,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/sqlite3",
+      "sha256": "945993dcc2f1a67a513b39283cf9d6e2f9e68f1fffcdfcc374bb2da5cc7e16da",
+      "bytes": 1955798
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

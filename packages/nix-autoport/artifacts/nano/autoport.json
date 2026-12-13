@@ -1,0 +1,56 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi-posix",
+  "attr": "nano",
+  "pname": "nano",
+  "version": "9.3",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "nano",
+  "binaries": [
+    {
+      "name": "nano",
+      "kind": "wasm",
+      "sourceSha256": "8bc6eac3727c8f84f524330d10123fceea4ca0003f9c790f35e28f56ef0989da",
+      "sourceBytes": 951367,
+      "exceptions": null,
+      "compatStubs": [
+        "endpwent",
+        "fchown",
+        "flockfile",
+        "funlockfile",
+        "getdtablesize",
+        "geteuid",
+        "getpwent",
+        "getpwnam",
+        "getpwuid",
+        "mkstemp",
+        "tzset",
+        "umask"
+      ],
+      "file": "bin/nano",
+      "sha256": "6f3d05062ef5120560f1b85568d9ef11e8d80595099a1cbc462b5bc2ca310eba",
+      "bytes": 767182
+    },
+    {
+      "name": "rnano",
+      "aliasOf": "nano"
+    }
+  ],
+  "dropped": [],
+  "data": {
+    "root": "share",
+    "dirs": [
+      "nano"
+    ],
+    "files": 45,
+    "bytes": 62114,
+    "prefix": "/pkg/nano/lib"
+  },
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": [
+      "file-static-wasm32-unknown-wasip1-5.48"
+    ]
+  }
+}

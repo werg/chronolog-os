@@ -139,6 +139,11 @@ test('a new OS starts with the preinstalled nixpkgs commands; an empty package m
   assert.equal(figlet.result.exitCode, 0, 'figlet reads its fonts from the carried share/ tree: ' + figlet.result.stderr)
   assert.ok(figlet.result.stdout.split('\n').length >= 5)
 
+  // A wasi-posix command (libchronolog-posix): sqlite's .system runs /pkg/sh through system().
+  assert.equal(index.packages.find(p => p.attr === 'sqlite')?.target, 'wasi-posix', 'sqlite is preinstalled from the wasi-posix target')
+  const sqlite = await runOnOs(app, { name: 'smoke', cmd: `printf 'select 6*7;\\n.system echo from-system\\n' | /pkg/sqlite3 :memory:` })
+  assert.equal(sqlite.result.stdout, '42\nfrom-system\n', sqlite.result.stderr)
+
   await createOs(app, { name: 'bare', packages: {} })
   const bare = await runOnOs(app, { name: 'bare', cmd: '/pkg/hello' })
   assert.notEqual(bare.result.exitCode, 0, 'a bare image has no /pkg commands')

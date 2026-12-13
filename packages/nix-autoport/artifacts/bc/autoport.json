@@ -1,0 +1,40 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi-posix",
+  "attr": "bc",
+  "pname": "bc",
+  "version": "1.08.2",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "bc",
+  "binaries": [
+    {
+      "name": "bc",
+      "kind": "wasm",
+      "sourceSha256": "258fb39c2e5b141a626ffcd9e776a623295a693531e517fba3f511a6cf837c2f",
+      "sourceBytes": 126289,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/bc",
+      "sha256": "664e35a53babc55e87f4c1160c0ac32fbb4770a596eb7e1815f938e746869485",
+      "bytes": 103924
+    },
+    {
+      "name": "dc",
+      "kind": "wasm",
+      "sourceSha256": "98afd6d290aab852545fc20f09aeb6245d20e839c255a295a3ee303c43b7c3af",
+      "sourceBytes": 96460,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/dc",
+      "sha256": "a4526ebb07ab5614fba117baee92884f8ecd742db2b4b4d4cd438f6c07b36b04",
+      "bytes": 74658
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

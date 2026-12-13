@@ -1,0 +1,52 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi-posix",
+  "attr": "bison",
+  "pname": "bison",
+  "version": "3.8.2",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "bison",
+  "binaries": [
+    {
+      "name": "bison",
+      "kind": "wasm",
+      "sourceSha256": "6afca0245d442ca5d7f0d704a3f2a1d0477de2e3f549c8ddb915ff4faf8e9f82",
+      "sourceBytes": 784421,
+      "exceptions": null,
+      "compatStubs": [
+        "flockfile",
+        "funlockfile",
+        "getdtablesize"
+      ],
+      "file": "bin/bison",
+      "sha256": "178efd79d0bdc35e064c0c0d0d02e9a731f18510b7ad07afe9b04d461ed03c4d",
+      "bytes": 656442
+    }
+  ],
+  "dropped": [
+    {
+      "name": "yacc",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    }
+  ],
+  "data": {
+    "root": "share",
+    "dirs": [
+      "bison"
+    ],
+    "files": 29,
+    "bytes": 812486,
+    "prefix": "/pkg/bison/lib"
+  },
+  "storePaths": {
+    "rewritten": [
+      "/nix/store/4kkh0c7zjcjv7kyqxhzir9qcf4z9dfvj-bison-static-wasm32-unknown-wasip1-3.8.2/share/bison"
+    ],
+    "unresolved": [
+      "bison-static-wasm32-unknown-wasip1-3.8.2",
+      "gnum4-1.4.21"
+    ]
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi-posix",
+  "attr": "mpg123",
+  "pname": "mpg123",
+  "version": "1.33.7",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "mpg123",
+  "binaries": [
+    {
+      "name": "mpg123",
+      "kind": "wasm",
+      "sourceSha256": "63a60ef82201d78e3ab973531df35f8dfa2184aff5f89d68bbeb7511ffc0ce27",
+      "sourceBytes": 506084,
+      "exceptions": null,
+      "compatStubs": [
+        "setpriority"
+      ],
+      "file": "bin/mpg123",
+      "sha256": "0f2d58c7c7fb18a6739da407fa6a5eab51a0b658aef88638d10188dca628f129",
+      "bytes": 441130
+    },
+    {
+      "name": "mpg123-id3dump",
+      "kind": "wasm",
+      "sourceSha256": "4463f0d1166153de12c423614e60df741853658b1ebafb4f2ca05793d1d6574e",
+      "sourceBytes": 296490,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/mpg123-id3dump",
+      "sha256": "eef33a6754074416318a4a95191ff8f92e003bb9c0ed331628463f4713ef52ca",
+      "bytes": 265637
+    },
+    {
+      "name": "mpg123-strip",
+      "kind": "wasm",
+      "sourceSha256": "3b2ad04307cb22ef1a473dad4e32d786cfac2ea4c57255d96c48b4714dfcdfc1",
+      "sourceBytes": 283818,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/mpg123-strip",
+      "sha256": "cc3ecf8cb5ae8aa0784be358fa25b4251d11c8f576d37180add7a0572113530c",
+      "bytes": 254732
+    },
+    {
+      "name": "out123",
+      "kind": "wasm",
+      "sourceSha256": "3f43c768fcf4eddb2afb62b785c10dbdd46074b8ab75f6e699e4ab9eed21bf28",
+      "sourceBytes": 244847,
+      "exceptions": null,
+      "compatStubs": [
+        "setpriority"
+      ],
+      "file": "bin/out123",
+      "sha256": "8184c4146223e33922f6e97735b873f0c92b3f76ba699475ac272c656e2cc8ca",
+      "bytes": 206182
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

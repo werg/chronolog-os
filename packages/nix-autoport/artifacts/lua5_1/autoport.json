@@ -1,0 +1,45 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi-posix",
+  "attr": "lua5_1",
+  "pname": "lua",
+  "version": "5.1.5",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "lua",
+  "binaries": [
+    {
+      "name": "lua",
+      "kind": "wasm",
+      "sourceSha256": "0ce86d6e893a4cb156514670819d117b173431d3363db3aa5cadd9633df48dc9",
+      "sourceBytes": 262916,
+      "exceptions": "wasm-eh-v1",
+      "compatStubs": [
+        "mkstemp",
+        "tmpfile"
+      ],
+      "file": "bin/lua",
+      "sha256": "d54f7fc482e9b208b5875cf5203caf33606928c7499ba19d34ced796a8de57bc",
+      "bytes": 208293
+    },
+    {
+      "name": "luac",
+      "kind": "wasm",
+      "sourceSha256": "707ab2cfe4997d9256a957b2b805cb9cc3b78b46b8d21db18aceb2be65d7ef22",
+      "sourceBytes": 157173,
+      "exceptions": "wasm-eh-v1",
+      "compatStubs": [],
+      "file": "bin/luac",
+      "sha256": "e3f04b1e0da74b62deadfde09dec66ce4a89504d156b6c445a54e385859011ae",
+      "bytes": 127406
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": [
+      "lua-static-wasm32-unknown-wasip1-5.1.5"
+    ]
+  }
+}

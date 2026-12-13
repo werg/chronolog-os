@@ -1,0 +1,158 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi-posix",
+  "attr": "xz",
+  "pname": "xz",
+  "version": "5.8.4",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "xz",
+  "binaries": [
+    {
+      "name": "lzcat",
+      "kind": "wasm",
+      "sourceSha256": "86f51d1ade5c5f64c7bbadcc43754025947041321bf4c3e4aac3975fb226278a",
+      "sourceBytes": 262436,
+      "exceptions": null,
+      "compatStubs": [
+        "alarm",
+        "fchown",
+        "geteuid",
+        "getrlimit"
+      ],
+      "file": "bin/lzcat",
+      "sha256": "3644997493ce555421ba5e4e7be9e5d64f5bcde8d66a5405202772128e32016d",
+      "bytes": 219359
+    },
+    {
+      "name": "lzma",
+      "aliasOf": "lzcat"
+    },
+    {
+      "name": "lzmadec",
+      "kind": "wasm",
+      "sourceSha256": "5cef27ab17987f390163448cd4b35d84a159342e538c8368f3fc1451d744ad3d",
+      "sourceBytes": 75835,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/lzmadec",
+      "sha256": "cbe76d366db0b0794aa418797825dc540bb10b5bc4a051780c8e73b325d37ef6",
+      "bytes": 61627
+    },
+    {
+      "name": "lzmainfo",
+      "kind": "wasm",
+      "sourceSha256": "420812028d0d45e3ac09a6b1a9eb2a6d260c90580d15fa2a0aafc2715ea25fe2",
+      "sourceBytes": 87674,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/lzmainfo",
+      "sha256": "37bb29b1e267f1f21d1703b1838730558ea658b37169f6c603a9189d483441d3",
+      "bytes": 50684
+    },
+    {
+      "name": "unlzma",
+      "aliasOf": "lzcat"
+    },
+    {
+      "name": "unxz",
+      "aliasOf": "lzcat"
+    },
+    {
+      "name": "xz",
+      "aliasOf": "lzcat"
+    },
+    {
+      "name": "xzcat",
+      "aliasOf": "lzcat"
+    },
+    {
+      "name": "xzdec",
+      "kind": "wasm",
+      "sourceSha256": "8324f6f1b9003d2e132311dfd51329316f28bf7c3e45401589d99494e5f7e27b",
+      "sourceBytes": 114537,
+      "exceptions": null,
+      "compatStubs": [],
+      "file": "bin/xzdec",
+      "sha256": "97ae60f11bebec5604976e0bccb3a36614bcee24e26c8c005e64bbebcf090aa5",
+      "bytes": 97415
+    }
+  ],
+  "dropped": [
+    {
+      "name": "lzcmp",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    },
+    {
+      "name": "lzdiff",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    },
+    {
+      "name": "lzegrep",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    },
+    {
+      "name": "lzfgrep",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    },
+    {
+      "name": "lzgrep",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    },
+    {
+      "name": "lzless",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    },
+    {
+      "name": "lzmore",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    },
+    {
+      "name": "xzcmp",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    },
+    {
+      "name": "xzdiff",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    },
+    {
+      "name": "xzegrep",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    },
+    {
+      "name": "xzfgrep",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    },
+    {
+      "name": "xzgrep",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    },
+    {
+      "name": "xzless",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    },
+    {
+      "name": "xzmore",
+      "reason": "script",
+      "interpreter": "/bin/sh"
+    }
+  ],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi-posix",
+  "attr": "gnum4",
+  "pname": "gnum4",
+  "version": "1.4.21",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "m4",
+  "binaries": [
+    {
+      "name": "m4",
+      "kind": "wasm",
+      "sourceSha256": "ba2e4226ae778caa7ba5130ade1631819b6c24685b7a2bfc7faf16ff7da268ff",
+      "sourceBytes": 516584,
+      "exceptions": null,
+      "compatStubs": [
+        "flockfile",
+        "funlockfile",
+        "getdtablesize",
+        "getegid",
+        "geteuid",
+        "getgid",
+        "getuid",
+        "mkdtemp"
+      ],
+      "file": "bin/m4",
+      "sha256": "26fcc1a2ad240ae1f0a308e268bb72d9738af1e04334c4697ef387b3da4db402",
+      "bytes": 438481
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": [
+      "bash-5.3p20"
+    ]
+  }
+}

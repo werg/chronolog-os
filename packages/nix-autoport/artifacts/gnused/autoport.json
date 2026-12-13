@@ -1,0 +1,34 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi-posix",
+  "attr": "gnused",
+  "pname": "gnused",
+  "version": "4.10",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "sed",
+  "binaries": [
+    {
+      "name": "sed",
+      "kind": "wasm",
+      "sourceSha256": "83a61906d10d8f6bf3f1f90da9dd50183b0b336c73e15b90dee979a4af7652bf",
+      "sourceBytes": 311779,
+      "exceptions": null,
+      "compatStubs": [
+        "fchown",
+        "flockfile",
+        "funlockfile",
+        "umask"
+      ],
+      "file": "bin/sed",
+      "sha256": "c6b821e68bd22f6471174c846a5f603a53a0158620073f60d6a19bad4a55854a",
+      "bytes": 241583
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

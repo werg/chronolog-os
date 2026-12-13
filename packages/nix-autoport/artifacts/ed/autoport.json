@@ -1,0 +1,38 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi-posix",
+  "attr": "ed",
+  "pname": "ed",
+  "version": "1.22.6",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "ed",
+  "binaries": [
+    {
+      "name": "ed",
+      "kind": "wasm",
+      "sourceSha256": "4c15ef0ab4054c02b08a428b5d001e1bff75fea73aacc87bf485e91a3c0e5ecf",
+      "sourceBytes": 167801,
+      "exceptions": "wasm-eh-v1",
+      "compatStubs": [
+        "mkstemp",
+        "tmpfile"
+      ],
+      "file": "bin/ed",
+      "sha256": "cdb7f47d0d92f8fef77e38043ebe78df78e7fdfba3bd1862a96a72047d155198",
+      "bytes": 131960
+    }
+  ],
+  "dropped": [
+    {
+      "name": "red",
+      "reason": "script",
+      "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+    }
+  ],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": []
+  }
+}

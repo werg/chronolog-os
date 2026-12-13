@@ -1,0 +1,81 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi-posix",
+  "attr": "diffutils",
+  "pname": "diffutils",
+  "version": "3.12",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "cmp",
+  "binaries": [
+    {
+      "name": "cmp",
+      "kind": "wasm",
+      "sourceSha256": "7fa97bb82e564209c17904f4b33b8abbe591dc6a240beb22f6703a7f5c33ad36",
+      "sourceBytes": 89055,
+      "exceptions": null,
+      "compatStubs": [
+        "flockfile",
+        "funlockfile",
+        "getdtablesize"
+      ],
+      "file": "bin/cmp",
+      "sha256": "79a417599c1783dc93a8b66a4f6aa96d336c51936cbf8cf06ea54a370a55953b",
+      "bytes": 71159
+    },
+    {
+      "name": "diff",
+      "kind": "wasm",
+      "sourceSha256": "efdba824239c09f53d43e90c39c34a77e13a36b89af1487badea98e742c44f06",
+      "sourceBytes": 306945,
+      "exceptions": "wasm-eh-v1",
+      "compatStubs": [
+        "flockfile",
+        "funlockfile",
+        "getdtablesize",
+        "tzset"
+      ],
+      "file": "bin/diff",
+      "sha256": "9478577bddb23d5b6ba05c098f01952604895440af1da1328e3f1c5f570902f9",
+      "bytes": 248436
+    },
+    {
+      "name": "diff3",
+      "kind": "wasm",
+      "sourceSha256": "9112ce91fa0d2e05d9989927962c15f8d073ddc43b789e114a3d58a0321b37ce",
+      "sourceBytes": 96276,
+      "exceptions": null,
+      "compatStubs": [
+        "flockfile",
+        "funlockfile",
+        "getdtablesize"
+      ],
+      "file": "bin/diff3",
+      "sha256": "da4a64954d665c16a564306e3d295fd8ddf000060e238854d2f37105e3709b0d",
+      "bytes": 76197
+    },
+    {
+      "name": "sdiff",
+      "kind": "wasm",
+      "sourceSha256": "512387f1e634e74272039e5c173bad5d33dca4b308b683666f0510cdd8108054",
+      "sourceBytes": 100697,
+      "exceptions": null,
+      "compatStubs": [
+        "flockfile",
+        "funlockfile",
+        "getdtablesize"
+      ],
+      "file": "bin/sdiff",
+      "sha256": "4e6c74c0fdf687c6490e1186194978b1132d2208ea849e8112ec200b9a897c14",
+      "bytes": 77170
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": [
+      "coreutils-9.12"
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "format": "chronolog-autoport-output/v1",
+  "target": "wasi-posix",
+  "attr": "less",
+  "pname": "less",
+  "version": "710",
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "primary": "less",
+  "binaries": [
+    {
+      "name": "less",
+      "kind": "wasm",
+      "sourceSha256": "db1e94a7cdc087244a3bfd74cdca335bec282bf372a164ad20f9834bf39dce10",
+      "sourceBytes": 685759,
+      "exceptions": "wasm-eh-v1",
+      "compatStubs": [],
+      "file": "bin/less",
+      "sha256": "e4323f0134ba7f3f499e705a795799527436911acd6ceb8189eed26c5ed3aef7",
+      "bytes": 600370
+    }
+  ],
+  "dropped": [],
+  "data": null,
+  "storePaths": {
+    "rewritten": [],
+    "unresolved": [
+      "less-static-wasm32-unknown-wasip1-710"
+    ]
+  }
+}
