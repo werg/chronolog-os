@@ -214,7 +214,7 @@ export function isMachineRunModifying(simState, beforeState = null, { session = 
  * - `ephemeral`: `'never'` (default for heavy RV64 VMs), `'auto'` (simulate first and skip log
  *   write when proven non-modifying), or `'always'`.
  */
-export async function runOnMachine(app, { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, writes = [], domain = 'os', drive = 'vfs', operationId = null, authorTimeMs = Date.now(), attest = true, wait = true, ephemeral = 'never' }) {
+export async function runOnMachine(app, { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, writes = [], domain = 'os', drive = 'vfs', operationId = null, authorTimeMs = app.session?.nextAuthorTime?.(domain) ?? Date.now(), attest = true, wait = true, ephemeral = 'never' }) {
   const topic = machineTopic(name)
   const id = operationId ?? `vm.${globalThis.crypto.randomUUID()}`
   const command = {

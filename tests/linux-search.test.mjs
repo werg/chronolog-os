@@ -4,13 +4,14 @@ import { createLog, createLogIdentity, LogApplicationSession, LogService } from 
 import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 test('rg.wasm, fd.wasm (.gitignore, --json, context, globs) and in-shell chronolog pkg|env|proc CLI', async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: alice,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/search', 'procs'], order: 'arrival' }],
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/search', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis,

@@ -105,19 +105,34 @@ Alongside the RV64 Linux compatibility machine (`vm/<name>`), Chronolog ships tw
 Interactive shell commands (`ls`, `cat`, `grep`, `git status`, `python3 -c 'print(...)'`, `chronolog sql 'SELECT ...'`) rarely mutate durable state. Instead of brittle command whitelists or regexes, `runOnOs` (and Tendriller's Commons UI & MCP `page_tool_run`) defaults to **`ephemeral: 'auto'`**:
 - Runs the command locally via `app.simulate()` first (~12 ms), with pending attestations suppressed so ephemeral reads never leak claims.
 - Inspects the actual deterministic reducer outputs (`isOsRunModifying`: `driveOutput.commands.length === 0`, `staged.topics` empty, no account/session changes).
-- **Zero modifications:** returns immediately (`{ ephemeral: true, modified: false }`) in ~12–20 ms with **zero log facts written** and zero sequencer contention.
+- **Zero modifications:** returns immediately (`{ ephemeral: true, modified: false }`) in ~12–20 ms with **zero log facts written** and no contention with other writers.
 - **Modifying:** promotes cleanly to the shared log (pass `ephemeral: 'never'` when an explicit durable audit trail is required even for read-only runs).
 
 ### Shared-Machine Fast Path (`attest: 'deferred'`)
 
-When multiple people or agents share a single `os/<name>` or heavy RV64 `vm/<name>`, blocking inline attestation (`attest: true`) forces the submitter to finish executing the entire command locally **before** sending its intent to the sequencer—causing head-of-line lag contention and stale `readsRoot` conflicts when another user submits concurrently.
+When multiple people or agents share a single `os/<name>` or heavy RV64 `vm/<name>`, blocking inline attestation (`attest: true`) forces the submitter to finish executing the entire command locally **before** sending its intent to the log—causing head-of-line lag contention and stale `readsRoot` conflicts when another user submits concurrently.
 
 Pass **`attest: 'deferred'`** (and `wait: false` when queueing interactively):
-1. **Instant Intent Enqueue (~1–2 ms):** `LogApplicationSession.submit({ updates, attest: 'deferred' })` signs and persists the command intent straight into the outbox without running `#attestDerivations` preflight or blocking on a provisional local fold, kicking sync to the sequencer immediately.
-2. **Global-Order Execution (Zero Wasted Speculation):** Concurrent users' commands sequence immediately in arrival order. The fastest executor (a native Cranelift-jetted worker/agent or the submitter's own background `syncWithHost()`) executes each command **once** against its true settled predecessor state and publishes the standalone execution claim via `publishAttestations()` (also supported for signed-in guests scoped strictly to their own settled `factId`).
+1. **Instant Intent Enqueue (~1–2 ms):** `LogApplicationSession.submit({ updates, attest: 'deferred' })` signs and persists the command intent straight into the outbox without running `#attestDerivations` preflight or blocking on a provisional local fold, kicking sync to peers and the service immediately.
+2. **Global-Order Execution (Zero Wasted Speculation):** Concurrent users' commands fold in authored order (`(authorTime, factId)`), wherever they arrive. The fastest executor (a native Cranelift-jetted worker/agent or the submitter's own background `syncWithHost()`) executes each command **once** against its true settled predecessor state and publishes the standalone execution claim via `publishAttestations()` (also supported for signed-in guests scoped strictly to their own settled `factId`).
 3. **Zero-Exec Convergence:** Every trusting / `claims-only` tab ingests the deferred claim and converges with zero local computation. When offline, `attest: 'deferred'` transparently falls back to normal local folding.
 
 Use `attest: 'deferred'` by default for interactive multi-user shared machines (`commons` mode in Tendriller's Commons demo, shared RV64 VMs); keep `attest: true` for single-writer batch workflows or offline-first atomic commits that must carry inline claims inside one fact.
+
+
+### Order and settlement
+
+No service orders or finalizes an OS log. Every replica folds the domain in authored order, and a domain is final through the cut that its settlement signers' anchor statements seal (Chronolog's `docs/FINALITY.md`). OS code waits for finality only where agreement matters: `applyEnv`, deferred commands (`attest: 'deferred'`), proc-tree deliveries from the HTTP gateway, registry claims on `name@version` (bounded by `settleTimeoutMs`) and process watches, which read the final state with `queryFinal`. Commands, shell runs and reads of a device's own results use its local fold.
+
+Chronolog's default window (`slackMs` 10 minutes) suits offline authoring, so each of those waits would take ten minutes. Create a domain that hosts an OS with `OS_SETTLEMENT` (`@chronolog/wasm-os` or `/browser`), as the log's `settlement` or as the domain's `DomainSpec.settlement`:
+
+| Field | Value | Why |
+| --- | --- | --- |
+| `signers` | `{ roles: ['owner', 'admin'] }`, majority | The log's own admin devices anchor it. No service key is trusted |
+| `slackMs` | 15 s | Installs, deferred commands and watches finish in about 15 s. Sudo votes (120 s) close well inside their period, and a revoked device can backdate at most 15 s |
+| `intervalMs` | 2 s | Statements stay frequent enough that the deadline statement follows the window promptly |
+
+A write that reaches the signers more than 15 s after its author time is refused as `late` on every replica. Its author sees the refusal and can submit it again under a new author time. Finality also waits while too few admin devices are online. A page with no admin online has provisional state only. The trial registry in `packages/core/release.mjs` and the OS scripts use this policy. Tests use a 2.5 s window anchored by the in-process service (`tests/helpers.mjs`), and `tests/env-publish.test.mjs` checks the owner-anchored policy itself.
 
 ---
 

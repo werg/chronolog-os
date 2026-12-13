@@ -8,7 +8,7 @@ import { createLog, createLogIdentity, LogApplicationSession, LogService, LogSes
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { decodeUtf8, utf8 } from '../packages/wasm-os/src/bytes.mjs'
 import { bindOsTopics, ensureSqlTopic, osBuiltins, sqlErrorFrom, sqlExec, sqlQuery } from '../packages/vm/src/db.mjs'
-import { createOsTestSession } from './helpers.mjs'
+import { createOsTestSession, quickSettlement } from './helpers.mjs'
 
 test('SQL reads the rest of the log: topic state, topic queries and the topic list, in reads and writes', async () => {
   const { app } = await createOsTestSession()
@@ -31,7 +31,7 @@ test('SQL reads the rest of the log: topic state, topic queries and the topic li
 test('host helpers: ensureSqlTopic binds a database into a log made without one', async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'old-sandbox' })
-  const genesis = await createLog(host, { creator: identity, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs'], order: 'arrival' }] })
+  const genesis = await createLog(host, { settlement: quickSettlement(host), creator: identity, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs'] }] })
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const sandbox = new QuickJsSandbox({ builtins: osBuiltins() })
   const setup = new LogSession({ logId: genesis.logId, identity, host, domains: genesis.domains, modules: { cas, sandbox } })

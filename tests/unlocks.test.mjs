@@ -42,6 +42,7 @@ import {
   installFromRegistry,
   publishRegistryPackage,
 } from '../packages/wasm-os/src/registry.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 function wasmFromWat(wat) {
   const m = binaryen.parseText(wat)
@@ -135,14 +136,13 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
 }, async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: alice,
     domains: [{
       domain: 'os',
       label: 'public',
       isDefaultDomain: true,
       topics: ['vfs', 'db', 'source', 'os/dev', 'procs'],
-      order: 'arrival',
     }],
   })
   const app = await LogApplicationSession.open({
@@ -255,14 +255,13 @@ test('Unlock 2: sleep-at-zero-cost resident WASI+Asyncify daemon driven by creat
 }, async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: alice,
     domains: [{
       domain: 'os',
       label: 'public',
       isDefaultDomain: true,
       topics: ['procs'],
-      order: 'arrival',
     }],
   })
   const app = await LogApplicationSession.open({
@@ -344,9 +343,9 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
   // 1. Standalone Package Registry Log published by Alice
   const regHost = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
-  const regGenesis = await createLog(regHost, {
+  const regGenesis = await createLog(regHost, { settlement: quickSettlement(regHost),
     creator: alice,
-    domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'], order: 'arrival' }],
+    domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'] }],
   })
   const regApp = await LogApplicationSession.open({
     genesis: regGenesis,
@@ -360,9 +359,9 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
   const openWorkspace = async (accountId) => {
     const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
     const id = createLogIdentity({ accountId })
-    const genesis = await createLog(host, {
+    const genesis = await createLog(host, { settlement: quickSettlement(host),
       creator: id,
-      domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'], order: 'arrival' }],
+      domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
     })
     const app = await LogApplicationSession.open({
       genesis,

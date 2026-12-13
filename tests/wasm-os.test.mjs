@@ -30,6 +30,7 @@ import {
 import { installStarterPackages, readStarterPackageBytes } from '../packages/wasm-os/src/packages.mjs'
 import { createAutoJetRegistry, enableAutoJets } from '../packages/wasm-os/src/jets.mjs'
 import { setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
+import { quickSettlement } from './helpers.mjs'
 
 /** Tiny WASI preview1 filter tool: reads stdin, uppercases ASCII letters, writes to stdout. */
 function buildShoutWasm() {
@@ -79,14 +80,13 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
   const bob = createLogIdentity({ accountId: 'bob' })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: alice,
     domains: [{
       domain: 'os',
       label: 'public',
       isDefaultDomain: true,
       topics: ['vfs', 'db', 'source', 'os/dev'],
-      order: 'arrival',
     }],
   })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })

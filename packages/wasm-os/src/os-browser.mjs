@@ -17,6 +17,25 @@ import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig } from 
 
 export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
 
+/**
+ * Settlement for a domain that hosts an OS (`os/<name>`, its drive, `procs`, `sudo`, `db`).
+ * Pass it as the log's `settlement` or as the domain's `DomainSpec.settlement` in the genesis.
+ *
+ * The log's owner and admin devices anchor it (majority), so no service is trusted. The
+ * window is short because OS waits are interactive: environment installs, deferred commands,
+ * proc-tree deliveries and registry claims resolve with `finalized()`, process watches read
+ * the final state, and a sudo vote (120 s) must close well inside its period. Chronolog's
+ * default window (10 minutes) favours offline authoring instead. The cost: a write that
+ * reaches the signers more than 15 s after its author time is refused as `late` and must be
+ * retried under a new author time.
+ */
+export const OS_SETTLEMENT = Object.freeze({
+  signers: Object.freeze({ roles: Object.freeze(['owner', 'admin']) }),
+  quorum: 'majority',
+  slackMs: 15_000,
+  intervalMs: 2_000,
+})
+
 function bytesToBase64(bytes) {
   if (globalThis.Buffer) return globalThis.Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
   if (typeof bytes.toBase64 === 'function') return bytes.toBase64()
@@ -267,7 +286,8 @@ export async function runOnOs(app, {
   domain = 'os',
   drive = 'vfs',
   operationId = null,
-  authorTimeMs = app.session?.serviceNowMs?.() ?? Date.now(),
+  // The session's author clock: this device's time, kept above the newest anchor and its own last write.
+  authorTimeMs = app.session?.nextAuthorTime?.(domain) ?? Date.now(),
   ephemeral = 'auto',
   attest = true,
   wait = true,

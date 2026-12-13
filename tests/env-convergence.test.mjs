@@ -8,13 +8,14 @@ import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { bindProcTree, listDueProcs, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { applyEnv, diffEnv, ENV_PRESETS, lockEnv } from '../packages/wasm-os/src/env.mjs'
 import { importLibraryTreeToCas } from '../packages/wasm-os/src/env.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 test('one signed environment fact, stale diffs, idempotence and multi-topic rollback', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'alice' })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db', 'procs'], order: 'arrival' }],
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0,

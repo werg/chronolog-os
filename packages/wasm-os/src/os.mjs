@@ -28,9 +28,11 @@ import {
   osVfsPolicy,
   runOnOs,
   bindInstalledOs,
+  OS_SETTLEMENT,
 } from './os-browser.mjs'
 
 export {
+  OS_SETTLEMENT,
   base64ToBytes,
   base64ToUtf8,
   bindOsServicesFromBytes,

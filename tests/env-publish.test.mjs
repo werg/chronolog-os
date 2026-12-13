@@ -4,20 +4,22 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
+import { LogApplicationSession, LogService, createLog, createLogIdentity, settlementPolicyProblem } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { lockEnv, ENV_MANIFEST_FORMAT as format } from '../packages/wasm-os/src/env.mjs'
 import { createPackageRegistry, publishLockedStarter, publishOperationId } from '../packages/wasm-os/src/registry.mjs'
+import { OS_SETTLEMENT } from '../packages/wasm-os/src/os-browser.mjs'
+import { quickSettlement, TEST_SLACK_MS } from './helpers.mjs'
 
 test('publish reproduces a reviewed starter in a signed channel and refuses drift, conflicts and revocations', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'maintainer' })
   const domain = 'tools'
   const topic = 'releases'
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: identity,
-    domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic], order: 'arrival' }],
+    domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   t.after(() => app.close())
@@ -56,16 +58,20 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   await assert.rejects(publish(lock), /REGISTRY_PACKAGE_REVOKED/)
 })
 
-test('a publish under the default watermark lag returns once the log settled it; a timed-out one resumes its own write', { timeout: 60_000 }, async t => {
+test('a publish on owner-anchored OS settlement returns once final; a timed-out one resumes its own write', { timeout: 60_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'maintainer' })
   const domain = 'tools'
   const topic = 'releases'
-  const genesis = await createLog(host, {
+  assert.equal(settlementPolicyProblem(OS_SETTLEMENT), null)
+  assert.deepEqual([OS_SETTLEMENT.slackMs, OS_SETTLEMENT.intervalMs], [15_000, 2_000], 'the window ARCHITECTURE.md documents')
+  // The OS policy's signers (the owner's own device, no service key), with the test window.
+  const settlement = { ...OS_SETTLEMENT, slackMs: TEST_SLACK_MS, intervalMs: 0 }
+  const genesis = await createLog(host, { settlement,
     creator: identity,
-    domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic], order: 'arrival' }],
+    domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic] }],
   })
-  assert.ok(genesis.watermarkLagMs >= 1_000, 'the default lag, not a test override')
+  assert.deepEqual(genesis.settlement.signers, { roles: ['owner', 'admin'] }, 'no service signs for this log')
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   t.after(() => app.close())
   await app.sync()
@@ -75,8 +81,10 @@ test('a publish under the default watermark lag returns once the log settled it;
   const { ref, version } = lock.packages[name]
   const operationId = publishOperationId({ topic, name, version, pkgRef: ref })
 
-  // Offline nothing can settle the claim on name@version: a bounded wait and a clear error
+  // Within the settlement window nothing can make the claim on name@version final: a bounded
+  // wait and a clear error, offline or not
   app.setOnline(false)
+  const submitted = Date.now()
   await assert.rejects(publishLockedStarter(app, { name, topic, lock, settleTimeoutMs: 300 }),
     /REGISTRY_PUBLISH_NOT_SETTLED:filter@/u, 'a publish must not report success before the log settles it')
   const queued = await app.operations.get(operationId)
@@ -84,11 +92,10 @@ test('a publish under the default watermark lag returns once the log settled it;
 
   // Online again, the same publish continues that write (one fact) and returns only once it is final
   app.setOnline(true)
-  const started = Date.now()
   const result = await publishLockedStarter(app, { name, topic, lock })
   assert.deepEqual(result, { changed: false, logId: app.logId, publisher: app.publicKeyHex, topic, name, version, ref })
   assert.equal((await queued.inspect()).finalized, true, 'returned before the release settled')
-  assert.ok(Date.now() - started >= genesis.watermarkLagMs - 1_000, 'settlement waited for the watermark')
+  assert.ok(Date.now() - submitted >= TEST_SLACK_MS - 100, 'finality waited for the settlement window')
   const final = await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name, version } })
   assert.equal(final.kind, 'final')
   assert.equal(final.value.pkgRef, ref)

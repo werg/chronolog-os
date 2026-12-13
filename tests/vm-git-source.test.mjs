@@ -12,6 +12,7 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { seedStandardModules } from '@chronolog/materializer'
 import { createMachine, linuxBootBundle, runOnMachine } from '../packages/vm/src/machines.mjs'
 import { REACTOR_WASM_PATH } from '../packages/riscv-core/ts/reactor.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 let hasArtifacts = existsSync(REACTOR_WASM_PATH)
 if (hasArtifacts) {
@@ -25,9 +26,9 @@ test('vm/<name> + chronolog/source: git commit, push, and clone run inside a der
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
   const bob = createLogIdentity({ accountId: 'bob' })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: alice,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'source', 'vm/dev'], order: 'arrival' }],
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'source', 'vm/dev'] }],
   })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
 

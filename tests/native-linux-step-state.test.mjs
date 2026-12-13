@@ -9,6 +9,7 @@ import { bindLinuxPrefix } from '../experiments/linux-wasm/kernel-step.mjs'
 import { CONTINUATION_PROFILE, QuickJsSandbox, readContinuationDescriptor } from '@chronolog/materializer'
 import { extractClaimAssertions } from '@chronolog/derivations'
 import { createLog, createLogIdentity, LogService, LogSession } from '@chronolog/peer-session'
+import { quickSettlement } from './helpers.mjs'
 
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 const encode = value => Buffer.from(JSON.stringify(value))
@@ -59,8 +60,8 @@ test('Linux checkpoint admission rejects missing links, wrong machine, expanded 
 test('signed Linux runTo prefixes replay independently from boot under the current continuation profile', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity(), domain = 'os', topic = 'linux'
-  const { logId, domains } = await createLog(host, { creator: identity,
-    domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic], order: 'arrival' }] })
+  const { logId, domains } = await createLog(host, { settlement: quickSettlement(host), creator: identity,
+    domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic] }] })
   const install = cas => bindLinuxPrefix(cas, { logId, topic, initial: '{"step":0}', epochNs: 0n,
     quantumFuel: 17, maxSteps: 3, limits: { maxFuel: 1000, maxMemoryBytes: page }, refs: {},
     advance({ text }, sequence) {

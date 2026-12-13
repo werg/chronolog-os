@@ -11,13 +11,14 @@ import { presets, publishCore } from '../packages/core/publish.mjs'
 import { putWasiToolPackage, createPackageRegistry } from '../packages/wasm-os/src/registry.mjs'
 import { resolveCoreLock, verifyCoreLock } from '../packages/wasm-os/src/core.mjs'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
+import { quickSettlement } from './helpers.mjs'
 
 test('Core signs exact preset locks, mirrors shared nodes once and checks trust and revocation', { timeout: 90000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'core' })
-  const genesis = await createLog(host, {
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
     creator: identity,
-    domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'], order: 'arrival' }],
+    domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   t.after(() => app.close())
