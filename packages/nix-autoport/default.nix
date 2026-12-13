@@ -71,8 +71,16 @@ let
     enable_threads = "no";
     enable_nls = "no";
   };
+  # With libchronolog-posix: its sigaction and sigprocmask are POSIX signals (readline, bash), and
+  # its posix_spawnp runs only /pkg packages, so a script without #! is never executed and gnulib
+  # need not replace posix_spawnp with a fork-based copy (its cross-compiling guess is "no").
+  posixConfigureCache = {
+    bash_cv_signal_vintage = "posix";
+    gl_cv_func_posix_spawnp_secure_exec = "yes";
+  };
   # Exported from the compiler's setup hook so structured-attrs builds see them too.
-  configureExports = lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=${v}\n") configureCache);
+  configureExports = posix: lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=${v}\n")
+    (configureCache // lib.optionalAttrs posix posixConfigureCache));
 
   # Runtime-only script interpreters (wrapper scripts, *-config scripts) come from the build
   # platform. The converter drops scripts from bin/, so these are never executed in the guest.
@@ -111,7 +119,7 @@ let
           postFixup = (o.postFixup or "") + ''
             echo ${lib.escapeShellArgs (wasiCflags posix)} -B${ldFilter}/bin >> $out/nix-support/cc-cflags
             echo ${lib.escapeShellArgs (wasiLdflags posix)} -L${compatLib}/lib -lchronolog-wasi-compat >> $out/nix-support/cc-ldflags
-            printf '${configureExports}' >> $out/nix-support/setup-hook
+            printf '${configureExports posix}' >> $out/nix-support/setup-hook
           '';
         });
       in buildPackages.addAttrsToDerivation { doCheck = false; doInstallCheck = false; }

@@ -1,7 +1,7 @@
 {
  "format": "chronolog-autoport-preinstall/v1",
  "note": "Curated nixpkgs attrs for the OS image, per conversion target. `node scripts/nix-autoport.mjs preinstall` keeps the ones that build, validate and pass a smoke run, in order, within maxBytes; earlier entries keep a command name another entry also provides. wasi-posix lists programs that need processes, pipes or terminals (libchronolog-posix). file is left out: its magic database is 10 MiB.",
- "maxBytes": 25165824,
+ "maxBytes": 33554432,
  "wasi": [
   "hello", "tree", "cmark", "md4c", "lowdown", "discount", "scdoc", "mandoc", "bzip2", "lz4",
   "brotli", "zstd", "gzip", "lzip", "lzop", "ncompress", "snappy", "cpio", "sharutils", "libarchive",
