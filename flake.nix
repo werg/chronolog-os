@@ -98,6 +98,16 @@
         cc = import ./packages/specialty/cc { pkgs = forSystem system; };
         duckdb = import ./packages/specialty/duckdb { pkgs = forSystem system; };
         wcc = import ./packages/specialty/wcc.nix { pkgs = forSystem system; };
+        wasi-posix = import ./packages/wasi-posix { pkgs = forSystem system; };
+        wasi-posix-ncurses = import ./packages/wasi-posix/ncurses.nix {
+          pkgs = forSystem system;
+          posix = self.packages.${system}.wasi-posix;
+        };
+        wasi-posix-tests = import ./packages/wasi-posix/tests.nix {
+          pkgs = forSystem system;
+          posix = self.packages.${system}.wasi-posix;
+          ncurses = self.packages.${system}.wasi-posix-ncurses;
+        };
         dot = import ./packages/specialty/dot.nix { pkgs = forSystem system; };
         wasm-tools = self.packages.${system}.default;
         wasi-ports-manifest = (forSystem system).writeText "wasi-ports.json" (builtins.toJSON
@@ -107,7 +117,7 @@
           }) self.legacyPackages.${system}.wasi));
       });
       checks = forEach (system: {
-        inherit (self.packages.${system}) c-tools specialty dot cc wcc;
+        inherit (self.packages.${system}) c-tools specialty dot cc wcc wasi-posix wasi-posix-ncurses wasi-posix-tests;
         commands = self.packages.${system}.default;
       });
       devShells = forEach (system:
