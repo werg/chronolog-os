@@ -1,0 +1,952 @@
+{
+  "format": "chronolog-autoport-coverage/v1",
+  "corpus": 10,
+  "summary": {
+    "total": 10,
+    "predicted": {
+      "wasi-A": 4,
+      "wasi-B": 0,
+      "wasi-posix": 2,
+      "rv64-static": 4,
+      "no": 0
+    },
+    "target": "wasi",
+    "built": 6,
+    "validated": 6,
+    "smokePass": 6,
+    "categories": {
+      "ok": 6,
+      "other": 1,
+      "processes": 2,
+      "termios": 1
+    }
+  },
+  "recipe": {
+    "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+    "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6"
+  },
+  "rows": [
+    {
+      "attr": "hello",
+      "verdict": "wasi-A",
+      "predicted": {
+        "wasi": {
+          "ok": true,
+          "tier": "A",
+          "blockers": [],
+          "needs": [],
+          "notes": []
+        },
+        "wasi-posix": {
+          "ok": true,
+          "tier": "A",
+          "blockers": [],
+          "needs": [],
+          "notes": []
+        },
+        "rv64": {
+          "ok": true,
+          "blockers": [],
+          "notes": []
+        }
+      },
+      "package": {
+        "pname": "hello",
+        "version": "2.12.3"
+      },
+      "target": "wasi",
+      "build": {
+        "ok": true,
+        "drvPath": "/nix/store/4pspzqc7z6vdczjqhb468hh0xb57nynh-chronolog-autoport-wasi-hello.drv",
+        "outPath": "/nix/store/bnlbbh0zl8d04qj7hh6xw565707hmadq-chronolog-autoport-wasi-hello",
+        "narHash": "sha256-R653OzqtB9xOHgtAWGH2CHoGcYmkG1a4T5aDrFVvoZI="
+      },
+      "validation": {
+        "ok": true,
+        "errors": [],
+        "binaries": [
+          {
+            "name": "hello",
+            "bytes": 55774,
+            "errors": [],
+            "exceptions": null
+          }
+        ]
+      },
+      "output": {
+        "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "primary": "hello",
+        "binaries": 1,
+        "dropped": [],
+        "storePaths": {
+          "rewritten": [],
+          "unresolved": []
+        },
+        "compatStubs": [
+          "flockfile",
+          "funlockfile"
+        ]
+      },
+      "smoke": {
+        "pass": true,
+        "commands": {
+          "hello": {
+            "pass": true,
+            "runtime": "wasi-proc-v3",
+            "tries": [
+              {
+                "args": [
+                  "--version"
+                ],
+                "pass": true,
+                "exitCode": 0,
+                "firstLine": "hello (GNU Hello) 2.12.3",
+                "enosys": false
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "attr": "cmark",
+      "verdict": "wasi-A",
+      "predicted": {
+        "wasi": {
+          "ok": true,
+          "tier": "A",
+          "blockers": [],
+          "needs": [],
+          "notes": []
+        },
+        "wasi-posix": {
+          "ok": true,
+          "tier": "A",
+          "blockers": [],
+          "needs": [],
+          "notes": []
+        },
+        "rv64": {
+          "ok": true,
+          "blockers": [],
+          "notes": []
+        }
+      },
+      "package": {
+        "pname": "cmark",
+        "version": "0.31.2"
+      },
+      "target": "wasi",
+      "build": {
+        "ok": true,
+        "drvPath": "/nix/store/xh6ah48g33r273vy06bysh0f7fi441h9-chronolog-autoport-wasi-cmark.drv",
+        "outPath": "/nix/store/gb17brxxmvs3z3asbrlcahvk3kqgg86d-chronolog-autoport-wasi-cmark",
+        "narHash": "sha256-sWiCFzExPDlQEw6sP+kmwAWw3xow5d00pMDnIGuKvmc="
+      },
+      "validation": {
+        "ok": true,
+        "errors": [],
+        "binaries": [
+          {
+            "name": "cmark",
+            "bytes": 163082,
+            "errors": [],
+            "exceptions": null
+          }
+        ]
+      },
+      "output": {
+        "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "primary": "cmark",
+        "binaries": 1,
+        "dropped": [],
+        "storePaths": {
+          "rewritten": [],
+          "unresolved": []
+        },
+        "compatStubs": []
+      },
+      "smoke": {
+        "pass": true,
+        "commands": {
+          "cmark": {
+            "pass": true,
+            "runtime": "wasi-proc-v3",
+            "tries": [
+              {
+                "args": [
+                  "--version"
+                ],
+                "pass": true,
+                "exitCode": 0,
+                "firstLine": "cmark 0.31.2 - CommonMark converter",
+                "enosys": false
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "attr": "figlet",
+      "verdict": "wasi-A",
+      "predicted": {
+        "wasi": {
+          "ok": true,
+          "tier": "A",
+          "blockers": [],
+          "needs": [],
+          "notes": [
+            "meta.platforms excludes wasm32-wasi; the converter ignores it"
+          ]
+        },
+        "wasi-posix": {
+          "ok": true,
+          "tier": "A",
+          "blockers": [],
+          "needs": [],
+          "notes": [
+            "meta.platforms excludes wasm32-wasi; the converter ignores it"
+          ]
+        },
+        "rv64": {
+          "ok": true,
+          "blockers": [],
+          "notes": []
+        }
+      },
+      "package": {
+        "pname": "figlet",
+        "version": "2.2.5"
+      },
+      "target": "wasi",
+      "build": {
+        "ok": true,
+        "drvPath": "/nix/store/1wrgg621ids9jx7ccm8c74pgm9jhjjax-chronolog-autoport-wasi-figlet.drv",
+        "outPath": "/nix/store/9i52dz454q6gw4k8z6iybvrmv87kcyyr-chronolog-autoport-wasi-figlet",
+        "narHash": "sha256-Q7ExueXDoGayf0S2mLVBSgW+/Bid/UCasp6ZO+CWblU="
+      },
+      "validation": {
+        "ok": true,
+        "errors": [],
+        "binaries": [
+          {
+            "name": "chkfont",
+            "bytes": 48675,
+            "errors": [],
+            "exceptions": null
+          },
+          {
+            "name": "figlet",
+            "bytes": 76892,
+            "errors": [],
+            "exceptions": null
+          }
+        ]
+      },
+      "output": {
+        "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "primary": "figlet",
+        "binaries": 2,
+        "dropped": [
+          {
+            "name": "figlist",
+            "reason": "script",
+            "interpreter": "/bin/sh -"
+          },
+          {
+            "name": "showfigfonts",
+            "reason": "script",
+            "interpreter": "/bin/sh -"
+          }
+        ],
+        "storePaths": {
+          "rewritten": [
+            "/nix/store/r16snksw21yk3rk8xfpp7z7f37rgz5ha-figlet-static-wasm32-unknown-wasip1-2.2.5/share/figlet"
+          ],
+          "unresolved": []
+        },
+        "compatStubs": [
+          "mkstemp",
+          "tmpfile"
+        ]
+      },
+      "smoke": {
+        "pass": true,
+        "commands": {
+          "chkfont": {
+            "pass": true,
+            "runtime": "wasi-proc-v3",
+            "tries": [
+              {
+                "args": [
+                  "--version"
+                ],
+                "pass": true,
+                "exitCode": 1,
+                "firstLine": "chkfont: Could not open file '--version'",
+                "enosys": false
+              }
+            ]
+          },
+          "figlet": {
+            "pass": true,
+            "runtime": "wasi-proc-v3",
+            "tries": [
+              {
+                "args": [
+                  "--version"
+                ],
+                "pass": true,
+                "exitCode": 1,
+                "firstLine": "figlet: unrecognized option: -",
+                "enosys": false
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "attr": "gzip",
+      "verdict": "wasi-A",
+      "predicted": {
+        "wasi": {
+          "ok": true,
+          "tier": "A",
+          "blockers": [],
+          "needs": [],
+          "notes": [
+            "script interpreters from the build platform: bash"
+          ]
+        },
+        "wasi-posix": {
+          "ok": true,
+          "tier": "A",
+          "blockers": [],
+          "needs": [],
+          "notes": [
+            "script interpreters from the build platform: bash"
+          ]
+        },
+        "rv64": {
+          "ok": true,
+          "blockers": [],
+          "notes": []
+        }
+      },
+      "package": {
+        "pname": "gzip",
+        "version": "1.15"
+      },
+      "target": "wasi",
+      "build": {
+        "ok": true,
+        "drvPath": "/nix/store/07jad91v2xgvr55f1qlbmaqqsqw8xs0c-chronolog-autoport-wasi-gzip.drv",
+        "outPath": "/nix/store/npmjzdcix755j04l2gry23v3fg3bwfqa-chronolog-autoport-wasi-gzip",
+        "narHash": "sha256-+YCshhJZiqIF9zYSMfMyjL/tfsJydbg3F8He+24laG8="
+      },
+      "validation": {
+        "ok": true,
+        "errors": [],
+        "binaries": [
+          {
+            "name": "gzip",
+            "bytes": 112336,
+            "errors": [],
+            "exceptions": null
+          }
+        ]
+      },
+      "output": {
+        "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "primary": "gzip",
+        "binaries": 1,
+        "dropped": [
+          {
+            "name": "gunzip",
+            "reason": "script",
+            "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+          },
+          {
+            "name": "gzexe",
+            "reason": "script",
+            "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+          },
+          {
+            "name": "uncompress",
+            "reason": "script",
+            "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+          },
+          {
+            "name": "zcat",
+            "reason": "script",
+            "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+          },
+          {
+            "name": "zcmp",
+            "reason": "script",
+            "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+          },
+          {
+            "name": "zdiff",
+            "reason": "script",
+            "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+          },
+          {
+            "name": "zegrep",
+            "reason": "script",
+            "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+          },
+          {
+            "name": "zfgrep",
+            "reason": "script",
+            "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+          },
+          {
+            "name": "zforce",
+            "reason": "script",
+            "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+          },
+          {
+            "name": "zgrep",
+            "reason": "script",
+            "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+          },
+          {
+            "name": "zless",
+            "reason": "script",
+            "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+          },
+          {
+            "name": "zmore",
+            "reason": "script",
+            "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+          },
+          {
+            "name": "znew",
+            "reason": "script",
+            "interpreter": "/nix/store/hasnvc0j36gg6qrdsfcx7yivx3c2bpqr-bash-5.3p20/bin/sh"
+          }
+        ],
+        "storePaths": {
+          "rewritten": [],
+          "unresolved": []
+        },
+        "compatStubs": [
+          "fchown",
+          "flockfile",
+          "funlockfile",
+          "sigaction",
+          "sigaddset",
+          "sigemptyset",
+          "sigismember",
+          "sigprocmask"
+        ]
+      },
+      "smoke": {
+        "pass": true,
+        "commands": {
+          "gzip": {
+            "pass": true,
+            "runtime": "wasi-proc-v3",
+            "tries": [
+              {
+                "args": [
+                  "--version"
+                ],
+                "pass": true,
+                "exitCode": 0,
+                "firstLine": "gzip 1.15",
+                "enosys": false
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "attr": "zstd",
+      "verdict": "rv64-static",
+      "predicted": {
+        "wasi": {
+          "ok": false,
+          "tier": null,
+          "blockers": [
+            {
+              "kind": "threads",
+              "detail": "pthread_create in lib/common/threading.h"
+            }
+          ],
+          "needs": [],
+          "notes": []
+        },
+        "wasi-posix": {
+          "ok": false,
+          "tier": null,
+          "blockers": [
+            {
+              "kind": "threads",
+              "detail": "pthread_create in lib/common/threading.h"
+            }
+          ],
+          "needs": [],
+          "notes": []
+        },
+        "rv64": {
+          "ok": true,
+          "blockers": [],
+          "notes": []
+        }
+      },
+      "package": {
+        "pname": "zstd",
+        "version": "1.5.7"
+      },
+      "target": "wasi",
+      "build": {
+        "ok": true,
+        "drvPath": "/nix/store/c5nj2sha03app8yrlb295y64ij4ka1b0-chronolog-autoport-wasi-zstd.drv",
+        "outPath": "/nix/store/m22v2l1a055l8y38waj0kwxy5xi5hw9h-chronolog-autoport-wasi-zstd",
+        "narHash": "sha256-8bMGd/lZP8NfgHzkbuRgkLnTDtY2ppiB7A6pQGWaUOI="
+      },
+      "validation": {
+        "ok": true,
+        "errors": [],
+        "binaries": [
+          {
+            "name": "zstd",
+            "bytes": 655140,
+            "errors": [],
+            "exceptions": null
+          }
+        ]
+      },
+      "output": {
+        "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "primary": "zstd",
+        "binaries": 1,
+        "dropped": [],
+        "storePaths": {
+          "rewritten": [],
+          "unresolved": []
+        },
+        "compatStubs": [
+          "chown",
+          "fchown",
+          "setpriority"
+        ]
+      },
+      "smoke": {
+        "pass": true,
+        "commands": {
+          "zstd": {
+            "pass": true,
+            "runtime": "wasi-proc-v3",
+            "tries": [
+              {
+                "args": [
+                  "--version"
+                ],
+                "pass": true,
+                "exitCode": 0,
+                "firstLine": "*** Zstandard CLI (32-bit) v1.5.7, by Yann Collet ***",
+                "enosys": false
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "attr": "jq",
+      "verdict": "rv64-static",
+      "predicted": {
+        "wasi": {
+          "ok": false,
+          "tier": null,
+          "blockers": [
+            {
+              "kind": "threads",
+              "detail": "pthread_create in jq-1.8.2/src/jq_test.c"
+            }
+          ],
+          "needs": [],
+          "notes": [
+            "meta.platforms excludes wasm32-wasi; the converter ignores it"
+          ]
+        },
+        "wasi-posix": {
+          "ok": false,
+          "tier": null,
+          "blockers": [
+            {
+              "kind": "threads",
+              "detail": "pthread_create in jq-1.8.2/src/jq_test.c"
+            }
+          ],
+          "needs": [],
+          "notes": [
+            "meta.platforms excludes wasm32-wasi; the converter ignores it"
+          ]
+        },
+        "rv64": {
+          "ok": true,
+          "blockers": [],
+          "notes": []
+        }
+      },
+      "package": {
+        "pname": "jq",
+        "version": "1.8.2"
+      },
+      "target": "wasi",
+      "build": {
+        "ok": true,
+        "drvPath": "/nix/store/rxk4xfc3k0ckqiyf8dw9icafvzqnv0xg-chronolog-autoport-wasi-jq.drv",
+        "outPath": "/nix/store/1inkwn5vjfdqyqjnmqchqfqadnqwkm0y-chronolog-autoport-wasi-jq",
+        "narHash": "sha256-rqawFB0JecCnL1gEmOf/cdFz4Z00jIPpYfx2YoqAAc0="
+      },
+      "validation": {
+        "ok": true,
+        "errors": [],
+        "binaries": [
+          {
+            "name": "jq",
+            "bytes": 966183,
+            "errors": [],
+            "exceptions": null
+          }
+        ]
+      },
+      "output": {
+        "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
+        "overlaySha256": "3d9f7b944e20b145eaa5545dc2652bb868583666987c257ea0f3c4eba89db6a6",
+        "primary": "jq",
+        "binaries": 1,
+        "dropped": [],
+        "storePaths": {
+          "rewritten": [],
+          "unresolved": [
+            "jq-static-wasm32-unknown-wasip1-1.8.2",
+            "jq-static-wasm32-unknown-wasip1-1.8.2-bin"
+          ]
+        },
+        "compatStubs": []
+      },
+      "smoke": {
+        "pass": true,
+        "commands": {
+          "jq": {
+            "pass": true,
+            "runtime": "wasi-proc-v3",
+            "tries": [
+              {
+                "args": [
+                  "--version"
+                ],
+                "pass": true,
+                "exitCode": 0,
+                "firstLine": "jq-1.8.2",
+                "enosys": false
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "attr": "tcl",
+      "verdict": "rv64-static",
+      "predicted": {
+        "wasi": {
+          "ok": false,
+          "tier": null,
+          "blockers": [
+            {
+              "kind": "processes",
+              "detail": "29 call sites, e.g. tcl8.6.16/compat/unistd.h, tcl8.6.16/compat/waitpid.c"
+            },
+            {
+              "kind": "termios",
+              "detail": "13 call sites, e.g. tcl8.6.16/unix/tclUnixChan.c"
+            },
+            {
+              "kind": "threads",
+              "detail": "pthread_create in tcl8.6.16/macosx/tclMacOSXNotify.c, tcl8.6.16/unix/tclUnixThrd.c"
+            },
+            {
+              "kind": "network",
+              "detail": "20 socket call sites, e.g. tcl8.6.16/compat/fake-rfc2553.c"
+            }
+          ],
+          "needs": [],
+          "notes": [
+            "script interpreters from the build platform: bash",
+            "dlopen: plugins cannot load; static parts only"
+          ]
+        },
+        "wasi-posix": {
+          "ok": false,
+          "tier": null,
+          "blockers": [
+            {
+              "kind": "threads",
+              "detail": "pthread_create in tcl8.6.16/macosx/tclMacOSXNotify.c, tcl8.6.16/unix/tclUnixThrd.c"
+            },
+            {
+              "kind": "network",
+              "detail": "20 socket call sites, e.g. tcl8.6.16/compat/fake-rfc2553.c"
+            }
+          ],
+          "needs": [
+            {
+              "kind": "posix-processes",
+              "detail": "29 call sites, e.g. tcl8.6.16/compat/unistd.h, tcl8.6.16/compat/waitpid.c"
+            },
+            {
+              "kind": "posix-termios",
+              "detail": "13 call sites, e.g. tcl8.6.16/unix/tclUnixChan.c"
+            }
+          ],
+          "notes": [
+            "script interpreters from the build platform: bash",
+            "dlopen: plugins cannot load; static parts only"
+          ]
+        },
+        "rv64": {
+          "ok": true,
+          "blockers": [],
+          "notes": []
+        }
+      },
+      "package": {
+        "pname": "tcl",
+        "version": "8.6.16"
+      },
+      "target": "wasi",
+      "build": {
+        "ok": false,
+        "failure": {
+          "dependency": null,
+          "kind": "compile",
+          "category": "other",
+          "detail": "builder for '/nix/store/bdysywky33vf4x0ml5hs2a97xj1rrfrj-tcl-static-wasm32-unknown-wasip1-8.6.16.drv' failed with exit code 2;"
+        }
+      }
+    },
+    {
+      "attr": "gnused",
+      "verdict": "wasi-posix",
+      "predicted": {
+        "wasi": {
+          "ok": false,
+          "tier": null,
+          "blockers": [
+            {
+              "kind": "processes",
+              "detail": "3 call sites, e.g. sed-4.10/sed/execute.c"
+            }
+          ],
+          "needs": [],
+          "notes": [
+            "meta.platforms excludes wasm32-wasi; the converter ignores it"
+          ]
+        },
+        "wasi-posix": {
+          "ok": true,
+          "tier": "B",
+          "blockers": [],
+          "needs": [
+            {
+              "kind": "posix-processes",
+              "detail": "3 call sites, e.g. sed-4.10/sed/execute.c"
+            }
+          ],
+          "notes": [
+            "meta.platforms excludes wasm32-wasi; the converter ignores it"
+          ]
+        },
+        "rv64": {
+          "ok": true,
+          "blockers": [],
+          "notes": []
+        }
+      },
+      "package": {
+        "pname": "gnused",
+        "version": "4.10"
+      },
+      "target": "wasi",
+      "build": {
+        "ok": false,
+        "failure": {
+          "dependency": null,
+          "kind": "gnulib-missing",
+          "category": "processes",
+          "detail": "pipe"
+        }
+      }
+    },
+    {
+      "attr": "gawk",
+      "verdict": "rv64-static",
+      "predicted": {
+        "wasi": {
+          "ok": false,
+          "tier": null,
+          "blockers": [
+            {
+              "kind": "processes",
+              "detail": "76 call sites, e.g. gawk-5.4.1/awk.h, gawk-5.4.1/builtin.c"
+            },
+            {
+              "kind": "termios",
+              "detail": "2 call sites, e.g. gawk-5.4.1/io.c"
+            },
+            {
+              "kind": "network",
+              "detail": "16 socket call sites, e.g. gawk-5.4.1/io.c"
+            }
+          ],
+          "needs": [
+            {
+              "kind": "exceptions",
+              "detail": "setjmp/longjmp over exnref (wasm-eh-v1 profile)"
+            }
+          ],
+          "notes": [
+            "meta.platforms excludes wasm32-wasi; the converter ignores it",
+            "dlopen: plugins cannot load; static parts only"
+          ]
+        },
+        "wasi-posix": {
+          "ok": false,
+          "tier": null,
+          "blockers": [
+            {
+              "kind": "network",
+              "detail": "16 socket call sites, e.g. gawk-5.4.1/io.c"
+            }
+          ],
+          "needs": [
+            {
+              "kind": "posix-processes",
+              "detail": "76 call sites, e.g. gawk-5.4.1/awk.h, gawk-5.4.1/builtin.c"
+            },
+            {
+              "kind": "posix-termios",
+              "detail": "2 call sites, e.g. gawk-5.4.1/io.c"
+            },
+            {
+              "kind": "exceptions",
+              "detail": "setjmp/longjmp over exnref (wasm-eh-v1 profile)"
+            }
+          ],
+          "notes": [
+            "meta.platforms excludes wasm32-wasi; the converter ignores it",
+            "dlopen: plugins cannot load; static parts only"
+          ]
+        },
+        "rv64": {
+          "ok": true,
+          "blockers": [],
+          "notes": []
+        }
+      },
+      "package": {
+        "pname": "gawk",
+        "version": "5.4.1"
+      },
+      "target": "wasi",
+      "build": {
+        "ok": false,
+        "failure": {
+          "dependency": null,
+          "kind": "undeclared",
+          "category": "processes",
+          "detail": "execl"
+        }
+      }
+    },
+    {
+      "attr": "less",
+      "verdict": "wasi-posix",
+      "predicted": {
+        "wasi": {
+          "ok": false,
+          "tier": null,
+          "blockers": [
+            {
+              "kind": "termios",
+              "detail": "guest closure has ncurses"
+            },
+            {
+              "kind": "processes",
+              "detail": "24 call sites, e.g. less-710/edit.c, less-710/filename.c"
+            },
+            {
+              "kind": "termios",
+              "detail": "4 call sites, e.g. less-710/lesstest/term.c, less-710/screen.c"
+            }
+          ],
+          "needs": [
+            {
+              "kind": "exceptions",
+              "detail": "setjmp/longjmp over exnref (wasm-eh-v1 profile)"
+            }
+          ],
+          "notes": [
+            "meta.platforms excludes wasm32-wasi; the converter ignores it"
+          ]
+        },
+        "wasi-posix": {
+          "ok": true,
+          "tier": "B",
+          "blockers": [],
+          "needs": [
+            {
+              "kind": "posix-termios",
+              "detail": "ncurses"
+            },
+            {
+              "kind": "posix-processes",
+              "detail": "24 call sites, e.g. less-710/edit.c, less-710/filename.c"
+            },
+            {
+              "kind": "exceptions",
+              "detail": "setjmp/longjmp over exnref (wasm-eh-v1 profile)"
+            }
+          ],
+          "notes": [
+            "meta.platforms excludes wasm32-wasi; the converter ignores it"
+          ]
+        },
+        "rv64": {
+          "ok": true,
+          "blockers": [],
+          "notes": []
+        }
+      },
+      "package": {
+        "pname": "less",
+        "version": "710"
+      },
+      "target": "wasi",
+      "build": {
+        "ok": false,
+        "failure": {
+          "dependency": "ncurses-6.6",
+          "kind": "missing-header",
+          "category": "termios",
+          "detail": "No termio/termios/sgtty found"
+        }
+      }
+    }
+  ]
+}
