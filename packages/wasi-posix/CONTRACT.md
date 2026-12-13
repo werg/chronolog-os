@@ -25,7 +25,7 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
 - The library replaces wasi-libc's `fcntl` (adds `F_DUPFD`, close-on-exec) and `fstat` (pipes).
 - The library defines `signal`, `raise`, `getpid` and `ioctl`, so do not link
   `-lwasi-emulated-getpid`. `-lwasi-emulated-signal` is only needed for `psignal`/`strsignal`.
-- The library interposes wasi-libc's Preview 1 imports for `fd_read`, `fd_write` and
+- The library interposes wasi-libc's Preview 1 imports for `fd_read`, `fd_write`, `fd_close`, `fd_renumber` and
   `poll_oneoff` by defining `__imported_wasi_snapshot_preview1_*`. Link it as an archive so the
   linker takes these definitions; a program that defines them itself must not use this library.
 - Programs with `setjmp` that run as proc-tree processes must be built without Wasm exception
@@ -137,5 +137,6 @@ input and output from then on.
 ## Identity and directories
 
 `getpid` and `getppid` are the runtime's PIDs (the first process is 1, its children 2 and up).
-`getpgrp`/`getpgid` equal the PID. The working directory comes from `PWD` at startup, and
+`getpgrp`/`getpgid` equal the PID. `getlogin` returns `LOGNAME` or `USER` (the OS sets `USER` to
+the account running the command), else fails with `ENXIO`. The working directory comes from `PWD` at startup, and
 `posix_spawn` passes the caller's directory to the child as both its starting directory and `PWD`.

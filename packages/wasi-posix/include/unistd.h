@@ -30,6 +30,7 @@ int execl(const char *, const char *, ...);
 int execvp(const char *, char *const []);
 int execlp(const char *, const char *, ...);
 int execvpe(const char *, char *const [], char *const []);
+char *getlogin(void);
 #ifdef __cplusplus
 }
 #endif
