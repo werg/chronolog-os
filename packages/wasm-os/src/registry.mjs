@@ -239,7 +239,7 @@ export async function rootInstallRequest(targetApp, { registryApp, registryTopic
   const name = targetPkgName ?? pkgName
   assertMount(name)
   await ensurePackages(targetApp.cas, [entry.pkgRef], registryApp.cas)
-  return { argv: ['chronolog', 'pkg', 'install', name, entry.pkgRef, ...(entry.description ? [entry.description] : [])], entry }
+  return { argv: ['chronolog', 'pkg', 'install', name, entry.pkgRef], entry }
 }
 
 export const MACHINE_PACKAGE_ROOT = '/pkg'
