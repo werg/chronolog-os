@@ -1,0 +1,92 @@
+/* SPDX-License-Identifier: MIT */
+/* Interposed Preview 1 imports. wasi-libc reaches the host through these symbols; defining them
+ * here routes every libc read, write and poll through the Chronolog semantics:
+ *  - a terminal read or poll that would wait answers EAGAIN and suspends the process at its next
+ *    poll point (wasi-proc-v3 continuations); retrying makes the call block as POSIX expects;
+ *  - pending signals are handled before each retry (EINTR unless SA_RESTART);
+ *  - EPIPE raises SIGPIPE;
+ *  - relative poll timeouts become absolute, so a suspended wait ends at its first deadline. */
+#include <errno.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <wasi/api.h>
+#include "internal.h"
+
+#define PREVIEW1(name) __attribute__((import_module("wasi_snapshot_preview1"), import_name(#name)))
+
+int32_t __chronolog_real_fd_read(int32_t, int32_t, int32_t, int32_t) PREVIEW1(fd_read);
+int32_t __chronolog_real_fd_write(int32_t, int32_t, int32_t, int32_t) PREVIEW1(fd_write);
+int32_t __chronolog_real_poll_oneoff(int32_t, int32_t, int32_t, int32_t) PREVIEW1(poll_oneoff);
+int32_t __chronolog_real_fd_close(int32_t) PREVIEW1(fd_close);
+void __chronolog_cloexec_set(int fd, int on);
+
+int __chronolog_waits_on_terminal(int fd) {
+  __wasi_fdstat_t st;
+  if (__wasi_fd_fdstat_get(fd, &st)) return 0;
+  return st.fs_filetype == __WASI_FILETYPE_CHARACTER_DEVICE &&
+    !(st.fs_rights_base & (__WASI_RIGHTS_FD_SEEK | __WASI_RIGHTS_FD_TELL)) &&
+    !(st.fs_flags & __WASI_FDFLAGS_NONBLOCK);
+}
+
+int32_t __imported_wasi_snapshot_preview1_fd_read(int32_t fd, int32_t iovs, int32_t count, int32_t nread) {
+  for (;;) {
+    int32_t rc = __chronolog_real_fd_read(fd, iovs, count, nread);
+    if (rc != __WASI_ERRNO_AGAIN || !__chronolog_waits_on_terminal(fd)) return rc;
+    if (__chronolog_signals_dispatch()) return __WASI_ERRNO_INTR;
+  }
+}
+
+int32_t __imported_wasi_snapshot_preview1_fd_write(int32_t fd, int32_t iovs, int32_t count, int32_t nwritten) {
+  int32_t rc = __chronolog_real_fd_write(fd, iovs, count, nwritten);
+  if (rc == __WASI_ERRNO_PIPE) raise(SIGPIPE);
+  return rc;
+}
+
+/* A closed descriptor forgets its close-on-exec mark, so a later spawn does not close it again. */
+int32_t __imported_wasi_snapshot_preview1_fd_close(int32_t fd) {
+  int32_t rc = __chronolog_real_fd_close(fd);
+  if (rc == 0) __chronolog_cloexec_set(fd, 0);
+  return rc;
+}
+
+/* fd_renumber (freopen) moves a descriptor; the runtime implements it as wasi_ext.dup2 + close. */
+int32_t __imported_wasi_snapshot_preview1_fd_renumber(int32_t from, int32_t to) {
+  int32_t rc = __chronolog_ext_dup2(from, to);
+  if (rc) return rc;
+  if (from != to) {
+    __chronolog_cloexec_set(to, 0);
+    rc = __imported_wasi_snapshot_preview1_fd_close(from);
+  }
+  return rc;
+}
+
+int32_t __imported_wasi_snapshot_preview1_poll_oneoff(int32_t in, int32_t out, int32_t count, int32_t nevents) {
+  const __wasi_subscription_t *subs = (const __wasi_subscription_t *)in;
+  __wasi_subscription_t local[16], *copy = local;
+  if (count > 16 && !(copy = malloc((size_t)count * sizeof *copy))) return __WASI_ERRNO_NOMEM;
+  if (count > 0) memcpy(copy, subs, (size_t)count * sizeof *copy);
+  for (int32_t i = 0; i < count; i++) {
+    __wasi_subscription_clock_t *clock = &copy[i].u.u.clock;
+    if (copy[i].u.tag != __WASI_EVENTTYPE_CLOCK || clock->flags & __WASI_SUBCLOCKFLAGS_SUBSCRIPTION_CLOCK_ABSTIME) continue;
+    __wasi_timestamp_t now;
+    if (__wasi_clock_time_get(clock->id, 1, &now)) continue;
+    clock->timeout += now;
+    clock->flags |= __WASI_SUBCLOCKFLAGS_SUBSCRIPTION_CLOCK_ABSTIME;
+  }
+  int32_t rc;
+  for (;;) {
+    rc = __chronolog_real_poll_oneoff((int32_t)copy, out, count, nevents);
+    if (rc != __WASI_ERRNO_AGAIN) break;
+    if (__chronolog_signals_dispatch()) { rc = __WASI_ERRNO_INTR; break; }
+  }
+  if (copy != local) free(copy);
+  return rc;
+}
+
+/* The runtime passes the working directory in PWD; wasi-libc otherwise starts at "/". */
+__attribute__((constructor)) static void chronolog_initial_cwd(void) {
+  const char *pwd = getenv("PWD");
+  if (pwd && pwd[0] == '/') chdir(pwd);
+}

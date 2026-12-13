@@ -88,12 +88,6 @@ function checkPackages() {
       for (const key of ${JSON.stringify(Object.keys(pkg.exports))}) {
         await import('@chronolog/wasm-os' + key.slice(1))
       }
-      const os = await import('@chronolog/wasm-os')
-      const posix = await import('@chronolog/wasm-os/posix')
-      for (const key of ['inspectBinaryFormat', 'resolveExecutionBackend', 'createUnifiedLauncher']) {
-        assert.equal(os[key], posix[key], key)
-      }
-      assert.equal(typeof posix.createPosixRuntime().launch, 'function')
       assert.equal(typeof bindOsServices, 'function')
       assert.equal(typeof bindOsVfs, 'function')
       assert.ok(WebAssembly.validate(readFileSync(SHELL_WASM_PATH)))

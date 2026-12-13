@@ -8,8 +8,7 @@ import { ContentAddressedStore } from '@chronolog/peer-session/kernel'
 import { NativeBytesStore } from '@chronolog/peer-session/native'
 import { publishLockedStarter } from './registry.mjs'
 import { resolveCoreLock } from './core.mjs'
-import { ENV_PRESETS, lockEnv, diffEnv, applyEnv } from './env.mjs'
-import { executionPolicy } from './posix/runtime-router.mjs'
+import { ENV_PRESETS, lockEnv, diffEnv, applyEnv, executionPolicy } from './env.mjs'
 
 const help = `chronolog env init [--preset web|python|data|systems|full|minimal] [--channel core]
   [--execution-policy auto|wasm-only|linux-rv64|linux-arm64]

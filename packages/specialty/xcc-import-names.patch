@@ -1,0 +1,90 @@
+diff --git a/src/wcc/emit_wasm.c b/src/wcc/emit_wasm.c
+index 903d53b..0852f7b 100644
+--- a/src/wcc/emit_wasm.c
++++ b/src/wcc/emit_wasm.c
+@@ -301,7 +301,7 @@ static void emit_import_section(EmitWasm *ew) {
+         modname = finfo->module_name->chars;
+         modnamelen = finfo->module_name->bytes;
+       }
+-      const Name *fn = finfo->func_name;
++      const Name *fn = finfo->import_name != NULL ? finfo->import_name : finfo->func_name;
+ 
+       data_string(&imports_section, modname, modnamelen);  // import module name
+       data_string(&imports_section, fn->chars, fn->bytes);  // import name
+diff --git a/src/wcc/traverse.c b/src/wcc/traverse.c
+index b3f4029..6a4e2a3 100644
+--- a/src/wcc/traverse.c
++++ b/src/wcc/traverse.c
+@@ -121,7 +121,7 @@ static FuncInfo *register_func_info(const Name *funcname, Function *func, VarInf
+       if (params->len == 0 ||
+           (params->len == 1 && expr->kind == EX_STR && expr->str.kind == STR_CHAR)) {
+         if (expr != NULL)
+-          finfo->func_name = alloc_name(expr->str.buf, expr->str.buf + (expr->str.len - 1), false);
++          finfo->import_name = alloc_name(expr->str.buf, expr->str.buf + (expr->str.len - 1), false);
+         finfo->flag |= FF_IMPORT_NAME;
+       } else {
+         parse_error(PE_NOFATAL, expr != NULL ? expr->token : NULL, "import_name: string expected");
+diff --git a/src/wcc/wasm_linker.c b/src/wcc/wasm_linker.c
+index ebe2b59..9b22f82 100644
+--- a/src/wcc/wasm_linker.c
++++ b/src/wcc/wasm_linker.c
+@@ -655,7 +655,7 @@ static void out_import_section(WasmLinker *linker) {
+     const Name *modname = sym->module_name;
+     if (modname == NULL)
+       modname = alloc_name(linker->options.import_module_name, NULL, false);
+-    const Name *name = sym->name;
++    const Name *name = sym->import_name != NULL ? sym->import_name : sym->name;
+ 
+     data_string(&imports_section, modname->chars, modname->bytes);  // import module name
+     data_string(&imports_section, name->chars, name->bytes);  // import name
+@@ -1174,7 +1174,7 @@ static inline void verbose_link_result(WasmLinker *linker) {
+     const Name *modname = sym->module_name;
+     if (modname == NULL)
+       modname = alloc_name(linker->options.import_module_name, NULL, false);
+-    const Name *name = sym->name;
++    const Name *name = sym->import_name != NULL ? sym->import_name : sym->name;
+     printf("%2d: %.*s.%.*s (import)\n", imports_count, NAMES(modname), NAMES(name));
+     ++imports_count;
+   }
+diff --git a/src/wcc/wasm_obj.c b/src/wcc/wasm_obj.c
+index 178f71b..2deed1e 100644
+--- a/src/wcc/wasm_obj.c
++++ b/src/wcc/wasm_obj.c
+@@ -289,8 +289,11 @@ static inline unsigned char *read_linking_symbol_general(
+   sym = imported_symbol ? import->data[index] : calloc_or_die(sizeof(*sym));
+   if (!imported_symbol || explicit_name) {
+     const Name *name = read_wasm_string(p, &p);
+-    if (!imported_symbol)
+-      sym->name = name;
++    if (imported_symbol) {
++      // The symbol is known by its own name; the import keeps its field name.
++      sym->import_name = sym->name;
++    }
++    sym->name = name;
+   }
+   sym->kind = kind;
+   sym->flags = flags;
+diff --git a/src/wcc/wasm_obj.h b/src/wcc/wasm_obj.h
+index 8d1ef6d..467bcda 100644
+--- a/src/wcc/wasm_obj.h
++++ b/src/wcc/wasm_obj.h
+@@ -82,6 +82,7 @@ typedef struct {
+ 
+ typedef struct {
+   const Name *module_name;
++  const Name *import_name;  // import field name of an explicitly named symbol
+   const Name *name;
+   enum SymInfoKind kind;
+   uint32_t flags;
+diff --git a/src/wcc/wcc.h b/src/wcc/wcc.h
+index 68e06f4..624f565 100644
+--- a/src/wcc/wcc.h
++++ b/src/wcc/wcc.h
+@@ -40,6 +40,7 @@ typedef struct {
+   VarInfo *varinfo;
+   const Name *module_name;
+   const Name *func_name;
++  const Name *import_name;  // import field name when it differs from the symbol name
+   const Name *bpname;
+   const Name *lspname;
+   Expr *inlining;

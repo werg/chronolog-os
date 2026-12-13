@@ -103,7 +103,8 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
     profile: WASI_PROC_V3_PROFILE,
     program: shellRef,
-    ...(packages !== null && Object.keys(packages).length > 0 ? { packages } : {}),
+    // The shell is also /pkg/sh, the shell that system(), popen() and exec run.
+    packages: { ...packages, sh: shellRef },
     ...(exceptions !== undefined ? { exceptions } : {}),
     queriesLog: true,
     maxMemoryBytes,
