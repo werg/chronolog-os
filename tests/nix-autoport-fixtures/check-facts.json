@@ -1,0 +1,720 @@
+{
+ "note": "Real autoport.info eval output and source scans at the flake.lock nixpkgs revision (scripts/nix-autoport.mjs check)",
+ "recipe": {
+  "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4"
+ },
+ "attrs": {
+  "hello": {
+   "wasi": {
+    "attr": "hello",
+    "available": true,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [],
+    "go": false,
+    "name": "hello-static-wasm32-unknown-wasip1-2.12.3",
+    "native": [],
+    "outputs": [
+     "out"
+    ],
+    "platformsDeclared": true,
+    "pname": "hello",
+    "rust": false,
+    "src": "/nix/store/<hash>-hello-2.12.3.tar.gz",
+    "target": "wasi",
+    "unfree": false,
+    "version": "2.12.3"
+   },
+   "rv64": {
+    "attr": "hello",
+    "available": true,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [],
+    "go": false,
+    "name": "hello-static-riscv64-unknown-linux-musl-2.12.3",
+    "native": [],
+    "outputs": [
+     "out"
+    ],
+    "platformsDeclared": true,
+    "pname": "hello",
+    "rust": false,
+    "src": "/nix/store/<hash>-hello-2.12.3.tar.gz",
+    "target": "rv64",
+    "unfree": false,
+    "version": "2.12.3"
+   },
+   "scan": {
+    "files": 241,
+    "gnulibFiles": 200,
+    "hits": {
+     "processes": {
+      "count": 0,
+      "files": []
+     },
+     "termios": {
+      "count": 0,
+      "files": []
+     },
+     "network": {
+      "count": 0,
+      "files": []
+     },
+     "threads": {
+      "count": 0,
+      "files": []
+     },
+     "setjmp": {
+      "count": 0,
+      "files": []
+     },
+     "dlopen": {
+      "count": 0,
+      "files": []
+     }
+    }
+   },
+   "verdict": "wasi-A"
+  },
+  "gawk": {
+   "wasi": {
+    "attr": "gawk",
+    "available": false,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [],
+    "go": false,
+    "name": "gawk-static-wasm32-unknown-wasip1-5.4.1",
+    "native": [
+     "autoreconf-hook",
+     "texinfo"
+    ],
+    "outputs": [
+     "out",
+     "info",
+     "man"
+    ],
+    "platformsDeclared": true,
+    "pname": "gawk",
+    "rust": false,
+    "src": "/nix/store/<hash>-gawk-5.4.1.tar.xz",
+    "target": "wasi",
+    "unfree": false,
+    "version": "5.4.1"
+   },
+   "rv64": {
+    "attr": "gawk",
+    "available": true,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [],
+    "go": false,
+    "name": "gawk-static-riscv64-unknown-linux-musl-5.4.1",
+    "native": [
+     "autoreconf-hook",
+     "texinfo"
+    ],
+    "outputs": [
+     "out",
+     "info",
+     "man"
+    ],
+    "platformsDeclared": true,
+    "pname": "gawk",
+    "rust": false,
+    "src": "/nix/store/<hash>-gawk-5.4.1.tar.xz",
+    "target": "rv64",
+    "unfree": false,
+    "version": "5.4.1"
+   },
+   "scan": {
+    "files": 119,
+    "gnulibFiles": 0,
+    "hits": {
+     "processes": {
+      "count": 76,
+      "files": [
+       "gawk-5.4.1/awk.h",
+       "gawk-5.4.1/builtin.c",
+       "gawk-5.4.1/debug.c",
+       "gawk-5.4.1/extension/fork.c",
+       "gawk-5.4.1/extension/inplace.c"
+      ]
+     },
+     "termios": {
+      "count": 2,
+      "files": [
+       "gawk-5.4.1/io.c"
+      ]
+     },
+     "network": {
+      "count": 16,
+      "files": [
+       "gawk-5.4.1/io.c",
+       "gawk-5.4.1/missing_d/getaddrinfo.c",
+       "gawk-5.4.1/missing_d/getaddrinfo.h",
+       "gawk-5.4.1/pc/socket.h"
+      ]
+     },
+     "threads": {
+      "count": 0,
+      "files": []
+     },
+     "setjmp": {
+      "count": 19,
+      "files": [
+       "gawk-5.4.1/command.c",
+       "gawk-5.4.1/command.y",
+       "gawk-5.4.1/debug.c",
+       "gawk-5.4.1/msg.c",
+       "gawk-5.4.1/support/minrx.c"
+      ]
+     },
+     "dlopen": {
+      "count": 2,
+      "files": [
+       "gawk-5.4.1/ext.c",
+       "gawk-5.4.1/pc/dlfcn.h"
+      ]
+     }
+    }
+   },
+   "verdict": "rv64-static"
+  },
+  "cowsay": {
+   "wasi": {
+    "attr": "cowsay",
+    "available": true,
+    "broken": false,
+    "buildPlatformRuntime": [
+     "libxcrypt",
+     "perl"
+    ],
+    "closure": [],
+    "go": false,
+    "name": "cowsay-static-wasm32-unknown-wasip1-3.8.4",
+    "native": [
+     "make-shell-wrapper-hook"
+    ],
+    "outputs": [
+     "out",
+     "man"
+    ],
+    "platformsDeclared": true,
+    "pname": "cowsay",
+    "rust": false,
+    "src": "/nix/store/<hash>-source",
+    "target": "wasi",
+    "unfree": false,
+    "version": "3.8.4"
+   },
+   "rv64": {
+    "attr": "cowsay",
+    "available": true,
+    "broken": false,
+    "buildPlatformRuntime": [
+     "libxcrypt",
+     "perl"
+    ],
+    "closure": [],
+    "go": false,
+    "name": "cowsay-static-riscv64-unknown-linux-musl-3.8.4",
+    "native": [
+     "make-shell-wrapper-hook"
+    ],
+    "outputs": [
+     "out",
+     "man"
+    ],
+    "platformsDeclared": true,
+    "pname": "cowsay",
+    "rust": false,
+    "src": "/nix/store/<hash>-source",
+    "target": "rv64",
+    "unfree": false,
+    "version": "3.8.4"
+   },
+   "scan": {
+    "files": 0,
+    "gnulibFiles": 0,
+    "hits": {
+     "processes": {
+      "count": 0,
+      "files": []
+     },
+     "termios": {
+      "count": 0,
+      "files": []
+     },
+     "network": {
+      "count": 0,
+      "files": []
+     },
+     "threads": {
+      "count": 0,
+      "files": []
+     },
+     "setjmp": {
+      "count": 0,
+      "files": []
+     },
+     "dlopen": {
+      "count": 0,
+      "files": []
+     }
+    }
+   },
+   "verdict": "rv64-static"
+  },
+  "micro": {
+   "wasi": {
+    "attr": "micro",
+    "available": true,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [],
+    "go": true,
+    "name": "micro-static-wasm32-unknown-wasip1-2.0.15",
+    "native": [
+     "go",
+     "install-shell-files"
+    ],
+    "outputs": [
+     "out",
+     "man"
+    ],
+    "platformsDeclared": true,
+    "pname": "micro",
+    "rust": false,
+    "src": "/nix/store/<hash>-source",
+    "target": "wasi",
+    "unfree": false,
+    "version": "2.0.15"
+   },
+   "rv64": {
+    "attr": "micro",
+    "available": true,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [],
+    "go": true,
+    "name": "micro-static-riscv64-unknown-linux-musl-2.0.15",
+    "native": [
+     "go",
+     "install-shell-files"
+    ],
+    "outputs": [
+     "out",
+     "man"
+    ],
+    "platformsDeclared": true,
+    "pname": "micro",
+    "rust": false,
+    "src": "/nix/store/<hash>-source",
+    "target": "rv64",
+    "unfree": false,
+    "version": "2.0.15"
+   },
+   "scan": {
+    "files": 0,
+    "gnulibFiles": 0,
+    "hits": {
+     "processes": {
+      "count": 0,
+      "files": []
+     },
+     "termios": {
+      "count": 0,
+      "files": []
+     },
+     "network": {
+      "count": 0,
+      "files": []
+     },
+     "threads": {
+      "count": 0,
+      "files": []
+     },
+     "setjmp": {
+      "count": 0,
+      "files": []
+     },
+     "dlopen": {
+      "count": 0,
+      "files": []
+     }
+    }
+   },
+   "verdict": "rv64-static"
+  },
+  "nano": {
+   "wasi": {
+    "attr": "nano",
+    "available": true,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [
+     "file",
+     "ncurses",
+     "zlib"
+    ],
+    "go": false,
+    "name": "nano-static-wasm32-unknown-wasip1-9.3",
+    "native": [
+     "gettext",
+     "texinfo"
+    ],
+    "outputs": [
+     "out",
+     "doc",
+     "info",
+     "man"
+    ],
+    "platformsDeclared": true,
+    "pname": "nano",
+    "rust": false,
+    "src": "/nix/store/<hash>-nano-9.3.tar.xz",
+    "target": "wasi",
+    "unfree": false,
+    "version": "9.3"
+   },
+   "rv64": {
+    "attr": "nano",
+    "available": true,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [
+     "file",
+     "ncurses",
+     "zlib"
+    ],
+    "go": false,
+    "name": "nano-static-riscv64-unknown-linux-musl-9.3",
+    "native": [
+     "gettext",
+     "texinfo"
+    ],
+    "outputs": [
+     "out",
+     "doc",
+     "info",
+     "man"
+    ],
+    "platformsDeclared": true,
+    "pname": "nano",
+    "rust": false,
+    "src": "/nix/store/<hash>-nano-9.3.tar.xz",
+    "target": "rv64",
+    "unfree": false,
+    "version": "9.3"
+   },
+   "scan": {
+    "files": 398,
+    "gnulibFiles": 319,
+    "hits": {
+     "processes": {
+      "count": 41,
+      "files": [
+       "nano-9.3/src/files.c",
+       "nano-9.3/src/nano.c",
+       "nano-9.3/src/text.c"
+      ]
+     },
+     "termios": {
+      "count": 15,
+      "files": [
+       "nano-9.3/src/nano.c"
+      ]
+     },
+     "network": {
+      "count": 0,
+      "files": []
+     },
+     "threads": {
+      "count": 1,
+      "files": [
+       "nano-9.3/lib/glthread/threadlib.c"
+      ]
+     },
+     "setjmp": {
+      "count": 0,
+      "files": []
+     },
+     "dlopen": {
+      "count": 0,
+      "files": []
+     }
+    }
+   },
+   "verdict": "rv64-static"
+  },
+  "lua5_4": {
+   "wasi": {
+    "attr": "lua5_4",
+    "available": false,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [
+     "ncurses",
+     "readline"
+    ],
+    "go": false,
+    "name": "lua-static-wasm32-unknown-wasip1-5.4.9",
+    "native": [
+     "make-binary-wrapper-hook"
+    ],
+    "outputs": [
+     "out",
+     "doc"
+    ],
+    "platformsDeclared": true,
+    "pname": "lua",
+    "rust": false,
+    "src": "/nix/store/<hash>-lua-5.4.9.tar.gz",
+    "target": "wasi",
+    "unfree": false,
+    "version": "5.4.9"
+   },
+   "rv64": {
+    "attr": "lua5_4",
+    "available": true,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [
+     "ncurses",
+     "readline"
+    ],
+    "go": false,
+    "name": "lua-static-riscv64-unknown-linux-musl-5.4.9",
+    "native": [
+     "make-binary-wrapper-hook"
+    ],
+    "outputs": [
+     "out",
+     "doc"
+    ],
+    "platformsDeclared": true,
+    "pname": "lua",
+    "rust": false,
+    "src": "/nix/store/<hash>-lua-5.4.9.tar.gz",
+    "target": "rv64",
+    "unfree": false,
+    "version": "5.4.9"
+   },
+   "scan": {
+    "files": 62,
+    "gnulibFiles": 0,
+    "hits": {
+     "processes": {
+      "count": 2,
+      "files": [
+       "lua-5.4.9/src/liolib.c",
+       "lua-5.4.9/src/loslib.c"
+      ]
+     },
+     "termios": {
+      "count": 0,
+      "files": []
+     },
+     "network": {
+      "count": 0,
+      "files": []
+     },
+     "threads": {
+      "count": 0,
+      "files": []
+     },
+     "setjmp": {
+      "count": 2,
+      "files": [
+       "lua-5.4.9/src/ldo.c"
+      ]
+     },
+     "dlopen": {
+      "count": 1,
+      "files": [
+       "lua-5.4.9/src/loadlib.c"
+      ]
+     }
+    }
+   },
+   "verdict": "rv64-static"
+  },
+  "sqlite": {
+   "wasi": {
+    "attr": "sqlite",
+    "available": false,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [
+     "zlib"
+    ],
+    "go": false,
+    "name": "sqlite-static-wasm32-unknown-wasip1-3.54.0",
+    "native": [
+     "tcl",
+     "unzip"
+    ],
+    "outputs": [
+     "bin",
+     "dev",
+     "man",
+     "doc",
+     "out"
+    ],
+    "platformsDeclared": true,
+    "pname": "sqlite",
+    "rust": false,
+    "src": "/nix/store/<hash>-sqlite-src-3540000.zip",
+    "target": "wasi",
+    "unfree": false,
+    "version": "3.54.0"
+   },
+   "rv64": {
+    "attr": "sqlite",
+    "available": true,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [
+     "zlib"
+    ],
+    "go": false,
+    "name": "sqlite-static-riscv64-unknown-linux-musl-3.54.0",
+    "native": [
+     "tcl",
+     "unzip"
+    ],
+    "outputs": [
+     "bin",
+     "dev",
+     "man",
+     "doc",
+     "out",
+     "debug"
+    ],
+    "platformsDeclared": true,
+    "pname": "sqlite",
+    "rust": false,
+    "src": "/nix/store/<hash>-sqlite-src-3540000.zip",
+    "target": "rv64",
+    "unfree": false,
+    "version": "3.54.0"
+   },
+   "scan": {
+    "files": 290,
+    "gnulibFiles": 0,
+    "hits": {
+     "processes": {
+      "count": 7,
+      "files": [
+       "sqlite-src-3540000/mptest/mptest.c",
+       "sqlite-src-3540000/src/shell.c.in"
+      ]
+     },
+     "termios": {
+      "count": 0,
+      "files": []
+     },
+     "network": {
+      "count": 0,
+      "files": []
+     },
+     "threads": {
+      "count": 3,
+      "files": [
+       "sqlite-src-3540000/ext/vec1/vec1.c",
+       "sqlite-src-3540000/src/test4.c",
+       "sqlite-src-3540000/src/threads.c"
+      ]
+     },
+     "setjmp": {
+      "count": 0,
+      "files": []
+     },
+     "dlopen": {
+      "count": 5,
+      "files": [
+       "sqlite-src-3540000/ext/wasm/libcmpp.c",
+       "sqlite-src-3540000/src/os_unix.c"
+      ]
+     }
+    }
+   },
+   "verdict": "rv64-static"
+  },
+  "figlet": {
+   "wasi": {
+    "attr": "figlet",
+    "available": false,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [],
+    "go": false,
+    "name": "figlet-static-wasm32-unknown-wasip1-2.2.5",
+    "native": [],
+    "outputs": [
+     "out"
+    ],
+    "platformsDeclared": true,
+    "pname": "figlet",
+    "rust": false,
+    "src": "/nix/store/<hash>-figlet-2.2.5.tar.gz",
+    "target": "wasi",
+    "unfree": false,
+    "version": "2.2.5"
+   },
+   "rv64": {
+    "attr": "figlet",
+    "available": true,
+    "broken": false,
+    "buildPlatformRuntime": [],
+    "closure": [],
+    "go": false,
+    "name": "figlet-static-riscv64-unknown-linux-musl-2.2.5",
+    "native": [],
+    "outputs": [
+     "out"
+    ],
+    "platformsDeclared": true,
+    "pname": "figlet",
+    "rust": false,
+    "src": "/nix/store/<hash>-figlet-2.2.5.tar.gz",
+    "target": "rv64",
+    "unfree": false,
+    "version": "2.2.5"
+   },
+   "scan": {
+    "files": 11,
+    "gnulibFiles": 0,
+    "hits": {
+     "processes": {
+      "count": 0,
+      "files": []
+     },
+     "termios": {
+      "count": 0,
+      "files": []
+     },
+     "network": {
+      "count": 0,
+      "files": []
+     },
+     "threads": {
+      "count": 0,
+      "files": []
+     },
+     "setjmp": {
+      "count": 0,
+      "files": []
+     },
+     "dlopen": {
+      "count": 0,
+      "files": []
+     }
+    }
+   },
+   "verdict": "wasi-A"
+  }
+ }
+}

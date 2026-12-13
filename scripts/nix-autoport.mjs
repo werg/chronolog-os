@@ -1,0 +1,151 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// The nixpkgs -> Chronolog OS package manager front end. Runs where Nix is (a developer machine or
+// CI); pages install the signed results from a registry log.
+//
+//   node scripts/nix-autoport.mjs check <attr>...                 eval-only verdicts (JSON)
+//   node scripts/nix-autoport.mjs convert <attr> [--target wasi|rv64] [--rebuild] [--no-smoke]
+//   node scripts/nix-autoport.mjs coverage [--corpus file] [--jobs N] [--out file]
+//   node scripts/nix-autoport.mjs preinstall [--coverage file]  copy passing curated packages into artifacts
+import { chmodSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
+import { check } from '../packages/nix-autoport/check.mjs'
+import { dataFiles, packageOutput } from '../packages/nix-autoport/convert.mjs'
+import { convertOne, pool, smokeRows, smokeRv64Rows } from '../packages/nix-autoport/pipeline.mjs'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const AUTOPORT = join(ROOT, 'packages/nix-autoport')
+const json = value => JSON.stringify(value, null, 2) + '\n'
+
+function category(row) {
+  if (row.target === null) {
+    const w = row.predicted?.wasi?.blockers?.[0]
+    return w ? `predicted:${w.kind}` : 'predicted:other'
+  }
+  if (!row.build?.ok) return row.build.failure.category
+  if (!row.validation?.ok) return 'validation'
+  if (!row.smoke?.pass) return 'smoke'
+  return 'ok'
+}
+
+export function coverageTable(rows) {
+  const lines = ['| attr | verdict | built | validated | smoke | category | detail |', '| --- | --- | --- | --- | --- | --- | --- |']
+  for (const r of rows) {
+    const detail = r.build?.ok === false ? `${r.build.failure.kind}: ${r.build.failure.detail ?? ''}${r.build.failure.dependency ? ` (in ${r.build.failure.dependency})` : ''}`
+      : r.validation && !r.validation.ok ? JSON.stringify(r.validation.binaries.flatMap(b => b.errors)).slice(0, 120)
+        : r.smoke ? Object.entries(r.smoke.commands).map(([n, s]) => `${n}: ${s.tries.at(-1).firstLine ?? s.tries.at(-1).reason ?? ''}`).join('; ').slice(0, 120)
+          : r.target === null ? (r.predicted.wasi.blockers.map(b => b.kind).join(', ') || '') : ''
+    const mark = v => v === undefined ? '-' : v ? 'yes' : 'no'
+    lines.push(`| ${r.attr} | ${r.verdict} | ${mark(r.build?.ok)} | ${mark(r.validation?.ok)} | ${mark(r.smoke?.pass)} | ${category(r)} | ${detail.replace(/\|/gu, '\\|').replace(/\n/gu, ' ')} |`)
+  }
+  return lines.join('\n') + '\n'
+}
+
+export function summarize(rows) {
+  const count = f => rows.filter(f).length
+  const categories = {}
+  for (const r of rows) categories[category(r)] = (categories[category(r)] ?? 0) + 1
+  return {
+    total: rows.length,
+    predicted: Object.fromEntries(['wasi-A', 'wasi-B', 'rv64-static', 'no'].map(v => [v, count(r => r.verdict === v)])),
+    wasiBuilt: count(r => r.target === 'wasi' && r.build?.ok),
+    wasiValidated: count(r => r.target === 'wasi' && r.validation?.ok),
+    wasiSmokePass: count(r => r.target === 'wasi' && r.smoke?.pass),
+    categories,
+  }
+}
+
+async function main(argv) {
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
+    target: { type: 'string' }, rebuild: { type: 'boolean' }, 'no-smoke': { type: 'boolean' }, 'no-scan': { type: 'boolean' },
+    corpus: { type: 'string', default: join(AUTOPORT, 'corpus.json') }, jobs: { type: 'string', default: '4' },
+    out: { type: 'string' }, coverage: { type: 'string', default: join(ROOT, 'docs/data/nix-autoport-coverage.json') },
+    'all-wasi': { type: 'boolean' },
+  } })
+  const [command, ...attrs] = positionals
+  const log = message => process.stderr.write(`# ${message}\n`)
+  if (command === 'check') {
+    const out = await pool(attrs, Number(values.jobs), attr => check(attr, { cwd: ROOT, scan: !values['no-scan'] }))
+    process.stdout.write(json(out.length === 1 ? out[0] : out))
+  } else if (command === 'convert') {
+    if (attrs.length !== 1) throw new Error('usage: convert <attr>')
+    const row = await convertOne(attrs[0], { cwd: ROOT, target: values.target ?? null, rebuild: values.rebuild, log })
+    if (row.validation?.ok && row.target === 'wasi' && !values['no-smoke']) await smokeRows([row])
+    if (row.validation?.ok && row.target === 'rv64') {
+      if (values['no-smoke']) row.pkg = await packageOutput(new ContentAddressedStore({ store: new MemoryBytesStore() }), row.build.outPath, { build: row.built, validation: row.validation })
+      else await smokeRv64Rows([row])
+    }
+    delete row.built
+    process.stdout.write(json(row))
+    if (!row.validation?.ok) process.exitCode = 1
+  } else if (command === 'coverage') {
+    const corpus = JSON.parse(readFileSync(values.corpus, 'utf8'))
+    const list = attrs.length ? attrs : corpus.attrs
+    // Measure WASI for everything that evaluates, not just predicted passes, so predictions are
+    // checked against builds.
+    const rows = await pool(list, Number(values.jobs), async (attr, i) => {
+      log(`[${i + 1}/${list.length}] ${attr}`)
+      const row = await convertOne(attr, { cwd: ROOT, target: 'wasi', log })
+      if (row.build?.ok === false && row.build.failure.kind === 'eval' && !values['all-wasi']) row.target = null
+      return row
+    })
+    if (!values['no-smoke']) await smokeRows(rows)
+    for (const r of rows) { delete r.built; delete r.pkg; if (r.output) r.output = { nixpkgsRev: r.output.nixpkgsRev, overlaySha256: r.output.overlaySha256, primary: r.output.primary, binaries: r.output.binaries.length, dropped: r.output.dropped, storePaths: r.output.storePaths, compatStubs: [...new Set(r.output.binaries.flatMap(b => b.compatStubs ?? []))] } }
+    const recipe = rows.find(r => r.output)?.output ?? null
+    const doc = { format: 'chronolog-autoport-coverage/v1', corpus: list.length, summary: summarize(rows),
+      recipe: recipe && { nixpkgsRev: recipe.nixpkgsRev, overlaySha256: recipe.overlaySha256 }, rows }
+    const out = values.out ?? values.coverage
+    mkdirSync(resolve(out, '..'), { recursive: true })
+    writeFileSync(out, json(doc))
+    writeFileSync(out.replace(/\.json$/u, '.md'), `# nixpkgs -> WASI coverage\n\nGenerated by \`node scripts/nix-autoport.mjs coverage\`. Summary: \`${JSON.stringify(doc.summary)}\`\n\n${coverageTable(rows)}`)
+    process.stdout.write(json(doc.summary))
+  } else if (command === 'preinstall') {
+    await preinstall(values.coverage)
+  } else {
+    process.stdout.write(readFileSync(new URL(import.meta.url), 'utf8').split('\n').filter(l => l.startsWith('//   ')).join('\n') + '\n')
+    if (command) process.exitCode = 2
+  }
+}
+
+/** Store copies keep their read-only modes; make the tree removable on the next run. */
+function writable(path) {
+  const st = statSync(path)
+  chmodSync(path, st.mode | 0o200)
+  if (st.isDirectory()) for (const name of readdirSync(path)) writable(join(path, name))
+}
+
+/**
+ * Copy the converted outputs of the curated list (packages/nix-autoport/preinstall.json) that
+ * built, validated and passed their smoke run into packages/nix-autoport/artifacts/<attr>/, and
+ * write the index the OS image reads (preinstalled.json).
+ */
+async function preinstall(coveragePath) {
+  const curated = JSON.parse(readFileSync(join(AUTOPORT, 'preinstall.json'), 'utf8'))
+  const rows = await pool(curated.wasi, 4, attr => convertOne(attr, { cwd: ROOT, target: 'wasi', scan: false }))
+  await smokeRows(rows)
+  const dir = join(AUTOPORT, 'artifacts')
+  rmSync(dir, { recursive: true, force: true })
+  mkdirSync(dir, { recursive: true })
+  const packages = []
+  const skipped = []
+  let total = 0
+  for (const row of rows) {
+    const size = row.validation?.binaries?.reduce((n, b) => n + b.bytes, 0) ?? 0
+    if (row.smoke?.pass && total + size > curated.maxBytes) { skipped.push({ attr: row.attr, reason: `image size cap (${curated.maxBytes} bytes)` }); continue }
+    if (!row.smoke?.pass) { skipped.push({ attr: row.attr, reason: row.build?.ok === false ? row.build.failure : row.validation?.ok === false ? row.validation.errors : 'smoke' }); continue }
+    total += size
+    cpSync(row.build.outPath, join(dir, row.attr), { recursive: true, dereference: true })
+    writable(join(dir, row.attr))
+    packages.push({ attr: row.attr, pname: row.output.pname, version: row.output.version, primary: row.output.primary,
+      narHash: row.build.narHash, data: Object.keys(dataFiles(row.build.outPath) ?? {}).sort(), commands: row.pkg.commands.filter(c => row.smoke.commands[c.name]?.pass !== false)
+        .map(c => ({ name: c.name, exceptions: c.exceptions, sha256: c.sha256, bytes: c.bytes, ...(c.aliasOf ? { aliasOf: c.aliasOf } : {}) })) })
+  }
+  const recipe = rows.find(r => r.output)?.output
+  const index = { format: 'chronolog-autoport-preinstalled/v1', bytes: total, nixpkgsRev: recipe?.nixpkgsRev, overlaySha256: recipe?.overlaySha256, packages, skipped }
+  writeFileSync(join(AUTOPORT, 'preinstalled.json'), json(index))
+  process.stdout.write(json({ packages: packages.map(p => p.attr), skipped }))
+}
+
+if (resolve(process.argv[1] ?? '') === resolve(import.meta.filename)) await main(process.argv.slice(2))
