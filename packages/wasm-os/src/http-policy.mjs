@@ -6,8 +6,7 @@ import { canonicalJson } from '@chronolog/peer-session/browser'
 export const HTTP_METHODS = Object.freeze(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u
 export const validId = id => typeof id === 'string' && idPattern.test(id) && !Object.hasOwn(Object.prototype, id)
-const fields = ['format', 'id', 'url', 'secret']
-const v2Fields = [...fields, 'method', 'body', 'bodyRef']
+const fields = ['format', 'id', 'url', 'method', 'secret', 'body', 'bodyRef']
 export const casRefPattern = /^cas:sha256-[0-9a-f]{64}$/u
 const encoder = new TextEncoder()
 const withinBytes = (value, max) => {
@@ -25,18 +24,17 @@ export function httpRequestOrigin(url) {
 }
 
 /**
- * Check a `chronolog-http/v1` or `/v2` request. Only `https:` without user
+ * Check a `chronolog-http/v2` request. Only `https:` without user
  * information, and only when the URL parser agrees with the displayed origin,
  * so the origin a person approves is the one the request reaches.
  * http: stays refused: a page served over https cannot fetch it directly, and a
  * plaintext response is not worth recording as an observation for every replica.
  */
 export function checkHttpRequest(payload) {
-  const v1 = payload?.format === 'chronolog-http/v1'
-  const method = v1 ? 'GET' : payload?.method
-  if ((!v1 && payload?.format !== 'chronolog-http/v2') || !validId(payload.id) ||
+  const method = payload?.method
+  if (payload?.format !== 'chronolog-http/v2' || !validId(payload.id) ||
       typeof payload.url !== 'string' || payload.url.length > 4096 || /[\s\\#\u0000-\u001f]/u.test(payload.url) ||
-      !HTTP_METHODS.includes(method) || Object.keys(payload).some(k => !(v1 ? fields : v2Fields).includes(k)) ||
+      !HTTP_METHODS.includes(method) || Object.keys(payload).some(k => !fields.includes(k)) ||
       (payload.secret !== undefined && (typeof payload.secret !== 'string' ||
         !payload.secret.startsWith('secret:') || !validId(payload.secret.slice(7)))) ||
       (payload.bodyRef !== undefined && (typeof payload.bodyRef !== 'string' || !casRefPattern.test(payload.bodyRef))) ||
