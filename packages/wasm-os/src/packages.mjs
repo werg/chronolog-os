@@ -90,6 +90,12 @@ export const STARTER_PACKAGES = Object.freeze({
     wasmPath: toolArtifact('fd.wasm'),
     description: 'Fast deterministic .gitignore-aware file and directory finder (-e/-t/-d/-g/-E/-H/--json)',
   }),
+  zk: Object.freeze({
+    name: 'zk',
+    version: '0.1.0',
+    wasmPath: toolArtifact('zk.wasm'),
+    description: 'Verify zero-knowledge process proofs (chronolog-wasi-process-proof/v1, RISC Zero succinct receipts); proving is host-only',
+  }),
   filter: Object.freeze({
     name: 'filter',
     wasmPath: FILTER_WASM_PATH,

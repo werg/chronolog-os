@@ -9,6 +9,8 @@ import { NativeBytesStore } from '@chronolog/peer-session/native'
 import { publishLockedStarter } from './registry.mjs'
 import { resolveCoreLock } from './core.mjs'
 import { ENV_PRESETS, lockEnv, diffEnv, applyEnv, executionPolicy } from './env.mjs'
+import { proveProcess, verifyProcessProof } from './zk.mjs'
+import { readStarterPackageBytes } from './packages.mjs'
 
 const help = `chronolog env init [--preset web|python|data|systems|full|minimal] [--channel core]
   [--execution-policy auto|wasm-only|linux-rv64|linux-arm64]
@@ -19,11 +21,60 @@ chronolog pkg publish --name starterMount --channel core --session host.mjs
 chronolog pkg check <nixpkgs attr>...                    (needs Nix and this repository's flake)
 chronolog pkg convert <nixpkgs attr> [--target wasi|wasi-posix|rv64] [--channel core --session host.mjs]
 chronolog pkg attest <release name> --channel core --session host.mjs   (rebuild, compare, sign)
+chronolog zk prove [--jet] [--stdin file] [--env K=V]... [--fuel N] [--memory N] [--out proof.json]
+  [--work dir] [--prover path] -- <module.wasm|starter-package> [args...]
+chronolog zk verify <proof.json> [--jet-image hex]
 Options: --manifest path --lock path --store path`
 const encode = value => JSON.stringify(value, null, 2) + '\n'
 const json = async path => JSON.parse(await readFile(path, 'utf8'))
 
+async function runZk(args) {
+  const { values, positionals } = parseArgs({
+    args, allowPositionals: true,
+    options: {
+      jet: { type: 'boolean' }, stdin: { type: 'string' }, env: { type: 'string', multiple: true },
+      fuel: { type: 'string', default: '1000000000' }, memory: { type: 'string', default: String(16 * 1024 * 1024) },
+      out: { type: 'string', default: 'proof.json' }, work: { type: 'string', default: '.chronolog/zk' },
+      prover: { type: 'string' }, po2: { type: 'string' }, 'jet-image': { type: 'string' },
+      store: { type: 'string', default: '.chronolog/packages.sqlite' },
+    },
+  })
+  const [action, ...rest] = positionals
+  if (action === 'verify' && rest.length === 1) {
+    const { statement } = await verifyProcessProof(await readFile(rest[0], 'utf8'), { trustedJetImage: values['jet-image'] })
+    return statement
+  }
+  if (action !== 'prove' || rest.length === 0) throw new Error(help)
+  const [command, ...commandArgs] = rest
+  const wasmBytes = command.endsWith('.wasm') ? new Uint8Array(await readFile(command)) : readStarterPackageBytes(command)
+  if (!wasmBytes) throw new Error(`ZK_COMMAND_UNKNOWN:${command}`)
+  const env = Object.fromEntries((values.env ?? []).map(kv => {
+    const at = kv.indexOf('=')
+    if (at <= 0) throw new Error(`ZK_ENV_INVALID:${kv}`)
+    return [kv.slice(0, at), kv.slice(at + 1)]
+  }))
+  const { certificate, stats } = await proveProcess({
+    wasmBytes, args: [command.replace(/^.*\//u, '').replace(/\.wasm$/u, ''), ...commandArgs], env,
+    stdin: values.stdin ? new Uint8Array(await readFile(values.stdin)) : new Uint8Array(0),
+    maxFuel: Number(values.fuel), maxMemoryBytes: Number(values.memory), jet: values.jet === true,
+    prover: values.prover, workDir: values.work, po2: values.po2 === undefined ? undefined : Number(values.po2),
+  })
+  const text = JSON.stringify(certificate) + '\n'
+  await writeFile(values.out, text)
+  // Keep the certificate in the local content store as well: `cas:` names it everywhere.
+  await mkdir(dirname(resolve(values.store)), { recursive: true })
+  const store = await NativeBytesStore.open(resolve(values.store))
+  try {
+    const { putBlobDag } = await import('@chronolog/peer-session/kernel')
+    const { hash } = await putBlobDag(new ContentAddressedStore({ store }), new TextEncoder().encode(text), 'public')
+    return { out: values.out, ref: `cas:sha256-${hash}`, statement: JSON.parse(certificate.journal), stats }
+  } finally {
+    await store.close()
+  }
+}
+
 export async function runCli(args, { openSession } = {}) {
+  if (args[0] === 'zk') return runZk(args.slice(1))
   const { values, positionals } = parseArgs({
     args, allowPositionals: true,
     options: {
