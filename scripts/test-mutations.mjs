@@ -90,6 +90,13 @@ const sites = [
     'packages/wasm-os/src/registry.mjs', [
       ['return await op.finalized({ signal: controller.signal })', 'return await op.materialized()', 'a publish must not report success before the log settles it'],
     ]],
+  // A computation longer than the settlement window must never be refused as late.
+  ['tests/slow-derivation.test.mjs', 'a command that runs longer than the settlement window is accepted', osBrowser, [
+    ["  attest = 'deferred',\n  wait = true,\n} = {}) {\n  const startedAtMs", "  attest = true,\n  wait = true,\n} = {}) {\n  const startedAtMs", 'a slow derivation must not be refused as late'],
+  ]],
+  ['tests/slow-derivation.test.mjs', 'a submit after a simulation longer than the window takes a fresh author time', 'packages/wasm-os/src/author-time.mjs', [
+    ['return now - simulatedAtMs < slackMsOf(app, domain) / 2 ? simulatedAtMs : now', 'return simulatedAtMs', 'a stale simulation time must not be reused'],
+  ]],
   // Finality is an opt-in hook (registry claims); no OS operation may wait for it.
   ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles',
     'packages/wasm-os/src/converge.mjs', [
@@ -208,7 +215,7 @@ const sites = [
     ['...callerEnv,\n        ...state.policy?.env,\n        ...(sudo', '...state.policy?.env,\n        ...callerEnv,\n        ...(sudo', 'reserved and policy env must not be spoofed'],
   ]],
   [hardening, 'runOnOs auto simulates and submits a mutating command with one Wasm execution', osBrowser, [
-    ['app.simulate({ updates, operationId: id, authorTimeMs })', 'app.simulate({ updates })', 'one shell execution for simulate plus submit'],
+    ['app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs })', 'app.simulate({ updates })', 'one shell execution for simulate plus submit'],
   ]],
   [hardening, 'selective user reads preserve an unchanged derivation and invalidate a lookup when that user joins', osTopic, [
     ['delete env.CHRONOLOG_ACCOUNTS', 'env.CHRONOLOG_ACCOUNTS = JSON.stringify(accounts)', 'unrelated account addition must preserve the derivation key'],
@@ -268,5 +275,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src'],
   sites,
-  expected: 111,
+  expected: 113,
 })
