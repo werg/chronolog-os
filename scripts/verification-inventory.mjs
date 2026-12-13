@@ -20,7 +20,7 @@ export const groups = {
       'native-lifetimes', 'native-linux-step-state', 'native-receipt', 'native-reentry-reducer',
       'native-replay', 'native-snapshot-admission', 'nix-autoport', 'nix-autoport-install', 'os-hardening', 'proc-schedule', 'reproducible-wasi', 'sql-db', 'sudo-consensus',
       'posix-spawn-fork-mmap', 'posix-pthreads-sockets', 'posix-dlopen-router',
-      'trust-policy', 'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
+      'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
     ),
   ],
   chaos: tests('vfs-crdt-chaos'),

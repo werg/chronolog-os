@@ -130,7 +130,8 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | Export | Purpose |
 |---|---|
 | `@chronolog/wasm-os` | Node host API, `inspectBinaryFormat`, `resolveExecutionBackend`, `createUnifiedLauncher` |
-| `@chronolog/wasm-os/trust-policy` | Browser-safe `DEFAULT_TRUST_POLICY`, `TRUST_POLICIES`, `normalizeTrustPolicy`, `evaluateArtifactTrust` |
+| `@chronolog/wasm-os/release-trust` | Browser-safe `verifyRelease`: trusted publishers and a quorum of signed rebuild attestations |
+| `@chronolog/wasm-os/preinstalled` | Browser-safe `imagePackages`: the preinstalled nixpkgs commands from served artifacts |
 | `@chronolog/wasm-os/posix` | `createPosixRuntime` and individual [POSIX adapters](../../docs/POSIX_ON_WASM.md) |
 | `@chronolog/wasm-os/browser` | Browser / Workers-safe helpers (zero `node:*` imports) |
 | `@chronolog/wasm-os/packages` | Optional `/pkg/*` starter artifact resolution & `installStarterPackages` |

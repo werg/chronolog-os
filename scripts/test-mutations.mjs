@@ -46,6 +46,18 @@ const sites = [
     ['if (wasi.go) w.blockers', 'if (false) w.blockers', 'Go modules are not cross-compiled to wasip1'],
     ['if (scan.files === 0 && !wasi.rust && !wasi.go)', 'if (false)', 'cowsay is a Perl program'],
   ]],
+  ['tests/nix-autoport-install.test.mjs', 'a release is trusted only from a trusted publisher with a quorum of signed matching rebuilds',
+    'packages/wasm-os/src/release-trust.mjs', [
+      ["if (!publishers.includes(release.publisher)) return", 'if (false) return', 'a release from an unlisted publisher is refused'],
+      ["a.kind === 'build' && trusted.has(a.signer) &&", "a.kind === 'build' &&", 'only trusted builders who rebuilt the same recipe for the same runtime count'],
+      ['a.drvRef === (release.drvRef ?? null) && ', '', 'only trusted builders who rebuilt the same recipe for the same runtime count'],
+      ['a.runtime === release.runtime', 'true', 'only trusted builders who rebuilt the same recipe for the same runtime count'],
+      ['if (rebuilt.size < quorum)', 'if (false)', 'a release without rebuilds is short of the quorum'],
+    ]],
+  ['tests/nix-autoport-install.test.mjs', 'a release is trusted only from a trusted publisher with a quorum of signed matching rebuilds',
+    'packages/wasm-os/src/registry.mjs', [
+      ['if (!verdict.ok) throw', 'if (false) throw', 'install refuses a release short of the rebuild quorum'],
+    ]],
   ['tests/nix-autoport-install.test.mjs', 'a static rv64 release installs into the drive for reducer machines, never into the OS image',
     'packages/wasm-os/src/registry.mjs', [
       ["if (backendForRuntime(entry.runtime) !== 'wasi-proc-v3') throw", 'if (false) throw', 'root votes install OS packages; machine commands are drive files'],
@@ -137,29 +149,6 @@ const sites = [
   ['tests/posix-dlopen-router.test.mjs', 'execution policy admits supported ELF64 and Wasm targets only',
     posix + 'runtime-router.mjs', [
       ["policy === 'wasm-only' &&", 'false &&', 'no kernel via wasm-only'],
-    ]],
-  ['tests/trust-policy.test.mjs', 'verified package trust must precede every network request',
-    'packages/wasm-os/src/registry.mjs', [
-      ['  requireTrust()\n', '', 'untrusted packages must never reach the network'],
-      ["origin: 'cache'", 'origin: trustContext.origin', 'untrusted packages must be refused'],
-    ]],
-  ['tests/trust-policy.test.mjs', 'verified packages recheck revocations received during download',
-    'packages/wasm-os/src/registry.mjs', [
-      ['trust: requireTrust()', 'trust: null', 'revoked packages must not be returned'],
-    ]],
-  ['tests/trust-policy.test.mjs', 'verified packages require exact raw digest and valid Wasm',
-    'packages/wasm-os/src/registry.mjs', [
-      ["createHash('sha256').update(bytes).digest('hex') !== hex", 'false', 'check the digest before Wasm validation'],
-      ['!WebAssembly.validate(bytes)', 'false', 'a signed digest cannot authorize invalid Wasm'],
-    ]],
-  ['tests/trust-policy.test.mjs', 'immutable CAS rejects malformed refs and bounds declared and streamed bytes',
-    'packages/wasm-os/src/registry.mjs', [
-      ['size > maxBytes', 'false', 'streamed bytes must stay bounded'],
-    ]],
-  ['tests/trust-policy.test.mjs', 'quorum requires distinct authenticated builders on one derivation and output',
-    'packages/wasm-os/src/trust-policy.mjs', [
-      ['signers.size < (k ?? 1)', 'signers.size < 1', 'one signer cannot satisfy quorum'],
-      ['verifyBuilder?.(proof, binding) !== true', '!verifyBuilder?.(proof, binding)', 'builder must be explicitly verified'],
     ]],
   ['tests/wasi-porter-abi.test.mjs', 'wasi_ext imports require an explicit grant for the exact module and function',
     'scripts/validate-wasi-abi.mjs', [
@@ -275,5 +264,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs'],
   sites,
-  expected: 116,
+  expected: 114,
 })
