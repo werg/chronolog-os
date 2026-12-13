@@ -40,6 +40,28 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
   assert.match(installed.ref, /^cas:sha256-[a-f0-9]{64}$/u)
   const result = await runOnOs(app, { name, cmd: 'seven' })
   assert.equal(result.result?.exitCode, 7, result.code ?? result.result?.stderr)
+
+  // libchronolog-posix's process imports are admitted; any other host import is not.
+  const stage = async (wat, file) => {
+    const mod = binaryen.parseText(wat)
+    const bin = mod.emitBinary()
+    mod.dispose()
+    const staged = await runOnOs(app, { name, cmd: 'base64 -d > /mnt/' + file, stdin: Buffer.from(bin).toString('base64') })
+    assert.equal(staged.result?.exitCode, 0, staged.code ?? staged.result?.stderr)
+    return { path: '/mnt/' + file, sha256: createHash('sha256').update(bin).digest('hex') }
+  }
+  const guest = (module, field) => `(module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+    (import "${module}" "${field}" (func $ids (param i32) (result i32)))
+    (memory (export "memory") 1)
+    (func (export "_start") (drop (call $ids (i32.const 8))) (call $exit (i32.add (i32.load (i32.const 8)) (i32.const 40)))))`
+  for (const [module, field] of [['wasi_ext', 'mmap_shared'], ['chronolog_proc', 'proc_ids'], ['env', 'proc_ids']]) {
+    const denied = await stage(guest(module, field), 'denied.wasm')
+    await assert.rejects(installOsPackageFromVfs(app, { ...denied, pkgName: 'denied' }), /OS_BUILD_ABI_INVALID/, `${module}.${field}`)
+  }
+  const ids = await stage(guest('wasi_ext', 'proc_ids'), 'ids.wasm')
+  await installOsPackageFromVfs(app, { ...ids, pkgName: 'ids' })
+  const own = await runOnOs(app, { name, cmd: 'ids' })
+  assert.equal(own.result?.exitCode, 41, 'the shell runs the command as process 1')
 })
 
 test('a private environment cannot export its build into a public package DAG', async () => {

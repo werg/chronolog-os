@@ -14,7 +14,6 @@ import { assertMount, copyDags, ensurePackages } from './converge.mjs'
 import { installOsPackage } from './os.mjs'
 import { attestationMessage, buildAttestationPayload, verifyRelease } from './release-trust.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
-import { backendForRuntime, inspectBinaryFormat, resolveExecutionBackend } from './posix/runtime-router.mjs'
 
 export { verifyRelease } from './release-trust.mjs'
 export const PACKAGE_REGISTRY_FORMAT = 'chronolog/registry'
@@ -243,6 +242,18 @@ export async function rootInstallRequest(targetApp, { registryApp, registryTopic
 }
 
 export const MACHINE_PACKAGE_ROOT = '/pkg'
+
+/** Package runtime (registry `runtime`) -> execution backend. */
+export const RUNTIME_BACKENDS = Object.freeze({ 'wasi-proc-v3': 'wasi-proc-v3', 'linux-rv64-static': 'linux-rv64' })
+export function backendForRuntime(runtime) {
+  if (!Object.hasOwn(RUNTIME_BACKENDS, runtime)) throw new Error(`RUNTIME_UNSUPPORTED:${runtime}`)
+  return RUNTIME_BACKENDS[runtime]
+}
+/** A machine command must be a 64-bit little-endian RISC-V ELF. */
+function assertRv64Elf(bytes, what) {
+  const elf = bytes.length >= 20 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46
+  if (!elf || bytes[4] !== 2 || bytes[5] !== 1 || (bytes[18] | bytes[19] << 8) !== 0xf3) throw new Error(`MACHINE_BINARY_NOT_RV64:${what}`)
+}
 const DRIVE_PART_BYTES = 30 * 1024
 
 /** Read a `chronolog-tree/v1` package (a `linux-rv64-static` release) from `cas`. */
@@ -275,7 +286,7 @@ export async function installMachineCommand(app, { name, ref, drive = 'vfs', dom
   const root = `${MACHINE_PACKAGE_ROOT}/${name}`
   for (const path of paths.sort()) {
     const bytes = await readBlobDag(app.cas, parseCasRef(entries[path]))
-    if (path === bin) inspectBinaryFormat(bytes)
+    if (path === bin) assertRv64Elf(bytes, path)
     const target = `${root}/${path}`
     for (let offset = 0; offset === 0 || offset < bytes.length; offset += DRIVE_PART_BYTES) {
       const base64 = Buffer.from(bytes.subarray(offset, offset + DRIVE_PART_BYTES)).toString('base64')
@@ -287,8 +298,8 @@ export async function installMachineCommand(app, { name, ref, drive = 'vfs', dom
 }
 
 /**
- * Run an installed machine command on the shared machine `machine` (`vm/<machine>`), routed by
- * the binary's own format exactly as the unified launcher does. Extra options go to runOnMachine.
+ * Run an installed machine command on the shared machine `machine` (`vm/<machine>`), which must be
+ * a static rv64 ELF. Extra options go to runOnMachine.
  */
 export async function runMachineCommand(app, { machine, name, args = [], runOnMachine, drive = 'vfs', domain = 'os', ...options }) {
   assertMount(name)
@@ -296,7 +307,6 @@ export async function runMachineCommand(app, { machine, name, args = [], runOnMa
   const head = await app.session.queryFinal(domain, drive, { query: 'readRange', arguments: { path, offset: 0, length: 258 } })
   const bytes = head.kind === 'final' && typeof head.value?.base64 === 'string' ? Buffer.from(head.value.base64, 'base64') : null
   if (!bytes?.length) throw new Error(`MACHINE_COMMAND_NOT_INSTALLED:${name}`)
-  const { backend } = resolveExecutionBackend({ bytes })
-  if (backend !== 'linux-rv64') throw new Error(`MACHINE_COMMAND_BACKEND:${backend}`)
+  assertRv64Elf(bytes, path)
   return runOnMachine(app, { name: machine, argv: [`/mnt${path}`, ...args.map(String)], drive, domain, ...options })
 }

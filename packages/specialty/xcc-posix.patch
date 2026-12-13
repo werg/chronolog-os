@@ -1,0 +1,1003 @@
+diff --git a/include/errno.h b/include/errno.h
+index 067bc6a..7d6e47f 100644
+--- a/include/errno.h
++++ b/include/errno.h
+@@ -46,3 +46,8 @@ extern int *__errno_location(void) /*__THROW __attribute__((__const__))*/;
+ #define EPIPE           32      /* Broken pipe */
+ #define EDOM            33      /* Math argument out of domain of func */
+ #define ERANGE          34      /* Math result not representable */
++#define EDEADLK         35      /* Resource deadlock would occur */
++#define ENAMETOOLONG    36      /* File name too long */
++#define ENOSYS          38      /* Invalid system call number */
++#define ENOTEMPTY       39      /* Directory not empty */
++#define ENOTSUP         95      /* Operation not supported */
+diff --git a/include/signal.h b/include/signal.h
+index 1e093d9..00214e3 100644
+--- a/include/signal.h
++++ b/include/signal.h
+@@ -1,6 +1,5 @@
+ #pragma once
+ 
+-#if !defined(__wasm)
+ #include <sys/types.h>  // pid_t
+ 
+ #if defined(__APPLE__)
+@@ -74,9 +73,14 @@
+ #endif
+ 
+ #define SIG_DFL  ((void (*)(int))0)
++// Function pointers are table indices in Wasm, so SIG_IGN is a real function.
++void __SIG_IGN(int);
++#define SIG_IGN  (__SIG_IGN)
++#define SIG_ERR  ((void (*)(int))-1)
++
++typedef int sig_atomic_t;
+ 
+ int kill(pid_t pid, int sig);
+ int raise(int sig);
+ 
+ void (*signal(int sig, void (*func)(int)))(int);
+-#endif
+diff --git a/include/spawn.h b/include/spawn.h
+new file mode 100644
+index 0000000..90ac0cd
+--- /dev/null
++++ b/include/spawn.h
+@@ -0,0 +1,26 @@
++#pragma once
++// Chronolog OS: posix_spawn over wasi_ext (libchronolog-posix). The child runs to completion
++// inside the call on a copy of the descriptor table; file actions edit that copy.
++
++#include <sys/types.h>  // pid_t
++
++typedef struct {
++  int count, capacity;
++  struct __spawn_action *actions;
++} posix_spawn_file_actions_t;
++
++typedef struct {
++  int flags;
++} posix_spawnattr_t;
++
++int posix_spawn_file_actions_init(posix_spawn_file_actions_t *fa);
++int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t *fa);
++int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t *fa, int fd);
++int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *fa, int fd, int newfd);
++int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *fa, const char *path);
++int posix_spawnattr_init(posix_spawnattr_t *attr);
++int posix_spawnattr_destroy(posix_spawnattr_t *attr);
++int posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
++                const posix_spawnattr_t *attr, char *const argv[], char *const envp[]);
++int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa,
++                 const posix_spawnattr_t *attr, char *const argv[], char *const envp[]);
+diff --git a/include/stdio.h b/include/stdio.h
+index c268ea9..93a81be 100644
+--- a/include/stdio.h
++++ b/include/stdio.h
+@@ -93,6 +93,10 @@ ssize_t getline(char **lineptr, size_t *n, FILE *stream);
+ FILE *fmemopen(void *buf, size_t size, const char *mode);
+ FILE *open_memstream(char **ptr, size_t *sizeloc);
+ 
+-#if !defined(__wasm)
++#if defined(__wasm)
++// Chronolog OS: libchronolog-posix process support.
++FILE *popen(const char *command, const char *mode);
++int pclose(FILE *fp);
++#else
+ int renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath);
+ #endif
+diff --git a/include/stdlib.h b/include/stdlib.h
+index 5bb98e0..da00137 100644
+--- a/include/stdlib.h
++++ b/include/stdlib.h
+@@ -50,7 +50,7 @@ int mkstemps(char *tmpl, int suffixlen);
+ 
+ char *getenv(const char *varname);
+ 
+-#if !defined(__wasm)
+ int system(const char *command);
++#if !defined(__wasm)
+ void abort(void);
+ #endif
+diff --git a/include/sys/ioctl.h b/include/sys/ioctl.h
+index cc2ceab..286a4ab 100644
+--- a/include/sys/ioctl.h
++++ b/include/sys/ioctl.h
+@@ -12,6 +12,18 @@ struct termio {
+ 
+ // /usr/include/asm-generic/ioctls.h
+ #define TCGETA          (0x5405)
++#define TCGETS          (0x5401)
++#define TCSETS          (0x5402)
++#define TCSETSW         (0x5403)
++#define TCSETSF         (0x5404)
++#define TIOCGWINSZ      (0x5413)
++
++struct winsize {
++  unsigned short ws_row;
++  unsigned short ws_col;
++  unsigned short ws_xpixel;
++  unsigned short ws_ypixel;
++};
+ 
+ #ifdef __cplusplus
+ extern "C" {
+diff --git a/include/sys/types.h b/include/sys/types.h
+index bec7a1a..313ef45 100644
+--- a/include/sys/types.h
++++ b/include/sys/types.h
+@@ -4,6 +4,4 @@ typedef long ssize_t;
+ 
+ typedef long off_t;
+ 
+-#if !defined(__wasm)
+ typedef int pid_t;
+-#endif
+diff --git a/include/sys/wait.h b/include/sys/wait.h
+index 76d7774..2d94959 100644
+--- a/include/sys/wait.h
++++ b/include/sys/wait.h
+@@ -1,6 +1,5 @@
+ #pragma once
+ 
+-#if !defined(__wasm)
+ #include <sys/types.h>  // pid_t
+ 
+ #define _WSTOPPED       0x7f
+@@ -24,5 +23,8 @@ struct rusage;
+ 
+ pid_t wait(int *status);
+ pid_t waitpid(pid_t, int*, int);
++#if !defined(__wasm)
+ pid_t wait4(pid_t pid, int *status, int options, struct rusage *usage);
+ #endif
++
++#define WNOHANG 1
+diff --git a/include/unistd.h b/include/unistd.h
+index 46e7da8..1a34fb2 100644
+--- a/include/unistd.h
++++ b/include/unistd.h
+@@ -41,18 +41,19 @@ int chdir(const char *path);
+ int brk(void *addr);
+ void *sbrk(intptr_t increment);
+ 
+-#if !defined(__wasm)
+-int unlinkat(int dirfd, const char *pathname, int flags);
+ int dup(int);
++int dup2(int, int);
+ int pipe(int*);
+-int pipe2(int *pipefd, int flag);
+ int isatty(int fd);
+-
+-pid_t fork(void);
+-long clone3(struct clone_args *cl_args, size_t size);
++int execv(const char *, char *const[]);
+ int execvp(const char *, char *const[]);
+ int execve(const char *, char *const[], char *const[]);
+-
+ pid_t getpid(void);
+ pid_t getppid(void);
++
++#if !defined(__wasm)
++int unlinkat(int dirfd, const char *pathname, int flags);
++int pipe2(int *pipefd, int flag);
++pid_t fork(void);
++long clone3(struct clone_args *cl_args, size_t size);
+ #endif
+diff --git a/libsrc/_wasm/unistd/_chronolog.h b/libsrc/_wasm/unistd/_chronolog.h
+new file mode 100644
+index 0000000..541fc86
+--- /dev/null
++++ b/libsrc/_wasm/unistd/_chronolog.h
+@@ -0,0 +1,37 @@
++// Chronolog OS process and terminal support for wcc: bindings to the wasi-proc-v3 `wasi_ext`
++// imports. Each import returns 0 or a positive WASI errno; see libchronolog-posix's CONTRACT.md.
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++
++#define CHRONOLOG_EXT(name) __attribute__((import_module("wasi_ext"), import_name(#name)))
++
++struct chronolog_tty {
++  uint32_t iflag, oflag, cflag, lflag;
++  uint8_t cc[32];
++  uint16_t cols, rows;
++};
++
++enum { CHRONOLOG_ACTION_DUP2 = 1, CHRONOLOG_ACTION_CLOSE = 2, CHRONOLOG_ACTION_ENV = 3, CHRONOLOG_ACTION_CHDIR = 4 };
++struct chronolog_action { int32_t op, a, b; };
++
++int32_t __chronolog_ext_pipe(int32_t *fds) CHRONOLOG_EXT(pipe);
++int32_t __chronolog_ext_dup2(int32_t from, int32_t to) CHRONOLOG_EXT(dup2);
++int32_t __chronolog_ext_spawn(const char *path, size_t path_len, const char *argv, size_t argv_len,
++                              const struct chronolog_action *actions, size_t count, int32_t *pid) CHRONOLOG_EXT(posix_spawn);
++int32_t __chronolog_ext_waitpid(int32_t pid, int32_t *status, int32_t options) CHRONOLOG_EXT(waitpid);
++int32_t __chronolog_ext_tty_get(int32_t fd, struct chronolog_tty *tty) CHRONOLOG_EXT(tty_get);
++int32_t __chronolog_ext_tty_set(int32_t fd, int32_t action, const struct chronolog_tty *tty) CHRONOLOG_EXT(tty_set);
++int32_t __chronolog_ext_sig_next(int32_t *signo) CHRONOLOG_EXT(sig_next);
++int32_t __chronolog_ext_proc_ids(int32_t *ids) CHRONOLOG_EXT(proc_ids);
++
++// The libc errno for a WASI errno.
++int __wasi_errno(int wasi);
++// Map /pkg/x, /bin/x, /usr/bin/x, ... and a bare x to /pkg/x.
++int __chronolog_command_path(const char *path, char *out);
++void __chronolog_child_add(int pid);
++// Set by signal(): run pending handlers when a terminal read would wait; nonzero means EINTR.
++extern int (*__chronolog_on_wait)(void);
++// Set by signal(): write() raises SIGPIPE through it; unset, SIGPIPE ends the process.
++extern int (*__chronolog_raise)(int);
+diff --git a/libsrc/_wasm/unistd/_wasi_errno.c b/libsrc/_wasm/unistd/_wasi_errno.c
+new file mode 100644
+index 0000000..e14bfe3
+--- /dev/null
++++ b/libsrc/_wasm/unistd/_wasi_errno.c
+@@ -0,0 +1,36 @@
++#include "errno.h"
++#include "_chronolog.h"
++
++// WASI Preview 1 errno numbering to this libc's (Linux) numbering.
++int __wasi_errno(int wasi) {
++  switch (wasi) {
++  case 1: return E2BIG;
++  case 2: return EACCES;
++  case 6: return EAGAIN;
++  case 8: return EBADF;
++  case 10: return EBUSY;
++  case 12: return ECHILD;
++  case 16: return EDEADLK;
++  case 20: return EEXIST;
++  case 21: return EFAULT;
++  case 27: return EINTR;
++  case 28: return EINVAL;
++  case 31: return EISDIR;
++  case 33: return EMFILE;
++  case 37: return ENAMETOOLONG;
++  case 44: return ENOENT;
++  case 45: return ENOEXEC;
++  case 48: return ENOMEM;
++  case 51: return ENOSPC;
++  case 52: return ENOSYS;
++  case 54: return ENOTDIR;
++  case 55: return ENOTEMPTY;
++  case 59: return ENOTTY;
++  case 60: return ENXIO;
++  case 63: return EPERM;
++  case 64: return EPIPE;
++  case 70: return ESPIPE;
++  case 71: return ESRCH;
++  default: return EIO;
++  }
++}
+diff --git a/libsrc/_wasm/unistd/cl_command.c b/libsrc/_wasm/unistd/cl_command.c
+new file mode 100644
+index 0000000..eb35463
+--- /dev/null
++++ b/libsrc/_wasm/unistd/cl_command.c
+@@ -0,0 +1,23 @@
++// The package namespace for commands.
++#include "string.h"
++#include "_chronolog.h"
++
++int __chronolog_command_path(const char *path, char *out) {
++  static const char *const dirs[] = {"/pkg/", "/bin/", "/usr/bin/", "/usr/local/bin/", "/sbin/", "/usr/sbin/"};
++  const char *name = NULL;
++  for (int i = 0; i < 6; i++) {
++    size_t n = strlen(dirs[i]);
++    if (strncmp(path, dirs[i], n) == 0) {
++      name = path + n;
++      break;
++    }
++  }
++  if (name == NULL && strchr(path, '/') == NULL)
++    name = path;
++  size_t len = name != NULL ? strlen(name) : 0;
++  if (len == 0 || len > 64 || strchr(name, '/') != NULL)
++    return 44;  // ENOENT
++  memcpy(out, "/pkg/", 5);
++  memcpy(out + 5, name, len + 1);
++  return 0;
++}
+diff --git a/libsrc/_wasm/unistd/cl_ids.c b/libsrc/_wasm/unistd/cl_ids.c
+new file mode 100644
+index 0000000..721965d
+--- /dev/null
++++ b/libsrc/_wasm/unistd/cl_ids.c
+@@ -0,0 +1,13 @@
++// Process identity over wasi_ext.proc_ids.
++#include "unistd.h"
++#include "_chronolog.h"
++
++static int32_t ids[2] = {-1, -1};
++
++static void load_ids(void) {
++  if (ids[0] < 0 && __chronolog_ext_proc_ids(ids) != 0)
++    ids[0] = ids[1] = 0;
++}
++
++pid_t getpid(void) { load_ids(); return ids[0]; }
++pid_t getppid(void) { load_ids(); return ids[1]; }
+diff --git a/libsrc/_wasm/unistd/cl_kill.c b/libsrc/_wasm/unistd/cl_kill.c
+new file mode 100644
+index 0000000..8362f2d
+--- /dev/null
++++ b/libsrc/_wasm/unistd/cl_kill.c
+@@ -0,0 +1,15 @@
++// kill() reaches only this process: children have exited when posix_spawn returns.
++#include "signal.h"
++#include "errno.h"
++#include "unistd.h"
++
++int kill(pid_t pid, int sig) {
++  if (sig < 0 || sig > 64) {
++    errno = EINVAL;
++    return -1;
++  }
++  if (pid == 0 || pid == -1 || pid == getpid() || pid == -getpid())
++    return sig == 0 ? 0 : raise(sig);
++  errno = ESRCH;
++  return -1;
++}
+diff --git a/libsrc/_wasm/unistd/cl_pipe.c b/libsrc/_wasm/unistd/cl_pipe.c
+new file mode 100644
+index 0000000..a6ff2aa
+--- /dev/null
++++ b/libsrc/_wasm/unistd/cl_pipe.c
+@@ -0,0 +1,37 @@
++// Pipes and descriptor duplication over wasi_ext.
++#include "unistd.h"
++#include "errno.h"
++#include "string.h"
++#include "sys/wait.h"
++#include "../wasi.h"
++#include "_chronolog.h"
++
++static int fail(int wasi) {
++  errno = __wasi_errno(wasi);
++  return -1;
++}
++
++int pipe(int *fds) {
++  int32_t out[2];
++  int rc = __chronolog_ext_pipe(out);
++  if (rc != 0)
++    return fail(rc);
++  fds[0] = out[0];
++  fds[1] = out[1];
++  return 0;
++}
++
++int dup2(int from, int to) {
++  int rc = __chronolog_ext_dup2(from, to);
++  return rc != 0 ? fail(rc) : to;
++}
++
++int dup(int fd) {
++  for (int to = 0; to < 1024; to++) {
++    Fdstat st;
++    if (fd_fdstat_get(to, &st) == 8 /* EBADF: free */)
++      return dup2(fd, to);
++  }
++  errno = EMFILE;
++  return -1;
++}
+diff --git a/libsrc/_wasm/unistd/cl_signal.c b/libsrc/_wasm/unistd/cl_signal.c
+new file mode 100644
+index 0000000..3e67596
+--- /dev/null
++++ b/libsrc/_wasm/unistd/cl_signal.c
+@@ -0,0 +1,68 @@
++// Signal dispositions. Host signals (terminal ^C, proc-tree `signal`) are taken with
++// wasi_ext.sig_next when a terminal read would wait; raise() and kill() of the own process
++// handle them at once. Default actions end the process with status 128 + signal, except the
++// ignored group and the stop signals (there is no job control).
++#include "signal.h"
++#include "errno.h"
++#include "stdlib.h"
++#include "unistd.h"
++#include "../wasi.h"
++#include "_chronolog.h"
++
++#define MAX_SIGNAL 64
++
++static void (*handlers[MAX_SIGNAL + 1])(int);
++
++void __SIG_IGN(int sig) { (void)sig; }
++
++static int ignored_by_default(int sig) {
++  return sig == SIGCHLD || sig == SIGURG || sig == SIGWINCH || sig == SIGCONT ||
++         sig == SIGSTOP || sig == SIGTSTP || sig == SIGTTIN || sig == SIGTTOU;
++}
++
++static void deliver(int sig) {
++  void (*handler)(int) = handlers[sig];
++  if (handler == SIG_IGN)
++    return;
++  if (handler == SIG_DFL) {
++    if (!ignored_by_default(sig))
++      proc_exit(128 + sig);
++    return;
++  }
++  handler(sig);
++}
++
++// Handlers installed with signal() restart the interrupted read.
++static int dispatch(void) {
++  for (;;) {
++    int32_t sig = 0;
++    if (__chronolog_ext_sig_next(&sig) != 0 || sig <= 0)
++      break;
++    if (sig <= MAX_SIGNAL)
++      deliver(sig);
++  }
++  return 0;
++}
++
++void (*signal(int sig, void (*func)(int)))(int) {
++  if (sig < 1 || sig > MAX_SIGNAL || sig == SIGKILL || sig == SIGSTOP) {
++    errno = EINVAL;
++    return SIG_ERR;
++  }
++  void (*old)(int) = handlers[sig];
++  handlers[sig] = func;
++  __chronolog_on_wait = dispatch;
++  __chronolog_raise = raise;
++  return old;
++}
++
++int raise(int sig) {
++  if (sig < 1 || sig > MAX_SIGNAL) {
++    errno = EINVAL;
++    return -1;
++  }
++  if (sig == SIGKILL)
++    proc_exit(128 + SIGKILL);
++  deliver(sig);
++  return 0;
++}
+diff --git a/libsrc/_wasm/unistd/cl_spawn.c b/libsrc/_wasm/unistd/cl_spawn.c
+new file mode 100644
+index 0000000..7e04c81
+--- /dev/null
++++ b/libsrc/_wasm/unistd/cl_spawn.c
+@@ -0,0 +1,301 @@
++// posix_spawn over wasi_ext.posix_spawn, and exec*, system and popen on top of it. The host runs
++// the child to completion inside the call with a copy of this process's descriptors (edited by
++// the file actions), the given environment and this process's working directory.
++#include "spawn.h"
++#include "errno.h"
++#include "stdio.h"
++#include "stdlib.h"
++#include "string.h"
++#include "sys/wait.h"
++#include "unistd.h"
++#include "../wasi.h"
++#include "_chronolog.h"
++
++extern char **environ;
++
++enum { FA_CLOSE, FA_DUP2, FA_CHDIR };
++struct __spawn_action { int kind, fd, newfd; char *path; };
++
++int posix_spawnattr_init(posix_spawnattr_t *attr) { attr->flags = 0; return 0; }
++int posix_spawnattr_destroy(posix_spawnattr_t *attr) { (void)attr; return 0; }
++
++int posix_spawn_file_actions_init(posix_spawn_file_actions_t *fa) {
++  memset(fa, 0, sizeof(*fa));
++  return 0;
++}
++
++int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t *fa) {
++  for (int i = 0; i < fa->count; i++)
++    free(fa->actions[i].path);
++  free(fa->actions);
++  memset(fa, 0, sizeof(*fa));
++  return 0;
++}
++
++static int add(posix_spawn_file_actions_t *fa, int kind, int fd, int newfd, const char *path) {
++  if (fa->count == fa->capacity) {
++    int capacity = fa->capacity != 0 ? fa->capacity * 2 : 4;
++    struct __spawn_action *next = realloc(fa->actions, capacity * sizeof(*next));
++    if (next == NULL)
++      return ENOMEM;
++    fa->actions = next;
++    fa->capacity = capacity;
++  }
++  struct __spawn_action *a = &fa->actions[fa->count];
++  a->kind = kind;
++  a->fd = fd;
++  a->newfd = newfd;
++  a->path = NULL;
++  if (path != NULL && (a->path = strdup(path)) == NULL)
++    return ENOMEM;
++  fa->count++;
++  return 0;
++}
++
++int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t *fa, int fd) {
++  return fd < 0 ? EBADF : add(fa, FA_CLOSE, fd, 0, NULL);
++}
++
++int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *fa, int fd, int newfd) {
++  return fd < 0 || newfd < 0 ? EBADF : add(fa, FA_DUP2, fd, newfd, NULL);
++}
++
++int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *fa, const char *path) {
++  return add(fa, FA_CHDIR, 0, 0, path);
++}
++
++static int append(char **data, size_t *len, size_t *cap, const char *s, size_t n) {
++  if (*len + n > *cap) {
++    size_t next_cap = *cap != 0 ? *cap * 2 : 256;
++    while (next_cap < *len + n)
++      next_cap *= 2;
++    char *next = realloc(*data, next_cap);
++    if (next == NULL)
++      return ENOMEM;
++    *data = next;
++    *cap = next_cap;
++  }
++  memcpy(*data + *len, s, n);
++  *len += n;
++  return 0;
++}
++
++// Returns 0 or a libc errno, as posix_spawn does.
++static int spawn(pid_t *pid, const char *command, const posix_spawn_file_actions_t *fa,
++                 char *const argv[], char *const envp[]) {
++  char path[70];
++  int rc = __chronolog_command_path(command, path);
++  if (rc != 0)
++    return ENOENT;
++  char *args = NULL, *env = NULL;
++  size_t args_len = 0, args_cap = 0, env_len = 0, env_cap = 0;
++  char dir[256];
++  if (getcwd(dir, sizeof(dir)) == NULL)
++    return errno;
++  int count = fa != NULL ? fa->count : 0;
++  struct chronolog_action *actions = malloc((count + 2) * sizeof(*actions));
++  if (actions == NULL)
++    return ENOMEM;
++  int n = 0;
++  for (char *const *a = argv; *a != NULL && rc == 0; a++) {
++    rc = append(&args, &args_len, &args_cap, *a, strlen(*a) + 1);
++  }
++  char *const *e = envp != NULL ? envp : environ;
++  for (; e != NULL && *e != NULL && rc == 0; e++) {
++    if (strncmp(*e, "PWD=", 4) != 0) {
++      rc = append(&env, &env_len, &env_cap, *e, strlen(*e) + 1);
++    }
++  }
++  for (int i = 0; i < count && rc == 0; i++) {
++    const struct __spawn_action *a = &fa->actions[i];
++    if (a->kind == FA_CLOSE) {
++      actions[n].op = CHRONOLOG_ACTION_CLOSE;
++      actions[n].a = a->fd;
++      actions[n].b = 0;
++      n++;
++    } else if (a->kind == FA_DUP2) {
++      actions[n].op = CHRONOLOG_ACTION_DUP2;
++      actions[n].a = a->fd;
++      actions[n].b = a->newfd;
++      n++;
++    } else if (a->path[0] == '/') {
++      if (strlen(a->path) >= sizeof(dir)) {
++        rc = ENAMETOOLONG;
++      } else {
++        strcpy(dir, a->path);
++      }
++    } else {
++      size_t len = strlen(dir);
++      if (len + 1 + strlen(a->path) >= sizeof(dir)) {
++        rc = ENAMETOOLONG;
++      } else {
++        dir[len] = '/';
++        strcpy(dir + len + 1, a->path);
++      }
++    }
++  }
++  if (rc == 0) {
++    char pwd[260];
++    strcpy(pwd, "PWD=");
++    strcpy(pwd + 4, dir);
++    rc = append(&env, &env_len, &env_cap, pwd, strlen(pwd) + 1);
++  }
++  if (rc == 0) {
++    actions[n].op = CHRONOLOG_ACTION_ENV;
++    actions[n].a = (int32_t)env;
++    actions[n].b = env_len;
++    n++;
++    actions[n].op = CHRONOLOG_ACTION_CHDIR;
++    actions[n].a = (int32_t)dir;
++    actions[n].b = strlen(dir);
++    n++;
++    int32_t child = 0;
++    const char *packed = args != NULL ? args : "";
++    int wasi = __chronolog_ext_spawn(path, strlen(path), packed, args_len, actions, n, &child);
++    if (wasi != 0) {
++      rc = __wasi_errno(wasi);
++    } else {
++      __chronolog_child_add(child);
++      if (pid != NULL)
++        *pid = child;
++    }
++  }
++  free(args);
++  free(env);
++  free(actions);
++  return rc;
++}
++
++int posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
++                const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
++  (void)attr;
++  return spawn(pid, path, fa, argv, envp);
++}
++
++int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa,
++                 const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
++  (void)attr;
++  return spawn(pid, file, fa, argv, envp);
++}
++
++// exec runs the new program to completion and exits with its status.
++static int run(const char *path, char *const argv[], char *const envp[]) {
++  pid_t pid;
++  int rc = spawn(&pid, path, NULL, argv, envp);
++  if (rc != 0) {
++    errno = rc;
++    return -1;
++  }
++  int status = 0;
++  if (waitpid(pid, &status, 0) < 0)
++    return -1;
++  proc_exit(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
++  return -1;
++}
++
++int execve(const char *path, char *const argv[], char *const envp[]) { return run(path, argv, envp); }
++int execv(const char *path, char *const argv[]) { return run(path, argv, environ); }
++int execvp(const char *file, char *const argv[]) { return run(file, argv, environ); }
++
++static int shell(const char *command, const posix_spawn_file_actions_t *fa, pid_t *pid) {
++  char *argv[4];
++  argv[0] = "sh";
++  argv[1] = "-c";
++  argv[2] = (char *)command;
++  argv[3] = NULL;
++  return spawn(pid, "/pkg/sh", fa, argv, environ);
++}
++
++int system(const char *command) {
++  if (command == NULL)
++    return 1;
++  fflush(NULL);
++  pid_t pid;
++  if (shell(command, NULL, &pid) != 0)
++    return 127 << 8;  // as if the shell could not run
++  int status;
++  if (waitpid(pid, &status, 0) < 0)
++    return -1;
++  return status;
++}
++
++// popen(cmd, "r") runs the command at once into a pipe; popen(cmd, "w") collects the input in a
++// pipe and runs the command at pclose.
++struct stream {
++  FILE *file;
++  pid_t pid;
++  int input;
++  char *command;
++  struct stream *next;
++};
++
++static struct stream *streams;
++
++FILE *popen(const char *command, const char *mode) {
++  int reading = mode[0] == 'r';
++  if ((!reading && mode[0] != 'w') || mode[1] != '\0') {
++    errno = EINVAL;
++    return NULL;
++  }
++  struct stream *s = calloc(1, sizeof(*s));
++  int fds[2];
++  if (s == NULL || pipe(fds) < 0) {
++    free(s);
++    return NULL;
++  }
++  if (reading) {
++    fflush(NULL);
++    posix_spawn_file_actions_t fa;
++    posix_spawn_file_actions_init(&fa);
++    posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
++    posix_spawn_file_actions_addclose(&fa, fds[0]);
++    posix_spawn_file_actions_addclose(&fa, fds[1]);
++    int rc = shell(command, &fa, &s->pid);
++    posix_spawn_file_actions_destroy(&fa);
++    close(fds[1]);
++    if (rc != 0)
++      s->pid = 0;  // reads nothing; pclose reports 127
++    s->file = fdopen(fds[0], "r");
++  } else {
++    s->input = fds[0];
++    s->command = strdup(command);
++    s->file = fdopen(fds[1], "w");
++  }
++  if (s->file == NULL) {
++    free(s->command);
++    free(s);
++    return NULL;
++  }
++  s->next = streams;
++  streams = s;
++  return s->file;
++}
++
++int pclose(FILE *file) {
++  struct stream **at = &streams, *s;
++  while ((s = *at) != NULL && s->file != file)
++    at = &s->next;
++  if (s == NULL) {
++    errno = EINVAL;
++    return -1;
++  }
++  *at = s->next;
++  fclose(file);
++  int rc = 0;
++  if (s->command != NULL) {
++    fflush(NULL);
++    posix_spawn_file_actions_t fa;
++    posix_spawn_file_actions_init(&fa);
++    posix_spawn_file_actions_adddup2(&fa, s->input, 0);
++    posix_spawn_file_actions_addclose(&fa, s->input);
++    rc = shell(s->command, &fa, &s->pid);
++    posix_spawn_file_actions_destroy(&fa);
++    close(s->input);
++  }
++  int status = 127 << 8;
++  if (rc == 0 && s->pid != 0 && waitpid(s->pid, &status, 0) < 0)
++    status = -1;
++  free(s->command);
++  free(s);
++  return status;
++}
+diff --git a/libsrc/_wasm/unistd/cl_tty.c b/libsrc/_wasm/unistd/cl_tty.c
+new file mode 100644
+index 0000000..7616916
+--- /dev/null
++++ b/libsrc/_wasm/unistd/cl_tty.c
+@@ -0,0 +1,87 @@
++// Terminal modes and size over wasi_ext.tty_get/tty_set (chronolog-tty/v1 record).
++#include "termios.h"
++#include "errno.h"
++#include "stdarg.h"
++#include "string.h"
++#include "sys/ioctl.h"
++#include "unistd.h"
++#include "_chronolog.h"
++
++static int fail(int wasi) {
++  errno = __wasi_errno(wasi);
++  return -1;
++}
++
++int isatty(int fd) {
++  struct chronolog_tty tty;
++  int rc = __chronolog_ext_tty_get(fd, &tty);
++  if (rc != 0) {
++    errno = ENOTTY;
++    return 0;
++  }
++  return 1;
++}
++
++int tcgetattr(int fd, struct termios *t) {
++  struct chronolog_tty tty;
++  int rc = __chronolog_ext_tty_get(fd, &tty);
++  if (rc != 0)
++    return fail(rc);
++  memset(t, 0, sizeof(*t));
++  t->c_iflag = tty.iflag;
++  t->c_oflag = tty.oflag;
++  t->c_cflag = tty.cflag;
++  t->c_lflag = tty.lflag;
++  memcpy(t->c_cc, tty.cc, NCCS);
++  return 0;
++}
++
++int tcsetattr(int fd, int action, const struct termios *t) {
++  if (action < TCSANOW || action > TCSAFLUSH) {
++    errno = EINVAL;
++    return -1;
++  }
++  struct chronolog_tty tty;
++  memset(&tty, 0, sizeof(tty));
++  tty.iflag = t->c_iflag;
++  tty.oflag = t->c_oflag;
++  tty.cflag = t->c_cflag;
++  tty.lflag = t->c_lflag;
++  memcpy(tty.cc, t->c_cc, NCCS);
++  int rc = __chronolog_ext_tty_set(fd, action, &tty);
++  return rc != 0 ? fail(rc) : 0;
++}
++
++void cfmakeraw(struct termios *t) {
++  t->c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
++  t->c_oflag &= ~OPOST;
++  t->c_lflag &= ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
++  t->c_cflag &= ~(CSIZE | PARENB);
++  t->c_cflag |= CS8;
++  t->c_cc[VMIN] = 1;
++  t->c_cc[VTIME] = 0;
++}
++
++int ioctl(int fd, int request, ...) {
++  va_list ap;
++  va_start(ap, request);
++  void *arg = va_arg(ap, void *);
++  va_end(ap);
++  if (request == TCGETS)
++    return tcgetattr(fd, arg);
++  if (request == TCSETS || request == TCSETSW || request == TCSETSF)
++    return tcsetattr(fd, request - TCSETS, arg);
++  if (request == TIOCGWINSZ) {
++    struct chronolog_tty tty;
++    int rc = __chronolog_ext_tty_get(fd, &tty);
++    if (rc != 0)
++      return fail(rc);
++    struct winsize *ws = arg;
++    ws->ws_row = tty.rows;
++    ws->ws_col = tty.cols;
++    ws->ws_xpixel = ws->ws_ypixel = 0;
++    return 0;
++  }
++  errno = EINVAL;
++  return -1;
++}
+diff --git a/libsrc/_wasm/unistd/cl_wait.c b/libsrc/_wasm/unistd/cl_wait.c
+new file mode 100644
+index 0000000..c84d4c0
+--- /dev/null
++++ b/libsrc/_wasm/unistd/cl_wait.c
+@@ -0,0 +1,51 @@
++// Reaping children over wasi_ext.waitpid.
++#include "unistd.h"
++#include "errno.h"
++#include "string.h"
++#include "sys/wait.h"
++#include "../wasi.h"
++#include "_chronolog.h"
++
++static int fail(int wasi) {
++  errno = __wasi_errno(wasi);
++  return -1;
++}
++
++// Children run to completion inside posix_spawn, so waitpid answers at once; wait() and
++// waitpid(-1) reap in spawn order.
++static int children[128];
++static int child_count;
++
++void __chronolog_child_add(int pid) {
++  if (child_count < 128)
++    children[child_count++] = pid;
++}
++
++pid_t waitpid(pid_t pid, int *status, int options) {
++  if ((options & ~WNOHANG) != 0) {
++    errno = EINVAL;
++    return -1;
++  }
++  int index = -1;
++  for (int i = 0; i < child_count && index < 0; i++)
++    if (pid <= 0 || children[i] == pid)
++      index = i;
++  int target = index >= 0 ? children[index] : pid;
++  if (target <= 0) {
++    errno = ECHILD;
++    return -1;
++  }
++  int32_t value = 0;
++  int rc = __chronolog_ext_waitpid(target, &value, 0);
++  if (rc != 0)
++    return fail(rc);
++  if (index >= 0) {
++    memmove(children + index, children + index + 1, (child_count - index - 1) * sizeof(int));
++    child_count--;
++  }
++  if (status != NULL)
++    *status = value;
++  return target;
++}
++
++pid_t wait(int *status) { return waitpid(-1, status, 0); }
+diff --git a/libsrc/_wasm/unistd/read.c b/libsrc/_wasm/unistd/read.c
+index 5c14f35..f062bc0 100644
+--- a/libsrc/_wasm/unistd/read.c
++++ b/libsrc/_wasm/unistd/read.c
+@@ -1,15 +1,34 @@
+ #include "unistd.h"
+ #include "errno.h"
+ #include "../wasi.h"
++#include "_chronolog.h"
++
++int (*__chronolog_on_wait)(void);
++
++// A terminal with nothing to deliver answers EAGAIN and suspends the process at its next poll
++// point; the retry then blocks as POSIX expects. Other descriptors never wait.
++static int waits_on_terminal(int fd) {
++  Fdstat st;
++  if (fd_fdstat_get(fd, &st) != 0)
++    return 0;
++  return st.fs_filetype == FILETYPE_CHARACTER_DEVICE && (st.fs_rights_base & (FD_SEEK | FD_TELL)) == 0 &&
++         (st.fs_flags & FDFLAGS_NONBLOCK) == 0;
++}
+ 
+ ssize_t read(int fd, void *buf, size_t size) {
+   Iov iov;
+   iov.str = buf;
+   iov.n = size;
+   size_t readed;
+-  int result = fd_read(fd, &iov, 1, &readed);
++  int result;
++  while ((result = fd_read(fd, &iov, 1, &readed)) == 6 /* EAGAIN */ && waits_on_terminal(fd)) {
++    if (__chronolog_on_wait != NULL && (*__chronolog_on_wait)()) {
++      errno = EINTR;
++      return -1;
++    }
++  }
+   if (result == 0)
+     return readed;
+-  errno = EIO;  // TODO
++  errno = __wasi_errno(result);
+   return -1;
+ }
+diff --git a/libsrc/_wasm/unistd/write.c b/libsrc/_wasm/unistd/write.c
+index b03aa94..2eceacc 100644
+--- a/libsrc/_wasm/unistd/write.c
++++ b/libsrc/_wasm/unistd/write.c
+@@ -1,6 +1,10 @@
+ #include "unistd.h"
+ #include "errno.h"
++#include "signal.h"
+ #include "../wasi.h"
++#include "_chronolog.h"
++
++int (*__chronolog_raise)(int);
+ 
+ ssize_t write(int fd, const void *str, size_t len) {
+   Iov iov;
+@@ -10,6 +14,11 @@ ssize_t write(int fd, const void *str, size_t len) {
+   int result = fd_write(fd, &iov, 1, &written);
+   if (result == 0)
+     return written;
+-  errno = EIO;  // TODO
++  errno = __wasi_errno(result);
++  if (result == 64 /* EPIPE */) {
++    if (__chronolog_raise == NULL)
++      proc_exit(128 + SIGPIPE);  // the default action
++    (*__chronolog_raise)(SIGPIPE);
++  }
+   return -1;
+ }
+diff --git a/libsrc/_wasm/wasi.h b/libsrc/_wasm/wasi.h
+index 31ad9bf..2993317 100644
+--- a/libsrc/_wasm/wasi.h
++++ b/libsrc/_wasm/wasi.h
+@@ -123,6 +123,15 @@ WASI_MODULE int fd_close(int fd);
+ WASI_MODULE int fd_seek(int fd, int64_t offset, int whence, size_t *psize);
+ WASI_MODULE int fd_filestat_get(int fd, Filestat *out);
+ 
++typedef struct {
++  uint8_t fs_filetype;
++  uint16_t fs_flags;
++  uint64_t fs_rights_base;
++  uint64_t fs_rights_inheriting;
++} Fdstat;
++
++WASI_MODULE int fd_fdstat_get(int fd, Fdstat *out);
++
+ WASI_MODULE int clock_time_get(int clockid, uint64_t precision, uint64_t *out);
+ 
+ WASI_MODULE int random_get(void *buf, size_t buf_len);

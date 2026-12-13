@@ -12,7 +12,10 @@ all: build/libchronolog-posix.a
 
 build/%.o: src/%.c src/internal.h $(wildcard include/*.h include/sys/*.h)
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(WARN) -std=c11 -D_GNU_SOURCE -isystem include -c $< -o $@
+	$(CC) $(CFLAGS) $(EXTRA) $(WARN) -std=c11 -D_GNU_SOURCE -isystem include -c $< -o $@
+
+# siglongjmp calls longjmp, which wasi-libc provides only with Wasm exception handling.
+build/sigjmp.o: EXTRA = -mexception-handling -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false
 
 build/libchronolog-posix.a: $(OBJS)
 	rm -f $@

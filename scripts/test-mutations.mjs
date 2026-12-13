@@ -15,10 +15,14 @@ const services = 'packages/wasm-os/src/os-services-topic.mjs'
 const packageCheck = 'scripts/check-wasm-os-package.mjs'
 const hardening = 'tests/os-hardening.test.mjs'
 const sudoTest = 'tests/sudo-consensus.test.mjs'
-const posix = 'packages/wasm-os/src/posix/'
 const autoport = 'packages/nix-autoport/'
 const autoportTest = 'tests/nix-autoport.test.mjs'
 const sites = [
+  ['tests/install-built.test.mjs', 'install exactly the reviewed /mnt bytes as a public WASI package in one fact',
+    'packages/wasm-os/src/install-built.mjs', [
+      ["i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS.includes(i.name)", "i.module === 'wasi_ext'", 'only the POSIX process imports are admitted'],
+      ["(i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS", "(i.module !== 'chronolog_proc' && POSIX_WASI_EXT_IMPORTS", 'the import module is checked'],
+    ]],
   ['tests/wizer-snapshot.test.mjs', 'initialization is metered and implicit starts cannot run during admission',
     'packages/wasm-os/src/wizer-snapshot.mjs', [
       ['fuel.value = BigInt(maxFuel) * OPS_PER_FUEL', 'fuel.value = BigInt(maxFuel) * OPS_PER_FUEL * 2n', 'init cannot overspend its fuel'],
@@ -113,7 +117,7 @@ const sites = [
       ['if (done.conflictRecorded)', 'if (false)', 'a conflict fact must never acknowledge installation'],
       ["if (typeof op.finalized !== 'function')", "if (false)", 'a preview must never acknowledge installation'],
     ]],
-  ['tests/posix-dlopen-router.test.mjs', 'putPythonLibrary locks loadable Wasm PIC members and rejects native wheels',
+  ['tests/python-libs.test.mjs', 'putPythonLibrary locks loadable Wasm PIC members and rejects native wheels',
     'packages/wasm-os/src/python-libs.mjs', [
       ['!WebAssembly.validate(data)', 'false', 'invalid wheel binary must be refused'],
       ["!path.endsWith('.so')", 'false', 'invalid wheel binary must be refused'],
@@ -121,34 +125,6 @@ const sites = [
   ['tests/wasi-porter-abi.test.mjs', 'packaged starter commands must pass the same ABI gate as ported tools',
     packageCheck, [
       ['validateWasiAbi(bytes,', 'void (bytes,', 'packaged command cannot bypass ABI validation'],
-    ]],
-  ['tests/posix-spawn-fork-mmap.test.mjs', 'spawn actions, signal status, nonblocking wait and pipe endpoint lifetimes',
-    posix + 'process-ext.mjs', [
-      ["if (!reader.refs) fail('EPIPE')", '', 'last reader must close'],
-    ]],
-  ['tests/posix-spawn-fork-mmap.test.mjs', 'Asyncify rewinds both branches from the same fork, including locals, globals and CoW pages',
-    posix + 'fork-asyncify.mjs', [
-      ['memory: image.clone(), result: 0', 'memory: image.clone(), result: 1', 'child return from fork'],
-    ]],
-  ['tests/posix-spawn-fork-mmap.test.mjs', 'mmap faults before mutation, lazily pages private data and commits only dirty shared pages to CAS',
-    posix + 'mmap.mjs', [
-      ['touched.some(p =>', 'touched.slice(0, 1).some(p =>', 'cross-page protection'],
-    ]],
-  ['tests/posix-pthreads-sockets.test.mjs', 'fuel quanta replay identical Asyncify stacks, memory and exact charge after a cold cut',
-    posix + 'pthreads.mjs', [
-      ['state.fuel++', 'state.fuel += 2', 'one charge per actual poll'],
-    ]],
-  ['tests/posix-pthreads-sockets.test.mjs', 'loopback datagrams preserve packet boundaries and deny external addresses',
-    posix + 'loopback-sockets.mjs', [
-      ["address?.host !== '127.0.0.1'", 'false', 'external bind denied'],
-    ]],
-  ['tests/posix-dlopen-router.test.mjs', 'real dylink.0 PIC relocates memory and functions, respects visibility and refcounts',
-    posix + 'dlopen.mjs', [
-      ['record.global && Object.hasOwn', 'Object.hasOwn', 'local symbols must stay private'],
-    ]],
-  ['tests/posix-dlopen-router.test.mjs', 'execution policy admits supported ELF64 and Wasm targets only',
-    posix + 'runtime-router.mjs', [
-      ["policy === 'wasm-only' &&", 'false &&', 'no kernel via wasm-only'],
     ]],
   ['tests/wasi-porter-abi.test.mjs', 'wasi_ext imports require an explicit grant for the exact module and function',
     'scripts/validate-wasi-abi.mjs', [
@@ -264,5 +240,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs'],
   sites,
-  expected: 114,
+  expected: 109,
 })

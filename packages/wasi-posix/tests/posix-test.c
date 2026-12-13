@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
@@ -66,6 +67,9 @@ int main(int argc, char **argv) {
     check(write(fds[1], "round trip", 10) == 10, "write");
     char buf[32] = {0};
     check(read(fds[0], buf, sizeof buf) == 10, "read");
+    struct stat st;
+    check(fstat(fds[0], &st) == 0, "fstat");
+    printf("fifo=%d nonblock=%d ", S_ISFIFO(st.st_mode), fcntl(fds[0], F_SETFL, O_NONBLOCK));
     close(fds[1]);
     printf("read '%s' then %zd\n", buf, read(fds[0], buf, sizeof buf));
     return 0;
@@ -160,6 +164,8 @@ int main(int argc, char **argv) {
     printf("pclose r: WEXITSTATUS=%d\n", WEXITSTATUS(status));
     FILE *w = popen("child upper", "w");
     check(w != NULL, "popen w");
+    /* gawk marks its pipe close-on-exec; closing it must forget the mark before pclose spawns. */
+    check(fcntl(fileno(w), F_SETFD, FD_CLOEXEC) == 0, "cloexec");
     fputs("written through popen\n", w);
     fflush(stdout);
     status = pclose(w);

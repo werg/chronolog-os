@@ -11,6 +11,13 @@ int pclose(FILE *);
 #define L_ctermid 20
 #endif
 char *ctermid(char *);
+#ifndef L_tmpnam
+#define L_tmpnam 32
+#endif
+/* The directory tmpnam/tempnam use; the runtime's VFS always has /tmp. */
+#ifndef P_tmpdir
+#define P_tmpdir "/tmp"
+#endif
 #ifdef __cplusplus
 }
 #endif
