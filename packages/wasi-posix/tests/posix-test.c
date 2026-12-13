@@ -1,0 +1,244 @@
+/* SPDX-License-Identifier: MIT */
+/* One test program for libchronolog-posix, installed under several package names.
+ * `posix-test <case>` runs a case and prints lines that tests/wasi-posix.test.mjs compares
+ * exactly; as `child` it is the program the cases spawn. */
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <unistd.h>
+
+extern char **environ;
+
+static int child(int argc, char **argv) {
+  const char *mode = argc > 1 ? argv[1] : "";
+  if (!strcmp(mode, "upper")) {
+    int c;
+    while ((c = getchar()) != EOF) putchar(c >= 'a' && c <= 'z' ? c - 32 : c);
+    return 0;
+  }
+  if (!strcmp(mode, "exit")) return atoi(argv[2]);
+  if (!strcmp(mode, "ids")) { printf("child pid=%d ppid=%d\n", getpid(), getppid()); return 0; }
+  if (!strcmp(mode, "env")) { const char *v = getenv(argv[2]); printf("%s=%s\n", argv[2], v ? v : "(unset)"); return 0; }
+  if (!strcmp(mode, "cwd")) { char buf[256]; printf("cwd=%s\n", getcwd(buf, sizeof buf)); return 0; }
+  if (!strcmp(mode, "fd")) {
+    int fd = atoi(argv[2]);
+    printf("fd %d %s\n", fd, fcntl(fd, F_GETFD) < 0 && errno == EBADF ? "closed" : "open");
+    return 0;
+  }
+  if (!strcmp(mode, "big")) {
+    for (int i = 0; i < 20000; i++) printf("line %05d\n", i);
+    return 0;
+  }
+  if (!strcmp(mode, "stderr")) { fprintf(stderr, "to-stderr\n"); return 0; }
+  fprintf(stderr, "child: unknown mode %s\n", mode);
+  return 2;
+}
+
+static void check(int ok, const char *what) {
+  if (!ok) { printf("FAIL %s errno=%d\n", what, errno); exit(1); }
+}
+
+static int run(char *const argv[], const posix_spawn_file_actions_t *fa, int *status) {
+  pid_t pid;
+  int rc = posix_spawn(&pid, "/pkg/child", fa, NULL, argv, environ);
+  if (rc) return rc;
+  return waitpid(pid, status, 0) == pid ? 0 : errno;
+}
+
+static volatile int got;
+static void on_signal(int sig) { got = sig; }
+
+int main(int argc, char **argv) {
+  const char *name = strrchr(argv[0], '/') ? strrchr(argv[0], '/') + 1 : argv[0];
+  if (!strcmp(name, "child")) return child(argc, argv);
+  const char *c = argc > 1 ? argv[1] : "";
+
+  if (!strcmp(c, "pipe")) {
+    int fds[2];
+    check(pipe(fds) == 0, "pipe");
+    check(write(fds[1], "round trip", 10) == 10, "write");
+    char buf[32] = {0};
+    check(read(fds[0], buf, sizeof buf) == 10, "read");
+    close(fds[1]);
+    printf("read '%s' then %zd\n", buf, read(fds[0], buf, sizeof buf));
+    return 0;
+  }
+  if (!strcmp(c, "dup2")) {
+    int fds[2];
+    check(pipe(fds) == 0, "pipe");
+    int saved = dup(1);
+    check(saved > 2, "dup");
+    check(dup2(fds[1], 1) == 1, "dup2");
+    printf("captured line\n");
+    fflush(stdout);
+    check(dup2(saved, 1) == 1, "restore");
+    close(fds[1]);
+    char buf[64] = {0};
+    ssize_t n = read(fds[0], buf, sizeof buf - 1);
+    printf("pipe had %zd bytes: %s", n, buf);
+    int high = fcntl(0, F_DUPFD, 10);
+    printf("F_DUPFD -> %d, dup3 same fd -> %d errno=%s\n", high, dup3(high, high, 0), errno == EINVAL ? "EINVAL" : "?");
+    return 0;
+  }
+  if (!strcmp(c, "spawn")) {
+    int status, fds[2];
+    char *exit7[] = {"child", "exit", "7", NULL};
+    check(run(exit7, NULL, &status) == 0, "spawn exit");
+    printf("exit: WIFEXITED=%d WEXITSTATUS=%d\n", WIFEXITED(status), WEXITSTATUS(status));
+    check(pipe(fds) == 0, "pipe");
+    check(write(fds[1], "hello child\n", 12) == 12, "write");
+    close(fds[1]);
+    int out[2];
+    check(pipe(out) == 0, "pipe out");
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, fds[0], 0);
+    posix_spawn_file_actions_adddup2(&fa, out[1], 1);
+    posix_spawn_file_actions_addclose(&fa, fds[0]);
+    posix_spawn_file_actions_addclose(&fa, out[1]);
+    char *upper[] = {"child", "upper", NULL};
+    check(run(upper, &fa, &status) == 0, "spawn upper");
+    posix_spawn_file_actions_destroy(&fa);
+    close(out[1]);
+    char buf[64] = {0};
+    read(out[0], buf, sizeof buf - 1);
+    printf("upper: %s", buf);
+    char *ids[] = {"child", "ids", NULL};
+    printf("parent pid=%d ppid=%d\n", getpid(), getppid());
+    fflush(stdout);
+    check(run(ids, NULL, &status) == 0, "spawn ids");
+    setenv("POSIX_TEST", "passed", 1);
+    char *env[] = {"child", "env", "POSIX_TEST", NULL};
+    fflush(stdout);
+    check(run(env, NULL, &status) == 0, "spawn env");
+    char *only[] = {"ONLY=this", NULL};
+    char *envonly[] = {"child", "env", "POSIX_TEST", NULL};
+    pid_t pid;
+    fflush(stdout);
+    check(posix_spawnp(&pid, "child", NULL, NULL, envonly, only) == 0, "spawnp");
+    check(waitpid(pid, &status, 0) == pid, "wait spawnp");
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addchdir_np(&fa, "/tmp");
+    char *cwd[] = {"child", "cwd", NULL};
+    fflush(stdout);
+    check(run(cwd, &fa, &status) == 0, "spawn chdir");
+    posix_spawn_file_actions_destroy(&fa);
+    int keep = open("/tmp/keep", O_CREAT | O_WRONLY, 0644), drop = open("/tmp/drop", O_CREAT | O_WRONLY, 0644);
+    check(keep >= 0 && drop >= 0, "open");
+    fcntl(drop, F_SETFD, FD_CLOEXEC);
+    char kbuf[8], dbuf[8];
+    snprintf(kbuf, sizeof kbuf, "%d", keep);
+    snprintf(dbuf, sizeof dbuf, "%d", drop);
+    char *fdk[] = {"child", "fd", kbuf, NULL}, *fdd[] = {"child", "fd", dbuf, NULL};
+    fflush(stdout);
+    check(run(fdk, NULL, &status) == 0 && run(fdd, NULL, &status) == 0, "spawn fd");
+    return 0;
+  }
+  if (!strcmp(c, "big")) {
+    FILE *p = popen("child big", "r");
+    check(p != NULL, "popen");
+    char line[64];
+    int n = 0;
+    while (fgets(line, sizeof line, p)) { if (n == 19999) printf("last %s", line); n++; }
+    printf("lines=%d status=%d\n", n, pclose(p));
+    return 0;
+  }
+  if (!strcmp(c, "popen")) {
+    FILE *r = popen("echo from-shell; child exit 3", "r");
+    check(r != NULL, "popen r");
+    char buf[64] = {0};
+    fgets(buf, sizeof buf, r);
+    int status = pclose(r);
+    printf("popen r: %s", buf);
+    printf("pclose r: WEXITSTATUS=%d\n", WEXITSTATUS(status));
+    FILE *w = popen("child upper", "w");
+    check(w != NULL, "popen w");
+    fputs("written through popen\n", w);
+    fflush(stdout);
+    status = pclose(w);
+    printf("pclose w: WEXITSTATUS=%d\n", WEXITSTATUS(status));
+    return 0;
+  }
+  if (!strcmp(c, "system")) {
+    fflush(stdout);
+    int status = system("echo via system; exit 5");
+    printf("system: WIFEXITED=%d WEXITSTATUS=%d\n", WIFEXITED(status), WEXITSTATUS(status));
+    printf("system(NULL)=%d\n", system(NULL));
+    return 0;
+  }
+  if (!strcmp(c, "exec")) {
+    printf("before exec\n");
+    fflush(stdout);
+    execlp("child", "child", "exit", "9", (char *)NULL);
+    printf("exec returned\n");
+    return 1;
+  }
+  if (!strcmp(c, "rejected")) {
+    char buf[4];
+    int fds[2];
+    printf("read(99): %zd %s\n", read(99, buf, 1), errno == EBADF ? "EBADF" : strerror(errno));
+    printf("dup2(99, 5): %d %s\n", dup2(99, 5), errno == EBADF ? "EBADF" : strerror(errno));
+    printf("dup(99): %d %s\n", dup(99), errno == EBADF ? "EBADF" : strerror(errno));
+    printf("pipe2(bad flags): %d %s\n", pipe2(fds, 0x40000000), errno == EINVAL ? "EINVAL" : strerror(errno));
+    int status;
+    printf("waitpid(4242): %d %s\n", waitpid(4242, &status, 0), errno == ECHILD ? "ECHILD" : strerror(errno));
+    printf("wait() no children: %d %s\n", wait(&status), errno == ECHILD ? "ECHILD" : strerror(errno));
+    pid_t pid;
+    char *argv0[] = {"missing", NULL};
+    int rc = posix_spawn(&pid, "/pkg/no-such-program", NULL, NULL, argv0, environ);
+    printf("spawn missing: %s\n", rc == ENOENT ? "ENOENT" : strerror(rc));
+    rc = posix_spawn(&pid, "/mnt/relative/prog", NULL, NULL, argv0, environ);
+    printf("spawn outside /pkg: %s\n", rc == ENOENT ? "ENOENT" : strerror(rc));
+    char *exit0[] = {"child", "exit", "0", NULL};
+    check(posix_spawn(&pid, "/pkg/child", NULL, NULL, exit0, environ) == 0, "spawn");
+    check(waitpid(pid, &status, 0) == pid, "wait");
+    printf("waitpid reaped twice: %d %s\n", waitpid(pid, &status, 0), errno == ECHILD ? "ECHILD" : strerror(errno));
+    printf("system missing shell-free: %d\n", WEXITSTATUS(system("no-such-command")));
+    printf("execvp missing: %d %s\n", execlp("no-such-program", "x", (char *)NULL), errno == ENOENT ? "ENOENT" : strerror(errno));
+    struct termios t;
+    printf("tcgetattr(pipe): %d %s\n", (pipe(fds), tcgetattr(fds[0], &t)), errno == ENOTTY ? "ENOTTY" : strerror(errno));
+    printf("isatty(pipe)=%d\n", isatty(fds[0]));
+    printf("kill(4242): %d %s\n", kill(4242, SIGTERM), errno == ESRCH ? "ESRCH" : strerror(errno));
+    printf("sigaction(SIGKILL): %d %s\n", sigaction(SIGKILL, &(struct sigaction){0}, NULL), errno == EINVAL ? "EINVAL" : strerror(errno));
+    return 0;
+  }
+  if (!strcmp(c, "signals")) {
+    struct sigaction sa = {0};
+    sa.sa_handler = on_signal;
+    sigaction(SIGUSR1, &sa, NULL);
+    raise(SIGUSR1);
+    printf("handler saw %d\n", got);
+    sigset_t set, old;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    got = 0;
+    sigprocmask(SIG_BLOCK, &set, &old);
+    kill(getpid(), SIGUSR1);
+    sigset_t pend;
+    sigpending(&pend);
+    printf("blocked: got=%d pending=%d\n", got, sigismember(&pend, SIGUSR1));
+    sigprocmask(SIG_SETMASK, &old, NULL);
+    printf("unblocked: got=%d\n", got);
+    signal(SIGPIPE, on_signal);
+    int fds[2];
+    pipe(fds);
+    close(fds[0]);
+    got = 0;
+    ssize_t n = write(fds[1], "x", 1);
+    printf("write to closed pipe: %zd %s, SIGPIPE handler=%d\n", n, errno == EPIPE ? "EPIPE" : strerror(errno), got);
+    signal(SIGTERM, SIG_DFL);
+    fflush(stdout);
+    raise(SIGTERM);
+    printf("not reached\n");
+    return 0;
+  }
+  fprintf(stderr, "unknown case %s\n", c);
+  return 2;
+}

@@ -1,0 +1,137 @@
+# libchronolog-posix contract
+
+`libchronolog-posix` gives C programs built for `wasm32-wasip1` the Unix process and terminal
+interfaces that Chronolog's `wasi-proc-v3` runtime implements in its `wasi_ext` imports. It is a
+static library plus headers layered over wasi-libc. It adds no emulation of its own: every pipe,
+child, terminal mode and signal is runtime state, checkpointed with the process.
+
+## Building and linking
+
+```sh
+nix build .#wasi-posix          # $out/include, $out/lib/libchronolog-posix.a
+nix build .#wasi-posix-ncurses  # ncurses 6.6 with compiled-in terminfo, linked against it
+```
+
+Compile with the headers ahead of wasi-libc's and link the library before the libc:
+
+```sh
+wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-posix
+```
+
+- The headers replace wasi-libc's placeholders: `termios.h`, `sys/wait.h`, `spawn.h`, `paths.h`,
+  and a `sigset_t` with a bit per signal (`__typedef_sigset_t.h`, musl's layout). `signal.h`,
+  `unistd.h`, `stdio.h`, `stdlib.h`, `fcntl.h` and `sys/ioctl.h` add declarations and include
+  wasi-libc's header with `#include_next`. Including `signal.h` defines `_WASI_EMULATED_SIGNAL`.
+- The library defines `signal`, `raise`, `getpid` and `ioctl`, so do not link
+  `-lwasi-emulated-getpid`. `-lwasi-emulated-signal` is only needed for `psignal`/`strsignal`.
+- The library interposes wasi-libc's Preview 1 imports for `fd_read`, `fd_write` and
+  `poll_oneoff` by defining `__imported_wasi_snapshot_preview1_*`. Link it as an archive so the
+  linker takes these definitions; a program that defines them itself must not use this library.
+- Programs with `setjmp` that run as proc-tree processes must be built without Wasm exception
+  handling (`-mllvm -wasm-enable-sjlj` emits it), because resumable quanta reject it.
+- `wasi-ports` and the auto-porter add the two flags through the cross compiler's
+  `extra-libs`/include hook; nothing else is needed per package.
+
+## Admission profile
+
+A module that uses the library imports these functions, which the package's ABI grant
+(`lib/mkWasiChronologPkg.nix` `allow`, checked by `scripts/validate-wasi-abi.mjs`) must list:
+
+| Import | Pulled in by |
+| --- | --- |
+| `wasi_ext.pipe`, `wasi_ext.dup2` | `pipe`, `pipe2`, `dup`, `dup2`, `dup3`, `fcntl(F_DUPFD)` |
+| `wasi_ext.posix_spawn`, `wasi_ext.waitpid` | `posix_spawn*`, `wait*`, `popen`, `system`, `exec*` |
+| `wasi_ext.proc_ids` | `getpid`, `getppid`, `kill` |
+| `wasi_ext.sig_next` | the read and poll hooks (signal delivery), so nearly every program |
+| `wasi_ext.tty_get`, `wasi_ext.tty_set` | `tcgetattr`, `tcsetattr`, `ioctl`, `ttyname` |
+
+The linker keeps only the objects a program uses, so a program grants only what it imports.
+Preview 1 `poll_oneoff` and `clock_time_get` come with the read hook.
+
+## Runtime requirements
+
+- `wasi-proc-v3` from Chronolog with `chronolog-tty/v1` (`tty_get`, `tty_set`, `sig_next`,
+  `proc_ids`, spawn actions 3 and 4, growable pipes, `poll_oneoff`). See Chronolog's
+  `docs/WASI_PROCESSES.md`.
+- Commands are packages: a spawned program is `/pkg/<name>`. `/bin/x`, `/usr/bin/x`,
+  `/usr/local/bin/x`, `/sbin/x` and `/usr/sbin/x` map to `/pkg/x`; a bare name (`posix_spawnp`,
+  `execvp`) is looked up in `/pkg` whatever `PATH` says. Other paths are `ENOENT`.
+- `system` and `popen` run `/pkg/sh -c` (`_PATH_BSHELL`): install the `chronolog-shell` package
+  as `sh`. Without it, `system` returns status 127 and `popen` streams read nothing and close with 127.
+- A terminal exists only in a proc-tree process spawned with `tty`. Batch processes have none:
+  `isatty` is 0 and terminal calls answer `ENOTTY`.
+
+## Processes
+
+A child runs to completion inside `posix_spawn`, on the parent's remaining fuel, with a copy of
+the parent's descriptor table. That makes the following exact, not approximate:
+
+- `waitpid` returns the child's status at once. `WNOHANG` finds no running child, and stop or
+  continue reports never occur. `waitpid(-1)`/`wait` reap children in spawn order; a PID that is
+  not an unreaped child is `ECHILD`.
+- A pipe holds up to 4 MiB, so a child can write its whole output before the parent reads it.
+  A child that reads from a pipe sees EOF only if the parent closed its write end before the spawn.
+- `popen(cmd, "r")` runs the command when called; `popen(cmd, "w")` collects what the caller
+  writes and runs the command in `pclose`, with that input on its standard input.
+- `exec*` runs the new program as a child with the same descriptors and environment, then exits
+  with its status (signal deaths as 128 + signal), skipping `atexit` handlers and stdio flushing
+  as exec would. The new image has the child's PID, not the caller's. A failed exec returns -1.
+- `posix_spawn_file_actions_addopen` opens the file in the parent and moves it into the child's
+  slot; `addchdir_np` sets the child's starting directory. Close-on-exec descriptors
+  (`FD_CLOEXEC`, `F_DUPFD_CLOEXEC`) are closed in the child. Spawn attributes that need sessions,
+  process groups, schedulers or a non-empty signal mask are `ENOTSUP`; children start with default
+  dispositions.
+- `fork` and `vfork` are not provided: a forked child would have to run concurrently with its
+  parent, and wasi-proc-v3 children run to completion inside the spawn call.
+
+## Signals
+
+Dispositions, masks and pending sets are per process and live in its memory.
+
+- Signals reach a process from its terminal (`ISIG`: `^C` SIGINT, `^\` SIGQUIT, `^Z` SIGTSTP) and
+  from proc-tree `signal` and `resize` (SIGWINCH). The library takes them with `sig_next` when the
+  process would wait, in a terminal read or a poll, and runs handlers before the call continues. A
+  handler installed without `SA_RESTART` makes the interrupted call fail with `EINTR`; `signal()`
+  installs handlers with `SA_RESTART`, as glibc does. A process that computes without waiting sees
+  its signals at its next wait: the runtime cannot interrupt a quantum.
+- `raise`, and `kill` of the process's own PID (or 0, -1, its group), deliver at once.
+  `kill` of an unreaped child succeeds and does nothing, since the child has already exited; any
+  other PID is `ESRCH`.
+- Default actions: SIGCHLD, SIGURG, SIGWINCH, SIGCONT and the stop signals (SIGSTOP, SIGTSTP,
+  SIGTTIN, SIGTTOU) are ignored, as there is no job control; every other signal ends the process
+  with exit status 128 + signal. SIGKILL and SIGSTOP cannot be caught.
+- SIGPIPE: a write to a pipe whose readers are gone raises SIGPIPE, then fails with `EPIPE` if
+  the process survives. The default action ends the process with status 141.
+- `sigaction` honors `sa_mask`, `SA_NODEFER`, `SA_RESETHAND`, `SA_RESTART` and `SA_SIGINFO`
+  (`si_signo` and `si_code` are set). `sigprocmask`, `pthread_sigmask`, `sigpending` and
+  `siginterrupt` work on the process's own state. There are no timers (`alarm`, `setitimer`),
+  real-time signal queues or `sigsuspend`.
+
+## Terminal
+
+The terminal and its mode belong to the runtime; `tcsetattr` changes how the runtime processes
+input and output from then on.
+
+- `tcgetattr`/`tcsetattr` (`TCSANOW`, `TCSADRAIN`, `TCSAFLUSH`), `cfmakeraw`, `cfget*`/`cfset*`,
+  `tcflush`, `tcdrain`, and `ioctl` `TCGETS`/`TCSETS*` use Linux `struct termios` numbering.
+- Canonical mode delivers complete lines after `VERASE`, `VWERASE`, `VKILL` and `VEOF` editing;
+  `VEOF` on an empty line is end of file. Echo, `ECHOCTL`, `ECHOE`/`ECHOK`/`ECHOKE`, `ICRNL`,
+  `INLCR`, `IGNCR`, `ISTRIP`, `OPOST`/`ONLCR`/`OCRNL` and `ISIG` behave as on Linux. Raw mode
+  delivers each byte; `VMIN` 0 makes reads return at once. `VTIME`, `VLNEXT`, `VREPRINT`, flow
+  control and baud rates have no effect.
+- A read with nothing to deliver suspends the process until input arrives, unless `O_NONBLOCK`
+  is set. `poll`/`select` on the terminal wait the same way, until input or the timeout.
+- `ioctl(TIOCGWINSZ)` returns the terminal's current size, which changes on proc-tree `resize`
+  (with SIGWINCH). `TIOCSWINSZ` succeeds only with the current size (`EPERM` otherwise), since the
+  terminal owns its size. `COLUMNS` and `LINES` are not set.
+- `isatty` is true for the terminal's descriptors; `ttyname` and `ctermid` return `/dev/tty`,
+  which `open` gives as another descriptor of the terminal. `tcgetpgrp`/`tcsetpgrp` see the
+  process's own group only.
+- ncurses: `wasi-posix-ncurses` compiles in `xterm-256color`, `xterm`, `vt100`, `linux` and
+  `dumb` (`--with-fallbacks`, no terminfo database); proc-tree sets `TERM=xterm-256color`.
+
+## Identity and directories
+
+`getpid` and `getppid` are the runtime's PIDs (the first process is 1, its children 2 and up).
+`getpgrp`/`getpgid` equal the PID. The working directory comes from `PWD` at startup, and
+`posix_spawn` passes the caller's directory to the child as both its starting directory and `PWD`.

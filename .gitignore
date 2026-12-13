@@ -12,6 +12,9 @@ artifacts/
 !packages/wasm-os-tools/artifacts/
 !packages/wasm-os-tools/artifacts/*.wasm
 !packages/wasm-os-apps/artifacts/
+!packages/wasi-posix/artifacts/
+!packages/wasi-posix/artifacts/*.wasm
+!packages/wasi-posix/artifacts/SHA256SUMS
 !packages/wasm-os-apps/artifacts/*.continuation.wasm
 !packages/wasm-os-apps/artifacts/*.continuation.json
 !packages/nix-autoport/artifacts/
@@ -23,3 +26,4 @@ packages/wasi-jet/target/
 
 /.os-mutations-*/
 docs/data/*.rows.jsonl
+packages/wasi-posix/build/
