@@ -90,6 +90,11 @@
       lib.mkWasiChronologPkg = import ./lib/mkWasiChronologPkg.nix;
       legacyPackages = forEach (system: {
         wasi = import ./packages/wasi-ports { pkgs = forSystem system; };
+        # nix build .#autoport.wasi.hello / .#autoport.rv64.jq (see docs/NIX_DERIVATION_ARCHITECTURE.md)
+        autoport = import ./packages/nix-autoport {
+          inherit nixpkgs system;
+          nixpkgsRev = nixpkgs.rev;
+        };
       });
       packages = forEach (system: {
         default = build system;
