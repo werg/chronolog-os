@@ -136,7 +136,11 @@ function copyTree(from, to) {
 async function preinstall() {
   const curated = JSON.parse(readFileSync(join(AUTOPORT, 'preinstall.json'), 'utf8'))
   const log = message => process.stderr.write(`# ${message}\n`)
-  const rows = await pool(curated.wasi, 1, (attr, i) => { log(`[${i + 1}/${curated.wasi.length}] ${attr}`); return convertOne(attr, { cwd: ROOT, target: 'wasi', scan: false, log }) })
+  // Per-target lists, plain wasi first; an attribute appears in one list only (artifacts/<attr>).
+  const jobs = ['wasi', 'wasi-posix'].flatMap(target => (curated[target] ?? []).map(attr => ({ attr, target })))
+  const dup = jobs.find((j, i) => jobs.findIndex(k => k.attr === j.attr) !== i)
+  if (dup) throw new Error(`AUTOPORT_PREINSTALL_DUPLICATE:${dup.attr}`)
+  const rows = await pool(jobs, 1, ({ attr, target }, i) => { log(`[${i + 1}/${jobs.length}] ${target}.${attr}`); return convertOne(attr, { cwd: ROOT, target, scan: false, log }) })
   await smokeRows(rows)
   const dir = join(AUTOPORT, 'artifacts')
   rmSync(dir, { recursive: true, force: true })
@@ -146,11 +150,11 @@ async function preinstall() {
   let total = 0
   for (const row of rows) {
     const size = (row.validation?.binaries?.reduce((n, b) => n + b.bytes, 0) ?? 0) + (row.output?.data?.bytes ?? 0)
-    if (row.smoke?.pass && total + size > curated.maxBytes) { skipped.push({ attr: row.attr, reason: `image size cap (${curated.maxBytes} bytes)` }); continue }
-    if (!row.smoke?.pass) { skipped.push({ attr: row.attr, reason: row.build?.ok === false ? row.build.failure : row.validation?.ok === false ? row.validation.errors : 'smoke' }); continue }
+    if (row.smoke?.pass && total + size > curated.maxBytes) { skipped.push({ attr: row.attr, target: row.target, reason: `image size cap (${curated.maxBytes} bytes)` }); continue }
+    if (!row.smoke?.pass) { skipped.push({ attr: row.attr, target: row.target, reason: row.build?.ok === false ? row.build.failure : row.validation?.ok === false ? row.validation.errors : 'smoke' }); continue }
     total += size
     copyTree(row.build.outPath, join(dir, row.attr))
-    packages.push({ attr: row.attr, pname: row.output.pname, version: row.output.version, primary: row.output.primary,
+    packages.push({ attr: row.attr, target: row.target, pname: row.output.pname, version: row.output.version, primary: row.output.primary,
       narHash: row.build.narHash, data: Object.keys(dataFiles(row.build.outPath) ?? {}).sort(), commands: row.pkg.commands.filter(c => row.smoke.commands[c.name]?.pass !== false)
         .map(c => ({ name: c.name, exceptions: c.exceptions, sha256: c.sha256, bytes: c.bytes, ...(c.aliasOf ? { aliasOf: c.aliasOf } : {}) })) })
   }

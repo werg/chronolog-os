@@ -1,14 +1,17 @@
 {
  "format": "chronolog-autoport-preinstall/v1",
- "note": "Curated nixpkgs attrs for the OS image. `node scripts/nix-autoport.mjs preinstall` keeps the ones that build, validate and pass a smoke run; earlier entries keep a command name another entry also provides.",
- "maxBytes": 16777216,
+ "note": "Curated nixpkgs attrs for the OS image, per conversion target. `node scripts/nix-autoport.mjs preinstall` keeps the ones that build, validate and pass a smoke run, in order, within maxBytes; earlier entries keep a command name another entry also provides. wasi-posix lists programs that need processes, pipes or terminals (libchronolog-posix). file is left out: its magic database is 10 MiB.",
+ "maxBytes": 25165824,
  "wasi": [
-  "hello", "tree", "cmark", "md4c", "lowdown", "discount", "scdoc", "mandoc",
-  "bzip2", "lz4", "brotli", "zstd", "gzip", "xz", "lzip", "lzop", "ncompress", "snappy", "cpio", "sharutils", "libarchive", "cabextract",
-  "dos2unix", "which", "xxd", "figlet", "toilet", "fortune", "units", "calc", "datamash", "getopt", "indent", "recode", "enca",
-  "duktape", "jq", "tcl", "jimtcl", "lua5_1", "lua5_2", "lua5_3", "lua5_4", "janet", "mruby", "mawk", "nawk",
-  "gnum4", "flex", "bison", "byacc", "re2c", "gperf",
-  "flac", "mpg123", "gifsicle", "optipng", "pngcrush", "libwebp", "qrencode",
-  "rhash", "xxHash", "cksfv", "b3sum", "base16384", "basez"
+  "hello", "tree", "cmark", "md4c", "lowdown", "discount", "scdoc", "mandoc", "bzip2", "lz4",
+  "brotli", "zstd", "gzip", "lzip", "lzop", "ncompress", "snappy", "cpio", "sharutils", "libarchive",
+  "cabextract", "dos2unix", "which", "xxd", "figlet", "fortune", "datamash", "getopt", "indent", "duktape",
+  "jq", "tcl", "jimtcl", "mruby", "mawk", "nawk", "byacc", "re2c", "gperf", "flac",
+  "optipng", "pngcrush", "libwebp", "qrencode", "rhash", "xxHash", "cksfv", "b3sum", "base16384", "basez"
+ ],
+ "wasi-posix": [
+  "gawk", "gnused", "diffutils", "ed", "less", "bc", "xz", "lua5_4", "sqlite", "nano",
+  "gnum4", "flex", "bison", "units", "calc", "recode", "enca", "toilet", "gifsicle", "mpg123",
+  "janet", "lua5_1", "lua5_2", "lua5_3"
  ]
 }
