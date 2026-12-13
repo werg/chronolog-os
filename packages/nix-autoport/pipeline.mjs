@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { check } from './check.mjs'
-import { build, packageOutput, validateOutput } from './convert.mjs'
+import { build, formatOf, packageOutput, validateOutput } from './convert.mjs'
 import { openScratchLog, smokeWasi } from './smoke.mjs'
 
 /** The repository whose flake.nix exposes `autoport`. */
@@ -36,7 +36,7 @@ export async function pool(items, jobs, fn) {
 /** check -> build -> validate for one attribute and target. Smoke runs are batched by the caller. */
 export async function convertOne(attr, { cwd = REPO, target = null, rebuild = false, scan = true, log = () => {} } = {}) {
   const verdict = await check(attr, { cwd, scan })
-  const chosen = target ?? (verdict.verdict.startsWith('wasi') ? 'wasi' : verdict.verdict === 'rv64-static' ? 'rv64' : null)
+  const chosen = target ?? ({ 'wasi-A': 'wasi', 'wasi-B': 'wasi', 'wasi-posix': 'wasi-posix', 'rv64-static': 'rv64' }[verdict.verdict] ?? null)
   const row = { attr, verdict: verdict.verdict, predicted: verdict.targets, package: verdict.package, target: chosen }
   if (!chosen) return row
   await waitForMemory(undefined, log)
@@ -57,7 +57,7 @@ export async function smokeRows(rows) {
   try {
     const packages = []
     for (const row of rows) {
-      if (row.target !== 'wasi' || !row.validation?.ok) continue
+      if (formatOf(row.target) !== 'wasm' || !row.validation?.ok) continue
       row.pkg = await packageOutput(app.cas, row.build.outPath, { build: row.built, validation: row.validation })
       for (const c of row.pkg.commands) packages.push({ name: c.name, pkgRef: c.pkgRef, exceptions: c.exceptions, row })
     }

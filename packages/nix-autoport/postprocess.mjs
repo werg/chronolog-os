@@ -148,7 +148,7 @@ function primaryName(names, { pname, attr }) {
 
 export function main(argv) {
   const { values } = parseArgs({ args: argv, options: {
-    target: { type: 'string' }, attr: { type: 'string' }, pname: { type: 'string' }, version: { type: 'string' },
+    target: { type: 'string' }, variant: { type: 'string' }, attr: { type: 'string' }, pname: { type: 'string' }, version: { type: 'string' },
     bin: { type: 'string' }, output: { type: 'string', multiple: true, default: [] }, stubs: { type: 'string' },
     strip: { type: 'string' }, 'nixpkgs-rev': { type: 'string' }, overlay: { type: 'string' }, out: { type: 'string' },
   } })
@@ -229,7 +229,7 @@ export function main(argv) {
   }
   const manifest = {
     format: OUTPUT_FORMAT,
-    target, attr, pname, version,
+    target: values.variant ?? target, attr, pname, version,
     nixpkgsRev: values['nixpkgs-rev'],
     overlaySha256: values.overlay,
     primary,

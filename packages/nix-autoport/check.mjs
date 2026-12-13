@@ -11,7 +11,7 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 export const CHECK_FORMAT = 'chronolog-autoport-check/v1'
-export const VERDICTS = Object.freeze(['wasi-A', 'wasi-B', 'rv64-static', 'no'])
+export const VERDICTS = Object.freeze(['wasi-A', 'wasi-B', 'wasi-posix', 'rv64-static', 'no'])
 
 /** Guest-closure libraries whose purpose WASI Preview 1 lacks. */
 export const BLOCKER_DEPS = Object.freeze({
@@ -96,7 +96,8 @@ const has = (list, names) => names.filter(n => list.includes(n))
  * Verdict from eval facts and a source scan. `posix`: a POSIX layer for processes and terminals is
  * linked into WASI builds (default.nix `posixHook`), which turns those blockers into tier B needs.
  */
-export function classify({ attr, wasi, rv64, scan = null, posix = false }) {
+/** One WASI target's prediction; `posix`: with libchronolog-posix linked (target wasi-posix). */
+function wasiTarget(wasi, scan, posix) {
   const w = { ok: false, tier: null, blockers: [], needs: [], notes: [] }
   if (!wasi || wasi.error) w.blockers.push({ kind: 'eval', detail: wasi?.error ?? 'not evaluated' })
   else {
@@ -127,11 +128,22 @@ export function classify({ attr, wasi, rv64, scan = null, posix = false }) {
       if (hits.threads.count) w.blockers.push({ kind: 'threads', detail: `pthread_create in ${hits.threads.files.slice(0, 2).join(', ')}` })
       if (hits.network.count) w.blockers.push({ kind: 'network', detail: `${hits.network.count} socket call sites, e.g. ${hits.network.files[0]}` })
       if (hits.dlopen.count) w.notes.push('dlopen: plugins cannot load; static parts only')
-      if (hits.setjmp.count) w.needs.push({ kind: 'exceptions', detail: 'setjmp/longjmp over exnref (wasm-eh-v1 profile)' })
+      if (hits.setjmp.count && posix) w.blockers.push({ kind: 'setjmp', detail: 'proc-tree processes reject Wasm exception handling, which setjmp needs' })
+      else if (hits.setjmp.count) w.needs.push({ kind: 'exceptions', detail: 'setjmp/longjmp over exnref (wasm-eh-v1 profile)' })
     } else w.notes.push('sources not scanned')
     w.ok = w.blockers.length === 0
     if (w.ok) w.tier = w.needs.length ? 'B' : 'A'
   }
+  return w
+}
+
+/**
+ * The verdict for one attribute from its eval facts and source scan. `posix`: the overlay has the
+ * libchronolog-posix target, which turns process and terminal use into needs instead of blockers.
+ */
+export function classify({ attr, wasi, rv64, scan = null, posix = false }) {
+  const w = wasiTarget(wasi, scan, false)
+  const p = posix ? wasiTarget(wasi, scan, true) : null
   const r = { ok: false, blockers: [], notes: [] }
   if (!rv64 || rv64.error) r.blockers.push({ kind: 'eval', detail: rv64?.error ?? 'not evaluated' })
   else {
@@ -141,8 +153,8 @@ export function classify({ attr, wasi, rv64, scan = null, posix = false }) {
     if (scan?.files === 0) r.notes.push('no C sources: the result may be scripts only')
     r.ok = r.blockers.length === 0
   }
-  const verdict = w.ok ? `wasi-${w.tier}` : r.ok ? 'rv64-static' : 'no'
-  return { format: CHECK_FORMAT, attr, verdict, targets: { wasi: w, rv64: r },
+  const verdict = w.ok ? `wasi-${w.tier}` : p?.ok ? 'wasi-posix' : r.ok ? 'rv64-static' : 'no'
+  return { format: CHECK_FORMAT, attr, verdict, targets: { wasi: w, ...(p ? { 'wasi-posix': p } : {}), rv64: r },
     package: wasi && !wasi.error ? { pname: wasi.pname, version: wasi.version } : rv64 && !rv64.error ? { pname: rv64.pname, version: rv64.version } : null }
 }
 

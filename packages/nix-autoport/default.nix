@@ -34,7 +34,10 @@ let
     + lib.optionalString (posixHook != null) "posix:${toString (posixHook.include or "")}:${toString (posixHook.lib or "")}\n");
 
   sjljCflags = [ "-mexception-handling" "-mllvm" "-wasm-enable-sjlj" "-mllvm" "-wasm-use-legacy-eh=false" ];
-  wasiCflags = [
+  # `posix`: link libchronolog-posix (target wasi-posix). Its processes run as resumable proc-tree
+  # quanta, which reject Wasm exception handling, so that target has no setjmp; and the library
+  # defines getpid, signal and raise itself.
+  wasiCflags = posix: [
     "-D_WASI_EMULATED_SIGNAL" "-D_WASI_EMULATED_PROCESS_CLOCKS" "-D_WASI_EMULATED_GETPID" "-D_WASI_EMULATED_MMAN"
     # Strict -std= modes hide POSIX declarations that wasi-libc defines; Linux code gets them from
     # feature macros keyed on __linux__.
@@ -42,14 +45,14 @@ let
     # wasi-libc has mempcpy; tzcode-style headers otherwise declare a static one that conflicts.
     "-DHAVE_MEMPCPY=1"
     "-D__unix__=1" "-isystem" "${compatSrc}/wrap" "-idirafter" "${compatSrc}/include"
-  ] ++ sjljCflags
-    ++ lib.optionals (posixHook != null) [ "-DCHRONOLOG_POSIX=1" "-isystem" "${posixHook.include}" ];
-  wasiLdflags = [ "-lwasi-emulated-signal" "-lwasi-emulated-process-clocks" "-lwasi-emulated-getpid"
-    "-lwasi-emulated-mman" "-lsetjmp"
+  ] ++ (if posix then [ "-DCHRONOLOG_POSIX=1" "-isystem" "${posixHook.include}" ] else sjljCflags);
+  wasiLdflags = posix:
+    lib.optionals posix ([ "-L${posixHook.lib}" ] ++ map (l: "-l${l}") (posixHook.libs or []))
+    ++ [ "-lwasi-emulated-signal" "-lwasi-emulated-process-clocks" ]
+    ++ (if posix then [ "-lwasi-emulated-mman" ] else [ "-lwasi-emulated-getpid" "-lwasi-emulated-mman" "-lsetjmp" ])
     # wasm-ld's default 64 KiB stack overflows silently into data for programs written for Linux's
     # 8 MiB (nixpkgs' tinyxxd traps on --version); match Linux.
-    "-z" "stack-size=8388608" ]
-    ++ lib.optionals (posixHook != null) ([ "-L${posixHook.lib}" ] ++ map (l: "-l${l}") (posixHook.libs or []));
+    ++ [ "-z" "stack-size=8388608" ];
 
   # Configure answers for things gnulib cannot probe when cross compiling to WASI. WASI locales are
   # C/UTF-8 only, and there is no mount table (compat's setmntent fails with ENOENT).
@@ -70,7 +73,7 @@ let
   prune = keep: final: prev: lib.genAttrs (lib.filter (n: n != keep && prev ? ${n}) pruneNames)
     (n: prev.buildPackages.${n});
 
-  wasiSet = keep: import nixpkgs {
+  wasiSet = { posix ? false }: keep: import nixpkgs {
     localSystem = system;
     crossSystem = lib.systems.examples.wasi32;
     config.allowUnsupportedSystem = true;
@@ -95,8 +98,8 @@ let
         '';
         cc = baseStdenv.cc.overrideAttrs (o: {
           postFixup = (o.postFixup or "") + ''
-            echo ${lib.escapeShellArgs wasiCflags} -B${ldFilter}/bin >> $out/nix-support/cc-cflags
-            echo ${lib.escapeShellArgs wasiLdflags} -L${compatLib}/lib -lchronolog-wasi-compat >> $out/nix-support/cc-ldflags
+            echo ${lib.escapeShellArgs (wasiCflags posix)} -B${ldFilter}/bin >> $out/nix-support/cc-cflags
+            echo ${lib.escapeShellArgs (wasiLdflags posix)} -L${compatLib}/lib -lchronolog-wasi-compat >> $out/nix-support/cc-ldflags
             printf '${configureExports}' >> $out/nix-support/setup-hook
           '';
         });
@@ -118,7 +121,9 @@ let
     crossOverlays = [ (prune keep) ];
   };
 
-  sets = { wasi = wasiSet; rv64 = rv64Set; };
+  sets = { wasi = wasiSet {}; rv64 = rv64Set; }
+    // lib.optionalAttrs (posixHook != null) { wasi-posix = wasiSet { posix = true; }; };
+  targets = lib.attrNames sets;
   shared = lib.mapAttrs (_: f: f null) sets;
   setFor = target: attr: if lib.elem attr pruneNames then sets.${target} attr else shared.${target};
   rawFor = target: attr: lib.getAttrFromPath (lib.splitString "." attr) (setFor target attr);
@@ -128,6 +133,7 @@ let
     outs = map (o: drv.${o}) (drv.outputs or [ "out" ]);
     binOut = lib.getBin drv;
     tools = if target == "rv64" then [ shared.rv64.stdenv.cc.bintools.bintools ] else [ native.binaryen ];
+    format = if target == "rv64" then "rv64" else "wasi";
     strip = lib.optionalString (target == "rv64") "${shared.rv64.stdenv.cc.targetPrefix}strip";
   in native.runCommand "chronolog-autoport-${target}-${lib.replaceStrings ["."] ["-"] attr}" {
     nativeBuildInputs = [ native.nodejs_24 ] ++ tools;
@@ -135,7 +141,7 @@ let
       version = drv.version or (lib.getVersion drv); };
     meta = builtins.removeAttrs (drv.meta or {}) [ "outputsToInstall" ];
   } ''
-    node ${./postprocess.mjs} --target ${target} --attr ${lib.escapeShellArg attr} \
+    node ${./postprocess.mjs} --target ${format} --variant ${target} --attr ${lib.escapeShellArg attr} \
       --pname ${lib.escapeShellArg (drv.pname or (lib.getName drv))} \
       --version ${lib.escapeShellArg (drv.version or (lib.getVersion drv))} \
       --bin ${binOut} ${lib.concatMapStringsSep " " (o: "--output ${o}") outs} \
@@ -176,11 +182,9 @@ let
     outputs = d.outputs or [ "out" ];
     inherit src;
   };
-in {
-  info = lib.genAttrs [ "wasi" "rv64" ] (target: builtins.mapAttrs (name: _: info target name) shared.${target});
-  wasi = lazy "wasi";
-  rv64 = lazy "rv64";
-  raw = lib.genAttrs [ "wasi" "rv64" ] (target: builtins.mapAttrs (name: _: rawFor target name) shared.${target});
+in lib.genAttrs targets lazy // {
+  info = lib.genAttrs targets (target: builtins.mapAttrs (name: _: info target name) shared.${target});
+  raw = lib.genAttrs targets (target: builtins.mapAttrs (name: _: rawFor target name) shared.${target});
   # For attributes nested below the top level (e.g. "luaPackages.foo").
   port = convert;
   recipe = { inherit nixpkgsRev overlaySha256; format = "chronolog-autoport-recipe/v1";
