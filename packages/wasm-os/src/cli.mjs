@@ -9,15 +9,12 @@ import { NativeBytesStore } from '@chronolog/peer-session/native'
 import { publishLockedStarter } from './registry.mjs'
 import { resolveCoreLock } from './core.mjs'
 import { ENV_PRESETS, lockEnv, diffEnv, applyEnv } from './env.mjs'
-import { normalizeTrustPolicy, TRUST_POLICIES } from './trust-policy.mjs'
 import { executionPolicy } from './posix/runtime-router.mjs'
 
 const help = `chronolog env init [--preset web|python|data|systems|full|minimal] [--channel core]
-  [--trust-policy ${TRUST_POLICIES.map(p => p.mode).join('|')}]
   [--execution-policy auto|wasm-only|linux-rv64|linux-arm64]
 chronolog env lock [--session host.mjs] [--cpython-zip python.zip [--precompile]]
 chronolog env diff|apply --session host.mjs [--os dev] [--prune]
-chronolog pkg policy [--manifest path]
 chronolog pkg import <oci://...|pypi:name==version|npm:name@range> --name mount [--session host.mjs]
 chronolog pkg publish --name starterMount --channel core --session host.mjs
 Options: --manifest path --lock path --store path`
@@ -31,7 +28,7 @@ export async function runCli(args, { openSession } = {}) {
       preset: { type: 'string', default: 'web' }, os: { type: 'string', default: 'dev' },
       'cpython-zip': { type: 'string' }, precompile: { type: 'boolean' },
       channel: { type: 'string' }, session: { type: 'string' }, name: { type: 'string' }, prune: { type: 'boolean' },
-      'trust-policy': { type: 'string' }, 'execution-policy': { type: 'string' },
+      'execution-policy': { type: 'string' },
       manifest: { type: 'string' },
       lock: { type: 'string', default: 'chronolog.lock.json' },
       store: { type: 'string', default: '.chronolog/packages.sqlite' },
@@ -40,7 +37,6 @@ export async function runCli(args, { openSession } = {}) {
   })
   if (values.help) return help
   const [group, action, spec] = positionals
-  const explicitManifest = values.manifest !== undefined
   values.manifest ??= 'chronolog.env.json'
   if (group === 'env' && positionals.length === 2 && action === 'init') {
     if (!Object.hasOwn(ENV_PRESETS, values.preset)) throw new Error('ENV_PRESET_INVALID')
@@ -52,19 +48,11 @@ export async function runCli(args, { openSession } = {}) {
     const manifest = { ...starter }
     if (curated) manifest.corePreset = values.preset
     if (values.channel) manifest.requireCore = true
-    if (values['trust-policy'] !== undefined) manifest.trustPolicy = normalizeTrustPolicy(values['trust-policy']).mode
     if (values['execution-policy'] !== undefined) manifest.executionBackend = executionPolicy(values['execution-policy'])
     await writeFile(values.manifest, encode(manifest), { flag: 'wx' })
     return { manifest: values.manifest }
   }
-  if (values['trust-policy'] !== undefined || values['execution-policy'] !== undefined) throw new Error(help)
-  if (group === 'pkg' && action === 'policy' && positionals.length === 2) {
-    const manifest = await json(values.manifest).catch(error => {
-      if (explicitManifest || error.code !== 'ENOENT') throw error
-      return {}
-    })
-    return normalizeTrustPolicy(manifest.trustPolicy)
-  }
+  if (values['execution-policy'] !== undefined) throw new Error(help)
   const importing = group === 'pkg' && action === 'import' && values.name && spec && positionals.length === 3
   const publishing = group === 'pkg' && action === 'publish' && values.name && values.channel && positionals.length === 2
   if (!importing && !publishing && (group !== 'env' || !['lock', 'diff', 'apply'].includes(action) || positionals.length !== 2)) throw new Error(help)

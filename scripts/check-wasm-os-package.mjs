@@ -89,11 +89,7 @@ function checkPackages() {
         if (key !== './topic') await import('@chronolog/wasm-os' + key.slice(1))
       }
       const os = await import('@chronolog/wasm-os')
-      const trust = await import('@chronolog/wasm-os/trust-policy')
       const posix = await import('@chronolog/wasm-os/posix')
-      for (const key of ['DEFAULT_TRUST_POLICY', 'TRUST_POLICIES', 'normalizeTrustPolicy', 'evaluateArtifactTrust']) {
-        assert.equal(os[key], trust[key], key)
-      }
       for (const key of ['inspectBinaryFormat', 'resolveExecutionBackend', 'createUnifiedLauncher']) {
         assert.equal(os[key], posix[key], key)
       }

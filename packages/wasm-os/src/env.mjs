@@ -9,7 +9,6 @@ import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
 import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { pythonPackages, putPythonLibrary, putWheelFiles } from './python-libs.mjs'
-import { normalizeTrustPolicy } from './trust-policy.mjs'
 import { executionPolicy } from './posix/runtime-router.mjs'
 export { inspectBinaryFormat, resolveExecutionBackend, createUnifiedLauncher } from './posix/runtime-router.mjs'
 import { assertMount } from './converge.mjs'
@@ -292,7 +291,6 @@ export async function lockEnv(manifest, {
     throw new Error(`ENV_MANIFEST_INVALID:${manifest?.format}`)
   }
   if ((manifest.runtime ?? 'wasm-os') !== 'wasm-os') throw new Error('ENV_UNSUPPORTED_RUNTIME')
-  const trustPolicy = manifest.trustPolicy === undefined ? undefined : normalizeTrustPolicy(manifest.trustPolicy)
   const execution = executionPolicy(manifest.executionBackend ?? manifest.policy?.env?.CHRONOLOG_EXECUTION_BACKEND)
   let resolveChannel = null
   const getResolveChannel = async () => {
@@ -423,7 +421,6 @@ export async function lockEnv(manifest, {
     format: ENV_LOCK_FORMAT,
     runtime: manifest.runtime ?? 'wasm-os',
     packages: lockedPackages,
-    ...(trustPolicy !== undefined ? { trustPolicy } : {}),
     ...(Array.isArray(manifest.topics) && manifest.topics.length ? { topics: [...manifest.topics] } : {}),
     ...(manifest.seeds !== undefined ? { seeds: manifest.seeds } : {}),
     ...(manifest.sql !== undefined ? { sql: manifest.sql } : {}),
