@@ -279,9 +279,9 @@ export async function installMachineCommand(app, { name, ref, drive = 'vfs', dom
   if (paths.length !== Object.keys(entries).length) throw new Error('MACHINE_PACKAGE_UNEXPECTED_FILE')
   const submit = async updates => {
     const op = await app.submit({ domain, updates: updates.map(([command, args]) => ({ topic: drive, command, input: { command, arguments: args } })) })
-    await app.sync()
-    const done = await op.finalized()
+    const done = await op.materialized()
     if (done.outcome !== 'accepted') throw new Error(`MACHINE_INSTALL_REFUSED:${done.rejectionCode ?? 'refused'}`)
+    await app.sync()
   }
   const root = `${MACHINE_PACKAGE_ROOT}/${name}`
   for (const path of paths.sort()) {
