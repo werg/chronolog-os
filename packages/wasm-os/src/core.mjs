@@ -8,7 +8,7 @@ const prefix = 'chronolog/core-lock/v1:'
 const signingBytes = body => Buffer.from(prefix + encode(body))
 const format = 'chronolog-core-lock/v1'
 
-/** Sign the exact graph resolved from a settled registry view. */
+/** Sign the exact graph resolved from this replica's registry view after a sync. */
 export async function signCoreLock(app, { preset, versions, topic = 'packages' }) {
   if (!['web', 'python', 'data', 'systems'].includes(preset)) throw new Error('CORE_PRESET_INVALID')
   const publisher = app.publicKeyHex
@@ -38,16 +38,30 @@ async function resolve(app, manifest, topic, cas, mirror) {
       return node.bytes
     },
   } : app.cas
+  // Every release is read from one snapshot of this replica's fold, taken after
+  // the channel resolver's sync. The lock pins exact refs and its publisher, so
+  // it needs no service-final view: a release this replica has not seen fails
+  // the comparison, and a revocation it has seen (settled or not) refuses.
+  // A metadata-only adapter that exposes just `session` reads the session's fold directly.
+  let view = null
+  const snapshot = async () => typeof app.readView === 'function' ? app.readView() : null
   const source = {
     logId: app.logId, cas: sourceCas,
-    sync: () => app.sync(),
+    async sync() {
+      await app.sync()
+      view?.release()
+      view = await snapshot()
+    },
     async query(name, query) {
-      const view = await app.session.queryFinal(app.session.domainOfTopic(name), name, query)
-      if (view.kind !== 'final') throw new Error('CORE_NOT_SETTLED')
-      return view.value
+      view ??= await snapshot()
+      return view ? view.query(name, query) : app.session.query(app.session.domainOfTopic(name), name, query)
     },
   }
-  return lockEnv(manifest, { cas, channels: { core: { app: source, topic, exactVersions: true } } })
+  try {
+    return await lockEnv(manifest, { cas, channels: { core: { app: source, topic, exactVersions: true } } })
+  } finally {
+    view?.release()
+  }
 }
 
 export function verifyCoreLock(signed, { publisher, logId, preset, topic = 'packages' }) {

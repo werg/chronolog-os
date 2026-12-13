@@ -8,7 +8,7 @@ import { LogApplicationSession, LogService, createLog, createLogIdentity } from 
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { lockEnv, ENV_MANIFEST_FORMAT as format } from '../packages/wasm-os/src/env.mjs'
-import { createPackageRegistry, publishLockedStarter } from '../packages/wasm-os/src/registry.mjs'
+import { createPackageRegistry, publishLockedStarter, publishOperationId } from '../packages/wasm-os/src/registry.mjs'
 
 test('publish reproduces a reviewed starter in a signed channel and refuses drift, conflicts and revocations', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -16,7 +16,6 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   const domain = 'tools'
   const topic = 'releases'
   const genesis = await createLog(host, {
-    watermarkLagMs: 0,
     creator: identity,
     domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic], order: 'arrival' }],
   })
@@ -55,4 +54,44 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   await app.sync()
   assert.equal((await op.finalized()).outcome, 'accepted')
   await assert.rejects(publish(lock), /REGISTRY_PACKAGE_REVOKED/)
+})
+
+test('a publish under the default watermark lag returns once the log settled it; a timed-out one resumes its own write', { timeout: 60_000 }, async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const identity = createLogIdentity({ accountId: 'maintainer' })
+  const domain = 'tools'
+  const topic = 'releases'
+  const genesis = await createLog(host, {
+    creator: identity,
+    domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic], order: 'arrival' }],
+  })
+  assert.ok(genesis.watermarkLagMs >= 1_000, 'the default lag, not a test override')
+  const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
+  t.after(() => app.close())
+  await app.sync()
+  await createPackageRegistry(app, { domain, topic })
+  const name = 'filter'
+  const lock = await lockEnv({ format, packages: { [name]: 'starter:jq' } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
+  const { ref, version } = lock.packages[name]
+  const operationId = publishOperationId({ topic, name, version, pkgRef: ref })
+
+  // Offline nothing can settle the claim on name@version: a bounded wait and a clear error
+  app.setOnline(false)
+  await assert.rejects(publishLockedStarter(app, { name, topic, lock, settleTimeoutMs: 300 }),
+    /REGISTRY_PUBLISH_NOT_SETTLED:filter@/u, 'a publish must not report success before the log settles it')
+  const queued = await app.operations.get(operationId)
+  assert.equal((await queued.inspect()).finalized, false)
+
+  // Online again, the same publish continues that write (one fact) and returns only once it is final
+  app.setOnline(true)
+  const started = Date.now()
+  const result = await publishLockedStarter(app, { name, topic, lock })
+  assert.deepEqual(result, { changed: false, logId: app.logId, publisher: app.publicKeyHex, topic, name, version, ref })
+  assert.equal((await queued.inspect()).finalized, true, 'returned before the release settled')
+  assert.ok(Date.now() - started >= genesis.watermarkLagMs - 1_000, 'settlement waited for the watermark')
+  const final = await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name, version } })
+  assert.equal(final.kind, 'final')
+  assert.equal(final.value.pkgRef, ref)
+  const publishes = app.history({ topics: [topic] }).commands.filter(c => c.parts?.some(p => p.command === 'publish'))
+  assert.equal(publishes.length, 1, 'the retry must not publish a second fact')
 })

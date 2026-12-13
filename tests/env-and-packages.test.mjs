@@ -92,7 +92,6 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
   const regHost = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const publisher = createLogIdentity({ accountId: 'core-publisher' })
   const regGenesis = await createLog(regHost, {
-    watermarkLagMs: 0,
     creator: publisher,
     domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'], order: 'arrival' }],
   })
@@ -108,7 +107,6 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
   const wsHost = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const dev = createLogIdentity({ accountId: 'dev' })
   const wsGenesis = await createLog(wsHost, {
-    watermarkLagMs: 0,
     creator: dev,
     domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'db', 'source', 'os/dev'], order: 'arrival' }],
   })
@@ -390,7 +388,6 @@ test('QuickJS loads relative, Node builtin and CAS-backed ESM modules in a real 
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'developer' })
   const genesis = await createLog(host, {
-    watermarkLagMs: 0,
     creator: identity,
     domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'], order: 'arrival' }],
   })
