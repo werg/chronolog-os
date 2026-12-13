@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: MIT
+// libchronolog-posix (packages/wasi-posix): C programs using pipes, posix_spawn, wait, popen,
+// system, exec, signals and termios, run by wasi-proc-v3 batch processes and proc-tree terminals.
+// The programs come from `nix build .#wasi-posix-tests` (packages/wasi-posix/artifacts).
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
+import {
+  ContentAddressedStore, MemoryBytesStore, casRef, executeWasiProcV3, putWasiProcV3Descriptor, putWasmContinuationProgram,
+  seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE,
+} from '@chronolog/peer-session/kernel'
+import { compileResumableWasm, deliverToProc, resizeProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
+import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
+import { validateWasiAbi } from '../scripts/validate-wasi-abi.mjs'
+
+const artifacts = new URL('../packages/wasi-posix/artifacts/', import.meta.url)
+const sums = Object.fromEntries(readFileSync(new URL('SHA256SUMS', artifacts), 'utf8').trim().split('\n')
+  .map(line => line.split(/\s+/u).reverse()))
+function artifact(name) {
+  const bytes = new Uint8Array(readFileSync(new URL(name, artifacts)))
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), sums[name], `${name} matches SHA256SUMS`)
+  return bytes
+}
+const posixTest = artifact('posix-test.wasm')
+const ttyTest = artifact('tty-test.wasm')
+const cursesDemo = artifact('curses-demo.wasm')
+
+test('the programs import only the granted wasi_ext functions', () => {
+  const grant = ['pipe', 'dup2', 'posix_spawn', 'waitpid', 'proc_ids', 'sig_next', 'tty_get', 'tty_set'].map(f => 'wasi_ext.' + f)
+  for (const bytes of [posixTest, ttyTest, cursesDemo]) validateWasiAbi(bytes, grant)
+  assert.throws(() => validateWasiAbi(ttyTest, grant.filter(name => name !== 'wasi_ext.tty_set')), /Forbidden host import: wasi_ext\.tty_set/u)
+})
+
+async function batch() {
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const program = casRef(await cas.put(posixTest, [], 'public'))
+  const sh = casRef(await cas.put(new Uint8Array(readFileSync(SHELL_WASM_PATH)), [], 'public'))
+  const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program,
+    packages: { child: program, sh }, maxMemoryBytes: 64 << 20, maxFuel: 2_000_000_000 }
+  return async (name, { shell = true } = {}) => {
+    const { output } = await executeWasiProcV3({ cas, descriptor: shell ? descriptor : { ...descriptor, packages: { child: program } },
+      partition: 'public', context: {}, inputs: { args: ['posix-test', name], env: { PATH: '/pkg' }, cwd: '/tmp' } })
+    assert.equal(output.rejected, undefined, `${name} ran`)
+    return output
+  }
+}
+
+const expected = {
+  pipe: "read 'round trip' then 0\n",
+  dup2: 'pipe had 14 bytes: captured line\nF_DUPFD -> 10, dup3 same fd -> -1 errno=EINVAL\n',
+  spawn: [
+    'exit: WIFEXITED=1 WEXITSTATUS=7', 'upper: HELLO CHILD', 'parent pid=1 ppid=0', 'child pid=4 ppid=1',
+    'POSIX_TEST=passed', 'POSIX_TEST=(unset)', 'cwd=/tmp', 'fd 6 open', 'fd 7 closed', '',
+  ].join('\n'),
+  big: 'last line 19999\nlines=20000 status=0\n',
+  popen: 'popen r: from-shell\npclose r: WEXITSTATUS=3\nWRITTEN THROUGH POPEN\npclose w: WEXITSTATUS=0\n',
+  system: 'via system\nsystem: WIFEXITED=1 WEXITSTATUS=5\nsystem(NULL)=1\n',
+  signals: 'handler saw 10\nblocked: got=0 pending=1\nunblocked: got=10\nwrite to closed pipe: -1 EPIPE, SIGPIPE handler=13\n',
+}
+
+test('pipes, dup2, posix_spawn with file actions, popen, system and signals give exact results', async () => {
+  const run = await batch()
+  for (const [name, stdout] of Object.entries(expected)) {
+    const output = await run(name)
+    assert.equal(output.stdout, stdout, name)
+    assert.equal(output.exitCode, name === 'signals' ? 128 + 15 : 0, `${name} exit status`)
+  }
+  // exec replaces the program: the caller's later output never appears, the exit status is the child's.
+  assert.deepEqual((await run('exec')).stdout, 'before exec\n')
+  assert.equal((await run('exec')).exitCode, 9)
+})
+
+test('bad descriptors, non-children, missing programs and non-terminals are rejected', async () => {
+  const run = await batch()
+  const output = await run('rejected')
+  assert.equal(output.stdout, [
+    'read(99): -1 EBADF', 'dup2(99, 5): -1 EBADF', 'dup(99): -1 EBADF', 'pipe2(bad flags): -1 EINVAL',
+    'waitpid(4242): -1 ECHILD', 'wait() no children: -1 ECHILD', 'spawn missing: ENOENT', 'spawn outside /pkg: ENOENT',
+    'waitpid reaped twice: -1 ECHILD', 'system missing shell-free: 127', 'execvp missing: -1 ENOENT',
+    'tcgetattr(pipe): -1 ENOTTY', 'isatty(pipe)=0', 'kill(4242): -1 ESRCH', 'sigaction(SIGKILL): -1 EINVAL', '',
+  ].join('\n'))
+  assert.equal(output.stderr, 'sh: no-such-command: command not found\n')
+  // Without the shell package, system and popen report status 127 like a shell that cannot run.
+  const noShell = await run('system', { shell: false })
+  assert.equal(noShell.stdout, 'system: WIFEXITED=1 WEXITSTATUS=127\nsystem(NULL)=1\n')
+})
+
+async function terminalLog(t) {
+  const alice = createLogIdentity({ accountId: 'alice-posix' })
+  const store = new MemoryBytesStore()
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const genesis = await createLog(host, {
+    creator: alice, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['procs'], order: 'arrival' }],
+  })
+  const open = async () => {
+    const app = await LogApplicationSession.open({
+      genesis, identity: alice, host, store, syncIntervalMs: 0, derive: { policy: { mode: 'execute' }, attest: true },
+    })
+    t.after(() => app.close())
+    await app.sync()
+    return app
+  }
+  const app = await open()
+  const std = await seedStandardModules(app.cas)
+  const descriptors = {}
+  for (const [name, bytes] of Object.entries({ tty: ttyTest, curses: cursesDemo })) {
+    const program = await putWasmContinuationProgram(app.cas,
+      await compileResumableWasm(bytes, { maxMemoryBytes: 16 << 20, allowWasi: true }), 'public')
+    descriptors[name] = await putWasiProcV3Descriptor(app.cas, {
+      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxMemoryBytes: 16 << 20, maxFuel: 400_000_000,
+    })
+  }
+  const bound = await app.session.bindTopic({
+    domain: 'os', topic: 'procs', module: std['chronolog/proc-tree'], imports: std,
+    config: { derive: { descriptors: Object.values(descriptors) } },
+  })
+  assert.equal(bound.ok, true)
+  await app.sync()
+  return { app, descriptors, open }
+}
+
+const halt = quantumFuel => ({ mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 400_000_000, quantumFuel })
+const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
+
+/** Run the tty-test session; every step continues until the process waits for input or exits. */
+async function ttySession(app, descriptorRef, pid, quantumFuel) {
+  let proc = await spawnProc(app, { pid, descriptorRef, tty: { cols: 80, rows: 24 }, halt: halt(quantumFuel), permissions })
+  const settle = async () => {
+    while (proc.status === 'yielded') proc = await stepProc(app, { pid, proc })
+    return proc
+  }
+  const seen = [{ status: (await settle()).status, wait: proc.waitReason, tty: proc.tty }]
+  for (const [kind, data] of [['stdin', 'ab\x7fc\r'], ['stdin', '\x03'], ['stdin', 'x'], ['resize'], ['stdin', '\x03'],
+    ['stdin', 'q'], ['stdin', 'bye\r']]) {
+    if (kind === 'resize') proc = await resizeProc(app, { pid, cols: 100, rows: 30, step: true })
+    else proc = await deliverToProc(app, { pid, kind, data, step: true })
+    seen.push({ status: (await settle()).status, wait: proc.waitReason, tty: proc.tty })
+  }
+  return { proc, seen }
+}
+
+const ttyTranscript = [
+  'isatty: 1 1 1', 'ttyname: /dev/tty', 'cooked: ICANON=1 ECHO=1 ISIG=1', 'size: 80x24',
+  'ab\b \bc', 'line: [ac]', '^Cafter ^C: n=-1 errno=EINTR intr=1', 'raw: ICANON=0 ECHO=0 OPOST=0',
+  'key 0: n=1 byte=0x78 winch=0', 'key 1: n=1 byte=0x03 winch=1', 'resized: 100x30\n\rkey 2: n=1 byte=0x71 winch=1',
+  'resized: 100x30\n\rrestored: ICANON=1', 'bye', 'line: [bye]', '',
+].join('\r\n')
+
+test('termios modes change what the terminal delivers; size, SIGWINCH and SIGINT reach the program', { timeout: 300_000 }, async t => {
+  const { app, descriptors, open } = await terminalLog(t)
+  const retained = await ttySession(app, descriptors.tty, 'tty-retained', 50_000_000)
+  assert.equal(retained.proc.status, 'exited')
+  assert.equal(retained.proc.exitCode, 0)
+  assert.equal(retained.proc.stdout, ttyTranscript)
+  // The terminal publishes the mode the program set: cooked with echo, raw for the key reads, cooked again.
+  assert.deepEqual(retained.seen.map(s => s.tty && { raw: s.tty.raw ?? false, echo: s.tty.echo ?? false }).slice(0, 4), [
+    { raw: false, echo: true }, { raw: false, echo: true }, { raw: true, echo: false }, { raw: true, echo: false },
+  ])
+  // Restored: quanta so small that every few thousand instructions resume from a checkpoint.
+  const restored = await ttySession(app, descriptors.tty, 'tty-restored', Math.max(1000, Math.floor(Number(retained.proc.fuelUsed) / 40)))
+  assert.equal(restored.proc.stdout, retained.proc.stdout)
+  assert.equal(restored.proc.exitCode, retained.proc.exitCode)
+  assert.equal(restored.proc.fuelUsed, retained.proc.fuelUsed, 'same work across checkpoint restores')
+  assert.ok(restored.proc.step > retained.proc.step * 4, `${restored.proc.step} restored quanta vs ${retained.proc.step}`)
+  // A reopened replica reaches the same final process records.
+  const reopened = await open()
+  for (const pid of ['tty-retained', 'tty-restored']) {
+    const again = await reopened.query('procs', { query: 'get', arguments: { pid } })
+    assert.equal(again.stdout, ttyTranscript, pid)
+    assert.equal(again.exitCode, 0, pid)
+  }
+})
+
+test('SIGTERM from proc-tree ends a program waiting in cooked mode with status 143', { timeout: 300_000 }, async t => {
+  const { app, descriptors } = await terminalLog(t)
+  let proc = await spawnProc(app, { pid: 'term', descriptorRef: descriptors.tty, tty: { cols: 80, rows: 24 }, halt: halt(50_000_000), permissions })
+  assert.equal(proc.waitReason, 'stdin')
+  proc = await signalProc(app, { pid: 'term', signal: 'SIGTERM', step: true })
+  assert.equal(proc.status, 'exited')
+  assert.equal(proc.exitCode, 143)
+})
+
+test('an ncurses program renders, decodes keys and redraws on resize in the proc-tree terminal', { timeout: 300_000 }, async t => {
+  const { app, descriptors } = await terminalLog(t)
+  const pid = 'curses'
+  let proc = await spawnProc(app, { pid, descriptorRef: descriptors.curses, tty: { cols: 80, rows: 24, raw: true }, halt: halt(50_000_000), permissions })
+  assert.equal(proc.waitReason, 'stdin')
+  assert.match(proc.stdout, /\x1b\[\?1049h/u, 'alternate screen')
+  assert.match(proc.stdout, /chronolog curses/u)
+  assert.match(proc.stdout, /size 80x24/u)
+  proc = await deliverToProc(app, { pid, kind: 'stdin', data: 'a', step: true })
+  assert.equal(proc.stdoutDelta, '\x1b[4;3Hkey a (1)\x1b[23;10H')
+  proc = await deliverToProc(app, { pid, kind: 'stdin', data: '\x1bOA', step: true })
+  assert.equal(proc.stdoutDelta, '\x1b[4;7HKEY_UP (2)\x1b[23;10H')
+  proc = await resizeProc(app, { pid, cols: 60, rows: 12, step: true })
+  assert.match(proc.stdoutDelta, /size 60x12/u)
+  assert.match(proc.stdoutDelta, /KEY_RESIZE \(3\)/u)
+  proc = await deliverToProc(app, { pid, kind: 'stdin', data: 'q', step: true })
+  assert.equal(proc.status, 'exited')
+  assert.match(proc.stdoutDelta, /\x1b\[\?1049l/u, 'leaves the alternate screen')
+  assert.match(proc.stdoutDelta, /curses done after 3 keys\n$/u, "endwin restores the raw mode it was spawned in")
+})
