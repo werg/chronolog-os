@@ -51,7 +51,7 @@ const res = await runOnOs(app, {
 console.log(res.result.stdout)
 ```
 
-## Signed mail, sudo and process commands
+## Signed mail, root by consensus and process commands
 
 Declare `os/dev`, `vfs`, and any service topics you use in the same log domain.
 `createOs` binds an unbound declared drive with native VFS policy: participants
@@ -63,7 +63,7 @@ It does not replace a prebound drive. To compose the policy before binding, use
 ```js
 import { bindOsServices, runOnOs } from '@chronolog/wasm-os'
 
-await bindOsServices(app, { name: 'dev' }) // defaults: mail, sudo
+await bindOsServices(app, { name: 'dev' }) // defaults: mail, sudo (pass `minQuorum` to raise every quorum)
 await runOnOs(app, { name: 'dev', cmd: 'chronolog mail send alice "Hello"', writes: ['mail'] })
 const mail = await runOnOs(app, { name: 'dev', cmd: 'chronolog mail read alice' })
 ```
@@ -79,11 +79,38 @@ Set either service topic to `null` to omit it. The CLI accepts
   transaction time. Use a subsequent command to read committed mail; the
   runtime refuses a read of a topic after staging a write to it in that run.
   The topic is readable to log readers, not private mail.
-- **Sudo:** `request {cwd, argv}`, `get {id}` and administrator-only
-  `approve {id}` or `deny {id}`. Use `chronolog sudo request <command...>` (or
-  `chronolog sudo <command...>`) and declare `writes: ['sudo']`. A decision
-  records the deciding administrator and changes a pending request once; it
-  **does not execute** the request or grant a capability.
+- **Sudo (root by consensus):** there is no uid 0 and no administrator
+  approval. `sudo <command...>` (the same as `chronolog sudo`) stages
+  `request {argv, cwd, quorum}` and needs `writes: ['sudo']`. The page passes
+  the number of people present as `CHRONOLOG_PRESENT`; the quorum is a majority,
+  `floor(n/2)+1`, clamped to 1..64 and raised to the binding's `minQuorum`.
+  The request ID is `<opId>:<updateIndex>:<index>`; the requester's ballot counts
+  yes. `vote {id, approve}` (shell: `sudo --vote <id> yes|no`) takes one ballot
+  per account principal while the request is `voting` and before
+  `deadlineMs` (request time + 120 s). Yes votes reaching the quorum approve it;
+  no votes reaching the quorum deny it. Queries: `get {id, nowMs?}` and
+  `recent {limit?, nowMs?}` (at most 32). With `nowMs`, an open vote past its
+  deadline, or an unused approval 120 s after it, reads as `expired`
+  (`sudoView` in `@chronolog/wasm-os/accounts` does the same).
+  Bind the OS topic with `createOs(app, { name, sudoTopic: 'sudo' })` to accept
+  root runs. Once approved, the requester submits one fact:
+  `[os/<name> run {command: {argv, cwd}}, vfs applyFrom, …applyFrom for declared
+  writes, sudo execute {id}]`, with `argv` and `cwd` exactly as voted. The OS
+  topic checks the prior sudo state before running: approved, unused, signed by
+  the requester, inside the window, same argv and cwd. The command then sees
+  `USER=root`, `UID=0`, `HOME=/root`, `SUDO_USER` and `SUDO_UID`, so `whoami`
+  and `id` show root, and its result's `user` is `root`. `execute` must be
+  the fact's last update; it checks the same rules and the run's result again,
+  then records `executed {opId, operationId, timeMs}`. A second execution is
+  rejected, so is the whole fact. A root run may change the package map with
+  `chronolog pkg install <name> <cas-ref> [description]` and
+  `chronolog pkg remove <name>`, which an ordinary run cannot do.
+  Root does **not** bypass anything else: drive writes go through
+  `chronolog/vfs` and staged topic writes apply as the signer, so `/system` and
+  other users' homes stay administrator-only, and `applyEnv` stays
+  administrator-only. The quorum comes from the requester's page; a reducer
+  cannot count who is present. A requester alone, or one who reports a single
+  person present, approves their own request unless `minQuorum` is higher.
 - **Processes:** `bindProcTree` binds the standard proc-tree component with a
   same-fact `applyFrom` adapter. Declare `writes: ['procs']` for shell `proc send`
   and `proc signal`. The component applies deliveries/signals as the original

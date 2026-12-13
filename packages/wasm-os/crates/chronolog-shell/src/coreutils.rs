@@ -1950,7 +1950,7 @@ fn cmd_which(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u
         "cut", "tee", "find", "stat", "uname", "whoami", "id", "groups", "who", "w", "mktemp",
         "readlink", "env", "test", "[", "cmp", "comm", "realpath", "diff", "patch", "sha256sum",
         "sha1sum", "base64", "sleep", "basename", "dirname", "seq", "rev", "sed", "jq", "date",
-        "tar", "gzip", "gunzip", "zcat", "zstd", "unzstd", "zstdcat", "which", "chronolog", "git",
+        "tar", "gzip", "gunzip", "zcat", "zstd", "unzstd", "zstdcat", "which", "chronolog", "sudo", "git",
         "cd", "export", "unset", "set", "exit", "eval", "return", "local", "source", ".", "shift",
         "read", "trap", "kill", ":",
     ];

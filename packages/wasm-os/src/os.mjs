@@ -93,14 +93,15 @@ export async function createOs(app, {
   shellWasmBytes = null,
   exceptions,
   maxFuel, maxMemoryBytes,
+  sudoTopic = null,
 } = {}) {
   const topic = osTopic(name)
   const host = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes })
   return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
-    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel }) })
+    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic }) })
 }
 
-/** Bind signed mail/sudo ledgers using the installed reducer sources. */
+/** Bind the signed mail ledger and sudo vote using the installed reducer sources. */
 export function bindOsServices(app, { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
   return bindOsServicesFromBytes(app, { ...options, accountsTopic,
     servicesSource: readFileSync(new URL('./os-services-topic.mjs', import.meta.url), 'utf8'),
