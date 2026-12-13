@@ -46,7 +46,6 @@ export {
   runOnOs,
 }
 
-export { DEFAULT_TRUST_POLICY, TRUST_POLICIES, normalizeTrustPolicy, evaluateArtifactTrust } from './trust-policy.mjs'
 export { createDefaultJetRegistry } from './jets.mjs'
 export { captureWarmWasiSnapshot, compileWarmWasiModule, instantiateWarmWasiSnapshot, runWarmWasiSnapshot } from './wizer-snapshot.mjs'
 export { fetchImmutableCasBinary, fetchVerifiedPackageBinary } from './registry.mjs'

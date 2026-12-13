@@ -81,10 +81,6 @@ const sites = [
       ['if (done.conflictRecorded)', 'if (false)', 'a conflict fact must never acknowledge installation'],
       ["if (typeof op.finalized !== 'function')", "if (false)", 'a preview must never acknowledge installation'],
     ]],
-  ['tests/env-cli.test.mjs', 'lockEnv normalizes declared trust before resolving packages',
-    'packages/wasm-os/src/env.mjs', [
-      ['manifest.trustPolicy === undefined', 'manifest.trustPolicy == null', 'invalid trust must fail before package resolution'],
-    ]],
   ['tests/posix-dlopen-router.test.mjs', 'putPythonLibrary locks loadable Wasm PIC members and rejects native wheels',
     'packages/wasm-os/src/python-libs.mjs', [
       ['!WebAssembly.validate(data)', 'false', 'invalid wheel binary must be refused'],
@@ -258,5 +254,5 @@ await verifyMutations({
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
   sites,
-  expected: 107,
+  expected: 106,
 })

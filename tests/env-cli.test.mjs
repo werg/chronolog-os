@@ -41,42 +41,21 @@ test('CLI creates a durable package cache, never overwrites init and closes afte
   assert.equal(closed, true)
 })
 
-test('CLI resolves trust and execution policies without changing unconfigured presets', async t => {
+test('CLI records an execution policy without changing unconfigured presets', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'chronolog-policies-'))
   t.after(() => rm(dir, { force: true, recursive: true }))
   const path = join(dir, 'manifest')
   const args = ['--manifest', path, '--lock', join(dir, 'lock'), '--store', join(dir, 'cache')]
   const init = ['env', 'init', '--preset', 'minimal', ...args]
-  const inspect = () => runCli(['pkg', 'policy', ...args], { openSession: () => assert.fail('policy needs no session') })
   await runCli(init)
   assert.equal(await readFile(path, 'utf8'), JSON.stringify(ENV_PRESETS.minimal, null, 2) + '\n')
-  assert.deepEqual(await inspect(), { mode: 'reproducible-quorum', k: 2 })
-  assert.ok(!Object.hasOwn(await runCli(['env', 'lock', ...args]), 'trustPolicy'))
   await rm(path)
-  await assert.rejects(runCli([...init, '--trust-policy', 'anything']), /TRUST_POLICY_INVALID/)
+  await assert.rejects(runCli([...init, '--trust-policy', 'local-only']), /Unknown option '--trust-policy'/)
   await assert.rejects(runCli([...init, '--execution-policy', 'remote']), /EINVAL/)
-  await runCli([...init, '--trust-policy', 'signed-channel', '--execution-policy', 'linux-arm64'])
-  assert.deepEqual(JSON.parse(await readFile(path)), {
-    ...ENV_PRESETS.minimal, trustPolicy: 'signed-channel', executionBackend: 'linux-arm64',
-  })
+  await runCli([...init, '--execution-policy', 'linux-arm64'])
+  assert.deepEqual(JSON.parse(await readFile(path)), { ...ENV_PRESETS.minimal, executionBackend: 'linux-arm64' })
   const lock = await runCli(['env', 'lock', ...args])
-  assert.deepEqual(lock.trustPolicy, { mode: 'signed-channel', channels: [] })
-  assert.deepEqual(await inspect(), lock.trustPolicy)
   assert.equal(lock.policy.env.CHRONOLOG_EXECUTION_BACKEND, 'linux-arm64')
-})
-
-test('lockEnv normalizes declared trust before resolving packages', async () => {
-  const lock = trustPolicy => lockEnv({ format, trustPolicy })
-  assert.deepEqual((await lock('reproducible-quorum')).trustPolicy, { mode: 'reproducible-quorum', k: 2 })
-  const channel = { logId: 'core', publisher: 'pub' }
-  assert.deepEqual((await lock({ mode: 'signed-channel', channels: [channel] })).trustPolicy,
-    { mode: 'signed-channel', channels: [{ ...channel, topic: 'packages' }] })
-  for (const [trustPolicy, message] of [[null, 'TRUST_POLICY_INVALID'], ['invalid', 'TRUST_POLICY_INVALID'],
-    [{ mode: 'reproducible-quorum', k: 0 }, 'TRUST_QUORUM_INVALID'],
-    [{ mode: 'signed-channel', channels: [{}] }, 'TRUST_CHANNEL_INVALID']]) {
-    await assert.rejects(lockEnv({ format, trustPolicy, packages: { bad: 'starter:unknown' } }), { message },
-      'invalid trust must fail before package resolution')
-  }
 })
 
 test('resolve unrevoked range with provenance and count each trusted auditor once', async () => {
