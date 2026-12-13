@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto'
 import { casRef, decodeTreeNode, parseCasRef, readBlobDag, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { assertMount, copyDags, ensurePackages } from './converge.mjs'
 import { installOsPackage } from './os.mjs'
+import { readDriveRange } from './drive-read.mjs'
 import { attestationMessage, buildAttestationPayload, verifyRelease } from './release-trust.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
 
@@ -375,7 +376,7 @@ export async function installMachineCommand(app, { name, ref, drive = 'vfs', dom
 export async function runMachineCommand(app, { machine, name, args = [], runOnMachine, drive = 'vfs', domain = 'os', ...options }) {
   assertMount(name)
   const path = `${MACHINE_PACKAGE_ROOT}/${name}/bin/${name}`
-  const head = await app.query(drive, { query: 'readRange', arguments: { path, offset: 0, length: 258 } })
+  const head = await readDriveRange(app, (topic, input) => app.query(topic, input), drive, { path, offset: 0, length: 258 })
   const bytes = typeof head?.base64 === 'string' ? Buffer.from(head.base64, 'base64') : null
   if (!bytes?.length) throw new Error(`MACHINE_COMMAND_NOT_INSTALLED:${name}`)
   assertRv64Elf(bytes, path)

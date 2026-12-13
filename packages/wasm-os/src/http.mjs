@@ -12,6 +12,7 @@
 import { canonicalJson } from '@chronolog/peer-session/browser'
 import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.mjs'
 import { submitAuthorTime } from './author-time.mjs'
+import { readDriveRange } from './drive-read.mjs'
 
 export { httpRequestOrigin } from './http-policy.mjs'
 export const HTTP_RECEIPT_FORMAT = 'chronolog-http-response/v2'
@@ -346,7 +347,7 @@ export function createEgressGateway(app, {
 
   async function fileJob(id, requestEntry) {
     const key = [app.logId, 'file', id].join('/')
-    const file = await app.query(driveTopic, { query: 'readRange', arguments: { path: REQUESTS + '/' + id + '.json', encoding: 'utf8', length: 8192 } })
+    const file = await readDriveRange(app, (topic, input) => app.query(topic, input), driveTopic, { path: REQUESTS + '/' + id + '.json', encoding: 'utf8', length: 8192 })
     let request
     try { if (file?.size <= 8192) request = JSON.parse(file.text) } catch { /* refused below */ }
     if (!request || request.id !== id) return

@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag } from '@chronolog/records'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
 import { zkDeriveOptions } from '../packages/wasm-os/src/zk.mjs'
@@ -33,13 +34,11 @@ test('zk verify in the shell answers on every replica holding the verifier and o
   const name = 'dev'
   await createOs(app, { name, packages: {} })
   await installStarterPackages(app, { name, packages: ['zk'] })
-  // The 300 KB bundle goes into the drive's pages in 30 KB appends: a shell run's output, which
-  // records what it writes, is capped at 64 KiB.
-  for (let at = 0; at < bundle.length; at += 30_000) {
-    const input = { command: 'append', arguments: { path: '/proof.json', text: bundle.slice(at, at + 30_000) } }
-    const part = await (await app.submit({ domain: 'os', updates: [{ topic: 'vfs', command: 'append', input }] })).materialized()
-    assert.equal(part.outcome, 'accepted', part.rejectionCode)
-  }
+  // The 300 KB bundle goes into the drive by reference, in one write.
+  const { hash } = await putBlobDag(app.cas, new TextEncoder().encode(bundle), 'public')
+  const input = { command: 'writeFile', arguments: { path: '/proof.json', casRef: casRef(hash) } }
+  const put = await (await app.submit({ domain: 'os', updates: [{ topic: 'vfs', command: 'writeFile', input }] })).materialized()
+  assert.equal(put.outcome, 'accepted', put.rejectionCode)
   // The verdict is written to the drive, so the run is a fact every replica folds.
   const verified = await runOnOs(app, { name, cmd: 'zk verify /mnt/proof.json --print > /mnt/verdict.txt && cat /mnt/verdict.txt' })
   assert.equal(verified.result?.exitCode, 0, verified.code ?? verified.result?.stderr)

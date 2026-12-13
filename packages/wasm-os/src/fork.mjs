@@ -5,6 +5,7 @@
 //! Run speculative commands, inspect the exact diff against the parent computer, then either
 //! `publish()` atomically or `discard()` with zero side effects.
 
+import { readDriveRange } from './drive-read.mjs'
 import { base64ToUtf8, runOnOs } from './os-browser.mjs'
 
 async function snapshotVfsEntries(target, drive) {
@@ -90,7 +91,7 @@ export async function forkComputer(app, {
 
     /** Read a UTF-8 file from the forked computer's VFS. */
     async readFile(path) {
-      const res = await branch.query(drive, { query: 'readRange', arguments: { path, encoding: 'utf8' } })
+      const res = await readDriveRange(app, (topic, input) => branch.query(topic, input), drive, { path, encoding: 'utf8' })
       if (res === null || res === undefined) return null
       if (typeof res === 'string') return res
       if (typeof res.text === 'string') return res.text

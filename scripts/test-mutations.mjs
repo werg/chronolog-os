@@ -24,6 +24,16 @@ const sites = [
       // other than wasi_ext that could carry a POSIX import name, so a change is equivalent.
       ["i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS.includes(i.name)", "i.module === 'wasi_ext'", 'only the POSIX process imports are admitted'],
     ]],
+  ['tests/install-built.test.mjs', 'install a module larger than a run records inline, which the drive keeps by reference',
+    'packages/wasm-os/src/install-built.mjs', [
+      ["(!stat.pageRoot && typeof stat.ref !== 'string')", '!stat.pageRoot', 'a module stored by reference must install'],
+    ]],
+  ['tests/shell-large-files.test.mjs', 'shell commands write and read 300 KB and 5 MB files, the same on every replica', 'packages/wasm-os/src/drive-read.mjs', [
+    ["  if (!res || res.pageRoot || typeof res.ref !== 'string' || !REF.test(res.ref)) return res\n",
+      "  if (!res || res.pageRoot || typeof res.ref !== 'string' || !REF.test(res.ref) || true) return res\n",
+      'a file stored by reference reads on the host'],
+    ["  if (bytes.byteLength !== res.size) throw new Error('OS_DRIVE_BLOB_SIZE_MISMATCH')\n", '', 'a size that differs from the blob is refused'],
+  ]],
   ['tests/wizer-snapshot.test.mjs', 'initialization is metered and implicit starts cannot run during admission',
     'packages/wasm-os/src/wizer-snapshot.mjs', [
       ['fuel.value = BigInt(maxFuel) * OPS_PER_FUEL', 'fuel.value = BigInt(maxFuel) * OPS_PER_FUEL * 2n', 'init cannot overspend its fuel'],
@@ -284,5 +294,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src'],
   sites,
-  expected: 121,
+  expected: 124,
 })

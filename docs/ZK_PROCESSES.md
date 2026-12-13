@@ -76,9 +76,9 @@ when its session holds the pinned verifier: open the session with
 Chronolog's `modules.derive.processProofs`. Every replica with the verifier folds the same
 verdict; a replica without it stops its fold at that command with a host fault and never folds
 a different one (`tests/zk-shell.test.mjs`). Install the command with
-`installStarterPackages(app, { name, packages: ['zk'] })` and put a bundle (about 300 KB)
-into the drive through vfs `append`s: a shell run's output, which records what it writes, is
-capped at 64 KiB.
+`installStarterPackages(app, { name, packages: ['zk'] })`. A bundle (about 300 KB) can reach
+the drive any way a file can, for instance as one vfs `writeFile { casRef }` of its blob; shell
+commands read files stored by reference like any other.
 
 ## What a proof covers
 
