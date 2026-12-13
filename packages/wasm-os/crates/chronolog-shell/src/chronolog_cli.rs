@@ -9,6 +9,8 @@
 //!   chronolog fetch <https-url> [--id <id>] [--secret secret:<name>] [-X method] [--json <body>|--body-ref <ref>]
 //!   chronolog preview [dir] [--branch <name>]
 //!   chronolog pkg [list|info <name>] [--json]
+//!   chronolog pkg install <name> <cas-ref> [description...] | remove <name>   (root only)
+//!   chronolog sudo [--topic <sudo>] <command...> | --vote <id> yes|no   (also bare `sudo`)
 //!   chronolog env [--json]
 //!   chronolog proc [ps|list|describe] [--topic <procs>]
 //!   chronolog utc
@@ -46,7 +48,7 @@ pub fn run(
         "env" => cmd_env(&args[1..], cwd, env, stdout),
         "proc" => cmd_proc(&args[1..], stdout, stderr),
         "mail" => cmd_mail(&args[1..], identity, stdout, stderr),
-        "sudo" => cmd_sudo(&args[1..], cwd, stdout, stderr),
+        "sudo" => cmd_sudo(&args[1..], cwd, env, stdout, stderr),
         "preview" => match stage_preview(&args[1..], cwd, env) {
             Ok(url) => {
                 let _ = writeln!(stdout, "{url}");
@@ -484,8 +486,9 @@ fn cmd_pkg(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>
             let _ = writeln!(stdout, "{}", serde_json::to_string_pretty(&info).unwrap_or_default());
             0
         }
+        "install" | "remove" => cmd_pkg_change(sub, &pos[1..], env, stdout, stderr),
         other => {
-            let _ = writeln!(stderr, "chronolog pkg: unknown subcommand: {other} (use list|info)");
+            let _ = writeln!(stderr, "chronolog pkg: unknown subcommand: {other} (use list|info|install|remove)");
             2
         }
     }
@@ -622,24 +625,75 @@ fn cmd_mail(args: &[String], identity: &ProcessIdentity, stdout: &mut Vec<u8>, s
     }
 }
 
-fn cmd_sudo(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
-    let (topic, args) = match topic_args(args, "sudo") {
-        Ok(v) => v,
-        Err(e) => { let _ = writeln!(stderr, "chronolog sudo: {e}"); return 2; }
-    };
-    if let Some(action @ ("approve" | "deny")) = args.first().map(String::as_str) {
-        if args.len() != 2 {
-            let _ = writeln!(stderr, "usage: chronolog sudo {action} <request-id>");
+/// Package changes stage to the OS topic itself, which accepts them only from a root run
+/// (a passed sudo vote). The OS topic names itself in `CHRONOLOG_OS_TOPIC` for such a run.
+fn cmd_pkg_change(sub: &str, args: &[&str], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let input = match (sub, args) {
+        ("install", [name, cas_ref, description @ ..]) => {
+            let mut input = json!({ "name": name, "ref": cas_ref });
+            if !description.is_empty() {
+                input["description"] = json!(description.join(" "));
+            }
+            input
+        }
+        ("remove", [name]) => json!({ "name": name }),
+        _ => {
+            let _ = writeln!(stderr, "usage: chronolog pkg install <name> <cas-ref> [description...] | chronolog pkg remove <name>");
             return 2;
         }
-        return stage_command(topic, action, json!({ "id": args[1] }), "sudo", "staged sudo decision", stdout, stderr);
+    };
+    let Some(topic) = env.get("CHRONOLOG_OS_TOPIC").filter(|t| t.starts_with("os/")) else {
+        let _ = writeln!(stderr, "chronolog pkg {sub}: needs root; ask the people present with: sudo chronolog pkg {sub} {}", args.join(" "));
+        return 1;
+    };
+    let action = if sub == "install" { "installPackage" } else { "removePackage" };
+    let verb = if sub == "install" { "installs" } else { "removes" };
+    stage_command(topic, action, input, "pkg", &format!("root {verb} {} when this command commits", args[0]), stdout, stderr)
+}
+
+/// Votes needed for a request: a majority of the people present, the requester included.
+pub(crate) fn sudo_quorum(env: &BTreeMap<String, String>) -> (u32, u32) {
+    let present = env.get("CHRONOLOG_PRESENT").and_then(|n| n.trim().parse::<u32>().ok()).unwrap_or(1).clamp(1, 127);
+    (present, (present / 2 + 1).min(64))
+}
+
+fn cmd_sudo(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let (topic, args) = match topic_args(args, "sudo") {
+        Ok(v) => v,
+        Err(e) => { let _ = writeln!(stderr, "sudo: {e}"); return 2; }
+    };
+    if args.first().map(String::as_str) == Some("--vote") {
+        let approve = match args.get(2).map(String::as_str) {
+            Some("yes" | "y") => true,
+            Some("no" | "n") => false,
+            _ => {
+                let _ = writeln!(stderr, "usage: sudo --vote <request-id> yes|no");
+                return 2;
+            }
+        };
+        if args.len() != 3 {
+            let _ = writeln!(stderr, "usage: sudo --vote <request-id> yes|no");
+            return 2;
+        }
+        let verdict = if approve { "yes" } else { "no" };
+        return stage_command(topic, "vote", json!({ "id": args[1], "approve": approve }), "sudo",
+            &format!("sudo: your {verdict} vote is cast when this command commits"), stdout, stderr);
     }
-    let args = if matches!(args.first().map(String::as_str), Some("request" | "--")) { &args[1..] } else { args };
+    let args = if args.first().map(String::as_str) == Some("--") { &args[1..] } else { args };
     if args.is_empty() {
-        let _ = writeln!(stderr, "usage: chronolog sudo [request] <command...>");
+        let _ = writeln!(stderr, "usage: sudo <command...> | sudo --vote <request-id> yes|no");
         return 2;
     }
-    stage_command(topic, "request", json!({ "cwd": cwd, "argv": args }), "sudo", "sudo approval requested (staged)", stdout, stderr)
+    let (present, quorum) = sudo_quorum(env);
+    let shown = args.join(" ");
+    let next = if quorum <= 1 {
+        format!("sudo: only you are present, so your own vote approves `{shown}`; it runs as root next")
+    } else {
+        let others = present - 1;
+        let people = if others == 1 { "person" } else { "people" };
+        format!("sudo: asked {others} other {people} present to approve `{shown}`; waiting for votes ({quorum} of {present} needed, yours included)")
+    };
+    stage_command(topic, "request", json!({ "cwd": cwd, "argv": args, "quorum": quorum }), "sudo", &next, stdout, stderr)
 }
 
 // Builds are local to the log. The publisher must independently authorize the

@@ -14,6 +14,7 @@ const stagedTopic = 'packages/wasm-os/src/staged-topic.mjs'
 const services = 'packages/wasm-os/src/os-services-topic.mjs'
 const packageCheck = 'scripts/check-wasm-os-package.mjs'
 const hardening = 'tests/os-hardening.test.mjs'
+const sudoTest = 'tests/sudo-consensus.test.mjs'
 const posix = 'packages/wasm-os/src/posix/'
 const sites = [
   ['tests/interaction.test.mjs', 'replay processes restore isolated copies, validate traces and dispose interrupted probes',
@@ -182,7 +183,7 @@ const sites = [
   ]],
   ['tests/os-hardening.test.mjs', 'caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES', osTopic, [
     ['!RESERVED_ENV.has(k)', 'true', 'caller must not inject CHRONOLOG_PACKAGES'],
-    ['...callerEnv,\n        ...state.policy?.env,\n        USER:', '...state.policy?.env,\n        ...callerEnv,\n        USER:', 'reserved and policy env must not be spoofed'],
+    ['...callerEnv,\n        ...state.policy?.env,\n        ...(sudo', '...state.policy?.env,\n        ...callerEnv,\n        ...(sudo', 'reserved and policy env must not be spoofed'],
   ]],
   [hardening, 'runOnOs auto simulates and submits a mutating command with one Wasm execution', osBrowser, [
     ['app.simulate({ updates, operationId: id, authorTimeMs })', 'app.simulate({ updates })', 'one shell execution for simulate plus submit'],
@@ -205,8 +206,29 @@ const sites = [
   ]],
   [hardening, 'anonymous participants get friendly anon word-list names by default and cannot spoof mail or sudo', services, [
     ["if (args.topic !== ctx.config.accountsTopic) return fail(kind, 'source_denied')", '', 'mail applyFrom may only read its configured signed OS source'],
-    ["if (!isAdmin(tx, ctx)) return fail('sudo', 'admin_only')", '', 'guest must not approve sudo'],
-    ["if (old.status !== 'pending') return fail('sudo', 'already_decided')", '', 'decision must not change after settlement'],
+  ]],
+  [sudoTest, 'a sudo request passes by one vote per account before its deadline, and fails by as many no votes', services, [
+    ["if (Object.hasOwn(request.ballots, voter.principal)) return fail('sudo', 'already_voted')", '', 'the requester already voted'],
+    ["if (!(tx.authorTimestampMs < request.deadlineMs)) return fail('sudo', 'expired')", '', 'no vote at or after the deadline'],
+    ["if (request.status !== 'voting') return fail('sudo', 'voting_closed')", '', 'a settled vote stays settled'],
+    ["yes >= request.quorum ? 'approved'", "yes > request.quorum ? 'approved'", 'yes votes reaching the quorum approve the request'],
+    ["no >= request.quorum ? 'denied'", "false ? 'denied'", 'no votes reaching the quorum deny it'],
+    ['const request = tally(opened, requestedBy, true, timeMs)', 'const request = opened', 'quorum is clamped and the requester votes yes'],
+  ]],
+  [sudoTest, 'only the requester executes an approved request, once, with the voted argv, at the end of its root run', services, [
+    ["row.user !== 'root'", 'false', 'the run must have been granted root'],
+    ['tx.updateIndex !== updates.length - 1 || ', '', 'execute is the last update of the fact'],
+  ]],
+  [sudoTest, 'only the requester executes an approved request, once, with the voted argv, at the end of its root run', accounts, [
+    ["if (request.status !== 'approved') return 'sudo_not_approved'", '', 'no execution before approval'],
+    ["if (request.executed) return 'sudo_already_executed'", '', 'one execution per request'],
+    ["if (request.requestedBy?.principal !== principal) return 'sudo_not_requester'", '', 'only the requester executes'],
+    ['!sameArgv(command.argv, request.argv) || ', '', 'the run must be the voted argv'],
+    ['|| nowMs >= request.deadlineMs + SUDO_EXECUTE_MS) return', ') return', 'an approval is usable for a bounded time'],
+  ]],
+  [sudoTest, 'a passed vote lets its requester run the voted command as root once, which installs a package', osTopic, [
+    ['if (denied !== null) return { ok: false, code: `os:${denied}` }', '', 'no root run before approval'],
+    ['if (sudo !== null && Object.hasOwn(staged, self)) {', 'if (false) {', 'the voted root run commits'],
   ]],
   ['tests/wasm-os-package.test.mjs', 'artifact verification rejects builder env and credential-shaped bytes without printing them', packageCheck, [
     ['buildEnv.test(text) || credential.test(text)', 'false', 'credential-bearing artifact must be rejected without disclosing the marker'],
@@ -223,5 +245,5 @@ await verifyMutations({
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs'],
   sites,
-  expected: 90,
+  expected: 103,
 })
