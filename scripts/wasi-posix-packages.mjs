@@ -39,7 +39,7 @@ export const cases = [
   { name: 'lua os.execute/io.popen', needs: ['lua'],
     run: { argv: ['lua', '-e', 'print(os.execute("exit 3")) local f = io.popen("echo hi") io.write(f:read("a")) print(f:close())'] },
     stdout: 'nil\texit\t3\nhi\ntrue\texit\t0\n' },
-  { name: 'bc', needs: ['bc'], run: { argv: ['bc', '-q'], stdin: '2^64\nscale=5; 4*a(1)\n' }, stdout: '18446744073709551616\n3.14156\n' },
+  { name: 'bc', needs: ['bc'], run: { argv: ['bc', '-lq'], stdin: '2^64\nscale=5; 4*a(1)\n' }, stdout: '18446744073709551616\n3.14156\n' },
   { name: 'file', needs: ['file'],
     run: sh('printf "#!/bin/sh\\necho\\n" > /tmp/s; printf "\\037\\213\\010\\000" > /tmp/z; file -m /pkg/file/lib/magic.mgc -b /tmp/s /tmp/z'),
     stdout: 'POSIX shell script, ASCII text executable\ngzip compressed data\n' },

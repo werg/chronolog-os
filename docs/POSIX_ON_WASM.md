@@ -59,6 +59,29 @@ waits in a terminal read or a poll, where the library runs its handlers. `raise`
 itself deliver at once. Default actions end the process with status 128 + signal, except the
 ignored ones (SIGCHLD, SIGWINCH, SIGURG, SIGCONT) and the stop signals, as there is no job control.
 
+## Ported packages
+
+These nixpkgs packages build for `wasm32-wasip1` with the WASI auto-porter linked against
+libchronolog-posix. `node scripts/wasi-posix-packages.mjs <dir>` runs each one with real input
+(`<dir>/<name>.wasm`) and checks its exact output. The binaries are not committed.
+
+| Package | Check | Build changes |
+| --- | --- | --- |
+| gawk | `print \| "sort"`, `"cmd" \| getline`, `system()` | `--disable-extensions`; the popen path wasm shares with platforms without fork |
+| ed | edit script, `w`, `!` shell escape | none |
+| xz | `xz -c \| xz -d` in a shell pipeline | `--disable-threads`, which keeps the `sigprocmask` wrapper in `mythread.h` |
+| diffutils | `diff` output and status 1 | none |
+| sqlite | SQL, `.system` and `.shell` status | none |
+| file | magic for a script and a gzip header | `magic.mgc` mounted at `/pkg/file/lib` |
+| less | copies its input when stdout is not a terminal | no pcre2 (`--with-regex=posix`) |
+| lua 5.4 | `os.execute`, `io.popen` | `PLAT=posix`, no readline |
+| bc | arbitrary precision, `-l` math library | no readline, no flex (the tarball ships the scanner) |
+| nano | proc-tree terminal: type, `^O` save, `^X` exit | none |
+| ncurses | `curses-demo` in the library's test suite | `.#wasi-posix-ncurses` |
+
+Threads are not supported, so a package that defaults to a threaded path must turn it off. xz's
+threaded encoder, for example, reports the failed `pthread_create` as "Out of memory".
+
 ## What is not provided
 
 Threads, `fork`/`vfork`, `dlopen`, file-backed `mmap` (wasi-libc's `-lwasi-emulated-mman` covers

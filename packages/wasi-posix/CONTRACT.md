@@ -110,6 +110,8 @@ Dispositions, masks and pending sets are per process and live in its memory.
   (`si_signo` and `si_code` are set). `sigprocmask`, `pthread_sigmask`, `sigpending` and
   `siginterrupt` work on the process's own state. There are no timers (`alarm`, `setitimer`),
   real-time signal queues or `sigsuspend`.
+- `sigsetjmp`/`siglongjmp` keep the mask in the `jmp_buf` when `savemask` is nonzero. They use
+  wasi-libc's `setjmp`, so callers compile with `-mllvm -wasm-enable-sjlj`, as for `setjmp`.
 
 ## Terminal
 
@@ -138,5 +140,6 @@ input and output from then on.
 
 `getpid` and `getppid` are the runtime's PIDs (the first process is 1, its children 2 and up).
 `getpgrp`/`getpgid` equal the PID. `getlogin` returns `LOGNAME` or `USER` (the OS sets `USER` to
-the account running the command), else fails with `ENXIO`. The working directory comes from `PWD` at startup, and
+the account running the command), else fails with `ENXIO`. `tmpnam` names a file in `P_tmpdir`
+(`/tmp`) from the PID and a counter, skipping names that exist. The working directory comes from `PWD` at startup, and
 `posix_spawn` passes the caller's directory to the child as both its starting directory and `PWD`.
