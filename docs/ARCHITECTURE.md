@@ -124,15 +124,16 @@ Use `attest: 'deferred'` by default for interactive multi-user shared machines (
 
 No service orders or finalizes an OS log. Every replica folds the domain in authored order, and a domain is final through the cut that its settlement signers' anchor statements seal (Chronolog's `docs/FINALITY.md`). OS code waits for finality only where agreement matters: `applyEnv`, deferred commands (`attest: 'deferred'`), proc-tree deliveries from the HTTP gateway, registry claims on `name@version` (bounded by `settleTimeoutMs`) and process watches, which read the final state with `queryFinal`. Commands, shell runs and reads of a device's own results use its local fold.
 
-Chronolog's default window (`slackMs` 10 minutes) suits offline authoring, so each of those waits would take ten minutes. Create a domain that hosts an OS with `OS_SETTLEMENT` (`@chronolog/wasm-os` or `/browser`), as the log's `settlement` or as the domain's `DomainSpec.settlement`:
+Create a log (or a domain) that hosts an OS with `settlement: osSettlement(host.info())` (`@chronolog/wasm-os` or `/browser`):
 
-| Field | Value | Why |
+| Host | Policy | Meaning |
 | --- | --- | --- |
-| `signers` | `{ roles: ['owner', 'admin'] }`, majority | The log's own admin devices anchor it. No service key is trusted |
-| `slackMs` | 15 s | Installs, deferred commands and watches finish in about 15 s. Sudo votes (120 s) close well inside their period, and a revoked device can backdate at most 15 s |
-| `intervalMs` | 2 s | Statements stay frequent enough that the deadline statement follows the window promptly |
+| Offers an anchor key (`info.anchorKeyHex`, e.g. a Tendriller page service) | `notaryPolicy(anchorKeyHex)`, window 2 min, statements at most every 10 s | The host's time notary is trusted for finality. It anchors alone, only when the log changed, so finality never waits for the owner to be online |
+| No anchor key (self-hosted, serverless) | `OWNER_SETTLEMENT`: owner and admin devices, majority, window 2 min, every 10 s | No service is trusted. Finality waits while too few admin devices are online |
 
-A write that reaches the signers more than 15 s after its author time is refused as `late` on every replica. Its author sees the refusal and can submit it again under a new author time. Finality also waits while too few admin devices are online. A page with no admin online has provisional state only. The trial registry in `packages/core/release.mjs` and the OS scripts use this policy. Tests use a 2.5 s window anchored by the in-process service (`tests/helpers.mjs`), and `tests/env-publish.test.mjs` checks the owner-anchored policy itself.
+The log never depends on the notary: order is authored, and a log created with `OWNER_SETTLEMENT` runs with no service at all. The window (`OS_SETTLEMENT_WINDOW_MS`, 2 minutes) is generous for flaky networks and short offline spells: a write that reaches the signers within it is accepted, a later one is refused as `late` and its author can resubmit it under a new author time. The window is also the finality lag, so installs, deferred commands, gateway deliveries and registry claims (`settleTimeoutMs`, default 5 minutes) finish about 2 minutes after the write, and watches see changes that late. It also bounds backdating: a sudo vote (120 s period) can be dated at most one window before it reached the notary. Chronolog's own default (owners and admins, 10 minutes) would make each of those waits take ten minutes.
+
+The trial registry in `packages/core/release.mjs` and the OS scripts use `osSettlement` with their in-process service. Tests use a 2.5 s window anchored by that service (`tests/helpers.mjs`). `tests/env-publish.test.mjs` checks both policies: a hosted log finalizes with the owner's device closed, and an owner-anchored log finalizes from the owner's own statements.
 
 ---
 

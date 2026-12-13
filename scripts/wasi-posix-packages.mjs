@@ -80,13 +80,13 @@ if (terminalCases.some(c => existsSync(join(dir, c.needs + '.wasm')))) {
   const { LogApplicationSession, LogService, createLog, createLogIdentity } = await import('@chronolog/peer-session')
   const { putWasiProcV3Descriptor, putWasmContinuationProgram, seedStandardModules } = await import('@chronolog/peer-session/kernel')
   const { compileResumableWasm, deliverToProc, spawnProc, stepProc } = await import('../packages/wasm-os/src/proc-tree.mjs')
-  const { OS_SETTLEMENT } = await import('../packages/wasm-os/src/os-browser.mjs')
+  const { osSettlement } = await import('../packages/wasm-os/src/os-browser.mjs')
   for (const c of terminalCases) {
     const path = join(dir, c.needs + '.wasm')
     if (!existsSync(path)) { console.log(`SKIP ${c.name}: not built`); continue }
     const identity = createLogIdentity({ accountId: 'posix-packages' })
     const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-    const genesis = await createLog(host, { creator: identity, settlement: OS_SETTLEMENT,
+    const genesis = await createLog(host, { creator: identity, settlement: osSettlement(host.info()),
       domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['procs'] }] })
     const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
       derive: { policy: { mode: 'execute' }, attest: false } })

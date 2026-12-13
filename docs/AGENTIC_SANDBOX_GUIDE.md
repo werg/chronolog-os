@@ -309,7 +309,7 @@ file gets `/mnt/.chronolog/responses/<id>.json`, which
 Read bodies with `readHttpBody(app, receipt)`, which checks the digest.
 The guest resumes as soon as the delivery folds locally. The gateway closes
 the request's journal entry only once the log finalizes the delivery, about
-15 s later on a domain with `OS_SETTLEMENT`.
+2 minutes later on a domain created with `osSettlement`.
 
 The journal marks a dispatch before the network call. After a restart a GET
 is asked and fetched again; an interrupted write completes with
@@ -401,7 +401,7 @@ tests, inject `now` and call `await driver.tick()` without starting it.
 
 Opt-in `watches: [{ pid, topic, prefix }]` establish a baseline from the
 domain's final state (`queryFinal`) for a process incarnation, so the domain
-needs settlement signers and a short window such as `OS_SETTLEMENT`. A later observation with a different digest advances the
+needs settlement signers (`osSettlement`) and sees changes one window late. A later observation with a different digest advances the
 cursor and enqueues the same signed watch event in one transition. A new driver
 reads the cursor after restart. Concurrent scans compete on its sequence, and
 the guest receives the event ID and sequence. A watch observes the latest

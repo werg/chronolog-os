@@ -125,7 +125,7 @@ export async function createPackageRegistry(app, {
 }
 
 /** How long a publish waits for the log to settle its claim on name@version by default. */
-export const REGISTRY_SETTLE_TIMEOUT_MS = 60_000
+export const REGISTRY_SETTLE_TIMEOUT_MS = 300_000
 
 /**
  * Publish a `wasi-proc-v3` Wasm tool package (`chronolog-pkg/v1`, with optional `libFiles` / `libRoot`

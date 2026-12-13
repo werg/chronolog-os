@@ -3,7 +3,7 @@
 //! Use this entry point from browser pages, Web Workers, or Cloudflare Workers where
 //! `chronolog-shell.wasm` and `os-topic.mjs` source text are loaded via `fetch()` or bundled assets.
 
-import { DEFAULT_PROGRAM_BUILTINS } from '@chronolog/peer-session'
+import { DEFAULT_PROGRAM_BUILTINS, notaryPolicy } from '@chronolog/peer-session'
 import {
   casRef,
   putBlobDag,
@@ -18,23 +18,39 @@ import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig } from 
 export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
 
 /**
- * Settlement for a domain that hosts an OS (`os/<name>`, its drive, `procs`, `sudo`, `db`).
- * Pass it as the log's `settlement` or as the domain's `DomainSpec.settlement` in the genesis.
- *
- * The log's owner and admin devices anchor it (majority), so no service is trusted. The
- * window is short because OS waits are interactive: environment installs, deferred commands,
- * proc-tree deliveries and registry claims resolve with `finalized()`, process watches read
- * the final state, and a sudo vote (120 s) must close well inside its period. Chronolog's
- * default window (10 minutes) favours offline authoring instead. The cost: a write that
- * reaches the signers more than 15 s after its author time is refused as `late` and must be
- * retried under a new author time.
+ * How long a write may take to reach the signers, and so how far it may be backdated: two
+ * minutes, generous for flaky networks and short offline spells. A domain is final this long
+ * after a write; a write arriving later than this is refused as `late` and must be resubmitted.
  */
-export const OS_SETTLEMENT = Object.freeze({
+export const OS_SETTLEMENT_WINDOW_MS = 120_000
+
+/**
+ * Self-hosted or serverless settlement: the log's owner and admin devices anchor it (majority),
+ * so no service is trusted. Finality waits while too few of them are online. `osSettlement`
+ * falls back to it only when the host offers no anchor key.
+ */
+export const OWNER_SETTLEMENT = Object.freeze({
   signers: Object.freeze({ roles: Object.freeze(['owner', 'admin']) }),
   quorum: 'majority',
-  slackMs: 15_000,
-  intervalMs: 2_000,
+  slackMs: OS_SETTLEMENT_WINDOW_MS,
+  intervalMs: 10_000,
 })
+
+/**
+ * Settlement for a log (or a domain) that hosts an OS: pass the result as `settlement` or as the
+ * domain's `DomainSpec.settlement` in the genesis.
+ *
+ * A host that offers an anchor key (`info.anchorKeyHex`, e.g. a Tendriller page service) is the
+ * notary by default: it anchors alone, debounced (at most every 10 s, only when the log changed),
+ * so finality never waits for the owner to be online. The log does not depend on it: its order
+ * is authored, and with no host key this returns `OWNER_SETTLEMENT`. `overrides` adjusts the
+ * window (tests use a short one).
+ */
+export function osSettlement(info, overrides = {}) {
+  const key = info?.anchorKeyHex
+  if (typeof key !== 'string' || !key) return Object.keys(overrides).length ? { ...OWNER_SETTLEMENT, ...overrides } : OWNER_SETTLEMENT
+  return notaryPolicy(key, { slackMs: OS_SETTLEMENT_WINDOW_MS, intervalMs: 10_000, ...overrides })
+}
 
 function bytesToBase64(bytes) {
   if (globalThis.Buffer) return globalThis.Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')

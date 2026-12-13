@@ -9,7 +9,7 @@ import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { lockEnv, ENV_MANIFEST_FORMAT as format } from '../packages/wasm-os/src/env.mjs'
 import { createPackageRegistry, publishLockedStarter, publishOperationId } from '../packages/wasm-os/src/registry.mjs'
-import { OS_SETTLEMENT } from '../packages/wasm-os/src/os-browser.mjs'
+import { OS_SETTLEMENT_WINDOW_MS, OWNER_SETTLEMENT, osSettlement } from '../packages/wasm-os/src/os-browser.mjs'
 import { quickSettlement, TEST_SLACK_MS } from './helpers.mjs'
 
 test('publish reproduces a reviewed starter in a signed channel and refuses drift, conflicts and revocations', async t => {
@@ -58,15 +58,13 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   await assert.rejects(publish(lock), /REGISTRY_PACKAGE_REVOKED/)
 })
 
-test('a publish on owner-anchored OS settlement returns once final; a timed-out one resumes its own write', { timeout: 60_000 }, async t => {
+test('a publish on owner-anchored settlement returns once final; a timed-out one resumes its own write', { timeout: 60_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'maintainer' })
   const domain = 'tools'
   const topic = 'releases'
-  assert.equal(settlementPolicyProblem(OS_SETTLEMENT), null)
-  assert.deepEqual([OS_SETTLEMENT.slackMs, OS_SETTLEMENT.intervalMs], [15_000, 2_000], 'the window ARCHITECTURE.md documents')
-  // The OS policy's signers (the owner's own device, no service key), with the test window.
-  const settlement = { ...OS_SETTLEMENT, slackMs: TEST_SLACK_MS, intervalMs: 0 }
+  // The serverless alternative: the owner's own device signs (no service key), with the test window.
+  const settlement = osSettlement(null, { slackMs: TEST_SLACK_MS, intervalMs: 0 })
   const genesis = await createLog(host, { settlement,
     creator: identity,
     domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic] }],
@@ -101,4 +99,38 @@ test('a publish on owner-anchored OS settlement returns once final; a timed-out 
   assert.equal(final.value.pkgRef, ref)
   const publishes = app.history({ topics: [topic] }).commands.filter(c => c.parts?.some(p => p.command === 'publish'))
   assert.equal(publishes.length, 1, 'the retry must not publish a second fact')
+})
+
+test('an OS log hosted by an anchoring service is notarized by it; without a host key the owners anchor', { timeout: 60_000 }, async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const hosted = osSettlement(host.info())
+  assert.deepEqual(hosted.signers, { keys: [host.info().anchorKeyHex] })
+  assert.deepEqual([hosted.quorum, hosted.slackMs, hosted.intervalMs], [1, OS_SETTLEMENT_WINDOW_MS, 10_000])
+  assert.equal(OS_SETTLEMENT_WINDOW_MS, 120_000, 'the window ARCHITECTURE.md documents')
+  assert.equal(osSettlement(null), OWNER_SETTLEMENT)
+  assert.equal(osSettlement({}), OWNER_SETTLEMENT)
+  for (const policy of [hosted, OWNER_SETTLEMENT]) assert.equal(settlementPolicyProblem(policy), null)
+
+  // Finality does not wait for the owner: with the owner's device closed, a writer's release
+  // becomes final from the service's anchors alone.
+  const owner = createLogIdentity({ accountId: 'maintainer' })
+  const writer = createLogIdentity({ accountId: 'writer' })
+  const domain = 'tools'
+  const topic = 'releases'
+  const genesis = await createLog(host, { settlement: osSettlement(host.info(), { slackMs: TEST_SLACK_MS, intervalMs: 0 }),
+    creator: owner, domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic] }] })
+  const ownerApp = await LogApplicationSession.open({ genesis, identity: owner, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
+  await ownerApp.sync()
+  await createPackageRegistry(ownerApp, { domain, topic })
+  await ownerApp.admitMember({ principalHex: writer.publicKeyHex, role: 'writer', accountId: 'writer' })
+  await ownerApp.sync()
+  await ownerApp.close()
+  const app = await LogApplicationSession.open({ genesis, identity: writer, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
+  t.after(() => app.close())
+  await app.sync()
+  const lock = await lockEnv({ format, packages: { filter: 'starter:jq' } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
+  const result = await publishLockedStarter(app, { name: 'filter', topic, lock, settleTimeoutMs: 30_000 })
+  assert.equal(result.publisher, app.publicKeyHex)
+  const final = await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name: 'filter', version: result.version } })
+  assert.equal(final.kind, 'final', 'final with no owner or admin device online')
 })

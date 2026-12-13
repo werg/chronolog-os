@@ -51,11 +51,12 @@ const res = await runOnOs(app, {
 console.log(res.result.stdout)
 ```
 
-Create the log's OS domain with `settlement: OS_SETTLEMENT` (exported here and from
-`/browser`): the owner and admin devices anchor it with a 15 s window, so installs,
-deferred commands, registry claims and process watches reach finality in seconds instead
-of Chronolog's default 10 minutes. A write that reaches those devices more than 15 s
-after its author time is refused as `late`. See
+Create the log's OS domain with `settlement: osSettlement(host.info())` (exported here and
+from `/browser`). A host with an anchor key (a Tendriller page service) is the notary, so
+finality never waits for the owner; without one the owner and admin devices anchor it
+(`OWNER_SETTLEMENT`). Either way the window is 2 minutes: installs, deferred commands and
+registry claims are final about 2 minutes after the write instead of Chronolog's default 10,
+and a write that reaches the signers later than that is refused as `late`. See
 [order and settlement](../../docs/ARCHITECTURE.md#order-and-settlement).
 
 ## Signed mail, root by consensus and process commands
