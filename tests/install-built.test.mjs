@@ -59,6 +59,13 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
     const denied = await stage(guest(module, field), 'denied.wasm')
     await assert.rejects(installOsPackageFromVfs(app, { ...denied, pkgName: 'denied' }), /OS_BUILD_ABI_INVALID/, `${module}.${field}`)
   }
+  // The runtime instrumenter accepts wasi_ext.munmap with this signature, so only the
+  // install guard's POSIX allowlist can refuse it.
+  const munmap = await stage(`(module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+    (import "wasi_ext" "munmap" (func $unmap (param i32 i32) (result i32)))
+    (memory (export "memory") 1)
+    (func (export "_start") (drop (call $unmap (i32.const 0) (i32.const 0))) (call $exit (i32.const 0))))`, 'munmap.wasm')
+  await assert.rejects(installOsPackageFromVfs(app, { ...munmap, pkgName: 'munmap' }), /OS_BUILD_ABI_INVALID/, 'wasi_ext.munmap')
   const ids = await stage(guest('wasi_ext', 'proc_ids'), 'ids.wasm')
   await installOsPackageFromVfs(app, { ...ids, pkgName: 'ids' })
   const own = await runOnOs(app, { name, cmd: 'ids' })
