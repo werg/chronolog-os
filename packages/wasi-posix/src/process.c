@@ -130,7 +130,14 @@ int fcntl(int fd, int cmd, ...) {
     return flags;
   }
   case F_SETFL: {
-    int rc = __wasi_fd_fdstat_set_flags(fd, arg & 0xfff);
+    __wasi_fdstat_t st;
+    int rc = __wasi_fd_fdstat_get(fd, &st);
+    if (rc) return fail(rc);
+    /* Pipe and socket ends never wait (O_NONBLOCK is their only mode); their flags are fixed. */
+    if (st.fs_rights_base & __WASI_RIGHTS_POLL_FD_READWRITE && st.fs_flags & __WASI_FDFLAGS_NONBLOCK &&
+        (st.fs_filetype == __WASI_FILETYPE_UNKNOWN || st.fs_filetype == __WASI_FILETYPE_SOCKET_STREAM ||
+         st.fs_filetype == __WASI_FILETYPE_SOCKET_DGRAM)) return 0;
+    rc = __wasi_fd_fdstat_set_flags(fd, arg & 0xfff);
     if (rc) return fail(rc);
     return 0;
   }
