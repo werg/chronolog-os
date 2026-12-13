@@ -2,6 +2,7 @@
 // Browser/Worker safe. A staged intent is not permission to publish.
 import { ContentAddressedStore, MemoryBytesStore, putTreeDag } from '@chronolog/peer-session/kernel'
 import { base64ToBytes } from './os-browser.mjs'
+import { readDriveRange } from './drive-read.mjs'
 
 const maxManifest = 256 * 1024
 const maxTotal = 32 * 1024 * 1024
@@ -37,7 +38,8 @@ async function readTree(app, query, osName, branch) {
   const session = app.session
   const os = 'os/' + osName
   const { drive } = await query(os, { query: 'environment' })
-  const read = args => query(drive, { query: 'readRange', arguments: args })
+  const blobs = new Map()
+  const read = args => readDriveRange(app, query, drive, args, blobs)
   const manifest = await read({ path: '/.chronolog/previews/' + branch + '.json', length: maxManifest, encoding: 'utf8' })
   if (!manifest?.text || manifest.size > maxManifest) throw new Error('PREVIEW_MANIFEST_MISSING')
   const intent = JSON.parse(manifest.text)

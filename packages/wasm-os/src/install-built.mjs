@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { instrumentWasmModule } from '@chronolog/peer-session/kernel'
 import { assertMount } from './converge.mjs'
 import { installOsPackage, osTopic } from './os.mjs'
+import { readDriveRange } from './drive-read.mjs'
 import { WASI_PROC_V3_EXCEPTIONS_V1 } from './os-browser.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 
@@ -40,7 +41,7 @@ export async function installOsPackageFromVfs(app, {
   const view = await app.readView()
   let bytes
   try {
-    bytes = await readApproved(view, { topic, domain, file: path.slice(4), session: app.session })
+    bytes = await readApproved(view, { topic, domain, file: path.slice(4), session: app.session, app })
   } finally {
     view.release()
   }
@@ -69,18 +70,21 @@ export async function installOsPackageFromVfs(app, {
 }
 
 /** The file's bytes, from one read view; a change between chunks is refused. */
-async function readApproved(view, { topic, domain, file, session }) {
+async function readApproved(view, { topic, domain, file, session, app }) {
   const query = (target, input) => view.query(target, input)
   const { drive } = await query(topic, { query: 'environment' })
   if (session.domainOfTopic(drive) !== domain) throw new Error('OS_BUILD_DOMAIN_MISMATCH')
   const stat = await query(drive, { query: 'stat', arguments: { path: file } })
-  if (stat?.kind !== 'file' || !stat.pageRoot || !Number.isSafeInteger(stat.size) ||
+  if (stat?.kind !== 'file' || (!stat.pageRoot && typeof stat.ref !== 'string') || !Number.isSafeInteger(stat.size) ||
       stat.size < 8 || stat.size > 16 * 1024 * 1024) throw new Error('OS_BUILD_FILE_INVALID')
   const bytes = Buffer.alloc(stat.size)
+  // A file a command wrote by reference reads from its blob (readDriveRange).
+  const blobs = new Map()
   for (let offset = 0; offset < stat.size;) {
     const length = Math.min(65536, stat.size - offset)
-    const chunk = await query(drive, { query: 'readRange', arguments: { path: file, offset, length } })
-    if (chunk?.pageRoot !== stat.pageRoot || chunk.size !== stat.size || chunk.offset !== offset ||
+    const chunk = await readDriveRange(app, query, drive, { path: file, offset, length }, blobs)
+    if ((chunk?.pageRoot ?? null) !== (stat.pageRoot ?? null) || (!stat.pageRoot && chunk.ref !== stat.ref) ||
+        chunk.size !== stat.size || chunk.offset !== offset ||
         chunk.version !== stat.version || chunk.length !== length || typeof chunk.base64 !== 'string') {
       throw new Error('OS_BUILD_FILE_CHANGED')
     }

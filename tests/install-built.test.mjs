@@ -72,6 +72,39 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
   assert.equal(own.result?.exitCode, 41, 'the shell runs the command as process 1')
 })
 
+test('install a module larger than a run records inline, which the drive keeps by reference', async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const identity = createLogIdentity({ accountId: 'builder' })
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
+    creator: identity, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
+  })
+  const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
+    derive: { policy: { mode: 'execute' }, attest: false } })
+  t.after(() => app.close())
+  await app.sync()
+  const imports = await seedStandardModules(app.cas)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  await app.sync()
+  const name = 'dev'
+  await createOs(app, { name, packages: {} })
+  // 20 KB of data: over the 16 KiB a run records inline.
+  const module = binaryen.parseText(`(module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+    (memory (export "memory") 1) (data (i32.const 0) "${'ab'.repeat(10_000)}")
+    (func (export "_start") (call $exit (i32.const 9))))`)
+  const bytes = module.emitBinary()
+  module.dispose()
+  assert.ok(bytes.length > 16 * 1024)
+  const staged = await runOnOs(app, { name, cmd: 'base64 -d > /mnt/large.wasm', stdin: Buffer.from(bytes).toString('base64') })
+  assert.equal(staged.result?.exitCode, 0, staged.code ?? staged.result?.stderr)
+  const stat = await app.query('vfs', { query: 'stat', arguments: { path: '/large.wasm' } })
+  assert.equal(stat.pageRoot, null)
+  assert.match(stat.ref, /^cas:sha256-[a-f0-9]{64}$/u)
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  await installOsPackageFromVfs(app, { pkgName: 'nine', path: '/mnt/large.wasm', sha256 })
+    .catch(error => assert.fail('a module stored by reference must install: ' + error.message))
+  assert.equal((await runOnOs(app, { name, cmd: 'nine' })).result?.exitCode, 9)
+})
+
 test('a private environment cannot export its build into a public package DAG', async () => {
   const app = { sync: async () => {}, session: {
     domains: [{ domain: 'os', label: 'team' }], domainOfTopic: () => 'os',
