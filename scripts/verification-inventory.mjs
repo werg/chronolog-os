@@ -23,8 +23,8 @@ export const groups = {
       'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
       'zk-processes',
       'zk-shell',
-      'shell-large-files', 'execd', 'notebook-kernel', 'foreground-jobs', 'python-os-image', 'manifest-limits', 'runaway-interrupt', 'os-upgrade', 'lazy-replicas',
-      'dlopen-jobs', 'exception-jobs',
+      'shell-large-files', 'execd', 'notebook-kernel', 'notebook-polish', 'notebook-a11y', 'chess-text', 'desktop-bridge-labels', 'foreground-jobs', 'python-os-image', 'manifest-limits', 'runaway-interrupt', 'os-upgrade', 'lazy-replicas', 'fork-diff', 'machine-timeline',
+      'dlopen-jobs', 'exception-jobs', 'provenance', 'friendly-errors', 'stable-codes', 'cc-hints', 'pip-source-builds', 'build-claims',
     ),
   ],
   chaos: tests('vfs-crdt-chaos'),
@@ -37,6 +37,9 @@ export const groups = {
   clang: tests('clang'),
   // C extensions in a CPython job: needs PYTHON_DYNAMIC_IMAGE (nix build .#autoport.python.image.dynamic).
   'python-dynamic': tests('python-extension-jobs'),
+  // pip builds a C extension from its sdist in the OS: needs python.json built from the dynamic
+  // interpreter and its wheelhouse, and clang.json (.github/workflows/reproducible-wasi.yml).
+  'python-build': tests('python-sdist-build'),
   python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device', 'python-pip', 'python-ipython-system'),
   'core-python': tests('core-oci', 'core-python'),
   specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],

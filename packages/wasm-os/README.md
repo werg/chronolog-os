@@ -168,12 +168,15 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os/release-trust` | Browser-safe `verifyRelease`: trusted publishers and a quorum of signed rebuild attestations |
 | `@chronolog/wasm-os/preinstalled` | Browser-safe `imagePackages` and `pythonImagePackages`: the preinstalled nixpkgs commands and Python from served artifacts |
 | `@chronolog/wasm-os/jobs` | Browser-safe foreground jobs: `foregroundArgv`, `execOnOs`, `imageJobs`, `putJobProgram` |
+| `@chronolog/wasm-os/notebook-outputs` | Browser-safe notebook output files: plots stored on the shared drive by sha256 and read back when shown |
+| `@chronolog/wasm-os/friendly-errors` | Browser-safe plain words for every code the OS can surface (`explainFailure`), the time and memory limits, and real suggestions for a missing command or Python module |
 | `@chronolog/wasm-os/browser` | Browser / Workers-safe helpers (zero `node:*` imports) |
 | `@chronolog/wasm-os/packages` | Optional `/pkg/*` starter artifact resolution & `installStarterPackages` |
 | `@chronolog/wasm-os/env` | Declarative `chronolog.env.json` manifests, lockfiles, OCI/PyPI/npm importers |
 | `@chronolog/wasm-os/converge` | Atomic `diffEnv` & `applyEnv` convergence |
 | `@chronolog/wasm-os/registry` | Signed `chronolog/registry` FTS5 package channels |
 | `@chronolog/wasm-os/fork` | O(1) `forkComputer` (VFS + SQL + Git + suspended `proc-tree`) |
+| `@chronolog/wasm-os/timeline` | The machine's moments (`machineMoments`), the machine at one of them (`openPast`), restoring a file or folder from it (`restoreFromPast`) and the difference between two machines (`diffMachines`) |
 | `@chronolog/wasm-os/proc-tree` | Sleep-at-zero-cost Asyncify resident daemons |
 | `@chronolog/wasm-os/http` | Portable owner-approved HTTPS egress (direct fetch, relay fallback) with recorded receipts |
 | `@chronolog/wasm-os/jets` | Zero-config `enableAutoJets()` & `createAutoJetRegistry()` |

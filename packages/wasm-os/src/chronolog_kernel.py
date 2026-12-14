@@ -82,8 +82,12 @@ class Outputs:
                            'data': data, 'metadata': metadata or {}})
 
     def error(self, ename, evalue, lines):
+        lines = list(lines)
+        hint = missing_hint(ename, evalue)
+        if hint:
+            lines.append(hint)
         self.items.append({'output_type': 'error', 'ename': ename, 'evalue': evalue,
-                           'traceback': list(lines)})
+                           'traceback': lines})
 
     def clear(self):
         self.items = []
@@ -321,6 +325,50 @@ def frame(reply):
     return MARK + text + '\n'
 
 
+def progress(request_id, cell, event):
+    """A progress frame while a cell runs (pip's requests): written at once, so a host sees it
+    in the step where the cell waits for its owner's HTTP receipt."""
+    sys.__stdout__.write(frame(dict(event, type='progress', id=request_id, cell=cell)))
+    sys.__stdout__.flush()
+
+
+def flush_figures(outputs):
+    """The plain kernel's inline plots: each open pyplot figure as a PNG, then closed, as
+    matplotlib-inline does for IPython after every cell."""
+    pyplot = sys.modules.get('matplotlib.pyplot')
+    if pyplot is None:
+        return
+    import io
+    for number in pyplot.get_fignums():
+        figure = pyplot.figure(number)
+        image = io.BytesIO()
+        figure.savefig(image, format='png', bbox_inches='tight')
+        outputs.display({'image/png': base64.b64encode(image.getvalue()).decode('ascii'),
+                         'text/plain': '<Figure %s>' % number}, {})
+    pyplot.close('all')
+
+
+# What to say when a cell imports a library this OS does not have yet.
+MISSING_HINTS = {
+    'matplotlib': 'matplotlib',
+    'numpy': 'numpy',
+    'pandas': 'pandas',
+    'PIL': 'pillow',
+}
+
+
+def missing_hint(ename, evalue):
+    """A line under a ModuleNotFoundError for a library a notebook usually expects."""
+    if ename != 'ModuleNotFoundError':
+        return None
+    name = str(evalue).partition("'")[2].partition("'")[0].split('.')[0]
+    project = MISSING_HINTS.get(name)
+    if project is None:
+        return None
+    return ('%s is not installed in this OS. Run %%pip install %s: it installs from the image\'s '
+            'wasm32-wasi wheels when the image has them, and otherwise says why it cannot.' % (name, project))
+
+
 def refusal(request_id, message):
     return {'type': 'refused', 'id': request_id, 'message': message}
 
@@ -347,9 +395,21 @@ def handle(kernel, line):
     saved = sys.stdout, sys.stderr
     sys.stdout, sys.stderr = Stream(outputs, 'stdout'), Stream(outputs, 'stderr')
     kernel.outputs = outputs
+    # pip's requests are reported while the cell runs, the first %pip of a session included
+    # (chronolog_pip itself imports nothing until pip runs).
+    try:
+        import chronolog_pip as pip
+    except ImportError:
+        pip = None
+    if pip is not None:
+        pip.reporter = lambda event: progress(request_id, cell, event)
     try:
         count, status = kernel.run(source, outputs)
+        if kernel.implementation == 'python':
+            flush_figures(outputs)
     finally:
+        if pip is not None:
+            pip.reporter = None
         kernel.outputs = None
         sys.stdout, sys.stderr = saved
     reply = {'type': 'execute_reply', 'id': request_id, 'cell': cell, 'status': status,
@@ -371,6 +431,10 @@ def boot():
     global _kernel
     # What pip installed is in the user site (PYTHONUSERBASE), which site already put on the path.
     _kernel = make_kernel()
+    # Plots render inline: pyplot draws with Agg and each cell's figures become PNG outputs, through
+    # matplotlib-inline under IPython and flush_figures otherwise.
+    os.environ.setdefault('MPLBACKEND', 'module://matplotlib_inline.backend_inline'
+                          if _kernel.implementation == 'ipython' else 'agg')
     sys.__stdout__.write(frame({'type': 'ready', 'implementation': _kernel.implementation,
                                 'python': sys.version.split()[0], 'execution_count': _kernel.count}))
     sys.__stdout__.flush()

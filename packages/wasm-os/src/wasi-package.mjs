@@ -49,7 +49,7 @@ export function wasmImportNames(bytes) {
         else if (kind === 2) { const flags = leb(at); leb(at); if (flags & 1) leb(at) }
         else if (kind === 3) at.i += 2
         else if (kind === 4) { at.i++; leb(at) }
-        else throw new Error('WASM_IMPORT_KIND_UNKNOWN')
+        else throw new Error('WASM_MODULE_REJECTED') // an import kind this parser does not know
         names.push(`${module}.${name}`)
       }
       return names

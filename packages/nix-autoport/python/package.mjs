@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // A built `autoport.python.image.<name>` as a Chronolog package: bin/python3.wasm and its lib tree
-// (standard library, site-packages, bytecode), content-addressed, mounted at /pkg/python3.
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+// (standard library, site-packages, bytecode), content-addressed, mounted at /pkg/python3, and the
+// dynamic image's C headers (include/python3.13/), which extension builds in the OS read.
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 
@@ -26,9 +27,10 @@ export async function putPythonImage(cas, dir, { name = 'python3' } = {}) {
   const wasm = new Uint8Array(readFileSync(join(dir, 'bin', 'python3.wasm')))
   const tree = await putTreeDag(cas, filesUnder(join(dir, 'lib')), 'public')
   const entry = 'bin/python3.wasm'
+  const include = existsSync(join(dir, 'include')) ? filesUnder(join(dir, 'include'), 'include/') : {}
   const pkg = await putPackageDag(cas, {
     name, version: manifest.python, runtime: 'wasi-proc-v3',
-    files: { [entry]: wasm, 'python-image.json': JSON.stringify(manifest) },
+    files: { [entry]: wasm, 'python-image.json': JSON.stringify(manifest), ...include },
     wasm: { entry, abi: 'wasi-proc-v3' },
     tool: {
       bin: { python3: entry, python: entry, py: entry },

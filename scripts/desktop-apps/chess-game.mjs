@@ -41,7 +41,12 @@ export const OPENINGS = Object.freeze([
 export const DEMO_OPENING = 'two-knights'
 
 const uciPattern = /^[a-h][1-8][a-h][1-8][qrbn]?$/
-const annotation = /^\[%engine ([a-z0-9-]+@[0-9a-f]{12}) nodes=(\d{1,9}) hash=(\d{1,5})\]$/
+const annotation = /^\[%engine ([a-z0-9-]+@[0-9a-f]{12}) nodes=(\d{1,9}) hash=(\d{1,5})(?: depth=(\d{1,3}) score=((?:cp|mate)-?\d{1,5}[ul]?) pv=([a-h1-8qrbn,]{4,90}))?\]$/
+// What the search reported with its move: the depth it reached, its score for the side to move
+// (centipawns `cp34`, or `mate3` / `mate-2` in moves; a `u` or `l` suffix when the search stopped
+// with only an upper or lower bound) and the start of its principal variation.
+export const PV_MAX = 12
+const scorePattern = /^(?:cp|mate)-?\d{1,5}[ul]?$/
 
 // Small synchronous SHA-256 for move identities (UTF-8 input, hex output).
 const K = Uint32Array.from([
@@ -133,8 +138,43 @@ export function playMove(state, uci, engine) {
     if (!Number.isSafeInteger(engine.nodes) || engine.nodes < 1 || !Number.isSafeInteger(engine.hash) || engine.hash < 1)
       throw Error('Invalid engine settings.')
     move.engine = { build: engine.build ?? engineBuild, nodes: engine.nodes, hash: engine.hash }
+    if (engine.depth !== undefined || engine.score !== undefined || engine.pv !== undefined)
+      Object.assign(move.engine, checkAnalysis(state, engine))
   }
   return { ...state, moves: [...state.moves, move] }
+}
+
+// The search's analysis of the position it moved from: a depth, a score and a legal line.
+function checkAnalysis(state, { depth, score, pv }) {
+  if (!Number.isSafeInteger(depth) || depth < 1 || depth > 245 || typeof score !== 'string' || !scorePattern.test(score) ||
+      !Array.isArray(pv) || !pv.length || pv.length > PV_MAX || !pv.every(uci => typeof uci === 'string' && uciPattern.test(uci)))
+    throw Error('Invalid engine analysis.')
+  const game = replay(state)
+  for (const uci of pv) {
+    let played
+    try { played = game.move(uciMove(uci)) } catch { played = null }
+    if (!played) throw Error('The engine analysis plays an illegal line.')
+  }
+  return { depth, score, pv: [...pv] }
+}
+
+// The score for White, in pawns (mate as ±100), for an evaluation bar: `score` is for the side
+// that moved from `fen`'s position (`turn`).
+export function whiteScore(score, turn) {
+  const match = /^(cp|mate)(-?\d+)[ul]?$/.exec(score ?? '')
+  if (!match) return null
+  const n = Number(match[2]), mate = match[1] === 'mate'
+  const value = mate ? (n > 0 || Object.is(n, 0) ? 100 : -100) : n / 100
+  return turn === 'w' ? value : -value
+}
+
+// "+0.34", "−1.20", "Mate in 3", "Mated in 2", "≤ +0.02" (a bound), from the mover's view.
+export function scoreText(score) {
+  const match = /^(cp|mate)(-?\d+)([ul]?)$/.exec(score ?? '')
+  if (!match) return ''
+  const n = Number(match[2]), bound = { u: '≤ ', l: '≥ ', '': '' }[match[3]]
+  if (match[1] === 'mate') return bound + (n > 0 ? `Mate in ${n}` : `Mated in ${-n}`)
+  return bound + (n > 0 ? '+' : n < 0 ? '−' : '') + (Math.abs(n) / 100).toFixed(2)
 }
 
 export function result(game) {
@@ -180,7 +220,8 @@ export function serializePgn(state) {
     tokens.push(move.san)
     resume = false
     if (move.engine) {
-      tokens.push(`{[%engine ${move.engine.build} nodes=${move.engine.nodes} hash=${move.engine.hash}]}`)
+      const { build, nodes, hash, depth, score, pv } = move.engine
+      tokens.push(`{[%engine ${build} nodes=${nodes} hash=${hash}${depth ? ` depth=${depth} score=${score} pv=${pv.join(',')}` : ''}]}`)
       resume = true
     }
     if (!white) number++
@@ -214,7 +255,8 @@ export function parsePgn(text) {
       const engine = annotation.exec(token.slice(1, -1))
       const last = state.moves.at(-1)
       if (!engine || !last || last.engine) throw Error('Not a canonical chess game.')
-      last.engine = { build: engine[1], nodes: Number(engine[2]), hash: Number(engine[3]) }
+      last.engine = { build: engine[1], nodes: Number(engine[2]), hash: Number(engine[3]),
+        ...(engine[4] && { depth: Number(engine[4]), score: engine[5], pv: engine[6].split(',') }) }
       continue
     }
     state.moves.push({ san: token })
@@ -227,6 +269,10 @@ export function parsePgn(text) {
     try { played = game.move(san, { strict: true }) } catch { played = null }
     if (!played || played.san !== san) throw Error('Illegal move in the game.')
     return { uci: played.lan, san, ...(engine && { engine }) }
+  })
+  // Each engine record's analysis must be a legal line from the position it moved from.
+  state.moves.forEach((move, i) => {
+    if (move.engine?.depth !== undefined) checkAnalysis({ ...state, moves: state.moves.slice(0, i) }, move.engine)
   })
   if (serializePgn(state) !== text) throw Error('Not a canonical chess game.')
   return state
@@ -287,14 +333,17 @@ export function engineToMove(state) {
 // One step per local action. Steps are compact strings so a Desktop command
 // stays far below its 2 KiB limit.
 //   m:<uci>                    a move made by hand
-//   e:<uci>:<nodes>:<hash>     an engine move; replaying it re-runs the search
+//   e:<uci>:<nodes>:<hash>[:<depth>:<score>:<pv>]
+//                              an engine move with the search's analysis (pv moves joined by
+//                              '.'); replaying it re-runs the search, which must find both
 //   s:<side>                   who the engine plays for
 //   n:<nodes>                  the engine's node count
 //   g:<opening>                a new game from the opening catalog
 export function stepFor(action) {
   switch (action.type) {
     case 'move': return 'm:' + action.uci
-    case 'engine': return `e:${action.uci}:${action.nodes}:${action.hash}`
+    case 'engine': return `e:${action.uci}:${action.nodes}:${action.hash}` +
+      (action.depth !== undefined ? `:${action.depth}:${action.score}:${action.pv.join('.')}` : '')
     case 'side': return 's:' + action.side
     case 'nodes': return 'n:' + action.nodes
     case 'new': return 'g:' + action.opening
@@ -308,6 +357,10 @@ export function parseStep(step) {
   if (kind === 'm' && args.length === 1 && uciPattern.test(args[0])) return { type: 'move', uci: args[0] }
   if (kind === 'e' && args.length === 3 && uciPattern.test(args[0]) && /^\d{1,9}$/.test(args[1]) && /^\d{1,5}$/.test(args[2]))
     return { type: 'engine', uci: args[0], nodes: Number(args[1]), hash: Number(args[2]) }
+  if (kind === 'e' && args.length === 6 && uciPattern.test(args[0]) && /^\d{1,9}$/.test(args[1]) && /^\d{1,5}$/.test(args[2]) &&
+      /^\d{1,3}$/.test(args[3]) && scorePattern.test(args[4]) && /^[a-h1-8qrbn.]{4,90}$/.test(args[5]))
+    return { type: 'engine', uci: args[0], nodes: Number(args[1]), hash: Number(args[2]),
+      depth: Number(args[3]), score: args[4], pv: args[5].split('.') }
   if (kind === 's' && args.length === 1 && SIDES.includes(args[0])) return { type: 'side', side: args[0] }
   if (kind === 'n' && args.length === 1 && NODE_CHOICES.includes(Number(args[0]))) return { type: 'nodes', nodes: Number(args[0]) }
   if (kind === 'g' && args.length === 1 && OPENINGS.some(item => item.id === args[0])) return { type: 'new', opening: args[0] }
@@ -372,13 +425,21 @@ export async function applyAction(state, action, { search, build = engineBuild }
     case 'move': return playMove(state, action.uci)
     case 'engine': {
       if (!search) throw Error('No engine to check this move.')
-      const found = await search({ start: state.start, moves: state.moves.map(move => move.uci),
+      const answer = await search({ start: state.start, moves: state.moves.map(move => move.uci),
         nodes: action.nodes, hash: action.hash })
-      const next = playMove(state, action.uci, { build, nodes: action.nodes, hash: action.hash })
-      if (found !== action.uci) {
+      const found = typeof answer === 'string' ? answer : answer?.uci
+      const { type, uci, ...settings } = action
+      const next = playMove(state, uci, { ...settings, build })
+      if (found !== uci) {
         let other = found
         try { other = playMove(state, found).moves.at(-1).san } catch { /* Report the raw engine answer. */ }
         throw Error(`The engine plays ${other} here, not ${next.moves.at(-1).san}.`)
+      }
+      // A recorded analysis is part of what was signed: the same search must report it exactly.
+      if (action.depth !== undefined) {
+        const got = typeof answer === 'string' ? null : answer?.analysis
+        if (!got || got.depth !== action.depth || got.score !== action.score || got.pv.join(' ') !== action.pv.join(' '))
+          throw Error(`The engine's analysis here differs: ${analysisText(got)}, not ${analysisText(action)}.`)
       }
       return next
     }
@@ -408,6 +469,21 @@ export function engineWorkerSource(glue) {
     'onmessage=event=>{wasm=event.data;onmessage=null;(function(){\n' + glue + '\n}).call(self)}'
 }
 
+const analysisText = a => a ? `depth ${a.depth}, ${scoreText(a.score)}, ${a.pv.slice(0, 3).join(' ')}` : 'no analysis'
+
+// The move and analysis of one finished search, from the engine's lines: the last `info` line
+// with a score and a principal variation (wall-clock fields are not part of it).
+export function searchResult(lines) {
+  const uci = bestMove(lines.at(-1) ?? '')
+  if (!uci) throw Error('The engine did not finish its search.')
+  const info = lines.findLast(line => /^info .* score (?:cp|mate) -?\d+.* pv \S/.test(line))
+  if (!info) return { uci, analysis: null }
+  const depth = Number(/ depth (\d+)/.exec(info)?.[1])
+  const [, kind, n, bound] = / score (cp|mate) (-?\d+)(?: (upperbound|lowerbound))?/.exec(info)
+  const pv = / pv (.+)$/.exec(info)[1].trim().split(/\s+/).slice(0, PV_MAX)
+  return { uci, analysis: { depth, score: kind + n + (bound ? bound[0] : ''), pv } }
+}
+
 export function bestMove(line) {
   const match = /^bestmove (\S+)/.exec(line)
   if (!match) return null
@@ -420,6 +496,63 @@ export function engineMoves(state) {
   const ids = lineIds(state.start, state.moves)
   return state.moves.flatMap((move, i) => move.engine ? [{ index: i, id: ids[i + 1], move,
     request: { start: state.start, moves: state.moves.slice(0, i).map(m => m.uci), nodes: move.engine.nodes, hash: move.engine.hash } }] : [])
+}
+
+// What the analysis panel shows for the engine move at `index`: its score for the side that moved
+// ("−0.41 for Black"), the depth, the line in SAN from that position, and the evaluation bar's
+// white share in percent (50 is level; mate fills it). Null when the move carries no analysis.
+export function analysisView(state, index) {
+  const engine = state.moves[index]?.engine
+  if (!engine || engine.depth === undefined) return null
+  let at = { ...state, moves: state.moves.slice(0, index) }
+  const turn = view(at).turn, line = []
+  for (const uci of engine.pv) {
+    try { at = playMove(at, uci) } catch { break }
+    line.push(at.moves.at(-1).san)
+  }
+  const pawns = whiteScore(engine.score, turn)
+  const share = Math.round(100 / (1 + Math.exp(-0.55 * Math.max(-12, Math.min(12, pawns)))))
+  return { score: `${scoreText(engine.score)} for ${turn === 'w' ? 'White' : 'Black'}`, depth: engine.depth, line: line.join(' '), white: share }
+}
+
+// Who made each move, from the Desktop's signed history of the window ([{ command, by }], names
+// only): a step `m:`/`e:` in a command made from the position at ply i is ply i's move. Moves
+// no entry names stay undefined.
+export function moveAuthors(state, entries) {
+  const ids = lineIds(state.start, state.moves)
+  const at = new Map(ids.map((id, i) => [id, i]))
+  const by = []
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const [app, position, ...steps] = Array.isArray(entry?.command) ? entry.command : []
+    let ply = app === 'chess' ? at.get(position) : undefined
+    if (ply === undefined || typeof entry.by !== 'string' || !entry.by) continue
+    for (const step of steps) {
+      if (typeof step !== 'string' || !/^[me]:/.test(step) || ply >= state.moves.length) break
+      by[ply++] = entry.by
+    }
+  }
+  return by
+}
+
+// The evidence this browser has for an engine move, as the Desktop's trustBadge reads it:
+// `status` is this browser's check ('here' ran it, 'reproduced', 'differs', 'checking', none).
+// A move from another engine build cannot run here, so it stays signed and unchecked.
+export function engineEvidence(move, status) {
+  if (move.engine?.build !== engineBuild) return { mine: false, attestation: null, checking: false }
+  if (status === 'here') return { mine: true, attestation: null, checking: false }
+  return { mine: false, checking: status === 'checking',
+    attestation: status === 'reproduced' ? { verified: 1 } : status === 'differs' ? { overturned: 1 } : { claimed: 1 } }
+}
+
+// What this browser's re-run of a recorded engine move found: 'reproduced' when the same search
+// plays the same move and, if one was recorded, reports the same analysis; else 'differs'.
+export function compareSearch(move, answer) {
+  const found = typeof answer === 'string' ? answer : answer?.uci
+  if (found !== move.uci) return 'differs'
+  if (move.engine?.depth === undefined) return 'reproduced'
+  const got = typeof answer === 'string' ? null : answer?.analysis
+  return got && got.depth === move.engine.depth && got.score === move.engine.score &&
+    got.pv.join(' ') === move.engine.pv.join(' ') ? 'reproduced' : 'differs'
 }
 
 // Reads bytes from the linear memory image that a Wasm module's active data

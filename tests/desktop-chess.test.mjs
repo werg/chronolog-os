@@ -158,6 +158,113 @@ test('an engine move replays only when the same search finds the same move', asy
   assert.throws(() => chess.bestMove('bestmove (none)'), /no move/)
 })
 
+test('an engine move carries the search\'s depth, score and line, and replays only when the search reports them again', async () => {
+  const position = chess.newGame('two-knights')
+  const analysis = { depth: 14, score: 'cp-34', pv: ['d7d5', 'e4d5', 'c6a5'] }
+  const action = { type: 'engine', uci: 'd7d5', nodes: 20000, hash: 16, ...analysis }
+  const command = chess.commandFor(position, [action])
+  assert.deepEqual(command, ['chess', chess.view(position).position, 'e:d7d5:20000:16:14:cp-34:d7d5.e4d5.c6a5'])
+  assert.deepEqual(chess.parseStep(command[2]), action)
+
+  const search = answer => async () => answer
+  const next = await chess.performCommand(position, command, { search: search({ uci: 'd7d5', analysis }) })
+  assert.deepEqual(next.moves.at(-1).engine, { build: chess.engineBuild, nodes: 20000, hash: 16, ...analysis })
+  for (const [name, other, message] of [
+    ['another score', { ...analysis, score: 'cp-35' }, /analysis here differs: depth 14, −0\.35, d7d5 e4d5 c6a5, not depth 14, −0\.34/],
+    ['another depth', { ...analysis, depth: 13 }, /analysis here differs/],
+    ['another line', { ...analysis, pv: ['d7d5', 'e4d5', 'f6d5'] }, /analysis here differs/],
+    ['no analysis at all', null, /analysis here differs: no analysis/],
+  ]) await assert.rejects(chess.performCommand(position, command, { search: search({ uci: 'd7d5', analysis: other }) }), message, name)
+  await assert.rejects(chess.performCommand(position, command, { search: search({ uci: 'f8c5', analysis }) }),
+    /The engine plays Bc5 here, not d5\./, 'the move is still checked first')
+
+  // The analysis is saved with the move in PGN and in the shared document, and reopens as itself.
+  const pgn = chess.serializePgn(next)
+  assert.match(pgn, /4\. Ng5 d5 \{\[%engine stockfish-19-lite-single@ee4f115bdb2d nodes=20000 hash=16 depth=14 score=cp-34 pv=d7d5,e4d5,c6a5\]\} \*\n$/)
+  assert.deepEqual(chess.parsePgn(pgn), next)
+  const doc = JSON.parse(JSON.stringify(chess.gameDocument(next)))
+  assert.deepEqual(chess.gameFromDocument(doc), next)
+  // A line that is not legal from the position, or a malformed score, is refused.
+  assert.throws(() => chess.parsePgn(pgn.replace('pv=d7d5,e4d5,c6a5', 'pv=d7d5,e4d5,c6a6')), /illegal line|chess game/,
+    'a line that is not legal from the position is refused')
+  assert.throws(() => chess.gameFromDocument({ ...doc, moves: doc.moves.map((m, i) => i === 7 ? { ...m, engine: { ...m.engine, pv: ['e2e4'] } } : m) }),
+    /illegal line/, 'a line that is not legal from the position is refused')
+  assert.throws(() => chess.playMove(position, 'd7d5', { nodes: 1, hash: 16, ...analysis, score: 'cp+3' }), /Invalid engine analysis/)
+  assert.throws(() => chess.parseStep('e:d7d5:20000:16:14:pawns:d7d5'), /Unknown chess step/)
+
+  // What a re-run in this browser finds, as the Verify badge shows it.
+  const move = next.moves.at(-1)
+  assert.equal(chess.compareSearch(move, { uci: 'd7d5', analysis }), 'reproduced')
+  assert.equal(chess.compareSearch(move, { uci: 'd7d5', analysis: { ...analysis, score: 'cp-33' } }), 'differs',
+    'a re-run with another analysis is not reproduced')
+  assert.equal(chess.compareSearch(move, { uci: 'f8c5', analysis }), 'differs')
+  assert.equal(chess.compareSearch({ ...move, engine: { build: chess.engineBuild, nodes: 20000, hash: 16 } }, 'd7d5'), 'reproduced',
+    'a record without analysis checks its move only')
+})
+
+test('a finished search gives its move and the last scored line; the bar shows the score for White', () => {
+  const lines = [
+    'info string NNUE evaluation using nn-37f18f62d772.nnue',
+    'info depth 1 seldepth 1 multipv 1 score cp 20 nodes 30 nps 30000 hashfull 0 tbhits 0 time 1 pv e2e4',
+    'info depth 9 seldepth 12 multipv 1 score cp -41 upperbound nodes 19870 nps 900000 hashfull 3 tbhits 0 time 22 pv d7d5 e4d5 c6a5 c4b5 c7c6 d5c6 b7c6 b5e2 h7h6 g5f3 e5e4 f3e5 d8c7 d2d4',
+    'info depth 9 currmove d7d5 currmovenumber 1',
+    'bestmove d7d5 ponder e4d5',
+  ]
+  assert.deepEqual(chess.searchResult(lines), { uci: 'd7d5',
+    analysis: { depth: 9, score: 'cp-41u', pv: ['d7d5', 'e4d5', 'c6a5', 'c4b5', 'c7c6', 'd5c6', 'b7c6', 'b5e2', 'h7h6', 'g5f3', 'e5e4', 'f3e5'] } })
+  assert.deepEqual(chess.searchResult(['info depth 3 score mate -2 nodes 9 pv g7g6 d1h5', 'bestmove g7g6']).analysis,
+    { depth: 3, score: 'mate-2', pv: ['g7g6', 'd1h5'] })
+  assert.deepEqual(chess.searchResult(['bestmove e2e4']), { uci: 'e2e4', analysis: null })
+  assert.throws(() => chess.searchResult(['info depth 1 score cp 3 pv e2e4']), /did not finish/)
+  assert.equal(chess.whiteScore('cp-41', 'b'), 0.41, 'Black to move and worse by 0.41: White is better')
+  assert.equal(chess.whiteScore('cp-41', 'w'), -0.41)
+  assert.equal(chess.whiteScore('mate-2', 'b'), 100)
+  assert.equal(chess.whiteScore('mate3', 'b'), -100)
+  assert.equal(chess.whiteScore('cp-41u', 'b'), 0.41, 'a bound shows as its value on the bar')
+  assert.deepEqual(['cp-41', 'cp0', 'cp120', 'mate3', 'mate-2', 'cp2u', 'cp-8l'].map(chess.scoreText),
+    ['−0.41', '0.00', '+1.20', 'Mate in 3', 'Mated in 2', '≤ +0.02', '≥ −0.08'])
+})
+
+test('the analysis panel shows the engine\'s score for the side that moved, its depth, its line in SAN and the bar', () => {
+  const position = chess.newGame('two-knights')
+  const analysed = chess.playMove(position, 'd7d5', { nodes: 20000, hash: 16, depth: 13, score: 'cp-8l', pv: ['d7d5', 'e4d5', 'c6a5', 'c4b5'] })
+  assert.deepEqual(chess.analysisView(analysed, 7), { score: '≥ −0.08 for Black', depth: 13, line: 'd5 exd5 Na5 Bb5+', white: 51 })
+  const mating = chess.playMove(chess.newGame('start'), 'e2e4', { nodes: 20000, hash: 16, depth: 20, score: 'mate3', pv: ['e2e4'] })
+  assert.deepEqual(chess.analysisView(mating, 0), { score: 'Mate in 3 for White', depth: 20, line: 'e4', white: 100 })
+  assert.equal(chess.analysisView(engineMove(position, 'd7d5'), 7), null, 'an engine move recorded without analysis shows none')
+  assert.equal(chess.analysisView(play(position, 'd7d5'), 7), null, 'a hand move has no analysis')
+})
+
+test('the move list names who made each move from the signed history, and a badge reads only this browser\'s evidence', () => {
+  const position = chess.newGame('two-knights')
+  const ids = chess.view(position).ids
+  let state = engineMove(play(position, 'd7d5'), 'e4d5')
+  const history = [
+    { command: ['chess', ids.at(-1), 'm:d7d5'], by: 'Witty Moose ee' },
+    { command: ['chess', chess.view(play(position, 'd7d5')).position, 'e:e4d5:100000:16'], by: 'Calm Otter 42' },
+    { command: ['chess', 'f'.repeat(64), 'm:a7a6'], by: 'Someone Else' },
+    { command: ['chess', null, 's:both'], by: 'Calm Otter 42' },
+    { command: ['other', ids.at(-1), 'm:d7d5'], by: 'Not Chess' },
+  ]
+  const authors = chess.moveAuthors(state, history)
+  assert.equal(authors.length, 9)
+  assert.deepEqual(authors.slice(7), ['Witty Moose ee', 'Calm Otter 42'])
+  assert.equal(authors.slice(0, 7).filter(Boolean).length, 0, 'the opening moves nobody signed here stay unnamed')
+  // Two moves in one saved step name the same author; a step past the line's end names nothing.
+  assert.deepEqual(chess.moveAuthors(state, [{ command: ['chess', ids.at(-1), 'm:d7d5', 'e:e4d5:100000:16', 'm:c6a5'], by: 'Ada' }]).slice(7), ['Ada', 'Ada'])
+
+  const move = state.moves.at(-1)
+  assert.deepEqual(chess.engineEvidence(move, 'here'), { mine: true, attestation: null, checking: false })
+  assert.deepEqual(chess.engineEvidence(move, undefined), { mine: false, checking: false, attestation: { claimed: 1 } },
+    'a move signed elsewhere and not re-run here is taken on trust')
+  assert.deepEqual(chess.engineEvidence(move, 'reproduced'), { mine: false, checking: false, attestation: { verified: 1 } })
+  assert.deepEqual(chess.engineEvidence(move, 'differs'), { mine: false, checking: false, attestation: { overturned: 1 } })
+  assert.deepEqual(chess.engineEvidence(move, 'checking'), { mine: false, checking: true, attestation: { claimed: 1 } })
+  const foreign = { ...move, engine: { ...move.engine, build: 'stockfish-18@000000000000' } }
+  assert.deepEqual(chess.engineEvidence(foreign, 'reproduced'), { mine: false, attestation: null, checking: false },
+    'another build cannot be checked here, whatever this browser recorded')
+})
+
 test('move identities are SHA-256 chains over the whole line', () => {
   assert.equal(chess.sha256Hex('abc'), createHash('sha256').update('abc').digest('hex'))
   const long = 'x'.repeat(1000)

@@ -11,7 +11,7 @@ import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
-import { bindOsServices, claimOsAccount, createOs, isOsRunModifying, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { bindOsServices, bindOsServicesFromBytes, claimOsAccount, createOs, isOsRunModifying, runOnOs, upgradeOsServices } from '../packages/wasm-os/src/os.mjs'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS } from '../packages/wasm-os/src/accounts.mjs'
 import { quickSettlement } from './helpers.mjs'
 
@@ -33,10 +33,10 @@ const accounts = { ann: { user: 'ann', uid: 1001 }, bob: { user: 'bob', uid: 100
 const argv = ['chronolog', 'pkg', 'install', 'hello', `cas:sha256-${'1'.repeat(64)}`]
 
 // A unit harness: `os` is the OS topic state the sudo reducer reads in the same fact.
-function harness({ minQuorum } = {}) {
+function harness({ minQuorum, voters } = {}) {
   let state = null
   let os = { accounts }
-  const config = { accountsTopic: 'os/dev', ...(minQuorum ? { minQuorum } : {}) }
+  const config = { accountsTopic: 'os/dev', ...(minQuorum ? { minQuorum } : {}), ...(voters ? { voters } : {}) }
   const ctx = () => ({ config, topic: name => name === 'os/dev' ? os : null })
   const act = (account, action, args, extra = {}) => {
     const tx = { author: 'k'.repeat(64), account, opId: extra.opId ?? `op-${account}-${action}`, operationId: extra.operationId ?? 'o',
@@ -100,6 +100,38 @@ test('a sudo request passes by one vote per account before its deadline, and fai
     'a caller-supplied requester is rejected')
 })
 
+test('an anonymous guest neither asks for root nor votes unless the binding lets anyone, and a members-only vote counts members', () => {
+  // The runtime marks a guest's fact with tx.guest: account null when it carries no sign-in
+  const anon = { tx: { guest: { account: null } } }
+  const signedIn = { tx: { guest: { account: 'github:cat' } } }
+  const ask = (h, account, quorum, extra) => h.act(account, 'request', { argv, cwd: '/mnt', quorum }, extra)
+
+  // Default (signed-in): alone and anonymous, quorum 1 was instant root; now it is refused
+  const h = harness()
+  assert.equal(ask(h, 'dan', 1, anon), 'sudo:voter_not_allowed', 'an anonymous guest cannot ask for root by default')
+  const id = h.request('ann', 3)
+  assert.equal(h.act('dan', 'vote', { id, approve: true }, anon), 'sudo:voter_not_allowed', 'an anonymous ballot does not count by default')
+  assert.equal(h.get(id).yes, 1)
+  assert.equal(h.act('cat', 'vote', { id, approve: true }, signedIn), 'ok')
+  assert.equal(h.act('bob', 'vote', { id, approve: true }), 'ok')
+  assert.equal(h.get(id).status, 'approved')
+
+  // The Desktop's binding: members only, at least two yes votes
+  const desk = harness({ voters: 'members', minQuorum: 2 })
+  assert.equal(ask(desk, 'cat', 2, signedIn), 'sudo:voter_not_allowed', 'a members-only vote refuses a signed-in guest')
+  const own = desk.request('ann', 1)
+  assert.deepEqual([desk.get(own).quorum, desk.get(own).status], [2, 'voting'], 'no member approves their own root alone')
+  assert.equal(desk.act('cat', 'vote', { id: own, approve: true }, signedIn), 'sudo:voter_not_allowed')
+  assert.equal(desk.act('dan', 'vote', { id: own, approve: true }, anon), 'sudo:voter_not_allowed')
+  assert.equal(desk.act('bob', 'vote', { id: own, approve: true }), 'ok')
+  assert.equal(desk.get(own).status, 'approved')
+
+  // Only an explicit opt-in counts anonymous ballots; an unknown policy admits nobody
+  const open = harness({ voters: 'anyone' })
+  assert.equal(ask(open, 'dan', 2, anon), 'ok', 'anyone means anonymous guests too')
+  assert.equal(ask(harness({ voters: 'everyone' }), 'ann', 2), 'sudo:voter_not_allowed', 'an unknown voter policy admits nobody')
+})
+
 test('only the requester executes an approved request, once, with the voted argv, at the end of its root run', () => {
   const h = harness()
   const id = h.request('ann', 2)
@@ -131,7 +163,7 @@ test('only the requester executes an approved request, once, with the voted argv
 
 const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
 
-async function openRoom(t) {
+async function openRoom(t, { bindServices = admin => bindOsServices(admin, { name: 'dev', mail: null }) } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { settlement: quickSettlement(host), creator,
@@ -145,7 +177,7 @@ async function openRoom(t) {
   }
   const admin = await open(creator)
   await createOs(admin, { name: 'dev', sudoTopic: 'sudo' })
-  await bindOsServices(admin, { name: 'dev', mail: null })
+  await bindServices(admin)
   await claimOsAccount(admin, { name: 'dev', accountName: 'ann' })
   const peers = {}
   const keys = {}
@@ -158,7 +190,7 @@ async function openRoom(t) {
   }
   for (const app of [admin, ...Object.values(peers)]) await app.sync()
   // A replica that re-executes every command, and one that trusts bob's signed execution claims.
-  return { admin, ...peers, open: () => open(creator),
+  return { admin, ...peers, open: () => open(creator), stranger: () => open(createLogIdentity()),
     trusting: () => open(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([keys.bob]), threshold: 1 }) }
 }
 
@@ -230,6 +262,62 @@ test('a passed vote lets its requester run the voted command as root once, which
     assert.deepEqual(await replica.query('os/dev', null), await bob.query('os/dev', null))
     assert.deepEqual(await replica.query('os/dev', { query: 'result', operationId: 'root-run' }), ran)
   }
+})
+
+test('where anyone may write, an anonymous guest cannot ask for root on any replica; a member can', async t => {
+  const room = await openRoom(t)
+  const { admin, bob } = room
+  await admin.setGuestWrites({ who: 'anyone', topics: null })
+  const anon = await room.stranger()
+  // Its first run gives it an anon-* account, as on the Desktop
+  const ran = await runOnOs(anon, { name: 'dev', cmd: 'whoami' })
+  assert.match(ran.result?.stdout ?? '', /^anon-[a-z]+-[a-z]+\n$/u, ran.code ?? ran.result?.stderr)
+  const ask = (app, cmd) => settle(app, [update('sudo', 'request', { argv: [cmd], cwd: '/mnt', quorum: 1 })])
+  assert.equal(await ask(anon, 'anon-root'), 'sudo:voter_not_allowed', 'an anonymous guest cannot ask for root on the log')
+  assert.equal(await ask(bob, 'member-root'), 'accepted')
+  for (const replica of [admin, anon, await room.trusting(), await room.stranger()]) {
+    await replica.sync()
+    const requests = await replica.query('sudo', { query: 'recent', arguments: {} })
+    assert.deepEqual(requests.map(r => [r.argv[0], r.requestedBy.identity]), [['member-root', 'member']])
+  }
+})
+
+test('a log bound before the voter rule gets it from upgradeOsServices, keeping its requests; a writer cannot, and a current binding is left alone', async t => {
+  // The sudo program as it was before the rule: anyone with an account asks and votes
+  const read = file => readFileSync(resolve(src, file), 'utf8')
+  const before = read('os-services-topic.mjs')
+    .replace("  if (!mayVote(requestedBy, ctx)) return fail('sudo', 'voter_not_allowed')\n", '')
+    .replace("  if (!mayVote(voter, ctx)) return fail('sudo', 'voter_not_allowed')\n", '')
+  // Bound with the Desktop's rules already, which that program does not read
+  const rules = { name: 'dev', mail: null, voters: 'members', minQuorum: 2 }
+  const room = await openRoom(t, { bindServices: admin => bindOsServicesFromBytes(admin, { accountsTopic: 'os/dev', mail: null,
+    voters: rules.voters, minQuorum: rules.minQuorum,
+    servicesSource: before, accountsSource: read('accounts.mjs'), stagedTopicSource: read('staged-topic.mjs') }) })
+  const { admin, bob } = room
+  await admin.setGuestWrites({ who: 'anyone', topics: null })
+  const anon = await room.stranger()
+  await runOnOs(anon, { name: 'dev', cmd: 'whoami' })
+  const ask = (app, cmd) => settle(app, [update('sudo', 'request', { argv: [cmd], cwd: '/mnt', quorum: 1 })])
+  const asked = async replica => {
+    await replica.sync()
+    return (await replica.query('sudo', { query: 'recent', arguments: {} })).map(r => [r.argv[0], r.requestedBy.identity, r.status]).sort()
+  }
+  // The hole: an anonymous guest's request and ballot count
+  assert.equal(await ask(anon, 'before-fix'), 'accepted')
+  assert.deepEqual(await asked(admin), [['before-fix', 'anonymous', 'voting']])
+
+  await bob.sync()
+  await assert.rejects(upgradeOsServices(bob, rules), /OS_SERVICE_UPGRADE_REFUSED:sudo/, 'a writer cannot rebind the sudo vote')
+  assert.deepEqual(await upgradeOsServices(admin, rules), { upgraded: ['sudo'] }, 'an old sudo program is bound again')
+  assert.deepEqual(await upgradeOsServices(admin, rules), { upgraded: [] }, 'a current binding is bound again by nobody')
+  assert.deepEqual(await upgradeOsServices(admin, { ...rules, minQuorum: 3 }), { upgraded: ['sudo'] }, 'a changed rule alone binds again')
+
+  await anon.sync()
+  assert.equal(await ask(anon, 'after-fix'), 'sudo:voter_not_allowed', 'after the upgrade an anonymous guest cannot ask for root')
+  assert.equal(await ask(bob, 'member-asks'), 'accepted')
+  // The earlier request stays (history is not rewritten; an administrator can withdraw it)
+  const expected = [['before-fix', 'anonymous', 'voting'], ['member-asks', 'member', 'voting']]
+  for (const replica of [admin, anon, await room.trusting(), await room.stranger()]) assert.deepEqual(await asked(replica), expected)
 })
 
 test('a denied or expired request never runs as root, and shell votes are signed by the voter', async t => {

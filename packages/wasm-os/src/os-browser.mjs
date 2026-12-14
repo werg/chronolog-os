@@ -241,32 +241,79 @@ export async function bindOsTopic(app, topic, { accountsTopic, domain = 'os', im
 
 /**
  * Bind the opt-in mail ledger and sudo vote against the same OS account namespace. `minQuorum`
- * raises every sudo request's quorum to at least that many yes votes. For root runs, bind the OS
- * topic with `sudoTopic` set to the same sudo topic.
+ * raises every sudo request's quorum to at least that many yes votes. `voters` says whose requests
+ * and ballots count: `members`, `signed-in` (the default: members and signed-in guests) or
+ * `anyone` (anonymous guests too, which lets one person vote many times). For root runs, bind the
+ * OS topic with `sudoTopic` set to the same sudo topic.
  */
 export async function bindOsServicesFromBytes(app, {
-  accountsTopic, domain = 'os', mail = 'mail', sudo = 'sudo', minQuorum = 1, servicesSource, accountsSource, stagedTopicSource,
+  accountsTopic, domain = 'os', mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in', servicesSource, accountsSource, stagedTopicSource,
 } = {}) {
-  if (!Number.isSafeInteger(minQuorum) || minQuorum < 1 || minQuorum > 64) throw new Error('OS_SUDO_MIN_QUORUM_INVALID')
+  checkSudoRules({ minQuorum, voters })
   const topics = [['mail', mail], ['sudo', sudo]].filter(([, topic]) => topic !== null)
   if (!topics.length || new Set(topics.map(([, topic]) => topic)).size !== topics.length ||
       app.session.domainOfTopic(accountsTopic) !== domain || topics.some(([, topic]) =>
         topic === accountsTopic || app.session.domainOfTopic(topic) !== domain || app.session.authority?.latest().registers.bindings.has(topic))) {
     throw new Error('OS_SERVICE_TOPICS_INVALID')
   }
+  const { module, imports } = await putOsServices(app, { servicesSource, accountsSource, stagedTopicSource })
+  for (const [exportName, topic] of topics) {
+    const config = osServiceConfig(exportName, { accountsTopic, minQuorum, voters })
+    const bound = await app.session.bindTopic({ domain, topic, module, exportName, imports, config })
+    if (!bound.ok) throw new Error(`OS_SERVICE_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
+  }
+  await app.sync()
+  return { mail, sudo }
+}
+
+/**
+ * Bring a log's bound mail ledger and sudo vote to these sources and rules, keeping their state, so
+ * a log bound before a fix gets it. A topic is bound again (needs `bind`) only when its module,
+ * imports or config differ; a topic that is not bound is left alone. Returns the topics bound
+ * again, and submits nothing when none differ.
+ */
+export async function upgradeOsServicesFromBytes(app, {
+  accountsTopic, mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in', servicesSource, accountsSource, stagedTopicSource,
+} = {}) {
+  checkSudoRules({ minQuorum, voters })
+  const bindings = app.session.authority?.latest().registers.bindings
+  const { module, imports } = await putOsServices(app, { servicesSource, accountsSource, stagedTopicSource })
+  const upgraded = []
+  for (const [exportName, topic] of [['mail', mail], ['sudo', sudo]]) {
+    const bound = topic === null ? undefined : bindings?.get(topic)
+    if (!bound) continue
+    const config = osServiceConfig(exportName, { accountsTopic, minQuorum, voters })
+    if (bound.module === module && bound.exportName === exportName && canonicalJson(bound.imports) === canonicalJson(imports) &&
+        canonicalJson(bound.config ?? null) === canonicalJson(config)) continue
+    const done = await app.session.bindTopic({ domain: bound.domain, topic, module, exportName, imports,
+      builtins: bound.builtins ?? {}, initialState: bound.initialState ?? null, config })
+    if (!done.ok) throw new Error(`OS_SERVICE_UPGRADE_REFUSED:${topic}:${done.code ?? 'refused'}`)
+    upgraded.push(topic)
+  }
+  if (upgraded.length > 0) await app.sync()
+  return { upgraded }
+}
+
+function checkSudoRules({ minQuorum, voters }) {
+  if (!Number.isSafeInteger(minQuorum) || minQuorum < 1 || minQuorum > 64) throw new Error('OS_SUDO_MIN_QUORUM_INVALID')
+  if (!['members', 'signed-in', 'anyone'].includes(voters)) throw new Error('OS_SUDO_VOTERS_INVALID')
+}
+
+const osServiceConfig = (exportName, { accountsTopic, minQuorum, voters }) => exportName === 'sudo'
+  ? { accountsTopic, ...(minQuorum !== 1 ? { minQuorum } : {}), ...(voters !== 'signed-in' ? { voters } : {}) }
+  : { accountsTopic }
+
+const canonicalJson = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v)
+
+async function putOsServices(app, { servicesSource, accountsSource, stagedTopicSource }) {
   const imports = await seedStandardModules(app.cas)
   const { ref: module } = await putPackageDag(app.cas, {
     name: 'chronolog-os/services-topic', version: '1.0.0', runtime: 'esm-quickjs',
     files: { 'index.mjs': servicesSource, 'accounts.mjs': accountsSource, 'staged-topic.mjs': stagedTopicSource },
     exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'],
   }, 'public')
-  for (const [exportName, topic] of topics) {
-    const config = exportName === 'sudo' && minQuorum !== 1 ? { accountsTopic, minQuorum } : { accountsTopic }
-    const bound = await app.session.bindTopic({ domain, topic, module, exportName, imports, config })
-    if (!bound.ok) throw new Error(`OS_SERVICE_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
-  }
-  await app.sync()
-  return { mail, sudo }
+  return { module, imports }
 }
 
 export async function bindInstalledOs(app, { topic, drive, domain, drivePolicy, descriptor, module, imports, shellRef, config }) {

@@ -11,10 +11,19 @@ things:
 - The image's own wheels come first: a project with wheels in the wheelhouse (/pkg/wheels, a
   flat directory of wasm32-wasi and pure wheels) installs from there, offline, and PyPI is not
   asked about it. Every other project comes from PyPI.
-- Only wheels this Python can load install: pure-Python (py3-none-any) and the wheelhouse's
-  wasm32-wasi builds. A project with only other platforms' wheels, or only a source
-  distribution, fails with a message that says so. (Building a source distribution runs its
-  backend in a separate process, which WASI does not have: pip runs with --only-binary :all:.)
+- Only wheels this Python can load install: pure-Python (py3-none-any) and wasm32-wasi builds
+  (cp313-cp313-wasi_0_0_0_wasm32), from the wheelhouse or PyPI. A project with only other
+  platforms' wheels fails with a message that says so.
+- A source distribution builds here when everything a build needs is in the OS (`source_builds`):
+  an interpreter that loads extension modules (the image's dynamic CPython), its C headers
+  (/pkg/python3/include/python3.13), processes for the build backend, and the image's C compiler
+  (/pkg/cc). pip then builds it as anywhere else: build isolation installs the build requirements
+  in a temporary environment (offline, from the wheelhouse: a child process cannot wait for the
+  owner's approval), the backend runs as a child process, and setuptools compiles with cc and links
+  a side module with `cc -shared` (BUILD_ENV). The wheel is tagged cp313-cp313-wasi_0_0_0_wasm32 and
+  installs like any other. Wheels still come first (--prefer-binary). Without one of those, pip runs
+  with --only-binary :all:, and a source-only project fails with a message that names what is
+  missing.
 
 Packages go to the user site, PYTHONUSERBASE (/mnt/shared/.venv in pythonEnv):
 lib/python3.13/site-packages with dist-info, so pip list, freeze, show and uninstall work and
@@ -28,20 +37,46 @@ MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 WHEELHOUSE = '/pkg/wheels'
 # pip's configuration, as environment defaults a user's own PIP_* settings override.
 DEFAULTS = {
-    'PIP_ONLY_BINARY': ':all:',            # no source builds: they need a subprocess
+    'PIP_ONLY_BINARY': ':all:',            # no source builds, unless source_builds() says they work
     'PIP_NO_CACHE_DIR': '1',               # the receipts are the record; keep the drive clean
     'PIP_DISABLE_PIP_VERSION_CHECK': '1',  # pip is the image's
     'PIP_PROGRESS_BAR': 'off',             # live progress needs a thread
 }
+# What a source build sees, as defaults a user's own settings override: the OS's compiler for
+# setuptools (sysconfig names the build machine's), no debug info in the side modules (sysconfig's
+# CFLAGS have -g), and fixed times in the wheel, so the same sdist builds the same wheel.
+BUILD_ENV = {
+    'CC': 'cc', 'CXX': 'c++', 'LDSHARED': 'cc -shared', 'LDCXXSHARED': 'c++ -shared', 'AR': 'ar',
+    'CFLAGS': '-g0', 'SOURCE_DATE_EPOCH': '315532800',
+}
+COMPILER = '/pkg/cc'
 _skipped = {}
 _wheelhouse = None
+_source_builds = False
+# Who hears about each request: a notebook kernel shows them while the cell runs. Called with
+# {'event': 'fetch', 'url'} before the request (the process may then wait for the owner) and
+# {'event': 'fetched', 'url', 'status', 'bytes'} once the receipt answered it.
+reporter = None
+
+
+def report(**event):
+    if reporter is not None:
+        try:
+            reporter(event)
+        except Exception:
+            pass
 
 
 def patch(name, module):
     if name == 'pip':
         # pip computes its cache directory at import; a process may have no HOME.
         os.environ.setdefault('HOME', '/tmp')
-        for key, value in DEFAULTS.items():
+        defaults = dict(DEFAULTS)
+        if source_builds() is None:
+            del defaults['PIP_ONLY_BINARY']
+            defaults['PIP_PREFER_BINARY'] = '1'
+            defaults.update(BUILD_ENV)
+        for key, value in defaults.items():
             os.environ.setdefault(key, value)
         if 'PIP_FIND_LINKS' not in os.environ and wheelhouse():
             os.environ['PIP_FIND_LINKS'] = WHEELHOUSE
@@ -58,6 +93,31 @@ def patch(name, module):
         _patch_collector(module)
     elif name == 'pip._internal.index.package_finder':
         _patch_finder(module)
+
+
+def source_builds():
+    """Why this OS cannot build a source distribution, as the rest of a sentence that starts
+    "Building it ...", or None when it can."""
+    global _source_builds
+    if _source_builds is False:
+        _source_builds = _missing_for_builds()
+    return _source_builds
+
+
+def _missing_for_builds():
+    import importlib.machinery
+    import sysconfig
+    if not importlib.machinery.EXTENSION_SUFFIXES:
+        return 'makes a compiled module, which this Python cannot load (it has no dlopen)'
+    if not os.path.isfile(os.path.join(sysconfig.get_path('include'), 'Python.h')):
+        return "needs Python's C headers, which this Python does not have"
+    try:
+        import _posixsubprocess  # noqa: F401
+    except ImportError:
+        return 'runs its build backend in a separate process, which this Python cannot start'
+    if not os.path.exists(COMPILER):
+        return 'needs a C compiler, and this OS has none (the image\'s clang adds cc)'
+    return None
 
 
 def wheelhouse():
@@ -134,10 +194,13 @@ def _patch_session(module):
             import chronolog
             if request.body is not None:
                 raise InstallationError('pip sends no request bodies here (%s %s)' % (request.method, request.url))
+            report(event='fetch', url=request.url)
             try:
                 answer = chronolog.http(request.url, request.method)
             except chronolog.ChronologError as error:
+                report(event='failed', url=request.url, error=error.args[0])
                 raise InstallationError(_explain(error.args[0], request.url)) from None
+            report(event='fetched', url=request.url, status=answer.status, bytes=len(answer.content))
             if len(answer.content) > MAX_RESPONSE_BYTES:
                 raise InstallationError(_explain('http:too_large', request.url))
             response = Response()
@@ -222,8 +285,8 @@ def refusal(name, specifier=None):
         built = sorted(wheelhouse())
         message += ', and the image has wasm32-wasi builds of %s.' % ', '.join(built) if built else '.'
     else:
-        message = ('%s has only a source distribution. Building one runs its build backend in a separate '
-                   'process, which WASI does not have, so only wheels install here.' % wanted)
+        message = ('%s has only a source distribution. Building it %s, so only wheels install here.'
+                   % (wanted, source_builds() or 'was turned off (PIP_ONLY_BINARY)'))
     if installed is not None and str(installed.locate_file('')).startswith('/pkg/'):
         message += ' %s %s is preinstalled.' % (installed.metadata['Name'], installed.version)
     return message

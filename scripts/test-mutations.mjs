@@ -21,6 +21,10 @@ const autoport = 'packages/nix-autoport/'
 const autoportTest = 'tests/nix-autoport.test.mjs'
 const emport = 'scripts/desktop-apps/emport/capture.mjs'
 const notebook = 'packages/wasm-os/src/notebook-kernel.mjs'
+const notebookOutputs = 'packages/wasm-os/src/notebook-outputs.mjs'
+const kernelDriver = 'packages/wasm-os/src/chronolog_kernel.py'
+const notebookPreview = 'scripts/desktop-apps/notebook-preview.mjs'
+const timeline = 'packages/wasm-os/src/timeline.mjs'
 // The pinned Chronolog's derivation table, where a trusting replica takes a claim instead of
 // running a derivation. The bundle's chunk name changes with the pin, so find it by its code.
 const peerSession = 'node_modules/@chronolog/peer-session'
@@ -298,7 +302,18 @@ const sites = [
     ["no >= request.quorum ? 'denied'", "false ? 'denied'", 'no votes reaching the quorum deny it'],
     ['const request = tally(opened, requestedBy, true, timeMs)', 'const request = opened', 'quorum is clamped and the requester votes yes'],
   ]],
+  [sudoTest, 'an anonymous guest neither asks for root nor votes unless the binding lets anyone, and a members-only vote counts members', services, [
+    ["  if (!mayVote(requestedBy, ctx)) return fail('sudo', 'voter_not_allowed')\n", '', 'an anonymous guest cannot ask for root by default'],
+    ["  if (!mayVote(voter, ctx)) return fail('sudo', 'voter_not_allowed')\n", '', 'an anonymous ballot does not count by default'],
+    ["const policy = ctx.config?.voters ?? 'signed-in'", "const policy = ctx.config?.voters ?? 'anyone'", 'an anonymous guest cannot ask for root by default'],
+    ["{ members: ['member'], 'signed-in'", "{ members: ['member', 'signed-in'], 'signed-in'", 'a members-only vote refuses a signed-in guest'],
+  ]],
   [sudoTest, 'only the requester executes an approved request, once, with the voted argv, at the end of its root run', services, [
+  [sudoTest, 'a log bound before the voter rule gets it from upgradeOsServices, keeping its requests; a writer cannot, and a current binding is left alone', osBrowser, [
+    ['if (bound.module === module && bound.exportName', 'if (bound.exportName', 'an old sudo program is bound again'],
+    ['canonicalJson(bound.config ?? null) === canonicalJson(config)) continue', 'true) continue', 'a changed rule alone binds again'],
+    ['    if (bound.module === module && ', '    if (false && bound.module === module && ', 'a current binding is bound again by nobody'],
+  ]],
     ["row.user !== 'root'", 'false', 'the run must have been granted root'],
     ['tx.updateIndex !== updates.length - 1 || ', '', 'execute is the last update of the fact'],
   ]],
@@ -337,7 +352,21 @@ const sites = [
     ]],
   ['tests/desktop-chess.test.mjs', 'an engine move replays only when the same search finds the same move',
     'scripts/desktop-apps/chess-game.mjs', [
-      ['if (found !== action.uci) {', 'if (false) {', 'an engine move the search does not reproduce is refused'],
+      ['if (found !== uci) {', 'if (false) {', 'an engine move the search does not reproduce is refused'],
+    ]],
+  ['tests/desktop-chess.test.mjs', "an engine move carries the search's depth, score and line, and replays only when the search reports them again",
+    'scripts/desktop-apps/chess-game.mjs', [
+      ["if (!got || got.depth !== action.depth || got.score !== action.score || got.pv.join(' ') !== action.pv.join(' '))", 'if (false)', 'another score'],
+      ['return got && got.depth === move.engine.depth && got.score === move.engine.score &&', 'return true ||',
+        'a re-run with another analysis is not reproduced'],
+      ["    if (!played) throw Error('The engine analysis plays an illegal line.')\n", '', 'a line that is not legal from the position is refused'],
+    ]],
+  ['tests/desktop-chess.test.mjs', "the move list names who made each move from the signed history, and a badge reads only this browser's evidence",
+    'scripts/desktop-apps/chess-game.mjs', [
+      ['  if (move.engine?.build !== engineBuild) return { mine: false', '  if (false) return { mine: false',
+        'another build cannot be checked here, whatever this browser recorded'],
+      ["status === 'differs' ? { overturned: 1 } : { claimed: 1 } }", "status === 'differs' ? { overturned: 1 } : null }",
+        'a move signed elsewhere and not re-run here is taken on trust'],
     ]],
   ['tests/emport.test.mjs', 'rejected checkpoints, events and traps leave a recoverable instance', emport, [
     ["if (meta?.build !== build) fail('the checkpoint belongs to a different build')", '', 'a checkpoint from another build is refused'],
@@ -349,6 +378,9 @@ const sites = [
     ['random_get: (pointer, length) => { randomFill(u8(), pointer, length); return 0 },',
       'random_get: (pointer, length) => { crypto.getRandomValues(u8().subarray(pointer, pointer + length)); return 0 },',
       'the input tape reproduces the state'],
+  ]],
+  ['tests/emport.test.mjs', 'a restored window shows its point and runs frames again only after local input', 'scripts/desktop-apps/emport/page.mjs', [
+    ['      paused = true\n', '', 'a restored point is shown, not run'],
   ]],
   ['tests/notebook-kernel.test.mjs', 'a cell over budget or ending the process commits nothing; the kernel keeps its checkpoint', notebook, [
     ["  if (!waitingForInput(proc))\n    throw refusal('budget'", "  if (false)\n    throw refusal('budget'", 'a cell that does not finish is refused and commits nothing'],
@@ -363,6 +395,34 @@ const sites = [
   ['tests/notebook-kernel.test.mjs', 'the process tree transport previews first and signs only an accepted run', notebook, [
     ['        check(preview.states?.[topic]?.procs ?? {})\n', '', 'nothing is signed after a refused preview'],
     ['      if (signal?.aborted) throw interrupted()\n', '', 'an interrupted run is not signed'],
+  ]],
+  ['tests/notebook-polish.test.mjs', 'a large plot moves to the drive by its sha256 and comes back only as it was', notebookOutputs, [
+    ['  if (bytes.length !== ref.bytes || await sha256Hex(bytes) !== ref.sha256) {', '  if (bytes.length !== ref.bytes) {',
+      'a stored output that does not match its reference is refused'],
+    [" && !ref.path.split('/').includes('..')", '', 'a path stays on the drive'],
+  ]],
+  ['tests/notebook-polish.test.mjs', 'as of a time names the last state between cells, never a cell waiting mid-way', notebook, [
+    ["    const between = last?.type === 'ready' || last?.type === 'execute_reply' || last?.type === 'refused'", '    const between = true',
+      'a step that waits for a receipt is mid-cell'],
+    ["    if (!CHECKPOINT.test(entry.checkpointRoot ?? '')) continue\n", '', 'a step without a checkpoint cannot be forked'],
+  ]],
+  ['tests/notebook-polish.test.mjs', 'ending a kernel signs a SIGKILL only when the tree shows it ended, and an ended kernel is left alone', notebook, [
+    ["    return [procUpdate(topic, 'signal', { pid, signal: 'SIGKILL' })]", "    return [procUpdate(topic, 'signal', { pid, signal: 'SIGTERM' })]",
+      'ending a kernel is a SIGKILL'],
+    ["      if (procs[pid]?.status !== 'killed') throw refusal('end', 'The kernel process did not end.')\n", '',
+      'a signal that does not end it is not signed'],
+  ]],
+  ['tests/notebook-polish.test.mjs', 'the save picture is the last cell that ran with its output, or its plot', notebookPreview, [
+    ['item.execution_count > last.execution_count ? item : last', 'item', 'the highest execution count, not the last cell in the page'],
+  ]],
+  ['tests/notebook-polish.test.mjs', "the CPython driver reports pip's requests at once, draws open figures and names missing libraries", kernelDriver, [
+    ['            pip.reporter = None\n', '            pass\n', 'the reporter belongs to one cell'],
+  ]],
+  ['tests/pip-source-builds.test.mjs', 'nearest refusals: without any one piece, pip installs wheels only and says which piece is missing', 'packages/wasm-os/src/chronolog_pip.py', [
+    ['        if source_builds() is None:\n', '        if True:\n', 'pip builds sdists only when the OS has every piece a build needs'],
+  ]],
+  ['tests/cc-hints.test.mjs', 'nearest refusals: a success with a warning, and an error with no known cause, get no hint', autoport + 'clang/driver.c', [
+    ['    if (rc != 0) hints(diagnostics);\n', '    hints(diagnostics);\n', 'cc hints only after a failed build'],
   ]],
   ['tests/foreground-jobs.test.mjs', 'sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C discards a typed line', osTopic, [
     ['    packages: pkgRefs,\n', '    packages: {},\n', 'exec mounts the packages installed in the OS'],
@@ -419,11 +479,43 @@ const sites = [
   ['tests/manifest-limits.test.mjs', 'a package\'s limits are what the kernel admits: memory in whole pages up to 4 GiB, positive fuel, nothing else', 'packages/wasm-os/src/wasi-package.mjs', [
     [' && maxMemoryBytes % PAGE === 0)', ')', '{"maxMemoryBytes":66536}'],
   ]],
+  ['tests/provenance.test.mjs', 'a file written by a command resolves to that command, its author and time, on every replica', osTopic, [
+    ["      if (typeof q.opId === 'string') return state.results.find(r => r.opId === q.opId) ?? null", "      if (typeof q.opId === 'string') return state.results.find(r => r.operationId === q.opId) ?? null",
+      'the fact id finds the same run'],
+    ["      return state.results.filter(r => Array.isArray(r.wrote) && r.wrote.includes(q.path)).reverse()", "      return state.results.filter(r => Array.isArray(r.wrote)).reverse()",
+      "a file's history lists only the runs that wrote it"],
+  ]],
   ['tests/os-upgrade.test.mjs', 'an OS bound with an old image is upgraded in place: old processes keep running, new spawns get the new jobs', 'packages/wasm-os/src/os.mjs', [
     ['derive: { ...tree.config?.derive, descriptors: [...granted, ...missing] } } })', 'derive: { ...tree.config?.derive, descriptors: missing } } })',
       'the process tree keeps the old job build'],
     ['  if (bound.config?.image !== image) {', '  if (true) {',
       'an OS already on the image is not bound again'],
+  ]],
+  ['tests/machine-timeline.test.mjs', 'a restore never overwrites what changed since unless asked, and a change in between refuses it whole', timeline, [
+    ["    const guard = current ? { expectedVersion: current.version, onConflict: 'reject' } : { expectedVersion: 0, onConflict: 'reject' }\n",
+      '    const guard = {}\n', 'a write made between the plan and the restore stands'],
+    ["  if (plan.conflicts.length && onConflict === 'refuse') {", '  if (false) {', 'a path changed since then is not overwritten unless asked'],
+  ]],
+  ['tests/machine-timeline.test.mjs', 'a deleted folder comes back from an earlier machine byte for byte, once, and only that folder', timeline, [
+    ['.filter(path => beneath(path, root)).sort()', '.sort()', 'only the chosen folder is restored'],
+  ]],
+  ['tests/machine-timeline.test.mjs', 'the machine lists each accepted change as a moment with a plain label, oldest first', timeline, [
+    ["parts.some(p => p.outcome && p.outcome !== 'accepted')) continue", 'false) continue', 'a refused command is no moment'],
+  ]],
+  // A run's failure records a stable code, never an engine's words (UX8a).
+  ['tests/stable-codes.test.mjs', 'an engine-worded runner failure records one fixed code, the same on every engine', osTopic, [
+    ['code: `os:${runnerCode(out.rejected)}`', 'code: `os:${out.rejected}`', 'engine text reached the recorded code'],
+    ['const RUNNER_CODE_RE = /^wasi:[a-z][a-z0-9_]{0,63}$/u', 'const RUNNER_CODE_RE = /^wasi:/u', 'engine text reached the recorded code'],
+  ]],
+  ['tests/friendly-errors.test.mjs', 'the innermost known code explains a nested failure, and the whole text stays in details', 'packages/wasm-os/src/friendly-errors.mjs', [
+    ['codes.indexOf(code) > codes.indexOf(best.code)', 'codes.indexOf(code) < codes.indexOf(best.code)', 'the innermost code explains a nested failure'],
+    ["  if (code.startsWith('os:wasi:')) return lookup(code.slice(3))\n", '', 'the os: topic prefix on a runner code'],
+  ]],
+  ['tests/friendly-errors.test.mjs', 'the time limit: SIGXCPU status 152 or the shell line, in DX19 words', 'packages/wasm-os/src/friendly-errors.mjs', [
+    ['  if (cpu || status === CPU_LIMIT_STATUS) {', '  if (cpu) {', 'status 152 is the time limit'],
+  ]],
+  ['tests/friendly-errors.test.mjs', 'a missing Python module suggests pip only for a wheel the image has', 'packages/wasm-os/src/friendly-errors.mjs', [
+    ['.find(name => name && have.has(name))', '.find(name => name)', 'pip is suggested only for a wheel the image has'],
   ]],
 ]
 
@@ -432,7 +524,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 163,
+  expected: 191,
 })

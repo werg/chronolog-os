@@ -8,6 +8,11 @@ import { PromotionDialog, PROMOTION_DIALOG_RESULT_TYPE } from 'cm-chessboard/src
 import { canonicalText } from 'chronolog-format-lens'
 import { chessLens } from 'chronolog-chess-lens'
 import * as chess from './chess-game.mjs'
+import { boardText, findMove, moveText, plyColor } from './chess-text.mjs'
+// The Desktop's words for trust (kit helpers/trust.mjs) and its design system, bundled from the
+// Tendriller checkout the app is built for (chess.mjs aliases), so a badge reads the same here
+import { runVerify, trustBadge, verifySummary } from 'chronolog-trust'
+import { badge, button, installDesign } from 'chronolog-desktop-design'
 
 // The shared checkpoint is the chess lens document; PGN is the export.
 const documentText = game => canonicalText(chessLens.document(chess.gameDocument(game)))
@@ -21,16 +26,19 @@ const number = n => n.toLocaleString('en-US')
 class Engine {
   #worker = null
   #lines = null
+  #heard = []
   #queue = Promise.resolve()
   #wasm = null
   #listen(pattern, ms) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.stop(); reject(Error('The engine did not answer in time.')) }, ms)
+      this.#heard = []
       this.#lines = line => {
+        this.#heard.push(line)
         if (!pattern.test(line)) return
         clearTimeout(timer)
         this.#lines = null
-        resolve(line)
+        resolve(this.#heard)
       }
     })
   }
@@ -56,7 +64,8 @@ class Engine {
       await ready
       const done = this.#listen(/^bestmove/, 25000)
       for (const command of search) this.#worker.postMessage(command)
-      return chess.bestMove(await done)
+      // The move and the analysis it came with: depth, score and principal variation
+      return chess.searchResult(await done)
     }
     const job = this.#queue.then(run)
     this.#queue = job.catch(() => {})
@@ -75,7 +84,7 @@ const search = request => engine.search(request)
 let state = chess.newGame(chess.DEMO_OPENING)
 let base = state, pending = [], described = {}
 let revision = 0, savedRevision = 0, generation = 0
-let thinking = false, autoplay = false, notice = '', noticeTimer, verifyTimer
+let thinking = false, autoplay = false, notice = '', noticeTimer
 let orientation = COLOR.white
 // Local, per-browser knowledge of engine moves. Never part of the document.
 const checks = new Map()
@@ -137,13 +146,13 @@ async function think({ auto = false } = {}) {
   autoplay = auto && state.engineSide === 'both'
   render()
   try {
-    const uci = await search(request)
+    const found = await search(request)
     const connected = !!globalThis.chronologDesktop
     for (let waited = 0; connected && savedRevision < waitFor && waited < 8000; waited += 60)
       await new Promise(resolve => setTimeout(resolve, 60))
     if (token !== generation || chess.view(state).position !== from) return
     thinking = false
-    played = local({ type: 'engine', uci, nodes, hash: chess.ENGINE.hash }, { trigger: false })
+    played = local({ type: 'engine', uci: found.uci, nodes, hash: chess.ENGINE.hash, ...found.analysis }, { trigger: false })
     if (played) checks.set(chess.view(state).position, { status: 'here' })
   } catch (error) {
     if (token === generation) say(error.message)
@@ -191,15 +200,39 @@ function moveInput(event) {
 }
 board.enableMoveInput(moveInput)
 
-function verificationText(entry, move) {
+// Keyboard and screen-reader play: type a move in algebraic notation (e4, Nf3, O-O, e7e8q)
+$('#move-entry').addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return
+  event.preventDefault()
+  const { game } = chess.view(state)
+  const turn = game.turn()
+  if (thinking) return say('Stockfish is thinking.')
+  if (game.isGameOver()) return say('The game is over. Start a new game or fork an earlier move.')
+  if (engineOwns(turn)) return say(`Stockfish plays ${turn === 'w' ? 'White' : 'Black'}. Press Engine move, or change the players.`)
+  const move = findMove(game.moves({ verbose: true }), event.target.value)
+  if (!move) return say(`Not a legal move here: ${event.target.value.trim() || 'nothing typed'}.`)
+  event.target.value = ''
+  local({ type: 'move', uci: move.lan })
+})
+
+// Who made each move comes from the Desktop's signed history of this window (bridge `history`),
+// the others in the window from its presence (chess-game.mjs moveAuthors)
+let history = [], viewers = []
+
+function engineBadge(entry, move, signer) {
+  return trustBadge({ signer, ...chess.engineEvidence(move, entry?.status) })
+}
+
+function verificationText(entry, move, signer) {
   const params = `${chess.ENGINE.name} · ${number(move.engine.nodes)} nodes · ${move.engine.hash} MB hash · 1 thread`
-  if (move.engine.build !== chess.engineBuild) return ['other', 'Recorded by another engine build. ' + params]
+  const b = engineBadge(entry, move, signer)
+  if (move.engine.build !== chess.engineBuild) return ['other', 'Recorded by another engine build, so this browser cannot run it again. ' + params, b]
   switch (entry?.status) {
-    case 'here': return ['here', 'Played in this browser. Other browsers can re-run the search to check it. ' + params]
-    case 'reproduced': return ['ok', 'Verified in this browser: the same search found the same move. ' + params]
-    case 'differs': return ['bad', `Not reproduced here: the same search plays ${entry.found}. ` + params]
-    case 'checking': return ['wait', 'Re-running the search to check this move… ' + params]
-    default: return ['signed', 'Played in another browser and signed there. Verify re-runs the search here. ' + params]
+    case 'here': return ['here', 'Played in this browser. Other browsers can re-run the search to check it. ' + params, b]
+    case 'reproduced': return ['ok', 'Verified in this browser: the same search found the same move and analysis. ' + params, b]
+    case 'differs': return ['bad', `Not reproduced here: the same search plays ${entry.found}. The game keeps the signed move. ` + params, b]
+    case 'checking': return ['wait', 'Re-running the search to check this move… ' + params, b]
+    default: return ['signed', `Played in ${signer ? signer + '’s' : 'another'} browser and signed there. Verify re-runs the search here. ` + params, b]
   }
 }
 
@@ -214,6 +247,7 @@ function status(game) {
   return `${side} to move${game.inCheck() ? ' · check' : ''}`
 }
 
+let spokenMoves = -1
 function render(animate = false) {
   const { game, ids, fen } = chess.view(state)
   void board.setPosition(fen, animate)
@@ -226,6 +260,12 @@ function render(animate = false) {
     if (king) board.addMarker(MARKER_TYPE.circleDanger, king)
   }
   $('#status').textContent = notice || status(game)
+  // In words for screen readers: the board on request, the last move once when it is made
+  $('#board-text').textContent = boardText(fen)
+  if (state.moves.length !== spokenMoves) {
+    spokenMoves = state.moves.length
+    $('#last-move').textContent = last ? moveText(last, plyColor(state.start.split(' ')[1], state.moves.length - 1)) : ''
+  }
   $('#status').classList.toggle('notice', !!notice)
   document.body.classList.toggle('thinking', thinking)
   $('#white-player').value = engineOwns('w') ? 'engine' : 'human'
@@ -244,6 +284,7 @@ function render(animate = false) {
 
   const list = $('#moves')
   list.replaceChildren()
+  const authors = chess.moveAuthors(state, history)
   const startParts = state.start.split(' ')
   let moveNumber = Number(startParts[5]), white = startParts[1] === 'w', row
   state.moves.forEach((move, i) => {
@@ -259,58 +300,124 @@ function render(animate = false) {
     const cell = document.createElement('span')
     cell.className = 'm' + (i === state.moves.length - 1 ? ' last' : '')
     cell.textContent = move.san
+    if (authors[i]) {
+      cell.dataset.by = authors[i]
+      cell.title = (move.engine ? 'Stockfish, run by ' : 'Played by ') + authors[i]
+    }
     if (move.engine) {
-      const [kind, text] = verificationText(checks.get(ids[i + 1]), move)
-      const badge = document.createElement('span')
-      badge.className = 'sf ' + kind
-      badge.textContent = { ok: 'SF ✓', bad: 'SF ✗', here: 'SF', wait: 'SF …', other: 'SF ?' }[kind]
-      badge.title = text
-      cell.append(badge)
+      const [kind, text, b] = verificationText(checks.get(ids[i + 1]), move, authors[i])
+      const mark = document.createElement('span')
+      mark.className = 'sf ' + kind
+      mark.dataset.trust = b.state
+      mark.textContent = { ok: 'SF ✓', bad: 'SF ✗', here: 'SF', wait: 'SF …', other: 'SF ?' }[kind] ?? 'SF'
+      mark.title = b.text + ' · ' + text
+      cell.append(mark)
     }
     row.append(cell)
     if (!white) moveNumber++
     white = !white
   })
   list.lastElementChild?.scrollIntoView({ block: 'nearest' })
+  renderPlayers(authors)
 
   const lastEngine = [...state.moves.keys()].reverse().find(i => state.moves[i].engine)
   const proof = $('#proof')
   proof.hidden = lastEngine === undefined
-  let unchecked = false
+  let canVerify = false
   if (lastEngine !== undefined) {
     const move = state.moves[lastEngine]
-    const [kind, text] = verificationText(checks.get(ids[lastEngine + 1]), move)
+    const [kind, text, b] = verificationText(checks.get(ids[lastEngine + 1]), move, authors[lastEngine])
     proof.className = 'proof ' + kind
+    proof.dataset.trust = b.state
     proof.querySelector('b').textContent = 'Engine: ' + move.san
-    proof.querySelector('span').textContent = text
-    unchecked = kind === 'signed'
-  }
-  $('#verify').hidden = !unchecked
+    proof.querySelector('.trust').replaceChildren(Object.assign(badge(b.text, b.tone, { title: b.detail }), { dataset: { trust: b.state } }))
+    proof.querySelector('.detail').textContent = text
+    // The search's own view of the position it moved from: the score, how deep, the line it expects
+    const analysis = chess.analysisView(state, lastEngine)
+    proof.querySelector('.analysis').hidden = !analysis
+    const bar = $('#eval')
+    bar.hidden = !analysis
+    if (analysis) {
+      $('#score').textContent = analysis.score
+      $('#depth').textContent = String(analysis.depth)
+      $('#pv').textContent = analysis.line
+      bar.style.setProperty('--white', analysis.white + '%')
+      bar.setAttribute('aria-label', `Stockfish before ${move.san}: ${analysis.score}, depth ${analysis.depth}`)
+      bar.title = bar.getAttribute('aria-label')
+    }
+    canVerify = b.canVerify && kind !== 'other' && kind !== 'wait'
+  } else $('#eval').hidden = true
+  verifyButton.hidden = !canVerify
+}
+
+// "White: Ada · Black: Stockfish (run by Bo) · Also here: Cy", from the signed history and the
+// window's other viewers. Names who moved; it does not reserve a side for anyone.
+function renderPlayers(authors) {
+  const sides = { w: new Set(), b: new Set() }
+  const first = chess.view({ ...state, moves: [] }).turn
+  state.moves.forEach((move, i) => {
+    if (!authors[i]) return
+    sides[plyColor(first, i)].add(move.engine ? `Stockfish (run by ${authors[i]})` : authors[i])
+  })
+  const playing = new Set([...sides.w, ...sides.b].map(name => name.replace(/^Stockfish \(run by (.*)\)$/u, '$1')))
+  const watching = [...new Set(viewers.map(v => typeof v?.label === 'string' ? v.label.slice(0, 40) : '').filter(name => name && !playing.has(name)))]
+  const parts = []
+  if (sides.w.size) parts.push('White: ' + [...sides.w].join(', '))
+  if (sides.b.size) parts.push('Black: ' + [...sides.b].join(', '))
+  if (watching.length) parts.push('Also here: ' + watching.join(', '))
+  const node = $('#seats')
+  node.hidden = !parts.length
+  node.textContent = parts.join(' · ')
 }
 
 // Re-run recent engine moves that this browser has not checked yet. Only on request: a visitor
 // sees the signed move without paying for its search (Verify, or the Desktop's audit replay).
-function verifyRecent() {
-  clearTimeout(verifyTimer)
+// Each must give the same move and the same analysis (chess-game.mjs compareSearch).
+const verifyProgress = Object.assign(document.createElement('p'), { id: 'verify-progress', hidden: true })
+verifyProgress.setAttribute('aria-live', 'polite')
+const verifyButton = button('Verify', { variant: 'secondary', size: 'sm',
+  title: 'Run the engine’s search again in this browser and compare the move and analysis', onClick: () => void verifyRecent() })
+verifyButton.id = 'verify'
+verifyButton.hidden = true
+async function verifyRecent() {
   const token = generation
-  verifyTimer = setTimeout(async () => {
-    const todo = chess.engineMoves(state).filter(item => !checks.has(item.id) && item.move.engine.build === chess.engineBuild)
-      .reverse().slice(0, 6)
-    for (const item of todo) {
-      if (token !== generation) return
-      checks.set(item.id, { status: 'checking' })
-      render()
-      try {
-        const found = await search(item.request)
-        let san = found
-        try { san = chess.playMove({ ...state, moves: state.moves.slice(0, item.index) }, found).moves.at(-1).san } catch { /* raw */ }
-        checks.set(item.id, found === item.move.uci ? { status: 'reproduced' } : { status: 'differs', found: san })
-      } catch {
-        checks.delete(item.id)
+  const authors = chess.moveAuthors(state, history)
+  const todo = chess.engineMoves(state).filter(item => !checks.has(item.id) && item.move.engine.build === chess.engineBuild)
+    .reverse().slice(0, 6)
+  const signer = [...new Set(todo.map(item => authors[item.index]).filter(Boolean))].join(' and ') || null
+  verifyButton.disabled = true
+  verifyProgress.hidden = false
+  let differs = null
+  const run = await runVerify({
+    onProgress: p => { verifyProgress.textContent = `Running the search again · ${(p.elapsedMs / 1000).toFixed(1)} s` },
+    async verify() {
+      let verified = 0, overturned = 0
+      for (const item of todo) {
+        if (token !== generation) break
+        checks.set(item.id, { status: 'checking' })
+        render()
+        try {
+          const found = await search(item.request)
+          let san = found.uci
+          try { san = chess.playMove({ ...state, moves: state.moves.slice(0, item.index) }, found.uci).moves.at(-1).san } catch { /* raw */ }
+          const status = chess.compareSearch(item.move, found)
+          checks.set(item.id, status === 'reproduced' ? { status } : { status, found: san })
+          if (status === 'reproduced') verified++
+          else { overturned++; differs ??= { move: item.move.san, found: san, same: found.uci === item.move.uci } }
+        } catch (error) {
+          checks.delete(item.id)
+          throw error
+        } finally { if (token === generation) render() }
       }
-      if (token === generation) render()
-    }
-  }, 0)
+      return { verified: verified + overturned, overturned }
+    },
+  })
+  verifyButton.disabled = false
+  verifyProgress.textContent = run.outcome === 'overturned'
+    ? (differs.same ? `Not reproduced: the same search here plays ${differs.found} but with a different analysis than ${signer ?? 'its signer'} signed.`
+      : `Not reproduced: the same search here plays ${differs.found}, not ${differs.move}.`) + ' The game keeps the signed move; fork the window to continue from your own.'
+    : verifySummary(run, { signer })
+  if (token === generation) render()
 }
 
 function reset(next) {
@@ -353,7 +460,44 @@ globalThis.chronologDesktop?.register({
         if (next.moves[i].engine) checks.set(ids[i + 1], { status: 'reproduced' })
     reset(next)
   },
+  // Who signed each saved step, and who else is in the window (the Desktop's bridge)
+  history(entries) { history = entries; render() },
+  presence(list) { viewers = list; render() },
+  // A small picture of the board for others' window summaries, from the position itself
+  preview: () => boardPicture(chess.view(state).fen),
 })
+
+function boardPicture(fen, size = 192) {
+  const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size })
+  const ctx = canvas.getContext('2d'), cell = size / 8
+  const glyphs = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' }
+  const rows = fen.split(' ')[0].split('/')
+  const flipped = orientation === COLOR.black
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.font = `${Math.round(cell * 0.86)}px "Segoe UI Symbol","Noto Sans Symbols 2","DejaVu Sans",sans-serif`
+  rows.forEach((row, r) => {
+    let f = 0
+    for (const ch of row) {
+      if (/\d/.test(ch)) { for (let k = 0; k < Number(ch); k++, f++) square(r, f, null); continue }
+      square(r, f++, ch)
+    }
+  })
+  function square(r, f, piece) {
+    const x = (flipped ? 7 - f : f) * cell, y = (flipped ? 7 - r : r) * cell
+    ctx.fillStyle = (r + f) % 2 ? '#769656' : '#eeeed2'
+    ctx.fillRect(x, y, cell, cell)
+    if (!piece) return
+    const white = piece === piece.toUpperCase()
+    ctx.lineWidth = Math.max(1, cell / 14)
+    ctx.strokeStyle = white ? '#222' : '#f4f4f4'
+    ctx.fillStyle = white ? '#fff' : '#111'
+    const glyph = glyphs[piece.toLowerCase()]
+    ctx.strokeText(glyph, x + cell / 2, y + cell * 0.54)
+    ctx.fillText(glyph, x + cell / 2, y + cell * 0.54)
+  }
+  return canvas
+}
 
 $('#engine-move').onclick = () => void think()
 $('#white-player').onchange = $('#black-player').onchange = () => {
@@ -366,7 +510,13 @@ $('#new-game').onchange = () => {
   $('#new-game').value = ''
   if (opening) local({ type: 'new', opening }, { trigger: false })
 }
-$('#verify').onclick = () => verifyRecent()
+$('#proof .verify-row').append(verifyButton, verifyProgress)
+// The Desktop's design tokens follow the Desktop theme the bridge reports
+installDesign(document)
+const root = document.documentElement
+const followTheme = () => { root.dataset.theme = root.dataset.desktopTheme === 'dark' ? 'dark' : 'light' }
+new MutationObserver(followTheme).observe(root, { attributes: true, attributeFilter: ['data-desktop-theme'] })
+followTheme()
 $('#flip').onclick = () => {
   orientation = orientation === COLOR.white ? COLOR.black : COLOR.white
   void board.setOrientation(orientation, true)

@@ -12,7 +12,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { ContentAddressedStore, MemoryBytesStore, putBlobDag, detectHostJetAbi, JetRegistry, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
+import { computeBlobDagHash, detectHostJetAbi, JetRegistry, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
 
 const fileHashCache = new Map()
 function cachedFileSha256(path) {
@@ -33,8 +33,8 @@ async function programRoot(path) {
   const { mtimeMs, size } = statSync(path)
   const hit = programRoots.get(path)
   if (hit && hit.mtimeMs === mtimeMs && hit.size === size) return hit.hash
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-  const { hash } = await putBlobDag(cas, readFileSync(path), 'public')
+  // The root alone: no throwaway store holding every node of the program
+  const hash = computeBlobDagHash(readFileSync(path))
   programRoots.set(path, { mtimeMs, size, hash })
   return hash
 }
