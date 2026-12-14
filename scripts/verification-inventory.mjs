@@ -25,7 +25,7 @@ export const groups = {
       'zk-shell',
       'zk-verifier',
       'shell-large-files', 'execd', 'vm-boot-image', 'jets-default', 'notebook-kernel', 'notebook-polish', 'notebook-a11y', 'chess-text', 'desktop-bridge-labels', 'foreground-jobs', 'python-os-image', 'manifest-limits', 'runaway-interrupt', 'os-upgrade', 'lazy-replicas', 'fork-diff', 'machine-timeline', 'machine-timeline-at',
-      'dlopen-jobs', 'exception-jobs', 'provenance', 'friendly-errors', 'stable-codes', 'cc-hints', 'pip-source-builds', 'build-claims', 'posix-cloexec',
+      'dlopen-jobs', 'exception-jobs', 'provenance', 'friendly-errors', 'stable-codes', 'cc-hints', 'pip-source-builds', 'build-claims', 'posix-cloexec', 'operation-plan',
     ),
   ],
   chaos: tests('vfs-crdt-chaos'),
