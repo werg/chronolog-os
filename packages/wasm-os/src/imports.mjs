@@ -147,10 +147,6 @@ export async function resolveNpmGraph(cas, requests, fetchFn) {
   return solution
 }
 
-export async function resolveNpm(cas, name, range, fetchFn) {
-  return (await resolveNpmGraph(cas, [{ name, range }], fetchFn)).get(name)
-}
-
 export async function resolveWheel(name, version, fetchFn) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(name) || !/^[0-9][A-Za-z0-9.+!-]*$/u.test(version)) throw new Error('PYPI_EXACT_VERSION_REQUIRED')
   const metadata = JSON.parse(await download('https://pypi.org/pypi/' + name + '/' + version + '/json', fetchFn, 4194304))

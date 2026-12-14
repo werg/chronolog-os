@@ -661,12 +661,6 @@ async function inspectSchedule(app, topic, nowMs) {
   return { due, deadline }
 }
 
-/** Step all currently due processes once; returns `{ stepped, idle }`. */
-export async function stepDueProcesses(app, options = {}) {
-  const { stepped, idle } = await runQuantum(app, options)
-  return { stepped, idle }
-}
-
 async function runQuantum(app, {
   topic = 'procs',
   domain = 'os',
@@ -717,15 +711,15 @@ async function runQuantum(app, {
 /**
  * Create a reactive sleep-at-zero-cost driver for a `chronolog/proc-tree` topic.
  * Call `tick()` deterministically in tests, or `start()` / `stop()` for a live daemon host.
- * An app with live sync needs no periodic driver timer. Provide pollMs for
- * offline sessions that must pull remote writes or for legacy hosts.
+ * The driver wakes on `app.onChange` and on the earliest process deadline; it has no periodic
+ * timer. Provide pollMs only for a host without change notifications that must pull remote writes.
  */
 export function createProcTreeDriver(app, {
   topic = 'procs',
   domain = 'os',
   drive = null,
   watches = [],
-  pollMs = typeof app.onChange === 'function' ? null : 200,
+  pollMs = null,
   attest = 'deferred',
   now = () => Date.now(),
   onStep = null,

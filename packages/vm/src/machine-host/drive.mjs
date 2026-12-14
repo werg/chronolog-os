@@ -7,8 +7,6 @@
 //! to a directory does not hide reads of its children. The inode allocator is an input only when
 //! the guest observes an inode this run allocated. Unrelated paths remain independent.
 
-import { utf8Encode } from './bytes.mjs'
-
 export const DRIVE_READS_FORMAT = 'chronolog-machine-drive-reads/v2'
 
 /** What the guest can observe of an entry through 9P. Invisible metadata is not a read input. */
@@ -192,9 +190,4 @@ export function readsHold(vfs, state, reads, digest) {
     if (!isDigest(reads.listings[path]) || digest(listingKey(vfs.query(state, { query: 'readdir', path }) ?? [])) !== reads.listings[path]) return false
   }
   return true
-}
-
-/** A digest function over strings for code outside the sandbox (tests); the sandbox uses `chronolog:crypto`. */
-export function textDigest(sha256Hex) {
-  return s => sha256Hex(utf8Encode(s))
 }
