@@ -72,6 +72,7 @@ const DEFAULT_MAX_FUEL = 40_000_000_000
 // commit packages' limits (upstream DX20).
 export const SHELL_LIMITS = Object.freeze({ maxMemoryBytes: 64 * 1024 * 1024 })
 const TEXT_DECODER = new TextDecoder()
+const TEXT_ENCODER = new TextEncoder()
 
 export function osTopic(name) {
   if (typeof name !== 'string' || !NAME_RE.test(name)) throw new Error(`OS_NAME_INVALID:${name}`)
@@ -142,10 +143,13 @@ const validLimits = ({ maxFuel, maxMemoryBytes } = {}) => Number.isSafeInteger(m
 /**
  * Store the OS's shell, descriptor and reducer in `cas`. The shell (its bytes: `shellRef`) is the
  * package `sh` with SHELL_LIMITS, the run's program and /pkg/sh. `maxFuel` and `maxMemoryBytes` are the
- * descriptor's caps, within which every package's own limits apply.
+ * descriptor's caps, within which every package's own limits apply. `image` names an image
+ * (Chronolog's `putWasiImage`) whose packages the descriptor mounts under its own `packages`,
+ * instead of pinning each: the descriptor stays one node, and a run fetches only what it reads.
+ * `shell` is the shell's stored package (an OS image root's), in place of `shellWasmBytes`.
  */
-export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSource, accountsSource = null, packages = null,
-  exceptions, maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
+export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell = null, osTopicSource, accountsSource = null,
+  packages = null, image = null, exceptions, maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
   if (!validLimits({ maxFuel, maxMemoryBytes })) throw new Error('OS_INVALID_LIMITS')
   if (exceptions !== undefined && exceptions !== WASI_PROC_V3_EXCEPTIONS_V1) {
     throw new Error('OS_EXCEPTIONS_PROFILE_INVALID')
@@ -156,8 +160,9 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
   const files = typeof accountsSource === 'string'
     ? { 'index.mjs': osTopicSource, 'accounts.mjs': accountsSource }
     : { 'index.mjs': osTopicSource }
+  if ((shell === null) === (shellWasmBytes === null)) throw new Error('OS_SHELL_REQUIRED')
   const [{ hash: shellHash }, topicPkg, imports] = await Promise.all([
-    putBlobOnce(cas, shellWasmBytes),
+    shell === null ? putBlobOnce(cas, shellWasmBytes) : { hash: null },
     putPackageDag(cas, {
       name: 'chronolog-os/os-topic',
       version: '1.0.0',
@@ -168,20 +173,69 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
     }, 'public'),
     seedStandardModules(cas),
   ])
-  const shellRef = casRef(shellHash)
-  const shell = (await putWasiToolPackage(cas, { name: 'sh', wasmRef: shellRef, limits: SHELL_LIMITS })).ref
+  const shellRef = shellHash === null ? null : casRef(shellHash)
+  shell ??= (await putWasiToolPackage(cas, { name: 'sh', wasmRef: shellRef, limits: SHELL_LIMITS })).ref
   const descriptor = await putWasiProcV3Descriptor(cas, {
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
     profile: WASI_PROC_V3_PROFILE,
     program: shell,
     // The shell is also /pkg/sh, the shell that system(), popen() and exec run.
     packages: { ...packages, sh: shell },
+    ...(image !== null ? { image } : {}),
     ...(exceptions !== undefined ? { exceptions } : {}),
     queriesLog: true,
     maxMemoryBytes,
     maxFuel,
   })
-  return { descriptor, module: topicPkg.ref, imports, shellRef, shellHash }
+  return { descriptor, module: topicPkg.ref, imports, shellRef, shellHash, shell }
+}
+
+// An OS image root: one node naming everything an OS takes from its image, so a host holds and
+// shares one root and a page pins one reference (`config.osImage`). It links the packages' image
+// (Chronolog `chronolog-wasi-image/v1`), the shell package, the OS descriptor with the default
+// limits and the job descriptors (each names the image). A device that creates an OS from a root
+// reads this node alone: no package, job build or shell byte.
+export const OS_IMAGE_ROOT_FORMAT = 'chronolog-os-image-root/v1'
+const CAS_REF = /^cas:sha256-([0-9a-f]{64})$/u
+const sortedJson = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
+const jobRefs = jobs => Object.values(jobs).map(job => typeof job === 'string' ? job : job?.descriptor)
+
+function validOsImageRoot(value) {
+  const ref = v => typeof v === 'string' && CAS_REF.test(v)
+  if (!value || typeof value !== 'object' || value.format !== OS_IMAGE_ROOT_FORMAT || !ref(value.image) || !ref(value.shell) ||
+      !ref(value.descriptor) || !value.jobs || typeof value.jobs !== 'object' || Array.isArray(value.jobs) ||
+      !jobRefs(value.jobs).every(ref) || (value.exceptions !== null && value.exceptions !== WASI_PROC_V3_EXCEPTIONS_V1) ||
+      Object.keys(value).some(k => !['format', 'image', 'shell', 'descriptor', 'jobs', 'exceptions'].includes(k))) {
+    throw new Error('OS_IMAGE_ROOT_INVALID')
+  }
+  return value
+}
+const rootLinks = root => [...new Set([root.image, root.shell, root.descriptor, ...jobRefs(root.jobs)].map(r => CAS_REF.exec(r)[1]))].sort()
+
+/** Store an OS image root (`OS_IMAGE_ROOT_FORMAT`); returns its ref. */
+export async function putOsImageRoot(cas, { image, shell, descriptor, jobs = {}, exceptions = null }) {
+  const root = validOsImageRoot({ format: OS_IMAGE_ROOT_FORMAT, image, shell, descriptor, jobs, exceptions: exceptions ?? null })
+  return casRef(await cas.put(TEXT_ENCODER.encode(sortedJson(root)), rootLinks(root), 'public'))
+}
+
+/**
+ * Read an OS image root. A store without the node asks `fetchNode(hash)` for it (the node alone,
+ * never what it links). Its bytes and links must be exactly what `putOsImageRoot` writes.
+ */
+export async function readOsImageRoot(cas, ref, { fetchNode = null } = {}) {
+  const hash = typeof ref === 'string' ? CAS_REF.exec(ref)?.[1] : undefined
+  if (hash === undefined) throw new Error('OS_IMAGE_ROOT_INVALID')
+  let node = await cas.ensureLoaded(hash, 'public') ? await cas.get(hash, 'public') : null
+  if (node === null && fetchNode !== null) {
+    await fetchNode(hash)
+    node = await cas.ensureLoaded(hash, 'public') ? await cas.get(hash, 'public') : null
+  }
+  if (node === null) throw new Error(`OS_IMAGE_ROOT_MISSING:${ref}`)
+  let root
+  try { root = validOsImageRoot(JSON.parse(TEXT_DECODER.decode(node.bytes))) } catch { throw new Error('OS_IMAGE_ROOT_INVALID') }
+  if (sortedJson(root) !== TEXT_DECODER.decode(node.bytes) || rootLinks(root).join() !== [...node.links].join()) throw new Error('OS_IMAGE_ROOT_INVALID')
+  return root
 }
 
 export function base64ToUtf8(b64) {
@@ -349,6 +403,58 @@ export async function createOsFromBytes(app, {
   })
   return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
     config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic }) })
+}
+
+/**
+ * Create `os/<name>` from an OS image root (`putOsImageRoot`) the device need not hold: it reads
+ * the root node alone (from the log's host or a peer, by hash) and binds the root's descriptor and
+ * job builds, naming the root in the binding (`config.osImage`). Nothing of the image is stored or
+ * uploaded: when the host shares the root (Tendriller hosts keep one copy per host), the bind
+ * sends none of it, and a run fetches only the packages it reads. Other limits than the root's
+ * give the OS its own descriptor, one small node over the same image. `imageDigest` is the
+ * binding's `image` (os.mjs `osImageDigest`).
+ */
+export async function createOsFromImage(app, {
+  name,
+  image,
+  osTopicSource,
+  accountsSource = null,
+  domain = 'os',
+  drive = 'vfs',
+  owners = null,
+  claimedAccounts = false,
+  anonymousNames = 'generated',
+  drivePolicy,
+  exceptions,
+  maxFuel, maxMemoryBytes,
+  sudoTopic = null,
+  jobs = {},
+  procs = 'procs',
+  imageDigest = null,
+} = {}) {
+  const topic = osTopic(name)
+  const host = await installOsHostFromImage(app.cas, { image, fetchNode: fetchNodeAlone(app), osTopicSource, accountsSource,
+    exceptions, maxFuel, maxMemoryBytes })
+  const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
+  const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
+  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
+    config: { ...config, osImage: image, ...(imageDigest !== null ? { image: imageDigest } : {}) } })
+}
+
+/** Fetch one content node by hash from the log's host or peers, without what it links. */
+export const fetchNodeAlone = app => hash => app.session.fetchContent([hash], undefined, { links: false })
+
+/**
+ * `installOsHostFromBytes` from an OS image root: the root's shell, image and exceptions profile,
+ * and its job builds (`jobs`). With the root's limits the descriptor is the root's own.
+ */
+export async function installOsHostFromImage(cas, { image, fetchNode = null, osTopicSource, accountsSource = null, exceptions,
+  maxFuel, maxMemoryBytes }) {
+  const root = await readOsImageRoot(cas, image, { fetchNode })
+  if (exceptions !== undefined && exceptions !== root.exceptions) throw new Error('OS_IMAGE_EXCEPTIONS_MISMATCH')
+  const host = await installOsHostFromBytes(cas, { shell: root.shell, image: root.image, osTopicSource, accountsSource,
+    exceptions: root.exceptions ?? undefined, maxFuel, maxMemoryBytes })
+  return { ...host, jobs: root.jobs, osImage: image }
 }
 
 /** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists in `drive`. */

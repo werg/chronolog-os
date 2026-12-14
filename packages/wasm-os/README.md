@@ -9,7 +9,26 @@ Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Tur
 | `@chronolog/wasm-os` | Reducers, Node/browser host APIs, `chronolog` CLI, and `chronolog-shell.wasm` (about 1.4 MiB) |
 | `@chronolog/wasm-os-tools` | Optional `/pkg` starter tools (below) |
 | `@chronolog/wasm-os-apps` | Optional compiled continuation app: pi (coding agent) |
-| `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, the image's Python (`/pkg/python3`, also `python` and `py`, the IPython libraries and pip at `/pkg/<name>/lib`, and the wheelhouse at `/pkg/wheels`; `scripts/build-python-image.mjs`), and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` |
+| `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, the image's Python (`/pkg/python3`, also `python` and `py`, the IPython libraries and pip at `/pkg/<name>/lib`, and the wheelhouse at `/pkg/wheels`; `scripts/build-python-image.mjs`), and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` or an image root (below) |
+
+### One image root, shared
+
+An OS names its image by one root: `osImageRoot(cas)` stores the image and returns its `ref`,
+one `chronolog-os-image-root/v1` node. The node links the image's packages as one Chronolog image
+node (`putWasiImage`), the shell, the OS descriptor with the default limits and the job builds.
+The OS descriptor and every job descriptor name the image (`image`) instead of pinning each
+package, so a descriptor is one small node and a run fetches only the packages it reads.
+
+A bound OS names its root in `config.osImage`. A host that holds the root whole for all its pages
+(Tendriller keeps one copy per host) is sent none of it when a page binds an OS. A device without
+the `@chronolog/wasm-os-nixpkgs` package creates an OS from the root alone:
+
+```js
+await createOs(app, { name: 'dev', image: 'cas:sha256-…' }) // the root's ref
+```
+
+It reads the root node from the log's host or a peer (the node alone, checked by hash) and stores
+nothing of the image. `upgradeOs(app, { name, image })` moves a bound OS to another root.
 
 Install only the companions you need. Existing `readStarterPackageBytes`,
 `installStarterPackages`, `readInteractiveAppProgram`, and `compileReplProgram`

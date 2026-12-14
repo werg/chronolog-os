@@ -554,6 +554,24 @@ const sites = [
     ['  if (bound.config?.image !== image) {', '  if (true) {',
       'an OS already on the image is not bound again'],
   ]],
+  // The OS image root: descriptors name the image, a root is exactly its fields, and a device
+  // without the image reads the root node alone and binds it (Tendriller's SHARED_OS_IMAGE.md)
+  ['tests/os-image-root.test.mjs', 'an image root names the packages\' image, the shell, the OS descriptor and the job builds, which name the image; the packed files give the same root', osBrowser, [
+    ['    ...(image !== null ? { image } : {}),\n    ...(exceptions !== undefined ? { exceptions } : {}),', '    ...(exceptions !== undefined ? { exceptions } : {}),',
+      'the descriptor names the image'],
+    ['  if (sortedJson(root) !== TEXT_DECODER.decode(node.bytes) || rootLinks(root).join() !== [...node.links].join()) throw', '  if (false) throw',
+      'Missing expected rejection'],
+  ]],
+  ['tests/os-image-root.test.mjs', 'an image root names the packages\' image, the shell, the OS descriptor and the job builds, which name the image; the packed files give the same root', 'packages/wasm-os/src/jobs.mjs', [
+    ['image !== null\n        ? { maxFuel: fuelOf(file), image } : { maxFuel: fuelOf(file), packages }', '{ maxFuel: fuelOf(file), packages }',
+      'names the image'],
+  ]],
+  ['tests/os-image-root.test.mjs', 'a device without the image creates an OS from the root alone, uploading none of it; a second page uploads none either; a run fetches only its command', osBrowser, [
+    ['fetchContent([hash], undefined, { links: false })', 'fetchContent([hash], undefined, { links: true })',
+      'of the image the device read only the root node'],
+    ['    config: { ...config, osImage: image, ...(imageDigest', '    config: { ...config, ...(imageDigest',
+      'the binding names the image root'],
+  ]],
   ['tests/machine-timeline.test.mjs', 'a restore never overwrites what changed since unless asked, and a change in between refuses it whole', timeline, [
     ["    const guard = current ? { expectedVersion: current.version, onConflict: 'reject' } : { expectedVersion: 0, onConflict: 'reject' }\n",
       '    const guard = {}\n', 'a write made between the plan and the restore stands'],
@@ -613,5 +631,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 229,
+  expected: 234,
 })

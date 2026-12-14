@@ -96,10 +96,12 @@ export function foregroundArgv(line) {
  * Store a compiled job program and its `wasi-proc-v3` descriptor; returns the descriptor ref.
  * `packages` (name -> ref) are the image's `/pkg` mounts, pinned in the descriptor as an OS's shell
  * descriptor pins them for one-shot runs: the descriptor a process tree admits then fixes what a
- * job sees, and an exec only adds the packages installed since. A job may query the log, as a
+ * job sees, and an exec only adds the packages installed since. `image` names the image (Chronolog's
+ * `putWasiImage`) whose packages it mounts instead, under its own `packages`: the descriptor then
+ * stays one small node and a run fetches only the packages it reads. A job may query the log, as a
  * one-shot run may; what it may write is the exec's `writes`.
  */
-export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL, packages = {} } = {}) {
+export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL, packages = {}, image = null } = {}) {
   const { putWasiProcV3Descriptor, putWasmContinuationProgram, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE } = await kernel()
   const programRef = await putWasmContinuationProgram(cas, program, 'public')
   return putWasiProcV3Descriptor(cas, {
@@ -110,6 +112,7 @@ export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL, pack
     maxFuel,
     // As the shell's: a job may ask its log (sql, query) through /dev/chronolog.
     queriesLog: true,
+    ...(image !== null ? { image } : {}),
     ...(Object.keys(packages).length > 0 ? { packages: Object.fromEntries(Object.entries(packages).sort(([a], [b]) => a < b ? -1 : 1)) } : {}),
   })
 }
@@ -118,9 +121,10 @@ export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL, pack
  * Store an index's job programs (`chronolog-os-jobs/v1`) and return the OS `jobs` map: `{ command:
  * descriptorRef }`, or `{ descriptor, argv, env, maxFuel }` for an entry that sets them (a launcher
  * such as `ipython`). An entry whose `requires` names a package missing from `packages` is left out.
- * `readFile(path)` returns the bytes of a file the index names.
+ * `readFile(path)` returns the bytes of a file the index names. With `image` (the image of
+ * `packages`), each descriptor names the image instead of pinning `packages`.
  */
-export async function imageJobs(cas, { index, readFile, maxFuel = JOB_MAX_FUEL, packages = {} }) {
+export async function imageJobs(cas, { index, readFile, maxFuel = JOB_MAX_FUEL, packages = {}, image = null }) {
   if (index?.format !== JOBS_FORMAT || !index.programs || typeof index.programs !== 'object') throw new Error('JOBS_INDEX_INVALID')
   const out = {}
   const stored = new Map()
@@ -136,7 +140,8 @@ export async function imageJobs(cas, { index, readFile, maxFuel = JOB_MAX_FUEL, 
       const manifest = JSON.parse(new TextDecoder().decode(await readFile(file.replace(/\.wasm$/u, '.json'))))
       const bytes = await readFile(file)
       if (!(bytes instanceof Uint8Array)) throw new Error(`JOBS_FILE_MISSING:${file}`)
-      stored.set(file, await putJobProgram(cas, { ...manifest, bytes }, { maxFuel: fuelOf(file), packages }))
+      stored.set(file, await putJobProgram(cas, { ...manifest, bytes }, image !== null
+        ? { maxFuel: fuelOf(file), image } : { maxFuel: fuelOf(file), packages }))
     }
     const extra = Object.fromEntries(['argv', 'env', 'maxFuel'].filter(key => entry[key] !== undefined).map(key => [key, entry[key]]))
     out[command] = Object.keys(extra).length > 0 ? { descriptor: stored.get(file), ...extra } : stored.get(file)
