@@ -31,7 +31,7 @@ A shared window retains the most recent 48 points. When the window manager and s
 A Desktop is lazy by default: each browser pays for what its visitor looks at or touches.
 
 - **A window someone else opens** appears as a summary: its title, latest step, who signed it,
-  and the seats taken. Choose **Open**, its tab or a link to load the app. The app loads at once
+  the seats taken, and a small picture of the app if its author's app supplied one. Choose **Open**, its tab or a link to load the app. The app loads at once
   for the person who opened the window and for a seated player.
 - **A shown window** restores the latest saved point. It does not replay the step that made it.
   The point is marked as signed and not replayed here. **Verify** in History replays it on this
@@ -131,7 +131,7 @@ Select **Slide 9 left**, then **Fork** in the title bar. Try a different move in
 
 The journal always retains an independent checkpoint. Command sizes are UTF-8 JSON sizes and exclude the checkpoint, metadata and digest. They measure replay instructions, not total storage. Saves retain private document data. Private checkpoints stay in this browser. Shared checkpoints go to the workspace.
 
-The [bridge](../scripts/desktop-apps/bridge.mjs) accepts an adapter with `save()`, `restore(bytes)`, and optional `label()`, `describe()`, `observe()` and `perform(command)`. An automatic adapter calls `changed()` after relevant changes. The bridge groups notifications over 150 ms. For an observing adapter it rejects ongoing composition or pointer input and looks for two equal canonical strings at least 55 ms apart, with a limit of 16 observations. This is a heuristic. Later callbacks and hidden state can still change.
+The [bridge](../scripts/desktop-apps/bridge.mjs) accepts an adapter with `save()`, `restore(bytes)`, and optional `label()`, `describe()`, `observe()` and `perform(command)`. An optional `preview()` returns a canvas (or `{ bytes, mediaType }`). The bridge sends a WebP of at most 16 KiB with the save, and the Desktop signs it into the shared write. Visitors who have not opened the window see that picture, labelled with its author. Only a visitor whose summary is on screen reads it. It is never part of the state. An automatic adapter calls `changed()` after relevant changes. The bridge groups notifications over 150 ms. For an observing adapter it rejects ongoing composition or pointer input and looks for two equal canonical strings at least 55 ms apart, with a limit of 16 observations. This is a heuristic. Later callbacks and hidden state can still change.
 
 An observer chooses which facts matter. The puzzle adapter uses the engine's save with timer and cursor information excluded. Clicks, keys and menu actions have interpreters shared by the collection. Fifteen refines a click into a tile command. A drag or configuration operation can retain a label and snapshot alone.
 

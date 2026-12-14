@@ -50,6 +50,26 @@ export function installDesktopBridge() {
       executable: Array.isArray(info.command) && !!adapter.perform && !!adapter.observe,
     }
   }
+  // A small picture of the app for others' summaries: what `adapter.preview()` returns (a canvas,
+  // or `{ bytes, mediaType }`), as WebP within 16 KiB. Optional; a failure only drops the picture.
+  async function preview() {
+    if (typeof adapter.preview !== 'function') return null
+    try {
+      const value = await adapter.preview()
+      if (value?.bytes instanceof Uint8Array && value.bytes.length <= 16384 && /^image\//.test(value.mediaType))
+        return { bytes: new Uint8Array(value.bytes), mediaType: value.mediaType }
+      if (!(value instanceof HTMLCanvasElement) || !value.width || !value.height) return null
+      for (const width of [192, 144, 96]) {
+        const small = document.createElement('canvas')
+        small.width = Math.min(width, value.width)
+        small.height = Math.max(1, Math.round(value.height * small.width / value.width))
+        small.getContext('2d').drawImage(value, 0, 0, small.width, small.height)
+        const blob = await new Promise(resolve => small.toBlob(resolve, 'image/webp', 0.6))
+        if (blob && blob.size <= 16384) return { bytes: new Uint8Array(await blob.arrayBuffer()), mediaType: blob.type || 'image/webp' }
+      }
+    } catch {}
+    return null
+  }
   function changed() {
     if (!adapter || adapter.manual || restoring) return
     revision++
@@ -127,7 +147,9 @@ export function installDesktopBridge() {
         // Never detach a guest heap or transfer memory outside the returned view.
         const payload = new Uint8Array(value)
         const label = String(adapter.label?.() || document.title).slice(0, 100)
-        send({ id, label, bytes: payload, ...((adapter.describe || observed) && {action: {...description(), observed}}) }, [payload.buffer])
+        const picture = await preview()
+        send({ id, label, bytes: payload, ...((adapter.describe || observed) && {action: {...description(), observed}}), ...(picture && { preview: picture }) },
+          [payload.buffer, ...(picture ? [picture.bytes.buffer] : [])])
       }
     } catch (error) {
       send({ id, error: String(error.message || error).slice(0, 180) })
