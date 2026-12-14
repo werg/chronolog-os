@@ -116,6 +116,10 @@ export const ERROR_MESSAGES = Object.freeze({
   REGISTRY_PUBLISH_REFUSED: denied('Publishing this package was refused.'),
   ENV_PUBLISHER_UNTRUSTED: denied('A package in this setup comes from an untrusted publisher.'),
   CORE_LOCK_UNTRUSTED: denied('This OS build is not from a trusted source.'),
+  // The compiler that makes a program pausable (proc-tree): a program it cannot transform is not started.
+  WASM_CONTINUATION_UNSUPPORTED: denied('This program uses something the OS cannot pause and resume, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
+  WASM_CONTINUATION_TRANSFORM_INVALID: internal('The OS could not prepare this program to run, so it was not started.'),
+  WASM_CONTINUATION_POLLS_INVALID: internal('The OS asked for a way of pausing this program that does not exist, so it was not started.'),
   WASM_MODULE_REJECTED: denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   'wasi:module_rejected': denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   'vm:module_rejected': denied('This program uses something the OS cannot run safely, so it was not started.', 'Use another program.'),
@@ -314,6 +318,7 @@ export const ERROR_FAMILIES = Object.freeze([
   ['OS_BUILD_', invalid('The build could not run.', 'Check the build files and try again.')],
   ['OS_', unavailable('The OS could not be set up here.', RELOAD)],
   ['PROC_TREE_', unavailable('The process list could not be set up here.', RELOAD)],
+  ['WASM_CONTINUATION_', unavailable('This program could not be paused or resumed here.', RETRY)],
   ['REGISTRY_', invalid('The package registry could not do this.', 'Check the package name and version.')],
   ['RELEASE_', invalid('The package release is not valid.')],
   ['MACHINE_', invalid('The Linux package could not be installed.')],
