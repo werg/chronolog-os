@@ -18,6 +18,9 @@ const run = async (app, ...updates) => {
 }
 const read = async (target, path) => (await target.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } }))?.text ?? null
 const root = target => target.query('vfs', { query: 'treeRoot', arguments: {} })
+// What a drive holds, without when or by whom each entry was written (a restore writes it now)
+const contents = async target => (await target.query('vfs', { query: 'tree', arguments: { path: '/' } })).entries
+  .map(({ path, kind, mode, size = null, pageRoot = null, target: link = null }) => ({ path, kind, mode, size, pageRoot, link }))
 
 async function rmRfProject(app) {
   await run(app, vfs('mkdir', { path: '/project/src', parents: true }))
@@ -47,7 +50,7 @@ test('a folder removed later is there at an earlier moment, and Restore brings i
     const restored = await restoreFromPast(app, past, '/project', { operationId: await restoreOperationId(before.id, '/project') })
     assert.equal((await restored.operation.materialized()).outcome, 'accepted')
     assert.equal(await read(app, '/project/src/main.py'), 'print("hi")\n')
-    assert.equal(await root(app), await root(past), 'the present drive is the earlier one again')
+    assert.deepEqual(await contents(app), await contents(past), 'the present drive is the earlier one again')
   } finally {
     await past.release()
   }
@@ -79,6 +82,8 @@ test('a fresh replica reads the same moment the same, and an unknown moment is r
   const first = await createOsTestSession()
   const { before } = await rmRfProject(first.app)
   const warm = await openPast(first.app, { factId: before.id })
+  // The writes reach the service when the first device syncs; the second replica reads them cold
+  await first.app.sync()
   const second = await createOsTestSession({ host: first.host, genesis: first.genesis })
   const cold = await openPast(second.app, { factId: before.id })
   try {

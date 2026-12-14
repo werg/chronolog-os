@@ -16,9 +16,9 @@ import { quickSettlement } from './helpers.mjs'
 test('Core signs exact preset locks, mirrors shared nodes once and checks trust and revocation', { timeout: 90000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'core' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
+  const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity,
-    domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'] }],
+    domains: [{ domain: 'registry', isDefaultDomain: true, topics: ['packages'] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   t.after(() => app.close())

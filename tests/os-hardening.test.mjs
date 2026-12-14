@@ -16,9 +16,9 @@ import { quickSettlement } from './helpers.mjs'
 async function openSession(t, { topics = ['os/dev', 'vfs', 'db', 'source', 'procs'] } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
+  const genesis = await createLog(host, { finality: quickSettlement(host),
     creator,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics }],
+    domains: [{ domain: 'os', isDefaultDomain: true, topics }],
   })
   const app = await LogApplicationSession.open({
     genesis,
@@ -488,9 +488,9 @@ test('anonymous participants get friendly anon word-list names by default and ca
 test('per-log derivation_deciders excludes anonymous guests by default and allows opt-in for public OS demos', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
+  const genesis = await createLog(host, { finality: quickSettlement(host),
     creator,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/demo', 'vfs'] }],
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/demo', 'vfs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis,

@@ -123,8 +123,11 @@ test('the inittab lists every module once, sorted, before the upstream entries',
 
 const sideFixture = new Uint8Array(readFileSync(new URL('./nix-autoport-fixtures/pyext-side.so', import.meta.url)))
 
-/** A minimal module with a dylink.0 section, one function import and a `__wasm_call_ctors` export. */
-function sideModuleImporting(module, name, { ctors = true, tag = false } = {}) {
+/**
+ * A minimal module with a dylink.0 section, one function import and a `__wasm_call_ctors` export;
+ * with `define`, it also exports a function under the imported name.
+ */
+function sideModuleImporting(module, name, { ctors = true, tag = false, define = false } = {}) {
   const str = t => [t.length, ...Buffer.from(t)]
   const section = (id, body) => [id, body.length, ...body]
   const dylink = [...str('dylink.0'), 1, 4, 0, 0, 0, 0]
@@ -132,7 +135,8 @@ function sideModuleImporting(module, name, { ctors = true, tag = false } = {}) {
   const imports = [1, ...str(module), ...str(name), 0, 0]
   return new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...section(0, dylink), ...section(1, types), ...section(2, imports),
     ...section(3, [1, 0]), ...(tag ? section(13, [1, 0, 0]) : []),
-    ...(ctors ? section(7, [1, ...str('__wasm_call_ctors'), 0, 1]) : []), ...section(10, [1, 2, 0, 0x0b])])
+    ...section(7, [Number(ctors) + Number(define), ...(ctors ? [...str('__wasm_call_ctors'), 0, 1] : []),
+      ...(define ? [...str(name), 0, 1] : [])]), ...section(10, [1, 2, 0, 0x0b])])
 }
 
 test('a side module states what it imports from the interpreter, and its exception profile', () => {
@@ -204,4 +208,15 @@ test('a side module calls the host dl calls directly; it may not take their addr
   assert.throws(() => sideModuleInfo(sideModuleImporting('GOT.func', 'dlsym'), { name: 'tk' }), /WHEEL_DL_ADDRESS:tk:dlsym/u)
   assert.throws(() => sideModuleInfo(sideModuleImporting('env', '__chronolog_fuel'), { name: 'x' }), /WHEEL_HOST_NAME:x:env.__chronolog_fuel/u)
   assert.throws(() => sideModuleInfo(sideModuleImporting('env', 'asyncify_start_unwind'), { name: 'x' }), /WHEEL_HOST_NAME/u)
+})
+
+test('a GOT entry for a symbol the module defines resolves to the module itself; an env function import does not', () => {
+  // A vtable, typeinfo or address-taken function the module defines: no other module has to provide it.
+  assert.deepEqual(sideModuleInfo(sideModuleImporting('GOT.mem', '_ZTVN8pybind1110cast_errorE', { define: true })).needs, [])
+  assert.deepEqual(sideModuleInfo(sideModuleImporting('GOT.func', 'TT_RunIns', { define: true })).needs, [])
+  assert.deepEqual(sideModuleInfo(sideModuleImporting('GOT.mem', '_ZTIFvvE')).needs, ['_ZTIFvvE'])
+  // A weak function the module defines and also imports binds only to a module instantiated earlier.
+  const weak = sideModuleInfo(sideModuleImporting('env', '_ZN8pybind1117error_already_setD0Ev', { define: true }))
+  assert.deepEqual(weak.needs, ['_ZN8pybind1117error_already_setD0Ev'])
+  assert.deepEqual(unresolved([{ file: 'c.whl', needs: weak.needs }], []), { 'c.whl': weak.needs })
 })

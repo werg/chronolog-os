@@ -60,9 +60,9 @@ test('a locked CPython command reads CSV and commits JSON to the signed drive', 
 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'dev' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
+  const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,

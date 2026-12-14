@@ -18,8 +18,8 @@ const bundle = readFileSync(new URL('fixtures/zk/pipeline.reference.bundle.json'
 test('zk verify in the shell answers on every replica holding the verifier and on no other', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'owner' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
-    creator: identity, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
+  const genesis = await createLog(host, { finality: quickSettlement(host),
+    creator: identity, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const open = async (who, derive) => {
     const app = await LogApplicationSession.open({ genesis, identity: who, host, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false, derive })

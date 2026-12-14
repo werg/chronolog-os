@@ -149,8 +149,8 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
   const bob = createLogIdentity({ accountId: 'bob' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host), creator: alice,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs'] }] })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
   const open = (identity, { via = host, store = new MemoryBytesStore(), derive = DESKTOP } = {}) => LogApplicationSession.open({
     genesis, identity, host: via, store, syncIntervalMs: 0, builtins: osBuiltins(), derive })

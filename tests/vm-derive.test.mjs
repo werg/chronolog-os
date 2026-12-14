@@ -44,7 +44,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     // The log: a drive and a machine in one domain
     const { host } = await createOsTestSession()
     const alice = createLogIdentity({ accountId: 'alice' })
-    const genesis = await createLog(host, { settlement: quickSettlement(host), creator: alice, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'db', 'vm/dev'] }] })
+    const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'db', 'vm/dev'] }] })
     const session = async (identity, policy, attest = false) => {
       const { sandbox: sb, counter } = countingSandbox(sandbox)
       const s = new LogSession({ logId: genesis.logId, identity, host, domains: genesis.domains, modules: { cas, sandbox: sb, derive: { policy, attest } } })
@@ -315,7 +315,7 @@ test('createMachine: a second machine with a boot key this device booted starts 
   })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host), creator: alice, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'vm/a', 'vm/b'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'vm/a', 'vm/b'] }] })
   const app = await LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0, sandbox: counted, derive: { policy: { mode: 'execute' }, attest: true } })
   try {
     await app.sync()

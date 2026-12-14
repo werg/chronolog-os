@@ -161,7 +161,7 @@ test('a session opened after the Node host API loads runs the shell on the nativ
     const shellJet = () => k.getDefaultJetRegistry()?.list().find(jet => jet.programHash === hash) ?? null
     const host = new LogService({ identity: createLogIdentity(), store: new k.MemoryBytesStore() })
     const identity = createLogIdentity({ accountId: 'alice' })
-    const genesis = await createLog(host, { creator: identity, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'os/off'] }] })
+    const genesis = await createLog(host, { creator: identity, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'os/off'] }] })
     const out = {}
     for (const [name, jetRegistry] of [['dev', undefined], ['off', null]]) {
       const app = await LogApplicationSession.open({ genesis, identity, host, store: new k.MemoryBytesStore(), syncIntervalMs: 0,

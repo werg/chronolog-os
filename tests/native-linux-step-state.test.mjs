@@ -60,8 +60,8 @@ test('Linux checkpoint admission rejects missing links, wrong machine, expanded 
 test('signed Linux runTo prefixes replay independently from boot under the current continuation profile', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity(), domain = 'os', topic = 'linux'
-  const { logId, domains } = await createLog(host, { settlement: quickSettlement(host), creator: identity,
-    domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic] }] })
+  const { logId, domains } = await createLog(host, { finality: quickSettlement(host), creator: identity,
+    domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
   const install = cas => bindLinuxPrefix(cas, { logId, topic, initial: '{"step":0}', epochNs: 0n,
     quantumFuel: 17, maxSteps: 3, limits: { maxFuel: 1000, maxMemoryBytes: page }, refs: {},
     advance({ text }, sequence) {

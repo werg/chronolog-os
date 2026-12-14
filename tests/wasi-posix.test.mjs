@@ -97,8 +97,8 @@ async function terminalLog(t) {
   const alice = createLogIdentity({ accountId: 'alice-posix' })
   const store = new MemoryBytesStore()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
-    creator: alice, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['procs'] }],
+  const genesis = await createLog(host, { finality: quickSettlement(host),
+    creator: alice, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['procs'] }],
   })
   const open = async () => {
     const app = await LogApplicationSession.open({
