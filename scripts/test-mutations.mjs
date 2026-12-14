@@ -49,6 +49,10 @@ const sites = [
     'packages/wasm-os/src/install-built.mjs', [
       ["(!stat.pageRoot && typeof stat.ref !== 'string')", '!stat.pageRoot', 'a module stored by reference must install'],
     ]],
+  ['tests/install-built.test.mjs', 'install-built admits standardized exceptions only with an explicit OS profile and private tags',
+    'packages/wasm-os/src/install-built.mjs', [
+      ['exceptions === WASI_PROC_V3_EXCEPTIONS_V1 ? lowerWasmExceptions(bytes) : bytes', 'lowerWasmExceptions(bytes)', 'only the exceptions profile lowers a module before the check'],
+    ]],
   ['tests/shell-large-files.test.mjs', 'shell commands write and read 300 KB and 5 MB files, the same on every replica', 'packages/wasm-os/src/drive-read.mjs', [
     ["  if (!res || res.pageRoot || typeof res.ref !== 'string' || !REF.test(res.ref)) return res\n",
       "  if (!res || res.pageRoot || typeof res.ref !== 'string' || !REF.test(res.ref) || true) return res\n",
