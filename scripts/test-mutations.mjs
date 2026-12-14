@@ -314,6 +314,15 @@ const sites = [
   ['tests/vm-drive-owners.test.mjs', 'drive users: the share answers one user at a time, and a run depends only on those it looked up', 'packages/vm/src/machine-host/server.mjs', [
     ['${SHARED_GID}::/home/${u.user}', '${SHARED_GID}:,chronolog=${u.principal}:/home/${u.user}', "no user can read another user's account id"],
   ]],
+  ['tests/desktop-chess.test.mjs', 'of two moves made on one position exactly one joins the game; the other is kept for a fork',
+    'scripts/desktop-apps/chess-game.mjs', [
+      ['movesIn(actions) ? position !== view(state).position : position !== null', 'false',
+        'a move made from another position is refused'],
+    ]],
+  ['tests/desktop-chess.test.mjs', 'an engine move replays only when the same search finds the same move',
+    'scripts/desktop-apps/chess-game.mjs', [
+      ['if (found !== action.uci) {', 'if (false) {', 'an engine move the search does not reproduce is refused'],
+    ]],
   ['tests/emport.test.mjs', 'rejected checkpoints, events and traps leave a recoverable instance', emport, [
     ["if (meta?.build !== build) fail('the checkpoint belongs to a different build')", '', 'a checkpoint from another build is refused'],
     ['if (broken && !recovering) fail(', 'if (false) fail(', 'a failed frame stops the instance'],
@@ -332,7 +341,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
+    'tests/helpers.mjs', 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 136,
+  expected: 138,
 })

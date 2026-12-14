@@ -23,6 +23,12 @@ jobs:
       - run: node scripts/check-wasm-os-package.mjs
       - run: npm run check:wasm-apps
       - run: node scripts/test-strict.mjs --group portable
+      - name: Re-run engine moves with the pinned Stockfish build the Desktop Chess app ships
+        env:
+          CHESS_UPSTREAM_DIR: ${{ runner.temp }}/chess-upstream
+        run: |
+          node scripts/desktop-apps/chess.mjs fetch
+          node scripts/test-strict.mjs --group chess-engine
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'

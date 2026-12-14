@@ -12,7 +12,7 @@ export const groups = {
   portable: [
     'packages/wasm-apps/tests/filter.test.mjs',
     ...tests(
-      'desktop-apps', 'emport', 'desktop-excalidraw', 'atomic-rollback', 'commutation', 'core-channel', 'core-npm', 'env-and-packages', 'env-cli',
+      'desktop-apps', 'emport', 'desktop-chess', 'desktop-excalidraw', 'atomic-rollback', 'commutation', 'core-channel', 'core-npm', 'env-and-packages', 'env-cli',
       'env-convergence', 'env-npm', 'env-proc-driver', 'env-publish', 'http-policy',
       'http', 'install-built', 'interaction', 'interactive-apps', 'life-engine', 'linux-search',
       'linux-shell', 'linux-sqlite', 'linux-tree-sitter', 'linux-wat', 'machine-drive-reads',
@@ -31,6 +31,7 @@ export const groups = {
     'vm-topic-access', 'riscv-checkpoint-parity'),
   linux: tests('machine-host-sandbox', 'nix-autoport-rv64', 'riscv-jet-parity', 'vm-derive', 'vm-git-source'),
   jet: tests('wasi-jet'),
+  'chess-engine': tests('desktop-chess-engine'),
   python: tests('cpython'),
   'core-python': tests('core-oci', 'core-python'),
   specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],
