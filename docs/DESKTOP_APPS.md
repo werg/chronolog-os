@@ -60,7 +60,7 @@ The light and dark switch in **Settings** follows system appearance until you ch
 
 **Terminal** opens a shell. With **New windows** set to **Shared**, it opens a shared shell. Run `ls` in one browser and `pwd` in another. Each submitted command records its working directory and output with the drive update. Peers display the retained transcript without running the command again. Drafts stay on the device. Each stream retains up to 64 entries with a character budget, and each output channel is clipped after 4,096 characters.
 
-Type `python` for a prompt. Try `6 * 7`. Each submission starts a fresh interpreter. To keep variables across lines, enter `.block`, type the script and enter `.run`. Use `.cancel` to discard the draft or `.exit` to return to the shell. An arbitrary command that reads stdin receives a finite stream.
+Every Desktop has the commands converted from nixpkgs under `/pkg`, among them `nano`, `less`, `lua`, `sqlite3`, `bc`, `gawk`, `sed`, `diff` and `xz`. Programs that use the terminal run in it as foreground jobs. Type `nano notes.txt` or `sqlite3`: the program takes over the window, your keys go to it, and the prompt returns with its exit status when it ends. **Back to shell** leaves it running, and `fg` returns to it. In a shared terminal everyone sees the same screen, every batch of keys is one operation of the shared process, and the process window's history can rewind it or fork it while it waits for input. `less`, `lua` and `gawk` use Wasm exceptions, which processes cannot suspend yet, so they run as ordinary commands: they read a finite input. `python` runs a script or `-c` code as an ordinary command until the resident CPython process lands.
 
 ### Puzzles and Fifteen
 

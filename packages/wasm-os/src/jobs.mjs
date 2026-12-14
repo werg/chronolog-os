@@ -4,13 +4,8 @@
 // caller's account environment, and stages the spawn; `<procs> applyFrom os/<name>` applies it in
 // the same fact. From then on the process is an ordinary proc-tree process: keystrokes are stdin
 // deliveries, the terminal size is `resize`, and it may be forked while it waits.
-import {
-  putWasiProcV3Descriptor,
-  putWasmContinuationProgram,
-  WASI_PROC_V3_DESCRIPTOR_FORMAT,
-  WASI_PROC_V3_PROFILE,
-} from '@chronolog/peer-session/kernel'
-import { osTopic } from './os-browser.mjs'
+// No static imports: a terminal page loads `foregroundArgv` alone.
+const kernel = () => import('@chronolog/peer-session/kernel')
 
 export const JOBS_FORMAT = 'chronolog-os-jobs/v1'
 /** The ceiling of one job input: what `exec` budgets when neither the OS nor the job sets one. */
@@ -58,6 +53,7 @@ export function foregroundArgv(line) {
 
 /** Store a compiled job program and its `wasi-proc-v3` descriptor; returns the descriptor ref. */
 export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL } = {}) {
+  const { putWasiProcV3Descriptor, putWasmContinuationProgram, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE } = await kernel()
   const programRef = await putWasmContinuationProgram(cas, program, 'public')
   return putWasiProcV3Descriptor(cas, {
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
@@ -99,7 +95,7 @@ export async function execOnOs(app, {
   name, argv, pid, tty, cwd = null, env = null, permissions, procs = 'procs', domain = 'os',
   operationId = `os.exec.${globalThis.crypto.randomUUID()}`, attest = true,
 }) {
-  const topic = osTopic(name)
+  const topic = `os/${name}`
   const input = {
     command: { argv: argv.map(String), ...(cwd !== null ? { cwd } : {}), ...(env !== null ? { env } : {}) },
     pid, tty: { cols: tty.cols, rows: tty.rows }, ...(permissions ? { permissions } : {}),
