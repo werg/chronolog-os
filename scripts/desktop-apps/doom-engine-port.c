@@ -19,6 +19,8 @@ extern void D_Display(void);
 
 static ticcmd_t commands[MAXPLAYERS];
 static int32_t player_data[10];
+/* Read by the patched D_ConnectNetGame: seats 0 .. chronolog_seats - 1 play. */
+int chronolog_seats = 2;
 
 void DG_Init(void) {}
 void DG_SleepMs(uint32_t ms) { (void)ms; }
@@ -49,27 +51,35 @@ static void draw(int seat)
     displayplayer = 0;
 }
 
-int chronolog_start(int episode, int map, int skill, int seat)
+int chronolog_start(int episode, int map, int skill, int seat, int seats)
 {
     static char map_arg[12], skill_arg[12];
     static char *argv[] = { "freedoom", "-iwad", "/freedoom2.wad", "-warp", map_arg,
         "-skill", skill_arg, "-nosound", "-nomusic", "-noendoom", "-config", "/chronolog.cfg" };
     (void)episode;
+    if (seats < 2 || seats > MAXPLAYERS || seat < 0 || seat >= seats) return 0;
+    chronolog_seats = seats;
     snprintf(map_arg, sizeof(map_arg), "%d", map);
     snprintf(skill_arg, sizeof(skill_arg), "%d", skill);
     doomgeneric_Create(sizeof(argv) / sizeof(argv[0]), argv);
-    if (!players[0].mo || !players[1].mo) return 0;
+    for (int i = 0; i < seats; i++) if (!players[i].mo) return 0;
     draw(seat);
     return 1;
 }
 
-int chronolog_tick(int f0, int s0, int a0, int b0, int f1, int s1, int a1, int b1, int seat)
+/* One command per seat: forward, side, turn and buttons, four values each.
+   Seats beyond chronolog_seats are not in the game and get empty commands. */
+int chronolog_tick(int f0, int s0, int a0, int b0, int f1, int s1, int a1, int b1,
+                   int f2, int s2, int a2, int b2, int f3, int s3, int a3, int b3, int seat)
 {
     const int slot = gametic % BACKUPTICS;
-    commands[0] = (ticcmd_t){.forwardmove=f0, .sidemove=s0, .angleturn=a0, .buttons=b0,
-        .consistancy=consistancy[0][slot]};
-    commands[1] = (ticcmd_t){.forwardmove=f1, .sidemove=s1, .angleturn=a1, .buttons=b1,
-        .consistancy=consistancy[1][slot]};
+    const int input[MAXPLAYERS][4] = {{f0, s0, a0, b0}, {f1, s1, a1, b1}, {f2, s2, a2, b2}, {f3, s3, a3, b3}};
+    for (int i = 0; i < MAXPLAYERS; i++) {
+        commands[i] = i < chronolog_seats
+            ? (ticcmd_t){.forwardmove=input[i][0], .sidemove=input[i][1], .angleturn=input[i][2],
+                .buttons=input[i][3], .consistancy=consistancy[i][slot]}
+            : (ticcmd_t){0};
+    }
     netcmds = commands;
     M_Ticker();
     G_Ticker();

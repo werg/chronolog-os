@@ -48,8 +48,11 @@ function command(input) {
   return [forward, side, turn, buttons]
 }
 
-export async function createEngine({ wad, seat = 0, episode = 1, map = 1, skill = 2 } = {}) {
-  validInteger(seat, 0, 1, 'seat')
+// seats marines (2 to 4) play co-op from the map's player starts. seat picks
+// whose view frame() shows; the simulation is the same for every seat.
+export async function createEngine({ wad, seat = 0, seats = 2, episode = 1, map = 1, skill = 2 } = {}) {
+  validInteger(seats, 2, 4, 'seats')
+  validInteger(seat, 0, seats - 1, 'seat')
   validInteger(episode, 1, 1, 'episode')
   validInteger(map, 1, 32, 'map')
   validInteger(skill, 1, 5, 'skill')
@@ -62,7 +65,7 @@ export async function createEngine({ wad, seat = 0, episode = 1, map = 1, skill 
   const capture = emscriptenCapture({ ...doomWasm, frameMs: 1000 / ticRate, record: false })
   const runtime = await capture.start(createDoomModule, { print() {}, printErr() {} })
   capture.input('/freedoom2.wad', wad, wadDigest)
-  if (!runtime._chronolog_start(episode, map, skill, seat)) throw new Error('The map is missing one of its cooperative starts')
+  if (!runtime._chronolog_start(episode, map, skill, seat, seats)) throw new Error(`The map is missing one of its ${seats} cooperative starts`)
   let tic = 0
   function player(seatNumber) {
     const offset = runtime._chronolog_player(seatNumber) / 4
@@ -73,19 +76,20 @@ export async function createEngine({ wad, seat = 0, episode = 1, map = 1, skill 
     get tic() { return tic },
     width, height, ticRate,
     tick({ inputs, render = true } = {}) {
-      if (!Array.isArray(inputs) || inputs.length !== 2) throw new TypeError('Each tic needs two inputs')
-      const first = command(inputs[0]), second = command(inputs[1])
-      tic = capture.frame([], () => runtime._chronolog_tick(...first, ...second, render ? seat : -1))
+      if (!Array.isArray(inputs) || inputs.length !== seats) throw new TypeError(`Each tic needs ${seats} inputs`)
+      const commands = Array.from({ length: 4 }, (_, i) => i < seats ? command(inputs[i]) : [0, 0, 0, 0]).flat()
+      tic = capture.frame([], () => runtime._chronolog_tick(...commands, render ? seat : -1))
       return tic
     },
     // The whole engine between tics: linear memory, globals and open WAD
     // descriptor. The WAD itself is referenced by its SHA-256 digest.
-    save() { return capture.save({ tic }) },
+    save() { return capture.save({ tic, seats }) },
     // Restores a save from any seat with the same WAD. The frame shows the
     // saved view until the next rendered tic.
     restore(bytes) {
       tic = capture.restore(bytes, app => {
         if (!Number.isSafeInteger(app?.tic) || app.tic < 0) throw new Error('Invalid Freedoom checkpoint tic')
+        if (app.seats !== seats) throw new Error(`The checkpoint has ${app.seats} seats, this engine ${seats}`)
       }).tic
       return tic
     },
@@ -97,6 +101,7 @@ export async function createEngine({ wad, seat = 0, episode = 1, map = 1, skill 
     stateDigest() {
       return BigInt.asUintN(64, runtime._chronolog_digest()).toString(16).padStart(16, '0')
     },
-    players() { return [player(0), player(1)] },
+    get seats() { return seats },
+    players() { return Array.from({ length: seats }, (_, i) => player(i)) },
   }
 }

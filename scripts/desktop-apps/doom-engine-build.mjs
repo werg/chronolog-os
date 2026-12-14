@@ -34,7 +34,8 @@ async function patch(source) {
   const net = join(source, 'd_net.c')
   text = await readFile(net, 'utf8')
   text = once(text, '    LoadGameSettings(&settings);',
-    '    LoadGameSettings(&settings);\n    netgame = true;\n    playeringame[0] = playeringame[1] = true;')
+    '    LoadGameSettings(&settings);\n    netgame = true;\n' +
+    '    { extern int chronolog_seats; for (int i = 0; i < MAXPLAYERS; ++i) playeringame[i] = i < chronolog_seats; }')
   await writeFile(net, text)
 
   const save = join(source, 'p_saveg.c')

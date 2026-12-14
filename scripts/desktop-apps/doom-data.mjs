@@ -51,7 +51,7 @@ function inspectWad(wad) {
   const playerStarts = []
   for (let cursor = offset; cursor < offset + length; cursor += 10) {
     const player = wad.readUInt16LE(cursor + 6)
-    if (player === 1 || player === 2) {
+    if (player >= 1 && player <= 4) {
       playerStarts.push({
         player,
         x: wad.readInt16LE(cursor),
@@ -61,9 +61,9 @@ function inspectWad(wad) {
       })
     }
   }
-  if (playerStarts.length !== 2 || ![1, 2].every(player =>
+  if (playerStarts.length !== 4 || ![1, 2, 3, 4].every(player =>
     playerStarts.some(start => start.player === player && (start.flags & 7) === 7 && !(start.flags & 64)))) {
-    throw new Error('Freedoom MAP01 must have both cooperative player starts')
+    throw new Error('Freedoom MAP01 must have all four cooperative player starts')
   }
   return { map: 'MAP01', playerStarts }
 }
