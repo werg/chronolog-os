@@ -16,7 +16,7 @@ For shared machines whose writers trust each other, set `derive: 'submitters'` i
 
 ## Metered builds
 
-Open **Packages → Wasm Build Studio**. WAT needs `/pkg/wasm-tools`. C also needs `/pkg/wcc` and its libc archive installed on the room. A local artifact directory can supply those files to provisioning. The OS shipping inventory currently omits wcc.
+Build from code with `compileAppInSandbox` in `@tendriller/kit/helpers/wasm-builder`, then install the result with `publishCompiledRoomApp`. The Desktop has no build window. WAT needs `/pkg/wasm-tools`. C also needs `/pkg/wcc` and its libc archive installed on the room. A local artifact directory can supply those files to provisioning. The OS shipping inventory currently omits wcc.
 
 The kit hashes a canonical `tendriller/build-recipe/v2` and uses `/shared/builds/<digest>/` for outputs. A single intent runs the compiler and validator, applies the drive changes and records the result. The reducer reconstructs the exact command and checks installed package references, operation, status, source SHA-256, output SHA-256 and metered usage. A rejected consumer rolls back the OS result and the drive update. Callers retry an interrupted submission with the same operation ID.
 
@@ -30,7 +30,7 @@ The Node agent and portable page builder also support the [Wasmtime jet](../pack
 
 ## Installing Dependencies (`npm`, `pip`, and `cargo`)
 
-All three package managers work directly in any **Terminal** window or inside **Packages & Build Studio** and commit into the shared CAS VFS so every peer, browser tab, agent, and O(1) process fork inherits them immediately without re-downloading.
+All three package managers work directly in any **Terminal** window and commit into the shared CAS VFS so every peer, browser tab, agent, and O(1) process fork inherits them immediately without re-downloading.
 
 ### JavaScript / TypeScript (`npm`)
 ```sh
