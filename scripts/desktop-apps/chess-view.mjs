@@ -8,6 +8,7 @@ import { PromotionDialog, PROMOTION_DIALOG_RESULT_TYPE } from 'cm-chessboard/src
 import { canonicalText } from 'chronolog-format-lens'
 import { chessLens } from 'chronolog-chess-lens'
 import * as chess from './chess-game.mjs'
+import { boardText, findMove, moveText, plyColor } from './chess-text.mjs'
 
 // The shared checkpoint is the chess lens document; PGN is the export.
 const documentText = game => canonicalText(chessLens.document(chess.gameDocument(game)))
@@ -191,6 +192,21 @@ function moveInput(event) {
 }
 board.enableMoveInput(moveInput)
 
+// Keyboard and screen-reader play: type a move in algebraic notation (e4, Nf3, O-O, e7e8q)
+$('#move-entry').addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return
+  event.preventDefault()
+  const { game } = chess.view(state)
+  const turn = game.turn()
+  if (thinking) return say('Stockfish is thinking.')
+  if (game.isGameOver()) return say('The game is over. Start a new game or fork an earlier move.')
+  if (engineOwns(turn)) return say(`Stockfish plays ${turn === 'w' ? 'White' : 'Black'}. Press Engine move, or change the players.`)
+  const move = findMove(game.moves({ verbose: true }), event.target.value)
+  if (!move) return say(`Not a legal move here: ${event.target.value.trim() || 'nothing typed'}.`)
+  event.target.value = ''
+  local({ type: 'move', uci: move.lan })
+})
+
 function verificationText(entry, move) {
   const params = `${chess.ENGINE.name} · ${number(move.engine.nodes)} nodes · ${move.engine.hash} MB hash · 1 thread`
   if (move.engine.build !== chess.engineBuild) return ['other', 'Recorded by another engine build. ' + params]
@@ -214,6 +230,7 @@ function status(game) {
   return `${side} to move${game.inCheck() ? ' · check' : ''}`
 }
 
+let spokenMoves = -1
 function render(animate = false) {
   const { game, ids, fen } = chess.view(state)
   void board.setPosition(fen, animate)
@@ -226,6 +243,12 @@ function render(animate = false) {
     if (king) board.addMarker(MARKER_TYPE.circleDanger, king)
   }
   $('#status').textContent = notice || status(game)
+  // In words for screen readers: the board on request, the last move once when it is made
+  $('#board-text').textContent = boardText(fen)
+  if (state.moves.length !== spokenMoves) {
+    spokenMoves = state.moves.length
+    $('#last-move').textContent = last ? moveText(last, plyColor(state.start.split(' ')[1], state.moves.length - 1)) : ''
+  }
   $('#status').classList.toggle('notice', !!notice)
   document.body.classList.toggle('thinking', thinking)
   $('#white-player').value = engineOwns('w') ? 'engine' : 'human'
