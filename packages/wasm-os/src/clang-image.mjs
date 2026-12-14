@@ -10,26 +10,18 @@
 // Neither program uses Wasm exceptions, so both run in an OS without the wasm-eh-v1 profile. A C++
 // program they build does use them, and runs where the profile is on (or as a job, which lowers them).
 import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { toolLimits } from './wasi-package.mjs'
 
 export const CLANG_IMAGE_FORMAT = 'chronolog-os-clang-image/v1'
 // The driver compiles C++ as c++, g++ or clang++ (or with --driver-mode=g++).
 export const CC_COMMANDS = Object.freeze(['cc', 'gcc', 'clang', 'c++', 'g++', 'clang++', 'ld'])
 export const LLVM_COMMANDS = Object.freeze(['llvm', 'wasm-ld', 'ar', 'ranlib', 'nm', 'objdump', 'objcopy', 'strip', 'size', 'readelf'])
-// What a run that compiles may use, above an ordinary command's 64 MiB and 0.5 G fuel: a C++
-// compile with iostream takes about 6 G fuel, an -O2 compile of a 2,000-line C file 5 G, and Clang
-// grows its memory to about 40 MiB on those (more on larger sources). The index (clang.json)
-// records them as `limits`; the OS gives them to a run that names one of the commands.
+// What a compile may use, far above an ordinary command's 64 MiB: a C++ compile with iostream
+// takes about 6 G fuel, an -O2 compile of a 2,000-line C file 5 G, and Clang grows its memory to
+// about 40 MiB on those (more on larger sources). The index (clang.json) records them as `limits`,
+// and both packages carry them (`tool.limits`), so every run of cc, of the llvm tools it starts and
+// of cc started by make or pip gets them, within the OS descriptor's caps.
 export const CLANG_LIMITS = Object.freeze({ maxFuel: 20_000_000_000, maxMemoryBytes: 256 * 1024 * 1024 })
-
-/** `{ command: { maxFuel, maxMemoryBytes } }` for every command of the image, from its index. */
-export function clangImageLimits(index) {
-  const { maxFuel, maxMemoryBytes, ...rest } = index?.limits ?? {}
-  if (index?.format !== CLANG_IMAGE_FORMAT || Object.keys(rest).length > 0 || !Number.isSafeInteger(maxFuel) || maxFuel < 1 ||
-      !Number.isSafeInteger(maxMemoryBytes) || maxMemoryBytes < 65536 || maxMemoryBytes % 65536) {
-    throw new Error('CLANG_IMAGE_LIMITS_INVALID')
-  }
-  return Object.fromEntries([...CC_COMMANDS, ...LLVM_COMMANDS].map(command => [command, { maxFuel, maxMemoryBytes }]))
-}
 
 /**
  * Store the toolchain in `cas` and return `{ command: pkgRef }` for CC_COMMANDS and LLVM_COMMANDS.
@@ -39,6 +31,12 @@ export async function clangImagePackages(cas, { index, readFile } = {}) {
   if (index?.format !== CLANG_IMAGE_FORMAT || typeof index.dir !== 'string' || typeof index.files !== 'object' ||
       !index.files['bin/cc.wasm'] || !index.files['bin/llvm.wasm']) {
     throw new Error('CLANG_IMAGE_INDEX_INVALID')
+  }
+  let limits
+  try {
+    limits = toolLimits(index.limits)
+  } catch {
+    throw new Error('CLANG_IMAGE_LIMITS_INVALID')
   }
   const read = async path => {
     const bytes = await readFile(`${index.dir}/${path}`)
@@ -55,7 +53,7 @@ export async function clangImagePackages(cas, { index, readFile } = {}) {
       name, version, runtime: 'wasi-proc-v3',
       fileRefs: { [entry]: casRef(hash) },
       wasm: { entry, abi: 'wasi-proc-v3' },
-      tool: { bin: Object.fromEntries(commands.map(command => [command, entry])), ...tool },
+      tool: { bin: Object.fromEntries(commands.map(command => [command, entry])), ...tool, limits },
     }, 'public')).ref
     return Object.fromEntries(commands.map(command => [command, ref]))
   }

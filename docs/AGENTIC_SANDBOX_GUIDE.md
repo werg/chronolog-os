@@ -227,12 +227,14 @@ start. To supply a cached interpreter, add
 `--cpython-zip ./python.zip`. For just the standard library use
 `"python3": "cpython:3.13.17"` under `packages`.
 
-The optional `--precompile` needs CPython 3.13 on the build host. Even
-with bytecode, large imports can exceed the default 500 million fuel
-budget. The combined guest test runs with an explicit 18 billion ceiling.
-An operator can set that limit when creating a dedicated OS with
+The optional `--precompile` needs CPython 3.13 on the build host. An OS
+gives a run up to 40 billion fuel and 1 GiB of memory by default. Each
+program runs within its package's own limits (`tool.limits`): the image's
+CPython 32 billion fuel and 512 MiB, the C compiler 20 billion and
+256 MiB, and the shell and the other image commands 64 MiB. An operator can
+lower the OS's caps when creating a dedicated OS with
 `createOs(app, { name: 'python', maxFuel: 18_000_000_000 })`. A manifest
-may further lower it. Review resource limits per workload.
+may further lower them. Review resource limits per workload.
 
 ```sh
 CPYTHON_WASI_ZIP=./python.zip CHRONOLOG_PYTHON_LIBS=1 CPYTHON_PRECOMPILE=1 node --test tests/cpython.test.mjs

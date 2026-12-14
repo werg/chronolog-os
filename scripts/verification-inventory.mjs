@@ -23,7 +23,7 @@ export const groups = {
       'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
       'zk-processes',
       'zk-shell',
-      'shell-large-files', 'execd', 'notebook-kernel', 'foreground-jobs', 'python-os-image', 'program-limits', 'os-upgrade', 'lazy-replicas',
+      'shell-large-files', 'execd', 'notebook-kernel', 'foreground-jobs', 'python-os-image', 'manifest-limits', 'os-upgrade', 'lazy-replicas',
       'dlopen-jobs', 'exception-jobs',
     ),
   ],
