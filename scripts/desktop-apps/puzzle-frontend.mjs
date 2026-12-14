@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { mountHistory } from './history.mjs'
 import { puzzleCheckpoint } from './puzzle-checkpoint.mjs'
 import { puzzleTrace } from './puzzle-trace.mjs'
+import { classifyModule, formatReport } from './emport/classify.mjs'
 import { exposeWasmGlobals, wasmCheckpoint } from './emport/wasm.mjs'
 
 function replaceOnce(source, marker, replacement) {
@@ -256,8 +257,16 @@ export async function patchPuzzleFrontend(source) {
   ])
 }
 
+// The puzzle adapter saves what the frontend's js_* library touches. Any
+// other import must be one the capture knows, or the build stops.
+const puzzleFrontend = { name: 'puzzle-frontend', keep: [[/^js_/, 'Puzzle frontend: the adapter saves canvases, timer and controls']] }
+
 export function embedPuzzleExecutable(js, wasm) {
   const { binary, globals } = exposeWasmGlobals(wasm)
+  const report = classifyModule({ wasm: binary, glue: js, adapters: [puzzleFrontend] })
+  if (report.blockers.length || report.guarded.length) {
+    throw new Error(`Unclassified puzzle imports\n${formatReport(report)}`)
+  }
   const build = createHash('sha256').update(binary).update(js).digest('hex')
   const runtime = `var wasmBinary = Uint8Array.from(atob('${binary.toString('base64')}'), byte => byte.charCodeAt(0));\n` +
     `puzzleBuild = '${build}'; puzzleGlobalDescriptors = ${JSON.stringify(globals)};`
