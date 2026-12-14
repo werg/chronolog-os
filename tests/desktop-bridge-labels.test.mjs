@@ -1,21 +1,25 @@
 // SPDX-License-Identifier: MIT
 // App documents in Desktop frames label themselves through the bridge (scripts/desktop-apps/bridge.mjs):
-// a language, a title, a main landmark, and the title sent to the Desktop to name the frame.
+// a language, a title, a main landmark, and the title sent to the Desktop to name the frame; apps
+// speak through chronologDesktop.announce, and the puzzles say each change once (puzzle-trace.mjs).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import { installDesktopBridge } from '../scripts/desktop-apps/bridge.mjs'
+import { puzzleTrace } from '../scripts/desktop-apps/puzzle-trace.mjs'
 
 function element(tagName, attrs = {}, children = []) {
   return { tagName, hidden: false, children, attrs: { ...attrs },
-    getAttribute(k) { return this.attrs[k] ?? null }, setAttribute(k, v) { this.attrs[k] = String(v) } }
+    style: {}, textContent: '',
+    getAttribute(k) { return this.attrs[k] ?? null }, setAttribute(k, v) { this.attrs[k] = String(v) },
+    append(child) { this.children.push(child) } }
 }
 
 // Runs the bridge exactly as the apps embed it (its source text) against a stub document.
-async function run({ name, title = '', lang = null, body = [], main = false }) {
+async function run({ name, title = '', lang = null, body = [], main = false, then = async () => {} }) {
   const root = element('HTML', lang ? { lang } : {})
   const document = { title, readyState: 'complete', documentElement: root, head: null, body: element('BODY', {}, body),
-    querySelector: () => main ? {} : null }
+    querySelector: () => main ? {} : null, createElement: tag => element(tag.toUpperCase()) }
   const said = []
   let port
   const window = { name: JSON.stringify(name), document, MessageChannel, JSON, String, Error, Map, Set, Uint8Array, Promise,
@@ -23,6 +27,7 @@ async function run({ name, title = '', lang = null, body = [], main = false }) {
     parent: { postMessage(message, origin, ports) { port = ports[0] } } }
   window.window = window
   vm.runInNewContext(`(${installDesktopBridge})()`, window)
+  await then(window)
   if (!port) return { said, root, document }
   port.onmessage = ({ data }) => said.push(data)
   await new Promise(resolve => setTimeout(resolve, 20))
@@ -59,4 +64,40 @@ test('outside a Desktop frame the bridge does nothing', async () => {
   assert.equal(root.attrs.lang, undefined)
   assert.equal(board.attrs.role, undefined)
   assert.deepEqual(said, [])
+})
+
+test('announce: a burst of calls is said once, as its last words, in a polite region made in advance', async () => {
+  let region
+  await run({ name: config, body: [element('DIV')], then: async window => {
+    region = window.document.body.children.find(el => el.attrs.role === 'status')
+    assert.equal(region?.attrs['aria-live'], 'polite')
+    window.chronologDesktop.announce('Slide 3 left')
+    window.chronologDesktop.announce('  Slide 4\n up ')
+    window.chronologDesktop.announce('')
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal(region.textContent, '', 'nothing while the burst goes on')
+    await new Promise(resolve => setTimeout(resolve, 500))
+    assert.equal(region.textContent, 'Slide 4 up')
+  } })
+  assert.equal(region.attrs.role, 'status')
+})
+
+test('puzzles say each change once: the move, not a bare key, and the status bar only when it changes', () => {
+  let save = 'STATEPOS:1:1\n', status = 'Moves: 0'
+  const trace = puzzleTrace({ name: 'Net', ready: () => true, read: () => ({ save, text: '' }) })
+  trace.reset()
+  trace.hear(status)
+  save = 'MOVE:2:R1,1\nSTATEPOS:1:2\n'
+  status = 'Moves: 1'
+  assert.equal(trace.commit({ kind: 'pointer', x: 1, y: 1, button: 0 }), true)
+  assert.equal(trace.spoken(status), 'Rotate or lock a tile. Moves: 1')
+  save = 'MOVE:2:R1,1\nMOVE:2:R2,1\nSTATEPOS:1:3\n'
+  trace.commit({ kind: 'key', key: 'ArrowLeft', location: 0, shift: false, ctrl: false })
+  assert.equal(trace.spoken(status), '', 'a bare key with an unchanged status says nothing')
+  save = 'MOVE:2:R1,1\nMOVE:2:R2,1\nMOVE:2:L0,0\nSTATEPOS:1:4\n'
+  trace.commit({ kind: 'key', key: 'Enter', location: 0, shift: false, ctrl: false })
+  assert.equal(trace.spoken('COMPLETED!'), 'COMPLETED!')
+  save = 'MOVE:2:R1,1\nMOVE:2:R2,1\nMOVE:2:L0,0\nSTATEPOS:1:3\n'
+  assert.equal(trace.commit({ kind: 'menu', action: 'undo' }), true)
+  assert.equal(trace.spoken('COMPLETED!'), 'Undo the last move', 'the same status is not news')
 })
