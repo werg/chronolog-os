@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag, putWasiImage } from '@chronolog/peer-session/kernel'
 import { imagePackages, pythonImagePackages } from './preinstalled.mjs'
 import { clangImagePackages } from './clang-image.mjs'
 import { imageJobs } from './jobs.mjs'
@@ -25,8 +25,14 @@ import {
   bindOsVfs,
   claimOsAccount,
   createOsFromBytes,
+  createOsFromImage,
+  fetchNodeAlone,
   installOsHostFromBytes,
+  installOsHostFromImage,
   isOsRunModifying,
+  OS_IMAGE_ROOT_FORMAT,
+  putOsImageRoot,
+  readOsImageRoot,
   osTopic,
   osTopicConfig,
   osTopicState,
@@ -41,6 +47,11 @@ import {
 } from './os-browser.mjs'
 
 export {
+  createOsFromImage,
+  installOsHostFromImage,
+  OS_IMAGE_ROOT_FORMAT,
+  putOsImageRoot,
+  readOsImageRoot,
   OS_SETTLEMENT_WINDOW_MS,
   OWNER_SETTLEMENT,
   osSettlement,
@@ -99,17 +110,18 @@ const cached = (cas, key, load) => {
 /**
  * The preinstalled nixpkgs commands (preinstalled.json of `@chronolog/wasm-os-nixpkgs`), the
  * image's Python (python.json) and its C/C++ toolchain (clang.json), stored in `cas`, as
- * `{ command: pkgRef }`. An OS without its image is an error: install the companion package or
- * pass `packages`.
+ * `{ command: pkgRef }`. An OS without its image is an error: install the companion package, pass
+ * `packages`, or create it from an image root (`createOs({ image })`). `dir` is the image's
+ * directory (PREINSTALLED_DIR).
  */
-export function preinstalledPackages(cas, { exceptions } = {}) {
-  return cached(cas, exceptions === 'wasm-eh-v1' ? 'eh' : 'base', async () => {
-    const indexPath = resolve(PREINSTALLED_DIR, 'preinstalled.json')
-    if (!existsSync(indexPath)) throw new Error('PREINSTALLED_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs')
-    const readFile = async path => new Uint8Array(readFileSync(resolve(PREINSTALLED_DIR, 'artifacts', path)))
+export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
+  return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'eh' : 'base'}:${dir}`, async () => {
+    const indexPath = resolve(dir, 'preinstalled.json')
+    if (!existsSync(indexPath)) throw new Error('PREINSTALLED_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or createOs({ image })')
+    const readFile = async path => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
     const commands = await imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions, readFile })
-    const pythonPath = resolve(PREINSTALLED_DIR, 'python.json')
-    const clangPath = resolve(PREINSTALLED_DIR, 'clang.json')
+    const pythonPath = resolve(dir, 'python.json')
+    const clangPath = resolve(dir, 'clang.json')
     return {
       ...existsSync(clangPath) ? await clangImagePackages(cas, { index: JSON.parse(readFileSync(clangPath, 'utf8')), readFile }) : {},
       ...existsSync(pythonPath) ? await pythonImagePackages(cas, { index: JSON.parse(readFileSync(pythonPath, 'utf8')), exceptions, readFile }) : {},
@@ -118,42 +130,69 @@ export function preinstalledPackages(cas, { exceptions } = {}) {
   })
 }
 
+/** The image's packages as one node (Chronolog's `putWasiImage`): what its descriptors name. */
+export function preinstalledImage(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
+  return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'image-eh' : 'image'}:${dir}`,
+    async () => putWasiImage(cas, await preinstalledPackages(cas, { exceptions, dir })))
+}
+
 /**
  * The job builds of the image's terminal programs (jobs.json, `scripts/build-job-programs.mjs`),
- * stored in `cas`, as `{ command: descriptorRef }`. Each descriptor mounts the same image packages
- * as the OS's one-shot runs. Empty until they are built.
+ * stored in `cas`, as `{ command: descriptorRef }`. Each descriptor names the image
+ * (`preinstalledImage`) that the OS's one-shot runs mount. Empty until they are built.
  */
-export function preinstalledJobs(cas, { exceptions } = {}) {
-  return cached(cas, exceptions === 'wasm-eh-v1' ? 'jobs-eh' : 'jobs', async () => {
-    const indexPath = resolve(PREINSTALLED_DIR, 'jobs.json')
+export function preinstalledJobs(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
+  return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'jobs-eh' : 'jobs'}:${dir}`, async () => {
+    const indexPath = resolve(dir, 'jobs.json')
     if (!existsSync(indexPath)) return {}
-    return imageJobs(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), packages: await preinstalledPackages(cas, { exceptions }),
-      readFile: async path => new Uint8Array(readFileSync(resolve(PREINSTALLED_DIR, path))) })
+    return imageJobs(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), packages: await preinstalledPackages(cas, { exceptions, dir }),
+      image: await preinstalledImage(cas, { exceptions, dir }),
+      readFile: async path => new Uint8Array(readFileSync(resolve(dir, path))) })
+  })
+}
+
+const osSources = () => ({ osTopicSource: readFileSync(OS_TOPIC_PATH, 'utf8'), accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8') })
+
+/**
+ * The OS image root of the preinstalled image (`putOsImageRoot`), stored in `cas`: its packages'
+ * image, the shell, the OS descriptor with the default limits and the job builds. Returns the
+ * root's fields and its `ref`. One root names the whole image: a host keeps one copy of it for all
+ * its pages, and `createOs({ image: ref })` binds an OS from it on a device without the image.
+ * `dir` is the image's directory (PREINSTALLED_DIR).
+ */
+export function osImageRoot(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
+  return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'root-eh' : 'root'}:${dir}`, async () => {
+    const [image, jobs] = await Promise.all([preinstalledImage(cas, { exceptions, dir }), preinstalledJobs(cas, { exceptions, dir })])
+    const host = await installOsHostFromBytes(cas, { shellWasmBytes: new Uint8Array(readFileSync(SHELL_WASM_PATH)), ...osSources(),
+      image, exceptions })
+    const root = { image, shell: host.shell, descriptor: host.descriptor, jobs, exceptions: exceptions ?? null }
+    return { ...root, ref: await putOsImageRoot(cas, root) }
   })
 }
 
 /**
  * Install `chronolog-shell.wasm`, its `wasi-proc-v3` descriptor, and the `os/<name>` reducer
- * package into `cas`. The descriptor pins the image's static `/pkg/<name>` packages: by default the
- * preinstalled nixpkgs conversions (`preinstalledPackages`); pass `packages` to choose them (`{}`
- * for a bare image).
+ * package into `cas`. By default the descriptor names the preinstalled image (`osImageRoot`: the
+ * nixpkgs conversions, Python and Clang as `/pkg/<name>`) and the host carries its job builds and
+ * root (`osImage`); pass `packages` to pin a package map of your own instead (`{}` for a bare
+ * image), with no image jobs.
  */
 export async function installOsHost(cas, { packages, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes } = {}) {
   const useCache = packages === undefined && shellWasmBytes === null && exceptions === undefined && maxFuel === undefined &&
     maxMemoryBytes === undefined
-  // A caller's own package map gets no image jobs (pass `jobs` to createOs).
-  const jobs = packages === undefined ? preinstalledJobs(cas, { exceptions }) : Promise.resolve({})
   if (useCache) {
     const cached = installed.get(cas)
     if (cached !== undefined) return cached
   }
-  const promise = (async () => installOsHostFromBytes(cas, {
-    shellWasmBytes: shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH)),
-    osTopicSource: readFileSync(OS_TOPIC_PATH, 'utf8'),
-    accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
-    packages: packages === undefined ? await preinstalledPackages(cas, { exceptions }) : packages,
-    exceptions, maxFuel, maxMemoryBytes,
-  }).then(async host => ({ ...host, jobs: await jobs })))()
+  const promise = (async () => {
+    const root = packages === undefined ? await osImageRoot(cas, { exceptions }) : null
+    const host = await installOsHostFromBytes(cas, {
+      shellWasmBytes: shellWasmBytes ?? new Uint8Array(readFileSync(SHELL_WASM_PATH)), ...osSources(),
+      ...(root !== null ? { image: root.image } : { packages }),
+      exceptions, maxFuel, maxMemoryBytes,
+    })
+    return root !== null ? { ...host, jobs: root.jobs, osImage: root.ref } : { ...host, jobs: {} }
+  })()
   if (useCache) installed.set(cas, promise)
   return promise
 }
@@ -163,7 +202,12 @@ export async function installOsHost(cas, { packages, shellWasmBytes = null, exce
  * Its terminal programs are the image's job builds plus `jobs` (`{ command: descriptorRef |
  * { descriptor, argv?, maxFuel? } }`; null removes one). Bind the process tree `procs` with
  * `jobDescriptors(...)` among its descriptors so it may run them. `maxFuel` and `maxMemoryBytes`
- * are the OS's caps; each package's own limits (`tool.limits`) apply within them.
+ * are the OS's caps; each package's own limits (`tool.limits`) apply within them. The binding names
+ * its image root (`config.osImage`), so a host that shares the root stores none of it for the page.
+ *
+ * `image` (an OS image root ref, `osImageRoot`) creates the OS from that root alone: the device
+ * reads the root node from the log's host or a peer and needs neither the image package nor its
+ * bytes (`createOsFromImage`). It excludes `packages` and `shellWasmBytes`.
  */
 export async function createOs(app, {
   name,
@@ -175,25 +219,33 @@ export async function createOs(app, {
   drivePolicy,
   packages,
   shellWasmBytes = null,
+  image = null,
   exceptions,
   maxFuel, maxMemoryBytes,
   sudoTopic = null,
   jobs = {},
   procs = 'procs',
 } = {}) {
+  if (image !== null) {
+    if (packages !== undefined || shellWasmBytes !== null) throw new Error('OS_IMAGE_OPTIONS_CONFLICT')
+    return createOsFromImage(app, { name, image, ...osSources(), domain, drive, owners, claimedAccounts, anonymousNames, drivePolicy,
+      exceptions, maxFuel, maxMemoryBytes, sudoTopic, jobs, procs,
+      imageDigest: osImageDigest({ image, exceptions, maxFuel, maxMemoryBytes, jobs }) })
+  }
   const topic = osTopic(name)
   const host = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes })
   const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
   const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
-  const image = osImageDigest({ packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, jobs })
-  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy, config: { ...config, image } })
+  const digest = osImageDigest({ packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, jobs })
+  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
+    config: { ...config, ...(host.osImage !== undefined ? { osImage: host.osImage } : {}), image: digest } })
 }
 
-// The parts of an OS binding that come from its image (the reducer, its descriptors and the job
-// builds; `programs`, the per-command descriptors of older images, which packages' own limits
+// The parts of an OS binding that come from its image (the reducer, its descriptors, the job
+// builds and the image root, `osImage`; `programs`, the per-command descriptors of older images, which packages' own limits
 // replaced, so an upgrade drops it); every other config key is a setting of the log (owners,
 // accounts, anonymous names, sudo, process tree, fuel ceiling) that an upgrade keeps.
-const IMAGE_KEYS = Object.freeze(['derive', 'programs', 'jobs', 'image'])
+const IMAGE_KEYS = Object.freeze(['derive', 'programs', 'jobs', 'image', 'osImage'])
 const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
 
@@ -225,15 +277,17 @@ function imageIndexes() {
  * binds with these options: the SHA-256 of what decides its packages, descriptors and reducer (the
  * image's indexes, the shell, the OS sources, the Chronolog version and the options). It reads the
  * indexes and hashes the 1 MB shell, never the image's files, so a page ships it and an owner's
- * device checks it on every open. Equal options on equal files give equal digests everywhere.
+ * device checks it on every open. Equal options on equal files give equal digests everywhere. With
+ * `image` (an OS image root ref) the root stands for the image, the shell and the indexes.
  */
-export function osImageDigest({ packages, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes, jobs = {} } = {}) {
+export function osImageDigest({ packages, shellWasmBytes = null, image = null, exceptions, maxFuel, maxMemoryBytes, jobs = {} } = {}) {
   return sha256(canonical({
     format: 'chronolog-os-image/v1',
     chronolog: chronologVersion(),
     sources: Object.fromEntries(IMAGE_SOURCES.map(file => [file, sha256(readFileSync(resolve(import.meta.dirname, file)))])),
-    shell: sha256(shellWasmBytes ?? readFileSync(SHELL_WASM_PATH)),
-    image: packages === undefined ? imageIndexes() : null,
+    shell: image !== null ? null : sha256(shellWasmBytes ?? readFileSync(SHELL_WASM_PATH)),
+    ...(image !== null ? { root: image } : {}),
+    image: packages === undefined && image === null ? imageIndexes() : null,
     packages: packages ?? null,
     jobs,
     exceptions: exceptions ?? null, maxFuel: maxFuel ?? null, maxMemoryBytes: maxMemoryBytes ?? null,
@@ -258,16 +312,18 @@ export async function upgradeOs(app, {
   domain = 'os',
   packages,
   shellWasmBytes = null,
+  image: root = null,
   exceptions,
   maxMemoryBytes,
   jobs = {},
 } = {}) {
+  if (root !== null && (packages !== undefined || shellWasmBytes !== null)) throw new Error('OS_IMAGE_OPTIONS_CONFLICT')
   const topic = osTopic(name)
   const bindings = () => app.session.authority?.latest().registers.bindings
   const bound = bindings()?.get(topic)
   if (!bound) throw new Error(`OS_NOT_BOUND:${topic}`)
   const maxFuel = bound.config?.maxFuel
-  const image = osImageDigest({ packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, jobs })
+  const image = osImageDigest({ packages, shellWasmBytes, image: root, exceptions, maxFuel, maxMemoryBytes, jobs })
   const rebind = async (target, binding, next) => {
     const done = await app.session.bindTopic({ domain: binding.domain ?? domain, topic: target, module: next.module,
       exportName: binding.exportName ?? 'default', imports: next.imports, builtins: binding.builtins ?? {},
@@ -278,9 +334,11 @@ export async function upgradeOs(app, {
   let config = bound.config ?? {}
   // Only a different image is stored and bound: the current one costs no more than its digest.
   if (bound.config?.image !== image) {
-    const host = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes })
+    const host = root !== null
+      ? await installOsHostFromImage(app.cas, { image: root, fetchNode: fetchNodeAlone(app), ...osSources(), exceptions, maxFuel, maxMemoryBytes })
+      : await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes })
     const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
-    const fresh = osTopicConfig(host.descriptor, { jobs: allJobs, maxFuel })
+    const fresh = { ...osTopicConfig(host.descriptor, { jobs: allJobs, maxFuel }), ...(host.osImage !== undefined ? { osImage: host.osImage } : {}) }
     config = Object.fromEntries(Object.entries({
       ...Object.fromEntries(Object.entries(bound.config ?? {}).filter(([k]) => !IMAGE_KEYS.includes(k))),
       ...Object.fromEntries(Object.entries(fresh).filter(([k]) => IMAGE_KEYS.includes(k))),
