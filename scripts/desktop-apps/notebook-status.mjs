@@ -33,3 +33,10 @@ export function cellLabel(cell, number, { running = false, queued = false } = {}
   return kind + ' ' + number + state
 }
 export const outputsLabel = (number, count) => 'Output of cell ' + number + (count ? '' : ', none yet')
+
+/** The cell a link names: its id, or its 0-based position. Null when the notebook has no such cell. */
+export function linkedCell(cells, ref) {
+  if (!Array.isArray(cells)) return null
+  if (typeof ref === 'string') return cells.find(cell => cell.id === ref) ?? null
+  return Number.isSafeInteger(ref) && ref >= 0 ? cells[ref] ?? null : null
+}
