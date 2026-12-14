@@ -68,6 +68,8 @@ const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
 const DEFAULT_MAX_MEMORY = 1024 * 1024 * 1024
 const DEFAULT_MAX_FUEL = 40_000_000_000
 // The shell's own memory. It has no fuel budget of its own: every command it starts runs within it.
+// With it every OS run has a limited program, which Chronolog proves once its process proofs
+// commit packages' limits (upstream DX20).
 export const SHELL_LIMITS = Object.freeze({ maxMemoryBytes: 64 * 1024 * 1024 })
 const TEXT_DECODER = new TextDecoder()
 

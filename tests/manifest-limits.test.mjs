@@ -5,7 +5,11 @@
 // its own fuel budget ends with SIGXCPU, which the shell reports as bash does and a parent sees in
 // waitpid; a run's own fuel still ends a run; a program file run by its path has no limits of its
 // own. The image gives its commands limits from their manifests and their imports.
-// Needs the Chronolog pin with demo-run-io f6452f04 and a rebuilt chronolog-shell.wasm.
+// Needs the Chronolog pin with demo-run-io f6452f04 and a rebuilt chronolog-shell.wasm. Every OS run
+// then starts a limited program (the shell), and a run with limits is provable only once
+// Chronolog's process proofs commit packages' limits (upstream DX20): this lands with that pin.
+// `proveProcess` (zk.mjs, `chronolog zk prove`) builds its own descriptor from a program's bytes,
+// without packages, so its proofs do not depend on it.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import binaryen from 'binaryen'
