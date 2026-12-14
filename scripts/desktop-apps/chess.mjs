@@ -150,7 +150,7 @@ export async function buildChess(tendriller, files) {
       <button id="flip" type="button" title="Turn the board in this window only">Flip</button>
     </div>
     <ol id="moves" aria-label="Moves"></ol>
-    <div id="proof" class="proof" hidden><b></b><span></span></div>
+    <div id="proof" class="proof" hidden><b></b><span></span><button id="verify" type="button" hidden>Verify</button></div>
     <footer>
       <button id="pgn" type="button">Save PGN</button>
       <details><summary>Source and licenses</summary>
@@ -199,7 +199,7 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff;fo
 .sf{font:600 10px system-ui;margin-left:5px;padding:1px 4px;border-radius:4px;background:#8883;vertical-align:1px;cursor:help}
 .sf.ok,.proof.ok b{color:#1d7a46}.sf.ok{background:#2f9e5c26}.sf.bad,.proof.bad b{color:#b3261e}.sf.bad{background:#b3261e22}
 .proof{display:grid;gap:2px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:12.5px}
-.proof span{color:var(--muted)}
+.proof span{color:var(--muted)}.proof button{justify-self:start}
 footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px}
 details{margin-left:auto}summary{cursor:pointer;color:var(--muted)}
 details[open]{position:fixed;inset:6% 5%;z-index:9;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow:auto;box-shadow:0 10px 40px #0005}

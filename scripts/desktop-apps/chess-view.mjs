@@ -195,11 +195,11 @@ function verificationText(entry, move) {
   const params = `${chess.ENGINE.name} · ${number(move.engine.nodes)} nodes · ${move.engine.hash} MB hash · 1 thread`
   if (move.engine.build !== chess.engineBuild) return ['other', 'Recorded by another engine build. ' + params]
   switch (entry?.status) {
-    case 'here': return ['here', 'Played in this browser. Other browsers re-run the search to check it. ' + params]
+    case 'here': return ['here', 'Played in this browser. Other browsers can re-run the search to check it. ' + params]
     case 'reproduced': return ['ok', 'Verified in this browser: the same search found the same move. ' + params]
     case 'differs': return ['bad', `Not reproduced here: the same search plays ${entry.found}. ` + params]
     case 'checking': return ['wait', 'Re-running the search to check this move… ' + params]
-    default: return ['wait', 'Waiting to re-run the search. ' + params]
+    default: return ['signed', 'Played in another browser and signed there. Verify re-runs the search here. ' + params]
   }
 }
 
@@ -276,17 +276,21 @@ function render(animate = false) {
   const lastEngine = [...state.moves.keys()].reverse().find(i => state.moves[i].engine)
   const proof = $('#proof')
   proof.hidden = lastEngine === undefined
+  let unchecked = false
   if (lastEngine !== undefined) {
     const move = state.moves[lastEngine]
     const [kind, text] = verificationText(checks.get(ids[lastEngine + 1]), move)
     proof.className = 'proof ' + kind
     proof.querySelector('b').textContent = 'Engine: ' + move.san
     proof.querySelector('span').textContent = text
+    unchecked = kind === 'signed'
   }
+  $('#verify').hidden = !unchecked
 }
 
-// Re-run recent engine moves that this browser has not checked yet.
-function scheduleVerification() {
+// Re-run recent engine moves that this browser has not checked yet. Only on request: a visitor
+// sees the signed move without paying for its search (Verify, or the Desktop's audit replay).
+function verifyRecent() {
   clearTimeout(verifyTimer)
   const token = generation
   verifyTimer = setTimeout(async () => {
@@ -306,7 +310,7 @@ function scheduleVerification() {
       }
       if (token === generation) render()
     }
-  }, 1200)
+  }, 0)
 }
 
 function reset(next) {
@@ -335,7 +339,6 @@ globalThis.chronologDesktop?.register({
   restore(bytes) {
     const next = chess.gameFromDocument(chessLens.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
     reset(next)
-    scheduleVerification()
   },
   async perform(command) {
     generation++
@@ -349,7 +352,6 @@ globalThis.chronologDesktop?.register({
       for (let i = before.moves.length; i < next.moves.length; i++)
         if (next.moves[i].engine) checks.set(ids[i + 1], { status: 'reproduced' })
     reset(next)
-    scheduleVerification()
   },
 })
 
@@ -364,6 +366,7 @@ $('#new-game').onchange = () => {
   $('#new-game').value = ''
   if (opening) local({ type: 'new', opening }, { trigger: false })
 }
+$('#verify').onclick = () => verifyRecent()
 $('#flip').onclick = () => {
   orientation = orientation === COLOR.white ? COLOR.black : COLOR.white
   void board.setOrientation(orientation, true)
