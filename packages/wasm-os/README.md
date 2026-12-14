@@ -142,14 +142,16 @@ Set either service topic to `null` to omit it. The CLI accepts
   (`os:not_a_terminal_program`); run it with `run`. Every input then is one
   `procs deliver {kind: 'stdin', step: true}` operation: the terminal's line
   discipline echoes and edits in cooked mode, passes bytes in raw mode, and
-  turns ^C, ^\ and ^Z into signals. Each input gets the whole budget, so a
+  turns ^C, ^\ and ^Z into signals. A program that exports its libc `raise`
+  takes them where it waits: the read is interrupted (EINTR) after `raise` ran
+  its handler, so ^C is KeyboardInterrupt in CPython. Each input gets the whole budget, so a
   runaway input is refused and the process keeps its last checkpoint. A
   `jobs` entry `{ descriptor, argv, env, maxFuel }` is a launcher: `argv` replaces
   the command name and `env` goes under the account's. A job descriptor pins
   the image's `/pkg` mounts; the spawn adds the packages installed since.
   `python`/`python3` run CPython's REPL or a script whose `input()` waits for
   the terminal, and `ipython` runs `python3 -m chronolog_ipython`, each with
-  8 billion fuel per input, where the image ships `/pkg/python3`. Bind `procs` with `jobDescriptors(config)` among its
+  `PYTHON_FUEL` (8 billion) per input, as a notebook kernel's cell gets, where the image ships `/pkg/python3`. Bind `procs` with `jobDescriptors(config)` among its
   `derive.descriptors`; query `os/<name> {query: 'jobs'}` for the commands.
 
 All staged actions use the signed operation's `applyFrom` part or roll back

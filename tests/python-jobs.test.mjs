@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Python on the terminal: `python` is CPython's REPL as a resumable process, `input()` waits for
-// the terminal, `ipython` is the IPython session, and each input gets one budget. Forks at a
+// the terminal, Ctrl-C raises KeyboardInterrupt, `ipython` is the IPython session, and each input
+// gets one budget. Forks at a
 // prompt diverge; a runaway input is refused and the session keeps its last checkpoint. The
 // notebook kernel runs on the same process program.
 import test from 'node:test'
@@ -26,8 +27,6 @@ const gate = {
 }
 // A small per-input budget, so the runaway test refuses quickly. IPython starts with the real one.
 const REPL_FUEL = 1_500_000_000
-// A kernel cell, on the instrumented interpreter with IPython mounted.
-const KERNEL_FUEL = 3_000_000_000
 
 let shared = null
 /** The CPython job program (the committed build, else built now) and the pinned packages. */
@@ -100,6 +99,25 @@ test('a script waits in input() for the terminal, and forks of the waiting scrip
   assert.match(plain(json.stdoutDelta), /json 50/u)
 })
 
+test('Ctrl-C raises KeyboardInterrupt in the REPL and in input(), and the session goes on', gate, async t => {
+  const g = await pythonOs(t)
+  await g.exec(['python'], 'py')
+  await g.send('py', 'x = 42\r')
+  const prompt = await g.send('py', '\x03')
+  assert.equal(prompt.status, 'waiting')
+  assert.match(plain(prompt.stdoutDelta), /KeyboardInterrupt\s+>>> $/u, 'at the prompt')
+  assert.match(plain((await g.send('py', 'name = input("who? ")\r')).stdoutDelta), /who\? $/u)
+  const asked = await g.send('py', '\x03')
+  assert.equal(asked.status, 'waiting')
+  assert.match(plain(asked.stdoutDelta), /Traceback[\s\S]*KeyboardInterrupt\s+>>> $/u, 'inside input()')
+  assert.match(plain((await g.send('py', 'x\r')).stdoutDelta), /\b42\b/u, 'the session keeps its state')
+  await g.writeFile('/ask.py', 'try:\n    input("go? ")\nexcept KeyboardInterrupt:\n    print("stopped")\n    raise SystemExit(130)\n')
+  await g.exec(['python', '/mnt/ask.py'], 'ask')
+  const stopped = await g.send('ask', '\x03')
+  assert.deepEqual([stopped.status, stopped.exitCode], ['exited', 130])
+  assert.match(plain(stopped.stdoutDelta), /stopped/u, 'a script catches it')
+})
+
 test('a runaway input is refused and the REPL keeps its last checkpoint', gate, async t => {
   const g = await pythonOs(t)
   await g.exec(['python'], 'py')
@@ -132,7 +150,8 @@ test('a notebook kernel runs on the same CPython process program, and a forked n
   const g = await pythonOs(t)
   const descriptorRef = g.app.session.authority.latest().registers.bindings.get('os/dev').config.jobs.python.descriptor
   const transport = procTreeKernelTransport(g.app, { simulate: input => g.app.simulate(input) })
-  const kernel = window => createKernelSession({ transport, window, descriptorRef, cellFuel: KERNEL_FUEL })
+  // The default cell budget (PYTHON_FUEL) runs the kernel with IPython mounted.
+  const kernel = window => createKernelSession({ transport, window, descriptorRef })
   const text = reply => reply.outputs.map(out => out.text ?? out.data?.['text/plain'] ?? out.evalue).join('')
   const original = kernel('win-1'), copy = kernel('win-2')
   const setup = await original.execute({ cell: 'c1', source: 'walk = 10' })

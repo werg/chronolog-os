@@ -28,7 +28,9 @@ SignedOsServices models, and the spawned process then takes the existing spawn,
 input-wait, signal and fork transitions. Its new guards (a job build exists,
 the spawn applies in the same fact) are covered by
 [the foreground job tests](../../tests/foreground-jobs.test.mjs) and their
-mutations.
+mutations. A job that takes Ctrl-C through its own `raise` adds none: the
+signal is the same queued inbox entry, taken by the guest inside the input-wait
+transition that resumes it, so only the guest's output differs.
 
 For the two direct comparisons, [observations.mjs](observations.mjs) supplies
 the TLC configuration with the actual result for every input tuple. The model

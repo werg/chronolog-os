@@ -63,6 +63,15 @@ const WAIT_IMPORTS = new Map([
   ['wasi_snapshot_preview1.sched_yield', 'always'], ['chronolog_proc.await_input', 'zero'],
 ])
 const EAGAIN = 6
+const EINTR = 27
+/**
+ * A program that exports its libc `raise(signo)` (and does not take signals itself through
+ * `wasi_ext.sig_next`) gets its signals where it waits under `polls: 'io'`: a read or poll that
+ * would block raises each queued signal, which runs the program's handler (CPython's raises
+ * KeyboardInterrupt on SIGINT) or its default action, and returns EINTR, as an interrupted read
+ * does. A job only ever stops at such a wait, so no signal is left waiting behind running code.
+ */
+export const SIGNAL_EXPORT = 'raise'
 
 /**
  * Compile an arbitrary Wasm / WASI (`wasm32-wasip1`) binary into a deterministic Asyncify
@@ -173,6 +182,12 @@ export async function compileResumableWasm(source, {
     binaryen.setOptimizeLevel(0); binaryen.setShrinkLevel(0); binaryen.setDebugInfo(false)
     binaryen.setFastMath(false); binaryen.setLowMemoryUnused(false); binaryen.setZeroFilledMemory(false)
     mod.setFeatures(binaryen.Features.All)
+    let raise = null
+    if (mod.getExport(SIGNAL_EXPORT)) {
+      const fn = binaryen.getFunctionInfo(mod.getFunction(binaryen.getExportInfo(mod.getExport(SIGNAL_EXPORT)).value))
+      if (fn.params === binaryen.i32 && fn.results === binaryen.i32) raise = fn.name
+      mod.removeExport(SIGNAL_EXPORT)
+    }
     const entries = []
     for (let i = 0; i < mod.getNumExports(); i++) {
       const exp = binaryen.getExportInfo(mod.getExportByIndex(i))
@@ -187,9 +202,36 @@ export async function compileResumableWasm(source, {
     const fuelName = binaryen.getExportInfo(mod.getExport(WASM_FUEL_GLOBAL_EXPORT)).value
     mod.addFunctionImport(POLL_FN, IMPORT_MOD, IMPORT_NAME, binaryen.none, binaryen.none)
     const debit = { max: 0, checks: 0, bulk: false, fuelPolls: polls === 'fuel', waits: new Map() }
+    let signals = null
+    const imported = (module, base) => fns.map(fn => binaryen.getFunctionInfo(fn)).find(f => f.module === module && f.base === base)
+    if (polls === 'io' && raise && !imported('wasi_ext', 'sig_next')) {
+      // Take each queued signal (through 4 bytes at address 0, restored before the handler runs)
+      // and raise it. Returns whether one was taken.
+      const next = `${PREFIX}sig_next`
+      mod.addFunctionImport(next, 'wasi_ext', 'sig_next', binaryen.i32, binaryen.i32)
+      const [saved, signo, taken] = [0, 1, 2]
+      const get = i => mod.local.get(i, binaryen.i32)
+      const body = mod.block(null, [
+        mod.loop('next', mod.block(null, [
+          mod.local.set(saved, mod.i32.load(0, 4, mod.i32.const(0))),
+          mod.drop(mod.call(next, [mod.i32.const(0)], binaryen.i32)),
+          mod.local.set(signo, mod.i32.load(0, 4, mod.i32.const(0))),
+          mod.i32.store(0, 4, mod.i32.const(0), get(saved)),
+          mod.if(get(signo), mod.block(null, [
+            mod.drop(mod.call(raise, [get(signo)], binaryen.i32)),
+            mod.local.set(taken, mod.i32.const(1)),
+            mod.br('next'),
+          ])),
+        ])),
+        get(taken),
+      ], binaryen.i32)
+      signals = `${PREFIX}signals`
+      mod.addFunction(signals, binaryen.none, binaryen.i32, [binaryen.i32, binaryen.i32, binaryen.i32], body)
+    }
     if (polls === 'io') {
       // Route each waiting import through a wrapper: call it, and when it would block, stop at
-      // the poll (the host suspends the process there) and call it again once resumed.
+      // the poll (the host suspends the process there) and call it again once resumed. A wait
+      // that is still empty after a delivered signal returns EINTR.
       for (const fn of fns) {
         const info = binaryen.getFunctionInfo(fn)
         const kind = WAIT_IMPORTS.get(`${info.module}.${info.base}`)
@@ -199,11 +241,18 @@ export async function compileResumableWasm(source, {
         const call = () => mod.call(info.name, params.map((t, i) => mod.local.get(i, t)), binaryen.i32)
         const poll = mod.call(POLL_FN, [], binaryen.none)
         const stored = mod.local.set(result, call())
-        const blocked = kind === 'eagain' ? mod.i32.eq(mod.local.get(result, binaryen.i32), mod.i32.const(EAGAIN))
+        const isBlocked = () => kind === 'eagain' ? mod.i32.eq(mod.local.get(result, binaryen.i32), mod.i32.const(EAGAIN))
           : kind === 'zero' ? mod.i32.eqz(mod.local.get(result, binaryen.i32)) : null
+        const blocked = isBlocked()
+        // With signals: a signal already queued interrupts the wait before it stops, and one that
+        // came while it was stopped interrupts it when it would still block.
+        const interrupt = () => mod.local.set(result, mod.i32.const(EINTR))
+        const waited = mod.block(null, [poll, mod.local.set(result, call()),
+          ...(kind === 'eagain' && signals ? [mod.if(isBlocked(), mod.if(mod.call(signals, [], binaryen.i32), interrupt()))] : [])])
+        const onBlocked = kind === 'eagain' && signals ? mod.if(mod.call(signals, [], binaryen.i32), interrupt(), waited) : waited
         const body = mod.block(null, blocked === null
           ? [stored, poll, mod.local.get(result, binaryen.i32)]
-          : [stored, mod.if(blocked, mod.block(null, [poll, mod.local.set(result, call())])), mod.local.get(result, binaryen.i32)],
+          : [stored, mod.if(blocked, onBlocked), mod.local.get(result, binaryen.i32)],
         binaryen.i32)
         const name = `${PREFIX}wait_${debit.waits.size}`
         mod.addFunction(name, info.params, binaryen.i32, [binaryen.i32], body)

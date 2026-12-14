@@ -7,14 +7,15 @@
 // refused, never silently reordered. A fork is the process tree's O(1) fork of
 // that state; a rewind forks the retained state a document names.
 
-import { IPYTHON_LIBS, pythonEnv } from './jobs.mjs'
+import { IPYTHON_LIBS, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 
 export const KERNEL_PROTOCOL = 'chronolog-kernel/1'
 export const KERNEL_MODULE = 'chronolog_kernel'
 export const KERNEL_ARGS = Object.freeze(['python3', '-u', '-m', KERNEL_MODULE])
 export const KERNEL_LIMITS = Object.freeze({ source: 32 * 1024, reply: 256 * 1024, startQuanta: 8 })
-// Fuel is the process tree's unit. A cell that needs more stops and is refused.
-export const KERNEL_BUDGET = Object.freeze({ cellFuel: 400_000_000 })
+// Fuel is the process tree's unit. A cell that needs more stops and is refused. A cell gets what a
+// line of the python job gets (PYTHON_FUEL), which also covers the kernel's start.
+export const KERNEL_BUDGET = Object.freeze({ cellFuel: PYTHON_FUEL })
 
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
 const PID = /^[A-Za-z0-9._-]{1,64}$/u
