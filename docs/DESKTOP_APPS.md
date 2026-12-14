@@ -108,7 +108,7 @@ Administrators also see the guests present and banned. A guest is named by its d
 
 The administrator section also sets who can use the page (anyone with the link, signed-in visitors, or watch only), whether guests can type in terminals and programs (off: they watch them; members still use them), and how many changes a minute guests may make (normal: 30 per guest; strict: 10 per guest and 100 for all guests together). Each app window can be made watch-only for guests. Terminals follow the page setting.
 
-A guest is one browser. Someone who clears it comes back as a new guest with a new name, and the panel says so. For bans that stick, let only signed-in visitors use the page: a ban then also covers their account. Until Chronolog checks bans on live signals, a banned guest's cursor and presence still reach others; its changes do not.
+A guest is one browser. Someone who clears it comes back as a new guest with a new name, and the panel says so. For bans that stick, let only signed-in visitors use the page: a ban then also covers their account. Every device also refuses a banned device's live signals: its cursor and presence stop reaching others.
 
 ### A second screen, live cursors and the tour
 
