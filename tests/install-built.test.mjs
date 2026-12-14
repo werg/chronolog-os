@@ -172,7 +172,7 @@ test('a command named c++ installs and runs, and the shell runs a program file b
 
 test('a private environment cannot export its build into a public package DAG', async () => {
   const app = { sync: async () => {}, session: {
-    domains: [{ domain: 'os', label: 'team' }], domainOfTopic: () => 'os',
+    domains: [{ domain: 'os', privacy: { content: { group: 'team' } } }], domainOfTopic: () => 'os',
     queryFinal: () => assert.fail('private input read'),
   } }
   await assert.rejects(installOsPackageFromVfs(app, {

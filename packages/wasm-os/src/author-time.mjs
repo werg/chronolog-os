@@ -5,13 +5,15 @@
 const DEFAULT_SLACK_MS = 600_000
 
 /**
- * The finality window of `domain` in `app`'s log (its genesis record's `finality` binding, else the
- * authority domain's), or Infinity when nothing anchors it.
+ * The finality window of `domain` in `app`'s log, or Infinity when nothing anchors it. A domain
+ * record's `finality` binds its anchor policy (`{ verifier: 'anchor-quorum', policy }`); a domain
+ * that binds none follows the authority domain's (`genesis.authorityFinality`).
  */
 function slackMsOf(app, domain) {
   const genesis = app.genesis ?? app.session?.genesis ?? null
-  if (!genesis) return Infinity
-  const binding = genesis.domains?.find(d => d.domain === domain)?.finality ?? genesis.authorityFinality
+  const domains = app.session?.domains ?? genesis?.domains ?? null
+  if (!domains) return Infinity
+  const binding = domains.find(d => d.domain === domain)?.finality ?? genesis?.authorityFinality
   const policy = binding?.policy ?? binding
   if (policy === 'none') return Infinity
   return policy?.slackMs ?? DEFAULT_SLACK_MS
