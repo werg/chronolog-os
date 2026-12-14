@@ -61,7 +61,8 @@ budget. `--portable` interprets the verifier in the process instead (over 500 M)
 On the host, `packages/wasm-os/src/zk.mjs` offers two equivalent checks:
 - `verifyProcessProof(bundle, { trustedJetImage, expect })` loads the bundle's blobs (each must
   hash to its reference) and runs Chronolog's `verifyWasiProcessProof` with the pinned verifier
-  (`wasm-os-tools/artifacts/sequence-verifier.wasm`, about 100 ms), binding the statement to
+  (`@chronolog/peer-session/sequence-verifier.wasm`, read from the pinned Chronolog package
+  when first needed; about 100 ms), binding the statement to
   an expected module and stdout;
 - `verifyProcessProofInProcess(bundle, { trustedJetImage })` runs the pinned `zk.wasm` as a
   `wasi-proc-v3` process with the verifier behind `zk_verify`, on the default budget.
