@@ -12,9 +12,13 @@
 // its input reads through function pointers, so nearly all of it is instrumented (7 MiB -> 24 MiB
 // under `io`, built in about 2.5 minutes with 1.5 GB; PROVISIONAL for `io+fuel` until rebuilt). Writes
 // packages/nix-autoport/jobs/<file>.continuation.{wasm,json} and packages/nix-autoport/jobs.json.
-// `--check` rebuilds in memory and fails on any difference from the committed files.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+// `--check` rebuilds in memory and fails on any difference from the committed files. Each program
+// is built in a child process of its own (`buildJobProgramIsolated`): binaryen's heap never shrinks,
+// so one instance building every program left CPython a large, fragmented heap to fail in.
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 import { IPYTHON_LIBS, JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
@@ -77,6 +81,30 @@ export async function buildJobProgram(bytes, { stackMemoryBytes = JOB_STACK_BYTE
   })
 }
 
+/**
+ * `buildJobProgram` of the binary at `path`, run in a child process so it starts on a fresh
+ * binaryen heap: `{ wasm, manifest }`, the same bytes and manifest as building it here.
+ */
+export function buildJobProgramIsolated(path, { stackMemoryBytes = JOB_STACK_BYTES } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'job-program-'))
+  try {
+    const out = join(dir, 'program')
+    const child = spawnSync(process.execPath, [...process.execArgv, import.meta.filename, '--one', path, String(stackMemoryBytes), out],
+      { stdio: 'inherit' })
+    if (child.status !== 0) throw new Error(`JOB_PROGRAM_BUILD_FAILED:${path}:${child.signal ?? child.status}`)
+    return { wasm: readFileSync(out + '.wasm'), manifest: JSON.parse(readFileSync(out + '.json', 'utf8')) }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** The child of `buildJobProgramIsolated`: builds one program and writes `<out>.wasm` and `<out>.json`. */
+async function buildOne([path, stack, out]) {
+  const { bytes, ...manifest } = await buildJobProgram(new Uint8Array(readFileSync(path)), { stackMemoryBytes: Number(stack) })
+  writeFileSync(out + '.wasm', bytes)
+  writeFileSync(out + '.json', JSON.stringify(manifest))
+}
+
 // The Python jobs: one CPython interpreter. `python` and `python3` run it on the terminal (its REPL
 // when given no script, and `input()` waits for the terminal); `ipython` is a launcher for the
 // IPython session driver, and `pip`/`pip3` for the image's pip, which fetches through the owner's
@@ -96,13 +124,13 @@ export function pythonJobs(file, source) {
   }
 }
 
-/** The interpreter the image ships at /pkg/python3 (scripts/build-python-image.mjs puts it there). */
+/** The path of the interpreter the image ships at /pkg/python3 (scripts/build-python-image.mjs puts it there). */
 function pythonInterpreter() {
   const shipped = join(root, 'artifacts', 'python3', 'bin', 'python3.wasm')
   if (!existsSync(shipped)) throw new Error('JOBS_PYTHON_IMAGE_MISSING: run scripts/build-python-image.mjs first')
   // A job cannot run an exception-handling module (see above); such an interpreter runs one-shot only.
   if (JSON.parse(readFileSync(join(root, 'python.json'), 'utf8')).python.exceptions) throw new Error('JOBS_PYTHON_EXCEPTIONS')
-  return readFileSync(shipped)
+  return shipped
 }
 
 async function main() {
@@ -120,8 +148,7 @@ async function main() {
       const file = `jobs/${pkg.attr}-${binary}.continuation.wasm`
       if (!files.has(file)) {
         const started = Date.now()
-        const program = await buildJobProgram(new Uint8Array(bytes))
-        const { bytes: wasm, ...manifest } = program
+        const { wasm, manifest } = buildJobProgramIsolated(path)
         files.set(file, { wasm, manifest })
         console.log(`${command.name}: ${(bytes.length / 2 ** 20).toFixed(2)} MiB -> ${(wasm.length / 2 ** 20).toFixed(2)} MiB in ${Date.now() - started} ms`)
       }
@@ -129,10 +156,11 @@ async function main() {
     }
   }
   {
-    const bytes = pythonInterpreter()
+    const path = pythonInterpreter()
+    const bytes = readFileSync(path)
     const file = 'jobs/cpython-python3.continuation.wasm'
     const started = Date.now()
-    const { bytes: wasm, ...manifest } = await buildJobProgram(new Uint8Array(bytes), { stackMemoryBytes: PYTHON_JOB_STACK_BYTES })
+    const { wasm, manifest } = buildJobProgramIsolated(path, { stackMemoryBytes: PYTHON_JOB_STACK_BYTES })
     files.set(file, { wasm, manifest })
     console.log(`python3: ${(bytes.length / 2 ** 20).toFixed(2)} MiB -> ${(wasm.length / 2 ** 20).toFixed(2)} MiB in ${Date.now() - started} ms`)
     Object.assign(programs, pythonJobs(file, createHash('sha256').update(bytes).digest('hex')))
@@ -158,4 +186,7 @@ async function main() {
   writeFileSync(join(root, 'jobs.json'), JSON.stringify(index, null, 2) + '\n')
 }
 
-if (process.argv[1] === import.meta.filename) await main()
+if (process.argv[1] === import.meta.filename) {
+  if (process.argv[2] === '--one') await buildOne(process.argv.slice(3))
+  else await main()
+}
