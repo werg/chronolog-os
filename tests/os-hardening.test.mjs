@@ -507,6 +507,8 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { allowPublicWrite: true } })).ok, true)
   await app.sync()
   const created = await createOs(app, { name: 'demo', anonymousNames: 'allow' })
+  // Guests decide derivations only by a grant of a role with `decide` to @anyone or @signed-in
+  assert.equal(app.grants().some(g => (g.subject === '@anyone' || g.subject === '@signed-in') && g.role === 'decider'), false)
   await openGuestWrites(app)
   await app.sync()
 

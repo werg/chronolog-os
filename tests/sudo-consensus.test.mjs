@@ -347,9 +347,10 @@ test('a denied or expired request never runs as root, and shell votes are signed
   // A request cannot be backdated: its window has closed, so the session refuses the write as
   // `late` and no replica ever folds it (the reducer's own deadline rule is checked at exact
   // times above). It is dated past its vote period, or at the log's creation if the log is
-  // younger than that (a fact dated before the genesis is refused outright). Commands never wait for finality, so the
-  // test waits here, once, until bob's device has seen an anchor past that window; a device
-  // that has not yet would fold the write provisionally and then show the same `late` refusal.
+  // younger than that (a fact dated before the genesis is refused outright). Commands never wait
+  // for finality, so the test waits here, once, until bob's device has seen an anchor past that
+  // window; a device that has not yet would fold the write provisionally and then show the same
+  // `late` refusal.
   await bob.whenFinal('os', { signal: AbortSignal.timeout(60_000) })
   const now = admin.session.nowMs()
   // Signed inline, so bob's own session judges it while authoring. (A deferred intent dated two

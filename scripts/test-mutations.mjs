@@ -286,7 +286,7 @@ const sites = [
   ]],
   ['tests/os-hardening.test.mjs', 'caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES', osTopic, [
     ['!RESERVED_ENV.has(k)', 'true', 'caller must not inject CHRONOLOG_PACKAGES'],
-    ['...callerEnv,\n        ...state.policy?.env,\n        ...(sudo', '...state.policy?.env,\n        ...callerEnv,\n        ...(sudo', 'reserved and policy env must not be spoofed'],
+    ['...sanitizeCallerEnv(command.env),\n        ...state.policy?.env,\n        ...(sudo', '...state.policy?.env,\n        ...sanitizeCallerEnv(command.env),\n        ...(sudo', 'reserved and policy env must not be spoofed'],
   ]],
   [hardening, 'runOnOs auto simulates and submits a mutating command with one Wasm execution', osBrowser, [
     ['app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs })', 'app.simulate({ updates })', 'one shell execution for simulate plus submit'],
@@ -515,7 +515,7 @@ const sites = [
       'the writes become the process topicWrites, with the drive'],
   ]],
   ['tests/notebook-kernel.test.mjs', 'a cell that waits for its owner\'s HTTP receipt is committed, and the delivery\'s step answers it', 'packages/wasm-os/src/notebook-kernel.mjs', [
-    ['    if (waitingForHttp(after)) {', '    if (false) {', 'the cell waits at its HTTP request, after it was committed'],
+    ['    if (kernelPending(after)) {', '    if (false) {', 'the cell waits at its HTTP request, after it was committed'],
   ]],
   ['tests/notebook-kernel.test.mjs', 'the process tree transport applies the files a cell writes in the cell\'s own fact', 'packages/wasm-os/src/notebook-kernel.mjs', [
     ['        if (tree?.driveOutput?.commands?.length) {', '        if (false) {', 'the drive the process tree names applies the staged files'],
@@ -607,5 +607,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 222,
+  expected: 227,
 })
