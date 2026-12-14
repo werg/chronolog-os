@@ -112,6 +112,24 @@ The status bar says how this page is connected, from what the session reports: "
 
 Offline, keep working: your changes are saved on this device. When the network is back they go out, and the Desktop says "Synced 3 changes". A linked person may get them sooner, directly. **Pause host sync** stops syncing with the host only; direct links stay open. To cut everything, turn off the device's network.
 
+A short drop (a tunnel, a laptop waking, Wi-Fi switching) changes nothing on screen: the page reconnects on its own, the indicator keeps what it showed with "Reconnecting…" as its tooltip, and no "Synced" message follows. The indicator says Offline once the page has been offline for 8 seconds; its panel always says the true state. **Pause host sync** shows at once.
+
+### Programs that reach the network
+
+A program in a shared window, such as `pip install` or a notebook cell that downloads a file, reaches the internet only through the browser of the person who started it, and only with their approval. Their Desktop asks which program it is ("pip (Python)" or the notebook's name), what it wants (to download from a site, or to send data to it) and the full address, and says that the answer is saved in the page for everyone. **Allow once** allows this request. **Always allow** *site* remembers the site for downloads in this browser; a request that sends data (POST, PUT, DELETE) always asks. **Don't allow** answers the program with a refusal. The network panel's **Network access you allowed…** lists the remembered sites, for which program and since when, with **Revoke** for each. The browser makes the one request directly, without cookies or saved logins, and no server relays it. The answer goes into the page's log with a signed receipt, so every device sees the same bytes.
+
+### When something goes wrong
+
+Errors say what happened and what to try next, in plain words. The code stays on a small line below, for reports.
+
+- **A command that does not exist.** `sh: pyhton: command not found` is followed by "Did you mean python?" for a close command that is installed, or "numpy is a Python package. Install it with pip install numpy" for a wheel this OS has. Nothing is suggested that is not really there.
+- **A missing Python module.** `ModuleNotFoundError: No module named 'PIL'` suggests `pip install pillow` only when the image has that wheel.
+- **Time and memory limits.** A program that runs out of time ends with status 152 and "This program reached its time limit. Press Ctrl-C to stop a running job; very long work may need a higher limit set by its package." Running out of memory has its own message. Limits come from the package; there is no command to raise them.
+- **A refused change.** "You cannot change files here. Open a private terminal to work on your own copy, or ask the owner or an admin of this page." A program's own error output is shown as the program wrote it.
+- **Loading.** Opening something not yet on this device shows how much has arrived, such as "Opening… (2.1 MB loaded)", counted from what really came from the host and other people.
+
+Every code the OS can report has its words in `@chronolog/wasm-os/friendly-errors`, and a test fails when a new code has none. A failure records a fixed code, never a browser's own error text, so every browser records the same thing.
+
 ### Keyboard, screen readers and appearance
 
 Everything on the Desktop works from the keyboard. **Alt+Shift+/** (⌥⇧/ on a Mac) lists the shortcuts that work right now, including those of the focused window:
@@ -135,6 +153,12 @@ The keys name physical keys, so they work on any keyboard layout and with Option
 For screen readers, each window is a region named after its title and whether it is private or shared. A terminal reads new output aloud line by line, and a burst of output is read as its first ten lines and a count. A Notebook cell is named by its kind, number and run state ("Code cell 2, run 4"), and its outputs are a labelled group. Status messages and toasts are read politely, and error toasts are read at once. In nano and other full-screen programs, only what matters is read: the message or status line when it changes, and the line the cursor moves to, not the whole screen. The Game of Life and Freedoom boards carry a description that is refreshed every two seconds, such as "Game of Life, generation 1,204, 342 live cells, running normal. Cell column 3, row 5. Playing: you (P1), Ada (P2)." Pausing, an empty board, low health, being down and running out of ammo are each said once. Chess reads the board piece by piece, says each move once ("Black knight g8 takes on f6, check."), and takes typed moves in its **Your move** field (e4, Nf3, O-O, e7e8q). An app inside a window gives its frame a language, a title and a main landmark, and its own title names the frame ("Puzzles: Net").
 
 **Settings → Theme** matches the system until you choose Light or Dark. It styles the desktop, app controls and Fifteen display, and dungeon colors and game palettes keep their meaning. **Settings → Motion** follows the system's reduced-motion setting, or always reduces or always allows the window animations. A system request for more contrast gives darker text, stronger borders and solid panels. Windows Contrast themes (forced colors) keep window borders, the focused window and title-bar icons visible. **Settings → Sounds** is off until you turn it on. Its three quiet sounds mark a window you open, a notification and an error, and play only after you have clicked or typed on the page. All three settings are kept in this browser. [Accessibility notes](notes/accessibility.md) list what is covered and the known gaps.
+
+### Phones and touch
+
+On a phone or a narrow window the Desktop shows one window at a time, with the others in the taskbar. Swipe the title bar sideways for the next or previous window. On a wider touch screen, drag a title bar onto the other pane to swap the two, and drag the divider to resize; the close, minimize and maximize buttons are large enough for a finger. Controls stay clear of the notch and the home indicator.
+
+When a terminal has the focus on a touch screen, a key bar sits above the on-screen keyboard: **Esc**, **Tab**, **Ctrl**, **Alt**, the arrows, **Ctrl-C** and `|`, `~`, `/`, `-`. **Ctrl** and **Alt** apply to the next key, from the bar or the keyboard: Ctrl then C stops the running program, Ctrl then L clears the screen. The keys send what a hardware keyboard sends, so full-screen programs such as `nano` and `less` work. Tapping the bar keeps the on-screen keyboard open. The terminal and the notebook stay above the keyboard, and text fields do not zoom in iOS Safari. Games have their own touch controls. [Browser support](notes/browser-support.md) lists what each browser needs.
 
 ## Apps
 
