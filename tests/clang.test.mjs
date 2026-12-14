@@ -134,5 +134,5 @@ test('cc -shared makes a side module the wheel audit accepts', { timeout: 300_00
   // Without -shared the same source is an executable without main: refused by the linker.
   const exe = await sh('cd /mnt && cc ext.c -o ext; echo "status=$?"')
   assert.match(exe.stdout, /^status=1$/mu)
-  assert.match(exe.stderr, /undefined symbol: main/u)
+  assert.match(exe.stderr, /undefined symbol: (main\b|__main_argc_argv)/u)
 })
