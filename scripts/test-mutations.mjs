@@ -44,6 +44,10 @@ const sites = [
   ['tests/shell-large-files.test.mjs', 'shell commands write and read 300 KB and 5 MB files, the same on every replica', osTopic, [
     ["    ...(typeof out.stdoutRef === 'string' ? { stdoutRef: out.stdoutRef } : {}),\n", '', 'a large stdout reads back'],
   ]],
+  ['tests/wasm-os.test.mjs', 'a reopened session reuses the shell its store already holds and stores only what is missing', osBrowser, [
+    ['if (await holdsDag(cas, hash)) return', 'if (false) return', 'a reopened session does not store the shell again'],
+    ['return (await Promise.all(node.links.map(link => holdsDag(cas, link)))).every(Boolean)', 'return true', 'a shell missing a chunk is stored again'],
+  ]],
   ['tests/wizer-snapshot.test.mjs', 'initialization is metered and implicit starts cannot run during admission',
     'packages/wasm-os/src/wizer-snapshot.mjs', [
       ['fuel.value = BigInt(maxFuel) * OPS_PER_FUEL', 'fuel.value = BigInt(maxFuel) * OPS_PER_FUEL * 2n', 'init cannot overspend its fuel'],
@@ -309,5 +313,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src'],
   sites,
-  expected: 129,
+  expected: 131,
 })

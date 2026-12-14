@@ -9,7 +9,7 @@
 // - Zero-exec trusting replica sync (never even fetches chronolog-shell.wasm!)
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import binaryen from 'binaryen'
 import {
   LogApplicationSession,
@@ -29,7 +29,7 @@ import {
 } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages, readStarterPackageBytes } from '../packages/wasm-os/src/packages.mjs'
 import { createAutoJetRegistry, enableAutoJets } from '../packages/wasm-os/src/jets.mjs'
-import { setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
+import { computeBlobDagHash, computeCasHash, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
 import { quickSettlement } from './helpers.mjs'
 
 /** Tiny WASI preview1 filter tool: reads stdin, uppercases ASCII letters, writes to stdout. */
@@ -425,4 +425,53 @@ echo "$XARGS_OUT"
     await submitter.close()
     await truster.close()
   }
+})
+
+test('a reopened session reuses the shell its store already holds and stores only what is missing', async t => {
+  const shell = new Uint8Array(readFileSync(SHELL_WASM_PATH))
+  const nodes = [computeBlobDagHash(shell)]
+  for (let offset = 0; offset < shell.length; offset += 65536) nodes.push(computeCasHash(shell.subarray(offset, offset + 65536), []))
+  // Count writes of the shell's CAS nodes into the device's store.
+  class CountingStore extends MemoryBytesStore {
+    shellWrites = 0
+    note(key) { if (nodes.some(hash => key.endsWith('/' + hash))) this.shellWrites++ }
+    async put(key, bytes, options) { this.note(key); return super.put(key, bytes, options) }
+    async putMany(entries) { for (const entry of entries) this.note(entry.key); return super.putMany(entries) }
+    async conditionalBatch(condition, changes, options) { for (const change of changes) if (change.value) this.note(change.key); return super.conditionalBatch(condition, changes, options) }
+  }
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const owner = createLogIdentity()
+  const genesis = await createLog(host, { settlement: quickSettlement(host), creator: owner,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/a', 'os/b', 'os/c'] }] })
+  const store = new CountingStore()
+  const reopen = async () => {
+    const app = await LogApplicationSession.open({ genesis, identity: owner, host, store, syncIntervalMs: 0, prefetch: false })
+    t.after(() => app.close().catch(() => {}))
+    await app.sync()
+    store.shellWrites = 0
+    return app
+  }
+  const up = async (app, name) => {
+    const out = await runOnOs(app, { name, cmd: 'echo up' })
+    assert.equal(out.result?.stdout, 'up\n', out.code ?? out.result?.stderr)
+  }
+  const first = await reopen()
+  await createOs(first, { name: 'a', packages: {} })
+  assert.equal(store.shellWrites, nodes.length, 'a new store gets every node of the shell')
+  await up(first, 'a')
+  await first.close()
+
+  const second = await reopen()
+  await createOs(second, { name: 'b', packages: {} })
+  assert.equal(store.shellWrites, 0, 'a reopened session does not store the shell again')
+  await up(second, 'b')
+  await second.close()
+
+  // An interrupted earlier store left the shell incomplete: the missing chunk is stored again.
+  const keys = await store.keys()
+  await store.delete(keys.find(key => key.endsWith('/' + nodes[3])))
+  const third = await reopen()
+  await assert.doesNotReject(createOs(third, { name: 'c', packages: {} }), 'a shell missing a chunk is stored again')
+  assert.ok(store.shellWrites >= 1, 'a shell missing a chunk is stored again')
+  await up(third, 'c')
 })

@@ -8,6 +8,7 @@ import { submitAuthorTime } from './author-time.mjs'
 import { base64ToBytes, bytesToBase64 } from './base64.mjs'
 import {
   casRef,
+  computeBlobDagHash,
   putBlobDag,
   putPackageDag,
   putWasiProcV3Descriptor,
@@ -102,6 +103,25 @@ export function osTopicConfig(descriptor, {
   }
 }
 
+/** Whether `cas` holds the whole DAG under `hash` (in its store, not only in this process's index). */
+async function holdsDag(cas, hash) {
+  if (!await cas.ensureLoaded(hash, 'public')) return false
+  const node = await cas.get(hash, 'public')
+  if (node === null) return false
+  return (await Promise.all(node.links.map(link => holdsDag(cas, link)))).every(Boolean)
+}
+
+/**
+ * Store `bytes` as a public blob DAG unless `cas` already holds all of it. A reopened session's
+ * CAS index does not list the store's earlier nodes, so storing the 1.26 MB shell again would
+ * compress and write every chunk again; hashing it and reading the nodes back is much cheaper.
+ */
+async function putBlobOnce(cas, bytes) {
+  const hash = computeBlobDagHash(bytes)
+  if (await holdsDag(cas, hash)) return { hash, bytes: bytes.byteLength }
+  return putBlobDag(cas, bytes, 'public')
+}
+
 export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSource, accountsSource = null, packages = null,
   exceptions, maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
   if (!Number.isSafeInteger(maxFuel) || maxFuel < 1 ||
@@ -118,7 +138,7 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
     ? { 'index.mjs': osTopicSource, 'accounts.mjs': accountsSource }
     : { 'index.mjs': osTopicSource }
   const [{ hash: shellHash }, topicPkg, imports] = await Promise.all([
-    putBlobDag(cas, shellWasmBytes, 'public'),
+    putBlobOnce(cas, shellWasmBytes),
     putPackageDag(cas, {
       name: 'chronolog-os/os-topic',
       version: '1.0.0',
