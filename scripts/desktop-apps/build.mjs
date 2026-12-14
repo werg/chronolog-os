@@ -2,11 +2,11 @@
 import { mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-const names = ['nethack', 'puzzles', 'art', 'qt', 'cad']
+const names = ['nethack', 'puzzles']
 
 export function buildSelection([action, ...args]) {
   if (action !== 'build' || args.some(id => !names.includes(id)))
-    throw Error('Use build [nethack puzzles art qt cad] or embed [destination]')
+    throw Error('Use build [nethack puzzles] or embed [destination]')
   return args.length ? [...new Set(args)] : [...names]
 }
 

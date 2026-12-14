@@ -4,60 +4,6 @@
 import assert from 'node:assert/strict'
 import {inflateSync} from 'node:zlib'
 
-export async function checkWindows(page, screenshot) {
-  const panel = page.locator('#local-app-group')
-  await page.locator('#open-qt').waitFor({state:'attached'})
-  if (!await panel.evaluate(el => el.open)) await panel.locator('summary').click()
-  const launch = id => page.locator('#open-' + id).click()
-  const local = page.locator('[data-win-kind="local-app"].local')
-  const timings = {}
-  let start = performance.now()
-  await launch('qt')
-  const qt = page.frameLocator('iframe[title="Qt Robot Arm"]')
-  await qt.locator('#loading[hidden]').waitFor({state:'attached'})
-  await qt.locator('canvas').first().waitFor()
-  timings.qtReadyMs = Math.round(performance.now() - start)
-  const first = await page.locator('iframe[title="Qt Robot Arm"]').elementHandle()
-  await launch('qt')
-  assert.equal(await local.count(), 1)
-  assert.ok(await first.evaluate(el => el.isConnected))
-  await page.locator('#expand-deck').click()
-  if (screenshot) await page.screenshot({path:screenshot})
-
-  start = performance.now()
-  assert.equal(await page.locator('#puzzle-launchers button').count(),39)
-  await launch('fifteen')
-  const puzzles = page.frameLocator('iframe[title="Fifteen"]')
-  const canvas = puzzles.locator('#puzzlecanvas')
-  await canvas.waitFor()
-  timings.libraryReadyMs = Math.round(performance.now() - start)
-  const game = page.locator('[data-local-app=fifteen]').first()
-  const slider = game.getByRole('slider', {name:'Local history'})
-  const status = puzzles.locator('#statusbar')
-  const button = step => game.locator('[data-step="' + step + '"]:enabled')
-  await button('fork').waitFor()
-  const {width, height} = await canvas.boundingBox()
-  const tile = (col,row) => canvas.click({position:{x:width*(col+.5)/4, y:height*(row+.5)/4}})
-  assert.equal(await status.innerText(), 'Moves: 0')
-  await tile(1,2)
-  await puzzles.getByText('Moves: 1', {exact:true}).waitFor()
-  await button('back').waitFor()
-  await tile(3,0)
-  assert.equal(await slider.getAttribute('max'), '1')
-  await slider.evaluate(el => {el.value = '0'; el.dispatchEvent(new Event('change'))})
-  await button('latest').waitFor()
-  assert.equal(await status.innerText(), 'Moves: 0')
-  await button('latest').click()
-  await button('back').waitFor()
-  assert.equal(await status.innerText(), 'Moves: 1')
-  assert.ok(await first.evaluate(el => el.isConnected))
-  assert.equal(await local.locator('[data-action="fork"]').count(), 0)
-  while (await local.count()) await local.locator('[data-action="close"]:visible').first().click()
-  assert.equal(await first.evaluate(el => el.isConnected), false)
-  return timings
-}
-
-// Use a fresh browser context with no prior saves. Runs without the host.
 export async function checkBuiltin(page, screenshot) {
   const games = page.locator('[data-local-app="fifteen"]')
   const original = games.first()
