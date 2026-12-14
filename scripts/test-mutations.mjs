@@ -23,6 +23,7 @@ const emport = 'scripts/desktop-apps/emport/capture.mjs'
 const notebook = 'packages/wasm-os/src/notebook-kernel.mjs'
 const notebookOutputs = 'packages/wasm-os/src/notebook-outputs.mjs'
 const kernelDriver = 'packages/wasm-os/src/chronolog_kernel.py'
+const notebookPreview = 'scripts/desktop-apps/notebook-preview.mjs'
 const timeline = 'packages/wasm-os/src/timeline.mjs'
 // The pinned Chronolog's derivation table, where a trusting replica takes a claim instead of
 // running a derivation. The bundle's chunk name changes with the pin, so find it by its code.
@@ -397,6 +398,9 @@ const sites = [
     ["      if (procs[pid]?.status !== 'killed') throw refusal('end', 'The kernel process did not end.')\n", '',
       'a signal that does not end it is not signed'],
   ]],
+  ['tests/notebook-polish.test.mjs', 'the save picture is the last cell that ran with its output, or its plot', notebookPreview, [
+    ['item.execution_count > last.execution_count ? item : last', 'item', 'the highest execution count, not the last cell in the page'],
+  ]],
   ['tests/notebook-polish.test.mjs', "the CPython driver reports pip's requests at once, draws open figures and names missing libraries", kernelDriver, [
     ['            pip.reporter = None\n', '            pass\n', 'the reporter belongs to one cell'],
   ]],
@@ -505,7 +509,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 185,
+  expected: 186,
 })
