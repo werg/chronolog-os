@@ -418,6 +418,12 @@ const sites = [
     ['!Object.hasOwn(programs, name) || Object.hasOwn(state.packages ?? {}, name)) continue', '!Object.hasOwn(programs, name)) continue',
       'an installed package of the same name gets no extra limits'],
   ]],
+  ['tests/os-upgrade.test.mjs', 'an OS bound with an old image is upgraded in place: old processes keep running, new spawns get the new jobs', 'packages/wasm-os/src/os.mjs', [
+    ['derive: { ...tree.config?.derive, descriptors: [...granted, ...missing] } } })', 'derive: { ...tree.config?.derive, descriptors: missing } } })',
+      'the process tree keeps the old job build'],
+    ['  if (bound.module !== host.module || !sameJson(bound.imports, host.imports) || !sameJson(bound.config, config)) {', '  if (true) {',
+      'an OS already on the image is not bound again'],
+  ]],
 ]
 
 await verifyMutations({
@@ -427,5 +433,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 161,
+  expected: 163,
 })

@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT
+// Upgrading the image of a bound OS (`upgradeOs`): the topic is bound again with the new job builds
+// and keeps its state and settings; a process started before keeps running on its own descriptor,
+// a new spawn uses the new jobs; the same image twice submits nothing; a device without the log's
+// bind right is refused; and a replica that folds the log again, executing or trusting, agrees.
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import binaryen from 'binaryen'
+import { createLogIdentity, LogApplicationSession } from '@chronolog/peer-session'
+import { MemoryBytesStore } from '@chronolog/records'
+import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
+import { jobDescriptors, upgradeOs } from '../packages/wasm-os/src/os.mjs'
+import { buildJobProgram } from '../scripts/build-job-programs.mjs'
+import { openJobOs, plain } from './job-helpers.mjs'
+
+// Echoes each line it reads, after a two-letter tag; exits at end of input.
+const echo = tag => {
+  const module = binaryen.parseText(`(module
+    (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+    (memory (export "memory") 1)
+    (data (i32.const 100) "${tag}")
+    (func (export "_start")
+      (loop $next
+        (i32.store (i32.const 0) (i32.const 102)) (i32.store (i32.const 4) (i32.const 64))
+        (drop (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 8)))
+        (if (i32.eqz (i32.load (i32.const 8))) (then (call $exit (i32.const 0))))
+        (i32.store (i32.const 16) (i32.const 100)) (i32.store (i32.const 20) (i32.add (i32.const 2) (i32.load (i32.const 8))))
+        (drop (call $write (i32.const 1) (i32.const 16) (i32.const 1) (i32.const 24)))
+        (br $next))))`)
+  const bytes = module.emitBinary()
+  module.dispose()
+  return buildJobProgram(bytes)
+}
+
+test('an OS bound with an old image is upgraded in place: old processes keep running, new spawns get the new jobs', { timeout: 180_000 }, async t => {
+  const [a1, a2, b] = await Promise.all([echo('a:'), echo('A:'), echo('b:')])
+  const g = await openJobOs(t, async cas => ({ echo: await putJobProgram(cas, a1) }))
+  const binding = topic => g.app.session.authority.latest().registers.bindings.get(topic)
+  const before = binding('os/dev')
+  assert.match(await g.app.query('os/dev', { query: 'image' }), /^[0-9a-f]{64}$/u)
+
+  const old = await g.exec(['echo'], 'old')
+  assert.equal(old.status, 'waiting')
+  assert.match(plain((await g.send('old', 'one\r')).stdout), /a:one/u)
+  const runs = (await g.app.query('os/dev', null)).results.length
+
+  // A device without the bind right (a guest the log lets write) cannot upgrade the OS.
+  await g.app.setGuestWrites({ who: 'anyone', topics: null })
+  await g.app.sync()
+  const guest = await LogApplicationSession.open({ genesis: g.genesis, host: g.host, identity: createLogIdentity(),
+    store: new MemoryBytesStore(), syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })
+  t.after(() => guest.close())
+  await guest.sync()
+  const shipped = async cas => ({ echo: await putJobProgram(cas, a2), echo2: await putJobProgram(cas, b) })
+  await assert.rejects(upgradeOs(guest, { name: 'dev', packages: {}, jobs: await shipped(guest.cas) }), /OS_UPGRADE_REFUSED:os\/dev:/u)
+  await g.app.sync()
+  assert.equal(binding('os/dev').programHash, before.programHash, 'a refused upgrade changes nothing')
+
+  const jobs = await shipped(g.app.cas)
+  const done = await upgradeOs(g.app, { name: 'dev', packages: {}, jobs })
+  assert.equal(done.upgraded, true)
+  const after = binding('os/dev')
+  assert.notEqual(after.programHash, before.programHash)
+  assert.deepEqual({ ...after.config.jobs }, jobs)
+  assert.equal(after.config.image, done.image)
+  assert.equal(await g.app.query('os/dev', { query: 'image' }), done.image)
+  assert.deepEqual(binding('procs').config.derive.descriptors.slice().sort(),
+    [...new Set([...jobDescriptors(before.config), ...jobDescriptors(after.config)])].sort(), 'the process tree keeps the old job build')
+  const state = await g.app.query('os/dev', null)
+  assert.equal(state.results.length, runs, 'the OS keeps its state')
+
+  // The same image again submits nothing.
+  const bind = g.app.session.bindTopic.bind(g.app.session)
+  let binds = 0
+  g.app.session.bindTopic = params => { binds++; return bind(params) }
+  assert.equal((await upgradeOs(g.app, { name: 'dev', packages: {}, jobs })).upgraded, false)
+  assert.equal(binds, 0, 'an OS already on the image is not bound again')
+  g.app.session.bindTopic = bind
+
+  // The process started before the upgrade keeps its own build; new spawns use the new jobs.
+  assert.match(plain((await g.send('old', 'two\r')).stdoutDelta), /a:two/u)
+  await g.exec(['echo'], 'new')
+  assert.match(plain((await g.send('new', 'three\r')).stdoutDelta), /A:three/u)
+  await g.exec(['echo2'], 'second')
+  assert.match(plain((await g.send('second', 'four\r')).stdoutDelta), /b:four/u)
+
+  // A replica folding the log from the start, executing or trusting, reaches the same processes.
+  const procs = async session => Object.fromEntries(await Promise.all(['old', 'new', 'second'].map(async pid => {
+    const p = await g.proc(pid, session)
+    return [pid, { status: p?.status, stdout: p?.stdout, stateRoot: p?.stateRoot ?? null }]
+  })))
+  const expected = await procs(g.app)
+  for (const derive of [{ policy: { mode: 'execute' } },
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+    const replica = await g.open(derive)
+    t.after(() => replica.close())
+    await replica.sync()
+    assert.deepEqual(await procs(replica), expected, JSON.stringify(derive))
+    assert.equal(replica.session.authority.latest().registers.bindings.get('os/dev').programHash, after.programHash)
+  }
+})

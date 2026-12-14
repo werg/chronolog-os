@@ -10,6 +10,7 @@
 //! `runOnOs`, `installOsHostFromBytes`) live in `./os-browser.mjs` so Node and browser builds
 //! share a single implementation.
 
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -189,8 +190,87 @@ export async function createOs(app, {
   const topic = osTopic(name)
   const host = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, programLimits })
   const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
-  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
-    config: osTopicConfig(host.descriptor, { programs: host.programs, owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs }) })
+  const config = osTopicConfig(host.descriptor, { programs: host.programs, owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
+  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy, config: withImage(config, host) })
+}
+
+// The parts of an OS binding that come from its image (the reducer, its descriptors, the job builds
+// and the programs' limits); every other config key is a setting of the log (owners, accounts,
+// anonymous names, sudo, process tree, fuel ceiling) that an upgrade keeps.
+const IMAGE_KEYS = Object.freeze(['derive', 'programs', 'jobs', 'image'])
+const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
+const sameJson = (a, b) => canonical(a ?? null) === canonical(b ?? null)
+
+/**
+ * `config` with `image`: the SHA-256 of what the image decides (the reducer package, its imports
+ * and the image keys), so a page can tell whether its OS runs the image it ships.
+ */
+function withImage(config, { module, imports }) {
+  const parts = Object.fromEntries(IMAGE_KEYS.filter(k => k !== 'image' && Object.hasOwn(config, k)).map(k => [k, config[k]]))
+  const image = createHash('sha256').update(canonical({ module, imports, ...parts })).digest('hex')
+  return { ...config, image }
+}
+
+/**
+ * Bring a bound `os/<name>` to the image this build ships: the same options as `createOs` give the
+ * OS reducer, descriptors, job builds and program limits, and the topic is bound again with them in
+ * one authority fact. The topic keeps its state (accounts, installed packages, results) and its
+ * settings (owners, anonymous names, sudo, process tree, fuel ceiling). Binding needs the log's
+ * `bind` right (publisher or administrator): anyone else's upgrade is refused by the authority.
+ *
+ * Runs already settled keep their results; runs after the fact use the new binding. The process
+ * tree's binding is extended with the new job descriptors and keeps the old ones, so a process
+ * started before the upgrade keeps running on the descriptor it was spawned with, and a new spawn
+ * uses the new job builds. Returns `{ upgraded: false }` when the binding already matches, and
+ * submits nothing then.
+ */
+export async function upgradeOs(app, {
+  name,
+  domain = 'os',
+  packages,
+  shellWasmBytes = null,
+  exceptions,
+  maxMemoryBytes, programLimits,
+  jobs = {},
+} = {}) {
+  const topic = osTopic(name)
+  const bindings = () => app.session.authority?.latest().registers.bindings
+  const bound = bindings()?.get(topic)
+  if (!bound) throw new Error(`OS_NOT_BOUND:${topic}`)
+  const maxFuel = bound.config?.maxFuel
+  const host = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, programLimits })
+  const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
+  const fresh = withImage(osTopicConfig(host.descriptor, { programs: host.programs, jobs: allJobs, maxFuel }), host)
+  const config = Object.fromEntries(Object.entries({
+    ...Object.fromEntries(Object.entries(bound.config ?? {}).filter(([k]) => !IMAGE_KEYS.includes(k))),
+    ...Object.fromEntries(Object.entries(fresh).filter(([k]) => IMAGE_KEYS.includes(k))),
+  }).sort(([a], [b]) => a < b ? -1 : 1))
+  const rebind = async (target, binding, next) => {
+    const done = await app.session.bindTopic({ domain: binding.domain ?? domain, topic: target, module: next.module,
+      exportName: binding.exportName ?? 'default', imports: next.imports, builtins: binding.builtins ?? {},
+      initialState: binding.initialState ?? null, config: next.config })
+    if (!done.ok) throw new Error(`OS_UPGRADE_REFUSED:${target}:${done.code ?? 'refused'}`)
+  }
+  let upgraded = false
+  if (bound.module !== host.module || !sameJson(bound.imports, host.imports) || !sameJson(bound.config, config)) {
+    await rebind(topic, bound, { module: host.module, imports: host.imports, config })
+    upgraded = true
+  }
+  // The process tree may run every job build, old and new.
+  const procs = config.procs ?? 'procs'
+  const tree = bindings()?.get(procs)
+  if (tree) {
+    const granted = Array.isArray(tree.config?.derive?.descriptors) ? tree.config.derive.descriptors : []
+    const missing = jobDescriptors(config).filter(ref => !granted.includes(ref))
+    if (missing.length > 0) {
+      await rebind(procs, tree, { module: tree.module, imports: tree.imports,
+        config: { ...tree.config, derive: { ...tree.config?.derive, descriptors: [...granted, ...missing] } } })
+      upgraded = true
+    }
+  }
+  if (upgraded) await app.sync()
+  return { upgraded, topic, descriptor: host.descriptor, image: config.image }
 }
 
 /** The descriptors a process tree must list to run an OS's jobs (its binding config's `jobs`). */
