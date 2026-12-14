@@ -30,7 +30,7 @@ let
   # Cython and bytecode match it.
   buildPython = native.python313.withPackages (ps: with ps; [
     build meson-python cython setuptools setuptools-scm wheel packaging pyproject-metadata
-    pybind11 cppy
+    pybind11 cppy versioneer
   ]);
   mkExt = import ./ext.nix { inherit native cpython tools buildPython; };
   choices = import ./python-overrides.nix { inherit native tools buildPython; ext = exts; };
