@@ -106,7 +106,7 @@ For a signed channel, supply `channels` in the host session and use
 A spec like `core:tool@^1` selects the highest compatible unrevoked WASI
 release from `core`. A bare `tool@^1` searches the declared channels in
 order. Range queries require a registry with `packages.versions`. Check
-the [registry upgrade instructions](https://github.com/werg/chronolog/blob/codex/wasi-demand-paging/docs/PACKAGES_AND_DERIVATIONS.md)
+the [registry upgrade instructions](https://github.com/werg/chronolog/blob/6c2c20f49f82633cdd9bc72c3db921ca3e865525/docs/PACKAGES_AND_DERIVATIONS.md#selecting-and-mounting-a-wasi-tool)
 before upgrading an existing log.
 
 Remote imports run during locking. `npm:name@range` verifies the tarball

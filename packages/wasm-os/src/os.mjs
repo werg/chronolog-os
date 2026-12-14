@@ -1,10 +1,10 @@
-//! Svelte Chronolog-native Wasm OS (`os/<name>`) host API.
+//! Node host API for the Chronolog-native Wasm OS (`os/<name>`).
 //!
 //!   const os = await createOs(app, { name: 'dev' })
 //!   const r = await runOnOs(app, { name: 'dev', cmd: 'echo hello > /mnt/hi.txt && cat /mnt/hi.txt' })
 //!
-//! Zero Linux boot, zero 256 MiB RAM checkpoints, instant cold join, and one unified
-//! `chronolog-tool/v1` contract shared by humans, browsers, and agents.
+//! The OS is a reducer that runs WASI commands against the shared drive: no Linux boot and no RAM
+//! checkpoints. People, browsers and scripts use the same `chronolog-tool/v1` contract.
 //!
 //! Pure browser/runtime helpers (`osTopic`, `osTopicState`, `osTopicConfig`, `isOsRunModifying`,
 //! `runOnOs`, `installOsHostFromBytes`) live in `./os-browser.mjs` so Node and browser builds

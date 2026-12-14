@@ -6,7 +6,12 @@ with a content-pinned upstream kernel available as a reference. It does not
 integrate this kernel with Chronolog's deterministic
 execution, continuation, publication, or effect-release APIs.
 
-See [the architecture decision and results](../../docs/WASM_KERNEL_SPIKE.md).
+This page is a research log. The design notes it cites (`docs/WASM_*.md`) were
+retired when the docs were consolidated in a6ddad6; the links point to their last
+revision. Linux on Chronolog OS runs only as reducer runs on shared machines (see
+[the architecture](../../docs/ARCHITECTURE.md#4-shared-machines-as-reducers-chronologderive-packagesvmsrcmachine-host)).
+
+See [the architecture decision and results](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_KERNEL_SPIKE.md).
 The compact checked-in [observation record](observed-result.json) preserves the
 measured module/import hashes, source/tool identities, kernel build result, and
 the four successful boot profiles without retaining generated binaries.
@@ -137,7 +142,7 @@ See [the observed wait result](wait-observed-result.json).
 
 No queued child task runs in this gate. A completed Linux task handoff, automatic
 instruction fuel, userspace imports, and general scheduler correctness remain
-open. [The host-state audit](../../docs/WASM_HOST_STATE.md) describes the next
+open. [The host-state audit](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_HOST_STATE.md) describes the next
 runtime changes, including worker machinery that a single executor can remove.
 
 ## Restore real Linux task handoffs
@@ -239,7 +244,7 @@ This table describes the preserved historical observation. The current gate keep
 ordinary control-metadata refusal, exact cold restoration and declared hard-fuel
 exhaustion. Its saved-initializer byte-alteration control is not run; current
 results record `blockingUserInitializerRejected: null` and an explicit
-`unrunControls` entry. The [bounded admission contract](../../docs/WASM_NATIVE_ADMISSION.md)
+`unrunControls` entry. The [bounded admission contract](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_NATIVE_ADMISSION.md)
 can reject incomplete metadata before constructing an instance, so the current
 gate also accepts the exact `NATIVE_SNAPSHOT_INVALID` refusal at that earlier
 boundary. Historical observation files remain unchanged.
@@ -291,7 +296,7 @@ arbitrary received-state admission have their own acceptance gates.
 
 ## Build the separate user-interrupt kernel candidate
 
-The next hard gate is complete [logical preemption qualification](../../docs/WASM_PREEMPTION.md).
+The next hard gate is complete [logical preemption qualification](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_PREEMPTION.md).
 The separate [kernel patch](preemption-kernel.patch) adds the `interrupt_user`
 entry and explicit user/kernel boundary discipline. Its
 [source lock](preemption-source-lock.json) binds the exact base commit, patch,
@@ -315,7 +320,7 @@ The [observed build](preemption-kernel-observed-result.json) produced a
 The module exports `interrupt_user`; source cleanliness and embedded section
 inputs were checked before publication. A fresh source/SDK/output build reproduced
 this kernel exactly for the runtime gate below. This original configuration
-has user context tracking disabled. The [forced-tracking kernels](../../docs/WASM_NATIVE_REENTRY.md)
+has user context tracking disabled. The [forced-tracking kernels](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_NATIVE_REENTRY.md)
 have their own source locks and output identities, separate from this kernel
 and the unpatched baseline artifact.
 
@@ -388,12 +393,12 @@ callbacks, replacement exec and conditional state admission have their own
 gates. General pthread/TLS stacks remain outside these fixtures.
 The clock advances deterministically on kernel clock reads; production clock and
 input-admission semantics remain P3 work. Full images and bounded diagnostic
-traces remain P4 work. The [runtime contract](../../docs/WASM_NATIVE_QUANTA.md)
+traces remain P4 work. The [runtime contract](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_NATIVE_QUANTA.md)
 separates these limits from the future accepted derivation/adoption boundary.
 
 ## Observe private-process progress while the parent never returns
 
-The separate [private-process gate](../../docs/WASM_PRIVATE_PREEMPTION.md) runs
+The separate [private-process gate](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_PRIVATE_PREEMPTION.md) runs
 an ordinary C endless parent and a finite callback-cloned child with private
 memory. Both loops contain no syscall or explicit yield; the child records its
 completed CPU work and exits through Linux with status 7.
@@ -431,8 +436,8 @@ node experiments/linux-wasm/kernel-private-preemption-continuation.mjs \
 ```
 
 The fixture's full images remain generated artifacts, and the result identifies
-all source/compiler inputs. The [conditional snapshot decoder](../../docs/WASM_NATIVE_ADMISSION.md)
-and [source-built reentry gate](../../docs/WASM_NATIVE_REENTRY.md) have their own
+all source/compiler inputs. The [conditional snapshot decoder](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_NATIVE_ADMISSION.md)
+and [source-built reentry gate](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_NATIVE_REENTRY.md) have their own
 qualification boundaries. This private-process fixture does not grant a
 production native reducer profile.
 
@@ -448,9 +453,9 @@ predecessor resumes in a fresh executor.
 
 ## Reenter userspace and replace a running image
 
-Build the [context-tracking kernel and signal probe](../../docs/WASM_SIGNALS.md)
+Build the [context-tracking kernel and signal probe](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_SIGNALS.md)
 from the same baseline and SDK. This variant enables forced user tracking and
-RCU diagnostics. The [private exec probe](../../docs/WASM_EXEC.md) reuses that
+RCU diagnostics. The [private exec probe](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_EXEC.md) reuses that
 kernel but installs its own C program. Each recipe records its clean compiler,
 checks the transformed binary against its saved-state inventory, and compares
 retained execution with fresh instances. The two probes qualify separate ABIs;
@@ -482,7 +487,7 @@ small deterministic transition fixture through the real log and CAS.
 
 ## Force tracked user entry, deliver nested signals, and replace the image
 
-The [source-build and execution instructions](../../docs/WASM_NATIVE_REENTRY.md)
+The [source-build and execution instructions](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_NATIVE_REENTRY.md)
 cover two isolated kernel variants and the independently compiled applications.
 `entry-debug` enables forced user tracking, IRQ and RCU entry checks. Its ordinary
 Linux timer signal interrupts a call-free loop; a nested handler makes a syscall,
@@ -498,7 +503,7 @@ real-Asyncify frontier regression, compares complete guest projections under
 three checkpoint schedules, and compares exact retained/cold successors.
 The [isolated workflow](../../.github/workflows/linux-wasm-reentry.yml) also
 stores the selected nested-signal and installed-image checkpoints in ordinary
-Chronolog CAS and checks exact successors after [paged hydration](../../docs/WASM_NATIVE_CHECKPOINT_PAGES.md).
+Chronolog CAS and checks exact successors after [paged hydration](https://github.com/werg/chronolog-os/blob/323ace9420bd52f4c6a8ae9224ad408dcd2876a1/docs/WASM_NATIVE_CHECKPOINT_PAGES.md).
 This work uses fixed modules and immutable boot inputs. General signal ABI,
 arbitrary imported executables, and the production clock and effect policy are
 separate decisions.
