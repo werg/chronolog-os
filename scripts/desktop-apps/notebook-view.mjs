@@ -164,7 +164,7 @@ function renderRun(cell, into) {
 function trustBadge(run) {
   const badge = document.createElement('span')
   badge.className = 'trust'
-  const known = mine.has(run.operationId) ? { state: 'here', label: 'Run in this window' } : trusted.get(run.operationId)
+  const known = mine.has(run.operationId) ? { state: 'ran-here', label: 'Run in this window' } : trusted.get(run.operationId)
   if (known) {
     badge.dataset.state = known.state
     badge.textContent = known.label
