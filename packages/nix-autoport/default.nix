@@ -208,4 +208,7 @@ in lib.genAttrs targets lazy // {
   port = convert;
   recipe = { inherit nixpkgsRev overlaySha256; format = "chronolog-autoport-recipe/v1";
     posix = posixHook != null; };
+  # CPython with statically linked extension modules (python/default.nix): autoport.python.ext.<attr>,
+  # autoport.python.image.<name>. Its identity is python.recipe, separate from overlaySha256.
+  python = import ./python { inherit native; };
 }
