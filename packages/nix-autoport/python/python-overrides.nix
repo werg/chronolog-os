@@ -8,6 +8,15 @@ let
   pybind11 = "${buildPython}/${buildPython.sitePackages}/pybind11/share/pkgconfig";
   # A meson wrap-file subproject's source, as its .wrap pins it, for subprojects/packagecache.
   wrapSource = name: url: sha256: { inherit name; src = native.fetchurl { inherit url sha256; }; };
+  # numpy for the target: no threads, and no SIMD (the runtime admits no SIMD instructions), so no
+  # baseline or dispatched CPU features, Highway, SVML or x86-simd-sort. nixpkgs' postPatch without
+  # its test-only edit (tests are not shipped).
+  numpyArgs = [ "-Duse-ilp64=false" "-Ddisable-threading=true" "-Ddisable-optimization=true"
+    "-Ddisable-highway=true" "-Ddisable-svml=true" "-Ddisable-intel-sort=true" "-Dcpu-baseline=none"
+    "-Dcpu-baseline-detect=disabled" "-Dcpu-dispatch=none" ];
+  numpyPostPatch = ''
+    substituteInPlace numpy/meson.build --replace-fail 'py.full_path()' "'python'"
+  '';
   packagecache = sources: ''
     mkdir -p subprojects/packagecache
     ${native.lib.concatMapStrings (s: "cp ${s.src} subprojects/packagecache/${s.name}\n") sources}
@@ -15,16 +24,34 @@ let
 in
 {
   numpy = {
-    # No BLAS/LAPACK library exists for the target: numpy's bundled lapack_lite and its C
-    # fallbacks. The interpreter has no threads. No SIMD: the runtime admits no SIMD instructions,
-    # so no baseline or dispatched CPU features, Highway, SVML or x86-simd-sort.
-    mesonArgs = [ "-Dblas=none" "-Dlapack=none" "-Dallow-noblas=true" "-Duse-ilp64=false"
-      "-Ddisable-threading=true" "-Ddisable-optimization=true" "-Ddisable-highway=true"
-      "-Ddisable-svml=true" "-Ddisable-intel-sort=true" "-Dcpu-baseline=none" "-Dcpu-baseline-detect=disabled"
-      "-Dcpu-dispatch=none" ];
-    # nixpkgs' postPatch, without its test-only edit (tests are not shipped).
-    postPatch = ''
-      substituteInPlace numpy/meson.build --replace-fail 'py.full_path()' "'python'"
+    # The static image's numpy (a test vehicle): it cannot load a shared BLAS, so numpy's bundled
+    # lapack_lite and its C fallbacks.
+    mesonArgs = [ "-Dblas=none" "-Dlapack=none" "-Dallow-noblas=true" ] ++ numpyArgs;
+    postPatch = numpyPostPatch;
+  };
+
+  numpy-wheel = {
+    # The shipped numpy: BLAS, CBLAS and LAPACK from the scipy-openblas32 wheel, as scipy uses, so
+    # one library serves both and numpy's matmul and linalg use blocked GEMM instead of naive loops
+    # and lapack_lite. numpy's meson.build looks for the `scipy-openblas` pkg-config package first;
+    # its file has no libraries, so the calls stay imports that the globally loaded library
+    # resolves. numpy loads it before its extensions (_distributor_init_local) and requires it.
+    mesonArgs = [ "-Dblas=openblas" "-Dlapack=openblas" "-Dallow-noblas=false" ] ++ numpyArgs;
+    pkgConfigDirs = [ "$DEPS_SITE/scipy_openblas32/lib/pkgconfig" ];
+    postPatch = numpyPostPatch + ''
+      cat > numpy/_distributor_init_local.py <<'EOF'
+      # Chronolog OS: BLAS and LAPACK come from scipy-openblas32, loaded globally before numpy's
+      # extension modules, which import its functions.
+      import scipy_openblas32
+      scipy_openblas32.load()
+      EOF
+      python3 -I - <<'EOF'
+      import pathlib, re
+      p = pathlib.Path("pyproject.toml")
+      s, n = re.subn(r'(?m)^(requires-python = .*\n)', r'\1dependencies = ["scipy-openblas32"]\n', p.read_text(), count=1)
+      assert n == 1 and s.count("\ndependencies = [") == 1, "numpy's [project] table moved"
+      p.write_text(s)
+      EOF
     '';
   };
 
