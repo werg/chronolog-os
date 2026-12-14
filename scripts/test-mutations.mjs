@@ -21,6 +21,8 @@ const autoport = 'packages/nix-autoport/'
 const autoportTest = 'tests/nix-autoport.test.mjs'
 const emport = 'scripts/desktop-apps/emport/capture.mjs'
 const notebook = 'packages/wasm-os/src/notebook-kernel.mjs'
+const notebookOutputs = 'packages/wasm-os/src/notebook-outputs.mjs'
+const kernelDriver = 'packages/wasm-os/src/chronolog_kernel.py'
 const timeline = 'packages/wasm-os/src/timeline.mjs'
 // The pinned Chronolog's derivation table, where a trusting replica takes a claim instead of
 // running a derivation. The bundle's chunk name changes with the pin, so find it by its code.
@@ -368,6 +370,19 @@ const sites = [
     ['        check(preview.states?.[topic]?.procs ?? {})\n', '', 'nothing is signed after a refused preview'],
     ['      if (signal?.aborted) throw interrupted()\n', '', 'an interrupted run is not signed'],
   ]],
+  ['tests/notebook-polish.test.mjs', 'a large plot moves to the drive by its sha256 and comes back only as it was', notebookOutputs, [
+    ['  if (bytes.length !== ref.bytes || await sha256Hex(bytes) !== ref.sha256) {', '  if (bytes.length !== ref.bytes) {',
+      'a stored output that does not match its reference is refused'],
+    [" && !ref.path.split('/').includes('..')", '', 'a path stays on the drive'],
+  ]],
+  ['tests/notebook-polish.test.mjs', 'as of a time names the last state between cells, never a cell waiting mid-way', notebook, [
+    ["    const between = last?.type === 'ready' || last?.type === 'execute_reply' || last?.type === 'refused'", '    const between = true',
+      'a step that waits for a receipt is mid-cell'],
+    ["    if (!CHECKPOINT.test(entry.checkpointRoot ?? '')) continue\n", '', 'a step without a checkpoint cannot be forked'],
+  ]],
+  ['tests/notebook-polish.test.mjs', "the CPython driver reports pip's requests at once, draws open figures and names missing libraries", kernelDriver, [
+    ['            pip.reporter = None\n', '            pass\n', 'the reporter belongs to one cell'],
+  ]],
   ['tests/foreground-jobs.test.mjs', 'sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C discards a typed line', osTopic, [
     ['    packages: pkgRefs,\n', '    packages: {},\n', 'exec mounts the packages installed in the OS'],
   ]],
@@ -463,5 +478,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 174,
+  expected: 179,
 })

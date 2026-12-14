@@ -52,6 +52,13 @@ body{display:flex;flex-direction:column}
 .outputs img{max-width:100%;background:#fff;border-radius:4px}.outputs .rich{margin:4px 0;overflow-x:auto}
 .outputs table{border-collapse:collapse;font-size:12.5px}.outputs th,.outputs td{border:1px solid var(--line);padding:2px 8px;text-align:right}
 .note{font-size:12px;color:var(--muted)}.note:empty{display:none}.note.warn{color:var(--warn)}.note.error{color:var(--error)}
+.ran{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--muted);margin:2px 0}.ran:empty{display:none}
+.trust{padding:0 6px;border:1px solid var(--line);border-radius:9px;font-size:11px}.trust[data-state=here],.trust[data-state=checked],.trust[data-state=proved]{border-color:#2f7d5b;color:#2f7d5b}
+.trust[data-state=overturned]{border-color:var(--error);color:var(--error)}
+.stored{padding:10px;border:1px dashed var(--line);border-radius:4px;font-size:12px;color:var(--muted)}.stored img{display:block}
+.compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:4px}.compare:empty{display:none}
+.compare>div{border:1px solid var(--line);border-radius:4px;padding:4px 8px;min-width:0}.compare h4{margin:2px 0 4px;font-size:12px;color:var(--muted)}
+.compare>button{grid-column:1/-1;justify-self:start;font:inherit;font-size:12px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:inherit}
 `
 
 const markup = `<div id="toolbar" role="toolbar" aria-label="Notebook">
@@ -65,7 +72,9 @@ const markup = `<div id="toolbar" role="toolbar" aria-label="Notebook">
 <button data-act="delete" title="Delete the cell">Delete</button>
 <select id="cell-type" aria-label="Cell type"><option value="code">Code</option><option value="markdown">Text</option><option value="raw">Raw</option></select>
 <span class="gap"></span>
-<button data-act="export" title="Download this notebook as an .ipynb file">Export .ipynb</button>
+<button data-act="as-of" title="Run the selected cell on a fork of the kernel as it was 5 minutes ago, beside the present one">As of 5 min ago</button>
+<button data-act="export" title="Download this notebook as an .ipynb file, plots included">Export .ipynb</button>
+<button data-act="publish" title="Download a page of the cells and their outputs, which anyone can open; nothing on it runs">Publish page</button>
 <button data-act="notices" title="Licenses of the bundled software">Licenses</button>
 </div>
 <div id="kernel" role="status"></div>

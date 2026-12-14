@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT
+// The Notebook's words for a cell's downloads and a %pip install, from what the cell reported.
+
+export const size = bytes => bytes < 1024 ? bytes + ' bytes' : bytes < 1024 * 1024 ? (bytes / 1024).toFixed(0) + ' KB' : (bytes / 1024 / 1024).toFixed(1) + ' MB'
+
+// What a running cell reported: pip's downloads, each one fetched by the owner's browser.
+export function progressText(progress) {
+  const done = progress.wheels.length
+  const so = done ? ' · ' + done + (done === 1 ? ' wheel' : ' wheels') + ', ' + size(progress.bytes) + ' so far' : progress.bytes ? ' · ' + size(progress.bytes) + ' so far' : ''
+  if (progress.failed.length) return 'Could not fetch ' + progress.failed.at(-1).file + so
+  if (progress.waiting) return 'Waiting for the owner\'s browser to fetch ' + progress.waiting + so
+  return 'Fetched ' + progress.requests + (progress.requests === 1 ? ' file' : ' files') + so
+}
+
+// The result line of a %pip install, from pip's own output and the downloads the cell made.
+export function installResult(outputs, fetches) {
+  const text = (outputs ?? []).filter(item => item.output_type === 'stream').map(item => item.text).join('')
+  const done = /^Successfully installed (.+)$/mu.exec(text)
+  const already = /^Requirement already satisfied: (\S+)/mu.exec(text)
+  const fetched = fetches?.requests ? ' Downloaded ' + fetches.wheels.length + (fetches.wheels.length === 1 ? ' wheel' : ' wheels') +
+    ' (' + size(fetches.bytes) + ') through the owner\'s browser.' : ''
+  if (done) return 'Installed ' + done[1].trim().split(/\s+/u).join(', ') + '.' + fetched
+  if (already && !fetches?.requests) return 'Already installed: ' + already[1] + '.'
+  return fetches?.requests ? fetched.trim() : null
+}
+

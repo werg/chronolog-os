@@ -15,7 +15,7 @@ test('the Notebook page is offline: no network origin, bridge first, licenses in
   assert.ok(page.indexOf('chronolog-desktop/1') < page.indexOf('data:text/javascript;base64,'), 'bridge runs before the app')
   assert.ok(page.includes('MIT &lt;b&gt;'))
   assert.ok(!page.includes('console.log("</script>")'), 'the script travels as a data: URI')
-  for (const act of ['run', 'run-all', 'interrupt', 'export']) assert.match(page, new RegExp(`data-act="${act}"`))
+  for (const act of ['run', 'run-all', 'interrupt', 'export', 'as-of', 'publish']) assert.match(page, new RegExp(`data-act="${act}"`))
 })
 
 test('the Notebook inputs are pinned and carry no Pyodide or Jupyter runtime', () => {
