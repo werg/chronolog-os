@@ -172,7 +172,7 @@ test('an IPython session keeps state across cells, recovers from an error and st
   const run = await lockIPython()
   const input = [
     'x = 6*7', 'x', 'for i in range(2):', '    print(i * x)', '', 'len?', '%timeit -n2 -r1 sum(range(10))',
-    '1/0', 'x + 1', 'name = input("who? ")', 'import random; random.random()', 'exit', 'x * 100',
+    '1/0', 'x + 1', 'name = input("who? ")', 'ada', 'name.upper()', 'import random; random.random()', 'exit', 'x * 100',
   ].join('\n') + '\n'
   const { output } = await run(['python3', '-m', 'chronolog_ipython'], input)
   assert.equal(output.exitCode, 0, JSON.stringify(output).slice(-2000))
@@ -184,7 +184,7 @@ test('an IPython session keeps state across cells, recovers from an error and st
   assert.match(out, /per loop \(mean ± std\. dev\. of 1 run, 2 loops each\)/u)
   assert.match(out, /ZeroDivisionError: division by zero/u)
   assert.match(out, /Out\[\d+\]: 43\n/u, 'state survives a failed cell')
-  assert.match(out, /StdinNotImplementedError: input\(\) cannot wait inside a cell/u)
+  assert.match(out, /who\? \nIn \[\d+\]: Out\[\d+\]: 'ADA'\n/u, 'a cell\'s input() takes the next line')
   assert.match(out, /Out\[\d+\]: 0\.\d+\n/u)
   assert.doesNotMatch(out, /4200/u, 'input after exit does not run')
   const again = await run(['python3', '-m', 'chronolog_ipython'], input)

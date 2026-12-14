@@ -234,9 +234,10 @@ function fuelCeiling(state, ctx) {
 
 /**
  * The job build of a terminal program: an installed package's own (`job`), else the image's
- * (`config.jobs[name]`). An image entry is a descriptor ref or `{ descriptor, argv?, maxFuel? }`:
- * `argv` replaces the command name (a launcher such as `ipython` → `python3 -m chronolog_ipython`)
- * and `maxFuel` is the program's own per-input budget, set by whoever bound the OS.
+ * (`config.jobs[name]`). An image entry is a descriptor ref or `{ descriptor, argv?, env?, maxFuel? }`:
+ * `argv` replaces the command name (a launcher such as `ipython` → `python3 -m chronolog_ipython`),
+ * `env` is the program's own environment under the account's, and `maxFuel` is the program's own
+ * per-input budget, set by whoever bound the OS.
  */
 export function jobOf(state, config, program) {
   const name = typeof program === 'string' && program.startsWith('/pkg/') ? program.slice(5) : program
@@ -247,7 +248,9 @@ export function jobOf(state, config, program) {
   if (!isObject(entry) || typeof entry.descriptor !== 'string' || !CAS_REF_RE.test(entry.descriptor)) return null
   if (entry.argv !== undefined && !(Array.isArray(entry.argv) && entry.argv.length > 0 && entry.argv.every(a => typeof a === 'string'))) return null
   if (entry.maxFuel !== undefined && !(Number.isSafeInteger(entry.maxFuel) && entry.maxFuel > 0)) return null
-  return { descriptor: entry.descriptor, argv: entry.argv ?? [name], ...(entry.maxFuel !== undefined ? { maxFuel: entry.maxFuel } : {}) }
+  if (entry.env !== undefined && !(isObject(entry.env) && Object.values(entry.env).every(v => typeof v === 'string'))) return null
+  return { descriptor: entry.descriptor, argv: entry.argv ?? [name], env: entry.env ?? {},
+    ...(entry.maxFuel !== undefined ? { maxFuel: entry.maxFuel } : {}) }
 }
 
 function jobPermissions(raw) {
@@ -288,7 +291,9 @@ function execCommand(state, input, tx, ctx) {
   if (!resolved.ok) return { ok: false, code: resolved.code }
   const { principal, accounts, nextUid, account } = resolved
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
-  const env = commandEnv(state, { command, cwd, pkgRefs: packageRefs(state), account, principal, tx, sudo: null, self: null, pure: false })
+  const pkgRefs = packageRefs(state)
+  // The program's own environment (a launcher's PYTHONHOME, say), under the account's.
+  const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: null, pure: false }) }
   // A job runs until it waits or exits. Each input gets the whole budget (per-transition): a
   // runaway input is refused and the process stays at its last checkpoint.
   const maxFuel = job.maxFuel ?? fuelCeiling(state, ctx)
@@ -297,6 +302,8 @@ function execCommand(state, input, tx, ctx) {
     argv, env, cwd, tty: { cols: tty.cols, rows: tty.rows },
     halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel, quantumFuel: maxFuel },
     permissions, runFirstQuantum: true,
+    // Installed packages, mounted at /pkg over the image's, which the job's descriptor pins.
+    packages: pkgRefs,
   }
   return {
     ok: true,

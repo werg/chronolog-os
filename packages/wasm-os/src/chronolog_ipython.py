@@ -30,18 +30,33 @@ def _no_input(prompt=''):
 
 
 class Session:
-    def __init__(self, colors=None):
+    def __init__(self, colors=None, cell_input=True):
         if colors is None:
             colors = 'nocolor' if os.environ.get('NO_COLOR') else 'linux'
         # IPython keeps history in memory when this Python has no sqlite3.
         self.shell = _shell_class().instance(colors=colors)
-        # A cell cannot wait for input midway: between cells the process may be
-        # suspended, resumed or forked, but not inside one. Say so, as kernels do.
+        # A cell's input() takes the next line, typed ahead or not, as in any
+        # terminal IPython; on a terminal the process waits inside the cell. A cell
+        # runner without a terminal cannot wait midway, so it says so, as kernels do.
         import builtins
-        builtins.input = _no_input
+        builtins.input = self.input if cell_input else _no_input
         self.lines = []
         self.pending = b''
         self.exit_code = None
+
+    def input(self, prompt=''):
+        sys.stdout.write(str(prompt))
+        sys.stdout.flush()
+        while b'\n' not in self.pending:
+            try:
+                data = os.read(0, 65536)
+            except BlockingIOError:
+                continue
+            if not data:
+                raise EOFError
+            self.pending += data
+        raw, self.pending = self.pending.split(b'\n', 1)
+        return raw.decode('utf-8', 'replace').rstrip('\r')
 
     def prompt(self):
         if self.lines:
@@ -92,7 +107,7 @@ def execute(code, store_history=True):
 
     global _session
     if _session is None:
-        _session = Session(colors='nocolor')
+        _session = Session(colors='nocolor', cell_input=False)
     shell = _session.shell
     count = shell.execution_count
     # The result comes back as a MIME bundle, so the terminal's Out[n] line is not printed.

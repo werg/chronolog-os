@@ -104,13 +104,14 @@ export function preinstalledPackages(cas, { exceptions } = {}) {
 
 /**
  * The job builds of the image's terminal programs (jobs.json, `scripts/build-job-programs.mjs`),
- * stored in `cas`, as `{ command: descriptorRef }`. Empty until they are built.
+ * stored in `cas`, as `{ command: descriptorRef }`. Each descriptor mounts the same image packages
+ * as the OS's one-shot runs. Empty until they are built.
  */
-export function preinstalledJobs(cas) {
-  return cached(cas, 'jobs', async () => {
+export function preinstalledJobs(cas, { exceptions } = {}) {
+  return cached(cas, exceptions === 'wasm-eh-v1' ? 'jobs-eh' : 'jobs', async () => {
     const indexPath = resolve(PREINSTALLED_DIR, 'jobs.json')
     if (!existsSync(indexPath)) return {}
-    return imageJobs(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')),
+    return imageJobs(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), packages: await preinstalledPackages(cas, { exceptions }),
       readFile: async path => new Uint8Array(readFileSync(resolve(PREINSTALLED_DIR, path))) })
   })
 }
@@ -124,7 +125,7 @@ export function preinstalledJobs(cas) {
 export async function installOsHost(cas, { packages, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes } = {}) {
   const useCache = packages === undefined && shellWasmBytes === null && exceptions === undefined && maxFuel === undefined && maxMemoryBytes === undefined
   // A caller's own package map gets no image jobs (pass `jobs` to createOs).
-  const jobs = packages === undefined ? preinstalledJobs(cas) : Promise.resolve({})
+  const jobs = packages === undefined ? preinstalledJobs(cas, { exceptions }) : Promise.resolve({})
   if (useCache) {
     const cached = installed.get(cas)
     if (cached !== undefined) return cached

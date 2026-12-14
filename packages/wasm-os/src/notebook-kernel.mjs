@@ -7,6 +7,8 @@
 // refused, never silently reordered. A fork is the process tree's O(1) fork of
 // that state; a rewind forks the retained state a document names.
 
+import { IPYTHON_LIBS, pythonEnv } from './jobs.mjs'
+
 export const KERNEL_PROTOCOL = 'chronolog-kernel/1'
 export const KERNEL_MODULE = 'chronolog_kernel'
 export const KERNEL_ARGS = Object.freeze(['python3', '-u', '-m', KERNEL_MODULE])
@@ -156,7 +158,10 @@ export const kernelUpdates = {
       throw refusal('no_program', 'This Desktop has no CPython kernel program.')
     return [procUpdate(topic, 'spawn', {
       pid, descriptorRef, lifecycle: 'resident', entry: '_start', wasi: true,
-      args: [...KERNEL_ARGS], argv: [...KERNEL_ARGS], env: { PYTHONUNBUFFERED: '1', ...env }, cwd,
+      args: [...KERNEL_ARGS], argv: [...KERNEL_ARGS], env: { ...pythonEnv(IPYTHON_LIBS), PYTHONUNBUFFERED: '1', ...env }, cwd,
+      // A raw terminal: an empty read waits for the next request instead of ending input, and
+      // requests are neither echoed nor edited.
+      tty: { cols: 80, rows: 24, raw: true },
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: cellFuel, quantumFuel: cellFuel },
       permissions, runFirstQuantum: true,
     })]
