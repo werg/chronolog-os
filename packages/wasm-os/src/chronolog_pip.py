@@ -41,6 +41,7 @@ DEFAULTS = {
     'PIP_NO_CACHE_DIR': '1',               # the receipts are the record; keep the drive clean
     'PIP_DISABLE_PIP_VERSION_CHECK': '1',  # pip is the image's
     'PIP_PROGRESS_BAR': 'off',             # live progress needs a thread
+    'PIP_NO_COMPILE': '1',                 # no .pyc: processes run without bytecode caches
 }
 # What a source build sees, as defaults a user's own settings override: the OS's compiler for
 # setuptools (sysconfig names the build machine's), no debug info in the side modules (sysconfig's

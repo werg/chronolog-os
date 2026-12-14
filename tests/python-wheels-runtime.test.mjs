@@ -106,14 +106,14 @@ function packages() {
   return setup
 }
 
-/** One run of the dynamic interpreter: `python -c source`. */
-async function python(source, env = {}) {
+/** One run of the dynamic interpreter: `python -c source`, with a job's fuel unless `maxFuel` says otherwise. */
+async function python(source, env = {}, { maxFuel = PYTHON_FUEL } = {}) {
   const { cas, map } = await packages()
   const result = await executeWasiProcV3({
     cas, partition: 'public', context: {},
     inputs: { args: [PYTHON_EXECUTABLE, '-c', source], env: { ...pythonEnv(), UID: '1000', HOME: '/mnt/home/alice', ...env } },
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: map.python3, packages: map,
-      exceptions: 'wasm-eh-v1', maxMemoryBytes: 512 * 1024 * 1024, maxFuel: PYTHON_FUEL },
+      exceptions: 'wasm-eh-v1', maxMemoryBytes: 512 * 1024 * 1024, maxFuel },
   })
   const out = result.output ?? result
   assert.ok(!out.stdoutRef && !out.stderrRef, 'the output fits inline')
@@ -215,7 +215,10 @@ print('size', PIL.Image.open(io.BytesIO(data)).size)
 const VENV = '/tmp/venv'
 const VENV_SITE = `${VENV}/lib/python3.13/site-packages`
 
-test('pip installs numpy and pandas from the wheelhouse into a venv, and the process imports them', { timeout }, async () => {
+// Unpacking 57 MB of wheels in one process costs more than a job's fuel; the run states what it took.
+const PIP_FUEL = 8 * PYTHON_FUEL
+
+test('pip installs numpy and pandas from the wheelhouse into a venv, and the process imports them', { timeout }, async t => {
   const out = await python(`import chronolog_pip as pip
 print('install', pip.main(['install', 'numpy', 'pandas']))
 import numpy, pandas
@@ -223,8 +226,12 @@ print('numpy', numpy.__file__)
 print('openblas', __import__('sys').modules['scipy_openblas32._openblas'].__file__)
 print('sums', pandas.DataFrame({'k': ['a', 'b', 'a'], 'v': [1, 2, 3]}).groupby('k').sum()['v'].to_dict())
 print('dot', float(numpy.ones(64) @ numpy.arange(64.0)))
-`, { PYTHONUSERBASE: VENV })
+import glob
+print('pyc', len(glob.glob(${JSON.stringify(VENV_SITE)} + '/**/*.pyc', recursive=True)))
+`, { PYTHONUSERBASE: VENV }, { maxFuel: PIP_FUEL })
+  t.diagnostic(`pip install numpy pandas and import: ${out.usage?.wasmOps} ops of ${PIP_FUEL}`)
   assert.equal(out.exitCode, 0, ran(out, 'pip'))
+  assert.match(out.stdout, /^pyc 0$/mu, 'pip compiles no bytecode')
   assert.match(out.stdout, /^Successfully installed [^\n]*\bnumpy-2\.5\.4\b[^\n]*\bpandas-3\.0\.4\b[^\n]*\bscipy[-_]openblas32-0\.3\.33\b/mu, ran(out, 'pip'))
   assert.match(out.stdout, /^install 0$/mu)
   assert.ok(out.stdout.includes(`numpy ${VENV_SITE}/numpy/__init__.py`), ran(out, 'pip'))
