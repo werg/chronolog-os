@@ -29,6 +29,8 @@ jobs:
         run: |
           node scripts/desktop-apps/chess.mjs fetch
           node scripts/test-strict.mjs --group chess-engine
+      - name: Compile, link and run C and C++ in the OS with the image's Clang (packages/nix-autoport/clang.json)
+        run: node scripts/test-strict.mjs --group clang
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
