@@ -665,3 +665,5 @@ connection = connectNotebook({
   subscribe(callback) { notify = () => callback() },
 })
 if (!connection) banner('This notebook is not open in a Desktop window. You can read and edit it, but not run it.')
+// Comparisons a closed tab or a crash left running end now; this window has none open yet.
+else void connection.kernel({ op: 'sweep-comparisons' }).catch(() => {})
