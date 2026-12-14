@@ -106,6 +106,13 @@ in
     # Python and Cython fallbacks.
     mesonArgs = [ "-D_without-fortran=true" "-Dblas=scipy-openblas" "-Dlapack=scipy-openblas"
       "-Duse-pythran=false" ];
+    # Long link lines go through response files above 16 KB, and pyext-cc filters GNU ld options
+    # (--version-script, --allow-shlib-undefined) only from its arguments, not from inside a
+    # response file (unuran_wrapper's link). 100 KB stays under Linux's 128 KB limit on one argument
+    # (ninja runs each command as `sh -c <command>`). Keep going past a failed unit, so one build
+    # reports every failure.
+    env = { MESON_RSP_THRESHOLD = "100000"; };
+    configSettings = [ "-Ccompile-args=-k0" ];
     mesonProperties = { numpy-include-dir = "@DEPS_SITE@/numpy/_core/include"; };
     pkgConfigDirs = [ pybind11 "$DEPS_SITE/numpy/_core/lib/pkgconfig" "$DEPS_SITE/scipy_openblas32/lib/pkgconfig" ];
     extraPostPatch = ''
