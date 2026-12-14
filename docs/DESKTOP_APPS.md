@@ -283,7 +283,9 @@ The page includes [Freedoom Phase 2](https://github.com/freedoom/freedoom/releas
 
 Open **Game of Life** from the Apps drawer, or the `life` scene. Take one of four seats to draw; everyone else watches. Drag to draw and right-drag to erase. Pick **Glider**, **Glider gun**, **Pulsar** or **Soup** and click to stamp it; a preview in your seat colour shows exactly the cells it will place, centred on the pointer. **Turn** or R mirrors the glider and the gun. The board is a torus, so a stamp at an edge wraps around.
 
-Pause, Step, Clear and the speed are shared: they act on everyone's board. The line beside them says who paused and who set the speed, and the list under the board names who paused, stepped, cleared, stamped or changed the speed, and who took or left a seat. Every viewer sees the others' pointers on the board.
+From the keyboard, focus the board and press an arrow key: a drawing cursor appears in the middle. The arrows move it one cell, and Shift with an arrow moves it eight. Space or Enter flips the cell under it, or stamps the chosen pattern there. A screen reader hears the cell's column and row and whether it is alive.
+
+Pause, Step, Clear and the speed are shared: they act on everyone's board. The line beside them says who paused and who set the speed, and the list under the board names who paused, stepped, cleared, stamped or changed the speed, and who took or left a seat. Every viewer sees the others' pointers on the board. The seat that saves the shared snapshots signs a small picture of the board with each one. A visitor's window summary shows that picture before anything runs.
 
 ### Room Chat and coding agents
 
