@@ -11,7 +11,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import binaryen from 'binaryen'
-import { compileWasmContinuation } from '../packages/wasm-os/src/continuation-compiler.mjs'
+import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { buildJobProgram } from '../scripts/build-job-programs.mjs'

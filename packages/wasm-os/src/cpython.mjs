@@ -49,7 +49,7 @@ const uleb = n => { const out = []; do { let b = n & 127; n = Math.floor(n / 128
 /**
  * Export the function the name section calls `name` as `exportName` (unchanged when it is already
  * exported or has no such function). CPython's libc `raise` is exported this way so that a job
- * delivers SIGINT to its handler (`WASM_CONTINUATION_SIGNAL_EXPORT` of the resumable compiler, continuation-compiler.mjs).
+ * delivers SIGINT to its handler (`WASM_CONTINUATION_SIGNAL_EXPORT` of Chronolog's resumable compiler).
  */
 export function exportNamedFunction(wasm, name, exportName = name) {
   const sections = []

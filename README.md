@@ -83,7 +83,7 @@ When two people act at once, **Settings → When my edits conflict** decides wha
 
 **Compile.** The Rust shell targets `wasm32-wasip1`. Its WASI host supplies files, clocks and input through a [defined UNIX interface](docs/CPOSIX.md). A command sees the shared drive at `/mnt` and immutable programs at `/pkg`. The time and randomness available to a replay come from the operation’s context.
 
-**Suspend.** For interactive programs, the resumable compiler ([`compileWasmContinuation`](packages/wasm-os/src/continuation-compiler.mjs)) uses Binaryen’s Asyncify transformation to capture the call stack. A process runs in bounded steps. At a yield, the runtime saves its continuation and references linear memory as a tree of 4 KiB pages. Unchanged pages keep their hashes. This is what makes a fork cheap even when the process has a large heap.
+**Suspend.** For interactive programs, Chronolog's resumable compiler (`compileWasmContinuation`) uses Binaryen’s Asyncify transformation to capture the call stack. A process runs in bounded steps. At a yield, the runtime saves its continuation and references linear memory as a tree of 4 KiB pages. Unchanged pages keep their hashes. This is what makes a fork cheap even when the process has a large heap.
 
 **Resume.** A participant supplies the next input. The reducer checks the saved predecessor, runs the next step and stages its effects. One accepted operation can advance the process, update files and apply declared SQL changes together. An external service call goes through a separate request and recorded result so replay can use the answer already obtained.
 

@@ -3,7 +3,7 @@
 // then sleeps in `await_input` until an inbox event: a message with "type":"step" advances
 // `step`, "type":"add" adds one shape and "type":"burst" adds eight; a SIGTERM or SIGKILL
 // event ends it. Its state lives in linear memory, so checkpoints and forks carry it.
-import { compileWasmContinuation } from '../packages/wasm-os/src/continuation-compiler.mjs'
+import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 
 const WAT = String.raw`(module
   (import "chronolog_proc" "await_input" (func $await_input (param i32) (result i32)))
