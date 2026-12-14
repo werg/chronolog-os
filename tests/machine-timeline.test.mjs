@@ -37,7 +37,7 @@ test('the machine lists each accepted change as a moment with a plain label, old
   assert.equal(more, false)
   assert.deepEqual(moments.map(m => m.label), [
     'Made folder /project/src', 'Wrote /project/README.md', 'Wrote /project/src/main.py', 'Deleted /project',
-  ])
+  ], 'a refused command is no moment')
   assert.deepEqual(moments.map(m => m.kind), ['files', 'files', 'files', 'files'])
   assert.deepEqual(moments.at(-1).paths, ['/project'])
   for (const m of moments) {
@@ -75,10 +75,11 @@ test('a moment says what a shell command, an input, a window step and a multi-fi
 test('a deleted folder comes back from an earlier machine byte for byte, once, and only that folder', async () => {
   const { app } = await createOsTestSession()
   await project(app)
-  await run(app, vfs('writeFile', { path: '/notes.txt', base64: b64('before\n') }))
+  await run(app, vfs('writeFile', { path: '/other.txt', base64: b64('other\n') }))
   const past = await app.branch({ domain: 'os', follow: false })
   try {
     await run(app, vfs('delete', { path: '/project' }))
+    await run(app, vfs('delete', { path: '/other.txt' }))
     await run(app, vfs('writeFile', { path: '/notes.txt', base64: b64('after\n') }))
     assert.equal(await app.query('vfs', { query: 'stat', arguments: { path: '/project' } }), null)
     const operationId = await restoreOperationId('f'.repeat(64), '/project')
@@ -90,7 +91,7 @@ test('a deleted folder comes back from an earlier machine byte for byte, once, a
     await settle(restored.operation)
     await settle(twin.operation)
     assert.deepEqual(twin.created, restored.created)
-    assert.deepEqual(restored.created, ['/project', '/project/README.md', '/project/src', '/project/src/main.py'])
+    assert.deepEqual(restored.created, ['/project', '/project/README.md', '/project/src', '/project/src/main.py'], 'only the chosen folder is restored')
     assert.deepEqual([restored.replaced, restored.kept], [[], []])
     assert.equal(await read(app, '/project/README.md'), '# Project\n')
     assert.equal(await read(app, '/project/src/main.py'), 'print("hi")\n')
@@ -98,6 +99,7 @@ test('a deleted folder comes back from an earlier machine byte for byte, once, a
     assert.equal((await machineMoments(app)).moments.length, before + 1, 'one restore moment')
     // Outside the folder the present stays as it is
     assert.equal(await read(app, '/notes.txt'), 'after\n')
+    assert.equal(await app.query('vfs', { query: 'stat', arguments: { path: '/other.txt' } }), null, 'only the chosen folder is restored')
     // Restoring what is already there has nothing to do
     const noop = await restoreFromPast(app, past, '/project')
     assert.equal(noop.operation, null)
@@ -115,7 +117,8 @@ test('a restore never overwrites what changed since unless asked, and a change i
     await run(app, vfs('delete', { path: '/project/src' }))
     await run(app, vfs('writeFile', { path: '/project/README.md', base64: b64('# Rewritten\n') }))
     // Refused: README.md holds something else now
-    await assert.rejects(restoreFromPast(app, past, '/project'), e => e.code === 'RESTORE_CONFLICT' && e.paths.join() === '/project/README.md')
+    await assert.rejects(restoreFromPast(app, past, '/project'), e => e.code === 'RESTORE_CONFLICT' && e.paths.join() === '/project/README.md',
+      'a path changed since then is not overwritten unless asked')
     assert.equal(await app.query('vfs', { query: 'stat', arguments: { path: '/project/src' } }), null, 'nothing restored')
     await assert.rejects(restoreFromPast(app, past, '/elsewhere'), { code: 'RESTORE_NOT_FOUND' })
     await assert.rejects(restoreFromPast(app, past, '/'), { code: 'RESTORE_INVALID_PATH' })
@@ -140,7 +143,7 @@ test('a restore never overwrites what changed since unless asked, and a change i
     } } })
     const raced = await restoreFromPast(racing, past, '/project/src')
     const outcome = await raced.operation.materialized()
-    assert.equal(outcome.outcome, 'rejected')
+    assert.equal(outcome.outcome, 'rejected', 'a write made between the plan and the restore stands')
     assert.equal(await read(app, '/project/src/main.py'), 'print("theirs")\n', 'their write stands')
   } finally {
     await past.close()
