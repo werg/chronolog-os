@@ -211,7 +211,8 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff;fo
 .proof{display:grid;gap:2px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:12.5px}
 .proof .detail,#verify-progress{color:var(--muted)}.proof-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .analysis{margin:0;font-variant-numeric:tabular-nums}.analysis #pv{font-family:ui-monospace,monospace}#verify-progress{margin:0}
-.verify-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.seats{margin:0;color:var(--muted);font-size:12.5px}
+.verify-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.seats{margin:0;color:var(--muted);font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
+.seats .seat{display:inline-flex;align-items:center;gap:6px}.seats .seat[data-state=mine]{color:var(--ink);font-weight:600}
 .board-wrap:has(.eval:not([hidden])){grid-template-columns:auto minmax(0,1fr);gap:8px}
 .eval{--white:50%;width:12px;align-self:stretch;max-height:calc(100dvh - 28px);border-radius:4px;border:1px solid var(--line);
 background:linear-gradient(to top,#f4f4f4 var(--white),#2b2b2b var(--white))}

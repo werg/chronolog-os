@@ -332,7 +332,8 @@ export function engineToMove(state) {
 
 // One step per local action. Steps are compact strings so a Desktop command
 // stays far below its 2 KiB limit.
-//   m:<uci>                    a move made by hand
+//   m:<uci>:<w|b>              a move made by hand, for the side it names (White is seat 1, Black
+//                              seat 2 of the window: the Desktop refuses it from anyone else)
 //   e:<uci>:<nodes>:<hash>[:<depth>:<score>:<pv>]
 //                              an engine move with the search's analysis (pv moves joined by
 //                              '.'); replaying it re-runs the search, which must find both
@@ -341,7 +342,7 @@ export function engineToMove(state) {
 //   g:<opening>                a new game from the opening catalog
 export function stepFor(action) {
   switch (action.type) {
-    case 'move': return 'm:' + action.uci
+    case 'move': return 'm:' + action.uci + (action.as ? ':' + action.as : '')
     case 'engine': return `e:${action.uci}:${action.nodes}:${action.hash}` +
       (action.depth !== undefined ? `:${action.depth}:${action.score}:${action.pv.join('.')}` : '')
     case 'side': return 's:' + action.side
@@ -355,6 +356,7 @@ export function parseStep(step) {
   if (typeof step !== 'string') throw Error('Unknown chess step.')
   const [kind, ...args] = step.split(':')
   if (kind === 'm' && args.length === 1 && uciPattern.test(args[0])) return { type: 'move', uci: args[0] }
+  if (kind === 'm' && args.length === 2 && uciPattern.test(args[0]) && /^[wb]$/.test(args[1])) return { type: 'move', uci: args[0], as: args[1] }
   if (kind === 'e' && args.length === 3 && uciPattern.test(args[0]) && /^\d{1,9}$/.test(args[1]) && /^\d{1,5}$/.test(args[2]))
     return { type: 'engine', uci: args[0], nodes: Number(args[1]), hash: Number(args[2]) }
   if (kind === 'e' && args.length === 6 && uciPattern.test(args[0]) && /^\d{1,9}$/.test(args[1]) && /^\d{1,5}$/.test(args[2]) &&
@@ -373,7 +375,19 @@ const movesIn = actions => actions.some(action => action.type === 'move' || acti
 // alone name no position, so they commute with moves made elsewhere.
 export function commandFor(before, actions) {
   if (!actions.length || actions.length > 64) return null
-  return ['chess', movesIn(actions) ? view(before).position : null, ...actions.map(stepFor)]
+  // Each hand move names the side it was made for, so the Desktop can check its seat
+  let state = before
+  const steps = actions.map(action => {
+    if (action.type === 'move') {
+      const as = view(state).turn
+      state = playMove(state, action.uci)
+      return stepFor({ ...action, as })
+    }
+    if (action.type === 'engine') state = playMove(state, action.uci, action)
+    else if (action.type === 'new') state = newGame(action.opening, state)
+    return stepFor(action)
+  })
+  return ['chess', movesIn(actions) ? view(before).position : null, ...steps]
 }
 
 export function describeActions(before, actions) {
@@ -422,7 +436,11 @@ export async function performCommand(state, command, { search, build = engineBui
 
 export async function applyAction(state, action, { search, build = engineBuild } = {}) {
   switch (action.type) {
-    case 'move': return playMove(state, action.uci)
+    case 'move': {
+      // A move names the side it was made for; the Desktop checked that side's seat
+      if (action.as && view(state).turn !== action.as) throw Error('This move was made for the other side.')
+      return playMove(state, action.uci)
+    }
     case 'engine': {
       if (!search) throw Error('No engine to check this move.')
       const answer = await search({ start: state.start, moves: state.moves.map(move => move.uci),
@@ -542,6 +560,18 @@ export function engineEvidence(move, status) {
   if (status === 'here') return { mine: true, attestation: null, checking: false }
   return { mine: false, checking: status === 'checking',
     attestation: status === 'reproduced' ? { verified: 1 } : status === 'differs' ? { overturned: 1 } : { claimed: 1 } }
+}
+
+// What this browser may do in a window with seats (`seats` as the Desktop tells the app:
+// [{ held, mine, by }], White first): `move` the side to move's pieces only from that side's seat;
+// `act` (ask the engine, change the settings, start a new game) from either seat. The Desktop's
+// reducer refuses the same writes (turn-seats.mjs); this only says so before trying.
+// Without seats (a window outside the Desktop, or a local one) anyone does anything.
+export function seatGate(seats, turn) {
+  if (!Array.isArray(seats)) return { move: true, act: true, reason: '' }
+  const name = turn === 'w' ? 'White' : 'Black', holder = seats[turn === 'w' ? 0 : 1]
+  const move = !!holder?.mine, act = seats.some(seat => seat?.mine)
+  return { move, act, reason: move ? '' : holder?.held ? `${holder.by || 'Someone'} plays ${name}.` : `Sit as ${name} to move its pieces.` }
 }
 
 // What this browser's re-run of a recorded engine move found: 'reproduced' when the same search

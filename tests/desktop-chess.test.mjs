@@ -103,7 +103,7 @@ test('of two moves made on one position exactly one joins the game; the other is
   const bob = [{ type: 'move', uci: 'f8c5' }]
   const aliceCommand = chess.commandFor(position, alice)
   const bobCommand = chess.commandFor(position, bob)
-  assert.deepEqual(aliceCommand, ['chess', chess.view(position).position, 'm:d7d5'])
+  assert.deepEqual(aliceCommand, ['chess', chess.view(position).position, 'm:d7d5:b'], 'a hand move names the side it is for')
   assert.equal(aliceCommand[1], bobCommand[1], 'both name the position they were made from')
 
   // The Desktop orders Alice's move first, then her browser's engine reply.
@@ -263,6 +263,29 @@ test('the move list names who made each move from the signed history, and a badg
   const foreign = { ...move, engine: { ...move.engine, build: 'stockfish-18@000000000000' } }
   assert.deepEqual(chess.engineEvidence(foreign, 'reproduced'), { mine: false, attestation: null, checking: false },
     'another build cannot be checked here, whatever this browser recorded')
+})
+
+test('a hand move names the side to move; replaying it for the other side is refused', async () => {
+  const position = chess.newGame('two-knights')
+  const both = chess.commandFor(position, [{ type: 'move', uci: 'd7d5' }, { type: 'move', uci: 'e4d5' }])
+  assert.deepEqual(both.slice(2), ['m:d7d5:b', 'm:e4d5:w'])
+  assert.deepEqual(chess.parseStep('m:d7d5:b'), { type: 'move', uci: 'd7d5', as: 'b' })
+  assert.equal((await chess.performCommand(position, both)).moves.at(-1).san, 'exd5')
+  const lie = ['chess', chess.view(position).position, 'm:d7d5:w']
+  await assert.rejects(chess.performCommand(position, lie), /made for the other side/, 'a move claimed for the side not to move is refused')
+  assert.throws(() => chess.parseStep('m:d7d5:x'), /Unknown chess step/)
+  // A move recorded before moves named their side still replays
+  assert.equal((await chess.performCommand(position, ['chess', chess.view(position).position, 'm:d7d5'])).moves.at(-1).san, 'd5')
+})
+
+test('in a window with seats only the side to move\'s holder moves; either seat asks the engine; a watcher does neither', () => {
+  const ada = { held: true, mine: true, by: 'Nimble Fox b2' }, bo = { held: true, mine: false, by: 'Witty Moose ee' }, free = { held: false, mine: false, by: null }
+  assert.deepEqual(chess.seatGate([ada, bo], 'w'), { move: true, act: true, reason: '' })
+  assert.deepEqual(chess.seatGate([ada, bo], 'b'), { move: false, act: true, reason: 'Witty Moose ee plays Black.' },
+    'White\'s holder may not move Black\'s pieces')
+  assert.deepEqual(chess.seatGate([free, bo], 'w'), { move: false, act: false, reason: 'Sit as White to move its pieces.' },
+    'a watcher moves nothing and asks no engine')
+  assert.deepEqual(chess.seatGate(null, 'b'), { move: true, act: true, reason: '' }, 'without seats anyone plays')
 })
 
 test('move identities are SHA-256 chains over the whole line', () => {
