@@ -6,7 +6,7 @@ A room can acquire a new Wasm application while the desktop is running. The room
 
 Use a Desktop created from the updated Tendriller template. The WM reducer and UI need to be provisioned together once. Subsequent installs need no page deployment.
 
-1. As an administrator, choose **Upload package…** under **Workspace apps** in the Apps drawer, pick [mandelbrot.json](../examples/portable/mandelbrot.json) and confirm its title and SHA-256. The application is an interactive Mandelbrot set explorer. Its 734-byte package has digest `32e5a51d7c683e2319255aa6e97bc1cca0222ead5b74343f836d107eb358b169`.
+1. As an administrator, choose **Upload package…** under **Workspace apps** in the Apps drawer, pick [mandelbrot.json](../examples/portable/mandelbrot.json) and confirm its title and SHA-256. The application is an interactive Mandelbrot set explorer. Its 2,382-byte package has digest `70f18aaf552e0598f4f19b4cd957c9726f5c9c40d8836eb98fd325a79e45e2dd`. The confirmation also lists what the app can do here, including which of its inputs commute, from the package's [commutation profile](#commutation-profiles).
 2. In a second signed-in browser with write access, launch **Mandelbrot Explorer**. Click a detail to center and zoom or change the palette. Each click runs one step in that browser and commits it at the window's current head.
 3. Choose **Verify action** on the other device. This executes the latest command locally on the retained predecessor and compares the SHA-256 of the entire result, including state and pixels, and every usage counter including Wasm operations. An unavailable predecessor or fork boundary limits verification. A mismatch leaves the shared result intact.
 4. **Fork** copies a reference to the current point and starts an independent window. Uninstall the package to remove its launcher. Existing windows and forks keep their pinned version. Reinstall the same package name with new bytes to upgrade the launcher. Old versions and staged blobs are retained.
@@ -20,6 +20,7 @@ From the OS checkout with the sibling Tendriller source, Node 24 and WABT instal
 ```sh
 wat2wasm examples/portable/mandelbrot.wat -o /tmp/mandelbrot.wasm
 node scripts/desktop-apps/package.mjs examples/portable/manifest.json /tmp/mandelbrot.wasm /tmp/mandelbrot.json
+node scripts/desktop-apps/profile.mjs /tmp/mandelbrot.json --write
 cmp examples/portable/mandelbrot.json /tmp/mandelbrot.json
 ```
 
@@ -33,7 +34,31 @@ Import only `env.memory` with a minimum of one 64 KiB page. If a maximum is decl
 | −1, x, y | Tap a pixel |
 | 1 through 8, 0, 0 | Invoke a declared button by its one-based index |
 
-This profile suits compact visual tools, turn-based games and simulations. The existing puzzle, NetHack and fixed-clock apps retain their own runtimes. Arbitrary native executables, GTK window forwarding and unrestricted browser scripts are outside this ABI.
+This ABI suits compact visual tools, turn-based games and simulations. The existing puzzle, NetHack and fixed-clock apps retain their own runtimes. Arbitrary native executables, GTK window forwarding and unrestricted browser scripts are outside this ABI.
+
+## Commutation profiles
+
+A package can carry a `profile` field, measured once when the package is built. `profile.mjs` runs the package's own step in fresh Wasm instances, as the runtime does. For each of three seeds it walks to a checkpoint with seeded inputs. From that checkpoint it runs every pair of input classes in both orders on fresh copies. The classes are a tap and each declared button. Taps try the centre and edges first, then seeded pixels. The same seeds give the same profile, so the `cmp` above checks the profile too.
+
+Each pair gets one outcome. `always` means every sample agreed. `never` means none did. `conditional` names a rule over the two inputs' arguments that held for at least three agreeing samples and for no differing one. `unknown` means too few informative samples. A row keeps its sample counts and the shortest counterexample, including any follow-up inputs that exposed the difference. An input that is refused on its own is not counted.
+
+| Mandelbrot pair | Outcome |
+| --- | --- |
+| Zoom in · Zoom in, Zoom in · Palette, Tap · Palette, Palette · Reset view | always |
+| Zoom in · Reset view, Tap · Reset view, two different taps | never |
+| Tap · Zoom in | conditional: the tap is at the centre, 60, 50 |
+
+The profile's `build` is the SHA-256 of the package without its `profile` field, byte for byte as `package.mjs` writes it. Desktop ignores a profile for any other build.
+
+When a strict-mode input is refused as stale, Desktop pairs it with each intervening input.
+
+- If every pair is `always`, a `conditional` whose rule holds, or two identical inputs, Desktop skips running both orders. It runs only the held input once at the new head and proposes it with the predicted digest.
+- If any pair is `never`, Desktop holds the input for review or a fork without running anything.
+- Otherwise it runs the live experiment at every intervening checkpoint, as without a profile.
+
+The profile is a hint for the proposing browser. It can only skip that browser's own experiment. The reducer still re-executes the accepted step, checks the predicted digest and applies the ordinary admission rules, exactly as without a profile. A wrong profile can at most rebase an input that a live experiment would have held. **Compare orders** always runs both orders live.
+
+Other runtimes plug in a driver module: `node scripts/desktop-apps/profile.mjs driver.mjs [arguments] --out profile.json`. The module exports `driver(argv)`, which resolves to a `replayableProcess`, its build, a start checkpoint, the input classes and a generator. A class fixes positions of an array command and leaves `null` for arguments. For example `['slide', null]` covers every Fifteen slide. Rules compare arguments: `same`, `differ`, `disjoint` for id lists, and `is` for one side's value. A GUI app ships its profile as a catalog asset named by its build.
 
 ## What a successful step means
 
