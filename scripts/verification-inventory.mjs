@@ -12,7 +12,7 @@ export const groups = {
   portable: [
     'packages/wasm-apps/tests/filter.test.mjs',
     ...tests(
-      'desktop-apps', 'emport', 'desktop-chess', 'desktop-excalidraw', 'desktop-notebook', 'atomic-rollback', 'commutation', 'core-channel', 'core-npm', 'env-and-packages', 'env-cli',
+      'bench-os', 'desktop-apps', 'emport', 'desktop-chess', 'desktop-excalidraw', 'desktop-notebook', 'atomic-rollback', 'commutation', 'core-channel', 'core-npm', 'env-and-packages', 'env-cli',
       'env-convergence', 'env-npm', 'env-proc-driver', 'env-publish', 'http-policy',
       'http', 'install-built', 'interaction', 'interactive-apps', 'life-engine', 'linux-search',
       'linux-shell', 'linux-sqlite', 'linux-tree-sitter', 'linux-wat', 'machine-drive-reads',
@@ -24,7 +24,7 @@ export const groups = {
       'zk-processes',
       'zk-shell',
       'zk-verifier',
-      'shell-large-files', 'execd', 'notebook-kernel', 'notebook-polish', 'notebook-a11y', 'chess-text', 'desktop-bridge-labels', 'foreground-jobs', 'python-os-image', 'manifest-limits', 'runaway-interrupt', 'os-upgrade', 'lazy-replicas', 'fork-diff', 'machine-timeline', 'machine-timeline-at',
+      'shell-large-files', 'execd', 'vm-boot-image', 'jets-default', 'notebook-kernel', 'notebook-polish', 'notebook-a11y', 'chess-text', 'desktop-bridge-labels', 'foreground-jobs', 'python-os-image', 'manifest-limits', 'runaway-interrupt', 'os-upgrade', 'lazy-replicas', 'fork-diff', 'machine-timeline', 'machine-timeline-at',
       'dlopen-jobs', 'exception-jobs', 'provenance', 'friendly-errors', 'stable-codes', 'cc-hints', 'pip-source-builds', 'build-claims', 'posix-cloexec',
     ),
   ],
@@ -86,7 +86,7 @@ export function checkWorkflows(workflows) {
   for (const command of [
     'npm run verify:inventory', 'npm run check:docs', 'npm run test:models', 'npm run test:mutations', 'npm run test:rust',
     'npm run verify:upstream -- ../chronolog', 'npm run chronolog:check', 'node scripts/verify-riscv-isa.mjs',
-    'node scripts/test-riscv-mutations.mjs',
+    'node scripts/test-riscv-mutations.mjs', 'npm run bench:os:check',
   ]) expect(command)
   expect('npm run difftest:arm64', [], true)
   expect('node scripts/check-wasm-os-package.mjs')

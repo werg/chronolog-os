@@ -5,14 +5,22 @@
 //! modules listed in `CHRONOLOG_JET_MODULES`, registers them into a `JetRegistry` with optional
 //! differential audit sampling, and can install the registry as the process-wide default via
 //! `setDefaultJetRegistry(...)`.
+//!
+//! On by default in Node: the Node host APIs (`os.mjs`, `packages/vm/src/machines.mjs`) call
+//! `ensureDefaultJets()` when they load, so every session opened afterwards without a
+//! `jetRegistry` runs the local native jets, with compiled WASI code cached in a private directory
+//! (`$CHRONOLOG_WASI_JET_CACHE`, else `$XDG_CACHE_HOME/chronolog-os/wasi-jet`, else
+//! `~/.cache/chronolog-os/wasi-jet`). Opt out with `CHRONOLOG_JETS=0` (every jet) or
+//! `CHRONOLOG_WASI_JET=0` (the WASI jet), or per session with `jetRegistry: null` or `auditMode: true`.
+//! The browser entry (`os-browser.mjs`) never loads this module.
 
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { computeBlobDagHash, detectHostJetAbi, JetRegistry, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
+import { computeBlobDagHash, detectHostJetAbi, getDefaultJetRegistry, JetRegistry, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
 
 const fileHashCache = new Map()
 function cachedFileSha256(path) {
@@ -27,15 +35,44 @@ function cachedFileSha256(path) {
 
 // A descriptor names the blob DAG root. For multi-chunk programs this
 // differs from both the raw file digest and any individual chunk hash.
+// Hashing the starter tools takes seconds, so the roots are also kept in the private jet cache
+// (`program-roots.json`, by path, size and time). A wrong root there only makes a jet stand for
+// another program: the jet runs the module the descriptor names, never one chosen by its root.
 const programRoots = new Map()
+let persistedRoots = null
+function persistedRootsFile() {
+  return activeCacheDir === null ? null : join(activeCacheDir, 'program-roots.json')
+}
+let persistedRootsDir = null
+function loadPersistedRoots() {
+  if (persistedRoots !== null && persistedRootsDir === activeCacheDir) return persistedRoots
+  persistedRoots = new Map()
+  persistedRootsDir = activeCacheDir
+  try {
+    const file = persistedRootsFile()
+    if (file !== null && existsSync(file)) for (const [path, v] of Object.entries(JSON.parse(readFileSync(file, 'utf8')))) persistedRoots.set(path, v)
+  } catch {}
+  return persistedRoots
+}
+function savePersistedRoots() {
+  try {
+    const file = persistedRootsFile()
+    if (file === null) return
+    const tmp = `${file}.${process.pid}.tmp`
+    writeFileSync(tmp, JSON.stringify(Object.fromEntries(loadPersistedRoots())), { mode: 0o600 })
+    renameSync(tmp, file)
+  } catch {}
+}
 async function programRoot(path) {
   if (!existsSync(path)) return null
   const { mtimeMs, size } = statSync(path)
-  const hit = programRoots.get(path)
-  if (hit && hit.mtimeMs === mtimeMs && hit.size === size) return hit.hash
+  const hit = programRoots.get(path) ?? loadPersistedRoots().get(path)
+  if (hit && hit.mtimeMs === mtimeMs && hit.size === size && /^[0-9a-f]{64}$/u.test(hit.hash)) return hit.hash
   // The root alone: no throwaway store holding every node of the program
   const hash = computeBlobDagHash(readFileSync(path))
   programRoots.set(path, { mtimeMs, size, hash })
+  loadPersistedRoots().set(path, { mtimeMs, size, hash })
+  savePersistedRoots()
   return hash
 }
 
@@ -47,6 +84,7 @@ const SHELL_WASM_PATH = resolve(import.meta.dirname, '..', 'artifacts', 'chronol
 
 const DEFAULT_REACTOR_WASM = resolve(import.meta.dirname, '..', '..', 'riscv-core', 'reactor', 'target', 'wasm32-unknown-unknown', 'release', 'chronolog_riscv_reactor.wasm')
 const DEFAULT_RISCV_JET_MOD = resolve(import.meta.dirname, '..', '..', 'riscv-core', 'ts', 'riscv-jet.mjs')
+const DEFAULT_RISCV_JET_NODE = resolve(import.meta.dirname, '..', '..', 'riscv-core', 'jet', 'target', 'release', 'chronolog_riscv_jet.node')
 
 function parseEnvJetModules(envValue) {
   if (typeof envValue !== 'string' || !envValue.trim()) return []
@@ -60,7 +98,7 @@ async function wasiProgramRoots(shell = true, tools = true) {
     if (hash) hashes.add(hash)
   }
   if (tools !== false) {
-    const { STARTER_PACKAGES } = await import('./packages.mjs')
+    const { STARTER_PACKAGES } = await import('./starter-packages.mjs')
     for (const spec of Object.values(STARTER_PACKAGES)) {
       if (!spec.wasmPath) continue
       const hash = await programRoot(spec.wasmPath)
@@ -70,6 +108,40 @@ async function wasiProgramRoots(shell = true, tools = true) {
   return [...hashes]
 }
 
+/** The default private directory for compiled native WASI code. */
+export function defaultWasiJetCacheDir() {
+  return resolve(process.env.CHRONOLOG_WASI_JET_CACHE ?? join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'chronolog-os', 'wasi-jet'))
+}
+
+/** `dir` created private, or null when it is not this user's alone (never load native code from it). */
+function privateDir(dir) {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    // Never deserialize native code from a shared, foreign-owned or symlinked cache.
+    const stat = lstatSync(dir)
+    if (!stat.isDirectory() || (process.geteuid && (stat.uid !== process.geteuid() || (stat.mode & 0o077) !== 0))) return null
+    return dir
+  } catch {
+    return null
+  }
+}
+
+/** The private directory the WASI engine caches compiled code in (`initWasiJetEngine`), or null. */
+let activeCacheDir = null
+
+/** Initialize the addon's one engine per process with its persistent cache in `dir`, without leaking the setting. */
+function initWasiJetEngine(native, dir) {
+  activeCacheDir = dir
+  const previous = process.env.CHRONOLOG_WASI_CACHE_DIR
+  try {
+    process.env.CHRONOLOG_WASI_CACHE_DIR = dir
+    native.persistentCacheHits()
+  } finally {
+    if (previous === undefined) delete process.env.CHRONOLOG_WASI_CACHE_DIR
+    else process.env.CHRONOLOG_WASI_CACHE_DIR = previous
+  }
+}
+
 /** Call before the first native execution: the addon initializes one engine per process. */
 export async function createDefaultJetRegistry({ cacheDir, enabled } = {}) {
   if (enabled === false || process.env.CHRONOLOG_WASI_JET === '0' || !detectHostJetAbi()?.startsWith('napi-')) return null
@@ -77,21 +149,9 @@ export async function createDefaultJetRegistry({ cacheDir, enabled } = {}) {
     const require = createRequire(import.meta.url)
     const entry = hasLocalWasiJet() ? WASI_JET_MODULE : require.resolve('@chronolog/wasi-jet')
     const native = require(join(dirname(entry), WASI_JET_BINARY))
-    const dir = resolve(cacheDir ?? process.env.CHRONOLOG_WASI_JET_CACHE ?? join(tmpdir(), 'chronolog-wasi-jet-cache'))
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    // Never deserialize native code from a shared, foreign-owned or symlinked cache.
-    const stat = lstatSync(dir)
-    if (!stat.isDirectory() || (process.geteuid && (stat.uid !== process.geteuid() || (stat.mode & 0o077) !== 0))) return null
-
-    // Force the addon's lazy engine initialization synchronously without leaking its setting.
-    const previous = process.env.CHRONOLOG_WASI_CACHE_DIR
-    try {
-      process.env.CHRONOLOG_WASI_CACHE_DIR = dir
-      native.persistentCacheHits()
-    } finally {
-      if (previous === undefined) delete process.env.CHRONOLOG_WASI_CACHE_DIR
-      else process.env.CHRONOLOG_WASI_CACHE_DIR = previous
-    }
+    const dir = privateDir(resolve(cacheDir ?? defaultWasiJetCacheDir()))
+    if (dir === null) return null
+    initWasiJetEngine(native, dir)
     const { registerJets } = await import(pathToFileURL(entry).href)
     const registry = new JetRegistry()
     registerJets(registry, { programHashes: await wasiProgramRoots() })
@@ -100,6 +160,34 @@ export async function createDefaultJetRegistry({ cacheDir, enabled } = {}) {
     // The local addon and its private cache are optional; leave execution portable.
     return null
   }
+}
+
+let defaultJets = null
+/**
+ * Install the local native jets as the process-wide default registry, once (see the module doc):
+ * the registry, or null when `CHRONOLOG_JETS=0` or nothing could be loaded. A default someone else
+ * set is kept.
+ */
+export function ensureDefaultJets() {
+  if (process.env.CHRONOLOG_JETS === '0') return Promise.resolve(null)
+  if (getDefaultJetRegistry() !== null) return Promise.resolve(getDefaultJetRegistry())
+  // The shell's jet is there before the first session; the starter tools' join in the background
+  // (the first process on a machine hashes them, then their roots are cached)
+  defaultJets ??= createAutoJetRegistry({ autoWasiTools: false }).then(({ registry, loaded }) => {
+    if (getDefaultJetRegistry() === null && loaded.length > 0) setDefaultJetRegistry(registry)
+    if (getDefaultJetRegistry() === registry) registerToolJets(registry).catch(() => {})
+    return getDefaultJetRegistry()
+  }, () => null)
+  return defaultJets
+}
+
+/** Register the WASI jet for the starter tools (`STARTER_PACKAGES`) in `registry`. */
+async function registerToolJets(registry) {
+  if (!detectHostJetAbi()?.startsWith('napi-') || !hasLocalWasiJet() || process.env.CHRONOLOG_WASI_JET === '0') return []
+  const programHashes = await wasiProgramRoots(false, true)
+  if (programHashes.length === 0) return []
+  const { registerJets } = await import(pathToFileURL(WASI_JET_MODULE).href)
+  return registerJets(registry, { programHashes })
 }
 
 /**
@@ -111,6 +199,7 @@ export async function createDefaultJetRegistry({ cacheDir, enabled } = {}) {
  * to every `LogApplicationSession` opened in this process.
  */
 export async function createAutoJetRegistry({
+  cacheDir = undefined,
   emulatorHash = null,
   wasiProgramHashes,
   autoWasiShell = true,
@@ -129,7 +218,7 @@ export async function createAutoJetRegistry({
   const errors = []
 
   // 1. Auto-discover RV64GC Cranelift N-API jet if running on a native Node ABI
-  if (hostAbi && hostAbi.startsWith('napi-') && existsSync(DEFAULT_RISCV_JET_MOD)) {
+  if (hostAbi && hostAbi.startsWith('napi-') && existsSync(DEFAULT_RISCV_JET_MOD) && existsSync(DEFAULT_RISCV_JET_NODE)) {
     try {
       const hash = emulatorHash ?? cachedFileSha256(DEFAULT_REACTOR_WASM)
       if (hash !== null) {
@@ -145,8 +234,14 @@ export async function createAutoJetRegistry({
     }
   }
 
-  if (hostAbi?.startsWith('napi-') && hasLocalWasiJet()) {
+  if (hostAbi?.startsWith('napi-') && hasLocalWasiJet() && process.env.CHRONOLOG_WASI_JET !== '0') {
     try {
+      // Compiled code persists across restarts in a private cache (an unsafe one is not used);
+      // an operator's CHRONOLOG_WASI_CACHE_DIR is the addon's own setting and is kept
+      if ((wasiProgramHashes === undefined || wasiProgramHashes.length > 0) && (cacheDir !== undefined || !process.env.CHRONOLOG_WASI_CACHE_DIR)) {
+        const dir = privateDir(resolve(cacheDir ?? defaultWasiJetCacheDir()))
+        if (dir !== null) initWasiJetEngine(createRequire(import.meta.url)(join(WASI_JET_DIR, WASI_JET_BINARY)), dir)
+      }
       const programHashes = wasiProgramHashes === undefined
         ? await wasiProgramRoots(autoWasiShell, autoWasiTools) : wasiProgramHashes
       if (programHashes.length) {

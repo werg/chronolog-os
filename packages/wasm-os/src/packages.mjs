@@ -4,94 +4,12 @@
 //! hot-installable into any live `os/<name>` topic in ONE fact (zero reboots, zero rebinds).
 
 import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { installOsPackage } from './os.mjs'
 import { putWasiToolPackage } from './registry.mjs'
-import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.mjs'
+import { requireOptionalArtifact } from './optional-artifacts.mjs'
+import { STARTER_PACKAGES } from './starter-packages.mjs'
 
-const toolArtifact = file => optionalArtifactPath('wasm-os-tools', file)
-const FILTER_WASM_PATH = resolve(import.meta.dirname, '..', '..', 'wasm-apps', 'artifacts', 'chronolog-filter.wasm')
-
-export const STARTER_PACKAGES = Object.freeze({
-  js: Object.freeze({
-    name: 'js',
-    wasmPath: toolArtifact('js.wasm'),
-    description: 'ES2023+ JavaScript runtime (QuickJS-NG v0.18.0, ~717 KiB) with Node-compat shim and native chronolog.{sql,exec,query,readFile,writeFile,readdir,exists,sha256}',
-  }),
-  node: Object.freeze({
-    name: 'node',
-    wasmPath: toolArtifact('js.wasm'),
-    description: 'QuickJS-NG with a text-oriented subset of Node APIs and guest ESM imports',
-  }),
-  jq: Object.freeze({
-    name: 'jq',
-    wasmPath: toolArtifact('jq.wasm'),
-    description: 'Full jq JSON processor (jaq, ~951 KiB WASI) supporting -r/-c/-n/-s/-e/--arg/--argjson',
-  }),
-  'tendril-build': Object.freeze({
-    name: 'tendril-build',
-    wasmPath: toolArtifact('tendril-build.wasm'),
-    description: 'Oxc-powered JS/TS/JSX/TSX transpiler, minifier, Tendriller on-sandbox page builder, reducer determinism linter, and AST symbol outliner (~2.3 MiB WASI)',
-  }),
-  oxc: Object.freeze({
-    name: 'oxc',
-    wasmPath: toolArtifact('tendril-build.wasm'),
-    description: 'Alias for tendril-build (Oxc TS/JS check, lint, transpile, and AST analysis)',
-  }),
-  ast: Object.freeze({
-    name: 'ast',
-    wasmPath: toolArtifact('tendril-build.wasm'),
-    description: 'Oxc symbol outliner for JS/TS/JSX/TSX and basic source outlines for Python and Rust',
-  }),
-  'tree-sitter': Object.freeze({
-    name: 'tree-sitter',
-    version: '0.25.0',
-    wasmPath: toolArtifact('tree-sitter.wasm'),
-    description: 'Parse, check, outline and query Python, Rust, Go, C, JavaScript, TypeScript and JSON',
-  }),
-  sqlite3: Object.freeze({
-    name: 'sqlite3',
-    version: '3.55.0',
-    wasmPath: toolArtifact('sqlite3.wasm'),
-    description: 'SQLite batch CLI with JSON, CSV, FTS5, RTree and rollback-mode VFS files up to 8 MiB',
-  }),
-  'wasm-tools': Object.freeze({
-    name: 'wasm-tools',
-    version: '1.264.0',
-    wasmPath: toolArtifact('wasm-tools.wasm'),
-    description: 'Compile WAT, print and validate core Wasm modules with Bytecode Alliance tooling',
-  }),
-  wcc: Object.freeze({
-    name: 'wcc',
-    version: '0.1.0',
-    wasmPath: toolArtifact('wcc.wasm'),
-    libZipPath: toolArtifact('wcc.lib.zip'),
-    description: 'Self-hosted C99 to WebAssembly compiler with bundled libc sysroot (wcc.lib.zip)',
-  }),
-  rg: Object.freeze({
-    name: 'rg',
-    version: '0.1.0',
-    wasmPath: toolArtifact('rg.wasm'),
-    description: 'Fast deterministic .gitignore-aware regex code search (-i/-n/-l/-c/-C/-g/--json/--files)',
-  }),
-  fd: Object.freeze({
-    name: 'fd',
-    version: '0.1.0',
-    wasmPath: toolArtifact('fd.wasm'),
-    description: 'Fast deterministic .gitignore-aware file and directory finder (-e/-t/-d/-g/-E/-H/--json)',
-  }),
-  zk: Object.freeze({
-    name: 'zk',
-    version: '0.1.0',
-    wasmPath: toolArtifact('zk.wasm'),
-    description: 'Verify zero-knowledge process proofs (chronolog-wasi-process-proof/v1, RISC Zero succinct receipts); proving is host-only',
-  }),
-  filter: Object.freeze({
-    name: 'filter',
-    wasmPath: FILTER_WASM_PATH,
-    description: 'Deterministic WASI text filter (uppercase/lowercase/reverse)',
-  }),
-})
+export { STARTER_PACKAGES }
 
 /** Read a starter Wasm module. Unknown tools (and the checkout-only filter) return null. */
 export function readStarterPackageBytes(pkgName) {

@@ -275,6 +275,11 @@ const sites = [
   [hardening, 'runOnOs auto simulates and submits a mutating command with one Wasm execution', osBrowser, [
     ['app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs })', 'app.simulate({ updates })', 'one shell execution for simulate plus submit'],
   ]],
+  [hardening, 'runOnOs by default runs a mutating command once, and a claims-only replica runs it zero times', osBrowser, [
+    ['  if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)\n    const simState = sim.states?.[topic]',
+      '  if (authorTimeMs === null) submitAtMs = app.session.nextAuthorTime(domain) + 1\n    const simState = sim.states?.[topic]',
+      'the default path runs a mutating command once'],
+  ]],
   [hardening, 'selective user reads preserve an unchanged derivation and invalidate a lookup when that user joins', osTopic, [
     ['delete env.CHRONOLOG_ACCOUNTS', 'env.CHRONOLOG_ACCOUNTS = JSON.stringify(accounts)', 'unrelated account addition must preserve the derivation key'],
     ['...(!pureMode ? { accounts } : {})', '...{}', 'shell must resolve the account by both UID and name'],
@@ -552,6 +557,21 @@ const sites = [
   ['tests/friendly-errors.test.mjs', 'a missing Python module suggests pip only for a wheel the image has', 'packages/wasm-os/src/friendly-errors.mjs', [
     ['.find(name => name && have.has(name))', '.find(name => name)', 'pip is suggested only for a wheel the image has'],
   ]],
+  ['tests/vm-boot-image.test.mjs', 'a booted image is reused only from this device\'s own index, for its key, with its pages present', 'packages/vm/src/machines.mjs', [
+    ["  for (const root of roots) if (await cas.get(root, 'public').catch(() => null) === null) return null\n", '',
+      'an image whose pages are gone must boot again'],
+  ]],
+  ['tests/vm-boot-image.test.mjs', 'an index entry that names another key\'s record, or an index others can write, is not used', 'packages/vm/src/machines.mjs', [
+    ['  for (const field of BOOT_KEY_FIELDS) if (record[field] !== key[field]) return null\n', '', 'a record for another key is not reused'],
+    ['(st.uid !== process.geteuid() || (st.mode & 0o077) !== 0)', '(st.uid !== process.geteuid())', 'an index others can write is not used'],
+  ]],
+  ['tests/jets-default.test.mjs', 'jets are the process default unless CHRONOLOG_JETS=0', 'packages/wasm-os/src/jets.mjs', [
+    ["  if (process.env.CHRONOLOG_JETS === '0') return Promise.resolve(null)\n", '', 'CHRONOLOG_JETS=0 leaves sessions on the canonical engines'],
+  ]],
+  ['tests/bench-os.test.mjs', 'budgets made from a run pass on it and fail on the nearest regression', 'scripts/bench-os.mjs', [
+    ["  for (const name of Object.keys(results)) if (!Object.hasOwn(budgets.scenarios, name)) failures.push(`${name}: no budget`)\n", '',
+      'a result without a budget fails the check'],
+  ]],
 ]
 
 await verifyMutations({
@@ -559,7 +579,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs'],
   sites,
-  expected: 200,
+  expected: 217,
 })
