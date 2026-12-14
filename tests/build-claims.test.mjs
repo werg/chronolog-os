@@ -12,6 +12,9 @@ import { CLANG_LIMITS } from '../packages/wasm-os/src/clang-image.mjs'
 const file = (hex, size = 10) => ({ kind: 'file', contentRef: `cas:sha256-${hex.repeat(64)}`, size })
 const A = file('a'), B = file('b'), H = file('c')
 const IMAGE = 'image-1'
+const DIR = { kind: 'dir', contentRef: null, size: 0 }
+const EMPTY = { kind: 'file', contentRef: null, size: 0 }
+const link = target => ({ kind: 'symlink', contentRef: null, size: target.length, target })
 const compile = (cwd, reads, extra = {}) => ccBuildSpec({ argv: ['cc', 'hello.c', '-o', 'hello'], cwd, image: IMAGE, reads, output: `${cwd}/hello`, ...extra })
 
 test('the same inputs in another folder are the same build; the output is not an input', async () => {
@@ -23,6 +26,26 @@ test('the same inputs in another folder are the same build; the output is not an
   assert.deepEqual(ada.limits, { ...CLANG_LIMITS })
   assert.deepEqual(ada.profile, { driver: 'chronolog-cc', defaults: [...CC_DRIVER_DEFAULTS] })
   assert.equal(buildOutputRef('b'.repeat(64)), `cas:sha256-${'b'.repeat(64)}`)
+})
+
+test('a read set as the OS keeps it: the working directory and the folders above it, an empty file, a symlink, absolute /mnt paths', async () => {
+  // Chronolog's read set gives a directory and an empty file no content reference, and a symlink its target.
+  const ada = await compile('/mnt/home/ada/p', { '/mnt': DIR, '/mnt/home': DIR, '/mnt/home/ada': DIR, '/mnt/home/ada/p': DIR,
+    '/mnt/home/ada/p/hello.c': A, '/mnt/home/ada/p/empty.h': EMPTY, '/mnt/home/ada/p/greet.h': link('../../lib/greet.h'),
+    '/mnt/home/lib/greet.h': H, '/mnt/home/ada/p/hello': null })
+  const bob = await compile('/mnt/home/bob', { '/mnt': DIR, '/mnt/home': DIR, '/mnt/home/bob': DIR,
+    '/mnt/home/bob/hello.c': A, '/mnt/home/bob/empty.h': EMPTY, '/mnt/home/bob/greet.h': link('../../lib/greet.h'), '/mnt/home/lib/greet.h': H })
+  assert.ok(ada, 'a compile that looked up its folder, an empty file and a symlink is a build')
+  assert.deepEqual(ada, bob, 'the folders above the working directory are where it is, not an input')
+  const others = [
+    await compile('/mnt/home/bob', { '/mnt/home/bob': DIR, '/mnt/home/bob/hello.c': A, '/mnt/home/bob/empty.h': EMPTY,
+      '/mnt/home/bob/greet.h': link('../../include/greet.h'), '/mnt/home/lib/greet.h': H }),
+    await compile('/mnt/home/bob', { '/mnt/home/bob': DIR, '/mnt/home/bob/hello.c': A, '/mnt/home/bob/empty.h': A,
+      '/mnt/home/bob/greet.h': link('../../lib/greet.h'), '/mnt/home/lib/greet.h': H }),
+    await compile('/mnt/home/bob', { '/mnt/home/bob': DIR, '/mnt/home/bob/hello.c': A, '/mnt/home/bob/empty.h': DIR,
+      '/mnt/home/bob/greet.h': link('../../lib/greet.h'), '/mnt/home/lib/greet.h': H }),
+  ]
+  for (const other of others) assert.notEqual(other.source, bob.source, 'a symlink by its target, a file by its bytes, and a folder is not an empty file')
 })
 
 test('nearest refusals: any changed input, a header included, the image or the arguments make another build; no read set, no build', async () => {
@@ -38,7 +61,9 @@ test('nearest refusals: any changed input, a header included, the image or the a
   assert.equal((await compile('/mnt/shared', { '/mnt/shared/hello.c': { ...A, size: 99, version: 7 }, '/mnt/shared/greet.h': H })).source, base.source,
     'the content reference names the input, not its version or other metadata')
   for (const extra of [{ reads: undefined }, { argv: ['ls', 'hello.c'] }, { argv: ['ld', 'x.o'] }, { image: '' },
-    { reads: { '/mnt/shared/hello.c': 'a'.repeat(64) } }, { reads: { '/mnt/shared/hello.c': { kind: 'file', size: 3 } } }, { output: undefined }]) {
+    { reads: { '/mnt/shared/hello.c': 'a'.repeat(64) } }, { reads: { '/mnt/shared/hello.c': { kind: 'file', size: 3 } } }, { output: undefined },
+    { reads: { '/mnt/shared/hello.c': { kind: 'file', contentRef: null, size: 3 } } }, { reads: { '/mnt/shared/x.h': { kind: 'symlink', contentRef: null, size: 1 } } },
+    { reads: { '/mnt/shared/x': { kind: 'fifo', contentRef: null, size: 0 } } }]) {
     assert.equal(await compile('/mnt/shared', { '/mnt/shared/hello.c': A }, extra), null, JSON.stringify(extra))
   }
 })
