@@ -17,6 +17,7 @@ import {
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
 import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig } from './accounts.mjs'
+import { putWasiToolPackage } from './wasi-package.mjs'
 
 export { submitAuthorTime, base64ToBytes }
 
@@ -60,8 +61,14 @@ export function osSettlement(info, overrides = {}) {
 }
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
-const DEFAULT_MAX_MEMORY = 64 * 1024 * 1024
-const DEFAULT_MAX_FUEL = 500_000_000
+// The OS's caps: what its largest program may use (CPython's 512 MiB, its pip builds' fuel). Each
+// program runs within its package's own limits (`tool.limits`): the shell and the image's tools in
+// 64 MiB, the compiler in 256 MiB. A run's fuel is the cap unless the run or the OS's policy asks
+// for less; a program's package may give it less (Chronolog's docs/WASI_PROCESSES.md, "Program limits").
+const DEFAULT_MAX_MEMORY = 1024 * 1024 * 1024
+const DEFAULT_MAX_FUEL = 40_000_000_000
+// The shell's own memory. It has no fuel budget of its own: every command it starts runs within it.
+export const SHELL_LIMITS = Object.freeze({ maxMemoryBytes: 64 * 1024 * 1024 })
 const TEXT_DECODER = new TextDecoder()
 
 export function osTopic(name) {
@@ -84,7 +91,6 @@ export function osTopicState({ drive = 'vfs', packages = {} } = {}) {
 }
 
 export function osTopicConfig(descriptor, {
-  programs = {},
   owners = null,
   claimedAccounts = false,
   anonymousNames = 'generated',
@@ -97,10 +103,8 @@ export function osTopicConfig(descriptor, {
   if (!jobs || typeof jobs !== 'object' || Array.isArray(jobs) || typeof procs !== 'string' || !procs) throw new Error('OS_JOBS_INVALID')
   const normalizedOwners = normalizeOwnersConfig(owners, 'OS_OWNERS_INVALID')
   const anonMode = normalizeAnonymousNamesConfig(anonymousNames, 'OS_ANONYMOUS_NAMES_INVALID')
-  const programDescriptors = [...new Set(Object.values(programs).map(p => p.descriptor))].filter(d => d !== descriptor).sort()
   return {
-    derive: { descriptors: [descriptor, ...programDescriptors] },
-    ...(Object.keys(programs).length > 0 ? { programs } : {}),
+    derive: { descriptors: [descriptor] },
     ...(maxFuel !== DEFAULT_MAX_FUEL ? { maxFuel } : {}),
     ...(normalizedOwners !== null ? { owners: normalizedOwners } : {}),
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
@@ -131,21 +135,16 @@ async function putBlobOnce(cas, bytes) {
 }
 
 const validLimits = ({ maxFuel, maxMemoryBytes } = {}) => Number.isSafeInteger(maxFuel) && maxFuel >= 1 &&
-  Number.isSafeInteger(maxMemoryBytes) && maxMemoryBytes >= 65536 && maxMemoryBytes % 65536 === 0
+  Number.isSafeInteger(maxMemoryBytes) && maxMemoryBytes >= 65536 && maxMemoryBytes <= 4 * 1024 ** 3 && maxMemoryBytes % 65536 === 0
 
 /**
- * Store the OS's shell, descriptor and reducer in `cas`. `programLimits` (`{ command: { maxFuel,
- * maxMemoryBytes } }`, from an image's manifest such as clang.json) gives an image command more
- * than an ordinary one: each distinct limit gets a descriptor of its own, the same image with that
- * memory and fuel, and a run that names the command uses it (`programs`; see os-topic.mjs).
+ * Store the OS's shell, descriptor and reducer in `cas`. The shell (its bytes: `shellRef`) is the
+ * package `sh` with SHELL_LIMITS, the run's program and /pkg/sh. `maxFuel` and `maxMemoryBytes` are the
+ * descriptor's caps, within which every package's own limits apply.
  */
 export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSource, accountsSource = null, packages = null,
-  exceptions, maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY, programLimits = {} }) {
+  exceptions, maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
   if (!validLimits({ maxFuel, maxMemoryBytes })) throw new Error('OS_INVALID_LIMITS')
-  if (!programLimits || typeof programLimits !== 'object' || Array.isArray(programLimits) ||
-      Object.entries(programLimits).some(([name, limits]) => !Object.hasOwn(packages ?? {}, name) || !validLimits(limits))) {
-    throw new Error('OS_INVALID_PROGRAM_LIMITS')
-  }
   if (exceptions !== undefined && exceptions !== WASI_PROC_V3_EXCEPTIONS_V1) {
     throw new Error('OS_EXCEPTIONS_PROFILE_INVALID')
   }
@@ -168,32 +167,19 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
     seedStandardModules(cas),
   ])
   const shellRef = casRef(shellHash)
-  const imageDescriptor = limits => putWasiProcV3Descriptor(cas, {
+  const shell = (await putWasiToolPackage(cas, { name: 'sh', wasmRef: shellRef, limits: SHELL_LIMITS })).ref
+  const descriptor = await putWasiProcV3Descriptor(cas, {
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
     profile: WASI_PROC_V3_PROFILE,
-    program: shellRef,
+    program: shell,
     // The shell is also /pkg/sh, the shell that system(), popen() and exec run.
-    packages: { ...packages, sh: shellRef },
+    packages: { ...packages, sh: shell },
     ...(exceptions !== undefined ? { exceptions } : {}),
     queriesLog: true,
-    maxMemoryBytes: limits.maxMemoryBytes,
-    maxFuel: limits.maxFuel,
+    maxMemoryBytes,
+    maxFuel,
   })
-  const descriptor = await imageDescriptor({ maxMemoryBytes, maxFuel })
-  // A program's limits never go below the OS's own.
-  const programs = {}
-  const byLimits = new Map()
-  for (const name of Object.keys(programLimits).sort()) {
-    const limits = {
-      maxMemoryBytes: Math.max(programLimits[name].maxMemoryBytes, maxMemoryBytes),
-      maxFuel: Math.max(programLimits[name].maxFuel, maxFuel),
-    }
-    if (limits.maxMemoryBytes === maxMemoryBytes && limits.maxFuel === maxFuel) continue
-    const key = `${limits.maxMemoryBytes}:${limits.maxFuel}`
-    if (!byLimits.has(key)) byLimits.set(key, await imageDescriptor(limits))
-    programs[name] = { descriptor: byLimits.get(key), ...limits }
-  }
-  return { descriptor, programs, module: topicPkg.ref, imports, shellRef, shellHash }
+  return { descriptor, module: topicPkg.ref, imports, shellRef, shellHash }
 }
 
 export function base64ToUtf8(b64) {
@@ -305,15 +291,15 @@ export async function createOsFromBytes(app, {
   drivePolicy,
   packages = null,
   exceptions,
-  maxFuel, maxMemoryBytes, programLimits,
+  maxFuel, maxMemoryBytes,
   sudoTopic = null,
 } = {}) {
   const topic = osTopic(name)
   const host = await installOsHostFromBytes(app.cas, {
-    shellWasmBytes, osTopicSource, accountsSource, packages, exceptions, maxFuel, maxMemoryBytes, programLimits,
+    shellWasmBytes, osTopicSource, accountsSource, packages, exceptions, maxFuel, maxMemoryBytes,
   })
   return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
-    config: osTopicConfig(host.descriptor, { programs: host.programs, owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic }) })
+    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic }) })
 }
 
 /** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists in `drive`. */

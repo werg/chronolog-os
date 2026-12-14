@@ -5,10 +5,25 @@
 // new OS pins them as `/pkg/<command>` unless its creator passes its own `packages` map. Node reads
 // the files from the repository (os.mjs); a page serves the same files and passes its own reader.
 import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
-import { pythonEnv } from './jobs.mjs'
-import { putWasiToolPackage } from './wasi-package.mjs'
+import { PYTHON_LIMITS, pythonEnv } from './jobs.mjs'
+import { putWasiToolPackage, toolLimits, wasmImportNames } from './wasi-package.mjs'
 
 export const PREINSTALLED_FORMAT = 'chronolog-autoport-preinstalled/v1'
+
+// The limits of an image command, in its package (`tool.limits`), unless its index entry sets its
+// own: the memory every command had before programs had limits of their own, and, for a program
+// that cannot start others, a fuel budget well above what the image's tools use on ordinary
+// inputs. A program that can start others (it imports posix_spawn: awk's system(), sed's `e`, less's
+// shell escape) gets no fuel budget, because its children run within its budget: they keep their own.
+export const COMMAND_MEMORY_BYTES = 64 * 1024 * 1024
+export const LEAF_COMMAND_FUEL = 4_000_000_000
+const SPAWN_IMPORTS = new Set(['wasi_ext.posix_spawn', 'chronolog_proc.spawn'])
+
+/** The limits the image gives a command whose program is `bytes` (see COMMAND_MEMORY_BYTES). */
+export function commandLimits(bytes) {
+  const spawns = wasmImportNames(bytes).some(name => SPAWN_IMPORTS.has(name))
+  return spawns ? { maxMemoryBytes: COMMAND_MEMORY_BYTES } : { maxMemoryBytes: COMMAND_MEMORY_BYTES, maxFuel: LEAF_COMMAND_FUEL }
+}
 
 /**
  * Store the indexed commands in `cas` and return `{ command: pkgRef }`. `readFile(path)` returns the
@@ -36,10 +51,15 @@ export async function imagePackages(cas, { index, readFile, exceptions } = {}) {
     for (const command of pkg.commands) {
       if (Object.hasOwn(map, command.name) || (command.exceptions === 'wasm-eh-v1' && !eh)) continue
       const file = command.aliasOf ?? command.name
-      if (!blobs.has(file)) blobs.set(file, casRef((await putBlobDag(cas, await read(`bin/${file}`), 'public')).hash))
+      if (!blobs.has(file)) {
+        const bytes = await read(`bin/${file}`)
+        blobs.set(file, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), limits: commandLimits(bytes) })
+      }
+      const { ref, limits } = blobs.get(file)
       map[command.name] = (await putWasiToolPackage(cas, {
-        name: command.name, version: pkg.version, wasmRef: blobs.get(file), binName: command.name, libRoot,
+        name: command.name, version: pkg.version, wasmRef: ref, binName: command.name, libRoot,
         description: `${pkg.pname} ${pkg.version} (nixpkgs ${pkg.attr})`,
+        limits: command.limits !== undefined ? toolLimits(command.limits) : limits,
       })).ref
     }
   }
@@ -106,6 +126,8 @@ export async function pythonImagePackages(cas, { index, readFile, exceptions } =
       libRoot: await libTree(python),
       description: `CPython ${python.version} (${python.source?.kind ?? 'image'})`,
       env: pythonEnv(),
+      // Its children (pip's compiler, subprocess) run within its fuel budget, and keep their own.
+      limits: toolLimits(python.limits ?? PYTHON_LIMITS),
     },
   }, 'public')).ref
   for (const name of PYTHON_COMMANDS) map[name] = ref

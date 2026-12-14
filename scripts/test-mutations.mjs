@@ -411,12 +411,13 @@ const sites = [
   [...lazyTest, notebook, [
     ['    cells[frame.cell] = run\n', '    cells[frame.cell] ??= run\n', 'the notebook shows each cell\'s latest run'],
   ]],
-  ['tests/program-limits.test.mjs', 'a run that names an image command gets its memory and fuel; other runs keep the OS limits', osTopic, [
-    ['  const fn = program?.descriptor ?? base', '  const fn = base', 'a run that names the command gets its memory'],
-    ['  const ceiling = Math.max(fuelCeiling(state, ctx), program?.maxFuel ?? 0)', '  const ceiling = fuelCeiling(state, ctx)',
-      'a run that names the command gets its fuel'],
-    ['!Object.hasOwn(programs, name) || Object.hasOwn(state.packages ?? {}, name)) continue', '!Object.hasOwn(programs, name)) continue',
-      'an installed package of the same name gets no extra limits'],
+  ['tests/manifest-limits.test.mjs', 'the image gives a command its index\'s limits, else 64 MiB and, when it cannot start others, a fuel budget', 'packages/wasm-os/src/preinstalled.mjs', [
+    ['  return spawns ? { maxMemoryBytes: COMMAND_MEMORY_BYTES } : { maxMemoryBytes: COMMAND_MEMORY_BYTES, maxFuel: LEAF_COMMAND_FUEL }',
+      '  return { maxMemoryBytes: COMMAND_MEMORY_BYTES, maxFuel: LEAF_COMMAND_FUEL }', 'a program that starts others has no fuel budget'],
+    ['        limits: command.limits !== undefined ? toolLimits(command.limits) : limits,', '        limits,', 'an index entry sets its own limits'],
+  ]],
+  ['tests/manifest-limits.test.mjs', 'a package\'s limits are what the kernel admits: memory in whole pages up to 4 GiB, positive fuel, nothing else', 'packages/wasm-os/src/wasi-package.mjs', [
+    [' && maxMemoryBytes % PAGE === 0)', ')', '{"maxMemoryBytes":66536}'],
   ]],
   ['tests/os-upgrade.test.mjs', 'an OS bound with an old image is upgraded in place: old processes keep running, new spawns get the new jobs', 'packages/wasm-os/src/os.mjs', [
     ['derive: { ...tree.config?.derive, descriptors: [...granted, ...missing] } } })', 'derive: { ...tree.config?.derive, descriptors: missing } } })',

@@ -1047,11 +1047,7 @@ impl Shell {
             full_args.extend_from_slice(args);
             let child_env = self.spawn_env();
             return match sdk::spawn_path(&path, &full_args, &child_env, &self.cwd, stdin) {
-                Ok(res) => {
-                    stdout.extend_from_slice(&res.stdout);
-                    stderr.extend_from_slice(&res.stderr);
-                    res.exit_code
-                }
+                Ok(res) => finished(cmd, res, stdout, stderr),
                 Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => {
                     let _ = writeln!(stderr, "sh: {cmd}: No such file or directory");
                     127
@@ -1082,11 +1078,7 @@ impl Shell {
                 sdk::spawn_package(pkg_name, &full_args, &child_env, &self.cwd, stdin)
             };
             return match spawn_res {
-                Ok(res) => {
-                    stdout.extend_from_slice(&res.stdout);
-                    stderr.extend_from_slice(&res.stderr);
-                    res.exit_code
-                }
+                Ok(res) => finished(cmd, res, stdout, stderr),
                 Err(code) if code == "proc:unknown_package" => {
                     let _ = writeln!(stderr, "sh: {cmd}: command not found");
                     127
@@ -1108,11 +1100,7 @@ impl Shell {
         full_args.push(pkg_name.to_string());
         full_args.extend_from_slice(args);
         match sdk::spawn_package(pkg_name, &full_args, &self.env, &self.cwd, stdin) {
-            Ok(res) => {
-                stdout.extend_from_slice(&res.stdout);
-                stderr.extend_from_slice(&res.stderr);
-                res.exit_code
-            }
+            Ok(res) => finished(cmd, res, stdout, stderr),
             Err(code) if code == "proc:unknown_package" => {
                 let _ = writeln!(stderr, "sh: {cmd}: command not found");
                 127
@@ -1402,6 +1390,18 @@ impl Shell {
         }
         rc
     }
+}
+
+/// A child's output and status. A child a signal ended is reported as bash reports it, with the
+/// signal's description (`sh: cc: CPU time limit exceeded` when it used its own fuel budget) and
+/// the status 128 plus the signal; its output so far is kept.
+fn finished(cmd: &str, res: sdk::SpawnResult, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    stdout.extend_from_slice(&res.stdout);
+    stderr.extend_from_slice(&res.stderr);
+    if let Some(signal) = res.signal {
+        let _ = writeln!(stderr, "sh: {cmd}: {}", sdk::signal_description(signal));
+    }
+    res.exit_code
 }
 
 fn parse_brace_body(tokens: &[Token], pos: &mut usize) -> Option<Vec<Token>> {
