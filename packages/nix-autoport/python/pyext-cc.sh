@@ -15,7 +15,12 @@ side=@side@
 flags=(-fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -mllvm -wasm-enable-sjlj
   -isystem @posix@/include -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_MMAN
   "-ffile-prefix-map=${NIX_BUILD_TOP:-/build}=/build")
-[ $side = 1 ] && flags+=(-fPIC)
+# A side module binds a symbol it defines with default visibility to its own definition only through
+# a GOT entry; a weak function it calls directly becomes an `env` import that the loader binds only
+# from a module loaded earlier, so it is refused. pybind11 gives its exception classes default
+# visibility under libc++ (to share them between modules); in a side module they stay in its own
+# hidden namespace, as every other pybind11 symbol does.
+[ $side = 1 ] && flags+=(-fPIC -DPYBIND11_EXPORT_EXCEPTION=)
 args=()
 compile=0
 shared=0
@@ -26,6 +31,9 @@ for a in "$@"; do
     -c|-S|-E|-M|-MM|-fsyntax-only) compile=1; args+=("$a") ;;
     -shared) shared=1 ;;
     -fPIC|-fpic|-fPIE|-fpie|-pie|-pthread) ;;
+    # Link-time optimization would compile at link time, where the exception and setjmp/longjmp
+    # lowering above does not apply (matplotlib sets b_lto).
+    -flto|-flto=*|-ffat-lto-objects|-fno-fat-lto-objects) ;;
     # GNU ld options wasm-ld does not have; meson and setuptools add them to every link.
     -Wl,--as-needed|-Wl,--no-as-needed|-Wl,--allow-shlib-undefined|-Wl,--no-undefined|-Wl,--start-group|-Wl,--end-group|-Wl,-z,relro|-Wl,-z,now|-Wl,-z,noexecstack|-Wl,-O1|-Wl,--version-script=*|-Wl,-soname,*) ;;
     *) args+=("$a") ;;
