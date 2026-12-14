@@ -96,6 +96,9 @@ exists = os.path.exists
 // The IPython session driver imports IPython only when used. Mount the pinned
 // IPython libraries (the python preset does) to run `python3 -m chronolog_ipython`.
 const ipythonDriver = readFileSync(new URL('./chronolog_ipython.py', import.meta.url))
+// The notebook kernel (`python3 -m chronolog_kernel`, notebook-kernel.mjs) uses
+// IPython when it is mounted and the standard library otherwise.
+const kernelDriver = readFileSync(new URL('./chronolog_kernel.py', import.meta.url))
 
 function openCPythonArchive(archive) {
   if (!(archive instanceof Uint8Array) || createHash('sha256').update(archive).digest('hex') !== CPYTHON_WASI.sha256) {
@@ -129,6 +132,7 @@ export async function putCPythonWasiPackage(cas, { archive, libraries = [], prec
   if (compiled) Object.assign(lib, compiled.files)
   lib['python3.13/chronolog.py'] = bridge
   lib['python3.13/chronolog_ipython.py'] = ipythonDriver
+  lib['python3.13/chronolog_kernel.py'] = kernelDriver
   const tree = await putTreeDag(cas, lib, 'public')
   const entry = 'bin/python3.wasm'
   const runtime = 'wasi-proc-v3'
