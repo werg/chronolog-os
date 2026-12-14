@@ -1,7 +1,7 @@
 {
   "format": "chronolog-asyncify-secondary-memory-prototype/v1",
   "sourceHash": "0f2d58c7c7fb18a6739da407fa6a5eab51a0b658aef88638d10188dca628f129",
-  "moduleHash": "eebf0dfa30c8ea7da9de75d0790547669d851e6ac7d0674817d95eec464203b9",
+  "moduleHash": "4857a32fe27d6f103cfa7a4017d8f2726eb84eb01e75029f0b26468da6eebb7c",
   "maxMemoryBytes": 67108864,
   "stackMemoryBytes": 262144,
   "globals": [
@@ -22,11 +22,11 @@
       "type": "i32"
     },
     {
-      "exportName": "__chronolog_continuation_global_4",
+      "exportName": "__chronolog_continuation_global_5",
       "type": "i32"
     },
     {
-      "exportName": "__chronolog_continuation_global_5",
+      "exportName": "__chronolog_continuation_global_6",
       "type": "i32"
     }
   ],
@@ -42,7 +42,7 @@
   "maxCounterBytes": 32,
   "profile": {
     "compiler": "chronolog-wasm-continuation-compiler/v1+binaryen-123",
-    "polls": "io",
+    "polls": "io+fuel",
     "optimize": "fast"
   }
 }
