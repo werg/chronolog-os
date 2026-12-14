@@ -11,6 +11,8 @@
 #include "d_items.h"
 #include "g_game.h"
 #include "m_menu.h"
+#include "i_sound.h"
+#include "sounds.h"
 
 extern ticcmd_t *netcmds;
 extern byte consistancy[MAXPLAYERS][BACKUPTICS];
@@ -21,6 +23,33 @@ static ticcmd_t commands[MAXPLAYERS];
 static int32_t player_data[10];
 /* Read by the patched D_ConnectNetGame: seats 0 .. chronolog_seats - 1 play. */
 int chronolog_seats = 2;
+
+/* The sounds the last tick started, for the page to play: [count, then per sound the sfx index,
+   whether it has a place in the map, and that place's x and y]. The game never reads them and
+   chronolog_digest does not hash them; the patched S_StartSound reports each start here. */
+#define CHRONOLOG_SOUNDS 16
+static int32_t sound_events[1 + CHRONOLOG_SOUNDS * 4];
+
+void chronolog_sound(const void *origin_p, const sfxinfo_t *sfx)
+{
+    /* A sector's sound origin (degenmobj_t) starts like an mobj_t: thinker, x, y, z. */
+    const mobj_t *origin = origin_p;
+    const sfxinfo_t *played = sfx->link ? sfx->link : sfx;
+    if (sound_events[0] >= CHRONOLOG_SOUNDS) return;
+    int32_t *event = &sound_events[1 + sound_events[0]++ * 4];
+    event[0] = (int32_t)(played - S_sfx);
+    event[1] = origin != NULL;
+    event[2] = origin ? origin->x : 0;
+    event[3] = origin ? origin->y : 0;
+}
+
+const int32_t *chronolog_sounds(void) { return sound_events; }
+
+/* The lump of a sound: "DS" and its name, as I_GetSfxLumpNum names it. */
+const char *chronolog_sound_name(int index)
+{
+    return index > 0 && index < NUMSFX ? S_sfx[index].name : "";
+}
 
 void DG_Init(void) {}
 void DG_SleepMs(uint32_t ms) { (void)ms; }
@@ -81,6 +110,7 @@ int chronolog_tick(int f0, int s0, int a0, int b0, int f1, int s1, int a1, int b
             : (ticcmd_t){0};
     }
     netcmds = commands;
+    sound_events[0] = 0;
     M_Ticker();
     G_Ticker();
     gametic++;

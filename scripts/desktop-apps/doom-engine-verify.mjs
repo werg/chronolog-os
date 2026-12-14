@@ -34,6 +34,9 @@ let first, saved
 const script = i => i < 35 ? [{ forward: 25 }, { side: 16 }]
   : i < 70 ? [{ turn: 320, fire: true }, { forward: 25 }] : [{}, {}]
 const later = []
+// The sounds each tic started: output for the page, the same whichever seat is shown, and never
+// state (the digests below are the ones the engine had before it reported sounds)
+const heard = []
 for (let i = 0; i < 350; i++) {
   const inputs = script(i)
   if (i === 50) saved = left.save()
@@ -43,7 +46,12 @@ for (let i = 0; i < 350; i++) {
   if (i === 0) first = digest
   if (i >= 50) later.push(digest)
   assert.equal(digest, right.stateDigest(), `native co-op parity at tic ${i + 1}`)
+  heard.push(left.sounds())
+  assert.deepEqual(right.sounds(), heard[i], `the same sounds in either seat's view at tic ${i + 1}`)
 }
+const pistol = heard.flat().filter(sound => sound.name === 'pistol')
+assert.ok(pistol.length >= 2, 'the firing marine is heard')
+assert.ok(pistol.every(sound => Number.isFinite(sound.x) && Number.isFinite(sound.y)), 'a shot is heard from where it was fired')
 const end = left.players()
 assert.deepEqual(right.players(), end)
 assert.notEqual(end[0].x, start[0].x)
@@ -63,6 +71,7 @@ assert.deepEqual(rewound.save(), saved, 'restore then save returns the same byte
 for (let i = 50; i < 350; i++) {
   joined.tick({ inputs: script(i), render: false })
   rewound.tick({ inputs: script(i), render: i % 5 === 0 })
+  assert.deepEqual(rewound.sounds(), heard[i], `a replayed tic starts the same sounds at tic ${i + 1}`)
   assert.equal(joined.stateDigest(), later[i - 50], `restored parity at tic ${i + 1}`)
   assert.equal(rewound.stateDigest(), later[i - 50], `rewound parity at tic ${i + 1}`)
 }

@@ -37,6 +37,13 @@ async function patch(source) {
     '    LoadGameSettings(&settings);\n    netgame = true;\n' +
     '    { extern int chronolog_seats; for (int i = 0; i < MAXPLAYERS; ++i) playeringame[i] = i < chronolog_seats; }')
   await writeFile(net, text)
+  // Each sound the game starts is reported to the port, which lists the tick's sounds for the
+  // page to play (doom-engine-port.c chronolog_sound). The game itself still runs without sound.
+  const sound = join(source, 's_sound.c')
+  text = await readFile(sound, 'utf8')
+  text = once(text, '    sfx = &S_sfx[sfx_id];\n',
+    '    sfx = &S_sfx[sfx_id];\n    { extern void chronolog_sound(const void *, const sfxinfo_t *); chronolog_sound(origin, sfx); }\n')
+  await writeFile(sound, text)
 
   const save = join(source, 'p_saveg.c')
   text = await readFile(save, 'utf8')
@@ -131,7 +138,7 @@ export async function buildDoomEngine(out, template) {
       '-DDOOMGENERIC_RESX=320', '-DDOOMGENERIC_RESY=200', '--no-entry', '-sMODULARIZE=1', '-sEXPORT_ES6=1',
       '-sEXPORT_NAME=createDoomModule', '-sENVIRONMENT=web,worker,node', '-sWASM_BIGINT=1',
       '-sALLOW_MEMORY_GROWTH=1', '-sINITIAL_MEMORY=67108864', '-sFORCE_FILESYSTEM=1',
-      '-sEXPORTED_FUNCTIONS=_chronolog_start,_chronolog_tick,_chronolog_frame,_chronolog_player,_chronolog_digest',
+      '-sEXPORTED_FUNCTIONS=_chronolog_start,_chronolog_tick,_chronolog_frame,_chronolog_player,_chronolog_digest,_chronolog_sounds,_chronolog_sound_name',
       '-sEXPORTED_RUNTIME_METHODS=FS,HEAPU8,HEAP32', '-o', built, ...compile, 'chronolog-port.c'], { cwd: engine })
     // The capture embeds the Wasm with its mutable globals exported, so one
     // file still carries the engine and save() can copy its whole state.
