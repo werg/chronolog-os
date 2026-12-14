@@ -27,11 +27,17 @@ Imagine a program waiting for its next line of input. You want to try one answer
 
 Chronolog OS brings that idea to a shared desktop. Its shell and interactive processes run as WebAssembly (Wasm) in a browser or Node. A separate emulator runs unmodified Linux when you need the full kernel. Both use [Chronolog](https://github.com/werg/chronolog) to give computation a history.
 
+On the shared Desktop you can:
+
+- **Play real-time multiplayer Doom-engine co-op (Freedoom), peer to peer.** Up to 4 players, no server: every browser runs the game. Rewind the match, verify it, or take over from any sealed moment.
+- Fork a running program while it waits for input, and keep both futures.
+- Play chess against Stockfish and re-run any engine move in your own browser to check it, or draw on a Game of Life board together.
+
 ## Try it in under a minute
 
 1. [Replay a game of Fifteen](https://chronolog-os-demo-f4fg.tendriller.site/?demo=replay#fifteen=9.13.11). Look at the end of the URL. **`9.13.11` is the game so far.** Your browser runs the three moves against the bundled starting board.
 2. If the timeline is hidden, open **History**. Select **Slide 9 left**, then **Fork** in the window's title bar. Try a different move. Choose **Latest** in the original window to compare the two boards.
-3. [Enter the shared Desktop](https://chronolog-os-demo-f4fg.tendriller.site/). Sign in and invite someone to the same URL. Open a shared app together. The **Private Sandbox** gives you a place to experiment without changing the room.
+3. [Enter the shared Desktop](https://chronolog-os-demo-f4fg.tendriller.site/). Sign in and invite someone to the same URL. Open a shared app together, or start **Freedoom**, take a seat and choose **Invite friends** to play co-op in real time. The **Private Sandbox** gives you a place to experiment without changing the room.
 
 The puzzle gives you a small, inspectable example of a larger question. **What information would another computer need to continue from here?**
 
@@ -182,7 +188,7 @@ one instruction at a time.
 ## Documentation
 
 - [Nix-style content-addressed dev environment & attested Wasm builds](docs/NIX_DERIVATION_ARCHITECTURE.md) covers automatic nixpkgs conversion (check, convert, validate, publish, install), `npm`/`pip`/`cargo` FOD vendoring, in-sandbox C (`/pkg/wcc`) & WAT (`/pkg/wasm-tools`) compilation, encrypted web publishers, and publishing a compiled app to a room.
-- [Replay and fork GUI interactions in Chronolog Desktop](docs/DESKTOP_APPS.md) with Fifteen, the puzzle collection, NetHack and Freedoom co-op.
+- [Replay and fork GUI interactions in Chronolog Desktop](docs/DESKTOP_APPS.md) with Fifteen, the puzzle collection, NetHack and Freedoom multiplayer co-op.
 - [Install portable Wasm apps](docs/PORTABLE_APPS.md) with a standalone Mandelbrot explorer.
 - [How shared interactions work](docs/SHARED_INTERACTIONS.md) covers provisional input, checkpoints, replay and live signals for shared windows.
 - [Python wheels](docs/PYTHON_WHEELS.md): numpy, pandas, scipy and matplotlib as wheels for the OS's one CPython, the offline wheelhouse, shared OpenBLAS, and how extensions load.
