@@ -82,6 +82,14 @@ export const sameKernelState = (a, b) => !!a && !!b && a.pid === b.pid &&
 const waitingForInput = proc => proc?.status === 'waiting' && ['stdin', 'input'].includes(proc.waitReason)
 /** A cell that fetches (`%pip install` from PyPI) waits for its owner's HTTP receipt mid-cell. */
 export const waitingForHttp = proc => proc?.status === 'waiting' && String(proc.waitReason ?? '').startsWith('http:')
+/**
+ * Whether a committed cell is still on its way: waiting for its owner's HTTP receipt, or for its
+ * child processes through pipes between processes, or left ready to step (`yielded`) because a
+ * fact's chain of pipe wakes ran out. The device's process scheduler steps such processes; the
+ * reply is in the step that finishes the cell.
+ */
+export const kernelPending = proc => waitingForHttp(proc) || proc?.status === 'yielded' ||
+  (proc?.status === 'waiting' && proc.waitReason === 'pipe')
 const HTTP_PENDING = Object.freeze({ pending: 'http' })
 
 /** Whether the kernel finished starting: it printed its ready frame and waits for a cell. */
@@ -345,7 +353,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
       signal,
       check(projected) {
         const proc = projected?.[basis.pid]
-        previewed = waitingForHttp(proc) ? HTTP_PENDING : kernelReply(proc, requestId, { cellFuel, cell })
+        previewed = kernelPending(proc) ? HTTP_PENDING : kernelReply(proc, requestId, { cellFuel, cell })
       },
     })
     // The committed state answers; a transport that returns its preview gives
@@ -361,10 +369,10 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
       onProgress?.(summarizeProgress(events))
     }
     heard(after)
-    if (waitingForHttp(after)) {
-      // The cell is committed and waits for the owner's device to release its request; the
-      // delivery resumes it, and the reply is in the step that finishes the cell.
-      if (typeof transport.settled !== 'function') throw refusal('http', 'This cell waits for an HTTP response, and this notebook cannot wait for one.')
+    if (kernelPending(after)) {
+      // The cell is committed and waits for the owner's device to release its request, or for its
+      // processes, which the device's scheduler steps; the reply is in the step that finishes the cell.
+      if (typeof transport.settled !== 'function') throw refusal('http', 'This cell waits for an HTTP response or for its processes, and this notebook cannot wait for them.')
       after = await transport.settled(basis.pid, { signal, onStep: heard, fromStep: after?.step ?? null })
       previewed = null
     }
@@ -421,7 +429,7 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
       if (!simulate) check(procs)
       return procs
     },
-    /** The process once it no longer waits for an HTTP receipt (the owner's device delivers it). */
+    /** The process once it no longer waits for an HTTP receipt or its processes (kernelPending). */
     async settled(pid, { signal = null, onStep = null, fromStep = null } = {}) {
       let seen = fromStep
       for (;;) {
@@ -432,7 +440,7 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
         await app.sync?.()
         const proc = await query(pid)
         if (proc?.step !== seen) { seen = proc?.step; onStep?.(proc) }
-        if (!waitingForHttp(proc)) return proc
+        if (!kernelPending(proc)) return proc
         if (signal?.aborted) throw interrupted()
         await changed
       }

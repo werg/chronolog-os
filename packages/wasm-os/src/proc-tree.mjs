@@ -452,6 +452,14 @@ async function runQuantum(app, {
       }
     }
   }
+  // A step that changes a pipe between processes wakes the processes waiting on it in the same
+  // fact, up to its chain of quanta; the rest are left `yielded`, ready to step. They are not the
+  // processes stepped here, so look again before going idle.
+  if (stepped.length > 0 && !needsFollowUp) {
+    const steppedPids = new Set(stepped.map(item => item.pid))
+    const { due: left } = await inspectSchedule(app, topic, nowMs)
+    if (left.some(item => !steppedPids.has(item.pid) && (item.reason === 'yielded' || item.reason === 'ready'))) needsFollowUp = true
+  }
   if (stepped.length > 0 && attest === 'deferred' && typeof app.session?.publishAttestations === 'function') {
     beforePublish?.()
     try {
