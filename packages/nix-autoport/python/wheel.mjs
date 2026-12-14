@@ -8,13 +8,16 @@
 //
 // A side module may import only from `env` (functions, the memory, the table, the stack pointer,
 // memory and table bases, exception tags) and `GOT.mem`/`GOT.func`; anything else, a WASI import
-// in particular, would bypass the interpreter's libc. Each module exports its `PyInit_<leaf>`.
+// in particular, would bypass the interpreter's libc. Each module exports its `PyInit_<leaf>` and
+// `__wasm_call_ctors`, which the host runs after relocating it, and defines no exception tags of
+// its own: it throws and catches with the interpreter's (Chronolog docs/WASI_DYNAMIC_LINKING.md).
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { extensionModule, walk } from './collect.mjs'
+import { hasTagSection } from './image.mjs'
 
 export const WHEEL_FORMAT = 'chronolog-wheel/v1'
 const IMPORT_MODULES = new Set(['env', 'GOT.mem', 'GOT.func'])
@@ -47,6 +50,7 @@ export function sideModuleInfo(bytes, { name = 'module', init = null } = {}) {
   const dylink = dylinkInfo(module)
   if (dylink === null) throw new Error(`WHEEL_NOT_SIDE_MODULE:${name}`)
   if (dylink.needed.length) throw new Error(`WHEEL_NEEDED_LIBRARY:${name}:${dylink.needed.join(',')}`)
+  if (hasTagSection(bytes)) throw new Error(`WHEEL_OWN_TAGS:${name}`)
   const needs = new Set()
   let exceptions = null
   for (const imp of WebAssembly.Module.imports(module)) {
@@ -56,6 +60,7 @@ export function sideModuleInfo(bytes, { name = 'module', init = null } = {}) {
     needs.add(imp.name)
   }
   const exports = WebAssembly.Module.exports(module).map(e => e.name)
+  if (!exports.includes('__wasm_call_ctors')) throw new Error(`WHEEL_NO_CTORS:${name}`)
   if (init !== null && !exports.includes(init)) throw new Error(`WHEEL_NO_INIT:${name}:${init}`)
   return { bytes: bytes.length, sha256: sha256(bytes), memSize: dylink.memSize, tableSize: dylink.tableSize,
     exceptions, needs: [...needs].sort() }

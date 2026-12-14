@@ -15,7 +15,7 @@ import test from 'node:test'
 import { FLAGS, definedGlobals, exceptionProfile, initSymbol, localizeExtension, readLinking, rewriteObject, symbols } from '../packages/nix-autoport/python/pyext-object.mjs'
 import { expandResponseFiles, linkPlan } from '../packages/nix-autoport/python/pyext-link.mjs'
 import { collect, extensionModule } from '../packages/nix-autoport/python/collect.mjs'
-import { exportNames, inittab } from '../packages/nix-autoport/python/image.mjs'
+import { dynamicMainProblems, exportNames, inittab } from '../packages/nix-autoport/python/image.mjs'
 import { missingExports, sideModuleInfo, wheelName } from '../packages/nix-autoport/python/wheel.mjs'
 
 const fixture = new Uint8Array(readFileSync(new URL('./nix-autoport-fixtures/pyext-mod.o', import.meta.url)))
@@ -123,14 +123,16 @@ test('the inittab lists every module once, sorted, before the upstream entries',
 
 const sideFixture = new Uint8Array(readFileSync(new URL('./nix-autoport-fixtures/pyext-side.so', import.meta.url)))
 
-/** A minimal module with a dylink.0 section and one function import. */
-function sideModuleImporting(module, name) {
+/** A minimal module with a dylink.0 section, one function import and a `__wasm_call_ctors` export. */
+function sideModuleImporting(module, name, { ctors = true, tag = false } = {}) {
   const str = t => [t.length, ...Buffer.from(t)]
   const section = (id, body) => [id, body.length, ...body]
   const dylink = [...str('dylink.0'), 1, 4, 0, 0, 0, 0]
   const types = [1, 0x60, 0, 0]
   const imports = [1, ...str(module), ...str(name), 0, 0]
-  return new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...section(0, dylink), ...section(1, types), ...section(2, imports)])
+  return new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...section(0, dylink), ...section(1, types), ...section(2, imports),
+    ...section(3, [1, 0]), ...(tag ? section(13, [1, 0, 0]) : []),
+    ...(ctors ? section(7, [1, ...str('__wasm_call_ctors'), 0, 1]) : []), ...section(10, [1, 2, 0, 0x0b])])
 }
 
 test('a side module states what it imports from the interpreter, and its exception profile', () => {
@@ -148,6 +150,8 @@ test('a side module is refused without dylink.0, with a WASI import, or without 
     /WHEEL_FOREIGN_IMPORT:x:wasi_snapshot_preview1.fd_write/u)
   assert.deepEqual(sideModuleInfo(sideModuleImporting('env', 'PyLong_FromLong')).needs, ['PyLong_FromLong'])
   assert.throws(() => sideModuleInfo(sideFixture, { name: 'spam', init: 'PyInit_eggs' }), /WHEEL_NO_INIT:spam:PyInit_eggs/u)
+  assert.throws(() => sideModuleInfo(sideModuleImporting('env', 'f', { ctors: false }), { name: 'x' }), /WHEEL_NO_CTORS:x/u)
+  assert.throws(() => sideModuleInfo(sideModuleImporting('env', 'f', { tag: true }), { name: 'x' }), /WHEEL_OWN_TAGS:x/u)
 })
 
 test('wheel file names give name, version and the guest tag', () => {
@@ -173,4 +177,12 @@ test('a dynamic interpreter exports whole archives except members its posix libr
   const { names, dropped } = exportNames(lines, '/posix/libchronolog-posix.a')
   assert.deepEqual(dropped, ['/sdk/libc.a:dup.c.obj'])
   assert.deepEqual(names, ['__cxa_throw', '__multf3', '__wasi_fd_read', 'dup', 'pipe', 'strlen'])
+})
+
+test('a dynamic interpreter imports only the host dl calls from env and exports what the host needs', () => {
+  const exports = ['memory', '__indirect_function_table', '__stack_pointer', '__heap_base', 'aligned_alloc', 'PyLong_FromLong']
+  const imports = [{ module: 'env', name: 'dlopen' }, { module: 'env', name: 'dlsym' }, { module: 'wasi_snapshot_preview1', name: 'fd_write' }]
+  assert.deepEqual(dynamicMainProblems(imports, exports), [])
+  assert.deepEqual(dynamicMainProblems([...imports, { module: 'env', name: 'PyFoo' }], exports.filter(n => n !== 'aligned_alloc')),
+    ['import:env.PyFoo', 'export:aligned_alloc'])
 })

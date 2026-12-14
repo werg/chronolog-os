@@ -32,8 +32,17 @@ for a in "$@"; do
   esac
 done
 if [ $compile = 0 ] && [ $shared = 1 ] && [ $side = 1 ]; then
-  exec @sdk@/bin/@driver@ "${flags[@]}" "${args[@]}" -shared -nostdlib -Wl,--no-entry \
-    -Wl,--unresolved-symbols=import-dynamic -Wl,--strip-debug
+  # Libraries the interpreter exports whole are imports, not archives to link in (image.mjs
+  # exportedArchives): libc, libm, zlib, the C++ runtime.
+  sideargs=()
+  for a in "${args[@]}"; do
+    case "$a" in
+      -lc|-lm|-ldl|-lpthread|-lrt|-lutil|-lz|-lc++|-lc++abi|-lstdc++|-lunwind|-lsetjmp|-lwasi-emulated-*) ;;
+      *) sideargs+=("$a") ;;
+    esac
+  done
+  exec @sdk@/bin/@driver@ "${flags[@]}" "${sideargs[@]}" -shared -nostdlib -Wl,--no-entry \
+    -Wl,--unresolved-symbols=import-dynamic -Wl,--export=__wasm_call_ctors -Wl,--strip-debug
 fi
 if [ $compile = 0 ] && [ $shared = 1 ]; then
   # An extension module link. Sources on the line are compiled first by this wrapper ("$0").

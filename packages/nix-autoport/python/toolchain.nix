@@ -61,8 +61,9 @@ in rec {
     pname = "chronolog-zlib-wasi";
     inherit (native.zlib) version src;
     dontFixup = true;
+    # Plain wasi-sdk, not pyext-cc, so a change to the extension wrapper does not rebuild CPython.
     configurePhase = ''
-      ${env}
+      export CC=${sdk}/bin/clang AR=${sdk}/bin/llvm-ar RANLIB=${sdk}/bin/llvm-ranlib
       CFLAGS="-O2 -g0" CHOST=wasm32-wasip1 ./configure --static --prefix=$out
     '';
     buildPhase = "make -j\${NIX_BUILD_CORES:-1} libz.a";

@@ -16,6 +16,8 @@
 // extension objects: it exports every symbol, its table grows, and it holds all of libpython, libc,
 // libsetjmp, the C++ runtime with exceptions, compiler-rt and libchronolog-posix, whatever it uses
 // itself, because a side module imports what it needs from it. python3.exports lists the names.
+// It follows docs/WASI_DYNAMIC_LINKING.md in Chronolog: an ordinary executable, without wasi-libc's
+// libdl stubs, whose dlopen, dlsym, dlclose and dlerror are `env` imports the host provides.
 // Zero npm dependencies: Nix runs it with plain Node 24.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -88,18 +90,36 @@ function linkVars(cpython) {
 }
 const words = s => s.split(/\s+/u).filter(Boolean)
 
-/** The static libraries a dynamic interpreter exports whole (see `exportNames`). */
-export function exportedArchives(sdk, posixLibDir) {
+/** The static libraries a dynamic interpreter exports whole (see `exportNames`); zlib is CPython's. */
+export function exportedArchives(sdk, posixLibDir, zlibDir = null) {
   const sysroot = join(sdk, 'share', 'wasi-sysroot', 'lib', 'wasm32-wasip1')
   return [
     ...['libc.a', 'libsetjmp.a', 'libwasi-emulated-signal.a', 'libwasi-emulated-process-clocks.a',
       'libwasi-emulated-mman.a'].map(a => join(sysroot, a)),
     ...['libc++.a', 'libc++abi.a', 'libunwind.a'].map(a => join(sysroot, 'eh', a)),
     join(sdk, 'lib', 'clang', CLANG_MAJOR, 'lib', 'wasm32-unknown-wasip1', 'libclang_rt.builtins.a'),
+    ...(zlibDir !== null ? [join(zlibDir, 'libz.a')] : []),
     join(posixLibDir, 'libchronolog-posix.a'),
   ]
 }
 const CLANG_MAJOR = '23'
+
+/** The host's dl calls: undefined in a dynamic interpreter, imported from `env`. */
+export const DL_IMPORTS = ['dlopen', 'dlsym', 'dlclose', 'dlerror']
+/** What the host needs a dynamic interpreter to export, besides every exported archive's names. */
+export const DYNAMIC_EXPORTS = ['memory', '__indirect_function_table', '__stack_pointer', '__heap_base', 'aligned_alloc']
+
+/**
+ * A dynamic interpreter's own problems: an `env` import other than the dl calls (an unresolved
+ * name), or a missing export the host needs.
+ */
+export function dynamicMainProblems(imports, exportNames) {
+  const have = new Set(exportNames)
+  return [
+    ...imports.filter(i => i.module === 'env' && !DL_IMPORTS.includes(i.name)).map(i => `import:env.${i.name}`),
+    ...DYNAMIC_EXPORTS.filter(n => !have.has(n)).map(n => `export:${n}`),
+  ]
+}
 
 /**
  * The names to pull into a dynamic interpreter (`-u`), from `llvm-nm -A --defined-only -g` lines of
@@ -144,17 +164,23 @@ export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, 
     const posixLibDir = words(v.LIBS).filter(w => w.startsWith('-L')).map(w => w.slice(2))
       .find(d => existsSync(join(d, 'libchronolog-posix.a')))
     if (posixLibDir === undefined) throw new Error('IMAGE_NO_POSIX_LIB')
-    const archives = exportedArchives(sdk, posixLibDir)
+    const zlibDir = words(v.MODLIBS).filter(w => w.startsWith('-L')).map(w => w.slice(2))
+      .find(d => existsSync(join(d, 'libz.a'))) ?? null
+    const archives = exportedArchives(sdk, posixLibDir, zlibDir)
     const nm = archives.flatMap(a => execFileSync(join(sdk, 'bin', 'llvm-nm'), ['-A', '--defined-only', '-g', a],
       { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n'))
     exported = exportNames(nm, archives.at(-1))
     writeFileSync(join(work, 'exports.rsp'), exported.names.map(n => `-u ${n}`).join('\n') + '\n')
+    writeFileSync(join(work, 'chronolog-dl.syms'), DL_IMPORTS.join('\n') + '\n')
   }
+  // wasi-libc's libdl.a defines weak dl stubs, which would replace the host's imports.
+  const libs = [...words(v.LIBS), ...words(v.MODLIBS), ...words(v.SYSLIBS)].filter(w => !(dynamic && w === '-ldl'))
   const args = ['-fwasm-exceptions', ...words(v.PY_CORE_LDFLAGS), ...words(v.LINKFORSHARED), ...ldflags, '-o', wasm,
     entry ?? join(configDir, 'python.o'), join(work, 'config.o'), ...modules.map(m => m.object),
     ...(dynamic ? ['-Wl,--whole-archive', libpython, '-Wl,--no-whole-archive', `-Wl,@${join(work, 'exports.rsp')}`,
-      '-Wl,--export-all', '-Wl,--growable-table', '-Wl,--export-table'] : [libpython]),
-    ...words(v.LIBS), ...words(v.MODLIBS), ...words(v.SYSLIBS),
+      '-Wl,--export-all', '-Wl,--growable-table', '-Wl,--export-table',
+      `-Wl,--allow-undefined-file=${join(work, 'chronolog-dl.syms')}`] : [libpython]),
+    ...libs,
     '-lunwind', '-lsetjmp', '-lwasi-emulated-mman', '-lwasi-emulated-signal',
     '-lwasi-emulated-process-clocks', '-lc-printscan-long-double', '-Wl,--export=raise', '-Wl,--strip-debug']
   writeFileSync(join(work, 'link.json'), JSON.stringify(args, null, 1))
@@ -173,7 +199,10 @@ export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, 
   if (expected && !exceptions) throw new Error('IMAGE_EXCEPTIONS_EXPECTED')
   let exportCount = null
   if (dynamic) {
-    const names = WebAssembly.Module.exports(new WebAssembly.Module(wasmBytes)).map(e => e.name).sort()
+    const module = new WebAssembly.Module(wasmBytes)
+    const names = WebAssembly.Module.exports(module).map(e => e.name).sort()
+    const problems = dynamicMainProblems(WebAssembly.Module.imports(module), names)
+    if (problems.length) throw new Error(`IMAGE_DYNAMIC_MAIN:${problems.join(',')}`)
     const have = new Set(names)
     const missing = exported.names.filter(n => !have.has(n))
     if (missing.length) throw new Error(`IMAGE_NOT_EXPORTED:${missing.slice(0, 20).join(',')}`)
