@@ -201,7 +201,7 @@ function renderCompare(cell, into) {
   } else then.append(outputNodes(compare.outputs ?? []))
   const close = document.createElement('button')
   close.textContent = 'Close comparison'
-  close.onclick = () => { compares.delete(cell.id); render() }
+  close.onclick = () => closeCompare(cell.id)
   into.append(now, then, close)
 }
 
@@ -464,6 +464,18 @@ async function execute(id, intent) {
     if (next) void execute(next, rewound ? 'restore' : 'run')
   }
   return ok
+}
+
+// Closing a comparison ends its kernel fork; comparing again forks anew.
+async function closeCompare(id) {
+  compares.delete(id)
+  render()
+  if (!connection) return
+  try {
+    await connection.kernel({ op: 'end-as-of', cell: id })
+  } catch (error) {
+    note(id, 'The comparison\'s kernel could not be ended: ' + (error?.message ?? error), 'warn')
+  }
 }
 
 // Run the cell against a fork of the kernel as it was AS_OF_MINUTES ago, beside the present one,

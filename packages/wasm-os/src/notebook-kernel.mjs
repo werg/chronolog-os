@@ -257,6 +257,11 @@ export const kernelUpdates = {
     if (CHECKPOINT.test(from.checkpointRoot ?? '')) args.fromCheckpointRoot = from.checkpointRoot
     return [procUpdate(topic, 'fork', args)]
   },
+  // End a kernel for good: SIGKILL makes the process `killed`, and it runs no more cells.
+  end({ topic = 'procs', pid }) {
+    if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
+    return [procUpdate(topic, 'signal', { pid, signal: 'SIGKILL' })]
+  },
 }
 
 /**
@@ -303,6 +308,19 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
       ...kernelBasis(resumed, childPid), window,
       implementation: from.implementation, python: from.python, count: from.count ?? 0, forkedFrom: { pid: from.pid, step: from.step },
     }
+  }
+
+  /**
+   * End a kernel process of this window (a comparison's fork once it is closed). Returns false
+   * when it had already ended; a refused or unchecked end throws and commits nothing.
+   */
+  async function end(pid) {
+    const proc = await transport.get(pid)
+    if (!proc || proc.status === 'exited' || proc.status === 'killed') return false
+    await transport.apply(kernelUpdates.end({ topic, pid }), { check: procs => {
+      if (procs[pid]?.status !== 'killed') throw refusal('end', 'The kernel process did not end.')
+    } })
+    return true
   }
 
   /**
@@ -363,7 +381,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
     }
   }
 
-  return { execute, spawn, fork }
+  return { execute, spawn, fork, end }
 }
 
 /**

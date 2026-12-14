@@ -120,6 +120,33 @@ test('as of a time names the last state between cells, never a cell waiting mid-
   assert.equal(kernelPointAt(proc, 999), null, 'nothing kept that early')
 })
 
+test('ending a kernel signs a SIGKILL only when the tree shows it ended, and an ended kernel is left alone', async () => {
+  const applied = []
+  const tree = { 'nb-w-asof-1': { pid: 'nb-w-asof-1', status: 'waiting' }, 'nb-w-asof-2': { pid: 'nb-w-asof-2', status: 'killed' } }
+  let kills = true
+  const transport = {
+    get: async pid => tree[pid] ?? null,
+    async apply(updates, { check }) {
+      const pid = updates[0].input.arguments.pid
+      check({ [pid]: { ...tree[pid], status: kills ? 'killed' : tree[pid].status } })
+      applied.push(updates)
+      tree[pid] = { ...tree[pid], status: 'killed' }
+      return { [pid]: tree[pid] }
+    },
+  }
+  const session = createKernelSession({ transport, window: 'w-asof', descriptorRef: null })
+  kills = false
+  await assert.rejects(session.end('nb-w-asof-1'), error => error.code === 'kernel:end', 'a signal that does not end it is not signed')
+  assert.deepEqual(applied, [])
+  kills = true
+  assert.equal(await session.end('nb-w-asof-1'), true)
+  assert.deepEqual(applied.map(updates => updates.map(update => [update.command, update.input.arguments])),
+    [[['signal', { pid: 'nb-w-asof-1', signal: 'SIGKILL' }]]])
+  assert.equal(await session.end('nb-w-asof-2'), false, 'already ended')
+  assert.equal(await session.end('nb-w-asof-3'), false, 'gone')
+  assert.equal(applied.length, 1)
+})
+
 test('a published page shows the cells and their outputs and runs nothing', () => {
   const doc = {
     kernel: { pid: 'nb-w-1', step: 7 },
