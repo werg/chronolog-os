@@ -9,7 +9,7 @@ Every app on the Desktop opens in a window that is either private or shared. A p
 | Window | Where it executes |
 | --- | --- |
 | Bundled games | Browser sandbox with an opaque origin, no external frame URL. Private history or shared checkpoints. |
-| Freedoom co-op | A simulation worker in each player's browser, with ordered inputs and shared replay. |
+| Freedoom: 4-player co-op | A simulation worker in each player's browser, with per-seat inputs, rollback and shared replay. |
 | Terminal, Pi and other process windows | A private browser VM, or a shared Chronolog process that each browser renders. |
 | Files and Process Manager | Browser views over the workspace. A private window can still read and edit shared files. |
 | Installed Wasm packages | The browser that acts runs each step. |
@@ -121,7 +121,7 @@ In a shared window, each device that has it open sees the others' pointers with 
 
 An app in a window can share its own place, so others see the exact board cell or notebook cell rather than a pointer over letterboxing. It posts `{ type: 'presence', cell, at }` on its Desktop port (an app in the page dispatches an `app-presence` event with `{ cell, at }` on its window instead). `cell` is the app's own name for the place, such as `"12,7"` for a board cell or a notebook cell id: at most 64 of `A-Za-z0-9_.:,-`, or `null` to clear it. `at` is `[x, y]` from 0 to 1 over the app's own surface, or `null`. Every device checks these like any other viewer's fields and drops a bad value. The app receives the other viewers as `{ type: 'presence', viewers: [{ key, label, color, cell, at, on, typing }] }`, with `on: 'app'` for places posted by the app; the Desktop draws no pointer for those over the app, which draws them where only it can.
 
-The tour walks through real actions: bring a second screen, run a command in the shared terminal ("Run it for me" really runs it), draw in the Game of Life, run a notebook cell, rewind. A step that waits for something finishes when it happens, such as a person joining or the command finishing. Escape or **End tour** stops it.
+The tour walks through real actions: bring a second screen, play Freedoom together (when you may write), run a command in the shared terminal ("Run it for me" really runs it), draw in the Game of Life, run a notebook cell, rewind. A step that waits for something finishes when it happens, such as a person joining or the command finishing. Escape or **End tour** stops it.
 
 ### The network indicator and working offline
 
@@ -265,11 +265,13 @@ The board uses cm-chessboard and chess.js. Stockfish is GPL-3. **Stockfish sourc
 
 NetHack runs NetHackWeb and the upstream NetHack 5.0 Wasm engine. In a shared window, finish character creation and dismiss the welcome text. After a short pause at the dungeon prompt, Desktop shares the first turn. Another browser opening NetHack joins that window. Take turns and wait for the other screen to catch up. A menu or unfinished prompt can delay sharing. **Save** still works at a command prompt.
 
-### Freedoom co-op
+### Freedoom: multiplayer co-op
 
-Open **Freedoom co-op** from the Apps drawer. It opens a shared window with four seats, P1 to P4, in Doom's player colours: green, indigo, brown and red. Each seat shows who holds it, by the name they show on the page or their guest name, whether they are ready, and **live** while their inputs arrive directly. Anyone who may write to the page chooses **Join** on a free seat; a reader can only watch. A seat whose player sent nothing for 15 sealed seconds shows **Take**, and anyone may take it. **Invite** on a free seat shows a link and a QR code that open the window with that seat offered.
+Real-time multiplayer Doom-engine co-op (Freedoom), peer to peer: up to 4 players play together live, with no server, and every browser runs the game. Freedoom is the free game on the Doom engine; it is not id Software's Doom.
 
-A new match waits in the lobby: its clock does not move until every seated player chooses **I'm ready**. A ready player can choose **Start now** to begin without the others; they catch up when they are ready. Once the match has its first input, nothing waits: someone who joins later plays at once. There is no host and no one to wait for. Every viewer runs the engine; each seat sends its own inputs to the others and writes them to the page a second at a time.
+Open **Freedoom: 4-player co-op** from the Apps drawer, or **Play Doom-style co-op together, live**, the first card on the Welcome screen. The tour offers it right after bringing a second screen. It opens a shared window with four seats, P1 to P4, in Doom's player colours: green, indigo, brown and red. Each seat shows who holds it, by the name they show on the page or their guest name, whether they are ready, and **live** while their inputs arrive directly. Anyone who may write to the page chooses **Join** on a free seat; a reader can only watch. A seat whose player sent nothing for 15 sealed seconds shows **Take**, and anyone may take it. **Invite** on a free seat shows a link and a QR code that open the window with that seat offered.
+
+A new match waits in the lobby: its clock does not move until every seated player chooses **I'm ready**. Until it starts, the lobby says how many friends you can bring, for example "Invite up to 3 friends to play together in real time", beside **Invite friends**, which shows a link and a QR code for the game; each friend takes a free seat. A ready player can choose **Start now** to begin without the others; they catch up when they are ready. Once the match has its first input, nothing waits: someone who joins later plays at once. There is no host and no one to wait for. Every viewer runs the engine; each seat sends its own inputs to the others and writes them to the page a second at a time.
 
 Without a seat you are **Watching**, as the badge over the view says. A watcher's engine stops while the window is hidden or the tab is in the background, and starts again from the newest snapshot when shown.
 
@@ -335,7 +337,7 @@ Check the published part counts in `gui-catalog.mjs` after rebuilding. A changed
 
 | App | What runs |
 | --- | --- |
-| Freedoom co-op | Doomgeneric in a Wasm worker, independent views and a 35 Hz shared clock |
+| Freedoom: 4-player co-op | Doomgeneric in a Wasm worker, independent views, 35 ticks a second, prediction and rollback |
 | Puzzles | Forty upstream C games compiled with Emscripten |
 | NetHack | NetHackWeb and the upstream NetHack 5.0 Wasm engine |
 | Chess | Stockfish 19 lite single-threaded WebAssembly from the pinned stockfish.js release, cm-chessboard 8.15.8 and chess.js 1.4.0 |
