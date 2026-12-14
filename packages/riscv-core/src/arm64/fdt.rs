@@ -88,7 +88,8 @@ pub fn build_arm64_dtb(cfg: &Arm64FdtConfig<'_>) -> Vec<u8> {
     b.prop_u32_array("interrupts", &[GIC_SPI, crate::devices::IRQ_UART, IRQ_TYPE_LEVEL_HIGH]);
     b.end_node();
 
-    // SiFive-compatible test finisher kept for bare-metal programs (Linux powers off via PSCI)
+    // SiFive-compatible test finisher: bare-metal programs (the ARM64 unit tests) exit through it;
+    // Linux powers off via PSCI
     b.begin_node(&format!("test@{TEST_FINISHER_BASE:x}"));
     b.prop_strlist("compatible", &["chronolog,test-finisher"]);
     b.prop_reg64(TEST_FINISHER_BASE, 0x1000);
