@@ -23,7 +23,7 @@ export const groups = {
       'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
       'zk-processes',
       'zk-shell',
-      'shell-large-files', 'execd',
+      'shell-large-files', 'execd', 'vm-boot-image', 'jets-default',
     ),
   ],
   chaos: tests('vfs-crdt-chaos'),
@@ -76,7 +76,7 @@ export function checkWorkflows(workflows) {
   for (const command of [
     'npm run verify:inventory', 'npm run test:models', 'npm run test:mutations', 'npm run test:rust',
     'npm run verify:upstream -- ../chronolog', 'npm run chronolog:check', 'node scripts/verify-riscv-isa.mjs',
-    'node scripts/test-riscv-mutations.mjs',
+    'node scripts/test-riscv-mutations.mjs', 'npm run bench:os:check',
   ]) expect(command)
   expect('npm run difftest:arm64', [], true)
   expect('node scripts/check-wasm-os-package.mjs')

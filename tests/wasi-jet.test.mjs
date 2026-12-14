@@ -102,8 +102,9 @@ test('default registry creates a private cache and reuses it across Node restart
   const { join } = await import('node:path')
   const dir = mkdtempSync(join(tmpdir(), 'chronolog-jet-default-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const cache = join(dir, 'chronolog-wasi-jet-cache')
-  const env = { ...process.env, TMPDIR: dir }
+  const cache = join(dir, 'chronolog-os', 'wasi-jet')
+  // CHRONOLOG_JETS=0: this checks createDefaultJetRegistry alone, not the default the host API installs
+  const env = { ...process.env, XDG_CACHE_HOME: dir, CHRONOLOG_JETS: '0' }
   for (const key of ['CHRONOLOG_WASI_JET', 'CHRONOLOG_WASI_JET_CACHE', 'CHRONOLOG_WASI_CACHE_DIR', 'CHRONOLOG_WASI_PROGRAMS']) delete env[key]
   const code = `
     import assert from 'node:assert/strict'
@@ -135,8 +136,54 @@ test('default registry creates a private cache and reuses it across Node restart
   assert.equal(run(cache), 1)
   assert.equal(existsSync(env.CHRONOLOG_WASI_JET_CACHE), false)
   env.CHRONOLOG_WASI_JET_CACHE = cache
-  env.TMPDIR = join(dir, 'unused')
+  env.XDG_CACHE_HOME = join(dir, 'unused')
   assert.equal(run(), 1)
+})
+
+test('a session opened after the Node host API loads runs the shell on the native jet by default', {
+  skip: !existsSync(native) && 'build the local jet first', timeout: 600_000,
+}, async t => {
+  const { execFileSync } = await import('node:child_process')
+  const { mkdtempSync, rmSync, statSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'chronolog-jet-session-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const env = { ...process.env, XDG_CACHE_HOME: dir }
+  for (const key of ['CHRONOLOG_JETS', 'CHRONOLOG_WASI_JET', 'CHRONOLOG_WASI_JET_CACHE', 'CHRONOLOG_WASI_CACHE_DIR', 'CHRONOLOG_WASI_PROGRAMS', 'CHRONOLOG_JET_MODULES']) delete env[key]
+  const code = `
+    import { readFileSync } from 'node:fs'
+    import { createOs, runOnOs, SHELL_WASM_PATH } from './packages/wasm-os/src/os.mjs'
+    import { bindOsTopic } from './packages/wasm-os/src/os-browser.mjs'
+    import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
+    import * as k from '@chronolog/peer-session/kernel'
+    const { hash } = await k.putBlobDag(new k.ContentAddressedStore({ store: new k.MemoryBytesStore() }), readFileSync(SHELL_WASM_PATH), 'public')
+    const shellJet = () => k.getDefaultJetRegistry()?.list().find(jet => jet.programHash === hash) ?? null
+    const host = new LogService({ identity: createLogIdentity(), store: new k.MemoryBytesStore() })
+    const identity = createLogIdentity({ accountId: 'alice' })
+    const genesis = await createLog(host, { creator: identity, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'os/off'] }] })
+    const out = {}
+    for (const [name, jetRegistry] of [['dev', undefined], ['off', null]]) {
+      const app = await LogApplicationSession.open({ genesis, identity, host, store: new k.MemoryBytesStore(), syncIntervalMs: 0,
+        derive: { policy: { mode: 'execute' } }, ...(jetRegistry === null ? { jetRegistry } : {}) })
+      await app.sync()
+      if (name === 'dev') await bindOsTopic(app, 'vfs', { accountsTopic: 'os/dev' })
+      await createOs(app, { name })
+      const before = shellJet()?.stats().instances ?? 0
+      const r = await runOnOs(app, { name, cmd: 'echo jet' })
+      out[name] = { stdout: r.result?.stdout, engineCalls: (shellJet()?.stats().instances ?? 0) - before }
+      await app.close()
+    }
+    console.log(JSON.stringify(out))
+  `
+  const out = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], {
+    cwd: new URL('../', import.meta.url), env, timeout: 540_000, encoding: 'utf8',
+  }).trim().split('\n').at(-1))
+  assert.equal(out.dev.stdout, 'jet\n')
+  assert.ok(out.dev.engineCalls >= 1, 'a default session runs the shell on the jet: ' + JSON.stringify(out))
+  assert.equal(out.off.stdout, 'jet\n')
+  assert.equal(out.off.engineCalls, 0, 'jetRegistry: null runs the canonical engine')
+  assert.equal(statSync(join(dir, 'chronolog-os', 'wasi-jet')).mode & 0o777, 0o700, 'compiled code is cached in a private directory')
 })
 
 test('auto discovery registers the starter shell and an explicitly selected WASI program', {
