@@ -352,7 +352,21 @@ const sites = [
     ]],
   ['tests/desktop-chess.test.mjs', 'an engine move replays only when the same search finds the same move',
     'scripts/desktop-apps/chess-game.mjs', [
-      ['if (found !== action.uci) {', 'if (false) {', 'an engine move the search does not reproduce is refused'],
+      ['if (found !== uci) {', 'if (false) {', 'an engine move the search does not reproduce is refused'],
+    ]],
+  ['tests/desktop-chess.test.mjs', "an engine move carries the search's depth, score and line, and replays only when the search reports them again",
+    'scripts/desktop-apps/chess-game.mjs', [
+      ["if (!got || got.depth !== action.depth || got.score !== action.score || got.pv.join(' ') !== action.pv.join(' '))", 'if (false)', 'another score'],
+      ['return got && got.depth === move.engine.depth && got.score === move.engine.score &&', 'return true ||',
+        'a re-run with another analysis is not reproduced'],
+      ["    if (!played) throw Error('The engine analysis plays an illegal line.')\n", '', 'a line that is not legal from the position is refused'],
+    ]],
+  ['tests/desktop-chess.test.mjs', "the move list names who made each move from the signed history, and a badge reads only this browser's evidence",
+    'scripts/desktop-apps/chess-game.mjs', [
+      ['  if (move.engine?.build !== engineBuild) return { mine: false', '  if (false) return { mine: false',
+        'another build cannot be checked here, whatever this browser recorded'],
+      ["status === 'differs' ? { overturned: 1 } : { claimed: 1 } }", "status === 'differs' ? { overturned: 1 } : null }",
+        'a move signed elsewhere and not re-run here is taken on trust'],
     ]],
   ['tests/emport.test.mjs', 'rejected checkpoints, events and traps leave a recoverable instance', emport, [
     ["if (meta?.build !== build) fail('the checkpoint belongs to a different build')", '', 'a checkpoint from another build is refused'],
@@ -511,5 +525,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 186,
+  expected: 191,
 })

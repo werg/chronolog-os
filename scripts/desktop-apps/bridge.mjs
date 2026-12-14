@@ -38,6 +38,11 @@ export function installDesktopBridge() {
       new MutationObserver(label).observe(document.head, { childList: true, subtree: true, characterData: true })
   }
   let adapter, running = false, dirty = false, restoring = false
+  // What the Desktop last told the app (delivered again when it registers): the other viewers in
+  // the window ({ key, label, color, cell, at, ... }) and who signed each saved step
+  // ({ command, by, at }, names only). Each reaches `adapter.presence(viewers)` / `adapter.history(entries)`.
+  const told = { presence: null, history: null }
+  const tell = kind => { try { if (told[kind]) adapter?.[kind]?.(told[kind]) } catch {} }
   let timer, revision = 0, composing = false
   const pointers = new Set()
   // Runs an app sends to its window's kernel process (a notebook), by request id.
@@ -109,6 +114,8 @@ export function installDesktopBridge() {
         throw Error('Invalid or duplicate checkpoint adapter')
       adapter = api
       send({ type: 'ready', manual: !!api.manual, mode: api.mode || 'state' })
+      tell('presence')
+      tell('history')
     },
     // One request to the window's kernel process. The Desktop runs it as an
     // operation of that process and answers with the result or a refusal.
@@ -129,6 +136,11 @@ export function installDesktopBridge() {
   port.onmessage = async ({ data }) => {
     const { id, type, bytes } = data
     if (type === 'appearance') return appearance(data.theme)
+    if (type === 'presence' || type === 'history') {
+      const list = type === 'presence' ? data.viewers : data.entries
+      if (Array.isArray(list)) { told[type] = list; tell(type) }
+      return
+    }
     if (type === 'kernel-progress') {
       try { kernelCalls.get(id)?.onProgress?.(data.progress) } catch {}
       return
