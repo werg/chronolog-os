@@ -212,6 +212,21 @@ function withImage(config, { module, imports }) {
   return { ...config, image }
 }
 
+// The image `createOs` options give: the host (reducer, shell, descriptors) and the image keys.
+async function shippedImage(cas, { packages, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes, programLimits, jobs = {} }) {
+  const host = await installOsHost(cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, programLimits })
+  const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
+  return { host, image: withImage(osTopicConfig(host.descriptor, { programs: host.programs, jobs: allJobs, maxFuel }), host) }
+}
+
+/**
+ * The `image` digest (`{ query: 'image' }` on `os/<name>`) of an OS that `createOs` or `upgradeOs`
+ * binds with these options, stored in `cas`: a page ships it to tell whether its log's OS is current.
+ */
+export async function osImageDigest(cas, options = {}) {
+  return (await shippedImage(cas, options)).image.image
+}
+
 /**
  * Bring a bound `os/<name>` to the image this build ships: the same options as `createOs` give the
  * OS reducer, descriptors, job builds and program limits, and the topic is bound again with them in
@@ -238,10 +253,8 @@ export async function upgradeOs(app, {
   const bindings = () => app.session.authority?.latest().registers.bindings
   const bound = bindings()?.get(topic)
   if (!bound) throw new Error(`OS_NOT_BOUND:${topic}`)
-  const maxFuel = bound.config?.maxFuel
-  const host = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, programLimits })
-  const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
-  const fresh = withImage(osTopicConfig(host.descriptor, { programs: host.programs, jobs: allJobs, maxFuel }), host)
+  const { host, image: fresh } = await shippedImage(app.cas, { packages, shellWasmBytes, exceptions,
+    maxFuel: bound.config?.maxFuel, maxMemoryBytes, programLimits, jobs })
   const config = Object.fromEntries(Object.entries({
     ...Object.fromEntries(Object.entries(bound.config ?? {}).filter(([k]) => !IMAGE_KEYS.includes(k))),
     ...Object.fromEntries(Object.entries(fresh).filter(([k]) => IMAGE_KEYS.includes(k))),
