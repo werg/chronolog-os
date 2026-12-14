@@ -12,7 +12,7 @@ export const groups = {
   portable: [
     'packages/wasm-apps/tests/filter.test.mjs',
     ...tests(
-      'desktop-apps', 'atomic-rollback', 'commutation', 'core-channel', 'core-npm', 'env-and-packages', 'env-cli',
+      'desktop-apps', 'desktop-excalidraw', 'atomic-rollback', 'commutation', 'core-channel', 'core-npm', 'env-and-packages', 'env-cli',
       'env-convergence', 'env-npm', 'env-proc-driver', 'env-publish', 'http-policy',
       'http', 'install-built', 'interaction', 'interactive-apps', 'life-engine', 'linux-search',
       'linux-shell', 'linux-sqlite', 'linux-tree-sitter', 'linux-wat', 'machine-drive-reads',
