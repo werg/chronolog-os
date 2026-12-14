@@ -108,6 +108,11 @@ test('a cell\'s progress is the requests the kernel reported, and the reply is s
 test('a cell whose processes wait on pipes is committed and answered by the step that finishes it', async () => {
   assert.equal(kernelPending({ status: 'waiting', waitReason: 'pipe' }), true)
   assert.equal(kernelPending({ status: 'yielded', waitReason: 'quantum' }), true)
+  // Left yielded by a pipe wake (its last step waited on the pipe) it is on its way; yielded by a
+  // step that used the cell's whole budget it is not (the cell is refused as kernel:budget)
+  const halt = { mode: 'quantum', quantumFuel: 1000 }
+  assert.equal(kernelPending({ status: 'yielded', waitReason: 'quantum', halt, fuelUsed: '12' }), true)
+  assert.equal(kernelPending({ status: 'yielded', waitReason: 'quantum', halt, fuelUsed: '1000' }), false)
   assert.equal(kernelPending({ status: 'waiting', waitReason: 'http:3' }), true)
   assert.equal(kernelPending({ status: 'waiting', waitReason: 'stdin' }), false)
   const id = 'r1'
