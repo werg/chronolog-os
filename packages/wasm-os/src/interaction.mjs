@@ -105,90 +105,6 @@ export async function reconcileHistory({
   return { ...swaps.at(-1), cost, swaps }
 }
 
-// A bounded join over public control classes. Embed this pure function directly
-// in a deterministic reducer. Each unordered pair keeps BOTH outcomes (bit 1
-// exact, bit 2 different) and the shortest, then lexically first, whole witness.
-// -1 is an opaque gesture. Its arguments can never appear in a witness.
-export function joinEvidence(scope, ...books) {
-  const { build, descriptor, controls } = scope
-  if (typeof build !== 'string' || !build || build.length > 256 ||
-      typeof descriptor !== 'string' || !descriptor || descriptor.length > 256 ||
-      !Number.isInteger(controls) || controls < 0 || controls > 32)
-    throw Error('interaction: invalid evidence scope')
-  const rows = new Map()
-  const button = n => Number.isInteger(n) && n > 0 && n <= controls
-  const valid = n => n === -1 || button(n)
-  for (const book of books) {
-    if (book?.format !== 'controls/v1' || book.build !== build || book.descriptor !== descriptor ||
-        book.controls !== controls || !Array.isArray(book.rows) || book.rows.length > 561)
-      throw Error('interaction: incompatible evidence')
-    for (const row of book.rows) {
-      if (!Array.isArray(row) || row.length !== 4) throw Error('interaction: invalid evidence')
-      const [a,b,mask,path] = row
-      if (!valid(a) || !valid(b) || ![1,2,3].includes(mask) || !Array.isArray(path) ||
-          path.length > 8 || !Array.from(path).every(button) || (path.length && !(mask & 2)))
-        throw Error('interaction: invalid control evidence')
-      const x = Math.min(a,b), y = Math.max(a,b), key = x * 64 + y
-      const old = rows.get(key)
-      const prev = old?.[3]
-      const keep = prev?.length && (!path.length || prev.length < path.length ||
-        (prev.length === path.length && JSON.stringify(prev) < JSON.stringify(path)))
-      rows.set(key, [x, y, (old?.[2] ?? 0) | mask, keep ? prev : path.slice()])
-    }
-  }
-  return { format:'controls/v1', build, descriptor, controls,
-    rows:[...rows.values()].sort((a,b) => a[0]-b[0] || a[1]-b[1]) }
-}
-
-export function evidenceProbes(book, a, b) {
-  const row = book.rows.find(([x,y]) => x === Math.min(a,b) && y === Math.max(a,b))
-  const path = row?.[3] ?? []
-  const buttons = Array.from({length:book.controls}, (_,i) => i+1)
-  return [...path, ...buttons.filter(n => !path.includes(n))].slice(0,8)
-}
-
-// One background lane per execution client. Inputs identify immutable,
-// committed observations. Keep the newest example of each pending class.
-// The caller owns authorization, reads and the signed publication mechanism.
-export function interactionLearner({ inspect, publish, onError, limit = 8 }) {
-  if (![inspect, publish, onError].every(f => typeof f === 'function') ||
-      !Number.isInteger(limit) || limit < 1 || limit > 64)
-    throw Error('interaction: invalid learner')
-  const pending = new Map()
-  const controller = new AbortController()
-  const { signal } = controller
-  let draining, running, last
-  async function drain() {
-    while (pending.size) {
-      const [key, job] = pending.entries().next().value
-      pending.delete(key)
-      running = job.id
-      try {
-        const result = await inspect(job, signal)
-        if (!signal.aborted && result?.novel === true) await publish(job, result, signal)
-        last = job.id
-      } catch (error) {
-        if (!signal.aborted) onError(error, job)
-      } finally { running = undefined }
-    }
-    draining = undefined
-  }
-  return {
-    observe(job) {
-      if (signal.aborted || !job?.id || !job.key || job.id === running || job.id === last) return
-      pending.delete(job.key)
-      pending.set(job.key, structuredClone(job))
-      if (pending.size > limit) pending.delete(pending.keys().next().value)
-      draining ??= Promise.resolve().then(drain)
-    },
-    async flush() { while (draining) await draining },
-    close() {
-      controller.abort()
-      pending.clear()
-    },
-  }
-}
-
 // A runtime must supply disposable instances with no external dispatch.
 // Equality is scoped to the adapter's named observation. Even a matching
 // projection after every probe cannot authorize a signed state transition.
@@ -237,28 +153,274 @@ export function replayableProcess({ build, surface, open, discover = () => [], m
     signal?.throwIfAborted()
     if (reverse && forward.trace[0] !== reverse.trace[0]) throw Error('replay: inconsistent restoration')
     const mismatch = reverse ? forward.trace.findIndex((v,i)=>i>=inputs.length && v!==reverse.trace[i]) : -1
-    return { build, surface, forward, reverse, cost, checked:probes.length,
+    return { build, surface, forward, reverse, cost, checked:probes.length, probes,
       outcome:!swap ? 'replayed' : mismatch < 0 ? 'matched' : 'different',
       divergence:mismatch < 0 ? null : mismatch-inputs.length }
   }
   return Object.freeze({ build, surface, experiment })
 }
 
-// Fixed public vocabulary. Join by unordered class pair, never by raw intent.
-// A bit records existence, never a frequency or confidence probability.
-export function joinTrials(...sets) {
+// Commutation profiles. A converter samples a package once and ships the
+// result with it, keyed by the build it measured. At runtime a profile is a
+// hint for the proposing browser only. It can let Desktop skip its own local
+// order experiment, or hold an input for review without running one. It never
+// replaces a check that the reducer or admission performs: the reducer still
+// re-executes the accepted step and the ordinary admission rules decide.
+export const commutationFormat = 'chronolog/commutation/v1'
+const text = value => JSON.stringify(value)
+
+function validClasses(classes) {
+  return Array.isArray(classes) && classes.length > 0 && classes.length <= 64 &&
+    classes.every(c => typeof c?.name === 'string' && c.name && c.name.length <= 48 &&
+      Array.isArray(c.when) && c.when.length > 0 && c.when.length <= 16 &&
+      (c.args === undefined || (Array.isArray(c.args) && c.args.every(n => typeof n === 'string' && n.length <= 24))))
+}
+
+// A class fixes some positions of an array command. Each null position is an
+// argument, in order. The first matching class wins.
+export function classifyAction(classes, command) {
+  if (!Array.isArray(command)) return null
+  for (const [index, { when }] of classes.entries()) {
+    if (when.length === command.length && when.every((v, i) => v === null || text(v) === text(command[i])))
+      return { index, args:when.flatMap((v, i) => v === null ? [command[i]] : []) }
+  }
+  return null
+}
+
+// Atoms compare the arguments of a pair's two classes, lower class index
+// first. An index names one argument or a tuple. An unknown atom never holds.
+const pick = (args, i) => Array.isArray(i)
+  ? (i.every(k => Number.isInteger(k) && k >= 0 && k < args.length) ? i.map(k => args[k]) : undefined)
+  : args[i]
+function atomHolds(atom, a, b) {
+  if (!Array.isArray(atom)) return false
+  const [kind, p, q, value] = atom
+  if (kind === 'is') {
+    const x = (p === 0 || p === 1) ? pick(p ? b : a, q) : undefined
+    return x !== undefined && text(x) === text(value)
+  }
+  const x = pick(a, p), y = pick(b, q)
+  if (x === undefined || y === undefined) return false
+  if (kind === 'same') return text(x) === text(y)
+  if (kind === 'differ') return text(x) !== text(y)
+  if (kind === 'disjoint')
+    return Array.isArray(x) && Array.isArray(y) && !x.some(v => y.some(w => text(v) === text(w)))
+  return false
+}
+const holds = (when, a, b) => Array.isArray(when) && when.length > 0 && when.every(atom => atomHolds(atom, a, b))
+// Commutation is symmetric, so a same-class pair may match in either order.
+const rowHolds = (when, same, a, b) => holds(when, a, b) || (same && holds(when, b, a))
+
+// What the proposing browser does with a stale input, given the profile
+// shipped for this build. 'skip' proposes the rebase without running both
+// orders locally. 'review' holds the input for review or a fork. 'experiment'
+// runs the live experiment as without a profile. None of these admits a step.
+export function commutationDecision(profile, build, first, second) {
+  // Exchanging two identical inputs yields the identical sequence.
+  if (text(first) === text(second)) return { decision:'skip', reason:'identical' }
+  if (profile?.format !== commutationFormat || profile.build !== build ||
+      !validClasses(profile.classes) || !Array.isArray(profile.pairs))
+    return { decision:'experiment', reason:'no profile for this build' }
+  const x = classifyAction(profile.classes, first), y = classifyAction(profile.classes, second)
+  if (!x || !y) return { decision:'experiment', reason:'unclassified input' }
+  const [lo, hi] = x.index <= y.index ? [x, y] : [y, x]
+  const row = profile.pairs.find(r => r?.a === lo.index && r.b === hi.index)
+  const pair = [profile.classes[lo.index].name, profile.classes[hi.index].name]
+  if (row?.outcome === 'never') return { decision:'review', reason:'never', pair, counterexample:row.counterexample ?? null }
+  if (row?.outcome === 'always') return { decision:'skip', reason:'always', pair }
+  if (row?.outcome === 'conditional' && rowHolds(row.when, lo.index === hi.index, lo.args, hi.args))
+    return { decision:'skip', reason:'condition', pair }
+  return { decision:'experiment', reason:row?.outcome === 'conditional' ? 'condition unmet' : 'unknown', pair }
+}
+
+// A stale input crosses every intervening input. One pair that never
+// commutes holds it for review. Skip only when every pair may be skipped.
+export function rebasePlan(profile, build, intervening, proposal) {
+  if (!Array.isArray(intervening) || !intervening.length)
+    return { decision:'experiment', reason:'no intervening inputs' }
+  let plan = { decision:'skip', reason:'profile', total:intervening.length }
+  for (const [index, command] of intervening.entries()) {
+    const step = commutationDecision(profile, build, command, proposal)
+    if (step.decision === 'review') return { ...step, index, total:intervening.length }
+    if (step.decision === 'experiment' && plan.decision === 'skip') plan = { ...step, index, total:intervening.length }
+  }
+  return plan
+}
+
+// xorshift32. The same seed draws the same commands on every machine.
+function draw(seed) {
+  let s = (seed >>> 0) || 0x9e3779b9
+  return n => {
+    s ^= s << 13; s >>>= 0
+    s ^= s >>> 17
+    s ^= s << 5; s >>>= 0
+    return s % n
+  }
+}
+
+// Shortest follow-up first, then the lexically first sequence.
+function shorter(prev, next) {
+  if (!prev) return next
+  if (prev.follow.length !== next.follow.length) return prev.follow.length < next.follow.length ? prev : next
+  return text([next.pair, next.follow]) < text([prev.pair, prev.follow]) ? next : prev
+}
+
+// Candidate conditions come from argument positions and from values seen in
+// commuting samples. Keep a conjunction of at most two atoms that holds for
+// no differing sample and for at least minSamples commuting ones.
+function learnCondition(row, classes, minSamples) {
+  const na = classes[row.a].when.filter(v => v === null).length
+  const nb = classes[row.b].when.filter(v => v === null).length
+  const same = row.a === row.b
+  const atoms = new Map()
+  const add = atom => atoms.size < 64 && atoms.set(text(atom), atom)
+  const spots = n => [...Array.from({ length:n }, (_, i) => i), ...(n > 1 ? [Array.from({ length:n }, (_, i) => i)] : [])]
+  const all = [...row.same, ...row.differ]
+  for (const i of spots(na)) for (const j of spots(nb)) {
+    if (Array.isArray(i) !== Array.isArray(j) || (Array.isArray(i) && i.length !== j.length)) continue
+    add(['same', i, j])
+    add(['differ', i, j])
+    if (all.every(([x, y]) => Array.isArray(pick(x, i)) && Array.isArray(pick(y, j)))) add(['disjoint', i, j])
+  }
+  for (const [x, y] of row.same) {
+    for (const i of spots(na)) add(['is', 0, i, pick(x, i)])
+    for (const j of spots(nb)) add(['is', 1, j, pick(y, j)])
+  }
+  const list = [...atoms.values()]
+  let best = null
+  const consider = when => {
+    if (row.differ.some(([x, y]) => rowHolds(when, same, x, y))) return
+    const cover = row.same.filter(([x, y]) => rowHolds(when, same, x, y)).length
+    if (cover < minSamples) return
+    if (!best || cover > best.cover || (cover === best.cover && (when.length < best.when.length ||
+        (when.length === best.when.length && text(when) < text(best.when))))) best = { when, cover }
+  }
+  for (const [i, atom] of list.entries()) {
+    consider([atom])
+    for (const other of list.slice(i + 1)) consider([atom, other])
+  }
+  return best?.when ?? null
+}
+
+function verdict(row, classes, minSamples) {
+  const samples = { same:row.same.length, different:row.differ.length, identical:row.identical, skipped:row.skipped }
+  const base = { a:row.a, b:row.b, samples }
+  const evidence = samples.same + samples.different
+  const constant = !classes[row.a].when.includes(null)
+  // Repeating an input with no arguments is the only possible same-class pair.
+  if (!evidence) return { ...base, outcome:row.a === row.b && constant && row.identical ? 'always' : 'unknown' }
+  const counterexample = row.counterexample ? { counterexample:row.counterexample } : {}
+  if (evidence < minSamples) return { ...base, outcome:'unknown', ...counterexample }
+  if (!samples.different) return { ...base, outcome:'always' }
+  if (!samples.same) return { ...base, outcome:'never', ...counterexample }
+  const when = learnCondition(row, classes, minSamples)
+  return { ...base, outcome:when ? 'conditional' : 'unknown', ...(when && { when }), ...counterexample }
+}
+
+// Fuzz a replayableProcess offline. Each seed walks to its own checkpoint,
+// then every unordered class pair runs in both orders from fresh copies, with
+// the driver's follow-up probes and isolation checks. generate(index, draw, t)
+// returns a command of class index. A refused command is an application
+// error. A driver error ('replay: ...') or cancellation stops the profile.
+export async function profileCommutation({
+  process, build, classes, generate, start, seeds = [1, 2, 3], walk = 4, samples = 8, minSamples = 3, signal,
+}) {
+  if (typeof process?.experiment !== 'function' || !digest(build) || !validClasses(classes) ||
+      typeof generate !== 'function' || start?.build !== process.build ||
+      !Array.isArray(seeds) || !seeds.length || seeds.length > 16 || !seeds.every(Number.isSafeInteger) ||
+      ![walk, samples, minSamples].every(n => Number.isInteger(n) && n >= 0 && n <= 64) || minSamples < 1)
+    throw Error('profile: invalid input')
+  const fatal = e => e?.name === 'AbortError' || /^replay:/.test(e?.message ?? '')
+  let cost = 0
+  const run = async options => {
+    const result = await process.experiment({ ...options, signal })
+    cost += result.cost
+    return result
+  }
+  const valid = async (checkpoint, command) => {
+    try { await run({ checkpoint, actions:[command] }); return true }
+    catch (e) { if (fatal(e)) throw e; return false }
+  }
+  const command = (index, rand, t) => {
+    const value = generate(index, rand, t)
+    if (classifyAction(classes, value)?.index !== index) throw Error('profile: generator left its class')
+    return value
+  }
   const rows = new Map()
-  for (const set of sets) {
-    if (!Array.isArray(set) || set.length > 528) throw Error('replay: invalid observations')
-    for (const row of set) {
-      if (!Array.isArray(row) || row.length !== 3 ||
-          ![row[0],row[1]].every(n=>Number.isInteger(n) && n>=0 && n<32) ||
-          !Number.isInteger(row[2]) || row[2]<1 || row[2]>15)
-        throw Error('replay: invalid trial')
-      const a = Math.min(row[0],row[1]), b = Math.max(row[0],row[1])
-      const key = a*32+b
-      rows.set(key,[a,b,(rows.get(key)?.[2] ?? 0) | row[2]])
+  for (let a = 0; a < classes.length; a++) for (let b = a; b < classes.length; b++)
+    rows.set(a * 64 + b, { a, b, same:[], differ:[], identical:0, skipped:0, counterexample:null })
+  for (const seed of seeds) {
+    const rand = draw(seed)
+    let checkpoint = start
+    for (let k = 0; k < walk; k++) {
+      try {
+        const { forward } = await run({ checkpoint, actions:[command(rand(classes.length), rand, k)], capture:true })
+        checkpoint = { build:process.build, state:forward.state }
+      } catch (e) { if (fatal(e)) throw e }
+    }
+    for (const row of rows.values()) {
+      for (let t = 0; t < samples; t++) {
+        const x = command(row.a, rand, t), y = command(row.b, rand, t)
+        if (text(x) === text(y)) { row.identical++; continue }
+        const args = [classifyAction(classes, x).args, classifyAction(classes, y).args]
+        let report
+        try { report = await run({ checkpoint, actions:[x, y], swap:true }) }
+        catch (e) {
+          if (fatal(e)) throw e
+          if (!await valid(checkpoint, x) || !await valid(checkpoint, y)) { row.skipped++; continue }
+          // Each input runs alone, so one order refused the other input.
+          row.differ.push(args)
+          row.counterexample = shorter(row.counterexample, { seed, pair:[x, y], follow:[], refused:true })
+          continue
+        }
+        if (report.outcome === 'matched') { row.same.push(args); continue }
+        row.differ.push(args)
+        row.counterexample = shorter(row.counterexample,
+          { seed, pair:[x, y], follow:report.probes.slice(0, report.divergence) })
+      }
     }
   }
-  return [...rows.values()].sort((a,b)=>a[0]-b[0] || a[1]-b[1])
+  return {
+    format:commutationFormat, build, surface:process.surface, classes:structuredClone(classes),
+    seeds:[...seeds], walk, samples, minSamples, cost,
+    pairs:[...rows.values()].map(row => verdict(row, classes, minSamples)),
+  }
+}
+
+const label = (cls, i) => Array.isArray(i) ? i.map(k => cls.args?.[k] ?? '#' + k).join(',') : cls.args?.[i] ?? '#' + i
+export function describeCondition(when, a, b) {
+  return when.map(([kind, p, q, value]) => kind === 'is'
+    ? `${(p ? b : a).name} ${label(p ? b : a, q)} = ${Array.isArray(value) ? value.join(',') : value}`
+    : `${kind === 'same' ? 'same' : kind === 'differ' ? 'different' : 'disjoint'} ${label(a, p)}`).join(' and ')
+}
+
+// "What this app can do here", derived from the package's capabilities and
+// its profile for this build. A profile for another build contributes nothing.
+export function reportCard({ build, profile, rewind = false, fork = false, merge = false, verify = false }) {
+  const usable = profile?.format === commutationFormat && profile.build === build &&
+    validClasses(profile.classes) && Array.isArray(profile.pairs)
+  const name = i => profile.classes[i].name
+  const groups = { commute:[], depends:[], order:[], unknown:[] }
+  let merges = merge
+  for (const row of usable ? profile.pairs : []) {
+    if (!profile.classes[row?.a] || !profile.classes[row?.b]) continue
+    const pair = name(row.a) + ' + ' + name(row.b)
+    // Two different inputs that commute can both be kept, in either order.
+    if (row.outcome === 'always' || row.outcome === 'conditional') merges ||= row.a !== row.b || row.samples?.same > 0
+    if (row.outcome === 'always') groups.commute.push(pair)
+    else if (row.outcome === 'never') groups.order.push(pair)
+    else if (row.outcome === 'conditional' && Array.isArray(row.when))
+      groups.depends.push(pair + ' when ' + describeCondition(row.when, profile.classes[row.a], profile.classes[row.b]))
+    else groups.unknown.push(pair)
+  }
+  const commutation = !usable ? 'No profile for this build. Desktop compares orders live.' : [
+    groups.commute.length && 'Commute: ' + groups.commute.join(', '),
+    groups.depends.length && 'Depends: ' + groups.depends.join(', '),
+    groups.order.length && 'Order matters: ' + groups.order.join(', '),
+    groups.unknown.length && 'Untested: ' + groups.unknown.join(', '),
+  ].filter(Boolean).join('. ') + '.'
+  return {
+    rows:[['Rewind', rewind], ['Fork', fork], ['Merge disjoint edits', !!merges], ['Verified replay', verify]],
+    commutation,
+  }
 }

@@ -105,31 +105,11 @@ const sites = [
       ['result.cost > maxCost - cost','false','one budget covers both replay branches'],
       ['signal?.throwIfAborted()\n    if (reverse','if (reverse','closed trials must not return evidence'],
     ]],
-  ['tests/interaction.test.mjs', 'trial summaries converge without exposing commands',
-    'packages/wasm-os/src/interaction.mjs', [
-      ['n<32','true','trial fields must stay bounded'],
-      ['row[2]>15','false','trial fields must stay bounded'],
-    ]],
-  ['tests/interaction.test.mjs', 'automatic learning bounds background work and publishes only live novel observations',
-    'packages/wasm-os/src/interaction.mjs', [
-      ['pending.size > limit','false','background experiments must stay bounded'],
-      ['result?.novel === true','true','known observations never write'],
-      ['!signal.aborted && result?.novel','result?.novel','closed learners cannot publish late results'],
-      ['pending.clear()','void 0','close discards queued observations'],
-    ]],
   ['tests/interaction.test.mjs', 'history admission checks every predecessor, intermediate result and total charge',
     'packages/wasm-os/src/interaction.mjs', [
       ['maxFuel:maxFuel - cost','maxFuel:maxFuel','all swaps share one budget'],
       ['result.leftOnly.exact !== expected','false','signed checkpoint must match'],
       ['prior && result.rightOnly.exact !== prior','false','adjacent swaps must agree on their shared result'],
-    ]],
-  ['tests/interaction.test.mjs', 'evidence joins preserve contradictions and complete witnesses across replicas',
-    'packages/wasm-os/src/interaction.mjs', [
-      ['book.descriptor !== descriptor','false','descriptor must match'],
-      ['book.build !== build','false','build must match'],
-      ['path.length > 8','false','only bounded public controls can be shared'],
-      ['!Array.from(path).every(button)','false','only bounded public controls can be shared'],
-      ['(old?.[2] ?? 0) | mask','mask','conflicts must survive positive evidence'],
     ]],
   ['tests/interaction.test.mjs', 'disposable order probes distinguish full state, projections and future behavior',
     'packages/wasm-os/src/interaction.mjs', [
@@ -141,6 +121,25 @@ const sites = [
       ['if (out.rest !== true)', 'if (false)', 'effects and unfinished steps must stop speculation'],
       ['signal?.throwIfAborted()\n  return { leftOnly', 'return { leftOnly', 'cancelled results must be discarded'],
       ['out.fuel > maxFuel - cost', 'false', 'aggregate fuel must be bounded'],
+    ]],
+  // A commutation profile only chooses which local proposal path runs. These
+  // guards keep it from standing in for a profile of another build, from
+  // rebasing past a pair that never commutes, and from learning a rule that
+  // contradicts a sampled difference.
+  ['tests/commutation.test.mjs', 'a profile can skip the local experiment or hold an input for review, and nothing else',
+    'packages/wasm-os/src/interaction.mjs', [
+      ['profile.build !== build ||\n', 'false ||\n', 'a profile for another build is ignored'],
+      ["if (row?.outcome === 'never') return", 'if (false) return', 'never pairs go straight to review'],
+      ["row?.outcome === 'conditional' && rowHolds(row.when, lo.index === hi.index, lo.args, hi.args)",
+        "row?.outcome === 'conditional'", 'an unmet condition falls back to the live experiment'],
+      ["if (step.decision === 'review') return", 'if (false) return', 'one pair that never commutes holds the input'],
+    ]],
+  ['tests/commutation.test.mjs', 'the profiler keeps the shortest follow-up, learns conditions and ignores refused inputs',
+    'packages/wasm-os/src/interaction.mjs', [
+      ['if (row.differ.some(([x, y]) => rowHolds(when, same, x, y))) return', 'if (false) return',
+        'a condition never covers a differing sample'],
+      ['follow:report.probes.slice(0, report.divergence)', 'follow:[]', 'the shortest distinguishing follow-up is kept'],
+      ['if (!await valid(checkpoint, x) || !await valid(checkpoint, y))', 'if (false)', 'an input refused alone is not evidence'],
     ]],
   ['tests/env-convergence.test.mjs', 'environment operations preserve complete mount records and require a signed write',
     'packages/wasm-os/src/converge.mjs', [
@@ -321,7 +320,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
+    'tests/helpers.mjs', 'scripts/desktop-apps/profile.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 135,
+  expected: 131,
 })
