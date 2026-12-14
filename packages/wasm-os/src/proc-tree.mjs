@@ -22,68 +22,12 @@ import {
 const appArtifact = file => optionalArtifactPath('wasm-os-apps', file)
 
 export const INTERACTIVE_APPS = Object.freeze({
-  'tui-repl': Object.freeze({
-    name: 'tui-repl',
-    kind: 'tui',
-    wasmPath: appArtifact('tui-repl.continuation.wasm'),
-    manifestPath: appArtifact('tui-repl.continuation.json'),
-    description: 'Interactive ANSI TUI/REPL blocking on WASI fd_read(0) with TTY resize & O(1) fork',
-  }),
-  'tui-edit': Object.freeze({
-    name: 'tui-edit',
-    kind: 'tui',
-    wasmPath: appArtifact('tui-edit.continuation.wasm'),
-    manifestPath: appArtifact('tui-edit.continuation.json'),
-    description: 'Full-screen VT100 TUI text editor blocking on WASI fd_read(0) with /mnt VFS read/write',
-  }),
-  'canvas-paint': Object.freeze({
-    name: 'canvas-paint',
-    kind: 'canvas',
-    wasmPath: appArtifact('canvas-paint.continuation.wasm'),
-    manifestPath: appArtifact('canvas-paint.continuation.json'),
-    description: 'Multiplayer Canvas2D display-list drawing app using chronolog_proc.present_frame',
-  }),
-  'data-explorer': Object.freeze({
-    name: 'data-explorer',
-    kind: 'view',
-    wasmPath: appArtifact('data-explorer.continuation.wasm'),
-    manifestPath: appArtifact('data-explorer.continuation.json'),
-    description: 'Multiplayer Data & CSV Explorer emitting native HTML chronolog-view/v1 + SVG charts',
-  }),
   'life-sim': Object.freeze({
     name: 'life-sim',
     kind: 'canvas',
     wasmPath: appArtifact('life-sim.continuation.wasm'),
     manifestPath: appArtifact('life-sim.continuation.json'),
     description: 'Multiplayer deterministic Conway Game of Life (chronolog-canvas/v1) with O(1) fork',
-  }),
-  'kilo': Object.freeze({
-    name: 'kilo',
-    kind: 'tui',
-    wasmPath: appArtifact('kilo.continuation.wasm'),
-    manifestPath: appArtifact('kilo.continuation.json'),
-    description: 'VT100 syntax-highlighted editor',
-  }),
-  'calc-grid': Object.freeze({
-    name: 'calc-grid',
-    kind: 'canvas',
-    wasmPath: appArtifact('calc-grid.continuation.wasm'),
-    manifestPath: appArtifact('calc-grid.continuation.json'),
-    description: 'Reactive spreadsheet',
-  }),
-  'canvas-diagram': Object.freeze({
-    name: 'canvas-diagram',
-    kind: 'canvas',
-    wasmPath: appArtifact('canvas-diagram.continuation.wasm'),
-    manifestPath: appArtifact('canvas-diagram.continuation.json'),
-    description: 'Architecture diagrammer',
-  }),
-  'chip8': Object.freeze({
-    name: 'chip8',
-    kind: 'canvas',
-    wasmPath: appArtifact('chip8.continuation.wasm'),
-    manifestPath: appArtifact('chip8.continuation.json'),
-    description: 'Deterministic CHIP-8 emulator',
   }),
   'pi': Object.freeze({
     name: 'pi',
@@ -94,7 +38,7 @@ export const INTERACTIVE_APPS = Object.freeze({
   }),
 })
 
-/** Load a pre-instrumented Asyncify continuation program (`tui-repl` | `canvas-paint`) with zero binaryen at runtime. */
+/** Load a pre-instrumented Asyncify continuation program (`life-sim` | `pi`) with zero binaryen at runtime. */
 export function readInteractiveAppProgram(name) {
   if (!Object.hasOwn(INTERACTIVE_APPS, name)) return null
   const spec = INTERACTIVE_APPS[name]

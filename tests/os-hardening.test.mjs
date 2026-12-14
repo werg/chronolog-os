@@ -264,11 +264,11 @@ test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES'
 test('multi-program bindProcTree and reactive driver wake a sleeping daemon on a signed delivery', async t => {
   const { app } = await openSession(t, { topics: ['os/dev', 'vfs', 'procs'] })
   await createOs(app, { name: 'dev' })
-  const programs = ['life-sim', 'canvas-paint'].map(name => ({ name, compiledProgram: readInteractiveAppProgram(name), maxFuel: 2_000_000 }))
+  const programs = ['life-sim', 'pi'].map(name => ({ name, compiledProgram: readInteractiveAppProgram(name), maxFuel: 2_000_000 }))
   const bound = await bindProcTree(app, { programs })
   assert.equal(bound.descriptors.length, 2)
   assert.ok(bound.programs['life-sim'].descriptorRef)
-  assert.ok(bound.programs['canvas-paint'].descriptorRef)
+  assert.ok(bound.programs.pi.descriptorRef)
   await spawnProc(app, { pid: 'life-1', descriptorRef: bound.programs['life-sim'].descriptorRef,
     halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 } })
   const get = () => app.query('procs', { query: 'get', arguments: { pid: 'life-1' } })

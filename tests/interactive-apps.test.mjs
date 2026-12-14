@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Interactive Asyncify WASI TUI (`tui-repl`) and Canvas2D (`canvas-paint`) apps on `chronolog/proc-tree`.
+// Interactive Asyncify WASI TUI (`pi`) and Canvas2D (`life-sim`) apps on `chronolog/proc-tree`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -35,11 +35,11 @@ import {
 } from '../packages/wasm-os/src/proc-tree.mjs'
 import { quickSettlement } from './helpers.mjs'
 
-test('interactive Asyncify WASI TUI (tui-repl) and Canvas2D app (canvas-paint) suspend, resume, resize, and O(1) CoW fork', { timeout: 60_000 }, async t => {
-  const tuiProg = readInteractiveAppProgram('tui-repl')
-  const canvasProg = readInteractiveAppProgram('canvas-paint')
-  assert.ok(tuiProg, 'tui-repl pre-compiled continuation artifact must exist')
-  assert.ok(canvasProg, 'canvas-paint pre-compiled continuation artifact must exist')
+test('interactive Asyncify WASI TUI (pi) and Canvas2D app (life-sim) suspend, resume, resize, and O(1) CoW fork', { timeout: 120_000 }, async t => {
+  const tuiProg = readInteractiveAppProgram('pi')
+  const canvasProg = readInteractiveAppProgram('life-sim')
+  assert.ok(tuiProg, 'pi pre-compiled continuation artifact must exist')
+  assert.ok(canvasProg, 'life-sim pre-compiled continuation artifact must exist')
 
   const alice = createLogIdentity({ accountId: 'alice-wm' })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -67,8 +67,8 @@ test('interactive Asyncify WASI TUI (tui-repl) and Canvas2D app (canvas-paint) s
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
     profile: WASI_PROC_V3_PROFILE,
     program: tuiRef,
-    maxMemoryBytes: 4 * 1024 * 1024,
-    maxFuel: 5_000_000,
+    maxMemoryBytes: tuiProg.maxMemoryBytes,
+    maxFuel: 30_000_000,
   })
   const canvasDesc = await putWasiProcV3Descriptor(app.cas, {
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
@@ -86,164 +86,67 @@ test('interactive Asyncify WASI TUI (tui-repl) and Canvas2D app (canvas-paint) s
   })
   assert.equal(bound.ok, true)
   await app.sync()
+  const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
 
-  // 1. Spawn interactive ANSI TUI (`tui-repl`) -> prints banner + prompt and auto-suspends on fd_read(0)
+  // 1. Spawn the full-screen raw TUI (`pi`) -> draws its 80x24 screen and auto-suspends on input
   const p1 = await spawnProc(app, {
     pid: 'tui-main',
     descriptorRef: tuiDesc,
+    argv: ['pi', '/mnt/shared'],
     tty: { cols: 80, rows: 24, raw: true },
-    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 500_000 },
-    permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
+    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 30_000_000, quantumFuel: 20_000_000 },
+    permissions,
   })
   assert.equal(p1.status, 'waiting')
-  assert.equal(p1.waitReason, 'stdin')
-  assert.match(p1.stdout, /Chronolog Interactive TUI \(80x24\)/u)
+  assert.match(plain(p1.stdout), /80x24/u)
 
-  // 2. Interactive session across multiple facts: set variable + calc + count
-  const p2 = await deliverToProc(app, { pid: 'tui-main', kind: 'stdin', data: 'set city Paris\ncalc 6 * 7\ncount\n', step: true })
+  // 2. Interactive session across multiple facts: switch model + help
+  const p2 = await deliverToProc(app, { pid: 'tui-main', kind: 'stdin', data: '/model alpha\r/help\r', step: true })
   assert.equal(p2.status, 'waiting')
-  assert.equal(p2.waitReason, 'stdin')
-  assert.match(p2.stdoutDelta, /city.*= Paris/u)
-  assert.match(p2.stdoutDelta, /= 42/u)
-  assert.match(p2.stdoutDelta, /counter = .*1/u)
+  assert.match(plain(p2.stdoutDelta), /Switched model to alpha/u)
+  assert.match(plain(p2.stdoutDelta), /Commands: \/help/u)
 
-  // 3. Resize virtual TTY + SIGWINCH -> TUI reacts and reports 120x40
+  // 3. Resize virtual TTY + SIGWINCH -> TUI redraws at 120x40
   const p3 = await resizeProc(app, { pid: 'tui-main', cols: 120, rows: 40, step: true })
-  assert.match(p3.stdoutDelta, /\[resized -> 120x40\]/u)
+  assert.match(plain(p3.stdoutDelta), /120x40/u)
 
-  // 4. O(1) CoW fork the running TUI -> child inherits `city=Paris` and `counter=1`, mutates independently!
+  // 4. O(1) CoW fork the running TUI -> child inherits model `alpha`, mutates independently
   await forkProc(app, { pid: 'tui-main', childPid: 'tui-branch' })
-  const f1 = await deliverToProc(app, { pid: 'tui-branch', kind: 'stdin', data: 'get city\nset city Tokyo\ncount\n', step: true })
-  assert.match(f1.stdoutDelta, /Paris/u)
-  assert.match(f1.stdoutDelta, /Tokyo/u)
-  assert.match(f1.stdoutDelta, /counter = .*2/u)
-  const origCheck = await deliverToProc(app, { pid: 'tui-main', kind: 'stdin', data: 'get city\n', step: true })
-  assert.match(origCheck.stdoutDelta, /Paris/u)
-  assert.doesNotMatch(origCheck.stdoutDelta, /Tokyo/u)
+  const f1 = await deliverToProc(app, { pid: 'tui-branch', kind: 'stdin', data: '/model\r/model beta\r/model\r', step: true })
+  assert.match(plain(f1.stdoutDelta), /Current model: alpha/u)
+  assert.match(plain(f1.stdoutDelta), /Current model: beta/u)
+  const origCheck = await deliverToProc(app, { pid: 'tui-main', kind: 'stdin', data: '/model\r', step: true })
+  assert.match(plain(origCheck.stdoutDelta), /Current model: alpha/u)
+  assert.doesNotMatch(plain(origCheck.stdoutDelta), /beta/u)
 
-  // 5. Spawn multiplayer Canvas2D app (`canvas-paint`) -> emits initial display list
+  // 5. Spawn the multiplayer Canvas2D app (`life-sim`) -> emits its initial display list (two gliders)
   const c1 = await spawnProc(app, {
     pid: 'canvas-1',
     descriptorRef: canvasDesc,
     halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 500_000 },
-    permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
+    permissions,
   })
   assert.equal(c1.status, 'waiting')
   assert.equal(c1.frame?.format, 'chronolog-canvas/v1')
-  assert.equal(c1.frame?.count, 0)
+  assert.equal(c1.frame?.step, 0)
+  assert.equal(c1.frame?.count, 10)
 
-  // 6. Deliver coalesced semantic drawing actions -> Canvas2D frame updates deterministically
-  const c2 = await deliverToProc(app, {
-    pid: 'canvas-1',
-    kind: 'message',
-    data: JSON.stringify({ type: 'line', x1: 20, y1: 30, x2: 180, y2: 110, color: '#f59e0b', width: 4 }),
-    step: true,
-  })
-  assert.equal(c2.frame?.count, 1)
-  assert.equal(c2.frame?.ops.some(op => op.op === 'line' && op.x2 === 180), true)
+  // 6. Deliver semantic actions -> Canvas2D frame updates deterministically
+  const c2 = await deliverToProc(app, { pid: 'canvas-1', kind: 'message', data: JSON.stringify({ type: 'toggle', x: 5, y: 5 }), step: true })
+  assert.equal(c2.frame?.count, 11)
+  assert.equal(c2.frame?.ops.some(op => op.op === 'rect' && op.x === 2 && op.y === 2), true)
+  const c3 = await deliverToProc(app, { pid: 'canvas-1', kind: 'message', data: JSON.stringify({ type: 'step' }), step: true })
+  assert.equal(c3.frame?.step, 1)
 
-  // 7. O(1) CoW fork the live Canvas2D app -> forked canvas starts with line #1, adds a circle independently!
+  // 7. O(1) CoW fork the live Canvas2D app -> forked universe stamps a pulsar independently
   await forkProc(app, { pid: 'canvas-1', childPid: 'canvas-fork' })
-  const cf = await deliverToProc(app, {
-    pid: 'canvas-fork',
-    kind: 'message',
-    data: JSON.stringify({ type: 'circle', x: 300, y: 150, r: 24, color: '#34d399', label: 'fork' }),
-    step: true,
-  })
-  assert.equal(cf.frame?.count, 2)
-  assert.equal(cf.frame?.ops.some(op => op.op === 'circle' && op.label === 'fork'), true)
+  const cf = await deliverToProc(app, { pid: 'canvas-fork', kind: 'message', data: JSON.stringify({ type: 'pulsar' }), step: true })
+  assert.equal(cf.frame?.step, 1)
+  assert.ok(cf.frame?.count > c3.frame.count)
   const origCanvas = await app.query('procs', { query: 'get', arguments: { pid: 'canvas-1' } })
-  assert.equal(origCanvas.frame?.count, 1, 'original canvas must be unaffected by forked canvas draws')
-})
-
-test('interactive Wasm ecosystem: data-explorer (chronolog-view/v1 + SVG), tui-edit (VT100 + VFS), and life-sim (Canvas2D)', { timeout: 60_000 }, async t => {
-  const dataProg = readInteractiveAppProgram('data-explorer')
-  const editProg = readInteractiveAppProgram('tui-edit')
-  const lifeProg = readInteractiveAppProgram('life-sim')
-  assert.ok(dataProg && editProg && lifeProg, 'all three new interactive continuation artifacts must exist')
-
-  const alice = createLogIdentity({ accountId: 'alice-eco' })
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
-    creator: alice,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
-  })
-  const app = await LogApplicationSession.open({
-    genesis,
-    identity: alice,
-    host,
-    store: new MemoryBytesStore(),
-    syncIntervalMs: 0,
-    derive: { policy: { mode: 'execute' }, attest: true },
-  })
-  t.after(() => app.close())
-  await app.sync()
-
-  const std = await seedStandardModules(app.cas)
-  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
-
-  const makeDesc = async prog => putWasiProcV3Descriptor(app.cas, {
-    format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
-    profile: WASI_PROC_V3_PROFILE,
-    program: await putWasmContinuationProgram(app.cas, prog, 'public'),
-    maxMemoryBytes: 4 * 1024 * 1024,
-    maxFuel: 5_000_000,
-  })
-  const [dataDesc, editDesc, lifeDesc] = await Promise.all([makeDesc(dataProg), makeDesc(editProg), makeDesc(lifeProg)])
-  assert.equal((await app.session.bindTopic({
-    domain: 'os',
-    topic: 'procs',
-    module: std['chronolog/proc-tree'],
-    imports: std,
-    config: { derive: { descriptors: [dataDesc, editDesc, lifeDesc] } },
-  })).ok, true)
-  await app.sync()
-
-  // 1. data-explorer emits chronolog-view/v1 + SVG chart, handles add_row + filter, and O(1) CoW forks
-  const d1 = await spawnProc(app, {
-    pid: 'data-1',
-    descriptorRef: dataDesc,
-    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 500_000 },
-    permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
-  })
-  assert.equal(d1.frame?.format, 'chronolog-view/v1')
-  assert.equal(d1.frame?.count, 6)
-  assert.ok(JSON.stringify(d1.frame).includes('<svg'), 'data-explorer must render an SVG bar chart')
-
-  await forkProc(app, { pid: 'data-1', childPid: 'data-whatif' })
-  const d2 = await deliverToProc(app, {
-    pid: 'data-whatif',
-    kind: 'message',
-    data: JSON.stringify({ action: 'add_row', region: 'NA', product: 'Quantum', revenue: 9000, units: 10 }),
-    step: true,
-  })
-  assert.equal(d2.frame?.count, 7)
-  const dOrig = await app.query('procs', { query: 'get', arguments: { pid: 'data-1' } })
-  assert.equal(dOrig.frame?.count, 6, 'original data-explorer must remain at 6 rows')
-
-  // 2. tui-edit renders VT100 screen and edits lines across quanta
-  const e1 = await spawnProc(app, {
-    pid: 'edit-1',
-    descriptorRef: editDesc,
-    tty: { cols: 90, rows: 28, raw: true },
-    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 500_000 },
-    permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
-  })
-  assert.match(e1.stdout, /CHRONOLOG TUI-EDIT.*\(90x28\)/u)
-  const e2 = await deliverToProc(app, { pid: 'edit-1', kind: 'stdin', data: 'a Hello from xterm\n', step: true })
-  assert.match(e2.stdoutDelta, /Hello from xterm/u)
-
-  // 3. life-sim advances generations deterministically and forks cleanly
-  const l1 = await spawnProc(app, {
-    pid: 'life-1',
-    descriptorRef: lifeDesc,
-    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 500_000 },
-    permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
-  })
-  assert.equal(l1.frame?.format, 'chronolog-canvas/v1')
-  assert.equal(l1.frame?.step, 0)
-  const l2 = await deliverToProc(app, { pid: 'life-1', kind: 'message', data: JSON.stringify({ type: 'step' }), step: true })
-  assert.equal(l2.frame?.step, 1)
+  assert.equal(origCanvas.frame?.count, c3.frame.count, 'original canvas must be unaffected by forked canvas edits')
+  assert.equal((await signalProc(app, { pid: 'canvas-fork', signal: 'SIGTERM', step: true })).status, 'exited')
+  assert.equal((await app.query('procs', { query: 'get', arguments: { pid: 'canvas-1' } })).status, 'waiting')
 })
 
 async function openGuests(t, programs) {
@@ -322,147 +225,34 @@ async function openGuests(t, programs) {
 
 const tty = { cols: 80, rows: 24, raw: true }
 const plain = text => text.replace(/\x1b\[[?\d;]*[A-Za-z]/gu, '')
-const canvasEvent = (guests, pid, type, fields, drive) => guests.send(pid, 'message', JSON.stringify({ type, ...fields }), drive)
 
-test('kilo edits UTF-8 bytes with raw keys, finds text, resizes, saves and forks', { timeout: 120_000 }, async t => {
-  const g = await openGuests(t, [['kilo', readInteractiveAppProgram('kilo')]])
-  await g.spawn('kilo', 'kilo', ['kilo', '/mnt/code.rs'], tty)
+test('pi edits UTF-8 input with raw keys, resizes, saves its session to /mnt and forks', { timeout: 120_000 }, async t => {
+  const g = await openGuests(t, [['pi', readInteractiveAppProgram('pi')]])
+  await g.spawn('pi', 'pi', ['pi', '/mnt/shared'], tty)
   const keys = (pid, data, drive) => g.send(pid, 'stdin', data, drive)
-  const edited = await keys('kilo', 'let x = 42;\r// café\x1b[D\x7fX')
-  assert.match(edited.stdoutDelta, /\x1b\[36m/u)
-  assert.match(edited.stdoutDelta, /\x1b\[90m/u)
-  assert.match(plain(edited.stdoutDelta), /let x = 42;\r\n\/\/ caXé/u)
-  await keys('kilo', '\x1b[H\x06')
-  const search = await keys('kilo', 'x =')
-  assert.match(plain(search.stdoutDelta), /Search: x =/u)
-  assert.match(plain(search.stdoutDelta), /Ln 1, Col 5/u)
-  await keys('kilo', '\x1b')
-  assert.match(plain((await g.resize('kilo', 108, 36)).stdoutDelta), /108x36/u)
-  await g.fork('kilo', 'kilo-child')
-  const warning = await keys('kilo-child', '\x11')
-  assert.equal(warning.status, 'waiting')
-  assert.match(plain(warning.stdoutDelta), /Unsaved changes/u)
-  assert.equal((await keys('kilo-child', '\x11')).status, 'exited')
-  const saved = await keys('kilo', '\x13', 'vfs')
-  const body = 'let x = 42;\n// caXé'
-  assert.equal(saved.status, 'waiting', 'Ctrl+S must flush to /mnt while kilo stays suspended')
-  assert.match(plain(saved.stdoutDelta), new RegExp(`Saved ${Buffer.byteLength(body)} bytes`, 'u'))
-  assert.equal((await g.file('/code.rs')).text, body)
-  assert.equal((await g.reopenFile('/code.rs')).text, body)
-  // Spawn a second kilo reading the already-committed /mnt/code.rs directly from VFS
-  const reopened = await g.spawn('kilo-read', 'kilo', ['kilo', '/mnt/code.rs'], tty)
+  // Left arrow, backspace and a multi-byte character edit the line before Enter.
+  const edited = await keys('pi', '/model caf\x1b[D\x7fXé\r')
+  assert.match(plain(edited.stdoutDelta), /Switched model to cXéf/u)
+  const recalled = await keys('pi', '\x1b[A')
+  assert.match(plain(recalled.stdoutDelta), /\/model cXéf/u)
+  await keys('pi', '\x15')
+  assert.match(plain((await g.resize('pi', 108, 36)).stdoutDelta), /108x36/u)
+  await g.fork('pi', 'pi-child')
+  assert.equal((await keys('pi-child', '\x11')).status, 'exited')
+  const saved = await keys('pi', 'remember café\r', 'vfs')
+  assert.equal(saved.status, 'waiting', 'a prompt must flush the session to /mnt while pi stays suspended')
+  assert.equal(saved.frame?.format, 'chronolog-virtual-http/v1')
+  const session = (await g.file('/shared/.pi/session.jsonl')).text
+  assert.match(session, /"role":"user"[^\n]*remember café/u)
+  assert.match(session, /"model":"cXéf"/u)
+  assert.equal((await g.reopenFile('/shared/.pi/session.jsonl')).text, session)
+  // Spawn a second pi reading the already-committed session directly from VFS
+  await g.spawn('pi-read', 'pi', ['pi', '/mnt/shared'], tty)
+  const reopened = await keys('pi-read', '/read /mnt/shared/.pi/session.jsonl\r')
   assert.equal(reopened.status, 'waiting')
-  assert.match(plain(reopened.stdout), /let x = 42;/u)
-  assert.match(plain(reopened.stdout), /\/\/ caXé/u)
-  assert.equal((await keys('kilo', '\x11')).status, 'exited')
-  assert.equal((await keys('kilo-read', '\x11')).status, 'exited')
-})
-
-test('calc-grid evaluates formulas, rejects invalid cells, exports and forks', { timeout: 120_000 }, async t => {
-  const g = await openGuests(t, [['calc-grid', readInteractiveAppProgram('calc-grid')]])
-  const initial = await g.spawn('calc-grid')
-  assert.equal(initial.frame.format, 'chronolog-canvas/v2')
-  assert.equal(initial.frame.values.B5, 1140)
-  const event = (type, fields, pid = 'calc-grid', drive) => canvasEvent(g, pid, type, fields, drive)
-  const set = (cell, expr, pid) => event('set_cell', { cell, expr }, pid)
-  await set('B2', '300')
-  await set('E1', '=AVG(B2:B4)')
-  await set('E2', '=IF(SUM(B2:B4)>=1200,42,1/0)')
-  assert.equal((await event('select', { cell: 'E2' })).frame.selectedExpr, '=IF(SUM(B2:B4)>=1200,42,1/0)')
-  await set('E3', '=E4')
-  await set('E4', '=E3')
-  await set('E5', '=5/0')
-  await set('E6', '=SUM(')
-  const rejected = await set('J2', '1')
-  assert.equal(rejected.frame.status, 'Invalid cell')
-  assert.equal(rejected.frame.values.E1, 400)
-  assert.equal(rejected.frame.values.E2, 42)
-  assert.equal(rejected.frame.values.E3, '#CYCLE!')
-  assert.equal(rejected.frame.values.E5, '#DIV/0!')
-  assert.equal(rejected.frame.values.E6, '#ERR!')
-  await g.fork('calc-grid', 'calc-fork')
-  assert.equal((await set('B2', '600', 'calc-fork')).frame.values.B5, 1500)
-  assert.equal((await g.proc('calc-grid')).frame.values.B5, 1200)
-  await set('H16', 'quote,"\nline')
-  assert.equal((await event('export_csv', { path: '/mnt/budget.csv' }, 'calc-grid', 'vfs')).status, 'waiting')
-  const csv = (await g.file('/budget.csv')).text
-  assert.equal((await g.reopenFile('/budget.csv')).text, csv)
-  assert.match(csv, /"=IF\(SUM\(B2:B4\)>=1200,42,1\/0\)"/u)
-  assert.equal((await event('clear')).frame.count, 0)
-  const imported = await event('import_csv', { path: '/mnt/budget.csv' })
-  assert.equal(imported.frame.values.H16, 'quote,"\nline')
-  assert.equal(imported.frame.values.E2, 42)
-  assert.equal((await g.signal('calc-grid', 'SIGTERM')).status, 'exited')
-})
-
-test('canvas-diagram lays out, draws and exports escaped SVG across a CoW fork', { timeout: 120_000 }, async t => {
-  const g = await openGuests(t, [['canvas-diagram', readInteractiveAppProgram('canvas-diagram')]])
-  await g.spawn('canvas-diagram')
-  const event = (type, fields, pid = 'canvas-diagram', drive) => canvasEvent(g, pid, type, fields, drive)
-  await event('add_node', { id: 'api', kind: 'box', label: 'API <&>', x: 120, y: 80 })
-  await event('add_node', { id: 'db', kind: 'database', label: 'Database', x: 60, y: 100 })
-  const rejected = await event('add_edge', { from: 'api', to: 'missing' })
-  assert.match(rejected.frame.status, /existing nodes/u)
-  const connected = await event('add_edge', { from: 'api', to: 'db', curved: true, label: 'SQL' })
-  assert.ok(connected.frame.ops.some(op => op.op === 'arrow' && op.curved))
-  assert.ok(connected.frame.ops.some(op => op.op === 'path'))
-  const layout = await event('auto_layout')
-  assert.equal(layout.frame.nodes[0].x, 48)
-  assert.equal(layout.frame.nodes[1].y, 64)
-  await g.fork('canvas-diagram', 'diagram-fork')
-  assert.equal((await event('delete_node', { id: 'db' }, 'diagram-fork')).frame.count, 1)
-  assert.equal((await event('undo', {}, 'diagram-fork')).frame.count, 2)
-  assert.deepEqual((await g.proc('canvas-diagram')).frame.nodes, layout.frame.nodes)
-  assert.equal((await event('export_svg', { path: '/mnt/architecture.svg' }, 'canvas-diagram', 'vfs')).status, 'waiting')
-  const svg = (await g.file('/architecture.svg')).text
-  assert.match(svg, /^<svg [\s\S]*API &lt;&amp;&gt;[\s\S]*<\/svg>$/u)
-  assert.match(svg, /marker-end="url\(#arrow\)"/u)
-  assert.equal((await g.signal('canvas-diagram', 'SIGTERM')).status, 'exited')
-})
-
-function decodeChip8(frame) {
-  assert.equal(frame.format, 'chronolog-canvas/v2')
-  const [op] = frame.ops
-  const { data, ...metadata } = op
-  assert.deepEqual(metadata, { op: 'bitmap', x: 0, y: 0, w: 64, h: 32, scale: 10, palette: ['#0b1020', '#34d399'], encoding: 'rle1' })
-  const bytes = Buffer.from(data, 'base64')
-  assert.equal(bytes.length % 2, 0)
-  const pixels = []
-  for (let i = 0; i < bytes.length; i += 2) {
-    assert.ok(bytes[i] > 0)
-    assert.ok(bytes[i + 1] <= 1)
-    pixels.push(...Array(bytes[i]).fill(bytes[i + 1]))
-  }
-  assert.equal(pixels.length, 2048)
-  return pixels
-}
-
-test('chip8 produces complete RLE1 frames and deterministic keyed fork timelines', { timeout: 120_000 }, async t => {
-  const g = await openGuests(t, [['chip8', readInteractiveAppProgram('chip8')]])
-  const initial = await g.spawn('chip8')
-  assert.equal(initial.frame.rom, 'bouncer')
-  assert.ok(decodeChip8(initial.frame).every(pixel => pixel === 0))
-  const event = (type, fields, pid = 'chip8') => canvasEvent(g, pid, type, fields)
-  const drawn = await event('step', { cycles: 10 })
-  assert.equal(drawn.frame.cycles, 10)
-  const expected = Array(2048).fill(0)
-  for (const index of [16 * 64 + 4, 16 * 64 + 5, 17 * 64 + 4, 17 * 64 + 5]) expected[index] = 1
-  assert.deepEqual(decodeChip8(drawn.frame), expected)
-  await g.fork('chip8', 'chip8-fork')
-  assert.deepEqual((await event('key_down', { key: 2 }, 'chip8-fork')).frame.keys, [2])
-  const parent = await event('step', { cycles: 15 })
-  const fork = await event('step', { cycles: 15 }, 'chip8-fork')
-  assert.equal(fork.frame.cycles, parent.frame.cycles)
-  assert.notDeepEqual(decodeChip8(fork.frame), decodeChip8(parent.frame))
-  assert.deepEqual((await event('key_up', { key: 2 }, 'chip8-fork')).frame.keys, [])
-  assert.match((await event('key_down', { key: 16 })).frame.status, /Invalid CHIP-8 key/u)
-  for (const name of ['maze', 'pong']) {
-    await event('load_rom', { name })
-    const stepped = await event('step', { cycles: 300 })
-    assert.equal(stepped.frame.rom, name)
-    assert.equal(stepped.frame.cycles, 300, stepped.frame.status)
-    assert.ok(decodeChip8(stepped.frame).some(pixel => pixel === 1))
-  }
+  assert.match(plain(reopened.stdoutDelta), /"role":"user","model":"cXéf"/u)
+  assert.equal((await keys('pi', '\x11')).status, 'exited')
+  assert.equal((await keys('pi-read', '\x11')).status, 'exited')
 })
 
 for (const { name, setup, query, mutate, original, changed, recovery, error, exit, prompt } of [
