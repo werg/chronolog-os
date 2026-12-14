@@ -30,9 +30,10 @@ let
   # Cython and bytecode match it.
   buildPython = native.python313.withPackages (ps: with ps; [
     build meson-python cython setuptools setuptools-scm wheel packaging pyproject-metadata
+    pybind11 cppy
   ]);
   mkExt = import ./ext.nix { inherit native cpython tools buildPython; };
-  choices = import ./python-overrides.nix { inherit native; ext = exts; };
+  choices = import ./python-overrides.nix { inherit native tools buildPython; ext = exts; };
   extFor = attr: deps: mkExt { inherit attr deps; choices = choices.${attr} or { }; };
   exts = {
     numpy = extFor "numpy" [ ];
@@ -41,11 +42,17 @@ let
   wheels = {
     numpy = wheelFor "numpy" [ ];
     pandas = wheelFor "pandas" [ wheels.numpy ];
+    contourpy = wheelFor "contourpy" [ wheels.numpy ];
+    kiwisolver = wheelFor "kiwisolver" [ ];
+    pillow = wheelFor "pillow" [ ];
+    matplotlib = wheelFor "matplotlib" [ wheels.numpy ];
   };
   # Pure-Python wheels the platform wheels require, as nixpkgs built them (tag py3-none-any;
   # wheelhouse.py refuses any other). tzdata: WASI has no system time zone database, and zoneinfo
   # (pandas' time zones) falls back to it.
-  pureWheels = map (a: native.python313Packages.${a}.dist) [ "python-dateutil" "six" "tzdata" ];
+  pureWheels = map (a: native.python313Packages.${a}.dist) [ "python-dateutil" "six" "tzdata"
+    # matplotlib's
+    "cycler" "fonttools" "packaging" "pyparsing" ];
 
   wheelhouse = native.runCommand "chronolog-python-wheelhouse" {
     nativeBuildInputs = [ buildPython native.nodejs_24 ];
@@ -78,7 +85,7 @@ let
     '';
 in {
   inherit sdk cpython buildPython mkImage wheelhouse;
-  inherit (tools) toolchain zlib posix;
+  inherit (tools) toolchain sideToolchain zlib posix;
   ext = exts;
   wheel = wheels;
   image = images;

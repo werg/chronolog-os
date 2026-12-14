@@ -44,7 +44,8 @@ let
   setting = k: v: "-C${k}=${v}";
   # Build backends that read the cross file; others (setuptools) take the compiler from the environment.
   mesonSettings = map (setting "setup-args") mesonArgs ++ [ (setting "build-dir" "build") ];
-  pkgConfigPath = lib.concatMapStringsSep ":" (d: "${d}/lib/pkgconfig") ([ cpython ] ++ (choices.cLibs or [ ]));
+  pkgConfigPath = lib.concatStringsSep ":" (map (d: "${d}/lib/pkgconfig") ([ cpython ] ++ (choices.cLibs or [ ]))
+    ++ (choices.pkgConfigDirs or [ ]));
 in native.stdenv.mkDerivation {
   pname = "chronolog-${if wheel then "wheel" else "pyext"}-${pkg.pname}";
   inherit (pkg) version src;
