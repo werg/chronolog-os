@@ -18,6 +18,7 @@ const sudoTest = 'tests/sudo-consensus.test.mjs'
 const autoport = 'packages/nix-autoport/'
 const autoportTest = 'tests/nix-autoport.test.mjs'
 const emport = 'scripts/desktop-apps/emport/capture.mjs'
+const notebook = 'packages/wasm-os/src/notebook-kernel.mjs'
 const sites = [
   ['tests/install-built.test.mjs', 'install exactly the reviewed /mnt bytes as a public WASI package in one fact',
     'packages/wasm-os/src/install-built.mjs', [
@@ -334,6 +335,19 @@ const sites = [
       'random_get: (pointer, length) => { crypto.getRandomValues(u8().subarray(pointer, pointer + length)); return 0 },',
       'the input tape reproduces the state'],
   ]],
+  ['tests/notebook-kernel.test.mjs', 'a cell over budget or ending the process commits nothing; the kernel keeps its checkpoint', notebook, [
+    ["  if (!waitingForInput(proc))\n    throw refusal('budget'", "  if (false)\n    throw refusal('budget'", 'a cell that does not finish is refused and commits nothing'],
+  ]],
+  ['tests/notebook-kernel.test.mjs', 'cells run in one kernel in order; a stale run is refused and run anyway requeues it at the head', notebook, [
+    ["  if (sameKernelState(named, head)) return { decision: 'run', basis: head }", "  if (true) return { decision: 'run', basis: head }",
+      'a run naming an older kernel state is refused'],
+  ]],
+  ['tests/notebook-kernel.test.mjs', 'a forked notebook forks its kernel: two notebooks, two diverging kernels', notebook, [
+    ['  if (named.window !== window) {', '  if (false) {', 'a forked notebook forks its kernel'],
+  ]],
+  ['tests/notebook-kernel.test.mjs', 'the process tree transport previews first and signs only an accepted run', notebook, [
+    ['        check(preview.states?.[topic]?.procs ?? {})\n', '', 'nothing is signed after a refused preview'],
+  ]],
 ]
 
 await verifyMutations({
@@ -343,5 +357,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 138,
+  expected: 142,
 })

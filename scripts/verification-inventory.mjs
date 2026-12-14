@@ -23,7 +23,7 @@ export const groups = {
       'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
       'zk-processes',
       'zk-shell',
-      'shell-large-files', 'execd',
+      'shell-large-files', 'execd', 'notebook-kernel', 'foreground-jobs',
     ),
   ],
   chaos: tests('vfs-crdt-chaos'),
@@ -32,7 +32,7 @@ export const groups = {
   linux: tests('machine-host-sandbox', 'nix-autoport-rv64', 'riscv-jet-parity', 'vm-derive', 'vm-git-source'),
   jet: tests('wasi-jet'),
   'chess-engine': tests('desktop-chess-engine'),
-  python: tests('cpython'),
+  python: tests('cpython', 'notebook-kernel-cpython'),
   'core-python': tests('core-oci', 'core-python'),
   specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],
 }

@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: MIT
+// Browser/Worker safe. A notebook kernel is an ordinary process in the
+// `procs` topic running chronolog_kernel.py on CPython. Running a cell is one
+// operation: deliver one request line to the kernel's stdin and step until the
+// kernel waits for the next line. The operation names the kernel state it ran
+// against, so concurrent runs are applied in accepted order and a stale run is
+// refused, never silently reordered. A fork is the process tree's O(1) fork of
+// that state; a rewind forks the retained state a document names.
+
+export const KERNEL_PROTOCOL = 'chronolog-kernel/1'
+export const KERNEL_MODULE = 'chronolog_kernel'
+export const KERNEL_ARGS = Object.freeze(['python3', '-u', '-m', KERNEL_MODULE])
+export const KERNEL_LIMITS = Object.freeze({ source: 32 * 1024, reply: 256 * 1024, startQuanta: 8 })
+// Fuel is the process tree's unit. A cell that needs more stops and is refused.
+export const KERNEL_BUDGET = Object.freeze({ cellFuel: 400_000_000 })
+
+const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
+const PID = /^[A-Za-z0-9._-]{1,64}$/u
+const CHECKPOINT = /^cas:sha256-[a-f0-9]{64}$/u
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const outputTypes = new Set(['stream', 'display_data', 'execute_result', 'error'])
+
+function refusal(code, message, extra = {}) {
+  return Object.assign(new Error(message), { code: 'kernel:' + code, refused: true, ...extra })
+}
+
+/** The request line a run delivers to the kernel's stdin. */
+export function encodeKernelRequest({ id, cell, source }) {
+  if (typeof id !== 'string' || !id || id.length > 128) throw refusal('invalid_request', 'A kernel request needs an id.')
+  if (typeof cell !== 'string' || !cell || cell.length > 64) throw refusal('invalid_request', 'A kernel request names one cell.')
+  if (typeof source !== 'string') throw refusal('invalid_request', 'A cell source is text.')
+  if (new TextEncoder().encode(source).length > KERNEL_LIMITS.source)
+    throw refusal('source_limit', `A cell can hold at most ${KERNEL_LIMITS.source / 1024} KiB of source.`)
+  return JSON.stringify({ id, op: 'execute', cell, source }) + '\n'
+}
+
+function validOutput(item) {
+  if (!record(item) || !outputTypes.has(item.output_type)) return false
+  if (item.output_type === 'stream') return ['stdout', 'stderr'].includes(item.name) && typeof item.text === 'string'
+  if (item.output_type === 'error')
+    return typeof item.ename === 'string' && typeof item.evalue === 'string' &&
+      Array.isArray(item.traceback) && item.traceback.every(line => typeof line === 'string')
+  if (!record(item.data) || !record(item.metadata ?? {})) return false
+  if (item.output_type === 'execute_result' && !Number.isSafeInteger(item.execution_count)) return false
+  return Object.entries(item.data).every(([mime, value]) => /^[a-z]+\/[a-z0-9.+-]+$/u.test(mime) &&
+    (mime === 'application/json' || typeof value === 'string'))
+}
+
+/** Every reply frame in a stretch of kernel stdout, in order. Other text is ignored. */
+export function parseKernelFrames(text) {
+  const frames = []
+  for (const line of String(text ?? '').split('\n')) {
+    if (!line.startsWith(MARK)) continue
+    let frame
+    try { frame = JSON.parse(line.slice(MARK.length)) } catch { continue }
+    if (record(frame) && typeof frame.type === 'string') frames.push(frame)
+  }
+  return frames
+}
+
+/** The kernel state a run names and a document records. */
+export function kernelBasis(proc, pid = proc?.pid) {
+  if (!record(proc) || typeof pid !== 'string') return null
+  return {
+    pid,
+    incarnation: proc.incarnation ?? null,
+    step: Number.isSafeInteger(proc.step) ? proc.step : null,
+    checkpointRoot: typeof proc.checkpointRoot === 'string' ? proc.checkpointRoot : null,
+  }
+}
+
+export const sameKernelState = (a, b) => !!a && !!b && a.pid === b.pid &&
+  a.step === b.step && a.checkpointRoot === b.checkpointRoot && (a.incarnation ?? null) === (b.incarnation ?? null)
+
+const waitingForInput = proc => proc?.status === 'waiting' && ['stdin', 'input'].includes(proc.waitReason)
+
+/** Whether the kernel finished starting: it printed its ready frame and waits for a cell. */
+export function kernelReady(proc) {
+  if (!waitingForInput(proc)) return null
+  const ready = parseKernelFrames(proc.stdout ?? proc.stdoutDelta).find(frame => frame.type === 'ready')
+  return ready ? { implementation: String(ready.implementation ?? 'python'), python: String(ready.python ?? '') } : null
+}
+
+/**
+ * Read the result of one run from the process state after its step. A run
+ * that did not finish within its budget, ended the process or produced no
+ * reply is refused; its operation must not be committed.
+ */
+export function kernelReply(proc, requestId, { cellFuel = KERNEL_BUDGET.cellFuel, cell = '' } = {}) {
+  const which = cell ? 'This cell' : 'The cell'
+  if (!record(proc)) throw refusal('missing', 'The kernel process is gone.')
+  if (proc.status === 'exited' || proc.status === 'killed')
+    throw refusal('exited', `${which} ended the kernel process (exit code ${proc.exitCode ?? 'unknown'}). The kernel keeps its state from before the cell.`)
+  if (!waitingForInput(proc))
+    throw refusal('budget', `${which} did not finish within its budget of ${cellFuel.toLocaleString('en-US')} fuel. The kernel keeps its state from before the cell.`)
+  const frame = parseKernelFrames(proc.stdoutDelta).findLast(item => item.id === requestId)
+  if (!frame) throw refusal('no_reply', 'The kernel did not answer. Its stdout may be full; restart the kernel.')
+  if (frame.type === 'refused') throw refusal('kernel_refused', String(frame.message ?? 'The kernel refused the request.'))
+  if (frame.type !== 'execute_reply' || !['ok', 'error'].includes(frame.status) ||
+      !Number.isSafeInteger(frame.execution_count) || !Array.isArray(frame.outputs) || !frame.outputs.every(validOutput))
+    throw refusal('invalid_reply', 'The kernel sent an invalid reply.')
+  return {
+    status: frame.status,
+    executionCount: frame.execution_count,
+    outputs: frame.outputs,
+    ...(frame.clipped ? { clipped: true } : {}),
+    ...(frame.ename ? { ename: frame.ename, evalue: String(frame.evalue ?? '') } : {}),
+  }
+}
+
+/**
+ * Decide how a run proceeds. `named` is the kernel state the document's
+ * outputs came from (its `kernel` record); `head` is the kernel's current
+ * state; `window` is the window that runs the cell.
+ *   spawn    the document names no kernel, or a kernel that no longer exists
+ *   fork     the document came from another window's kernel (a forked
+ *            notebook), or asks to restore an earlier retained state (rewind)
+ *   run      the kernel is at the named state, or the user chose run anyway
+ *   stale    the kernel moved on: the user decides, nothing is reordered
+ */
+export function decideKernelRun({ named = null, head = null, window, intent = 'run' }) {
+  if (!['run', 'run-anyway', 'restore'].includes(intent)) throw refusal('invalid_intent', 'Unknown run intent.')
+  if (!named?.pid) return { decision: 'spawn' }
+  if (named.window !== window) {
+    if (!head) return { decision: 'spawn', reason: 'The kernel this notebook came from has ended.' }
+    return { decision: 'fork', from: named, reason: 'This notebook is a fork: its kernel forks too.' }
+  }
+  if (!head) return { decision: 'spawn', reason: 'The kernel has ended.' }
+  if (sameKernelState(named, head)) return { decision: 'run', basis: head }
+  if (intent === 'run-anyway') return { decision: 'run', basis: head, requeued: true }
+  if (intent === 'restore') return { decision: 'fork', from: named, reason: 'Restore the kernel to this notebook\'s point.' }
+  return {
+    decision: 'stale', basis: head,
+    reason: 'The kernel has moved on since this notebook\'s outputs: another run was accepted first, or this is an earlier point.',
+  }
+}
+
+/** A fresh, deterministic-looking child pid for a window. */
+export function kernelPid(window, suffix) {
+  const base = String(window).replace(/[^A-Za-z0-9._-]/gu, '').slice(0, 40) || 'nb'
+  const pid = `nb-${base}-${String(suffix).replace(/[^A-Za-z0-9]/gu, '').slice(0, 12)}`
+  if (!PID.test(pid)) throw refusal('invalid_pid', 'Invalid kernel process id.')
+  return pid
+}
+
+const procUpdate = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
+
+/** The `procs` updates for the three kernel operations. */
+export const kernelUpdates = {
+  spawn({ topic = 'procs', pid, descriptorRef, cellFuel = KERNEL_BUDGET.cellFuel, env = {}, cwd = '/mnt',
+    permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } }) {
+    if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
+    if (typeof descriptorRef !== 'string' || !descriptorRef.startsWith('cas:sha256-'))
+      throw refusal('no_program', 'This Desktop has no CPython kernel program.')
+    return [procUpdate(topic, 'spawn', {
+      pid, descriptorRef, lifecycle: 'resident', entry: '_start', wasi: true,
+      args: [...KERNEL_ARGS], argv: [...KERNEL_ARGS], env: { PYTHONUNBUFFERED: '1', ...env }, cwd,
+      halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: cellFuel, quantumFuel: cellFuel },
+      permissions, runFirstQuantum: true,
+    })]
+  },
+  execute({ topic = 'procs', pid, line }) {
+    return [procUpdate(topic, 'deliver', { pid, kind: 'stdin', data: line, step: true })]
+  },
+  step({ topic = 'procs', pid }) {
+    return [procUpdate(topic, 'step', { pid })]
+  },
+  fork({ topic = 'procs', from, childPid }) {
+    if (!PID.test(childPid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
+    const args = { pid: from.pid, childPid }
+    if (Number.isSafeInteger(from.step)) args.fromStep = from.step
+    if (CHECKPOINT.test(from.checkpointRoot ?? '')) args.fromCheckpointRoot = from.checkpointRoot
+    return [procUpdate(topic, 'fork', args)]
+  },
+}
+
+/**
+ * A notebook window's kernel. `transport` applies updates to the process tree:
+ *   get(pid) -> proc | null
+ *   apply(updates, { check(procs) }) -> procs after the operation
+ * `check` sees the projected processes before anything is committed; when it
+ * throws, the transport commits nothing. The Desktop's transport simulates
+ * first, then submits the planned operation with its read assumptions.
+ */
+export function createKernelSession({ transport, window, descriptorRef, topic = 'procs', cellFuel = KERNEL_BUDGET.cellFuel,
+  env = {}, newId = () => globalThis.crypto.randomUUID() }) {
+  const pidFor = () => kernelPid(window, newId())
+
+  async function start(pid, updates) {
+    let procs = await transport.apply(updates, { check: () => {} })
+    let proc = procs?.[pid] ?? await transport.get(pid)
+    // A slow start may yield before the kernel prints its ready frame.
+    for (let quantum = 1; !kernelReady(proc) && quantum < KERNEL_LIMITS.startQuanta; quantum++) {
+      if (!proc || proc.status === 'exited' || proc.status === 'killed') break
+      if (waitingForInput(proc)) break
+      procs = await transport.apply(kernelUpdates.step({ topic, pid }), { check: () => {} })
+      proc = procs?.[pid] ?? await transport.get(pid)
+    }
+    return proc
+  }
+
+  async function spawn() {
+    const pid = pidFor()
+    const proc = await start(pid, kernelUpdates.spawn({ topic, pid, descriptorRef, cellFuel, env }))
+    const ready = kernelReady(proc)
+    if (!ready) throw refusal('start', 'The kernel did not start. ' + String(proc?.stderr ?? '').trim().split('\n').at(-1))
+    return { ...kernelBasis(proc, pid), window, ...ready, count: 0 }
+  }
+
+  async function fork(from) {
+    const childPid = pidFor()
+    const procs = await transport.apply(kernelUpdates.fork({ topic, from, childPid }), { check: () => {} })
+    const proc = procs?.[childPid] ?? await transport.get(childPid)
+    if (!proc) throw refusal('fork', 'The kernel could not be forked.')
+    // A historical fork resumes at the same read, so it waits again at once.
+    const resumed = waitingForInput(proc) ? proc : await start(childPid, kernelUpdates.step({ topic, pid: childPid }))
+    return {
+      ...kernelBasis(resumed, childPid), window,
+      implementation: from.implementation, python: from.python, count: from.count ?? 0, forkedFrom: { pid: from.pid, step: from.step },
+    }
+  }
+
+  /**
+   * Run one cell. Returns { kernel, reply, decision } where `kernel` is the
+   * record the document stores with the outputs. Throws a refusal with
+   * code kernel:stale when the kernel moved on and the user has not chosen.
+   */
+  async function execute({ named = null, cell, source, intent = 'run', requestId = newId() }) {
+    const line = encodeKernelRequest({ id: requestId, cell, source })
+    const head = named?.pid ? await transport.get(named.pid) : null
+    const live = head && head.status !== 'exited' && head.status !== 'killed' ? kernelBasis(head, named.pid) : null
+    const choice = decideKernelRun({ named, head: live, window, intent })
+    if (choice.decision === 'stale') throw refusal('stale', choice.reason, { head: live })
+    let basis = choice.basis
+    let kernel = named
+    if (choice.decision === 'spawn') kernel = basis = await spawn()
+    else if (choice.decision === 'fork') kernel = basis = await fork(choice.from)
+    let reply
+    const procs = await transport.apply(kernelUpdates.execute({ topic, pid: basis.pid, line }), {
+      expected: basis,
+      check(projected) {
+        reply = kernelReply(projected?.[basis.pid], requestId, { cellFuel, cell })
+      },
+    })
+    const after = procs?.[basis.pid] ?? await transport.get(basis.pid)
+    reply ??= kernelReply(after, requestId, { cellFuel, cell })
+    return {
+      decision: choice.decision, requeued: !!choice.requeued,
+      kernel: { ...kernel, ...kernelBasis(after, basis.pid), window, count: reply.executionCount },
+      reply,
+    }
+  }
+
+  return { execute, spawn, fork }
+}
+
+/**
+ * A transport over a Chronolog application session (Node or browser):
+ * `simulate(submission)` previews the operation when available, so a cell
+ * that exceeds its budget is refused before anything is signed. Without it
+ * the run commits first; a refused cell then leaves the kernel past the state
+ * the document names, and the next run is stale until the user restores it.
+ */
+export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', attest = true, simulate = null } = {}) {
+  const query = pid => app.query(topic, { query: 'get', arguments: { pid } })
+  return {
+    get: query,
+    async apply(updates, { check, expected = null }) {
+      if (expected && !sameKernelState(kernelBasis(await query(expected.pid), expected.pid), expected))
+        throw refusal('stale', 'The kernel moved on before this run was sent.')
+      if (simulate) {
+        const preview = await simulate({ updates })
+        if (!preview?.outcomes?.every(item => item?.outcome === 'accepted'))
+          throw refusal('refused', String(preview?.outcomes?.find(item => item?.outcome !== 'accepted')?.reason ?? 'The kernel operation was refused.'))
+        check(preview.states?.[topic]?.procs ?? {})
+      }
+      const op = await app.submit({ domain, attest, updates })
+      const done = await op.materialized()
+      if (done.outcome !== 'accepted') throw refusal('refused', String(done.rejectionCode ?? 'The kernel operation was refused.'))
+      await app.sync?.()
+      const pids = new Set(updates.map(update => update.input.arguments.childPid ?? update.input.arguments.pid))
+      const procs = {}
+      for (const pid of pids) procs[pid] = await query(pid)
+      if (!simulate) check(procs)
+      return procs
+    },
+  }
+}
