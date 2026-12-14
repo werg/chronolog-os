@@ -56,10 +56,14 @@ export const ERROR_MESSAGES = Object.freeze({
   VERIFIER_FUEL_CEILING_EXCEEDED: time,
   'proc:fuel_budget': time,
   'proc:halt_budget_exceeded': time,
+  // A sliced job's step that used the job's fuel: the job ends with SIGXCPU
+  'proc:wasi:wasm_continuation_fuel_exhausted': time,
   'kernel:budget': time,
   REDUCER_STUCK: t('limit-time', 'A step ran too long on this device and was stopped before anything was recorded.', RETRY),
   OPERATIONAL_TIMEOUT: t('limit-time', 'This took too long to finish here, so nothing was recorded.', RETRY),
   'wasi:memory_limit': memory,
+  // A module that declares more memory than its run may use (recorded as vm:limit)
+  WASM_MEMORY_LIMIT_EXCEEDED: memory,
   'wasi:host_limit': memory,
   'wasi:stack_exhausted': stack,
   'vm:stack_exhausted': stack,
@@ -244,6 +248,14 @@ export const ERROR_MESSAGES = Object.freeze({
   'proc:invalid_fuel': invalid('That limit is not valid.'),
   'proc:invalid_deadline': invalid('That timer is not valid.'),
   'proc:invalid_receipt': invalid('That network answer is not valid.'),
+  // A program asked to start a child process with arguments the process tree does not accept
+  'proc:invalid_spawn': invalid('This program tried to start another program in a way the OS does not allow.', 'Check the command and try again.'),
+  // A step that gave up to wait on a pipe between processes and did not come back as it was
+  'proc:invalid_rewind': internal('A program waiting on another program’s output came back in a state the OS did not expect.'),
+  // Only the process's owner or an administrator may change who may use it
+  'proc:permissions_denied': denied('Only the person who started this program, or an admin, can change who may use it.', 'Ask them.'),
+  // A job's tree ran out of process IDs (copying a process takes one)
+  'proc:pid_exhausted': t('limit-size', 'This program has made too many copies of itself to make another.', 'End some of its processes, or start it again.'),
   'proc:unknown_action': invalid('This program does not understand that request.'),
   'proc:checkpoint_required': invalid('Pick a saved point first.'),
   'proc:continuation_fence_required': invalid('Pick a saved point first.'),
@@ -288,6 +300,12 @@ export const ERROR_MESSAGES = Object.freeze({
   ZK_PROVE_NATIVE_ONLY: unavailable('Proofs cannot be made in this browser.', 'The result still runs and is checked; a device with the prover can prove it later.'),
   ZK_PROOF_INVALID: t('denied', 'A proof did not check out, so its result was not trusted.', 'Nothing to do; the result is checked another way.'),
   'wasi:trapped': internal('The program crashed.'),
+  // A sliced job's step trapped outside the runner's own checks
+  'wasi:wasm_continuation_guest_trap': internal('The program crashed.'),
+  // A sliced job's step failed for a reason the runner did not name
+  'wasi:run_failed': internal('The program stopped with an error the OS could not describe.'),
+  // A sliced job started a command that has no build that can pause, so it cannot run as a process
+  'wasi:command_not_stoppable': unavailable('This program cannot be started from a running job here.', 'Run it directly in a terminal instead.'),
   'wasi:trap': internal('The program crashed.'),
   'wasi:quantum_failed': internal('The program stopped unexpectedly.'),
   'proc:invalid_staged_write': denied('This program tried to change something it may not change.', 'Run it in a private terminal.'),

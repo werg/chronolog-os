@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import {
   executeWasiProcV3, putWasiProcessProof, runWasiProcessForProof, verifyWasiProcessProof, wasiProcessProofBundle,
@@ -31,7 +32,9 @@ const run = promisify(execFile)
 
 export const ZK_PROOF_FORMAT = 'chronolog-wasi-process-proof/v2'
 export const ZK_WASM_PATH = optionalArtifactPath('wasm-os-tools', 'zk.wasm')
-export const ZK_VERIFIER_WASM_PATH = optionalArtifactPath('wasm-os-tools', 'sequence-verifier.wasm')
+// The verifier ships with the pinned Chronolog release (its provenance manifest lists the digest
+// the materializer pins), so it always matches the materializer that checks it.
+export const ZK_VERIFIER_WASM_PATH = fileURLToPath(import.meta.resolve('@chronolog/peer-session/sequence-verifier.wasm'))
 /**
  * The pinned `zk` command and verifier, built by Chronolog's `tools/build-wasi-process-proof.mjs`
  * (they embed the reference image id) and pinned by the vendored Chronolog release. Verification
