@@ -1,0 +1,30 @@
+Cross builds: take numpy's include directory from the cross file property
+numpy-include-dir instead of importing numpy with the build python.
+
+--- a/pandas/meson.build
++++ b/pandas/meson.build
+@@ -1,22 +1,5 @@
+-incdir_numpy = run_command(
+-    py,
+-    [
+-        '-c',
+-        '''
+-import os
+-import numpy as np
+-try:
+-    # Check if include directory is inside the pandas dir
+-    # e.g. a venv created inside the pandas dir
+-    # If so, convert it to a relative path
+-    incdir = os.path.relpath(np.get_include())
+-except Exception:
+-    incdir = np.get_include()
+-print(incdir)
+-     ''',
+-    ],
+-    check: true,
+-).stdout().strip()
++# The build python cannot import the target's numpy: the cross file names its headers.
++incdir_numpy = meson.get_external_property('numpy-include-dir')
+ 
+ inc_np = include_directories(incdir_numpy)
+ inc_pd = include_directories('_libs/include')

@@ -74,5 +74,8 @@ in native.stdenv.mkDerivation {
     runHook postInstall
   '';
   passthru = { pythonVersion = "3.13"; sysconfigdataName = "_sysconfigdata__wasi_wasm32-wasi";
-    hostPlatform = "wasi-wasm32"; extSuffix = ".cpython-313-wasm32-wasi.so"; };
+    # sysconfig.get_platform() on the guest: wasi-libc's uname() is wasi / 0.0.0 / wasm32, so
+    # wheels are tagged cp313-cp313-wasi_0_0_0_wasm32, which pip on the guest accepts.
+    hostPlatform = "wasi-0.0.0-wasm32"; wheelTag = "cp313-cp313-wasi_0_0_0_wasm32";
+    extSuffix = ".cpython-313-wasm32-wasi.so"; };
 }
