@@ -2,7 +2,7 @@
   "name": "@chronolog/wasm-os-nixpkgs",
   "version": "0.1.0",
   "type": "module",
-  "description": "The commands every @chronolog/wasm-os image preinstalls under /pkg, converted from nixpkgs, and the job builds of its terminal programs",
+  "description": "The commands every @chronolog/wasm-os image preinstalls under /pkg, converted from nixpkgs, its Python (CPython and IPython), and the job builds of its terminal programs",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/werg/chronolog-os.git",
@@ -14,12 +14,14 @@
   "exports": {
     "./preinstalled.json": "./preinstalled.json",
     "./jobs.json": "./jobs.json",
+    "./python.json": "./python.json",
     "./artifacts/*": "./artifacts/*",
     "./jobs/*": "./jobs/*"
   },
   "files": [
     "preinstalled.json",
     "jobs.json",
+    "python.json",
     "artifacts/",
     "jobs/"
   ]

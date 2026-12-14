@@ -4,7 +4,8 @@
 // writes them to packages/nix-autoport/artifacts/<attr>/ with an index (preinstalled.json). Every
 // new OS pins them as `/pkg/<command>` unless its creator passes its own `packages` map. Node reads
 // the files from the repository (os.mjs); a page serves the same files and passes its own reader.
-import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { pythonEnv } from './jobs.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
 
 export const PREINSTALLED_FORMAT = 'chronolog-autoport-preinstalled/v1'
@@ -42,5 +43,58 @@ export async function imagePackages(cas, { index, readFile, exceptions } = {}) {
       })).ref
     }
   }
+  return map
+}
+
+// The image's Python: one interpreter at /pkg/python3 (also run as `python` and `py`) and the pinned
+// pure libraries at /pkg/<name>/lib. `scripts/build-python-image.mjs` writes it to
+// packages/nix-autoport/artifacts/python3/ (the slot: bin/python3.wasm, lib/python3.13/, LICENSE)
+// and artifacts/python-libs/<name>/lib/, with this index (python.json) naming every file and its
+// sha256. Any interpreter laid out the same way fills the slot.
+export const PYTHON_IMAGE_FORMAT = 'chronolog-os-python-image/v1'
+export const PYTHON_COMMANDS = Object.freeze(['python3', 'python', 'py'])
+
+/**
+ * Store the image's Python in `cas` and return `{ mount: pkgRef }`: the interpreter under each of
+ * PYTHON_COMMANDS, and each library under its name. `readFile(path)` reads below the artifacts
+ * directory. An interpreter that needs the `wasm-eh-v1` profile is left out of an OS without it.
+ */
+export async function pythonImagePackages(cas, { index, readFile, exceptions } = {}) {
+  if (index?.format !== PYTHON_IMAGE_FORMAT || typeof index.python?.files !== 'object' || !Array.isArray(index.libraries)) {
+    throw new Error('PYTHON_IMAGE_INDEX_INVALID')
+  }
+  const read = async (dir, path) => {
+    const bytes = await readFile(`${dir}/${path}`)
+    if (!(bytes instanceof Uint8Array)) throw new Error(`PYTHON_IMAGE_FILE_MISSING:${dir}/${path}`)
+    return bytes
+  }
+  const libTree = async ({ dir, files }) => {
+    const tree = {}
+    for (const path of Object.keys(files).sort()) if (path.startsWith('lib/')) tree[path.slice(4)] = await read(dir, path)
+    return (await putTreeDag(cas, tree, 'public')).ref
+  }
+  const map = {}
+  for (const lib of index.libraries) {
+    map[lib.name] = (await putPackageDag(cas, {
+      name: lib.name, version: lib.version, runtime: 'wasi-proc-v3',
+      files: { 'manifest.json': JSON.stringify({ format: 'chronolog-lib-tree/v1', name: lib.name, version: lib.version }) },
+      tool: { libRoot: await libTree(lib), description: `Python library ${lib.name} ${lib.version} mounted at /pkg/${lib.name}/lib` },
+    }, 'public')).ref
+  }
+  const python = index.python
+  if (python.exceptions === 'wasm-eh-v1' && exceptions !== 'wasm-eh-v1') return map
+  const entry = 'bin/python3.wasm'
+  const ref = (await putPackageDag(cas, {
+    name: 'python3', version: python.version, runtime: 'wasi-proc-v3',
+    files: { [entry]: await read(python.dir, entry), ...(python.files.LICENSE && { LICENSE: await read(python.dir, 'LICENSE') }) },
+    wasm: { entry, abi: 'wasi-proc-v3' },
+    tool: {
+      bin: Object.fromEntries(PYTHON_COMMANDS.map(name => [name, entry])),
+      libRoot: await libTree(python),
+      description: `CPython ${python.version} (${python.source?.kind ?? 'image'})`,
+      env: pythonEnv(),
+    },
+  }, 'public')).ref
+  for (const name of PYTHON_COMMANDS) map[name] = ref
   return map
 }

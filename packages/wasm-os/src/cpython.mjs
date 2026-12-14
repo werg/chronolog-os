@@ -14,7 +14,7 @@ export const CPYTHON_WASI = Object.freeze({
 
 // The SDK build includes over 20 MiB of DWARF. Strip custom sections at packaging
 // time, before hashing or chunking. The regular WASI instrumenter drops them too.
-function stripCustomSections(wasm) {
+export function stripCustomSections(wasm) {
   const parts = [wasm.subarray(0, 8)]
   for (let pos = 8; pos < wasm.length;) {
     const start = pos
@@ -179,6 +179,26 @@ export function cpythonWasm(archive) {
   return stripCustomSections(exportNamedFunction(openCPythonArchive(archive)['python.wasm'], 'raise'))
 }
 
+/** The Chronolog modules every /pkg/python3 adds to its standard library, by path below lib/. */
+export const PYTHON_DRIVERS = Object.freeze({
+  'python3.13/chronolog.py': bridge, 'python3.13/chronolog_ipython.py': ipythonDriver, 'python3.13/chronolog_kernel.py': kernelDriver,
+})
+
+/**
+ * The library of the pinned release as /pkg/python3/lib holds it: the standard library, with
+ * `precompile` its bytecode (from the builder's python3.13, named in `compiler`), and the drivers.
+ */
+export function cpythonLib(archive, { precompile = false } = {}) {
+  const files = openCPythonArchive(archive)
+  const lib = Object.fromEntries(Object.entries(files)
+    .filter(([path]) => path.startsWith('lib/'))
+    .map(([path, bytes]) => [path.slice(4), bytes]))
+  const compiled = precompile ? compileStdlib(archive) : null
+  if (compiled) Object.assign(lib, compiled.files)
+  Object.assign(lib, PYTHON_DRIVERS)
+  return { lib, compiler: compiled?.compiler ?? null, license: files.LICENSE }
+}
+
 /** The OCI mirror serves the same stripped command with a standalone library and license. */
 export function buildCPythonOciLayers(archive) {
   const files = openCPythonArchive(archive)
@@ -197,14 +217,7 @@ export async function putCPythonWasiPackage(cas, { archive, libraries = [], prec
     throw new Error('CPYTHON_LIBRARY_NAME')
   }
   const wasm = cpythonWasm(archive)
-  const lib = Object.fromEntries(Object.entries(files)
-    .filter(([path]) => path.startsWith('lib/'))
-    .map(([path, bytes]) => [path.slice(4), bytes]))
-  const compiled = precompile ? compileStdlib(archive) : null
-  if (compiled) Object.assign(lib, compiled.files)
-  lib['python3.13/chronolog.py'] = bridge
-  lib['python3.13/chronolog_ipython.py'] = ipythonDriver
-  lib['python3.13/chronolog_kernel.py'] = kernelDriver
+  const { lib, compiler } = cpythonLib(archive, { precompile })
   const tree = await putTreeDag(cas, lib, 'public')
   const entry = 'bin/python3.wasm'
   const runtime = 'wasi-proc-v3'
@@ -212,7 +225,7 @@ export async function putCPythonWasiPackage(cas, { archive, libraries = [], prec
     name, version: CPYTHON_WASI.version, runtime,
     files: {
       [entry]: wasm, LICENSE: files.LICENSE,
-      'source.json': JSON.stringify({ ...CPYTHON_WASI, compiler: compiled?.compiler ?? null }),
+      'source.json': JSON.stringify({ ...CPYTHON_WASI, compiler }),
     },
     wasm: { entry, abi: runtime },
     tool: {
@@ -227,5 +240,5 @@ export async function putCPythonWasiPackage(cas, { archive, libraries = [], prec
       },
     },
   }, 'public')
-  return { ...pkg, libRoot: tree.ref, wasmBytes: wasm.byteLength, compiler: compiled?.compiler ?? null }
+  return { ...pkg, libRoot: tree.ref, wasmBytes: wasm.byteLength, compiler }
 }

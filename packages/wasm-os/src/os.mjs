@@ -14,7 +14,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
-import { imagePackages } from './preinstalled.mjs'
+import { imagePackages, pythonImagePackages } from './preinstalled.mjs'
 import { imageJobs } from './jobs.mjs'
 import {
   base64ToBytes,
@@ -59,7 +59,7 @@ export {
 
 export { createDefaultJetRegistry } from './jets.mjs'
 export { captureWarmWasiSnapshot, compileWarmWasiModule, instantiateWarmWasiSnapshot, runWarmWasiSnapshot } from './wizer-snapshot.mjs'
-export { imagePackages, PREINSTALLED_FORMAT } from './preinstalled.mjs'
+export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.mjs'
 export { execOnOs, foregroundArgv, imageJobs, JOBS_FORMAT, putJobProgram } from './jobs.mjs'
 
 export const SHELL_WASM_PATH = resolve(import.meta.dirname, '..', 'artifacts', 'chronolog-shell.wasm')
@@ -89,16 +89,19 @@ const cached = (cas, key, load) => {
   return perCas.get(key)
 }
 /**
- * The preinstalled nixpkgs commands (preinstalled.json of `@chronolog/wasm-os-nixpkgs`), stored in
- * `cas`, as `{ command: pkgRef }`. An OS without its image is an error: install the companion
+ * The preinstalled nixpkgs commands (preinstalled.json of `@chronolog/wasm-os-nixpkgs`) and the
+ * image's Python (python.json), stored in `cas`, as `{ command: pkgRef }`. An OS without its image is an error: install the companion
  * package or pass `packages`.
  */
 export function preinstalledPackages(cas, { exceptions } = {}) {
   return cached(cas, exceptions === 'wasm-eh-v1' ? 'eh' : 'base', async () => {
     const indexPath = resolve(PREINSTALLED_DIR, 'preinstalled.json')
     if (!existsSync(indexPath)) throw new Error('PREINSTALLED_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs')
-    return imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions,
-      readFile: async path => new Uint8Array(readFileSync(resolve(PREINSTALLED_DIR, 'artifacts', path))) })
+    const readFile = async path => new Uint8Array(readFileSync(resolve(PREINSTALLED_DIR, 'artifacts', path)))
+    const commands = await imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions, readFile })
+    const pythonPath = resolve(PREINSTALLED_DIR, 'python.json')
+    if (!existsSync(pythonPath)) return commands
+    return { ...await pythonImagePackages(cas, { index: JSON.parse(readFileSync(pythonPath, 'utf8')), exceptions, readFile }), ...commands }
   })
 }
 

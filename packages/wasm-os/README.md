@@ -9,7 +9,7 @@ Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Tur
 | `@chronolog/wasm-os` | Reducers, Node/browser host APIs, `chronolog` CLI, and `chronolog-shell.wasm` (about 1.4 MiB) |
 | `@chronolog/wasm-os-tools` | Optional `/pkg` starter tools (below) |
 | `@chronolog/wasm-os-apps` | Optional compiled continuation app: pi (coding agent) |
-| `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` |
+| `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, the image's Python (`/pkg/python3`, also `python` and `py`, and the IPython libraries at `/pkg/<name>/lib`; `scripts/build-python-image.mjs`), and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` |
 
 Install only the companions you need. Existing `readStarterPackageBytes`,
 `installStarterPackages`, `readInteractiveAppProgram`, and `compileReplProgram`
@@ -165,7 +165,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 |---|---|
 | `@chronolog/wasm-os` | Node host API |
 | `@chronolog/wasm-os/release-trust` | Browser-safe `verifyRelease`: trusted publishers and a quorum of signed rebuild attestations |
-| `@chronolog/wasm-os/preinstalled` | Browser-safe `imagePackages`: the preinstalled nixpkgs commands from served artifacts |
+| `@chronolog/wasm-os/preinstalled` | Browser-safe `imagePackages` and `pythonImagePackages`: the preinstalled nixpkgs commands and Python from served artifacts |
 | `@chronolog/wasm-os/jobs` | Browser-safe foreground jobs: `foregroundArgv`, `execOnOs`, `imageJobs`, `putJobProgram` |
 | `@chronolog/wasm-os/browser` | Browser / Workers-safe helpers (zero `node:*` imports) |
 | `@chronolog/wasm-os/packages` | Optional `/pkg/*` starter artifact resolution & `installStarterPackages` |

@@ -33,6 +33,7 @@
     "build:wasm-os:tools": "node scripts/build-wasm-tools.mjs",
     "build:wasm-os:interactive": "node scripts/build-interactive-apps.mjs",
     "pack:wasm-os": "node scripts/check-wasm-os-package.mjs --artifacts-only && mkdir -p dist && npm pack --ignore-scripts --pack-destination dist ./packages/wasm-os ./packages/wasm-os-tools ./packages/wasm-os-apps ./packages/nix-autoport",
+    "build:python-image": "node scripts/build-python-image.mjs",
     "build:job-programs": "node scripts/build-job-programs.mjs",
     "build:wasm-os:sqlite": "node scripts/build-sqlite-wasi.mjs",
     "build:wasm-os:tree-sitter": "node scripts/build-tree-sitter.mjs",
