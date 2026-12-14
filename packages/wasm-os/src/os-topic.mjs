@@ -371,8 +371,9 @@ function runCommand(state, input, tx, ctx) {
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
       ...(writes.length > 0 || sudo !== null ? { writes: sudo !== null ? [...writes, self] : writes } : {}),
       ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
-      // Clang distinguishes mounted headers by inode. Commit this ABI choice to the derivation.
-      ...(pkgRefs.llvm ? { packageInodes: 'path-v1' } : {}),
+      // Every mounted file has its own inode: Clang tells headers apart by inode, and the image's
+      // clang mounts libchronolog-posix's stdio.h ahead of wasi-libc's (#include_next).
+      packageInodes: 'path-v1',
       timeMs: pureMode ? 0 : tx.authorTimestampMs,
       intentId: pureMode ? '0'.repeat(64) : tx.opId,
       maxFuel,
