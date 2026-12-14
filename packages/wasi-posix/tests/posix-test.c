@@ -220,7 +220,9 @@ int main(int argc, char **argv) {
     printf("read(99): %zd %s\n", read(99, buf, 1), errno == EBADF ? "EBADF" : strerror(errno));
     printf("dup2(99, 5): %d %s\n", dup2(99, 5), errno == EBADF ? "EBADF" : strerror(errno));
     printf("dup(99): %d %s\n", dup(99), errno == EBADF ? "EBADF" : strerror(errno));
-    printf("pipe2(bad flags): %d %s\n", pipe2(fds, 0x40000000), errno == EINVAL ? "EINVAL" : strerror(errno));
+    /* A flag pipe2 does not take (0x40000000 is O_CLOEXEC here, which it does). */
+    int refused = pipe2(fds, O_APPEND);
+    printf("pipe2(bad flags): %d %s\n", refused, errno == EINVAL ? "EINVAL" : strerror(errno));
     int status;
     printf("waitpid(4242): %d %s\n", waitpid(4242, &status, 0), errno == ECHILD ? "ECHILD" : strerror(errno));
     printf("wait() no children: %d %s\n", wait(&status), errno == ECHILD ? "ECHILD" : strerror(errno));
