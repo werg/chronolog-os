@@ -31,7 +31,9 @@ in
   matplotlib = {
     # matplotlib's own pinned FreeType (with its bundled HarfBuzz, libraqm and SheenBidi) and Qhull,
     # built as static subprojects from the sources its .wrap files name, as upstream wheels are:
-    # text renders as upstream's does. No downloads: the sources sit in meson's package cache.
+    # text renders as upstream's does. No downloads: the sources sit in meson's package cache, and
+    # are unpacked and patched here so their scripts' `#!/usr/bin/env python3` can be rewritten
+    # (HarfBuzz runs gen-hb-version.py at configure time; the sandbox has no /usr/bin/env).
     extraPostPatch = packagecache [
       (wrapSource "freetype-2.14.3.tar.xz" "https://download.savannah.nongnu.org/releases/freetype/freetype-2.14.3.tar.xz"
         "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f")
@@ -43,7 +45,10 @@ in
         "8774e9a12c70b0180b95d6b0b563c5aa4bea8d5960c15e18ae3b6d2521d64f8b")
       (wrapSource "sheenbidi-3.0.0.tar.gz" "https://github.com/Tehreer/SheenBidi/archive/refs/tags/v3.0.0/sheenbidi-3.0.0.tar.gz"
         "86c56014034739ba39a24c23eb00323b0bf6f737354f665786015fca842af786")
-    ];
+    ] + ''
+      meson subprojects download
+      patchShebangs subprojects
+    '';
     # The OS renders plots as PNG and SVG (MPLBACKEND=Agg is set for jobs too).
     mesonArgs = [ "--wrap-mode=nodownload" "-DrcParams-backend=Agg" "-Dmacosx=false" ];
     pkgConfigDirs = [ pybind11 ];
