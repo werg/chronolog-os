@@ -53,6 +53,68 @@ export function dylinkInfo(module) {
   return info
 }
 
+/**
+ * The function types of a module's `env` function imports and of its function exports, by name, as
+ * `(i32,i32)->(i32)`; and the functions wasm-ld made because two of the module's files declared a
+ * function with different types (`signature_mismatch:<name>`, which traps when called).
+ */
+export function functionSignatures(bytes) {
+  let p = 8
+  const leb = () => { let r = 0, s = 0, x; do { x = bytes[p++]; r += (x & 0x7f) * 2 ** s; s += 7 } while (x & 0x80); return r }
+  const str = () => { const n = leb(); const v = new TextDecoder().decode(bytes.subarray(p, p + n)); p += n; return v }
+  const VALTYPES = { 0x7f: 'i32', 0x7e: 'i64', 0x7d: 'f32', 0x7c: 'f64', 0x7b: 'v128', 0x70: 'funcref', 0x6f: 'externref', 0x69: 'exnref' }
+  const valtype = () => {
+    const b = bytes[p++]
+    if (b === 0x63 || b === 0x64) return `ref${b === 0x63 ? ' null' : ''} ${leb()}`
+    return VALTYPES[b] ?? `0x${b.toString(16)}`
+  }
+  const types = [], functions = [], imports = {}, exports = {}, mismatches = []
+  while (p < bytes.length) {
+    const id = bytes[p++], size = leb(), end = p + size
+    if (id === 1) {
+      for (let n = leb(); n > 0; n--) {
+        if (bytes[p++] !== 0x60) { types.length = 0; break }
+        const params = Array.from({ length: leb() }, valtype)
+        const results = Array.from({ length: leb() }, valtype)
+        types.push(`(${params.join(',')})->(${results.join(',')})`)
+      }
+    } else if (id === 2) {
+      for (let n = leb(); n > 0; n--) {
+        const module = str(), name = str(), kind = bytes[p++]
+        if (kind === 0) {
+          const type = types[leb()]
+          functions.push(type)
+          if (module === 'env') imports[name] = type
+        } else if (kind === 1) { p++; const flags = leb(); leb(); if (flags & 1) leb() }
+        else if (kind === 2) { const flags = leb(); leb(); if (flags & 1) leb() }
+        else if (kind === 3) p += 2
+        else if (kind === 4) { p++; leb() }
+      }
+    } else if (id === 3) {
+      for (let n = leb(); n > 0; n--) functions.push(types[leb()])
+    } else if (id === 7) {
+      for (let n = leb(); n > 0; n--) {
+        const name = str(), kind = bytes[p++], index = leb()
+        if (kind === 0) exports[name] = functions[index]
+      }
+    } else if (id === 0 && str() === 'name') {
+      while (p < end) {
+        const sub = bytes[p++], subEnd = leb() + p
+        if (sub === 1) {
+          for (let n = leb(); n > 0; n--) {
+            leb()
+            const fn = str()
+            if (fn.startsWith('signature_mismatch:')) mismatches.push(fn.slice('signature_mismatch:'.length))
+          }
+        }
+        p = subEnd
+      }
+    }
+    p = end
+  }
+  return { imports, exports, mismatches: [...new Set(mismatches)].sort() }
+}
+
 /** What one side module needs and provides; throws on anything a side module may not do. */
 export function sideModuleInfo(bytes, { name = 'module', init = null } = {}) {
   const module = new WebAssembly.Module(bytes)
@@ -62,6 +124,9 @@ export function sideModuleInfo(bytes, { name = 'module', init = null } = {}) {
   if (hasTagSection(bytes)) throw new Error(`WHEEL_OWN_TAGS:${name}`)
   const exports = WebAssembly.Module.exports(module).map(e => e.name)
   const own = new Set(exports)
+  const signatures = functionSignatures(bytes)
+  // A call through such a function traps: the files of one module disagree about a function's type.
+  if (signatures.mismatches.length) throw new Error(`WHEEL_SIGNATURE_MISMATCH:${name}:${signatures.mismatches.join(',')}`)
   const needs = new Set()
   let exceptions = null
   for (const imp of WebAssembly.Module.imports(module)) {
@@ -80,8 +145,12 @@ export function sideModuleInfo(bytes, { name = 'module', init = null } = {}) {
   const provides = exports.filter(n => !n.startsWith('__wasm_') && !n.startsWith('PyInit_')).sort()
   if (!exports.includes('__wasm_call_ctors')) throw new Error(`WHEEL_NO_CTORS:${name}`)
   if (init !== null && !exports.includes(init)) throw new Error(`WHEEL_NO_INIT:${name}:${init}`)
+  // The types of the functions it imports and exports by name, which `check` compares across wheels.
+  const sorted = entries => Object.fromEntries(Object.entries(entries).sort(([a], [b]) => a < b ? -1 : 1))
+  const needTypes = sorted(Object.fromEntries([...needs].filter(n => signatures.imports[n] !== undefined).map(n => [n, signatures.imports[n]])))
+  const provideTypes = sorted(Object.fromEntries(provides.filter(n => signatures.exports[n] !== undefined).map(n => [n, signatures.exports[n]])))
   return { bytes: bytes.length, sha256: sha256(bytes), memSize: dylink.memSize, tableSize: dylink.tableSize,
-    exceptions, needs: [...needs].sort(), provides }
+    exceptions, needs: [...needs].sort(), needTypes, provides, provideTypes }
 }
 
 /** The name, version and tag of a wheel file name (PEP 427). */
@@ -104,8 +173,8 @@ export function auditWheel(wheel, out, work, { tag = null, global = false } = {}
     const module = extensionModule(f.rel.replace(/^[^/]+\.data\/(?:platlib|purelib)\//u, ''))
     if (module === null) throw new Error(`WHEEL_EXTENSION_NAME:${f.rel}`)
     const info = sideModuleInfo(readFileSync(join(root, f.rel)), { name: f.rel, init: `PyInit_${module.split('.').at(-1)}` })
-    const { provides, ...rest } = info
-    modules.push({ path: f.rel, module, ...rest, ...(global ? { provides } : {}) })
+    const { provides, provideTypes, ...rest } = info
+    modules.push({ path: f.rel, module, ...rest, ...(global ? { provides, provideTypes } : {}) })
   }
   modules.sort((a, b) => a.path < b.path ? -1 : 1)
   const bytes = readFileSync(wheel)
@@ -115,7 +184,8 @@ export function auditWheel(wheel, out, work, { tag = null, global = false } = {}
     format: WHEEL_FORMAT, file: basename(wheel), ...id, sha256: sha256(bytes), bytes: bytes.length,
     exceptions: modules.some(m => m.exceptions) ? 'wasm-eh-v1' : null,
     needs: [...new Set(modules.flatMap(m => m.needs))].sort(),
-    ...(global ? { global: true, provides: [...new Set(modules.flatMap(m => m.provides))].sort() } : {}),
+    ...(global ? { global: true, provides: [...new Set(modules.flatMap(m => m.provides))].sort(),
+      provideTypes: Object.assign({}, ...modules.map(m => m.provideTypes)) } : {}),
     modules,
   }
   writeFileSync(join(out, 'wheel.json'), JSON.stringify(manifest, null, 1) + '\n')
@@ -143,6 +213,31 @@ export function unresolved(manifests, exports) {
   return out
 }
 
+/**
+ * Each function a wheel's module imports with another type than the global wheel that provides it
+ * exports it with: `{file: ["<module>: <name> (<imported type>), <global file> has (<its type>)"]}`.
+ * The loader refuses such a module (`symbol of another type`).
+ */
+export function mistyped(manifests) {
+  const providers = new Map()
+  for (const g of manifests.filter(m => m.global)) {
+    for (const [name, type] of Object.entries(g.provideTypes ?? {})) if (!providers.has(name)) providers.set(name, { file: g.file, type })
+  }
+  const out = {}
+  for (const m of manifests) {
+    if (m.global) continue
+    const found = []
+    for (const mod of m.modules) {
+      for (const [name, type] of Object.entries(mod.needTypes ?? {})) {
+        const provider = providers.get(name)
+        if (provider !== undefined && provider.type !== type) found.push(`${mod.path}: ${name} ${type}, ${provider.file} has ${provider.type}`)
+      }
+    }
+    if (found.length) out[m.file] = found
+  }
+  return out
+}
+
 if (import.meta.main) {
   const [command, ...rest] = process.argv.slice(2)
   if (command === 'audit') {
@@ -156,7 +251,9 @@ if (import.meta.main) {
     const problems = unresolved(positionals.map(file => JSON.parse(readFileSync(file, 'utf8'))), exports)
     for (const [file, missing] of Object.entries(problems))
       process.stderr.write(`${file}: neither the interpreter nor a global wheel exports ${missing.join(' ')}\n`)
-    if (Object.keys(problems).length) process.exit(1)
+    const types = mistyped(positionals.map(file => JSON.parse(readFileSync(file, 'utf8'))))
+    for (const [file, found] of Object.entries(types)) for (const line of found) process.stderr.write(`${file}: ${line}\n`)
+    if (Object.keys(problems).length || Object.keys(types).length) process.exit(1)
   } else {
     process.stderr.write('usage: wheel.mjs audit|check ...\n')
     process.exit(2)

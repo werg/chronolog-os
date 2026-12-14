@@ -51,6 +51,18 @@ in
       s, n = re.subn(r'(?m)^(requires-python = .*\n)', r'\1dependencies = ["scipy-openblas32"]\n', p.read_text(), count=1)
       assert n == 1 and s.count("\ndependencies = [") == 1, "numpy's [project] table moved"
       p.write_text(s)
+      # LAPACK and BLAS subroutines return nothing (the Fortran ABI, which scipy-openblas32 exports);
+      # numpy declares them returning fortran_int, a type a wasm module cannot import them with.
+      p = pathlib.Path("numpy/linalg/umath_linalg.cpp")
+      s, n = re.subn(r'extern "C" fortran_int\n(FNAME\(\w+\))', r'extern "C" void\n\1', p.read_text())
+      s, k = re.subn(r'static fortran_int copy\(([^{]*)\{ return (FNAME\(\w+\)\(n, sx, incx,\s*sy, incy\);)', r'static void copy(\1{ \2', s)
+      assert n == 48 and k == 4, ("umath_linalg's LAPACK declarations moved", n, k)
+      p.write_text(s)
+      p = pathlib.Path("numpy/linalg/lapack_litemodule.c")
+      s, n = re.subn(r'extern fortran_int (FNAME\((?:dgelsd|zgelsd|dgeqrf|zgeqrf|dorgqr|zungqr)\))', r'extern void \1', p.read_text())
+      s, k = re.subn(r'lapack_lite_status =\s*\n(\s*)FNAME\(', r'lapack_lite_status = 0;\n\1FNAME(', s)
+      assert n == 6 and k == 6, ("lapack_lite's LAPACK declarations moved", n, k)
+      p.write_text(s)
       EOF
     '';
   };
@@ -148,6 +160,17 @@ in
         p = pathlib.Path(f)
         assert p.read_text().count("#ifdef _WIN32\n") == 1, f + " moved"
         p.write_text(p.read_text().replace("#ifdef _WIN32\n", "#if defined(_WIN32) || defined(__wasi__)\n"))
+      # LAPACK subroutines return nothing and take no hidden string lengths (the ABI scipy-openblas32
+      # exports and cython_lapack declares): a wasm module cannot import a function with another type.
+      p = pathlib.Path("scipy/linalg/src/_common_array_utils.hh")
+      s, n = re.subn(r'(?m)^CBLAS_INT\n(BLAS_FUNC\([sdcz]get(?:rf|ri)\))', r'void\n\1', p.read_text())
+      assert n == 8, ("scipy's getrf and getri declarations moved", n)
+      p.write_text(s)
+      p = pathlib.Path("scipy/optimize/_trlib/trlib_private.h")
+      s = p.read_text()
+      decl, call = "CBLAS_INT *ldb, int);", "&ldb_, 1);"
+      assert s.count(decl) == 1 and s.count(call) == 1, "trlib's dlagtm moved"
+      p.write_text(s.replace(decl, "CBLAS_INT *ldb);").replace(call, "&ldb_);"))
       EOF
     '';
   };

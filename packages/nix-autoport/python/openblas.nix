@@ -27,6 +27,11 @@ let
     inherit version;
     inherit (native.openblas) src;
     patches = [ ./patches/openblas-wasi.patch ];
+    # Every Fortran-callable routine with the one type its callers use: a wasm call through another
+    # type traps, and a module that imports another type does not load (openblas_fortran_abi.py).
+    postPatch = ''
+      ${buildPython}/bin/python3 -I ${./openblas_fortran_abi.py}
+    '';
     nativeBuildInputs = [ native.perl ];
     dontConfigure = true;
     dontFixup = true;

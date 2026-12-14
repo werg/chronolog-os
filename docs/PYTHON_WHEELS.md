@@ -54,6 +54,19 @@ Their extensions are linked against a pkg-config file with no libraries, so ever
 
 OpenBLAS is built with its generic C kernels, single-threaded, with the core count fixed at one: the library and its results do not depend on the machine that built or runs it.
 
+A wasm module imports a function with one exact type, and the loader refuses a module whose import has another type than the function its provider exports (`symbol of another type: <name>`). Native C code tolerates such differences, so the sources had several:
+
+- OpenBLAS's own LAPACK routines (`getrf`, `potrf` and others) and some of its C translations of LAPACK returned `int`, where a Fortran subroutine returns nothing.
+- `xerbla` was called without the hidden length of its name in five places, and `xerbla_array` took one.
+- `chla_transtype` wrote its character through a result pointer instead of returning it.
+- numpy declared every LAPACK routine returning `fortran_int`.
+- scipy declared `getrf` and `getri` returning an integer, and passed `dlagtm` a string length that it does not take.
+
+The build makes all of them use the types scipy's `cython_lapack` declares: subroutines return nothing and take no hidden lengths. The OpenBLAS source is rewritten by `openblas_fortran_abi.py`, and numpy and scipy are changed in their `postPatch`. Two checks keep it so:
+
+- `wheel.mjs audit` refuses a module in which wasm-ld had to stub a call through a mismatched declaration (a `signature_mismatch` function, which traps).
+- `wheel.mjs check` compares the type of each function a wheel imports with the type the global wheel exports.
+
 ## Extensions that call dlopen
 
 Decision: an extension that loads libraries itself calls the host's `dlopen`, `dlsym`, `dlclose` and `dlerror` directly. The host binds those four imports in a side module itself, as it does in the interpreter, instead of looking them up in another module's exports (Chronolog `abe05d85`, `docs/WASI_DYNAMIC_LINKING.md`, "The host's dl calls"). All modules share the process's one loader: the same handle table, so a library opened from an extension has the same handle the interpreter gets for that path, and the same `dlerror` slot.
