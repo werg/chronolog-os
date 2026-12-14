@@ -386,6 +386,12 @@ const sites = [
       'a step that waits for a receipt is mid-cell'],
     ["    if (!CHECKPOINT.test(entry.checkpointRoot ?? '')) continue\n", '', 'a step without a checkpoint cannot be forked'],
   ]],
+  ['tests/notebook-polish.test.mjs', 'ending a kernel signs a SIGKILL only when the tree shows it ended, and an ended kernel is left alone', notebook, [
+    ["    return [procUpdate(topic, 'signal', { pid, signal: 'SIGKILL' })]", "    return [procUpdate(topic, 'signal', { pid, signal: 'SIGTERM' })]",
+      'ending a kernel is a SIGKILL'],
+    ["      if (procs[pid]?.status !== 'killed') throw refusal('end', 'The kernel process did not end.')\n", '',
+      'a signal that does not end it is not signed'],
+  ]],
   ['tests/notebook-polish.test.mjs', "the CPython driver reports pip's requests at once, draws open figures and names missing libraries", kernelDriver, [
     ['            pip.reporter = None\n', '            pass\n', 'the reporter belongs to one cell'],
   ]],
@@ -484,5 +490,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 179,
+  expected: 181,
 })
