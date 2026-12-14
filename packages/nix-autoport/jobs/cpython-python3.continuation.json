@@ -1,0 +1,43 @@
+{
+  "format": "chronolog-asyncify-secondary-memory-prototype/v1",
+  "sourceHash": "333473d9fcba09533efd2542b8d12d764c75458258b8419359209f9666605063",
+  "moduleHash": "6c6b5239aeccdb5d677100725a9b4dad748d3315e693abb32d64f0fbc39cec88",
+  "maxMemoryBytes": 67108864,
+  "stackMemoryBytes": 262144,
+  "globals": [
+    {
+      "exportName": "__chronolog_continuation_global_0",
+      "type": "i32"
+    },
+    {
+      "exportName": "__chronolog_continuation_global_2",
+      "type": "i64"
+    },
+    {
+      "exportName": "__chronolog_continuation_global_3",
+      "type": "i32"
+    },
+    {
+      "exportName": "__chronolog_continuation_global_4",
+      "type": "i32"
+    },
+    {
+      "exportName": "__chronolog_continuation_global_5",
+      "type": "i32"
+    },
+    {
+      "exportName": "__chronolog_continuation_global_6",
+      "type": "i32"
+    }
+  ],
+  "entries": [
+    {
+      "name": "_start",
+      "params": [],
+      "results": []
+    }
+  ],
+  "maxStaticFuelDebit": 6771,
+  "maxFuelDebit": 67108863,
+  "maxCounterBytes": 32
+}
