@@ -52,6 +52,14 @@ test('corrupt local puzzle source cannot replace an existing installation', asyn
   assert.equal(await readFile(entry, 'utf8'), 'original')
 })
 
+// The document the bridge labels and speaks through (bridge.mjs label() and announce()).
+function fakeDocument(root = {}) {
+  const element = tagName => ({ tagName, hidden: false, children: [], attrs: {}, style: {}, getAttribute(k) { return this.attrs[k] ?? null },
+    setAttribute(k, v) { this.attrs[k] = String(v) }, append(...nodes) { this.children.push(...nodes) } })
+  return { title: 'Test', readyState: 'complete', documentElement: Object.assign(element('HTML'), { dataset: {}, style: {} }, root),
+    head: null, body: element('BODY'), querySelector: () => ({}), createElement: element }
+}
+
 test('desktop bridge copies the selected view and survives a rejected restore', async t => {
   const { installDesktopBridge } = await import('../scripts/desktop-apps/bridge.mjs')
   const { runInNewContext } = await import('node:vm')
@@ -66,9 +74,10 @@ test('desktop bridge copies the selected view and survives a rejected restore', 
   }}
   runInNewContext('(' + installDesktopBridge + ')()', {
     window, parent, MessageChannel, Uint8Array, clearTimeout, setTimeout,
-    location:{pathname:'/'}, addEventListener() {},
+    location:{pathname:'/'}, addEventListener() {}, document: fakeDocument(),
   })
   t.after(() => peer.close())
+  assert.equal((await once(peer, 'message'))[0].type, 'label', 'the bridge first names the window')
   const bridge = window.chronologDesktop
   const heap = new Uint8Array([9, 2, 3, 8])
   const adapter = {
@@ -102,9 +111,10 @@ test('a notebook sends kernel runs through the bridge and gets the reply, the re
   const parent = {postMessage(message, origin, ports) { peer = ports[0] }}
   runInNewContext('(' + installDesktopBridge + ')()', {
     window, parent, MessageChannel, Uint8Array, clearTimeout, setTimeout,
-    location:{pathname:'/'}, addEventListener() {},
+    location:{pathname:'/'}, addEventListener() {}, document: fakeDocument(),
   })
   t.after(() => peer.close())
+  assert.equal((await once(peer, 'message'))[0].type, 'label', 'the bridge first names the window')
   const bridge = window.chronologDesktop
   bridge.register({ mode:'project', save:() => Uint8Array.of(1), restore() {} })
   await once(peer, 'message')
@@ -173,9 +183,10 @@ test('settled observations verify compact commands and reject divergence or unfi
   runInNewContext('(' + installDesktopBridge + ')()', {
     window, parent:{postMessage(_msg,_origin,[port]) { peer=port }},
     MessageChannel, Uint8Array, clearTimeout, setTimeout, TextEncoder, crypto,
-    location:{pathname:'/'}, addEventListener(type, handle) { listeners.set(type,handle) },
+    location:{pathname:'/'}, addEventListener(type, handle) { listeners.set(type,handle) }, document: fakeDocument(),
   })
   t.after(() => peer.close())
+  assert.equal((await once(peer, 'message'))[0].type, 'label', 'the bridge first names the window')
   window.chronologDesktop.register({
     observe:() => ++probes === 1 ? 'moving' : String(joint),
     describe:() => ({summary:'Set angle',command:['set',joint],scope:'Angle'}),
@@ -208,10 +219,11 @@ test('appearance messages change only presentation even while a checkpoint is in
   const root = {dataset:{},style:{}}
   const window = {name:JSON.stringify(config)}
   runInNewContext('(' + installDesktopBridge + ')()', {
-    window, parent:{postMessage(_msg,_origin,[port]) {peer=port}},document:{documentElement:root,title:'Test'},
+    window, parent:{postMessage(_msg,_origin,[port]) {peer=port}},document:fakeDocument(root),
     MessageChannel, Uint8Array, clearTimeout, setTimeout, location:{pathname:'/'}, addEventListener() {},
   })
   t.after(() => peer.close())
+  assert.equal((await once(peer, 'message'))[0].type, 'label', 'the bridge first names the window')
   assert.equal(root.dataset.desktopTheme,'dark')
   window.chronologDesktop.register({
     save:() => new Promise(resolve => {finish=resolve}), restore() {},
