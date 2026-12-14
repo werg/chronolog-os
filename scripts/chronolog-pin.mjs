@@ -28,9 +28,12 @@ const ROOT = resolve(import.meta.dirname, '..')
 const VENDOR = join(ROOT, 'vendor', 'chronolog')
 const PIN_PATH = join(VENDOR, 'PIN.json')
 
-/** npm name -> where chronolog's packaging tools emit it (relative to the chronolog checkout). */
+/**
+ * npm name -> where chronolog's packaging tools emit it (relative to the chronolog checkout). Signing
+ * and the signed-record codec ship in peer-session (`@chronolog/peer-session/signing`); Chronolog
+ * builds no separate authority archive.
+ */
 export const PACKAGES = Object.freeze({
-  '@chronolog/authority': { slug: 'chronolog-authority', out: 'artifacts/authority' },
   '@chronolog/peer-session': { slug: 'chronolog-peer-session', out: 'artifacts/peer-session' },
   '@chronolog/crypto': { slug: 'chronolog-crypto', out: 'artifacts/standalone/crypto' },
   '@chronolog/datalog': { slug: 'chronolog-datalog', out: 'artifacts/standalone/datalog' },
@@ -81,7 +84,7 @@ function run(cmd, args, opts = {}) {
 function buildFromLocal(chronologDir, { rev, allowDirty }) {
   const repo = resolve(chronologDir)
   if (allowDirty) {
-    for (const [script, extra] of [['tools/package-standalone.mjs', ['--all', '--output', 'artifacts/standalone']], ['tools/package-authority.mjs', []], ['tools/package-peer-session.mjs', []]]) {
+    for (const [script, extra] of [['tools/package-standalone.mjs', ['--all', '--output', 'artifacts/standalone']], ['tools/package-peer-session.mjs', []]]) {
       run('node', [script, ...extra, '--allow-dirty'], { cwd: repo, stdio: 'inherit' })
     }
     return { dir: repo, cleanup: () => {} }
@@ -95,7 +98,6 @@ function buildFromLocal(chronologDir, { rev, allowDirty }) {
   try {
     run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline', '--ignore-scripts'], { cwd: wt, stdio: 'inherit' })
     run('node', ['tools/package-standalone.mjs', '--all', '--output', 'artifacts/standalone'], { cwd: wt, stdio: 'inherit' })
-    run('node', ['tools/package-authority.mjs'], { cwd: wt, stdio: 'inherit' })
     run('node', ['tools/package-peer-session.mjs'], { cwd: wt, stdio: 'inherit' })
   } catch (err) {
     cleanup()
@@ -118,6 +120,9 @@ function vendor(sources) {
   for (const f of readdirSync(VENDOR)) if (f.endsWith('.tgz')) rmSync(join(VENDOR, f))
   const pin = { format: 'chronolog-os-pin/v1', packages: {} }
   const pkgJson = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+  // A Chronolog package left out of PACKAGES is no longer vendored: drop it with its tarball.
+  const stale = Object.keys(pkgJson.dependencies ?? {}).filter(name => name.startsWith('@chronolog/') && !(name in PACKAGES))
+  for (const name of stale) delete pkgJson.dependencies[name]
   for (const [name, src] of Object.entries(sources)) {
     const info = inspectTarball(src)
     assert.equal(info.pkg.name, name, `UNEXPECTED_PACKAGE_NAME:${info.pkg.name}`)
@@ -142,7 +147,7 @@ function vendor(sources) {
   if (existsSync(lockPath)) {
     const lock = JSON.parse(readFileSync(lockPath, 'utf8'))
     if (lock.packages) {
-      for (const name of Object.keys(PACKAGES)) delete lock.packages[`node_modules/${name}`]
+      for (const name of [...Object.keys(PACKAGES), ...stale]) delete lock.packages[`node_modules/${name}`]
     }
     writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`)
   }
@@ -173,6 +178,18 @@ export function check({ allowDirty = false } = {}) {
       if (info.provenance.source !== pin.source) problems.push(`${name}: built from ${info.provenance.source}, pin is ${pin.source}`)
       if (info.provenance.dirty && !allowDirty) problems.push(`${name}: DIRTY build (not reproducible from a commit)`)
     }
+  }
+  // Nothing Chronolog resolves outside the pinned set (a package Chronolog stopped shipping stays out).
+  for (const name of Object.keys(pin.packages)) if (!(name in PACKAGES)) problems.push(`${name}: in PIN.json but not a pinned package`)
+  for (const name of Object.keys(pkgJson.dependencies ?? {})) {
+    if (name.startsWith('@chronolog/') && !(name in PACKAGES)) problems.push(`${name}: package.json depends on a package that is not pinned`)
+  }
+  for (const key of Object.keys(lock.packages ?? {})) {
+    const name = key.replace(/^node_modules\//, '')
+    if (key.startsWith('node_modules/@chronolog/') && !(name in PACKAGES)) problems.push(`${name}: package-lock installs a package that is not pinned`)
+  }
+  for (const file of readdirSync(VENDOR).filter(f => f.endsWith('.tgz'))) {
+    if (!Object.values(pin.packages).some(entry => entry.file === file)) problems.push(`vendor/chronolog/${file}: not in PIN.json`)
   }
   if (!pin.source) problems.push('packages are not all built from one chronolog commit')
   return { pin, problems }
