@@ -1,0 +1,29 @@
+{
+  "format": "chronolog-os-jobs/v1",
+  "programs": {
+    "bc": {
+      "file": "jobs/bc-bc.continuation.wasm",
+      "source": "664e35a53babc55e87f4c1160c0ac32fbb4770a596eb7e1815f938e746869485"
+    },
+    "bison": {
+      "file": "jobs/bison-bison.continuation.wasm",
+      "source": "178efd79d0bdc35e064c0c0d0d02e9a731f18510b7ad07afe9b04d461ed03c4d"
+    },
+    "mpg123": {
+      "file": "jobs/mpg123-mpg123.continuation.wasm",
+      "source": "0f2d58c7c7fb18a6739da407fa6a5eab51a0b658aef88638d10188dca628f129"
+    },
+    "nano": {
+      "file": "jobs/nano-nano.continuation.wasm",
+      "source": "6f3d05062ef5120560f1b85568d9ef11e8d80595099a1cbc462b5bc2ca310eba"
+    },
+    "rnano": {
+      "file": "jobs/nano-nano.continuation.wasm",
+      "source": "6f3d05062ef5120560f1b85568d9ef11e8d80595099a1cbc462b5bc2ca310eba"
+    },
+    "sqlite3": {
+      "file": "jobs/sqlite-sqlite3.continuation.wasm",
+      "source": "945993dcc2f1a67a513b39283cf9d6e2f9e68f1fffcdfcc374bb2da5cc7e16da"
+    }
+  }
+}

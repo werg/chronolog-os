@@ -76,7 +76,7 @@ function checkPackages() {
     assert.equal(packs.length, 4)
     const image = packs.pop()
     assert.equal(image.name, '@chronolog/wasm-os-nixpkgs')
-    assert.deepEqual(image.files.map(f => f.path).filter(path => !/(^|\/)(LICENSE|README)[^/]*$/u.test(path)).sort(), imageFiles(), 'image drift')
+    assert.deepEqual(image.files.map(f => f.path).filter(path => !/^(LICENSE|README)[^/]*$/u.test(path)).sort(), imageFiles(), 'image drift')
     for (const pack of packs) {
       const files = packageArtifacts[pack.name.replace('@chronolog/', '')]
       assert.deepEqual(pack.files.filter(f => f.path.startsWith('artifacts/')).map(f => f.path).sort(),
