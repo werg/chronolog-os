@@ -24,6 +24,7 @@ export const groups = {
       'zk-processes',
       'zk-shell',
       'shell-large-files', 'execd', 'notebook-kernel', 'foreground-jobs', 'python-os-image', 'program-limits', 'os-upgrade', 'lazy-replicas',
+      'dlopen-jobs', 'exception-jobs',
     ),
   ],
   chaos: tests('vfs-crdt-chaos'),
@@ -34,6 +35,8 @@ export const groups = {
   'chess-engine': tests('desktop-chess-engine'),
   // The image's C/C++ toolchain: needs clang.json (scripts/build-clang-image.mjs).
   clang: tests('clang'),
+  // C extensions in a CPython job: needs PYTHON_DYNAMIC_IMAGE (nix build .#autoport.python.image.dynamic).
+  'python-dynamic': tests('python-extension-jobs'),
   python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device', 'python-pip', 'python-ipython-system'),
   'core-python': tests('core-oci', 'core-python'),
   specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],

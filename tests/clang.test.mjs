@@ -8,6 +8,8 @@
 // `./hello` and the commands c++, g++ and clang++ also need the Chronolog pin with demo-run-io
 // 7afcbae0 (`+` in names, posix_spawn of a drive path, cold runs that load a package tree at a
 // time) and a rebuilt chronolog-shell.wasm.
+// The dynamic main and library built here also need demo-flagship eb5a0549 and abe05d85 (the
+// resumable compiler, and dlopen in resident processes) and the job builder ported to it.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -20,6 +22,7 @@ import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.m
 import { clangImageLimits } from '../packages/wasm-os/src/clang-image.mjs'
 import { sideModuleInfo } from '../packages/nix-autoport/python/wheel.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { runPromptJob } from './dlopen-helpers.mjs'
 
 assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')), 'the image has no clang.json: run scripts/build-clang-image.mjs')
 
@@ -148,4 +151,21 @@ test('cc -shared makes a side module the wheel audit accepts', { timeout: 300_00
   const exe = await sh('cd /mnt && cc ext.c -o ext; echo "status=$?"')
   assert.match(exe.stdout, /^status=1$/mu)
   assert.match(exe.stderr, /undefined symbol: (main\b|__main_argc_argv)/u)
+})
+
+test('cc builds a dynamic main and cc -shared its library; the main runs as a job and loads the library while it runs', { timeout: 900_000 }, async t => {
+  const { sh } = await openOs(t)
+  const source = name => readFileSync(new URL(`./fixtures/dlopen-job/${name}`, import.meta.url), 'utf8')
+  // The flags of Chronolog's docs/WASI_DYNAMIC_LINKING.md: the main exports everything it links and
+  // imports the dl calls from the host; the library is cc -shared's side module.
+  const built = await sh('cd /mnt && cc -Oz main.c -o main.wasm -Wl,--export-all -Wl,--export-table -Wl,--growable-table ' +
+    '-Wl,--allow-undefined-file=chronolog-dl.syms -Wl,-u,aligned_alloc && cc -shared -Oz libprompt.c -o libprompt.so && echo built', {
+    files: { '/mnt/main.c': source('main.c'), '/mnt/libprompt.c': source('libprompt.c'), '/mnt/chronolog-dl.syms': source('chronolog-dl.syms') } })
+  assert.equal(built.exitCode, 0, built.stderr)
+  assert.equal(built.stdout, 'built\n')
+  const bytes = async path => new Uint8Array(Buffer.from((await sh(`base64 ${path}`)).stdout.replace(/\s+/gu, ''), 'base64'))
+  const main = await bytes('/mnt/main.wasm')
+  const lib = await bytes('/mnt/libprompt.so')
+  assert.equal(sideModuleInfo(lib, { name: 'libprompt.so' }).exceptions, null)
+  await runPromptJob(t, { main, lib })
 })
