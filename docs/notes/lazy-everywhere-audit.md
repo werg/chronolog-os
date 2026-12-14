@@ -91,8 +91,8 @@ prefetch and derivation rules.
 | `commons/page.mjs:147` | Each derive queries `source/commons` `{kind:'refs'}` only to set `hasSource`. The topic's program uses SQLite, so every visitor loads it | every visitor; `sqlite-cas.wasm` 1.33 MB | **done**: refs are queried once, on the first run that may write the source |
 | `commons/worker.mjs:6` (prefetch hints on) | The bound SQLite program starts a background SQLite prefetch. The procs job descriptors are fetched too (small, `links: false`) | every visitor; 1.33 MB | **done**: `prefetch: false`, as the Desktop has |
 | `commons/page.mjs:140-178`, `:492` | One live view re-derives everything on every change: the `os/commons` state, procs, homes, wall, `readdir /shared`, source refs, `.plan` and files. There is no `persistKey` and no `watchTopics` | every visitor, every change; results capped at 32 rows | fix now: split by section, show only the visible ones, `persistKey` |
-| `commons/page.mjs:768` | `setInterval(render, 30_000)` runs in background tabs | every visitor, cheap | fix now |
-| `commons/page.mjs:3-4` | Static imports of `os-bridge` and `sandbox-build`, used only by Build, Preview and Publish | every visitor, about 46 KB of source | fix now: dynamic import |
+| `commons/page.mjs:768` | `setInterval(render, 30_000)` runs in background tabs | every visitor, cheap | **done**: only while shown, and once on return |
+| `commons/page.mjs:3-4` | Static imports of `os-bridge` and `sandbox-build`, used only by Build, Preview and Publish | every visitor, about 46 KB of source | **done**: loaded on the first Build, Preview or Publish |
 | `commons/page.mjs:449` `session.simulate` | Runs the command locally to see whether it writes | the person acting | kept |
 
 ### Notes
@@ -111,7 +111,7 @@ prefetch and derivation rules.
 |---|---|---|---|
 | `project-hub/page.mjs:2036-2037`, `:222-245` | `refreshFeed()` runs at open and on every change. It reads `members()` and the whole `agentFeed` (all retained events, 256 per page), but renders it only on the chat route; elsewhere it feeds a badge | every viewer, every change; grows with chat history | upstream (U12): the agent pipe shares the hub topic, so a topic filter does not help, and the chat widget speaks new replies hands-free while hidden. Needs a tail query by cursor and a pausable view |
 | `project-hub/page.mjs:443-457`, `:1519-1545` | `/widgets` renders every widget, and each image calls `session.content.get` at once. External images have no `loading="lazy"`. `blobCache` is never revoked | viewer on that route; unbounded | **done**: images load near the screen (`whenNearScreen`) through the bounded media URL cache |
-| `shared/helpers/hub-tools.mjs:174-196` `mountAssetTree` | Downloads and hashes every file of a tool's tree before returning | actor opening a tool; unbounded | fix now: read files on first request |
+| `shared/helpers/hub-tools.mjs:174-196` `mountAssetTree` | Downloads and hashes every file of a tool's tree before returning | actor opening a tool; unbounded | later: the Service Worker serves the tree from memory, so it would have to pull each file on its first request. Only the person opening the tool pays |
 | `shared/helpers/hub-tools.mjs:247-249` | Tool code runs only on a replayed (verified) hub state | actor | kept (security) |
 | plans (`page.mjs:1048-1060`), machines (`:1204`), `deriveHubView` (bounded snapshot) | Load per route | — | lazy |
 
@@ -119,7 +119,7 @@ prefetch and derivation rules.
 
 | Where | What happens | Status |
 |---|---|---|
-| `session/page.mjs:196` → `shared/ui/chat-session.mjs:51` | Chat mounts at connect even with its tab hidden, and awaits `loadVoice()` (141 KB) | fix now: mount when the chat tab is shown, load voice on the mic button |
+| `session/page.mjs:196` → `shared/ui/chat-session.mjs:51` | Chat mounts at connect even with its tab hidden, and awaits `loadVoice()` (141 KB) | kept for now: the chat widget itself is in the voice module, and hands-free sessions speak replies while the chat is hidden. Revisit with U12 |
 | `shared/ui/chat-session.mjs:454-475`, `:511-517`; `session/page.mjs:143-157` | `members()` and the whole `agentFeed` on every change, whether or not the chat is shown | upstream (U12), as for Project Hub |
 | `session/page.mjs:64-81` | Every layout panel updates on every snapshot; a phone shows one tab | fix now (low) |
 
@@ -128,7 +128,7 @@ prefetch and derivation rules.
 | Where | What happens | Status |
 |---|---|---|
 | `home/dashboard.mjs:2863` | `directory` and `homeAccess` queries on every change, whatever tab is shown | fix now (low) |
-| `home/dashboard.mjs:8` | Static import of `@tendriller/core/source` (55 KB) for the Templates tab | fix now: dynamic import |
+| `home/dashboard.mjs:8` | Static import of `@tendriller/core/source` (55 KB) for the Templates tab | **done**: loaded with the Templates tab |
 | `home/dashboard.mjs:2655-2690` | Opening Templates walks the whole tree and reads every `template.json` | kept (on intent); an index would be better |
 | `home/dashboard.mjs:1074-1088`, `home/page.mjs:3-14` | Tabs and first-run load on demand | lazy |
 
@@ -137,10 +137,10 @@ prefetch and derivation rules.
 | Where | What happens | Status |
 |---|---|---|
 | `shared/helpers/page-worker.mjs:89` | QuickJS compiles when the Worker starts | kept: every fold needs it; 529 KB |
-| `shared/helpers/page-worker.mjs:110` | `createBuiltinRuntime` gets no `saveData`, and upstream's default checks only `connection.saveData`, not 2G | fix now: pass a data-saver check that includes 2G; upstream U11 |
+| `shared/helpers/page-worker.mjs:110` | `createBuiltinRuntime` gets no `saveData`, and upstream's default checks only `connection.saveData`, not 2G | **done** in Tendriller (`saveData: savesData`); upstream U11 still applies to other callers |
 | `shared/helpers/page-worker.mjs` | Every page joins the WebRTC mesh (`peers: { endpoint }`) | kept: peer-to-peer is the default transport |
 | `shared/helpers/private-app-loader.mjs:136` → core `session/private-publication.mjs:276` | `privatePub.open` reads the entry, `app.html`, the CSS and every file up to 512 KiB, with no total cap | **done**: the entry, HTML and CSS, then small files up to 2 MiB in all (`EAGER_TOTAL_BYTES`); the rest through `privatePub.readFile` |
-| `shared/helpers/local-sandbox.mjs:64-74` `sandbox.warm` | Opens a scratchpad branch and fetches up to 8 refs; no data-saver check | fix now: apply the prefetch rule |
+| `shared/helpers/local-sandbox.mjs:64-74` `sandbox.warm` | Opens a scratchpad branch and fetches up to 8 refs; no data-saver check | **done**: its only caller (Pi) warms on hover or focus, and now not under data saver |
 | `shared/index.mjs` (the `@tendriller/kit` root) | Re-exports `code-editor` (608 KB minified), `xterm-terminal` (365 KB), `page-worker`, `pkg-registry`, `wasm-builder` and `hub-tools`. Templates use subpaths, but on-sandbox builds and the SDK's `kit` entry load all of them | fix now: keep heavy helpers as subpaths only. DX8 has uncommitted edits in this file |
 | `shared/helpers/local-llm-server.mjs:240-307` | The model downloads on the first prompt | lazy |
 
@@ -153,18 +153,18 @@ Paths are under `templates/desktop/`.
 | D1 | `app-timeline.mjs:245` `check(branch, entry)` on restore, with peers' points arriving as `pending` (`domain.mjs:228-233`) | Restoring a shared GUI window runs `verifyAction` (`app-actions.mjs:160-221`): a hidden frame restores the parent and replays the step. For Chess that is a Stockfish search in every viewer's browser; puzzles and NetHack add a second frame | every viewer that shows the window; one to two app instances (Chess 2.7 MB, NetHack 4.6 MB) plus the computation | **done**: a restored point is `attested` unless the visitor acts or the policy picks it; Verify replays it |
 | D2 | `app-timeline.mjs:506-507` returns `false` when the frame is offscreen or the tab hidden, so `shared-gui.mjs:283` calls `restore()` | Every new point in a background tab destroys and remounts the frame and fetches the head checkpoint (up to 4 MiB), then D1 | everyone with the window on stage | **done**: `advance` answers `later` and the window looks again when shown, without a remount |
 | D3 | `page.mjs:1050-1058` | A window a peer opens goes on stage in every wide tab, which loads its app and checkpoint (Freedoom: a 14.8 MB WAD plus a 612 KB engine) | every visitor at desktop width | **done** (owner decision): it goes on stage as a summary (title, latest step, signer, seats) with Open. The app loads for its opener, a seated player, or a visitor who opens it (Open, its tab, a link) |
-| D4 | `page.mjs:1154`, `package-view.mjs:30-36` → `portable-apps.mjs:34,77-89` | Hidden package windows mount, and to fill a card they read the package (up to 1 MiB, in 24 KiB chunks), hash it and `WebAssembly.compile` it | every visitor, per package window | fix now: load on the card's toggle or on act |
-| D5 | `package-view.mjs:296-309` `loadImage` → `step-program.mjs:64-79` | Reads and hashes the head image at mount and on every point while hidden; it has no `visibility()` | every visitor; up to 64 KiB per point | fix now |
-| D6 | `page.mjs:553`, `process-views.mjs` (TUI, canvas, view) | Hidden terminal, TUI, canvas and view windows render on every snapshot (DOM and CPU, no fetch) | every visitor | fix now: mount on first show, skip updates while hidden |
+| D4 | `page.mjs:1154`, `package-view.mjs:30-36` → `portable-apps.mjs:34,77-89` | Hidden package windows mount, and to fill a card they read the package (up to 1 MiB, in 24 KiB chunks), hash it and `WebAssembly.compile` it | every visitor, per package window | **done**: the card loads when opened, or when the visitor acts |
+| D5 | `package-view.mjs:296-309` `loadImage` → `step-program.mjs:64-79` | Reads and hashes the head image at mount and on every point while hidden; it has no `visibility()` | every visitor; up to 64 KiB per point | **done**: the head frame is read when the window is shown |
+| D6 | `page.mjs:553`, `process-views.mjs` (TUI, canvas, view) | Hidden terminal, TUI, canvas and view windows render on every snapshot (DOM and CPU, no fetch) | every visitor | **done** in part: they mount on first show. Once mounted, a hidden one still takes updates, because its pending edits reconcile on them |
 | D7 | `page.mjs:1883` `warmLocalApp('fifteen')` | Idle-time fetch of `fifteen.json` (178 KB) and a hidden frame boot for 60 s, gated by `canWarm` | every visitor | **done**: nothing warms at start; launchers warm on hover or focus |
 | D8 | `index.html:1329` | The welcome art (`chronolog-os.webp`, 268 KB) loads with `fetchpriority="high"` inside a hidden dialog that returning visitors never see | every visitor | **done** |
-| D9 | `dock.mjs:40` (from `page.mjs:2034`) | Fetches `_tendril/forks` to put a count on a button | every visitor; small | fix now (low): on drawer open |
-| D10 | `simulation-view.mjs`, `shared-gui.mjs:247-264`, `:393` | A fixed-runtime app can mount while hidden, and a `visibility(false)` sent before the simulation exists is dropped, so it boots hidden and never parks. Nothing parks it when the tab is hidden | spectators; Freedoom 14.8 MB plus the engine | fix now (the gaps). That spectators run the engine is kept by design |
-| D11 | `simulation-view.mjs:516` | Rewind builds one replay per snapshot thumbnail (90 to 180) | the person acting | fix now: build thumbnails as they scroll into view |
+| D9 | `dock.mjs:40` (from `page.mjs:2034`) | Fetches `_tendril/forks` to put a count on a button | every visitor; small | kept: the button is on screen at desktop widths, and the answer is one small JSON |
+| D10 | `simulation-view.mjs`, `shared-gui.mjs:247-264`, `:393` | A fixed-runtime app can mount while hidden, and a `visibility(false)` sent before the simulation exists is dropped, so it boots hidden and never parks. Nothing parks it when the tab is hidden | spectators; Freedoom 14.8 MB plus the engine | **done**: a simulation mounted off stage starts parked, and a spectator parks in a background tab. Spectators running the engine while shown is kept by design |
+| D11 | `simulation-view.mjs:516` | Rewind builds one replay per snapshot thumbnail (90 to 180) | the person acting | **done** |
 | D12 | `app-timeline.mjs:129` | The author's own point is re-verified at once in one or two hidden frames; Chess repeats the search it just ran | the author | decide (verify policy) |
 | D13 | `verify-policy.mjs` | Nothing sets `data-verify` and `setVerifyMode` has no caller. The other Verify paths (`package-view.mjs:113,212`, `simulation-view.mjs:554`, chess `verifyRecent`) ignore the policy | — | **done**: replaced by the kit's `demand.mjs`, which reads the policy and sends Verify to the session |
-| D14 | `desktop-session.mjs:1-13` (DX8 is editing it) | Loads xterm, canvas, view, LLM, simulation, package and notebook code at boot, about 230 KB of source | every visitor | fix now (low): import per window kind |
-| D15 | `page.mjs:270` `wakeableHere({ shown })` | A writer that only shows someone else's process window runs its due continuations: here, visible means execute | writers who view | decide: wake on interacting or own (demand layer) |
+| D14 | `desktop-session.mjs:1-13` (DX8 is editing it) | Loads xterm, canvas, view, LLM, simulation, package and notebook code at boot, about 230 KB of source | every visitor | later: loaded after the page is interactive; splitting it needs the window mounts to become async, and DX8 is editing the file |
+| D15 | `page.mjs:270` `wakeableHere({ shown })` | A writer that only shows someone else's process window runs its due continuations: here, visible means execute | writers who view | waits for DX24: an `act` lease runs a step at once, and a shown one only after the grace for a late claim. A page-side grace would duplicate it |
 | D16 | `page.mjs:2064-2067` demo mode → `python report.py` | Arriving at an empty Desktop starts a CPython job | arrivals in demo mode | kept: the template opts in |
 | D17 | `page.mjs:2082` `osUpdateAvailable` | Administrators fetch `os-image.json` | admins; tiny | kept |
 | D18 | `page.mjs:298-312` `derive()` | Every change queries mail, journals (up to 16 × 64 rows), db, jobs, wm and procs | every visitor; bounded reads, no fetch | kept; could be gated per view later |
@@ -185,7 +185,7 @@ No pages read `packages/wasm-os-apps`, `packages/wasm-os-tools`, `packages/core`
 | `drive-read.mjs:16-21` `readDriveRange` | A range read of a file stored by reference fetches the whole blob. Callers include `registry.mjs:379` (a 258-byte ELF header), `http.mjs:340` (8 KiB), `preview.mjs:41` and `fork.mjs:94` | the person acting; up to 16 MiB per call | upstream (U14): the pinned kernel exports neither `statBlobDag` nor `openBlobDagSync`, and `content.get` fetches the whole closure |
 | `fork.mjs:11-53,127-130` `diff()` | Walks both VFS trees in full (`readdir` and `stat` on every entry) whenever the roots differ | the person acting; unbounded | fix now: one `tree` query per side. Later: a Prolly diff that skips shared subtrees (upstream) |
 | `converge.mjs:164-218` `copyDags` | Re-walks a package's whole closure even when the root is already local (deliberate, `:161`), on every apply and `resolveCoreLock` | the person acting or the CLI; thousands of nodes for the Python stdlib | fix now (minor): remember closures already verified, per CAS |
-| `jets.mjs:31-40,56-71` `programRoot` | At native session open, reads the shell and about 10 tools and runs `putBlobDag` into a throwaway store to learn their roots | native hosts, every open; about 14.5 MB (cached by mtime) | fix now: `computeBlobDagHash`, or a roots file written at build |
+| `jets.mjs:31-40,56-71` `programRoot` | At native session open, reads the shell and about 10 tools and runs `putBlobDag` into a throwaway store to learn their roots | native hosts, every open; about 14.5 MB (cached by mtime) | **done**: `computeBlobDagHash` (the file is still read and hashed, cached by mtime) |
 | `zk.mjs:82-84` `zkDeriveOptions` | Reads the 1.55 MB verifier at session open whenever proofs are configured | replicas that check proofs | upstream (U9): accept a loader |
 | `os-browser.mjs:433-451` (`ephemeral: 'auto'`), `notebook-kernel.mjs:321-334`, `http.mjs:320-325`, `vm/src/db.mjs:71-79` | `simulate`, then `submit` runs the step again | the person acting; twice the fuel | upstream (U9): let `submit` reuse the simulation's claim |
 | `packages/vm/src/machines.mjs:165` `bootMachine`, `:227` `runOnMachine` (`'deferred'`) | A trusting replica that folds a boot or run before the claim boots or runs Linux itself | every viewer; boot up to 200 G cycles, RAM up to 1 GiB | upstream (U4) |
