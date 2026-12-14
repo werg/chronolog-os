@@ -249,7 +249,7 @@ pylifecycle.c: install handlers without SA_ONSTACK where it does not exist
  /* This function must be async-signal-safe as it is called from child_exec()
   * after fork() or vfork().
   */
-@@ -958,6 +965,234 @@
+@@ -958,6 +965,241 @@
      _exit(255);
      return 0;  /* Dead code to avoid a potential compiler warning. */
  }
@@ -287,12 +287,15 @@ pylifecycle.c: install handlers without SA_ONSTACK where it does not exist
 +    _Py_write_noraise(errpipe_write, err_msg, strlen(err_msg));
 +}
 +
-+/* Is fd an open descriptor the child must not keep? Preopened directories
-+ * are the child's file system on WASI, so close_fds keeps them. */
++/* Does the child need a close action for fd? Not when fd is closed, or
++ * close-on-exec (the spawn closes it), or a preopened directory (the child's
++ * file system on WASI, which close_fds keeps). A second close of one
++ * descriptor fails the spawn with EBADF. */
 +static int
 +spawn_should_close(int fd)
 +{
-+    if (fcntl(fd, F_GETFD) == -1) {
++    int flags = fcntl(fd, F_GETFD);
++    if (flags == -1 || (flags & FD_CLOEXEC)) {
 +        return 0;
 +    }
 +#ifdef __wasi__
@@ -376,15 +379,18 @@ pylifecycle.c: install handlers without SA_ONSTACK where it does not exist
 +        saved_errno = rc;
 +        goto done;
 +    }
-+    /* The parent's pipe ends. */
-+    if (p2cwrite != -1 && !rc)
-+        rc = posix_spawn_file_actions_addclose(&actions, p2cwrite);
-+    if (c2pread != -1 && !rc)
-+        rc = posix_spawn_file_actions_addclose(&actions, c2pread);
-+    if (errread != -1 && !rc)
-+        rc = posix_spawn_file_actions_addclose(&actions, errread);
-+    if (errpipe_read != -1 && !rc)
-+        rc = posix_spawn_file_actions_addclose(&actions, errpipe_read);
++    /* The parent's pipe ends, each closed once. */
++    int parent_ends[4] = {p2cwrite, c2pread, errread, errpipe_read};
++    for (i = 0; i < 4 && !rc; i++) {
++        int fd = parent_ends[i];
++        int seen = 0;
++        for (int j = 0; j < i; j++) {
++            seen |= parent_ends[j] == fd;
++        }
++        if (!seen && spawn_should_close(fd)) {
++            rc = posix_spawn_file_actions_addclose(&actions, fd);
++        }
++    }
 +    for (i = 0; i < 3 && !rc; i++) {
 +        if (stdio[i] == i) {
 +            /* dup2() would be a no-op that leaves FD_CLOEXEC set. */
@@ -413,7 +419,8 @@ pylifecycle.c: install handlers without SA_ONSTACK where it does not exist
 +        for (i = 3; i < max_fd && !rc; i++) {
 +            if (_is_fd_in_sorted_fd_sequence(i, fds_to_keep, fds_to_keep_len)
 +                || i == stdio[0] || i == stdio[1] || i == stdio[2]
-+                || !spawn_should_close(i)) {
++                || i == p2cwrite || i == c2pread || i == errread
++                || i == errpipe_read || !spawn_should_close(i)) {
 +                continue;
 +            }
 +            rc = posix_spawn_file_actions_addclose(&actions, i);
@@ -484,7 +491,7 @@ pylifecycle.c: install handlers without SA_ONSTACK where it does not exist
  
  /*[clinic input]
  _posixsubprocess.fork_exec as subprocess_fork_exec
-@@ -1050,6 +1285,29 @@
+@@ -1050,6 +1292,29 @@
          return NULL;
      }
  
@@ -514,7 +521,7 @@ pylifecycle.c: install handlers without SA_ONSTACK where it does not exist
      if (close_fds && errpipe_write < 3) {  /* precondition */
          PyErr_SetString(PyExc_ValueError, "errpipe_write must be >= 3");
          return NULL;
-@@ -1221,8 +1479,10 @@
+@@ -1221,8 +1486,10 @@
          preexec_fn_args_tuple = PyTuple_New(0);
          if (!preexec_fn_args_tuple)
              goto cleanup;
@@ -525,7 +532,7 @@ pylifecycle.c: install handlers without SA_ONSTACK where it does not exist
      }
  
      /* NOTE: When old_sigmask is non-NULL, do_fork_exec() may use vfork(). */
-@@ -1283,8 +1543,10 @@
+@@ -1283,8 +1550,10 @@
      }
  #endif
  
