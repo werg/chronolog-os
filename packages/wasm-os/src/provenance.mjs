@@ -44,6 +44,10 @@ export function runProvenance(row) {
     principal: typeof row.principal === 'string' ? row.principal : null,
     atMs: Number.isSafeInteger(row.timeMs) ? row.timeMs : null,
     exitCode: Number.isInteger(row.result?.exitCode) ? row.result.exitCode : null,
+    // What the run read (`/mnt/…` path: what it found by content, null where nothing was), or how
+    // many paths when it read more than the OS keeps; null from a run that kept neither
+    reads: row.result?.reads && typeof row.result.reads === 'object' ? row.result.reads : null,
+    readsOver: Number.isSafeInteger(row.result?.readsOver) ? row.result.readsOver : null,
     ...(row.sudo !== undefined ? { sudo: row.sudo } : {}),
   }
 }
