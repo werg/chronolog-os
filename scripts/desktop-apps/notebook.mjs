@@ -63,6 +63,9 @@ body{display:flex;flex-direction:column}
 .compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:4px}.compare:empty{display:none}
 .compare>div{border:1px solid var(--line);border-radius:4px;padding:4px 8px;min-width:0}.compare h4{margin:2px 0 4px;font-size:12px;color:var(--muted)}
 .compare>button{grid-column:1/-1;justify-self:start;font:inherit;font-size:12px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:inherit}
+/* Phones (UX8a): one column, room for the on-screen keyboard and the home bar, and touch-sized controls */
+@media (max-width:600px){.cell{flex-direction:column;gap:2px}.prompt{flex:none;text-align:left;padding-top:0}#cells{padding:8px 6px calc(80px + env(safe-area-inset-bottom))}.compare{grid-template-columns:1fr}#toolbar .sep,#toolbar .gap{display:none}}
+@media (pointer:coarse){#toolbar button,#toolbar select,#banner button,.compare>button{min-height:40px;padding:6px 12px}.cm-content,select,input,textarea{font-size:16px}.cell-link{opacity:1}}
 `
 
 const markup = `<div id="toolbar" role="toolbar" aria-label="Notebook">
