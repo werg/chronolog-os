@@ -45,6 +45,26 @@ A Desktop is lazy by default: each browser pays for what its visitor looks at or
 
 The rule and the remaining exceptions are in [the lazy-everywhere audit](notes/lazy-everywhere-audit.md).
 
+### How you know a result
+
+Every result from someone else carries a badge that says how your browser knows it:
+
+| Badge | Meaning |
+| --- | --- |
+| **Signed by Ada · not checked** | Ada's device ran it and signed the result. Your browser shows it without running it. |
+| **Signed by Ada · checked in your browser** | Your browser ran the step again and got the same result. |
+| **Signed by Ada · proved (zk)** | A zero-knowledge proof of the result was checked in your browser, without running the step. |
+| **Ran in your browser** | You made it, or your browser ran the step itself instead of taking a signed result. |
+| **Waiting for a signed result** | Nobody has signed this step yet. Your browser runs it if you act on it. |
+| **Overturned** | Your browser ran the step and got a different result. It shows its own and reports the difference. |
+| **Ada's preview · not checked** | A small picture Ada signed of her window. It is not the result: open the window to see and check it. |
+
+Under a shared terminal, the strip shows the latest result's badge. **Who ran what** lists every kept command. Choose one to see the command, who ran it, when and how it ended. **Verify** runs it again in your browser and shows what it fetched while it runs, then whether the result matches. **Jump to that moment** links to the point in the page's history where the command ran (`#/?t=<fact id>`). The page never waits for a check: results show at once and their badges change when the evidence arrives.
+
+In **Files**, **Where from?** names the command or save that made the selected file, who ran it, when, and its badge. **History of this file** lists the kept commands that wrote it, newest first. The OS keeps each run's fact id and the drive paths it wrote, for its last 32 runs (`{ query: 'result', opId }`, `{ query: 'wrote', path }` on the OS topic, and `pathProvenance` / `fileHistory` in `@chronolog/wasm-os/provenance`). A file saved directly, for example from Files, shows its author and time without a command. Nothing is read until you ask.
+
+**What my browser did**, in the status bar, shows what this browser downloaded, how many programs it started, and how many steps it ran itself, trusted, checked or took from a proof, and the same for each open window, for example "You downloaded 1.2 MB; you trusted 14 signed steps and checked 1". It reads the counters only while it is open.
+
 ### Invite and links
 
 A shared window's **Invite** button copies a link to that window and shows it as a QR code to scan with a phone. Whoever opens the link lands in the window. The dialog says who can use it: on a page that lets anyone write, no account is needed; on a page for signed-in writers, others can watch until they sign in.
@@ -59,8 +79,12 @@ The Desktop follows these links when a page opens or when its address changes:
 | `#/scene/<id>` | A Welcome scene: `fork`, `freedoom`, `excalidraw`, `chess`, `life`, `terminal` or `rewind`. |
 | `#/fifteen=9.13.11` | A replay of those Fifteen moves in a private window. |
 | `#overview`, `#featured-apps`, `#chronolog-crdt` | That section of the Welcome window. |
+| `#/?t=<moment>` | The whole computer at that moment, read-only (see [Time travel](#time-travel)). |
+| `#/?w=<window>`, `#/?f=<path>` | That window, focused, or that file in Files. With `t=`, the window or file as it was at that moment. |
 
-A link keeps a confidential branch prefix such as `#~team/window/<id>`. After the Desktop follows a link it removes it from the address bar, so a reload does not open the window again. `?demo=replay` with or without a `#fifteen=` path, `?demo=history` and `?demo=1` still work.
+The parts of a `#/?` link combine, for example `#/?t=<moment>&w=<window>&f=/home/ada/project/notes.txt`. **Copy link** on a moment, on a window at a moment, or on a file in Files makes one; **Invite** gives a window's link. A visitor without an account can open it on a page that anyone can read. When a part cannot be shown, the Desktop shows the rest and says why in a sentence: the window was closed, the file is not there now, that moment is not in this device's history yet, or this page cannot show it.
+
+A link keeps a confidential branch prefix such as `#~team/window/<id>`. After the Desktop follows a `#/window/` or `#/app/` link it removes it from the address bar, so a reload does not open the window again. A moment link stays in the address while the moment is shown, so a reload shows it again, and goes when you choose **Back to now**. `?demo=replay` with or without a `#fifteen=` path, `?demo=history` and `?demo=1` still work.
 
 ### Live drafts
 
@@ -86,7 +110,29 @@ The status bar says how this page is connected, from what the session reports: "
 
 Offline, keep working: your changes are saved on this device. When the network is back they go out, and the Desktop says "Synced 3 changes". A linked person may get them sooner, directly. **Pause host sync** stops syncing with the host only; direct links stay open. To cut everything, turn off the device's network.
 
-The light and dark switch in **Settings** follows system appearance until you choose. It styles the desktop, app controls and Fifteen display. Dungeon colors and game palettes keep their meaning.
+### Keyboard, screen readers and appearance
+
+Everything on the Desktop works from the keyboard. **Alt+Shift+/** (⌥⇧/ on a Mac) lists the shortcuts that work right now, including those of the focused window:
+
+| Keys | Does |
+| --- | --- |
+| Ctrl+K (⌘K) | Search apps, windows and files |
+| Alt+Shift+A | Open or close the Apps menu; type to filter, Enter opens the first match |
+| Alt+1 … Alt+9 | Go to that window in the taskbar |
+| Alt+Shift+↓ / ↑ | Next or previous window |
+| Alt+Shift+← / → | Move the window to the left or right pane |
+| Alt+Shift+− / = | Make the left pane narrower or wider (or focus the divider and use the arrow keys, Home, End, Enter) |
+| Alt+Shift+M | Maximize or restore |
+| Alt+Shift+H | Minimize: the window leaves the screen and keeps its taskbar button |
+| Alt+Shift+W | Close the window, if you may |
+| Alt+Shift+T | Go to the taskbar; the way out of a terminal, where Tab completes |
+| Escape | Close the menu, palette or dialog |
+
+The keys name physical keys, so they work on any keyboard layout and with Option on a Mac. The Desktop takes them before the focused window, so a terminal program does not see Alt+Shift plus these keys. In the taskbar, the arrow keys move between window buttons. The first Tab on the page offers **Skip to windows** and **Skip to taskbar**. Apps add their own keys through `desktop-keys.mjs`, and a key can have only one owner.
+
+For screen readers, each window is a region named after its title and whether it is private or shared. A terminal reads new output aloud line by line, and a burst of output is read as its first ten lines and a count. A Notebook cell is named by its kind, number and run state ("Code cell 2, run 4"), and its outputs are a labelled group. Status messages and toasts are read politely, and error toasts are read at once.
+
+**Settings → Theme** matches the system until you choose Light or Dark. It styles the desktop, app controls and Fifteen display, and dungeon colors and game palettes keep their meaning. **Settings → Motion** follows the system's reduced-motion setting, or always reduces or always allows the window animations. A system request for more contrast gives darker text, stronger borders and solid panels. Windows Contrast themes (forced colors) keep window borders, the focused window and title-bar icons visible. **Settings → Sounds** is off until you turn it on. Its three quiet sounds mark a window you open, a notification and an error, and play only after you have clicked or typed on the page. All three settings are kept in this browser. [Accessibility notes](notes/accessibility.md) list what is covered and the known gaps.
 
 ## Apps
 
@@ -96,6 +142,14 @@ The light and dark switch in **Settings** follows system appearance until you ch
 
 Every Desktop has the commands converted from nixpkgs under `/pkg`, among them `nano`, `less`, `lua`, `sqlite3`, `bc`, `gawk`, `sed`, `diff` and `xz`. Programs that use the terminal run in it as foreground jobs. Type `nano notes.txt` or `sqlite3`: the program takes over the window, your keys go to it, and the prompt returns with its exit status when it ends. **Back to shell** leaves it running, and `fg` returns to it. In a shared terminal everyone sees the same screen, every batch of keys is one operation of the shared process, and the process window's history can rewind it or fork it while it waits for input. `less`, `lua` and `gawk` use Wasm exceptions, which processes cannot suspend yet, so they run as ordinary commands: they read a finite input. `python` runs a script or `-c` code as an ordinary command until the resident CPython process lands.
 
+#### Compile in the browser
+
+With the image's Clang, `cc hello.c -o hello && ./hello` compiles, links and runs C in the terminal (also `gcc`, `clang`, and `c++`, `g++`, `clang++` for C++). The terminal asks for colour (`CLICOLOR_FORCE=1`), so Clang's and wasm-ld's diagnostics are coloured; `NO_COLOR` turns colour off. When a build fails, `cc` adds one plain hint per known mistake after the diagnostics. It covers a header that is not there, a function used before its header is included (`add #include <stdio.h> at the top of the file: it declares printf.`), no `main`, a symbol that nothing linked defines, a missing library and a missing input file. An error with no known cause gets no hint. After a successful compile the terminal adds a note: `✓ Compiled in your browser in 2.4 s`, then the sha256 of each output file, read back from the drive. The time is how long you waited in this browser from pressing Enter. The browser that submits a command runs it, so the note appears only in that browser. The OS's runs keep no clock of their own. Code that does not embed the build time (`__DATE__`, `__TIME__`) builds to the same bytes from the same source, flags and image, so two people can compare the hashes.
+
+`pip install` builds a source distribution in the OS when the image has everything a build needs. These are the dynamic CPython that loads extension modules, its C headers (`/pkg/python3/include/python3.13`), processes, and `cc`. pip's build isolation installs setuptools and wheel offline from the image's wheelhouse. The build backend runs as a child of the pip job. setuptools compiles with `cc` and links a side module with `cc -shared`. The wheel is tagged `cp313-cp313-wasi_0_0_0_wasm32` and installs into `/mnt/shared/.venv` like any other. Wheels still come first. When pip built a wheel, the terminal notes `✓ Built mmh3 from source in this OS` with the wheel's sha256 as pip printed it. Without one of those pieces pip installs wheels only, and a source-only project fails with a message that names the missing piece. A build's requirements must be in the wheelhouse: a child process cannot wait for the owner to approve a download. Projects built with meson-python or another backend that needs native tools beyond `cc` do not build yet.
+
+`sudo <command>` asks the people present to let you run one command as root. On the Desktop only members (people the page owner let in) may ask or vote, and a request needs at least two yes votes, yours included. Guests, signed in or not, get `sudo:voter_not_allowed`. Anyone can open the public demo without an account, so one person with many tabs could otherwise vote root through alone.
+
 ### Notebook
 
 **Notebook** opens a Jupyter-style notebook whose cells run in a CPython kernel process of the Desktop. The notebook document is shared like any window. Each run is a signed operation of the kernel process, so a peer shows the recorded outputs without running the cell again.
@@ -103,7 +157,7 @@ Every Desktop has the commands converted from nixpkgs under `/pkg`, among them `
 - **Plots.** A matplotlib figure that is still open when a cell ends is drawn as a PNG under the cell. This works once the image ships matplotlib. Until then, `import matplotlib` fails with a line that says it is not installed and that `%pip install matplotlib` says why it cannot be installed. A plot over 8 KB is written to the shared drive as `/shared/.notebook-outputs/<sha256>.png`, and the notebook keeps only a reference to that file. Opening a notebook therefore reads only its text. Each plot is read when it scrolls into view, and it is shown only if the file matches its sha256. **Export .ipynb** puts the plots back into the file.
 - **`%pip install`.** While the cell runs, it shows each download as pip makes it: "Waiting for the owner's browser to fetch numpy-….whl · 2 wheels, 3.1 MB so far". Each request goes through the owner's approval and the owner's browser, and its response is recorded with a receipt. When the cell ends it says what happened: "Installed tinyhello-1.0. Downloaded 1 wheel (3 KB) through the owner's browser.", or "Already installed".
 - **Who ran a cell.** Under each run cell: "Ran by Ana · 14/12/2026, 09:30", with a badge. A run made in this window says so. For any other run, the badge shows what the Desktop could check of its signed operation, and "Not checked here" until it can say more.
-- **As of 5 min ago.** This runs the selected cell on a fork of the kernel. The fork starts from the last kernel state between cells at least five minutes old. The fork runs in a window of its own, and its output is shown next to the present output. The present kernel and the notebook are left as they are. If the kernel kept no state from that long ago, the panel gives the time of the earliest state it kept.
+- **As of 5 min ago.** This runs the selected cell on a fork of the kernel. The fork starts from the last kernel state between cells at least five minutes old. The fork runs in a window of its own, and its output is shown next to the present output. The present kernel and the notebook are left as they are. If the kernel kept no state from that long ago, the panel gives the time of the earliest state it kept. The fork is a real process in the Desktop's log, and it ends (SIGKILL) when you close the comparison, compare the cell again or close the window. Opening the comparison again forks again. A comparison left running by a closed tab or a crash ends the next time this device opens the notebook: it is found among this device's own forks in the comparison's namespace, as the process tree recorded them.
 - **Publish page.** This downloads one HTML file with the cells, their recorded outputs and the plots, plus who ran each cell and when, and when it was published. The page loads nothing and runs nothing; its policy is `default-src 'none'`. It is a snapshot to share as it stands. The live notebook stays in the Desktop's log.
 
 ### Puzzles and Fifteen
@@ -222,6 +276,24 @@ Check the published part counts in `gui-catalog.mjs` after rebuilding. A changed
 ## Boundaries and history
 
 Chronolog process windows have retained step history and checkpoint forks. GUI applications share their declared checkpoint state and actions. Their DOM, JavaScript runtime, GPU resources and event timing remain local to each renderer.
+
+### Time travel
+
+**History**, in the taskbar, opens one timeline for the whole computer: every accepted change to its files, windows, processes and journals is a moment, with who made it and when ("Ran rm -rf ~/project · Ada · 14.02"). Drag the slider, or press Alt+Shift+[ and Alt+Shift+] to step, and the Desktop shows the computer at that moment. Nothing runs again: the moment is read from the page's log. The moments load when History opens, and a moment's files and windows load when you stop on it.
+
+While a moment is shown, a banner says so and the Desktop under it does not take input. Nothing you do there writes to the present. Every shared write is refused with `VIEWING_PAST`, except due process wake-ups and the clock of a shared game others are playing. **Back to now** (or Escape) returns. The address holds the moment's link while it is shown.
+
+From a moment:
+
+- **Files then** lists the drive as it was. Choose a file to read its start. **Restore this file** or **Restore this folder** writes it back to the present in one operation. If something at that path changed since then, the Desktop asks: **Keep both** puts the earlier version beside the newer one as `name (restored 14.02).ext`, **Replace** writes over it. A restore never overwrites a change made after it was planned; it fails instead and you try again. Two people restoring the same moment write it once.
+- **Windows then** shows each window at that moment: its last saved point, a process's step and screen, or that it opened later.
+- **Compare with now** lists the files added, changed and gone since then, the windows opened, closed or moved on, and the processes that changed. Each row opens either side.
+- **Fork from here** opens a copy of the whole computer as it was at that moment, on this page and with its own link. Anyone who may write here can do it, without an account. Signed-in visitors can then choose **Make it a separate page**.
+- **Copy link** copies the moment's link (`#/?t=<moment>`).
+
+The page's Chronolog must read the past (`readViewAt`) for **Files then**, **Restore**, **Compare** and **Fork from here**. Until it does, the timeline still lists every moment and each window shows what it kept of it. **Files then** says "Files at this moment need a newer Chronolog".
+
+`@chronolog/wasm-os/timeline` holds the same operations for programs: `machineMoments`, `openPast`, `planRestore`, `restoreFromPast` and `diffMachines`.
 
 ### What each window can restore
 

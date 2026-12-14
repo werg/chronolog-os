@@ -134,9 +134,9 @@ export async function buildChess(tendriller, files) {
 <script>(${installDesktopBridge})()</script>
 <body>${sprite('cm-chessboard-sprite', pieces)}${sprite('cm-chessboard-markers', markers)}
 <main>
-  <section class="board-wrap"><div id="board"></div></section>
+  <section class="board-wrap" aria-label="Board"><div id="board" aria-hidden="true"></div><p id="board-text" class="sr-only"></p></section>
   <aside>
-    <header><h1>Chess</h1><output id="status" role="status"></output></header>
+    <header><h1>Chess</h1><output id="status" role="status"></output><p id="last-move" class="sr-only" role="status"></p></header>
     <div id="prompt" class="prompt"><strong></strong><span></span>
       <em>One position, two futures: Fork this window from its title bar, then play a different line in each copy.</em></div>
     <div class="players">
@@ -144,6 +144,7 @@ export async function buildChess(tendriller, files) {
       <label><span class="dot black"></span>Black <select id="black-player"><option value="human">Human</option><option value="engine">Stockfish</option></select></label>
       <label>Strength <select id="nodes"><option value="20000">Quick · 20,000 nodes</option><option value="100000">Standard · 100,000 nodes</option><option value="400000">Deep · 400,000 nodes</option></select></label>
     </div>
+    <label class="move-entry">Your move <input id="move-entry" autocomplete="off" spellcheck="false" placeholder="e4, Nf3, O-O" aria-describedby="status"></label>
     <div class="actions">
       <button id="engine-move" class="primary" type="button">Engine move</button>
       <select id="new-game" aria-label="New game"><option value="">New game…</option></select>
@@ -183,7 +184,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,320px);height
 .thinking #board{filter:saturate(.85)}
 aside{display:flex;flex-direction:column;gap:10px;padding:14px 14px 10px 4px;min-height:0}
 header{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}h1{font-size:17px;margin:0}
-#status{color:var(--muted);font-weight:600}#status.notice{color:#b5562c}
+#status{color:var(--muted);font-weight:600}.move-entry{display:flex;align-items:center;gap:.5rem;font-weight:600}.move-entry input{flex:1;min-width:0;font:inherit;padding:.3rem .5rem}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}#status.notice{color:#b5562c}
 .prompt{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:8px 10px;display:grid;gap:3px}
 .prompt em{color:var(--muted);font-size:12.5px}
 .players{display:grid;gap:6px}.players label{display:flex;align-items:center;gap:8px}

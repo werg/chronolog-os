@@ -44,6 +44,9 @@ const network = (title, next = RETRY) => t('network', title, next)
 const internal = title => t('internal', title, BUG)
 
 /** Codes a person can meet, each with plain words and a next step. */
+// The in-OS pip builds a C extension from its source when the image has cc (DX19, c4f3190).
+const BUILD_HERE = 'Use a built-in wheel (pip list), or run pip install <name> in a terminal: pip builds a C extension from its source when the image has the C compiler.'
+
 export const ERROR_MESSAGES = Object.freeze({
   // Limits (Chronolog's metering, the WASI runner, the process tree, the notebook kernel)
   'wasi:fuel_exhausted': time,
@@ -116,9 +119,9 @@ export const ERROR_MESSAGES = Object.freeze({
   WASM_MODULE_REJECTED: denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   'wasi:module_rejected': denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   'vm:module_rejected': denied('This program uses something the OS cannot run safely, so it was not started.', 'Use another program.'),
-  PYPI_NATIVE_EXTENSION: denied('This Python package needs compiled code that is not built for this OS.', 'Look for it in the built-in wheels (pip list), or use a pure-Python alternative.'),
-  PYPI_NOT_PURE: denied('This Python package is not pure Python, so pip cannot install it here.', 'Use a pure-Python alternative.'),
-  PYPI_PURE_WHEEL_MISSING: missing('No pure-Python version of this package is published.', 'Use a pure-Python alternative.'),
+  PYPI_NATIVE_EXTENSION: denied('This Python package has compiled code built for another system, not for this OS.', BUILD_HERE),
+  PYPI_NOT_PURE: denied('This Python package is not pure Python, so it cannot be added this way.', BUILD_HERE),
+  PYPI_PURE_WHEEL_MISSING: missing('No pure-Python version of this package is published.', BUILD_HERE),
 
   // Not found
   'os:unknown_command': missing('There is no such command.', 'Type help to see the commands.'),
@@ -248,6 +251,8 @@ export const ERROR_MESSAGES = Object.freeze({
   'kernel:no_reply': unavailable('The Python kernel did not answer.', 'Restart the kernel.'),
   'kernel:start': unavailable('The Python kernel did not start.', 'Restart the kernel.'),
   'kernel:fork': unavailable('The notebook could not be copied.', RETRY),
+  'kernel:end': unavailable("This comparison's kernel could not be ended. It keeps waiting without using anything, and the notebook ends it when you close the window or open the notebook again.",
+    'Close the notebook to try again.'),
   'kernel:stale': conflict('Someone else ran a cell first.', 'Look at the new result, then run yours again.'),
   'kernel:refused': denied('The notebook refused this run.'),
   'kernel:kernel_refused': invalid('The Python kernel refused this request.', 'Restart the kernel.'),

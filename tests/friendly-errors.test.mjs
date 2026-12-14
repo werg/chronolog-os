@@ -23,6 +23,7 @@ const NOT_CODES = new Set([
   'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_IDENTITY', 'CHRONOLOG_JET_MODULES', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_PACKAGES',
   'CHRONOLOG_PRINCIPAL', 'CHRONOLOG_WASI_PROVER', 'CHRONOLOG_JS_MODULES', 'CHRONOLOG_KERNEL_IPYTHON',
   'PIP_DISABLE_PIP_VERSION_CHECK', 'PIP_NO_CACHE_DIR', 'PIP_ONLY_BINARY', 'PIP_PROGRESS_BAR', 'SUDO_UID', 'SUDO_USER', 'NO_COLOR', 'PIP_FIND_LINKS',
+  'PIP_PREFER_BINARY', 'SOURCE_DATE_EPOCH',
   'DEFAULT_SETTLEMENT', 'OWNER_SETTLEMENT', 'RESULTS_KEPT', 'WASM_CONTINUATION_SIGNAL_EXPORT', 'ERR_MODULE_NOT_FOUND',
   'chronolog:crypto', 'chronolog:derive', 'chronolog:prolly', 'chronolog:pages', 'chronolog:blob', 'chronolog:sqlite',
   'chronolog:cas', 'chronolog:machine', 'chronolog:wasm', 'chronolog:presence', 'chronolog:evidence', 'chronolog:visibility',
