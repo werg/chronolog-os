@@ -211,4 +211,7 @@ in lib.genAttrs targets lazy // {
   # CPython with statically linked extension modules (python/default.nix): autoport.python.ext.<attr>,
   # autoport.python.image.<name>. Its identity is python.recipe, separate from overlaySha256.
   python = import ./python { inherit native; };
+  # The OS's C/C++ toolchain (clang/default.nix): autoport.clang.tree for build-clang-image.mjs,
+  # autoport.clang.llvm (Clang + LLD from source, the heavy part), autoport.clang.sysroot.
+  clang = import ./clang { inherit native; };
 }
