@@ -41,7 +41,9 @@
     "test:rust": "node scripts/test-rust.mjs",
     "verify:inventory": "node scripts/verification-inventory.mjs",
     "verify": "npm run verify:inventory && npm run chronolog:check && npm run check:wasm-apps && node scripts/check-wasm-os-package.mjs && npm run test:models && npm run test:portable && npm run test:chaos && npm run test:mutations",
-    "verify:upstream": "node scripts/verify-upstream.mjs"
+    "verify:upstream": "node scripts/verify-upstream.mjs",
+    "bench:os": "node scripts/bench-os.mjs",
+    "bench:os:check": "node scripts/bench-os.mjs --check default"
   },
   "dependencies": {
     "@chronolog/authority": "file:vendor/chronolog/chronolog-authority-0.2.1-g6c2c20f4.tgz",

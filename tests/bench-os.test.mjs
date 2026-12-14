@@ -14,6 +14,7 @@ const run = () => ({
   'riscv-loop-jit': { wallMs: 115, cycles: 50_000_000, mips: 434, snapshotSha256: 'ab', jitStats: { insns: 50_077_423 } },
   'riscv-loop-machine-exit-jit': { variant: 'machine-exit', wallMs: 50, cycles: 50_000_000, mips: 1000, snapshotSha256: 'ef', jitStats: { insns: 49_843_000 } },
   'riscv-loop-machine-jit': { variant: 'machine', wallMs: 300, cycles: 50_000_000, mips: 160, snapshotSha256: '01', jitStats: { insns: 0 } },
+  'vm-create-image': { wallMs: 900, boots: 0, firstCommandMs: 400 },
 })
 
 test('budgets made from a run pass on it and fail on the nearest regression', () => {
@@ -32,6 +33,11 @@ test('budgets made from a run pass on it and fail on the nearest regression', ()
     'shell-echo.counters.finalityWaits: 1 != 0',
     'shell-echo.counters.perf.vm.reduce: 4 > max 3',
   ])
+
+  // A machine made from a booted image that boots again fails, however fast
+  const booted = run()
+  booted['vm-create-image'].boots = 1
+  assert.deepEqual(checkBudgets(budgets, booted), ['vm-create-image.boots: 1 != 0'])
 
   const broken = run()
   broken['riscv-loop-jit'].jitStats.insns = 0

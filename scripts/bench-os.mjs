@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // What a Chronolog OS user waits for, measured: OS creation (cold and warm), the first shell
 // answer, shell round trips, a package install, a window (proc-tree process) open and keystroke,
-// RISC-V hot loops per engine and, with --vm, a Linux boot to its ready line per engine.
+// RISC-V hot loops per engine and, with --vm, a Linux boot to its ready line per engine and a
+// machine made twice (booted, then from the booted image).
 //
-//   node scripts/bench-os.mjs [--scenarios os,riscv-loop] [--engines wasm,interp,jit] [--vm]
+//   node scripts/bench-os.mjs [--scenarios os,riscv-loop] [--engines wasm,interp,jit] [--vm] [--jets]
 //        [--loops sv39,machine,machine-exit,bare] [--rounds 9] [--output bench.json] [--check default|file] [--update-budgets default|file]
 //        [--profile-dir dir]
 //
@@ -521,6 +522,55 @@ export async function vmBootGroup({ engine }) {
   }
 }
 
+/**
+ * `createMachine` twice in one session, as a page makes its machines: the first boots Linux in the
+ * `boot` derivation, the second has the same boot key and starts from the first's image (`image`
+ * command, no boot). Counts the boot derivations each runs; the second must run none.
+ */
+export async function vmCreateGroup() {
+  const [{ LogApplicationSession, LogService, createLog, createLogIdentity, notaryPolicy }, { MemoryBytesStore }, { QuickJsSandbox, seedStandardModules },
+    machines, { osBuiltins }] = await Promise.all([
+    import('@chronolog/peer-session'), import('@chronolog/records'), import('@chronolog/materializer'),
+    import('../packages/vm/src/machines.mjs'), import('../packages/vm/src/db.mjs'),
+  ])
+  const sandbox = new QuickJsSandbox({ builtins: osBuiltins() })
+  const counter = { boots: 0 }
+  const counted = new Proxy(sandbox, {
+    get(target, key) {
+      if (key === 'invoke') return input => { if (input.method === 'derive' && input.payload?.inputs?.boot) counter.boots++; return target.invoke(input) }
+      const v = target[key]
+      return typeof v === 'function' ? v.bind(target) : v
+    },
+  })
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const identity = createLogIdentity({ accountId: 'bench' })
+  const neverAnchors = notaryPolicy(createLogIdentity().publicKeyHex, { slackMs: 120_000, intervalMs: 10_000 })
+  const genesis = await createLog(host, { settlement: neverAnchors, creator: identity, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'vm/a', 'vm/b'] }] })
+  const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0, sandbox: counted, derive: { policy: { mode: 'execute' }, attest: true } })
+  try {
+    await app.sync()
+    const std = await seedStandardModules(app.cas)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { allowPublicWrite: true } })).ok, true)
+    await app.sync()
+    const results = {}
+    for (const [name, result, expected] of [['a', 'vm-create-boot', 'boot'], ['b', 'vm-create-image', 'image']]) {
+      const before = counter.boots
+      const t = performance.now()
+      const made = await bounded(machines.createMachine(app, { name }), 'createMachine ' + name, 600_000)
+      results[result] = { wallMs: round2(performance.now() - t), boots: counter.boots - before }
+      assert.equal(made.bootedFrom, expected)
+    }
+    const t = performance.now()
+    const r = await bounded(machines.runOnMachine(app, { name: 'b', cmd: 'echo warm', accountName: 'bench' }), 'first command on the reused image')
+    assert.equal(r.result?.stdout, 'warm\n', JSON.stringify(r))
+    results['vm-create-image'].firstCommandMs = round2(performance.now() - t)
+    return results
+  } finally {
+    await app.close()
+    sandbox.dispose()
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Parent: fresh processes, environment, budgets
 // ---------------------------------------------------------------------------------------------
@@ -607,6 +657,8 @@ export function makeBudgets(results) {
       for (const s of ['store', 'hostStore']) if (typeof r.counters[s]?.putBytes === 'number') b.counters[s] = { putBytes: { max: headroom(r.counters[s].putBytes) } }
     }
     if (typeof r.procsStateBytes === 'number') b.procsStateBytes = { max: headroom(r.procsStateBytes) }
+    // A machine made from a booted image boots nothing
+    if (typeof r.boots === 'number') b.boots = { equal: r.boots }
     if (name.startsWith('riscv-loop-')) {
       b.cycles = { equal: r.cycles }
       b.snapshotSha256 = { equal: r.snapshotSha256 }
@@ -631,6 +683,7 @@ async function main() {
     engines: { type: 'string', default: 'wasm,interp,jit' },
     loops: { type: 'string', default: Object.keys(HOT_LOOPS).join(',') },
     vm: { type: 'boolean', default: false },
+    jets: { type: 'boolean', default: false },
     rounds: { type: 'string', default: '9' },
     cycles: { type: 'string', default: String(HOT_LOOP_CYCLES) },
     output: { type: 'string' },
@@ -640,11 +693,12 @@ async function main() {
     help: { type: 'boolean' },
   } })
   if (values.help) {
-    console.log('node scripts/bench-os.mjs [--scenarios os,riscv-loop] [--engines wasm,interp,jit] [--vm] [--loops sv39,machine,machine-exit,bare] [--rounds 9] [--cycles N] [--output f.json] [--check default|file] [--update-budgets default|file] [--profile-dir dir]')
+    console.log('node scripts/bench-os.mjs [--scenarios os,riscv-loop] [--engines wasm,interp,jit] [--vm] [--jets] [--loops sv39,machine,machine-exit,bare] [--rounds 9] [--cycles N] [--output f.json] [--check default|file] [--update-budgets default|file] [--profile-dir dir]')
     return
   }
   const groups = values.scenarios.split(',').filter(Boolean)
   if (values.vm && !groups.includes('vm-boot')) groups.push('vm-boot')
+  if (values.vm && !groups.includes('vm-create')) groups.push('vm-create')
   const engines = values.engines.split(',').filter(Boolean)
   for (const e of engines) assert.ok(Object.hasOwn(ENGINES, e), `unknown engine ${e} (wasm|interp|jit)`)
   const loops = values.loops.split(',').filter(Boolean)
@@ -653,7 +707,12 @@ async function main() {
   const results = {}
   for (const group of groups) {
     if (group === 'os') {
-      Object.assign(results, runChild('os', ['--rounds', values.rounds], values['profile-dir'] ? { BENCH_PROFILE_DIR: resolve(values['profile-dir']) } : {}).result)
+      // Canonical Wasm unless --jets: the counters are then the same wherever the native jets are built
+      const jets = values.jets ? {} : { CHRONOLOG_JETS: '0' }
+      Object.assign(results, runChild('os', ['--rounds', values.rounds], { ...jets, ...(values['profile-dir'] ? { BENCH_PROFILE_DIR: resolve(values['profile-dir']) } : {}) }).result)
+    } else if (group === 'vm-create') {
+      // This process's image index only: the first machine always boots
+      Object.assign(results, runChild('vm-create', [], { CHRONOLOG_VM_IMAGE_INDEX: '0' }).result)
     } else if (group === 'riscv-loop' || group === 'vm-boot') {
       // One process per loop variant and engine, so JIT statistics are per variant
       const runs = group === 'vm-boot' ? [{ args: [], jitRequired: true, kinds: ['vm-boot', 'vm-command'] }]
@@ -720,6 +779,7 @@ async function childMain() {
   if (values.child === 'os') result = await osGroup({ rounds: Number(values.rounds) })
   else if (values.child === 'riscv-loop') result = await riscvLoopGroup({ engine: values.engine, cycles: Number(values.cycles), variant: values.loop })
   else if (values.child === 'vm-boot') result = await vmBootGroup({ engine: values.engine })
+  else if (values.child === 'vm-create') result = await vmCreateGroup()
   else throw new Error('unknown child ' + values.child)
   process.stdout.write(JSON.stringify(result) + '\n')
 }

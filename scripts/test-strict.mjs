@@ -13,6 +13,11 @@ export async function checkTests(paths, { testNamePatterns, cwd = process.cwd(),
   const failures = []
   let summary
   const serial = [...groups.linux, ...groups.specialty].map(f => resolve(cwd, f))
+  // Native jets are on by default (packages/wasm-os/src/jets.mjs). Evidence outside the jet group
+  // comes from the canonical engines, whatever this machine has built; the jet group checks the jets.
+  const jetFiles = groups.jet.map(f => resolve(cwd, f))
+  const priorJets = process.env.CHRONOLOG_JETS
+  if (priorJets === undefined && !files.some(f => jetFiles.includes(f))) process.env.CHRONOLOG_JETS = '0'
   const stream = run({ files, concurrency: files.some(f => serial.includes(f)) ? 1 : 2, testNamePatterns })
   for await (const { type, data } of stream) {
     if (!quiet && (type === 'test:stdout' || type === 'test:stderr')) process.stderr.write(data.message)
@@ -33,6 +38,7 @@ export async function checkTests(paths, { testNamePatterns, cwd = process.cwd(),
   const empty = files.filter(file => !seen.has(file))
   if (!quiet && empty.length) console.error('No passing tests in', ...empty)
   if (!quiet) console.log('Test totals', JSON.stringify(summary.counts))
+  if (priorJets === undefined) delete process.env.CHRONOLOG_JETS
   return { failures, empty, summary, ok: summary.success && !failures.length && !empty.length }
 }
 

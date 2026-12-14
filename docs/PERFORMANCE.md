@@ -7,6 +7,7 @@ node scripts/bench-os.mjs --output bench.json                 # OS flows + RISC-
 node scripts/bench-os.mjs --vm --check default                # also boot Linux; compare with the budgets
 node scripts/bench-os.mjs --scenarios os --profile-dir prof   # one .cpuprofile per OS scenario
 node scripts/bench-os.mjs --vm --update-budgets default       # rewrite scripts/bench-os-budgets.json
+npm run bench:os:check                                        # what CI runs: OS flows and hot loops against the budgets
 ```
 
 Each group runs in a new process. Pin it to one core on a hybrid CPU, for example `taskset -c 2`. The report records the Node version, commit, load average and free memory at the start and end. A run with a one-minute load above half the CPU count has `heavyLoad: true`. Do not quote its wall times as quiet-machine numbers.
@@ -27,6 +28,7 @@ Each group runs in a new process. Pin it to one core on a hybrid CPU, for exampl
 | `riscv-loop-machine-exit-<engine>` | An M-mode ALU loop that stores and loads in a cold block every 256 iterations. The JIT compiles the loop, and the cold block runs in the interpreter. |
 | `riscv-loop-bare-<engine>` | The Sv39 loop in S-mode with paging off. The JIT leaves its code at every load or store. |
 | `vm-boot-<engine>`, `vm-command-<engine>` (`--vm`) | Alpine boot to `CHRONOLOG_ALPINE_READY` in the `vm/<name>` boot derivation, then one shell command with a drive write on the booted image. |
+| `vm-create-boot`, `vm-create-image` (`--vm`) | `createMachine` twice in one session with the default engines. The first boots (`boots` 1). The second has the same boot key and starts from the first's image with an `image` command (`boots` 0, budget `equal`). `firstCommandMs` is its first command. |
 
 The engines are `wasm` (the canonical `reactor.wasm`), `interp` (the native jet with `CHRONOLOG_NO_JIT`) and `jit` (the native jet with Cranelift). Every engine must reach the same device snapshot or RAM root. The JIT reports its compiled instructions (`jitStats.insns`). A JIT run of a loop that the JIT must retire (`sv39`, `machine-exit`, `bare`), or of a Linux boot, that retires 0 instructions is marked `jitBroken` and fails `--check`. `--loops` selects loop variants. Each variant and engine runs in its own process, so JIT statistics are per variant.
 
@@ -41,7 +43,7 @@ Each OS result carries per-operation counters:
 
 The log's notary key is held by nobody, so nothing becomes final. A flow that waited for finality would time out after two minutes. A call to `finalized()` from a flow increments `finalityWaits`, and its budget is 0.
 
-`scripts/bench-os-budgets.json` holds the budgets. Fuel and machine states must match exactly. Other counters may grow by up to 10 %. Wall-time ceilings are three times a measurement under load, so they catch only gross regressions. Rewrite the budgets with `--update-budgets` after an intended change, and explain the change in the commit. `--update-budgets` replaces the budgets of the scenarios it ran and keeps the others. `--check` fails on a result that has no budget, and on a missing budgets file: an unchecked result is no evidence.
+`scripts/bench-os-budgets.json` holds the budgets, generated on main with `--vm --update-budgets default`. CI runs `npm run bench:os:check` (`--check default`, without `--vm`) in its own `bench-os` job of the [engine workflow](../.github/workflows/sandbox-and-replay.yml), so a failure elsewhere never skips it. The `os` group runs on canonical Wasm (`CHRONOLOG_JETS=0`) unless `--jets` is given, so its counters are the same on a machine with or without the native jets built. Fuel and machine states must match exactly. Other counters may grow by up to 10 %. Wall-time ceilings are three times a measurement under load, so they catch only gross regressions. Rewrite the budgets with `--update-budgets` after an intended change, and explain the change in the commit. `--update-budgets` replaces the budgets of the scenarios it ran and keeps the others. `--check` fails on a result that has no budget, and on a missing budgets file: an unchecked result is no evidence.
 
 ## Results
 

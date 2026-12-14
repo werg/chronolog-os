@@ -92,6 +92,32 @@ test('runOnOs auto simulates and submits a mutating command with one Wasm execut
   assert.equal(await readFile(app, '/preview'), null)
 })
 
+test('runOnOs by default runs a mutating command once, and a claims-only replica runs it zero times', async t => {
+  const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] })
+  const { app, creator } = fixture
+  const created = await createOs(app, { name: 'dev' })
+  await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
+  const executions = countShellExecutions(t)
+  // The default path: ephemeral 'auto' simulates, finds a drive write, and queues a deferred intent
+  // at the simulation's author time, whose fold reuses the simulated run (submitAuthorTime)
+  const result = await runOnOs(app, { name: 'dev', operationId: 'default-write', cmd: 'echo default > /mnt/default' })
+  assert.equal(result.modified, true)
+  assert.equal(result.result?.exitCode, 0, result.result?.stderr ?? result.code)
+  assert.equal(executions(), 1, 'the default path runs a mutating command once')
+  await app.session.publishAttestations()
+  await app.sync()
+  assert.equal(executions(), 1, 'publishing the claim runs nothing')
+  assert.equal((await commandClaims(app, 'default-write')).length, 0, 'the deferred claim is its own fact')
+
+  const reader = await openPeer(t, fixture, createLogIdentity(),
+    { policy: { mode: 'claims-only', trustedSigners: new Set([Buffer.from(creator.publicKey).toString('hex')]), threshold: 1 } })
+  await reader.session.fetchContent([created.descriptor.slice('cas:sha256-'.length)], undefined, { links: false })
+  await reader.sync()
+  assert.equal(reader.session.interruptedFolds.size, 0, JSON.stringify([...reader.session.interruptedFolds.values()].map(e => e.message)))
+  assert.equal((await readFile(reader, '/default'))?.text, 'default\n')
+  assert.equal(executions(), 1, 'a claims-only replica runs nothing')
+})
+
 test('selective user reads preserve an unchanged derivation and invalidate a lookup when that user joins', async t => {
   const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] })
   const { app, creator, genesis } = fixture
