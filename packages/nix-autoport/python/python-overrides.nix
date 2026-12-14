@@ -17,4 +17,10 @@
       substituteInPlace numpy/meson.build --replace-fail 'py.full_path()' "'python'"
     '';
   };
+
+  pandas = {
+    # The build python cannot import the target's numpy; its headers come from the numpy wheel.
+    patches = [ ./patches/pandas-numpy-include.patch ];
+    mesonProperties = { numpy-include-dir = "@DEPS_SITE@/numpy/_core/include"; };
+  };
 }

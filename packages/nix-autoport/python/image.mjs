@@ -11,6 +11,11 @@
 // The link line is CPython's own (from its sysconfigdata), with config.c regenerated and the
 // extension objects and the C++ runtime added. `--entry` replaces python.o (main) with another
 // object, e.g. a reactor entry; `--ldflag` adds linker arguments for it.
+//
+// `--dynamic` links the interpreter that wheels' side modules load into (wheel.mjs), with no
+// extension objects: it exports every symbol, its table grows, and it holds all of libpython, libc,
+// libsetjmp, the C++ runtime with exceptions, compiler-rt and libchronolog-posix, whatever it uses
+// itself, because a side module imports what it needs from it. python3.exports lists the names.
 // Zero npm dependencies: Nix runs it with plain Node 24.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -83,8 +88,45 @@ function linkVars(cpython) {
 }
 const words = s => s.split(/\s+/u).filter(Boolean)
 
-export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, ldflags = [], optimize = false }) {
+/** The static libraries a dynamic interpreter exports whole (see `exportNames`). */
+export function exportedArchives(sdk, posixLibDir) {
+  const sysroot = join(sdk, 'share', 'wasi-sysroot', 'lib', 'wasm32-wasip1')
+  return [
+    ...['libc.a', 'libsetjmp.a', 'libwasi-emulated-signal.a', 'libwasi-emulated-process-clocks.a',
+      'libwasi-emulated-mman.a'].map(a => join(sysroot, a)),
+    ...['libc++.a', 'libc++abi.a', 'libunwind.a'].map(a => join(sysroot, 'eh', a)),
+    join(sdk, 'lib', 'clang', CLANG_MAJOR, 'lib', 'wasm32-unknown-wasip1', 'libclang_rt.builtins.a'),
+    join(posixLibDir, 'libchronolog-posix.a'),
+  ]
+}
+const CLANG_MAJOR = '23'
+
+/**
+ * The names to pull into a dynamic interpreter (`-u`), from `llvm-nm -A --defined-only -g` lines of
+ * the exported archives. libchronolog-posix replaces some wasi-libc members (dup, fcntl, fstat,
+ * ioctl, pipe, the emulated signal): a member that defines a name the replacement library defines
+ * is left out whole, so no name is defined twice. wasi-libc's Preview 1 import shims, which
+ * libchronolog-posix interposes, are not pulled either.
+ */
+export function exportNames(nmLines, replacementArchive) {
+  const defs = []
+  for (const line of nmLines) {
+    const m = /^(.*\.a):([^:]+): (?:[0-9a-f]+ )?[A-Za-z] (\S+)$/u.exec(line.trim())
+    if (m) defs.push({ archive: m[1], member: `${m[1]}:${m[2]}`, symbol: m[3] })
+  }
+  const replaced = new Set(defs.filter(d => d.archive === replacementArchive).map(d => d.symbol))
+  const dropped = new Set(defs.filter(d => d.archive !== replacementArchive && replaced.has(d.symbol)).map(d => d.member))
+  const names = new Set()
+  for (const d of defs) {
+    if (dropped.has(d.member) || d.symbol.startsWith('__imported_wasi_')) continue
+    names.add(d.symbol)
+  }
+  return { names: [...names].sort(), dropped: [...dropped].sort() }
+}
+
+export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, ldflags = [], optimize = false, dynamic = false }) {
   mkdirSync(work, { recursive: true })
+  if (dynamic && exts.length) throw new Error('IMAGE_DYNAMIC_EXTS: a dynamic interpreter loads extensions from wheels')
   const pyexts = exts.map(dir => ({ dir, ...JSON.parse(readFileSync(join(dir, 'pyext.json'), 'utf8')) }))
   const modules = pyexts.flatMap(p => p.modules.map(m => ({ ...m, object: join(p.dir, m.object), package: p.pname })))
   const configDir = join(cpython, CONFIG)
@@ -97,8 +139,21 @@ export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, 
 
   const v = linkVars(cpython)
   const wasm = join(work, 'python.wasm')
+  let exported = null
+  if (dynamic) {
+    const posixLibDir = words(v.LIBS).filter(w => w.startsWith('-L')).map(w => w.slice(2))
+      .find(d => existsSync(join(d, 'libchronolog-posix.a')))
+    if (posixLibDir === undefined) throw new Error('IMAGE_NO_POSIX_LIB')
+    const archives = exportedArchives(sdk, posixLibDir)
+    const nm = archives.flatMap(a => execFileSync(join(sdk, 'bin', 'llvm-nm'), ['-A', '--defined-only', '-g', a],
+      { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n'))
+    exported = exportNames(nm, archives.at(-1))
+    writeFileSync(join(work, 'exports.rsp'), exported.names.map(n => `-u ${n}`).join('\n') + '\n')
+  }
   const args = ['-fwasm-exceptions', ...words(v.PY_CORE_LDFLAGS), ...words(v.LINKFORSHARED), ...ldflags, '-o', wasm,
-    entry ?? join(configDir, 'python.o'), join(work, 'config.o'), ...modules.map(m => m.object), libpython,
+    entry ?? join(configDir, 'python.o'), join(work, 'config.o'), ...modules.map(m => m.object),
+    ...(dynamic ? ['-Wl,--whole-archive', libpython, '-Wl,--no-whole-archive', `-Wl,@${join(work, 'exports.rsp')}`,
+      '-Wl,--export-all', '-Wl,--growable-table', '-Wl,--export-table'] : [libpython]),
     ...words(v.LIBS), ...words(v.MODLIBS), ...words(v.SYSLIBS),
     '-lunwind', '-lsetjmp', '-lwasi-emulated-mman', '-lwasi-emulated-signal',
     '-lwasi-emulated-process-clocks', '-lc-printscan-long-double', '-Wl,--export=raise', '-Wl,--strip-debug']
@@ -116,6 +171,16 @@ export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, 
   const wasmBytes = readFileSync(wasm)
   const exceptions = hasTagSection(wasmBytes) ? 'wasm-eh-v1' : null
   if (expected && !exceptions) throw new Error('IMAGE_EXCEPTIONS_EXPECTED')
+  let exportCount = null
+  if (dynamic) {
+    const names = WebAssembly.Module.exports(new WebAssembly.Module(wasmBytes)).map(e => e.name).sort()
+    const have = new Set(names)
+    const missing = exported.names.filter(n => !have.has(n))
+    if (missing.length) throw new Error(`IMAGE_NOT_EXPORTED:${missing.slice(0, 20).join(',')}`)
+    mkdirSync(out, { recursive: true })
+    writeFileSync(join(out, 'python3.exports'), names.join('\n') + '\n')
+    exportCount = names.length
+  }
 
   mkdirSync(join(out, 'bin'), { recursive: true })
   writeFileSync(join(out, 'bin', 'python3.wasm'), wasmBytes)
@@ -145,6 +210,7 @@ export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, 
   for (const f of walk(lib)) if (!f.dir) { files++; bytes += statSync(join(lib, f.rel)).size }
   const manifest = {
     format: IMAGE_FORMAT, name, python: v.VERSION, prefix: GUEST_PREFIX, exceptions,
+    linking: dynamic ? { mode: 'dynamic', exports: exportCount, droppedMembers: exported.dropped } : { mode: 'static' },
     wasm: { bytes: wasmBytes.length, sha256: sha256(wasmBytes), optimized: optimize, entry: entry ? 'custom' : 'python.o' },
     lib: { files, bytes },
     packages: pyexts.map(p => ({ attr: p.attr, pname: p.pname, version: p.version, modules: p.modules.length,
@@ -160,7 +226,8 @@ export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, 
 if (import.meta.main) {
   const { values } = parseArgs({ options: { cpython: { type: 'string' }, sdk: { type: 'string' }, ext: { type: 'string', multiple: true, default: [] },
     out: { type: 'string' }, work: { type: 'string' }, name: { type: 'string' }, entry: { type: 'string' },
-    ldflag: { type: 'string', multiple: true, default: [] }, optimize: { type: 'boolean', default: false } } })
+    ldflag: { type: 'string', multiple: true, default: [] }, optimize: { type: 'boolean', default: false },
+    dynamic: { type: 'boolean', default: false } } })
   const m = buildImage({ ...values, exts: values.ext, ldflags: values.ldflag })
   process.stdout.write(`python image ${m.name}: ${m.modules.length} extension modules, python3.wasm ${(m.wasm.bytes / 2 ** 20).toFixed(1)} MiB, ` +
     `lib ${m.lib.files} files ${(m.lib.bytes / 2 ** 20).toFixed(1)} MiB, exceptions ${m.exceptions ?? 'none'}, ${m.compileErrors.length} compile errors\n`)

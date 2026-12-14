@@ -5,6 +5,8 @@
 // tests/nix-autoport-fixtures/pyext-mod.o is `wasm-ld -r` of a C++ "module" (PyInit_mod, a weak
 // inline function that throws std::runtime_error, a catch) and a static archive with `helper`,
 // built with wasi-sdk 34: clang++ -O0 -fwasm-exceptions -mllvm -wasm-use-legacy-eh=false.
+// tests/nix-autoport-fixtures/pyext-side.so is a side module from pyext-cc in side mode: a C
+// extension `spam` (PyInit_spam, setjmp/longjmp, long double arithmetic) linked -shared.
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,7 +15,8 @@ import test from 'node:test'
 import { FLAGS, definedGlobals, exceptionProfile, initSymbol, localizeExtension, readLinking, rewriteObject, symbols } from '../packages/nix-autoport/python/pyext-object.mjs'
 import { expandResponseFiles, linkPlan } from '../packages/nix-autoport/python/pyext-link.mjs'
 import { collect, extensionModule } from '../packages/nix-autoport/python/collect.mjs'
-import { inittab } from '../packages/nix-autoport/python/image.mjs'
+import { exportNames, inittab } from '../packages/nix-autoport/python/image.mjs'
+import { missingExports, sideModuleInfo, wheelName } from '../packages/nix-autoport/python/wheel.mjs'
 
 const fixture = new Uint8Array(readFileSync(new URL('./nix-autoport-fixtures/pyext-mod.o', import.meta.url)))
 const defined = bytes => symbols(bytes).filter(s => !(s.flags & FLAGS.undefined) && s.name)
@@ -116,4 +119,58 @@ test('the inittab lists every module once, sorted, before the upstream entries',
   assert.ok(out.indexOf('    {"numpy.a", PyInit_a},\n    {"numpy.b", PyInit_b},\n/* -- ADDMODULE MARKER 2') > 0)
   assert.throws(() => inittab(configC, [{ name: 'x', symbol: 'A' }, { name: 'x', symbol: 'B' }]), /IMAGE_DUPLICATE_MODULE:x/)
   assert.throws(() => inittab('no markers', []), /IMAGE_CONFIG_MARKERS/)
+})
+
+const sideFixture = new Uint8Array(readFileSync(new URL('./nix-autoport-fixtures/pyext-side.so', import.meta.url)))
+
+/** A minimal module with a dylink.0 section and one function import. */
+function sideModuleImporting(module, name) {
+  const str = t => [t.length, ...Buffer.from(t)]
+  const section = (id, body) => [id, body.length, ...body]
+  const dylink = [...str('dylink.0'), 1, 4, 0, 0, 0, 0]
+  const types = [1, 0x60, 0, 0]
+  const imports = [1, ...str(module), ...str(name), 0, 0]
+  return new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...section(0, dylink), ...section(1, types), ...section(2, imports)])
+}
+
+test('a side module states what it imports from the interpreter, and its exception profile', () => {
+  const info = sideModuleInfo(sideFixture, { name: 'spam', init: 'PyInit_spam' })
+  assert.equal(info.exceptions, 'wasm-eh-v1', 'setjmp imports the __c_longjmp tag')
+  for (const n of ['PyLong_FromLong', 'PyModule_Create2', '__c_longjmp', '__wasm_setjmp', '__multf3']) assert.ok(info.needs.includes(n), n)
+  for (const n of ['memory', '__indirect_function_table', '__stack_pointer', '__memory_base']) assert.ok(!info.needs.includes(n), n)
+  assert.deepEqual(missingExports({ needs: info.needs }, new Set(info.needs)), [])
+  assert.deepEqual(missingExports({ needs: info.needs }, new Set(info.needs.filter(n => n !== '__multf3'))), ['__multf3'])
+})
+
+test('a side module is refused without dylink.0, with a WASI import, or without its init function', () => {
+  assert.throws(() => sideModuleInfo(fixture, { name: 'mod' }), /WHEEL_NOT_SIDE_MODULE:mod/u)
+  assert.throws(() => sideModuleInfo(sideModuleImporting('wasi_snapshot_preview1', 'fd_write'), { name: 'x' }),
+    /WHEEL_FOREIGN_IMPORT:x:wasi_snapshot_preview1.fd_write/u)
+  assert.deepEqual(sideModuleInfo(sideModuleImporting('env', 'PyLong_FromLong')).needs, ['PyLong_FromLong'])
+  assert.throws(() => sideModuleInfo(sideFixture, { name: 'spam', init: 'PyInit_eggs' }), /WHEEL_NO_INIT:spam:PyInit_eggs/u)
+})
+
+test('wheel file names give name, version and the guest tag', () => {
+  assert.deepEqual(wheelName('/x/numpy-2.5.4-cp313-cp313-wasi_0_0_0_wasm32.whl'),
+    { name: 'numpy', version: '2.5.4', tag: 'cp313-cp313-wasi_0_0_0_wasm32' })
+  assert.deepEqual(wheelName('six-1.17.0-1-py2.py3-none-any.whl'), { name: 'six', version: '1.17.0', tag: 'py2.py3-none-any' })
+  assert.throws(() => wheelName('numpy-2.5.4.tar.gz'), /WHEEL_NAME/u)
+})
+
+test('a dynamic interpreter exports whole archives except members its posix library replaces', () => {
+  const lines = [
+    '/sdk/libc.a:dup.c.obj: 00000001 T dup',
+    '/sdk/libc.a:dup.c.obj: 00000002 T dup3',
+    '/sdk/libc.a:strlen.c.obj: 00000001 T strlen',
+    '/sdk/libc.a:__wasilibc_real.c.obj: 00000001 T __imported_wasi_snapshot_preview1_fd_read',
+    '/sdk/libc.a:__wasilibc_real.c.obj: 00000002 T __wasi_fd_read',
+    '/sdk/eh/libc++abi.a:cxa_exception.cpp.o: 00000001 T __cxa_throw',
+    '/sdk/libclang_rt.builtins.a:multf3.c.obj: 00000001 W __multf3',
+    '/posix/libchronolog-posix.a:process.o: 00000001 T dup',
+    '/posix/libchronolog-posix.a:process.o: 00000002 T pipe',
+    '/sdk/libc.a:__cabi_realloc_wrapper.S.obj: no symbols',
+  ]
+  const { names, dropped } = exportNames(lines, '/posix/libchronolog-posix.a')
+  assert.deepEqual(dropped, ['/sdk/libc.a:dup.c.obj'])
+  assert.deepEqual(names, ['__cxa_throw', '__multf3', '__wasi_fd_read', 'dup', 'pipe', 'strlen'])
 })

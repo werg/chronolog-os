@@ -2,15 +2,20 @@
 # SPDX-License-Identifier: MIT
 # The C/C++ compiler a Python package build sees (meson's cross file, setuptools' CC/LDSHARED).
 # Compiles and links with wasi-sdk for wasm32-wasip1 with Wasm exception handling (C++ exceptions
-# and setjmp/longjmp over exnref, the OS `wasm-eh-v1` profile) and without position-independent
-# code. A `-shared` link -- an extension module -- becomes one relocatable object instead (see
-# pyext-link.mjs); the interpreter image links those objects statically, as there is no dlopen.
+# and setjmp/longjmp over exnref, the OS `wasm-eh-v1` profile). An extension module (`-shared`):
+#   static (@side@ = 0): no position-independent code, and the link becomes one relocatable object
+#     (pyext-link.mjs) that an interpreter image links in;
+#   side (@side@ = 1): position-independent code, and the link is a side module (dylink.0) for the
+#     interpreter's dlopen. It links no library of its own: libc, libc++, libsetjmp and the Python
+#     C API are imports that the dynamic interpreter exports (image.mjs --dynamic).
 # libchronolog-posix's headers come ahead of wasi-libc's, as for the interpreter (cpython.nix).
 # @driver@ is clang or clang++.
 set -u
+side=@side@
 flags=(-fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -mllvm -wasm-enable-sjlj
   -isystem @posix@/include -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_MMAN
   "-ffile-prefix-map=${NIX_BUILD_TOP:-/build}=/build")
+[ $side = 1 ] && flags+=(-fPIC)
 args=()
 compile=0
 shared=0
@@ -26,6 +31,10 @@ for a in "$@"; do
     *) args+=("$a") ;;
   esac
 done
+if [ $compile = 0 ] && [ $shared = 1 ] && [ $side = 1 ]; then
+  exec @sdk@/bin/@driver@ "${flags[@]}" "${args[@]}" -shared -nostdlib -Wl,--no-entry \
+    -Wl,--unresolved-symbols=import-dynamic -Wl,--strip-debug
+fi
 if [ $compile = 0 ] && [ $shared = 1 ]; then
   # An extension module link. Sources on the line are compiled first by this wrapper ("$0").
   exec @node@ @link@ @sdk@ "$0" "$@"

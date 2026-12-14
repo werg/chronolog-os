@@ -1,14 +1,24 @@
 # SPDX-License-Identifier: MIT
-# The scientific Python stack for Chronolog OS: one CPython for wasm32-wasip1, with C, C++ and
-# Cython extension modules linked in statically (the runtime has no dlopen).
+# The scientific Python stack for Chronolog OS: one CPython for wasm32-wasip1. Packages ship as
+# wheels whose extension modules are side modules for the dynamic interpreter's dlopen; the static
+# image, with extension modules linked in as built-in modules, stays as a test vehicle.
 #
 #   python.cpython          CPython 3.13 from nixpkgs' source, no extension modules (cpython.nix)
 #   python.ext.<attr>       `python-extension`: python313Packages.<attr> built by its own backend into
 #                           extension objects and a pure-Python tree (ext.nix, collect.mjs)
 #   python.image.<name>     `python-image`: the interpreter linked with a set of extensions, and its
 #                           lib tree (image.mjs)
-#   python.mkImage          { name, exts, entry ? null, ldflags ? [], optimize ? false } -> image;
-#                           `entry` replaces python.o (main), e.g. with a reactor entry object
+#   python.wheel.<attr>     the same package as a wheel tagged cp313-cp313-wasi_0_0_0_wasm32 with
+#                           side-module extensions and wheel.json (ext.nix wheel = true, wheel.mjs)
+#   python.wheelhouse       every wheel pip installs offline on the guest: the platform wheels and
+#                           the pure wheels they need (nixpkgs' dist outputs), a flat --find-links
+#                           directory with a PEP 503 simple/ index and wheelhouse.json
+#                           (wheelhouse.py); each platform wheel's imports are checked against
+#                           what image.dynamic exports (wheel.mjs check)
+#   python.image.dynamic    the interpreter side modules load into: exports libpython, libc, the
+#                           C++ runtime and libchronolog-posix whole; python3.exports lists them
+#   python.mkImage          { name, exts, entry ? null, ldflags ? [], optimize ? false, dynamic ? false }
+#                           -> image; `entry` replaces python.o (main), e.g. with a reactor entry object
 #   python.recipe           what an output's identity covers
 { native }:
 let
@@ -27,12 +37,35 @@ let
   exts = {
     numpy = extFor "numpy" [ ];
   };
+  wheelFor = attr: deps: mkExt { inherit attr deps; choices = choices.${attr} or { }; wheel = true; };
+  wheels = {
+    numpy = wheelFor "numpy" [ ];
+    pandas = wheelFor "pandas" [ wheels.numpy ];
+  };
+  # Pure-Python wheels the platform wheels require, as nixpkgs built them (tag py3-none-any;
+  # wheelhouse.py refuses any other). tzdata: WASI has no system time zone database, and zoneinfo
+  # (pandas' time zones) falls back to it.
+  pureWheels = map (a: native.python313Packages.${a}.dist) [ "python-dateutil" "six" "tzdata" ];
+
+  wheelhouse = native.runCommand "chronolog-python-wheelhouse" {
+    nativeBuildInputs = [ buildPython native.nodejs_24 ];
+    passthru = { inherit wheels pureWheels; interpreter = images.dynamic; };
+  } ''
+    node ${tools.scripts}/wheel.mjs check --exports ${images.dynamic}/python3.exports \
+      ${lib.concatMapStringsSep " " (w: "${w}/wheel.json") (lib.attrValues wheels)}
+    python3 -I ${./wheelhouse.py} --out $out ${lib.concatStringsSep " " (lib.attrValues wheels ++ pureWheels)}
+  '';
 
   recipeFiles = lib.filesystem.listFilesRecursive ./.;
   recipeSha256 = builtins.hashString "sha256" (lib.concatMapStrings (f:
     "${lib.removePrefix (toString ./.) (toString f)}:${builtins.hashFile "sha256" f}\n") recipeFiles);
 
-  mkImage = { name, exts, entry ? null, ldflags ? [ ], optimize ? false }:
+  images = {
+    base = mkImage { name = "base"; exts = [ ]; };
+    numpy = mkImage { name = "numpy"; exts = [ exts.numpy ]; };
+    dynamic = mkImage { name = "dynamic"; exts = [ ]; dynamic = true; };
+  };
+  mkImage = { name, exts, entry ? null, ldflags ? [ ], optimize ? false, dynamic ? false }:
     native.runCommand "chronolog-python-image-${name}" {
       nativeBuildInputs = [ buildPython native.nodejs_24 ] ++ lib.optional optimize native.binaryen;
       passthru = { inherit exts cpython; };
@@ -41,15 +74,13 @@ let
         --name ${lib.escapeShellArg name} ${lib.concatMapStringsSep " " (e: "--ext ${e}") exts} \
         ${lib.optionalString (entry != null) "--entry ${entry}"} \
         ${lib.concatMapStringsSep " " (f: "--ldflag ${lib.escapeShellArg f}") ldflags} \
-        ${lib.optionalString optimize "--optimize"}
+        ${lib.optionalString optimize "--optimize"} ${lib.optionalString dynamic "--dynamic"}
     '';
 in {
-  inherit sdk cpython buildPython mkImage;
+  inherit sdk cpython buildPython mkImage wheelhouse;
   inherit (tools) toolchain zlib posix;
   ext = exts;
-  image = {
-    base = mkImage { name = "base"; exts = [ ]; };
-    numpy = mkImage { name = "numpy"; exts = [ exts.numpy ]; };
-  };
+  wheel = wheels;
+  image = images;
   recipe = { format = "chronolog-python-recipe/v1"; inherit recipeSha256; sdk = sdk.version; python = cpython.version; };
 }
