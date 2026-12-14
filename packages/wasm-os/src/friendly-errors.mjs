@@ -248,6 +248,8 @@ export const ERROR_MESSAGES = Object.freeze({
   'kernel:no_reply': unavailable('The Python kernel did not answer.', 'Restart the kernel.'),
   'kernel:start': unavailable('The Python kernel did not start.', 'Restart the kernel.'),
   'kernel:fork': unavailable('The notebook could not be copied.', RETRY),
+  'kernel:end': unavailable("This comparison's kernel could not be ended. It keeps waiting without using anything, and the notebook ends it when you close the window or open the notebook again.",
+    'Close the notebook to try again.'),
   'kernel:stale': conflict('Someone else ran a cell first.', 'Look at the new result, then run yours again.'),
   'kernel:refused': denied('The notebook refused this run.'),
   'kernel:kernel_refused': invalid('The Python kernel refused this request.', 'Restart the kernel.'),
