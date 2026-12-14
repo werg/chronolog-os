@@ -31,6 +31,15 @@ the spawn applies in the same fact) are covered by
 mutations. A job that takes Ctrl-C through its own `raise` adds none: the
 signal is the same queued inbox entry, taken by the guest inside the input-wait
 transition that resumes it, so only the guest's output differs.
+An OS image upgrade (`upgradeOs`) adds no model state either. It is an
+authority `bind` of `os/<name>` (and of the process tree, to grant the new job
+builds), which Chronolog authorizes and folds before the facts that follow; no
+OS or process-tree transition changes. A process keeps the descriptor it was
+spawned with, which stays granted, and its next input takes the existing
+input-wait transition. The rules that are the OS's own (old job builds stay
+granted, an OS already on the image is not bound again, a device without the
+bind right is refused) are covered by [the upgrade test](../../tests/os-upgrade.test.mjs)
+and its mutations.
 
 For the two direct comparisons, [observations.mjs](observations.mjs) supplies
 the TLC configuration with the actual result for every input tuple. The model

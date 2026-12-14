@@ -25,6 +25,10 @@
 //! `run` whose command line names one, as a word, runs with that descriptor (the same image with
 //! that memory) and at least that fuel ceiling; any other run keeps the OS's own.
 //!
+//! The image (this reducer, its descriptors, job builds and program limits) is the binding's, not
+//! the state's: an upgrade binds the topic again (`upgradeOs` in os.mjs, the log's `bind` right),
+//! which keeps the state, so no command here changes what a run may derive.
+//!
 //! Root by consensus: with `config.sudo` naming the sudo vote topic, a `run` whose fact ends with
 //! `<sudo> execute {id}` runs as root (`USER=root`, `UID=0`, `HOME=/root`) when that request
 //! passed, belongs to the signer, is unused and names this run's exact argv and cwd. A root run
@@ -33,6 +37,7 @@
 //!
 //! Queries:
 //! - `null` / `{ query: 'state' }` — topic summary
+//! - `{ query: 'image' }` — the digest of the image the binding runs (`config.image`), or null
 //! - `{ query: 'result', operationId }` — settled result for one invocation
 //! - `{ query: 'describe' }` — unified `chronolog-tool/v1` descriptor for humans and agents
 
@@ -515,6 +520,10 @@ export default {
       const names = new Set([...Object.keys(isObject(ctx?.config?.jobs) ? ctx.config.jobs : {}),
         ...Object.entries(state.packages ?? {}).filter(([, p]) => typeof p?.job === 'string').map(([n]) => n)])
       return [...names].filter(n => jobOf(state, ctx?.config, n) !== null).sort()
+    }
+    if (q?.query === 'image') {
+      // The digest of the image this OS runs (`upgradeOs` in os.mjs); null before images had one.
+      return typeof ctx?.config?.image === 'string' ? ctx.config.image : null
     }
     if (q?.query === 'accountCount') {
       return { count: Object.keys(state.accounts).length }
