@@ -449,6 +449,12 @@ const sites = [
     ['!Object.hasOwn(programs, name) || Object.hasOwn(state.packages ?? {}, name)) continue', '!Object.hasOwn(programs, name)) continue',
       'an installed package of the same name gets no extra limits'],
   ]],
+  ['tests/provenance.test.mjs', 'a file written by a command resolves to that command, its author and time, on every replica', osTopic, [
+    ["      if (typeof q.opId === 'string') return state.results.find(r => r.opId === q.opId) ?? null", "      if (typeof q.opId === 'string') return state.results.find(r => r.operationId === q.opId) ?? null",
+      'the fact id finds the same run'],
+    ["      return state.results.filter(r => Array.isArray(r.wrote) && r.wrote.includes(q.path)).reverse()", "      return state.results.filter(r => Array.isArray(r.wrote)).reverse()",
+      "a file's history lists only the runs that wrote it"],
+  ]],
   ['tests/os-upgrade.test.mjs', 'an OS bound with an old image is upgraded in place: old processes keep running, new spawns get the new jobs', 'packages/wasm-os/src/os.mjs', [
     ['derive: { ...tree.config?.derive, descriptors: [...granted, ...missing] } } })', 'derive: { ...tree.config?.derive, descriptors: missing } } })',
       'the process tree keeps the old job build'],
@@ -490,5 +496,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 181,
+  expected: 183,
 })

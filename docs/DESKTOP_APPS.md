@@ -45,6 +45,26 @@ A Desktop is lazy by default: each browser pays for what its visitor looks at or
 
 The rule and the remaining exceptions are in [the lazy-everywhere audit](notes/lazy-everywhere-audit.md).
 
+### How you know a result
+
+Every result from someone else carries a badge that says how your browser knows it:
+
+| Badge | Meaning |
+| --- | --- |
+| **Signed by Ada · not checked** | Ada's device ran it and signed the result. Your browser shows it without running it. |
+| **Signed by Ada · checked in your browser** | Your browser ran the step again and got the same result. |
+| **Signed by Ada · proved (zk)** | A zero-knowledge proof of the result was checked in your browser, without running the step. |
+| **Ran in your browser** | You made it, or your browser ran the step itself instead of taking a signed result. |
+| **Waiting for a signed result** | Nobody has signed this step yet. Your browser runs it if you act on it. |
+| **Overturned** | Your browser ran the step and got a different result. It shows its own and reports the difference. |
+| **Ada's preview · not checked** | A small picture Ada signed of her window. It is not the result: open the window to see and check it. |
+
+Under a shared terminal, the strip shows the latest result's badge. **Who ran what** lists every kept command. Choose one to see the command, who ran it, when and how it ended. **Verify** runs it again in your browser and shows what it fetched while it runs, then whether the result matches. **Jump to that moment** links to the point in the page's history where the command ran (`#/?t=<fact id>`). The page never waits for a check: results show at once and their badges change when the evidence arrives.
+
+In **Files**, **Where from?** names the command or save that made the selected file, who ran it, when, and its badge. **History of this file** lists the kept commands that wrote it, newest first. The OS keeps each run's fact id and the drive paths it wrote, for its last 32 runs (`{ query: 'result', opId }`, `{ query: 'wrote', path }` on the OS topic, and `pathProvenance` / `fileHistory` in `@chronolog/wasm-os/provenance`). A file saved directly, for example from Files, shows its author and time without a command. Nothing is read until you ask.
+
+**What my browser did**, in the status bar, shows what this browser downloaded, how many programs it started, and how many steps it ran itself, trusted, checked or took from a proof, and the same for each open window, for example "You downloaded 1.2 MB; you trusted 14 signed steps and checked 1". It reads the counters only while it is open.
+
 ### Invite and links
 
 A shared window's **Invite** button copies a link to that window and shows it as a QR code to scan with a phone. Whoever opens the link lands in the window. The dialog says who can use it: on a page that lets anyone write, no account is needed; on a page for signed-in writers, others can watch until they sign in.
