@@ -331,9 +331,30 @@ pub fn push_source(topic: &str, req: &Value) -> Result<(), String> {
 }
 
 pub struct SpawnResult {
+    /// The exit status, or 128 plus the signal for a child a signal ended (as a shell reports it).
     pub exit_code: i32,
+    /// The signal that ended the child: SIGXCPU (24) when it used its own fuel budget.
+    pub signal: Option<i32>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+}
+
+/// SIGXCPU: a child that used its own fuel budget (its package's `maxFuel`) ends with it.
+pub const SIGXCPU: i32 = 24;
+
+/// The plain description of a signal that ended a child, as `strsignal` words it.
+pub fn signal_description(signal: i32) -> String {
+    match signal {
+        1 => "Hangup".to_string(),
+        2 => "Interrupt".to_string(),
+        3 => "Quit".to_string(),
+        6 => "Aborted".to_string(),
+        9 => "Killed".to_string(),
+        13 => "Broken pipe".to_string(),
+        15 => "Terminated".to_string(),
+        24 => "CPU time limit exceeded".to_string(),
+        other => format!("Killed by signal {other}"),
+    }
 }
 
 pub fn spawn_package(
@@ -450,7 +471,12 @@ pub fn spawn_path(
     let mut status = 0i32;
     let rc = unsafe { ext_waitpid(pid, &mut status as *mut i32 as i32, 0) };
     if rc != 0 { return Err(format!("errno:{rc}")) }
-    Ok(SpawnResult { exit_code: (status >> 8) & 255, stdout, stderr })
+    // waitpid's status: the exit code in the second byte, or the signal in the low seven bits.
+    let signal = status & 0x7f;
+    if signal != 0 {
+        return Ok(SpawnResult { exit_code: 128 + signal, signal: Some(signal), stdout, stderr });
+    }
+    Ok(SpawnResult { exit_code: (status >> 8) & 255, signal: None, stdout, stderr })
 }
 
 fn spawn_request(req: &Value) -> Result<SpawnResult, String> {
@@ -470,7 +496,11 @@ fn spawn_request(req: &Value) -> Result<SpawnResult, String> {
         let code = v.get("code").and_then(Value::as_str).unwrap_or("proc:spawn_failed");
         return Err(code.to_string());
     }
-    let exit_code = v.get("exitCode").and_then(Value::as_i64).unwrap_or(1) as i32;
+    let signal = v.get("signal").and_then(Value::as_i64).map(|s| s as i32);
+    let exit_code = match signal {
+        Some(s) => 128 + s,
+        None => v.get("exitCode").and_then(Value::as_i64).unwrap_or(1) as i32,
+    };
     let stdout = v
         .get("stdoutBase64")
         .and_then(Value::as_str)
@@ -483,7 +513,7 @@ fn spawn_request(req: &Value) -> Result<SpawnResult, String> {
         .map(b64_decode)
         .transpose()?
         .unwrap_or_default();
-    Ok(SpawnResult { exit_code, stdout, stderr })
+    Ok(SpawnResult { exit_code, signal, stdout, stderr })
 }
 
 // --- Zero-dep Base64 helpers (shared by SDK, shell, and git) ------------------------------------

@@ -19,7 +19,7 @@ import { LogApplicationSession, LogService, createLog, createLogIdentity } from 
 import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.mjs'
-import { clangImageLimits } from '../packages/wasm-os/src/clang-image.mjs'
+import { CLANG_LIMITS } from '../packages/wasm-os/src/clang-image.mjs'
 import { sideModuleInfo } from '../packages/nix-autoport/python/wheel.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { runPromptJob } from './dlopen-helpers.mjs'
@@ -27,10 +27,9 @@ import { runPromptJob } from './dlopen-helpers.mjs'
 assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')), 'the image has no clang.json: run scripts/build-clang-image.mjs')
 
 // Clang needs more than an ordinary command: about 40 MiB of memory for a C++ compile, and
-// 0.4 G (C hello) to 6 G (C++ with iostream) fuel. The image's manifest gives its commands these
-// limits; the OS keeps its own (64 MiB, 0.5 G) for every other run.
-const LIMITS = clangImageLimits(JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'clang.json'), 'utf8')))
-assert.deepEqual(LIMITS.cc, { maxFuel: 20_000_000_000, maxMemoryBytes: 256 * 1024 * 1024 })
+// 0.4 G (C hello) to 6 G (C++ with iostream) fuel. The image's manifest gives its packages these
+// limits (`tool.limits`), which Chronolog applies to every run of cc and the llvm tools.
+assert.deepEqual(JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'clang.json'), 'utf8')).limits, CLANG_LIMITS)
 
 async function openOs(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })

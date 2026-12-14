@@ -19,6 +19,11 @@ export const JOB_MAX_FUEL = 8_000_000_000
  * 6.3 billion (DX8e), so an Asyncify run with the IPython start before it needs several times 8.
  */
 export const PYTHON_FUEL = 32_000_000_000
+/**
+ * The limits of the image's CPython package (`tool.limits`), for every run of python3, pip and
+ * their children: room for pip's builds, which start the C compiler within this fuel budget.
+ */
+export const PYTHON_LIMITS = Object.freeze({ maxMemoryBytes: 512 * 1024 * 1024, maxFuel: PYTHON_FUEL })
 
 /** The pinned IPython libraries (python-libs.json), each mounted at /pkg/<name>/lib. */
 export const IPYTHON_LIBS = Object.freeze(['asttokens', 'decorator', 'executing', 'ipython', 'ipython-pygments-lexers',
