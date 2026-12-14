@@ -52,6 +52,12 @@ const sites = [
   ['tests/notebook-kernel.test.mjs', 'a cell over budget or ending the process commits nothing; the kernel keeps its checkpoint', 'packages/wasm-os/src/notebook-kernel.mjs', [
     ["(proc?.status === 'yielded' && !spentQuantum(proc))", "proc?.status === 'yielded'", 'a kernel that used the cell\'s whole budget is refused, not waited for'],
   ]],
+  ['tests/runaway-interrupt.test.mjs', 'a runaway job is sliced by fuel, and Ctrl-C at its terminal ends it at the next boundary', 'packages/wasm-os/src/os-topic.mjs', [
+    ['quantumFuel: Math.min(maxFuel, JOB_SLICE_FUEL)', 'quantumFuel: maxFuel', 'a job runs in slices, not its whole budget at once'],
+  ]],
+  ['tests/runaway-interrupt.test.mjs', 'a runaway job is sliced by fuel, and Ctrl-C at its terminal ends it at the next boundary', 'scripts/build-job-programs.mjs', [
+    ["allowWasi: true, polls: 'io+fuel',", "allowWasi: true, polls: 'io',", 'a job program also stops after its quantum of fuel'],
+  ]],
   ['tests/reproducible-wasi.test.mjs', 'two builders must supply identical complete WASI command sets', 'scripts/verify-wasi-builds.mjs', [
     ["!(i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS.includes(i.name))", "!(i.module === 'wasi_ext')", 'a command imports only the wasi_ext calls the OS binds'],
   ]],

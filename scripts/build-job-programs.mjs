@@ -7,9 +7,10 @@
 // `tty_set` (nano, sqlite3, mpg123, ...). Interpreters whose prompt reads lines are added by name
 // (TERMINAL_INTERPRETERS). Programs built with `wasm-eh-v1` (less, lua, gawk, ed) are left out:
 // proc-tree refuses exception-handling modules. Each job program is the command's own binary
-// with Asyncify polls where it waits for input (`polls: 'io'`). CPython's interpreter loop reaches
-// its input reads through function pointers, so nearly all of it is instrumented: 7 MiB -> 24 MiB,
-// built in about 2.5 minutes with 1.5 GB of memory. Writes
+// with Asyncify polls where it waits for input and after each quantum's fuel (`polls: 'io+fuel'`), so a
+// runaway job runs in slices and Ctrl-C ends it at the next one. CPython's interpreter loop reaches
+// its input reads through function pointers, so nearly all of it is instrumented (7 MiB -> 24 MiB
+// under `io`, built in about 2.5 minutes with 1.5 GB; PROVISIONAL for `io+fuel` until rebuilt). Writes
 // packages/nix-autoport/jobs/<file>.continuation.{wasm,json} and packages/nix-autoport/jobs.json.
 // `--check` rebuilds in memory and fails on any difference from the committed files.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -65,12 +66,14 @@ async function withoutMissingImports(bytes) {
 }
 
 /**
- * The job program of one command binary: Chronolog's resumable compiler, stopping only where the
- * program waits (`polls: 'io'`), with its default cleanup, which keeps frames small.
+ * The job program of one command binary: Chronolog's resumable compiler, stopping where the
+ * program waits and at the first fuel check after its quantum's fuel (`polls: 'io+fuel'`), so a
+ * program that never waits still runs in bounded slices and takes signals between them, with its
+ * default cleanup, which keeps frames small.
  */
 export async function buildJobProgram(bytes, { stackMemoryBytes = JOB_STACK_BYTES } = {}) {
   return compileWasmContinuation(await withoutMissingImports(bytes), {
-    maxMemoryBytes: JOB_MEMORY_BYTES, stackMemoryBytes, allowWasi: true, polls: 'io',
+    maxMemoryBytes: JOB_MEMORY_BYTES, stackMemoryBytes, allowWasi: true, polls: 'io+fuel',
   })
 }
 
