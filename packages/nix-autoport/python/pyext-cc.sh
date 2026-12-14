@@ -12,16 +12,23 @@ flags=(-fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -mllvm -wasm-enable-sj
   "-ffile-prefix-map=${NIX_BUILD_TOP:-/build}=/build")
 args=()
 compile=0
+shared=0
 for a in "$@"; do
   case "$a" in
-    -shared) exec @node@ @link@ @sdk@ "$@" ;;
-    -c|-S|-E|-M|-MM) compile=1; args+=("$a") ;;
+    # A compile or preprocess is a compile whatever else is on the line (meson's cython sanity
+    # check compiles with `-c -o x.so`; probes add -shared to compiles).
+    -c|-S|-E|-M|-MM|-fsyntax-only) compile=1; args+=("$a") ;;
+    -shared) shared=1 ;;
     -fPIC|-fpic|-fPIE|-fpie|-pie|-pthread) ;;
     # GNU ld options wasm-ld does not have; meson and setuptools add them to every link.
     -Wl,--as-needed|-Wl,--no-as-needed|-Wl,--allow-shlib-undefined|-Wl,--no-undefined|-Wl,--start-group|-Wl,--end-group|-Wl,-z,relro|-Wl,-z,now|-Wl,-z,noexecstack|-Wl,-O1|-Wl,--version-script=*|-Wl,-soname,*) ;;
     *) args+=("$a") ;;
   esac
 done
+if [ $compile = 0 ] && [ $shared = 1 ]; then
+  # An extension module link. Sources on the line are compiled first by this wrapper ("$0").
+  exec @node@ @link@ @sdk@ "$0" "$@"
+fi
 if [ $compile = 1 ] || [ $# = 0 ]; then
   exec @sdk@/bin/@driver@ "${flags[@]}" "${args[@]}"
 fi

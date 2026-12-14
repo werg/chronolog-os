@@ -65,7 +65,14 @@ test('an extension link keeps its objects and private archives and leaves system
   assert.deepEqual(plan.inputs, [{ path: '/b/a.o', whole: false }, { path: '/b/libcore.a', whole: true },
     { path: '/b/sub/libnpymath.a', whole: false }, { path: '/b/libfreetype.a', whole: false }])
   assert.deepEqual(plan.systemLibs, ['m'])
+  assert.deepEqual(plan.sources, [])
+  // A probe that links straight from a source: compile it first with the line's compiler options.
+  const probe = linkPlan(['-shared', '-fPIC', '-O2', '-I', 'inc', '-DX=1', 'probe.c', '-o', 'probe.so', '-lm', '-Wl,--no-undefined'], { cwd: '/b' })
+  assert.deepEqual(probe.sources, ['/b/probe.c'])
+  assert.deepEqual(probe.compileFlags, ['-fPIC', '-O2', '-I', 'inc', '-DX=1'])
+  assert.deepEqual(probe.inputs, [])
   assert.throws(() => linkPlan(['-shared', '-o', 'x.so', 'libdep.so'], { cwd: '/b' }), /PYEXT_SHARED_INPUT/)
+  assert.throws(() => linkPlan(['-shared', '-o', 'x.so', 'notes.txt'], { cwd: '/b' }), /PYEXT_LINK_INPUT/)
   assert.throws(() => linkPlan(['-shared', 'a.o'], { cwd: '/b' }), /PYEXT_LINK_NO_OUTPUT/)
   const files = { 'one.rsp': "a.o 'b c.o' @two.rsp", 'two.rsp': '-o "out.so"' }
   assert.deepEqual(expandResponseFiles(['-shared', '@one.rsp'], p => files[p]), ['-shared', 'a.o', 'b c.o', '-o', 'out.so'])
