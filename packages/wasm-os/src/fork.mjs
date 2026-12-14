@@ -8,7 +8,27 @@
 import { readDriveRange } from './drive-read.mjs'
 import { base64ToUtf8, runOnOs } from './os-browser.mjs'
 
-async function snapshotVfsEntries(target, drive) {
+const vfsInfo = st => st.kind === 'dir'
+  ? { kind: 'dir', mode: st.mode ?? 0o755 }
+  : { kind: st.kind ?? 'file', size: st.size ?? 0, contentRef: st.contentRef ?? st.pageRoot ?? st.ref ?? st.target ?? null, version: st.version ?? 0 }
+
+/**
+ * Every entry of `drive` on `target`, by path. One `tree` query reads the drive's index; a drive
+ * without it is walked with `readdir` and `stat`, one query per entry.
+ */
+export async function snapshotVfsEntries(target, drive) {
+  const tree = await target.query(drive, { query: 'tree', arguments: {} }).catch(() => null)
+  if (Array.isArray(tree?.entries)) {
+    const out = new Map()
+    for (const entry of tree.entries) {
+      if (typeof entry?.path === 'string' && entry.path !== '/') out.set(entry.path, vfsInfo(entry))
+    }
+    return out
+  }
+  return walkVfsEntries(target, drive)
+}
+
+async function walkVfsEntries(target, drive) {
   const out = new Map()
   const walk = async (dir) => {
     const res = await target.query(drive, { query: 'readdir', arguments: { path: dir } }).catch(() => null)
@@ -34,17 +54,8 @@ async function snapshotVfsEntries(target, drive) {
       const st = stats[i]
       if (!st) continue
       const full = items[i].full
-      if (st.kind === 'dir') {
-        out.set(full, { kind: 'dir', mode: st.mode ?? 0o755 })
-        subdirs.push(full)
-      } else {
-        out.set(full, {
-          kind: st.kind ?? 'file',
-          size: st.size ?? 0,
-          contentRef: st.contentRef ?? st.pageRoot ?? st.target ?? null,
-          version: st.version ?? 0,
-        })
-      }
+      out.set(full, vfsInfo(st))
+      if (st.kind === 'dir') subdirs.push(full)
     }
     if (subdirs.length > 0) await Promise.all(subdirs.map(walk))
   }
