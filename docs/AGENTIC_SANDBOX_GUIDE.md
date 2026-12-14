@@ -341,7 +341,7 @@ step before resuming. The host's next deadline drives scheduled wakeups.
 
 ## Rebuild the checked-in tools
 
-Run `npm run test:sandbox` to exercise the shipped tools. For local rebuilds
+Run `npm run test:portable` to exercise the shipped tools. For local rebuilds
 use Rust 1.94.1 with `wasm32-wasip1`, Zig 0.14.1, curl, tar and unzip.
 The following checks rebuild in temporary or ignored target directories
 and compare the resulting bytes with the checked-in commands.

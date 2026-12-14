@@ -135,7 +135,7 @@ engine, Linux, cross-repository and reproducible build checks.
 
 For a shell, package installs and a log drive without building Linux, see the
 [Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md). Run `npm ci --ignore-scripts`
-and `npm run test:sandbox` to exercise the checked-in commands.
+and `npm run test:portable` to exercise the checked-in commands.
 
 ## Packages from nixpkgs
 

@@ -11,7 +11,7 @@ npm ci --ignore-scripts
 npm test
 ```
 
-`npm run verify` is the same gate. For a focused rerun use `node scripts/test-strict.mjs tests/native-replay.test.mjs` or pass `--group` and one name from the table. The runner rejects failures, skips, todos and files without a passing test. `npm run test:installed` preserves the old convenience command for discovering what the current machine can run. It can skip missing artifacts.
+`npm run verify` is the same gate. For a focused rerun use `node scripts/test-strict.mjs tests/native-replay.test.mjs` or pass `--group` and one name from the table. The runner rejects failures, skips, todos and files without a passing test, so a group whose artifacts this machine lacks fails rather than passing on skips.
 
 ## Which checks cover a change?
 
