@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// Build and pre-instrument interactive Asyncify WASI apps (`tui-repl`, `canvas-paint`)
+// Build and pre-instrument interactive Asyncify WASI apps (`life-sim`, `pi`)
 // so browsers, Workers, and Node hosts can spawn them in `chronolog/proc-tree` with ZERO binaryen at runtime.
 
 import { execFileSync } from 'node:child_process'
@@ -16,15 +16,7 @@ const { values } = parseArgs({ options: { check: { type: 'boolean' }, prebuilt: 
 const TARGET_DIR = values.prebuilt ? resolve(values.prebuilt) : resolve(WASM_OS, process.env.CARGO_TARGET_DIR ?? 'target', 'wasm32-wasip1/release')
 
 const APPS = [
-  { name: 'tui-repl', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
-  { name: 'tui-edit', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
-  { name: 'canvas-paint', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
-  { name: 'data-explorer', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
   { name: 'life-sim', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
-  { name: 'kilo', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
-  { name: 'calc-grid', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
-  { name: 'canvas-diagram', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
-  { name: 'chip8', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
   { name: 'pi', maxMemoryBytes: 8 * 1024 * 1024, stackMemoryBytes: 512 * 1024 },
 ]
 

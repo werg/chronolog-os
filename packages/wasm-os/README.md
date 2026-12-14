@@ -8,7 +8,7 @@ Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Tur
 |---|---|
 | `@chronolog/wasm-os` | Reducers, Node/browser host APIs, `chronolog` CLI, and `chronolog-shell.wasm` (about 1.4 MiB) |
 | `@chronolog/wasm-os-tools` | Optional `/pkg` starter tools (below) |
-| `@chronolog/wasm-os-apps` | Optional nine compiled continuation apps: calc-grid, canvas-diagram, canvas-paint, chip8, data-explorer, kilo, life-sim, tui-edit, and tui-repl |
+| `@chronolog/wasm-os-apps` | Optional compiled continuation apps: life-sim (Game of Life) and pi (coding agent) |
 
 Install only the companions you need. Existing `readStarterPackageBytes`,
 `installStarterPackages`, `readInteractiveAppProgram`, and `compileReplProgram`

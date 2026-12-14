@@ -53,7 +53,7 @@ The light and dark switch follows system appearance until a preference is saved.
 
 ## Share drafts while working
 
-Open the same shared **Canvas Paint**, interactive TUI or **Data Explorer** window on two admitted devices. Select **Join live preview** in each window. Wait for the direct peer count. Start dragging on Canvas Paint and hold the mouse down. The other participant can see your pending stroke before the shared shape count changes. Releasing the mouse commits the shape. **Leave live preview** stops the direct channel and keeps the shared app open.
+Open the same shared **Game of Life** or terminal window on two admitted devices. Select **Join live preview** in each window. Wait for the direct peer count. Make an edit in one window. The other participant can see your pending input before the shared state changes. The committed edit then reaches everyone through the log. **Leave live preview** stops the direct channel and keeps the shared app open.
 
 Joining makes unfinished input visible to other joined members of that process. This can include terminal keystrokes. Leave previews off for sensitive input. Normal committed work still goes to the room. A private window has no preview link. A direct connection can fail on restricted networks, and preview delivery is best effort. Ordinary saves and commits remain available.
 

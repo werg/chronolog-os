@@ -1,7 +1,6 @@
 //! Shared std-only host bindings and flat JSON event decoding for the interactive guests.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
 
 #[link(wasm_import_module = "chronolog_proc")]
 extern "C" {
@@ -60,21 +59,6 @@ pub fn present(frame: &str) {
     unsafe {
         present_frame(frame.as_ptr(), frame.len());
     }
-}
-
-pub fn mounted_path(path: &str) -> Option<PathBuf> {
-    let path = Path::new(path);
-    let path = if path.is_absolute() {
-        path.to_owned()
-    } else {
-        Path::new("/mnt").join(path)
-    };
-    (path.starts_with("/mnt")
-        && path != Path::new("/mnt")
-        && !path
-            .components()
-            .any(|part| matches!(part, Component::ParentDir)))
-    .then_some(path)
 }
 
 #[derive(Default)]
@@ -212,41 +196,4 @@ fn hex(input: &mut &str) -> Option<u32> {
     let value = u32::from_str_radix(input.get(..4)?, 16).ok()?;
     *input = &input[4..];
     Some(value)
-}
-
-pub fn write_quoted(out: &mut String, text: &str) {
-    use std::fmt::Write;
-    out.push('"');
-    let bytes = text.as_bytes();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'"' || b == b'\\' || b < b' ' {
-            if i > start {
-                out.push_str(&text[start..i]);
-            }
-            match b {
-                b'"' => out.push_str("\\\""),
-                b'\\' => out.push_str("\\\\"),
-                _ => {
-                    let _ = write!(out, "\\u{:04x}", b as u32);
-                }
-            }
-            i += 1;
-            start = i;
-        } else {
-            i += 1;
-        }
-    }
-    if start < bytes.len() {
-        out.push_str(&text[start..]);
-    }
-    out.push('"');
-}
-
-pub fn quoted(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    write_quoted(&mut out, text);
-    out
 }
