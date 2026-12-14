@@ -6,9 +6,7 @@ A room can acquire a new Wasm application while the desktop is running. The room
 
 Use a Desktop created from the updated Tendriller template. The WM reducer and UI need to be provisioned together once. Subsequent installs need no page deployment.
 
-Desktop 2 uses the default [learning and replay](GENERIC_INTERACTIONS.md) for browser execution. Only the executing client samples new committed pairs. The report is advisory and has its own operation ID.
-
-1. As an administrator install [mandelbrot.json](../examples/portable/mandelbrot.json) from the Desktop and confirm its title and SHA-256. The application is an interactive Mandelbrot set explorer. Its 734-byte package has digest `32e5a51d7c683e2319255aa6e97bc1cca0222ead5b74343f836d107eb358b169`.
+1. As an administrator, choose **Upload package…** under **Workspace apps** in the Apps drawer, pick [mandelbrot.json](../examples/portable/mandelbrot.json) and confirm its title and SHA-256. The application is an interactive Mandelbrot set explorer. Its 734-byte package has digest `32e5a51d7c683e2319255aa6e97bc1cca0222ead5b74343f836d107eb358b169`.
 2. In a second signed-in browser with write access, launch **Mandelbrot Explorer**. Click a detail to center and zoom or change the palette. Each click runs one step in that browser and commits it at the window's current head.
 3. Choose **Verify action** on the other device. This executes the latest command locally on the retained predecessor and compares the SHA-256 of the entire result, including state and pixels, and every usage counter including Wasm operations. An unavailable predecessor or fork boundary limits verification. A mismatch leaves the shared result intact.
 4. **Fork** copies a reference to the current point and starts an independent window. Uninstall the package to remove its launcher. Existing windows and forks keep their pinned version. Reinstall the same package name with new bytes to upgrade the launcher. Old versions and staged blobs are retained.
