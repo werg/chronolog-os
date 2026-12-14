@@ -4,7 +4,7 @@
 // stateDigest(), frame(); players() feeds the heads-up display.
 
 export const ops = Object.freeze({
-  none: 0, draw: 1, erase: 2, glider: 3, pulsar: 4, pause: 5, resume: 6, step: 7, clear: 8, soup: 9, speed: 10,
+  none: 0, draw: 1, erase: 2, glider: 3, pulsar: 4, pause: 5, resume: 6, step: 7, clear: 8, soup: 9, speed: 10, gun: 11,
 })
 const MAGIC = 0x3146494c
 let compiled
@@ -29,7 +29,7 @@ export function readBoard(bytes) {
       height > 128 || !Array.isArray(board.seed) || board.seed.length > 64) throw new TypeError('Invalid Life board')
   const seed = board.seed.map(op => {
     if (!Array.isArray(op) || op.length < 3 || op.length > 5) throw new TypeError('Invalid Life seed')
-    return [integer(op[0], 10, 'op'), integer(op[1], width - 1, 'x'), integer(op[2], height - 1, 'y'),
+    return [integer(op[0], 11, 'op'), integer(op[1], width - 1, 'x'), integer(op[2], height - 1, 'y'),
       integer(op[3] ?? 0, width - 1, 'a'), integer(op[4] ?? 0, height - 1, 'b')]
   })
   return { width, height, seed }
@@ -55,7 +55,7 @@ export async function createEngine({ board, seats = 1 } = {}) {
     tick({ inputs, render = true } = {}) {
       if (!Array.isArray(inputs) || inputs.length !== seats) throw new TypeError(`Each tick needs ${seats} inputs`)
       for (const input of inputs) {
-        exports.apply(op(input, 'op', 10), op(input, 'x', width - 1), op(input, 'y', height - 1),
+        exports.apply(op(input, 'op', 11), op(input, 'x', width - 1), op(input, 'y', height - 1),
           op(input, 'a', width - 1), op(input, 'b', height - 1))
       }
       exports.finish()

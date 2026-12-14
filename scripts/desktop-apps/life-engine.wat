@@ -10,12 +10,13 @@
 ;; Each tick: apply every seat's op in seat order, then finish(). Ops:
 ;; 0 none, 1 draw line (x,y)-(a,b), 2 erase line, 3 glider at (x,y) facing a&3,
 ;; 4 pulsar at (x,y), 5 pause, 6 resume, 7 step once while paused, 8 clear,
-;; 9 random soup (16x16, seeded by tick and position), 10 speed (x = period 1..12).
+;; 9 random soup (16x16, seeded by tick and position), 10 speed (x = period 1..12),
+;; 11 Gosper glider gun (36x9) at (x,y), mirrored left-right when a&1, upside down when a&2.
 (module
   (memory (export "memory") 2)
   (global $stepping (mut i32) (i32.const 0))
 
-  ;; Glider (5 cells) then pulsar (48 cells) offsets as (dx, dy) byte pairs.
+  ;; Glider (5 cells), pulsar (48 cells) and Gosper gun (36 cells) offsets as (dx, dy) byte pairs.
   (data (i32.const 126976) "\01\00\02\01\00\02\01\02\02\02")
   (data (i32.const 127008)
     "\02\00\03\00\04\00\08\00\09\00\0a\00"
@@ -28,6 +29,11 @@
     "\00\09\05\09\07\09\0c\09"
     "\00\0a\05\0a\07\0a\0c\0a"
     "\02\0c\03\0c\04\0c\08\0c\09\0c\0a\0c")
+  (data (i32.const 127136)
+    "\18\00\16\01\18\01\0c\02\0d\02\14\02\15\02\22\02\23\02"
+    "\0b\03\0f\03\14\03\15\03\22\03\23\03\00\04\01\04\0a\04"
+    "\10\04\14\04\15\04\00\05\01\05\0a\05\0e\05\10\05\11\05"
+    "\16\05\18\05\0a\06\10\06\18\06\0b\07\0f\07\0c\08\0d\08")
 
   (func $width (result i32) (i32.load (i32.const 4)))
   (func $height (result i32) (i32.load (i32.const 8)))
@@ -105,6 +111,17 @@
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
       (br_if $next (i32.lt_u (local.get $i) (i32.const 48)))))
 
+  (func $gun (param $x i32) (param $y i32) (param $facing i32)
+    (local $i i32) (local $dx i32) (local $dy i32)
+    (loop $next
+      (local.set $dx (i32.load8_u (i32.add (i32.const 127136) (i32.shl (local.get $i) (i32.const 1)))))
+      (local.set $dy (i32.load8_u (i32.add (i32.const 127137) (i32.shl (local.get $i) (i32.const 1)))))
+      (if (i32.and (local.get $facing) (i32.const 1)) (then (local.set $dx (i32.sub (i32.const 35) (local.get $dx)))))
+      (if (i32.and (local.get $facing) (i32.const 2)) (then (local.set $dy (i32.sub (i32.const 8) (local.get $dy)))))
+      (call $plot (i32.add (local.get $x) (local.get $dx)) (i32.add (local.get $y) (local.get $dy)) (i32.const 1))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br_if $next (i32.lt_u (local.get $i) (i32.const 36)))))
+
   ;; A 16x16 xorshift32 soup; the seed is a function of the tick and the position only.
   (func $soup (param $x i32) (param $y i32)
     (local $s i32) (local $dx i32) (local $dy i32)
@@ -141,6 +158,7 @@
     (if (i32.eq (local.get $op) (i32.const 8))
       (then (memory.fill (i32.const 32) (i32.const 0) (call $cells)) (return)))
     (if (i32.eq (local.get $op) (i32.const 9)) (then (call $soup (local.get $x) (local.get $y)) (return)))
+    (if (i32.eq (local.get $op) (i32.const 11)) (then (call $gun (local.get $x) (local.get $y) (local.get $a)) (return)))
     (if (i32.eq (local.get $op) (i32.const 10))
       (then (i32.store (i32.const 24) (select (i32.const 12) (select (local.get $x) (i32.const 1) (local.get $x))
                                               (i32.gt_u (local.get $x) (i32.const 12))))
