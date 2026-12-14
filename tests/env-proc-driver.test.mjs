@@ -86,17 +86,15 @@ test('a materialization racing an idle query is rechecked exactly once', async t
   driver.stop()
 })
 
-test('hosts without push can still request bounded polling and stop it', async t => {
+test('a started driver without deadlines keeps no timer', async t => {
   const advance = clock(t)
   const app = { query: () => ({ procs: {} }) }
-  assert.throws(() => createProcTreeDriver(app, { pollMs: 0 }), /PROC_INVALID_INTERVAL/)
-  const driver = createProcTreeDriver(app, { pollMs: 250 })
+  const driver = createProcTreeDriver(app)
   driver.start()
   await advance(0)
-  await advance(250)
+  await advance(600_000)
+  assert.equal(driver.stats().ticks, 1, 'only the start ticks; nothing polls')
   driver.stop()
-  await advance(250)
-  assert.equal(driver.stats().ticks, 2)
 })
 
 test('a reopened watch cursor retains a missed change and a lost reply enqueues it once', async () => {
