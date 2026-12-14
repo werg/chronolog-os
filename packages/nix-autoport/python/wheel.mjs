@@ -60,6 +60,8 @@ export function sideModuleInfo(bytes, { name = 'module', init = null } = {}) {
   if (dylink === null) throw new Error(`WHEEL_NOT_SIDE_MODULE:${name}`)
   if (dylink.needed.length) throw new Error(`WHEEL_NEEDED_LIBRARY:${name}:${dylink.needed.join(',')}`)
   if (hasTagSection(bytes)) throw new Error(`WHEEL_OWN_TAGS:${name}`)
+  const exports = WebAssembly.Module.exports(module).map(e => e.name)
+  const own = new Set(exports)
   const needs = new Set()
   let exceptions = null
   for (const imp of WebAssembly.Module.imports(module)) {
@@ -69,9 +71,12 @@ export function sideModuleInfo(bytes, { name = 'module', init = null } = {}) {
     if (imp.module === 'GOT.func' && DL_IMPORTS.includes(imp.name)) throw new Error(`WHEEL_DL_ADDRESS:${name}:${imp.name}`)
     if (imp.kind === 'tag') exceptions = 'wasm-eh-v1'
     if (imp.module === 'env' && LOADER_PROVIDED.has(imp.name)) continue
+    // A GOT entry for a symbol the module defines itself (a vtable, typeinfo, a function whose
+    // address it takes) resolves to the module's own export when nothing loaded earlier exports it.
+    // An `env` function import does not: it must come from a module instantiated earlier.
+    if (imp.module !== 'env' && own.has(imp.name)) continue
     needs.add(imp.name)
   }
-  const exports = WebAssembly.Module.exports(module).map(e => e.name)
   const provides = exports.filter(n => !n.startsWith('__wasm_') && !n.startsWith('PyInit_')).sort()
   if (!exports.includes('__wasm_call_ctors')) throw new Error(`WHEEL_NO_CTORS:${name}`)
   if (init !== null && !exports.includes(init)) throw new Error(`WHEEL_NO_INIT:${name}:${init}`)

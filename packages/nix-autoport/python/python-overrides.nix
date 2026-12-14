@@ -135,6 +135,19 @@ in
       old = "py3.extension_module('_test_internal',\n  [cython_gen.process('_test_internal.pyx'), 'dd_real_wrappers.cpp'],\n"
       assert p.read_text().count(old) == 1, "scipy.special._test_internal moved"
       p.write_text(p.read_text().replace(old, old + "  c_args: ['-DFE_UPWARD=0x800', '-DFE_DOWNWARD=0x400'],\n"))
+      # No threads: ducc's FFT runs on the calling thread (its threading would register
+      # pthread_atfork, which a single-threaded libc does not have), and with scalar code.
+      p = pathlib.Path("scipy/fft/_duccfft/meson.build")
+      assert p.read_text().startswith("duccfft_args = []\n"), "scipy's duccfft arguments moved"
+      p.write_text(p.read_text().replace("duccfft_args = []\n",
+        "duccfft_args = ['-DDUCC0_NO_LOWLEVEL_THREADING', '-DDUCC0_NO_SIMD']\n", 1))
+      # HiGHS reaches its executor's thread_local pointers from other files through a TLS wrapper
+      # whose initializer is a weak undefined function, an import no module provides. Its Windows
+      # path keeps them private to one file behind accessor functions; take that path here too.
+      for f in ["subprojects/highs/highs/parallel/HighsTaskExecutor.h", "subprojects/highs/highs/parallel/HighsTaskExecutor.cpp"]:
+        p = pathlib.Path(f)
+        assert p.read_text().count("#ifdef _WIN32\n") == 1, f + " moved"
+        p.write_text(p.read_text().replace("#ifdef _WIN32\n", "#if defined(_WIN32) || defined(__wasi__)\n"))
       EOF
     '';
   };
