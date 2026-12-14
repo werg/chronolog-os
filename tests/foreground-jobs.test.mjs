@@ -184,7 +184,7 @@ const signalProgram = async ({ raise }) => {
   }
 }
 
-test('Ctrl-C interrupts a waiting job through its own raise; a program without one only loses the line', { timeout: 120_000 }, async t => {
+test('Ctrl-C interrupts a waiting job through its own raise; a program without one ends, as SIGINT does by default', { timeout: 120_000 }, async t => {
   const g = await openJobOs(t, { catcher: await signalProgram({ raise: true }), plain: await signalProgram({ raise: false }) })
   const started = await g.exec(['catcher'], 'catch', { permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } })
   assert.equal(started.status, 'waiting')
@@ -217,8 +217,9 @@ test('Ctrl-C interrupts a waiting job through its own raise; a program without o
 
   await g.exec(['plain'], 'plain')
   await g.send('plain', 'ab')
-  const ignored = await g.send('plain', '\x03')
-  assert.equal(ignored.status, 'waiting')
-  assert.doesNotMatch(ignored.stdoutDelta, /caught/u, 'without raise the program never sees the signal')
-  assert.match((await g.send('plain', 'hi\r')).stdoutDelta, /got hi\r?\n/u)
+  // Without raise (or sig_next) the program cannot take the signal; Chronolog applies its default
+  // action at the step's boundary, as a terminal's Ctrl-C ends such a program
+  const ended = await g.send('plain', '\x03')
+  assert.deepEqual([ended.status, ended.exitCode], ['exited', 128 + 2], 'SIGINT ends a program without a handler')
+  assert.doesNotMatch(ended.stdoutDelta, /caught/u, 'without raise the program never sees the signal')
 })
