@@ -77,12 +77,12 @@ test('the pinned release fills the image slot reproducibly, and python3 runs fro
   const packages = await pythonImagePackages(cas, { index, readFile: async path => files.has(path) ? new Uint8Array(Buffer.from(files.get(path))) : null })
   const result = await executeWasiProcV3({
     cas, partition: 'public', context: {},
-    inputs: { args: ['py', '-c', 'import sys, chronolog_kernel, chronolog_ipython; print(sys.prefix, sys.version_info[:3], sys.flags.utf8_mode)'] },
+    inputs: { args: ['py', '-c', 'import sys, chronolog, chronolog_kernel, chronolog_ipython; print(sys.prefix, sys.version_info[:3], sys.flags.utf8_mode, chronolog.sha256("hi")[:8])'] },
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.py, packages,
       maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 1_000_000_000 },
   })
   assert.equal(result.output.exitCode, 0, JSON.stringify(result.output))
-  assert.equal(result.output.stdout, '/pkg/python3 (3, 13, 17) 1\n')
+  assert.equal(result.output.stdout, '/pkg/python3 (3, 13, 17) 1 8f434346\n')
 })
 
 test('python is a CPython REPL whose state survives a fork at its prompt, and the branches diverge', gate, async t => {
