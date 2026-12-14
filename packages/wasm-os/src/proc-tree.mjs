@@ -712,22 +712,18 @@ async function runQuantum(app, {
  * Create a reactive sleep-at-zero-cost driver for a `chronolog/proc-tree` topic.
  * Call `tick()` deterministically in tests, or `start()` / `stop()` for a live daemon host.
  * The driver wakes on `app.onChange` and on the earliest process deadline; it has no periodic
- * timer. Provide pollMs only for a host without change notifications that must pull remote writes.
+ * timer. Remote writes reach it through the session's own sync, which materializes them.
  */
 export function createProcTreeDriver(app, {
   topic = 'procs',
   domain = 'os',
   drive = null,
   watches = [],
-  pollMs = null,
   attest = 'deferred',
   now = () => Date.now(),
   onStep = null,
   onError = null,
 } = {}) {
-  if (pollMs !== null && (!Number.isSafeInteger(pollMs) || pollMs <= 0 || pollMs > 0x7fffffff)) {
-    throw new Error('PROC_INVALID_INTERVAL')
-  }
   let timer = null
   let unsubscribe = null
   let active = false
@@ -825,7 +821,7 @@ export function createProcTreeDriver(app, {
       return { stepped: [], idle: true, error: err }
     } finally {
       running = false
-      if (active) schedule(dirty ? 0 : Math.min(pollMs ?? Infinity, next - now()))
+      if (active) schedule(dirty ? 0 : next - now())
     }
   }
 

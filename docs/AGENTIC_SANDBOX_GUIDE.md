@@ -399,9 +399,8 @@ driver.start()
 A live session wakes the driver on materialization. The driver handles
 ready processes and queued messages, then sets a single timer for the next
 deadline. When there is no deadline it leaves no polling timer running.
-HTTP waits belong to the owner's egress gateway. Session transport and sync can
-still do their own work. If the host has disabled live sync and needs to
-pull external changes, set an explicit `pollMs` interval. For deterministic
+HTTP waits belong to the owner's egress gateway. Remote writes wake it
+through the session's own sync, which materializes them. For deterministic
 tests, inject `now` and call `await driver.tick()` without starting it.
 
 Opt-in `watches: [{ pid, topic, prefix }]` establish a baseline from this
