@@ -55,8 +55,10 @@ in
   };
 
   contourpy = {
-    # Compiles as is: wasi-libc's pthread stubs make the threaded generator fail only when asked
-    # for more than one thread; matplotlib uses the serial one.
+    # wasi-libc's pthread stubs make the threaded generator fail only when asked for more than one
+    # thread; matplotlib uses the serial one. contourpy builds with -Werror, which its CI compilers
+    # pass and clang 23 does not (-Wunused-template in pybind11's headers).
+    mesonArgs = [ "-Dwerror=false" ];
     pkgConfigDirs = [ pybind11 ];
   };
 

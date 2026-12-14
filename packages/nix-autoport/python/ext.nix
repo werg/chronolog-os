@@ -42,9 +42,7 @@ let
     ${lib.concatStringsSep "\n" (lib.mapAttrsToList (k: v: "${k} = '${v}'") (choices.mesonProperties or { }))}
   '';
   # The cross file goes in at build time ($PWD/cross.ini, with @DEPS_SITE@ filled in).
-  # werror off: a project's warnings-as-errors is tuned for its own CI compilers (contourpy's -Werror
-  # fails on pybind11 headers under clang 23).
-  mesonArgs = [ "-Db_asneeded=false" "-Db_lundef=false" "-Db_pie=false" "-Dwerror=false" ] ++ (choices.mesonArgs or [ ]);
+  mesonArgs = [ "-Db_asneeded=false" "-Db_lundef=false" "-Db_pie=false" ] ++ (choices.mesonArgs or [ ]);
   setting = k: v: "-C${k}=${v}";
   # Build backends that read the cross file; others (setuptools) take the compiler from the environment.
   mesonSettings = map (setting "setup-args") mesonArgs ++ [ (setting "build-dir" "build") ];
