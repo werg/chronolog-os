@@ -17,7 +17,7 @@ Those requirements give us four different records. They can share identifiers. T
 
 The process is a CRDT through its representation. Replicas merge identified signed facts, obey the log’s order and authorization rules, and fold the same history through the pinned process. Individual guest instructions need no commutativity law. A late fact can invalidate a local prediction. Given the same accepted inputs and interpretation, replicas must agree even on a refusal. A browser save has a narrower guarantee. The shared object there is the guarded checkpoint history.
 
-An **Operation** describes an attempt. Chronolog owns the contract and exposes it in the peer session and browser entry points. The OS exports it at `@chronolog/wasm-os/operation`. The Tendriller kit makes it available at `@tendriller/kit/helpers/operation`.
+An **Operation** describes an attempt. The OS owns the contract (`chronolog/operation/v1`) and exports it at `@chronolog/wasm-os/operation`; Chronolog's page log does not plan operations. The Tendriller kit makes it available at `@tendriller/kit/helpers/operation`.
 
 ```js
 const edit = operation({
@@ -97,7 +97,7 @@ Group signals reach only the devices that have the window open, but the log serv
 
 Tendriller separates live previews, prepared attempts, signed operations and settlement. A preview is disposable. The process outbox records the exact submission before handing it to the session. After the session stores it, a reference suffices. On reopening the same tab it checks the original operation before deciding whether delivery can resume. A missing receipt is uncertainty. A known rejection blocks unsent descendants. Signed descendants are observed independently.
 
-`operationStatus` reports unknown, pending, provisional, accepted, rejected, conflicted or excluded. Stored and retained are independent facts. A paused subscription must observe intervening settlement when it resumes, even if nobody else types. Chronolog uses the same cancellation-safe observer for log, native and attached sessions. The OS and Tendriller re-export the planning functions from the pinned peer-session package.
+`operationStatus` reports unknown, pending, provisional, accepted, rejected, conflicted or excluded. Stored and retained are independent facts. A paused subscription must observe intervening settlement when it resumes, even if nobody else types. Chronolog uses the same cancellation-safe observer for log, native and attached sessions. The planning functions live in the OS ([operation.mjs](../packages/wasm-os/src/operation.mjs), tested by [operation-plan](../tests/operation-plan.test.mjs)).
 
 ## Terminals
 
