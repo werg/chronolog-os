@@ -1,20 +1,22 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// Build the job programs of the preinstalled image's terminal programs, so a terminal can run them
-// as foreground jobs (os/<name> exec):
+// Build the job programs of the preinstalled image's terminal programs and of CPython, so a terminal
+// can run them as foreground jobs (os/<name> exec):
 //   node scripts/build-job-programs.mjs [--check]
 // A terminal program is one that asks for its terminal: it imports `wasi_ext.tty_get` or
 // `tty_set` (nano, sqlite3, mpg123, ...). Interpreters whose prompt reads lines are added by name
 // (TERMINAL_INTERPRETERS). Programs built with `wasm-eh-v1` (less, lua, gawk, ed) are left out:
 // proc-tree refuses exception-handling modules. Each job program is the command's own binary
-// with Asyncify polls where it waits for input (`polls: 'io'`). Writes
+// with Asyncify polls where it waits for input (`polls: 'io'`). CPython's interpreter loop reaches
+// its input reads through function pointers, so nearly all of it is instrumented: 7 MiB -> 24 MiB,
+// built in about 2.5 minutes with 1.5 GB of memory. Writes
 // packages/nix-autoport/jobs/<file>.continuation.{wasm,json} and packages/nix-autoport/jobs.json.
 // `--check` rebuilds in memory and fails on any difference from the committed files.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { compileResumableWasm } from '../packages/wasm-os/src/proc-tree.mjs'
-import { JOBS_FORMAT } from '../packages/wasm-os/src/jobs.mjs'
+import { IPYTHON_LIBS, JOBS_FORMAT, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 
 const root = resolve(import.meta.dirname, '../packages/nix-autoport')
 export const TERMINAL_INTERPRETERS = Object.freeze(['bc'])
@@ -59,6 +61,31 @@ export async function buildJobProgram(bytes) {
   return compileResumableWasm(await withoutMissingImports(bytes), { maxMemoryBytes: JOB_MEMORY_BYTES, allowWasi: true, polls: 'io', optimize: 'none' })
 }
 
+// The Python jobs: one CPython interpreter. `python` and `python3` run it on the terminal (its REPL
+// when given no script, and `input()` waits for the terminal); `ipython` is a launcher for the
+// IPython session driver. They run only where the image ships /pkg/python3 (and, for IPython, its
+// libraries): each entry names the packages it requires.
+/** An IPython session reads cells all its life: each input gets this budget (DX9: 4–5.6 billion to start). */
+export const PYTHON_MAX_FUEL = 8_000_000_000
+export function pythonJobs(file, source) {
+  const python = { file, source, requires: ['python3'], env: pythonEnv(), maxFuel: PYTHON_MAX_FUEL }
+  return {
+    python3: python,
+    python: { aliasOf: 'python3', argv: ['python3'], requires: python.requires, env: python.env, maxFuel: PYTHON_MAX_FUEL },
+    ipython: { aliasOf: 'python3', argv: ['python3', '-m', 'chronolog_ipython'], requires: ['python3', ...IPYTHON_LIBS],
+      env: pythonEnv(IPYTHON_LIBS), maxFuel: PYTHON_MAX_FUEL },
+  }
+}
+
+/** The interpreter the image ships at /pkg/python3, else the pinned release (CPYTHON_WASI_ZIP). */
+async function pythonInterpreter() {
+  const shipped = join(root, 'artifacts', 'python3', 'bin', 'python3.wasm')
+  if (existsSync(shipped)) return readFileSync(shipped)
+  if (!process.env.CPYTHON_WASI_ZIP) throw new Error('JOBS_PYTHON_SOURCE_MISSING: set CPYTHON_WASI_ZIP to the pinned CPython WASI release archive')
+  const { cpythonWasm } = await import('../packages/wasm-os/src/cpython.mjs')
+  return cpythonWasm(readFileSync(process.env.CPYTHON_WASI_ZIP))
+}
+
 async function main() {
   const check = process.argv.includes('--check')
   const image = JSON.parse(readFileSync(join(root, 'preinstalled.json'), 'utf8'))
@@ -81,6 +108,15 @@ async function main() {
       }
       programs[command.name] = { file, source: createHash('sha256').update(bytes).digest('hex') }
     }
+  }
+  {
+    const bytes = await pythonInterpreter()
+    const file = 'jobs/cpython-python3.continuation.wasm'
+    const started = Date.now()
+    const { bytes: wasm, ...manifest } = await buildJobProgram(new Uint8Array(bytes))
+    files.set(file, { wasm, manifest })
+    console.log(`python3: ${(bytes.length / 2 ** 20).toFixed(2)} MiB -> ${(wasm.length / 2 ** 20).toFixed(2)} MiB in ${Date.now() - started} ms`)
+    Object.assign(programs, pythonJobs(file, createHash('sha256').update(bytes).digest('hex')))
   }
   const index = { format: JOBS_FORMAT, programs: Object.fromEntries(Object.entries(programs).sort(([a], [b]) => a.localeCompare(b))) }
   const total = [...files.values()].reduce((n, f) => n + f.wasm.length, 0)

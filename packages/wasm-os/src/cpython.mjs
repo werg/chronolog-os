@@ -107,6 +107,11 @@ function openCPythonArchive(archive) {
   return extractZipEntries(archive)
 }
 
+/** The stripped interpreter of the pinned release, as /pkg/python3 ships it (a job build's source). */
+export function cpythonWasm(archive) {
+  return stripCustomSections(openCPythonArchive(archive)['python.wasm'])
+}
+
 /** The OCI mirror serves the same stripped command with a standalone library and license. */
 export function buildCPythonOciLayers(archive) {
   const files = openCPythonArchive(archive)

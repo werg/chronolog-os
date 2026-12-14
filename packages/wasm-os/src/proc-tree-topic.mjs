@@ -11,7 +11,7 @@ const own = (map, key) => map && Object.hasOwn(map, key) ? map[key] : null
 const procOf = (state, pid) => typeof pid === 'string' ? own(state?.procs, pid) : null
 const liveProc = proc => proc && proc.status !== 'killed' && proc.status !== 'exited'
 const refuse = code => ({ ok: false, code: 'proc:' + code })
-const SPAWN_FIELDS = ['pid', 'descriptorRef', 'lifecycle', 'entry', 'wasi', 'argv', 'env', 'cwd', 'tty', 'halt', 'permissions', 'runFirstQuantum']
+const SPAWN_FIELDS = ['pid', 'descriptorRef', 'lifecycle', 'entry', 'wasi', 'argv', 'env', 'cwd', 'tty', 'halt', 'permissions', 'runFirstQuantum', 'packages']
 
 function watchKey({ pid, subject, prefix }) {
   if ([pid, subject, prefix].some(value => typeof value !== 'string' || value.length === 0 || value.length > 512)) return null

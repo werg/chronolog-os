@@ -32,7 +32,7 @@ export const groups = {
   linux: tests('machine-host-sandbox', 'nix-autoport-rv64', 'riscv-jet-parity', 'vm-derive', 'vm-git-source'),
   jet: tests('wasi-jet'),
   'chess-engine': tests('desktop-chess-engine'),
-  python: tests('cpython', 'notebook-kernel-cpython'),
+  python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs'),
   'core-python': tests('core-oci', 'core-python'),
   specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],
 }

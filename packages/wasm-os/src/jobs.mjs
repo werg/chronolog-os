@@ -11,6 +11,21 @@ export const JOBS_FORMAT = 'chronolog-os-jobs/v1'
 /** The ceiling of one job input: what `exec` budgets when neither the OS nor the job sets one. */
 export const JOB_MAX_FUEL = 8_000_000_000
 
+/** The pinned IPython libraries (python-libs.json), each mounted at /pkg/<name>/lib. */
+export const IPYTHON_LIBS = Object.freeze(['asttokens', 'decorator', 'executing', 'ipython', 'ipython-pygments-lexers',
+  'matplotlib-inline', 'prompt-toolkit', 'pure-eval', 'pygments', 'stack-data', 'traitlets', 'wcwidth'])
+/**
+ * The environment of a CPython process: /pkg/python3 is its home, and `libs` are on its path. A
+ * one-shot run gets the same from the python3 package; a process gets it from whoever spawns it.
+ */
+export function pythonEnv(libs = []) {
+  return {
+    PYTHONHOME: '/pkg/python3',
+    PYTHONPATH: ['/pkg/python3/lib/python3.13', ...libs.map(name => `/pkg/${name}/lib`)].join(':'),
+    PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', PYTHONUTF8: '1', PYTHONNOUSERSITE: '1',
+  }
+}
+
 const PLAIN_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/u
 
 /**
@@ -51,8 +66,13 @@ export function foregroundArgv(line) {
   return argv.length > 0 && /^[A-Za-z0-9._/-]{1,80}$/u.test(argv[0]) ? argv : null
 }
 
-/** Store a compiled job program and its `wasi-proc-v3` descriptor; returns the descriptor ref. */
-export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL } = {}) {
+/**
+ * Store a compiled job program and its `wasi-proc-v3` descriptor; returns the descriptor ref.
+ * `packages` (name -> ref) are the image's `/pkg` mounts, pinned in the descriptor as an OS's shell
+ * descriptor pins them for one-shot runs: the descriptor a process tree admits then fixes what a
+ * job sees, and an exec only adds the packages installed since.
+ */
+export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL, packages = {} } = {}) {
   const { putWasiProcV3Descriptor, putWasmContinuationProgram, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE } = await kernel()
   const programRef = await putWasmContinuationProgram(cas, program, 'public')
   return putWasiProcV3Descriptor(cas, {
@@ -61,27 +81,32 @@ export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL } = {
     program: programRef,
     maxMemoryBytes: program.maxMemoryBytes,
     maxFuel,
+    ...(Object.keys(packages).length > 0 ? { packages: Object.fromEntries(Object.entries(packages).sort(([a], [b]) => a < b ? -1 : 1)) } : {}),
   })
 }
 
 /**
- * Store an index's job programs (`chronolog-os-jobs/v1`) and return `{ command: descriptorRef }`.
+ * Store an index's job programs (`chronolog-os-jobs/v1`) and return the OS `jobs` map: `{ command:
+ * descriptorRef }`, or `{ descriptor, argv, env, maxFuel }` for an entry that sets them (a launcher
+ * such as `ipython`). An entry whose `requires` names a package missing from `packages` is left out.
  * `readFile(path)` returns the bytes of a file the index names.
  */
-export async function imageJobs(cas, { index, readFile, maxFuel = JOB_MAX_FUEL }) {
+export async function imageJobs(cas, { index, readFile, maxFuel = JOB_MAX_FUEL, packages = {} }) {
   if (index?.format !== JOBS_FORMAT || !index.programs || typeof index.programs !== 'object') throw new Error('JOBS_INDEX_INVALID')
   const out = {}
   const stored = new Map()
   for (const [command, entry] of Object.entries(index.programs)) {
+    if ((entry.requires ?? []).some(name => !Object.hasOwn(packages, name))) continue
     const file = entry.aliasOf ? index.programs[entry.aliasOf]?.file : entry.file
     if (typeof file !== 'string') throw new Error(`JOBS_INDEX_INVALID:${command}`)
     if (!stored.has(file)) {
       const manifest = JSON.parse(new TextDecoder().decode(await readFile(file.replace(/\.wasm$/u, '.json'))))
       const bytes = await readFile(file)
       if (!(bytes instanceof Uint8Array)) throw new Error(`JOBS_FILE_MISSING:${file}`)
-      stored.set(file, await putJobProgram(cas, { ...manifest, bytes }, { maxFuel }))
+      stored.set(file, await putJobProgram(cas, { ...manifest, bytes }, { maxFuel, packages }))
     }
-    out[command] = stored.get(file)
+    const extra = Object.fromEntries(['argv', 'env', 'maxFuel'].filter(key => entry[key] !== undefined).map(key => [key, entry[key]]))
+    out[command] = Object.keys(extra).length > 0 ? { descriptor: stored.get(file), ...extra } : stored.get(file)
   }
   return out
 }
