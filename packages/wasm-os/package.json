@@ -49,6 +49,7 @@
     "./converge": "./src/converge.mjs",
     "./preview": "./src/preview.mjs",
     "./http": "./src/http.mjs",
+    "./drive-read": "./src/drive-read.mjs",
     "./cpython": "./src/cpython.mjs"
   },
   "files": [

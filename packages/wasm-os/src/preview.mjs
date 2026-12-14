@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Browser/Worker safe. A staged intent is not permission to publish.
 import { ContentAddressedStore, MemoryBytesStore, putTreeDag } from '@chronolog/peer-session/kernel'
-import { base64ToBytes } from './os-browser.mjs'
-import { readDriveRange } from './drive-read.mjs'
+import { readDriveFile, readDriveRange } from './drive-read.mjs'
 
 const maxManifest = 256 * 1024
 const maxTotal = 32 * 1024 * 1024
-const CHUNK_BYTES = 65536
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))
 
 function toHex(bytes) {
@@ -57,25 +55,7 @@ async function readTree(app, query, osName, branch) {
   }
   const files = Object.create(null)
   await Promise.all(entries.map(async ([path, info]) => {
-    const bytes = new Uint8Array(info.bytes)
-    if (bytes.length <= CHUNK_BYTES) {
-      const chunk = await read({ path: root + '/' + path, offset: 0, length: bytes.length })
-      if (chunk?.size !== bytes.length || typeof chunk.base64 !== 'string') throw new Error('PREVIEW_FILE_CHANGED')
-      const decoded = base64ToBytes(chunk.base64)
-      if (decoded.length !== bytes.length) throw new Error('PREVIEW_FILE_CHANGED')
-      bytes.set(decoded, 0)
-    } else {
-      const offsets = []
-      for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) offsets.push(offset)
-      await Promise.all(offsets.map(async offset => {
-        const length = Math.min(CHUNK_BYTES, bytes.length - offset)
-        const chunk = await read({ path: root + '/' + path, offset, length })
-        if (chunk?.size !== bytes.length || typeof chunk.base64 !== 'string') throw new Error('PREVIEW_FILE_CHANGED')
-        const decoded = base64ToBytes(chunk.base64)
-        if (decoded.length !== length) throw new Error('PREVIEW_FILE_CHANGED')
-        bytes.set(decoded, offset)
-      }))
-    }
+    const bytes = await readDriveFile(app, query, drive, root + '/' + path, { expect: { size: info.bytes }, blobs, changed: 'PREVIEW_FILE_CHANGED' })
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
     if (toHex(hash) !== info.sha256) throw new Error('PREVIEW_FILE_CHANGED')
     files[path] = bytes

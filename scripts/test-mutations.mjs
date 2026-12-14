@@ -34,6 +34,10 @@ const sites = [
       'a file stored by reference reads on the host'],
     ["  if (bytes.byteLength !== res.size) throw new Error('OS_DRIVE_BLOB_SIZE_MISMATCH')\n", '', 'a size that differs from the blob is refused'],
   ]],
+  ['tests/shell-large-files.test.mjs', 'readDriveFile reads a paged or by-reference file whole and refuses one that is not what was expected', 'packages/wasm-os/src/drive-read.mjs', [
+    ['(want.version !== undefined && (', '(false && (', 'a file rewritten at the same size since its stat is refused'],
+    ['  await readPart(0)\n  const rest = []\n', '  const rest = [0]\n', 'its blob is fetched once for all parts'],
+  ]],
   ['tests/shell-large-files.test.mjs', 'shell commands write and read 300 KB and 5 MB files, the same on every replica', osBrowser, [
     ["    streams[stream] = TEXT_DECODER.decode(await app.content.get(ref.slice('cas:sha256-'.length)))\n", '', 'a large stdout reads back'],
   ]],
@@ -305,5 +309,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src'],
   sites,
-  expected: 127,
+  expected: 129,
 })
