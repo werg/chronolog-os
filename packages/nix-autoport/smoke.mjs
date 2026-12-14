@@ -24,8 +24,8 @@ export async function openScratchLog(topics = ['vfs', 'os/smoke', 'os/smoke-eh']
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity()
   // The OS's own settlement; nothing here waits for finality.
-  const genesis = await createLog(host, { settlement: osSettlement(host.info()), creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics, order: 'arrival' }] })
+  const genesis = await createLog(host, { finality: osSettlement(host.info()), creator: identity,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics }] })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     prefetch: false, derive: { policy: { mode: 'execute' }, attest: false } })
   await app.sync()

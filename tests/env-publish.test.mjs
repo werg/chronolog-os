@@ -65,11 +65,11 @@ test('a publish on owner-anchored settlement returns once final; a timed-out one
   const topic = 'releases'
   // The serverless alternative: the owner's own device signs (no service key), with the test window.
   const settlement = osSettlement(null, { slackMs: TEST_SLACK_MS, intervalMs: 0 })
-  const genesis = await createLog(host, { settlement,
+  const genesis = await createLog(host, { finality: settlement,
     creator: identity,
     domains: [{ domain, isDefaultDomain: true, topics: [topic] }],
   })
-  assert.deepEqual(genesis.settlement.signers, { roles: ['owner', 'admin'] }, 'no service signs for this log')
+  assert.deepEqual(genesis.authorityFinality.policy.signers, { roles: ['owner', 'admin'] }, 'no service signs for this log')
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   t.after(() => app.close())
   await app.sync()
