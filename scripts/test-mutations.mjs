@@ -429,6 +429,12 @@ const sites = [
   ['tests/env-proc-driver.test.mjs', 'a step whose pipe wakes run out of chained quanta leaves the rest yielded, and the driver steps them next', 'packages/wasm-os/src/proc-tree.mjs', [
     ["(item.reason === 'yielded' || item.reason === 'ready'))) needsFollowUp = true", "false)) needsFollowUp = true", 'the yielded reader is stepped without another change'],
   ]],
+  ['tests/zk-verifier.test.mjs', 'a page loads the process-proof verifier only when a derivation first asks, once, and only the pinned bytes', 'packages/wasm-os/src/zk-verifier.mjs', [
+    ["!== sha256) throw new Error('ZK_VERIFIER_MISMATCH')", "=== '') throw new Error('ZK_VERIFIER_MISMATCH')", 'other bytes are refused'],
+  ]],
+  ['tests/zk-verifier.test.mjs', 'the Node session options give a loader, not the verifier read at open', 'packages/wasm-os/src/zk.mjs', [
+    ['{ processProofs: { loadVerifier: loadZkVerifier,', '{ processProofs: { verifierWasm: zkVerifierWasm(), loadVerifier: loadZkVerifier,', 'no bytes at open'],
+  ]],
   ['tests/notebook-polish.test.mjs', "the CPython driver reports pip's requests at once, draws open figures and names missing libraries", kernelDriver, [
     ['            pip.reporter = None\n', '            pass\n', 'the reporter belongs to one cell'],
   ]],
@@ -546,5 +552,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 198,
+  expected: 200,
 })
