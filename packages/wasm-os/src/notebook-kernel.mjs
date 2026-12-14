@@ -82,13 +82,22 @@ export const sameKernelState = (a, b) => !!a && !!b && a.pid === b.pid &&
 const waitingForInput = proc => proc?.status === 'waiting' && ['stdin', 'input'].includes(proc.waitReason)
 /** A cell that fetches (`%pip install` from PyPI) waits for its owner's HTTP receipt mid-cell. */
 export const waitingForHttp = proc => proc?.status === 'waiting' && String(proc.waitReason ?? '').startsWith('http:')
+/** Whether the process's last step used its whole quantum: for a kernel, the cell's budget. */
+const spentQuantum = proc => {
+  try {
+    return proc?.halt?.quantumFuel != null && proc.fuelUsed != null && BigInt(proc.fuelUsed) >= BigInt(proc.halt.quantumFuel)
+  } catch {
+    return false
+  }
+}
 /**
  * Whether a committed cell is still on its way: waiting for its owner's HTTP receipt, or for its
  * child processes through pipes between processes, or left ready to step (`yielded`) because a
  * fact's chain of pipe wakes ran out. The device's process scheduler steps such processes; the
- * reply is in the step that finishes the cell.
+ * reply is in the step that finishes the cell. A kernel that yielded because its own step used the
+ * cell's whole budget is not on its way: that cell is refused (kernelReply, `kernel:budget`).
  */
-export const kernelPending = proc => waitingForHttp(proc) || proc?.status === 'yielded' ||
+export const kernelPending = proc => waitingForHttp(proc) || (proc?.status === 'yielded' && !spentQuantum(proc)) ||
   (proc?.status === 'waiting' && proc.waitReason === 'pipe')
 const HTTP_PENDING = Object.freeze({ pending: 'http' })
 

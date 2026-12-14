@@ -68,7 +68,8 @@ function stubTree() {
     } else if (command === 'deliver') {
       const next = snapshot(proc)
       const request = JSON.parse(args.data)
-      if (request.source === 'loop') { next.status = 'yielded'; next.waitReason = null; next.step += 1; next.stdoutDelta = ''; state.set(next.pid, next); return }
+      // A step that uses its whole quantum yields, as Chronolog's proc tree records it
+      if (request.source === 'loop') { Object.assign(next, { status: 'yielded', waitReason: 'quantum', step: next.step + 1, stdoutDelta: '', fuelUsed: String(next.halt.quantumFuel) }); state.set(next.pid, next); return }
       if (request.source === 'exit') { next.status = 'exited'; next.exitCode = 3; next.step += 1; state.set(next.pid, next); return }
       // `fetch: <cell>` waits for an HTTP receipt mid-cell; the delivery (`receipt`) runs the rest.
       if (request.source.startsWith('fetch:')) {
