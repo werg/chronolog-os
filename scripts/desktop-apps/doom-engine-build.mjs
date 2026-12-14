@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
+import { captureModule } from './emport/embed.mjs'
 
 const execFile = promisify(execFileCallback)
 const revision = 'e257a09527062bfb986b6e5e0780839b6cbd5b71'
@@ -127,14 +128,18 @@ export async function buildDoomEngine(out, template) {
     const built = join(work, 'engine.mjs')
     await execFile('emcc', ['-O2', '-Wno-implicit-function-declaration', '-Wno-int-conversion', '-fno-strict-aliasing',
       '-DDOOMGENERIC_RESX=320', '-DDOOMGENERIC_RESY=200', '--no-entry', '-sMODULARIZE=1', '-sEXPORT_ES6=1',
-      '-sEXPORT_NAME=createDoomModule', '-sSINGLE_FILE=1', '-sENVIRONMENT=web,worker,node', '-sWASM_BIGINT=1',
+      '-sEXPORT_NAME=createDoomModule', '-sENVIRONMENT=web,worker,node', '-sWASM_BIGINT=1',
       '-sALLOW_MEMORY_GROWTH=1', '-sINITIAL_MEMORY=67108864', '-sFORCE_FILESYSTEM=1',
       '-sEXPORTED_FUNCTIONS=_chronolog_start,_chronolog_tick,_chronolog_frame,_chronolog_player,_chronolog_digest',
       '-sEXPORTED_RUNTIME_METHODS=FS,HEAPU8,HEAP32', '-o', built, ...compile, 'chronolog-port.c'], { cwd: engine })
-    const module = Buffer.concat([await readFile(built), Buffer.from('\n'), await readFile(join(import.meta.dirname, 'doom-engine-runtime.mjs'))])
-    const sourceFiles = ['doom-engine-build.mjs', 'doom-engine-port.c', 'doom-engine-runtime.mjs']
+    // The capture embeds the Wasm with its mutable globals exported, so one
+    // file still carries the engine and save() can copy its whole state.
+    const { text } = captureModule({ glue: await readFile(built, 'utf8'), wasm: await readFile(join(work, 'engine.wasm')), name: 'doomWasm' })
+    const module = Buffer.from(text + await readFile(join(import.meta.dirname, 'doom-engine-runtime.mjs'), 'utf8'))
+    const sourceFiles = ['doom-engine-build.mjs', 'doom-engine-port.c', 'doom-engine-runtime.mjs',
+      'emport/capture.mjs', 'emport/classify.mjs', 'emport/embed.mjs', 'emport/wasm.mjs']
     const releaseSource = join(work, 'doom-source')
-    await mkdir(releaseSource)
+    await mkdir(join(releaseSource, 'emport'), { recursive: true })
     for (const name of sourceFiles) await copyFile(join(import.meta.dirname, name), join(releaseSource, name))
     await copyFile(archive, join(releaseSource, 'doomgeneric-source.tar.gz'))
     await copyFile(join(source, 'LICENSE'), join(releaseSource, 'GPL-2.0.txt'))

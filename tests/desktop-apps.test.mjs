@@ -93,7 +93,7 @@ test('desktop bridge copies the selected view and survives a rejected restore', 
 })
 
 test('fresh Wasm checkpoint grows memory and restores mutable globals only after validation', async () => {
-  const {exposeWasmGlobals, wasmCheckpoint} = await import('../scripts/desktop-apps/puzzle-wasm.mjs')
+  const {exposeWasmGlobals, wasmCheckpoint} = await import('../scripts/desktop-apps/emport/wasm.mjs')
   // One page, a mutable i32 and i64, and only memory exported in the input.
   const source = Buffer.from('0061736d010000000503010001060b027f0141000b7e0142000b070a01066d656d6f72790200','hex')
   const {binary, globals} = exposeWasmGlobals(source)
