@@ -41,8 +41,13 @@ export function expandResponseFiles(args, read = path => readFileSync(path, 'utf
   return out
 }
 
+const SOURCE = /\.(?:c|cc|cpp|cxx|c\+\+|C|m|mm|s|S)$/u
+const OPTION_WITH_VALUE = ['-target', '--target', '-isystem', '-I', '-include', '-MF', '-MT', '-MQ', '-x', '-arch', '-mllvm', '-Xclang', '--sysroot', '-iquote', '-idirafter', '-D', '-U']
+
 /**
- * The inputs of a `-shared` link: `{ output, inputs: [{ path, whole }] }`. `-l` names resolve to
+ * The inputs of a `-shared` link: `{ output, inputs: [{ path, whole }], sources, compileFlags }`.
+ * Source files on the line are listed in `sources`; `compileFlags` is the line without its inputs,
+ * output and linker-only options, for compiling them first. `-l` names resolve to
  * `lib<name>.a` in the `-L` directories that are not under `sdk`; the rest (libc, libm, libc++,
  * the emulation libraries) are left to the interpreter link.
  */
@@ -53,6 +58,8 @@ export function linkPlan(args, { sdk, exists = existsSync, cwd = process.cwd() }
   let output = null
   let whole = false
   const tokens = []
+  const sources = []
+  const compileFlags = []
   for (let i = 0; i < args.length; i++) {
     const a = args[i]
     if (a === '-o') { output = args[++i]; continue }
@@ -63,9 +70,10 @@ export function linkPlan(args, { sdk, exists = existsSync, cwd = process.cwd() }
     if (a.startsWith('-L')) { tokens.push({ dir: a.slice(2) }); continue }
     if (a === '-l') { tokens.push({ lib: args[++i] }); continue }
     if (a.startsWith('-l')) { tokens.push({ lib: a.slice(2) }); continue }
-    // Compiler options with a separate value.
-    if (['-target', '--target', '-isystem', '-I', '-include', '-MF', '-MT', '-MQ', '-x', '-arch', '-mllvm', '-Xclang', '--sysroot'].includes(a)) { i++; continue }
-    if (a.startsWith('-')) continue
+    if (a === '-shared' || a === '-static' || a === '-rdynamic') continue
+    if (OPTION_WITH_VALUE.includes(a)) { compileFlags.push(a, args[++i]); continue }
+    if (a.startsWith('-')) { compileFlags.push(a); continue }
+    if (SOURCE.test(a)) { sources.push(isAbsolute(a) ? a : resolve(cwd, a)); continue }
     tokens.push({ file: a })
   }
   for (const t of tokens) if (t.dir) dirs.push(resolve(cwd, t.dir))
@@ -86,21 +94,24 @@ export function linkPlan(args, { sdk, exists = existsSync, cwd = process.cwd() }
     }
   }
   if (!output) throw new Error('PYEXT_LINK_NO_OUTPUT')
-  if (!inputs.length) throw new Error('PYEXT_LINK_NO_INPUTS')
-  return { output, inputs, systemLibs: libs }
+  if (!inputs.length && !sources.length) throw new Error('PYEXT_LINK_NO_INPUTS')
+  return { output, inputs, sources, compileFlags, systemLibs: libs }
 }
 
+// A link without an init function (a build-system probe, or a helper shared library) still produces
+// the object; collect.mjs refuses an installed module whose init function is missing.
 if (import.meta.main) {
-  const [sdk, ...rest] = process.argv.slice(2)
+  const [sdk, compiler, ...rest] = process.argv.slice(2)
   const args = expandResponseFiles(rest)
   const plan = linkPlan(args, { sdk })
+  const temps = plan.sources.map((src, i) => `${plan.output}.pyext-src${i}.o`)
+  plan.sources.forEach((src, i) => execFileSync(compiler, [...plan.compileFlags, '-c', src, '-o', temps[i]], { stdio: 'inherit' }))
   const tmp = plan.output + '.pyext-r.o'
-  const ldArgs = ['-r', '-o', tmp]
+  const ldArgs = ['-r', '-o', tmp, ...temps]
   for (const input of plan.inputs) ldArgs.push(...(input.whole ? ['--whole-archive', input.path, '--no-whole-archive'] : [input.path]))
   execFileSync(join(sdk, 'bin', 'wasm-ld'), ldArgs, { stdio: 'inherit' })
-  const { bytes, inits } = localizeExtension(new Uint8Array(readFileSync(tmp)))
-  rmSync(tmp)
-  if (!inits.length) throw new Error(`PYEXT_NO_INIT:${plan.output}`)
+  const { bytes } = localizeExtension(new Uint8Array(readFileSync(tmp)))
+  for (const t of [tmp, ...temps]) rmSync(t)
   writeFileSync(plan.output + '.tmp', bytes)
   renameSync(plan.output + '.tmp', plan.output)
 }
