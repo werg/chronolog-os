@@ -30,7 +30,7 @@ Chronolog OS brings that idea to a shared desktop. Its shell and interactive pro
 ## Try it in under a minute
 
 1. [Replay a game of Fifteen](https://chronolog-os-demo-f4fg.tendriller.site/?demo=replay#fifteen=9.13.11). Look at the end of the URL. **`9.13.11` is the game so far.** Your browser runs the three moves against the bundled starting board.
-2. If the timeline is hidden, open **History**. Select **Slide 9 left**, then **Fork here**. Try a different move. Choose **Latest** in the original window to compare the two boards.
+2. If the timeline is hidden, open **History**. Select **Slide 9 left**, then **Fork** in the window's title bar. Try a different move. Choose **Latest** in the original window to compare the two boards.
 3. [Enter the shared Desktop](https://chronolog-os-demo-f4fg.tendriller.site/). Sign in and invite someone to the same URL. Open a shared app together. The **Private Sandbox** gives you a place to experiment without changing the room.
 
 The puzzle gives you a small, inspectable example of a larger question. **What information would another computer need to continue from here?**
