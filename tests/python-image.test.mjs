@@ -197,3 +197,11 @@ test('a global wheel provides names to the other wheels, not to itself', () => {
     { 'lonely.whl': ['zgemm_'] })
   assert.deepEqual(unresolved([scipy], ['PyLong_FromLong']), { 'scipy.whl': ['dgemm_', 'cblas_ddot'] })
 })
+
+test('a side module calls the host dl calls directly; it may not take their address or import host names', () => {
+  assert.deepEqual(sideModuleInfo(sideModuleImporting('env', 'dlopen')).needs, [], 'the host binds dlopen in a side module')
+  assert.deepEqual(sideModuleInfo(sideModuleImporting('env', 'dlerror')).needs, [])
+  assert.throws(() => sideModuleInfo(sideModuleImporting('GOT.func', 'dlsym'), { name: 'tk' }), /WHEEL_DL_ADDRESS:tk:dlsym/u)
+  assert.throws(() => sideModuleInfo(sideModuleImporting('env', '__chronolog_fuel'), { name: 'x' }), /WHEEL_HOST_NAME:x:env.__chronolog_fuel/u)
+  assert.throws(() => sideModuleInfo(sideModuleImporting('env', 'asyncify_start_unwind'), { name: 'x' }), /WHEEL_HOST_NAME/u)
+})
