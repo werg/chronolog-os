@@ -32,6 +32,8 @@ export const groups = {
   linux: tests('machine-host-sandbox', 'nix-autoport-rv64', 'riscv-jet-parity', 'vm-derive', 'vm-git-source'),
   jet: tests('wasi-jet'),
   'chess-engine': tests('desktop-chess-engine'),
+  // The image's C/C++ toolchain: needs clang.json (scripts/build-clang-image.mjs).
+  clang: tests('clang'),
   python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device'),
   'core-python': tests('core-oci', 'core-python'),
   specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],
