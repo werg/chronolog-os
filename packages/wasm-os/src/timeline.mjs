@@ -125,7 +125,17 @@ export async function openPast(app, target, { drive = 'vfs', procTopic = 'procs'
     return Promise.resolve(view.query(topic, input))
   }
   return readOnly(query, {
-    at: Object.freeze({ factId: view.at?.factId ?? target.factId ?? null, atMs: view.at?.authorTimeMs ?? target.atMs ?? null, final: view.at?.final === true }),
+    // What the view shows honestly: whether the moment is final, the steps it could not answer
+    // without running them (their domain shows the state before them), the private domains it
+    // leaves out (`access`: 'then' or 'now'), and what reading it cost
+    at: Object.freeze({
+      factId: view.at?.factId ?? target.factId ?? null,
+      atMs: view.at?.authorTimeMs ?? target.atMs ?? null,
+      final: view.at?.final === true,
+      pending: Object.freeze((Array.isArray(view.at?.pending) ? view.at.pending : []).map(p => Object.freeze({ domain: p.domain, factId: p.factId, reason: p.reason }))),
+      withheld: Object.freeze((Array.isArray(view.at?.withheld) ? view.at.withheld : []).map(w => Object.freeze({ domain: w.domain, access: w.access }))),
+    }),
+    cost: Object.freeze({ reused: view.cost?.reused ?? 0, folded: view.cost?.folded ?? 0 }),
     drive, procTopic, wmTopic,
     /** The whole file at `path` as bytes, or null when there was none. */
     readFile: path => readDriveFile(app, query, drive, path),
