@@ -7,8 +7,8 @@
 // - pandas groups and sums a DataFrame;
 // - scipy factors with LU, solves a linear program with HiGHS (one worker) and takes an FFT;
 // - matplotlib draws a line plot with Agg and writes a PNG, which Pillow reads back;
-// - pip installs numpy and pandas from /pkg/wheels into the user site, and the same process
-//   imports them from there.
+// - pip installs numpy and pandas from /pkg/wheels into a venv (the user site, PYTHONUSERBASE),
+//   and the same process imports them from there.
 // The wheels for the first four are unpacked here into a site-packages mounted at /pkg/sci/lib;
 // pip unpacks them itself in the last. A second, warm run of the numpy process gives the same
 // output, stdout, drive writes and usage as the first.
@@ -24,7 +24,7 @@ import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { librariesPth, PYTHON_LIBRARIES_PTH } from '../packages/wasm-os/src/cpython.mjs'
-import { PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_USER_BASE, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
+import { PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
 import { imageSlot, readWheelhouse } from '../scripts/build-python-image.mjs'
@@ -34,7 +34,6 @@ const wheelhouseDir = process.env.PYTHON_WHEELHOUSE
 assert.ok(imageDir, 'set PYTHON_DYNAMIC_IMAGE to the output of nix build .#autoport.python.image.dynamic')
 assert.ok(wheelhouseDir, 'set PYTHON_WHEELHOUSE to the output of nix build .#autoport.python.wheelhouse')
 const SCI = '/pkg/sci/lib'
-const SITE = `${PYTHON_USER_BASE}/lib/python3.13/site-packages`
 const timeout = 1_800_000
 
 /** The files of a wheel (a zip of stored or deflated members). */
@@ -118,9 +117,12 @@ async function python(source, env = {}) {
   })
   const out = result.output ?? result
   assert.ok(!out.stdoutRef && !out.stderrRef, 'the output fits inline')
+  assert.equal(out.rejected, undefined, ran(out, 'python'))
   return out
 }
-const ran = (out, label) => `${label}: exit ${out.exitCode}, ${out.usage?.wasmOps} ops\n${out.stdout.slice(-2000)}\n${out.stderr.slice(-4000)}`
+/** A run's outcome for an assertion message: a refusal (`rejected`), or its exit, ops and output. */
+const ran = (out, label) => out.rejected !== undefined ? `${label}: rejected ${out.rejected}`
+  : `${label}: exit ${out.exitCode}, ${out.usage?.wasmOps} ops\n${String(out.stdout ?? '').slice(-2000)}\n${String(out.stderr ?? '').slice(-4000)}`
 
 const NUMPY = `import sys
 sys.path.insert(0, ${JSON.stringify(SCI)})
@@ -208,7 +210,12 @@ print('size', PIL.Image.open(io.BytesIO(data)).size)
   assert.match(out.stdout, /^size \(200, 150\)$/mu)
 })
 
-test('pip installs numpy and pandas from the wheelhouse into the user site, and the process imports them', { timeout }, async () => {
+// The venv is under /tmp, which a one-shot run keeps to itself: the drive writes of a run are its
+// output (at most 64 KiB of commands), and numpy and pandas are about 2,700 files.
+const VENV = '/tmp/venv'
+const VENV_SITE = `${VENV}/lib/python3.13/site-packages`
+
+test('pip installs numpy and pandas from the wheelhouse into a venv, and the process imports them', { timeout }, async () => {
   const out = await python(`import chronolog_pip as pip
 print('install', pip.main(['install', 'numpy', 'pandas']))
 import numpy, pandas
@@ -216,12 +223,12 @@ print('numpy', numpy.__file__)
 print('openblas', __import__('sys').modules['scipy_openblas32._openblas'].__file__)
 print('sums', pandas.DataFrame({'k': ['a', 'b', 'a'], 'v': [1, 2, 3]}).groupby('k').sum()['v'].to_dict())
 print('dot', float(numpy.ones(64) @ numpy.arange(64.0)))
-`)
+`, { PYTHONUSERBASE: VENV })
   assert.equal(out.exitCode, 0, ran(out, 'pip'))
   assert.match(out.stdout, /^Successfully installed [^\n]*\bnumpy-2\.5\.4\b[^\n]*\bpandas-3\.0\.4\b[^\n]*\bscipy[-_]openblas32-0\.3\.33\b/mu, ran(out, 'pip'))
   assert.match(out.stdout, /^install 0$/mu)
-  assert.ok(out.stdout.includes(`numpy ${SITE}/numpy/__init__.py`), ran(out, 'pip'))
-  assert.match(out.stdout, new RegExp(`^openblas ${SITE.replace(/\./gu, '\\.')}/scipy_openblas32/_openblas\\.cpython-313-wasm32-wasi\\.so$`, 'mu'))
+  assert.ok(out.stdout.includes(`numpy ${VENV_SITE}/numpy/__init__.py`), ran(out, 'pip'))
+  assert.ok(out.stdout.includes(`openblas ${VENV_SITE}/scipy_openblas32/_openblas.cpython-313-wasm32-wasi.so\n`), ran(out, 'pip'))
   assert.match(out.stdout, /^sums \{'a': 4, 'b': 2\}$/mu)
   assert.match(out.stdout, /^dot 2016\.0$/mu)
 })
