@@ -101,6 +101,9 @@ test('the innermost known code explains a nested failure, and the whole text sta
   assert.equal(explainFailure(Object.assign(new Error('Interrupted.'), { code: 'kernel:interrupted' })).code, 'kernel:interrupted')
   assert.deepEqual(failureCodes('REGISTRY_PACKAGE_NOT_FOUND:foo then os:unknown_package'), ['REGISTRY_PACKAGE_NOT_FOUND', 'os:unknown_package'])
   assert.equal(explainFailure('IMPORT_HTTP_404').kind, 'network')
+  // A program the continuation compiler cannot transform is refused in words, whatever the expression.
+  assert.equal(explainFailure(new Error('WASM_CONTINUATION_UNSUPPORTED:expression_7')).code, 'WASM_CONTINUATION_UNSUPPORTED')
+  assert.equal(explainFailure(new Error('WASM_CONTINUATION_UNSUPPORTED:expression_7')).kind, 'denied')
 })
 
 test('engine text never becomes the explanation: the same failure reads the same in every engine', () => {
