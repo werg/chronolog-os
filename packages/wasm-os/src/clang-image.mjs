@@ -15,6 +15,21 @@ export const CLANG_IMAGE_FORMAT = 'chronolog-os-clang-image/v1'
 // The driver compiles C++ as c++, g++ or clang++ (or with --driver-mode=g++).
 export const CC_COMMANDS = Object.freeze(['cc', 'gcc', 'clang', 'c++', 'g++', 'clang++', 'ld'])
 export const LLVM_COMMANDS = Object.freeze(['llvm', 'wasm-ld', 'ar', 'ranlib', 'nm', 'objdump', 'objcopy', 'strip', 'size', 'readelf'])
+// What a run that compiles may use, above an ordinary command's 64 MiB and 0.5 G fuel: a C++
+// compile with iostream takes about 6 G fuel, an -O2 compile of a 2,000-line C file 5 G, and Clang
+// grows its memory to about 40 MiB on those (more on larger sources). The index (clang.json)
+// records them as `limits`; the OS gives them to a run that names one of the commands.
+export const CLANG_LIMITS = Object.freeze({ maxFuel: 20_000_000_000, maxMemoryBytes: 256 * 1024 * 1024 })
+
+/** `{ command: { maxFuel, maxMemoryBytes } }` for every command of the image, from its index. */
+export function clangImageLimits(index) {
+  const { maxFuel, maxMemoryBytes, ...rest } = index?.limits ?? {}
+  if (index?.format !== CLANG_IMAGE_FORMAT || Object.keys(rest).length > 0 || !Number.isSafeInteger(maxFuel) || maxFuel < 1 ||
+      !Number.isSafeInteger(maxMemoryBytes) || maxMemoryBytes < 65536 || maxMemoryBytes % 65536) {
+    throw new Error('CLANG_IMAGE_LIMITS_INVALID')
+  }
+  return Object.fromEntries([...CC_COMMANDS, ...LLVM_COMMANDS].map(command => [command, { maxFuel, maxMemoryBytes }]))
+}
 
 /**
  * Store the toolchain in `cas` and return `{ command: pkgRef }` for CC_COMMANDS and LLVM_COMMANDS.

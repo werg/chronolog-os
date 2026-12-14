@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { CLANG_IMAGE_FORMAT } from '../packages/wasm-os/src/clang-image.mjs'
+import { CLANG_IMAGE_FORMAT, CLANG_LIMITS } from '../packages/wasm-os/src/clang-image.mjs'
 
 const repo = resolve(import.meta.dirname, '..')
 const root = join(repo, 'packages/nix-autoport')
@@ -47,6 +47,7 @@ export function buildClangImage(tree) {
     rev: meta.rev,
     wasiSdk: meta.wasiSdk,
     dir: DIR,
+    limits: CLANG_LIMITS,
     files: Object.fromEntries([...files].map(([path, bytes]) => [path, sha256(bytes)])),
   }
   return { index, files }

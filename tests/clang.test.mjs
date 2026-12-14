@@ -9,21 +9,24 @@
 // 7afcbae0 (`+` in names, posix_spawn of a drive path) and a rebuilt chronolog-shell.wasm.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.mjs'
+import { clangImageLimits } from '../packages/wasm-os/src/clang-image.mjs'
 import { sideModuleInfo } from '../packages/nix-autoport/python/wheel.mjs'
 import { quickSettlement } from './helpers.mjs'
 
 assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')), 'the image has no clang.json: run scripts/build-clang-image.mjs')
 
 // Clang needs more than an ordinary command: about 40 MiB of memory for a C++ compile, and
-// 0.4 G (C hello) to 6 G (C++ with iostream) fuel.
-const LIMITS = { maxMemoryBytes: 256 * 1024 * 1024, maxFuel: 20_000_000_000 }
+// 0.4 G (C hello) to 6 G (C++ with iostream) fuel. The image's manifest gives its commands these
+// limits; the OS keeps its own (64 MiB, 0.5 G) for every other run.
+const LIMITS = clangImageLimits(JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'clang.json'), 'utf8')))
+assert.deepEqual(LIMITS.cc, { maxFuel: 20_000_000_000, maxMemoryBytes: 256 * 1024 * 1024 })
 
 async function openOs(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -45,10 +48,10 @@ async function openOs(t) {
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
   await app.sync()
-  await createOs(app, { name: 'dev', exceptions: 'wasm-eh-v1', ...LIMITS })
+  await createOs(app, { name: 'dev', exceptions: 'wasm-eh-v1' })
   const sh = async (cmd, { stdin = null, files = {} } = {}) => {
     const put = Object.entries(files).map(([path, text]) => `printf '%s' '${Buffer.from(text).toString('base64')}' | base64 -d > ${path}`)
-    const run = await runOnOs(app, { name: 'dev', cmd: [...put, cmd].join(' && '), ...(stdin !== null ? { stdin } : {}), maxFuel: LIMITS.maxFuel })
+    const run = await runOnOs(app, { name: 'dev', cmd: [...put, cmd].join(' && '), ...(stdin !== null ? { stdin } : {}) })
     assert.ok(run.result, run.code)
     return run.result
   }

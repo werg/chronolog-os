@@ -390,6 +390,13 @@ const sites = [
   ['tests/notebook-kernel.test.mjs', 'the process tree transport applies the files a cell writes in the cell\'s own fact', 'packages/wasm-os/src/notebook-kernel.mjs', [
     ['        if (tree?.driveOutput?.commands?.length) {', '        if (false) {', 'the drive the process tree names applies the staged files'],
   ]],
+  ['tests/program-limits.test.mjs', 'a run that names an image command gets its memory and fuel; other runs keep the OS limits', osTopic, [
+    ['  const fn = program?.descriptor ?? base', '  const fn = base', 'a run that names the command gets its memory'],
+    ['  const ceiling = Math.max(fuelCeiling(state, ctx), program?.maxFuel ?? 0)', '  const ceiling = fuelCeiling(state, ctx)',
+      'a run that names the command gets its fuel'],
+    ['!Object.hasOwn(programs, name) || Object.hasOwn(state.packages ?? {}, name)) continue', '!Object.hasOwn(programs, name)) continue',
+      'an installed package of the same name gets no extra limits'],
+  ]],
 ]
 
 await verifyMutations({
@@ -399,5 +406,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 156,
+  expected: 159,
 })
