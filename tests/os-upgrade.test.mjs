@@ -9,7 +9,7 @@ import binaryen from 'binaryen'
 import { createLogIdentity, LogApplicationSession } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
-import { jobDescriptors, upgradeOs } from '../packages/wasm-os/src/os.mjs'
+import { jobDescriptors, osImageDigest, upgradeOs } from '../packages/wasm-os/src/os.mjs'
 import { buildJobProgram } from '../scripts/build-job-programs.mjs'
 import { openJobOs, plain } from './job-helpers.mjs'
 
@@ -39,7 +39,8 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
   const g = await openJobOs(t, async cas => ({ echo: await putJobProgram(cas, a1) }))
   const binding = topic => g.app.session.authority.latest().registers.bindings.get(topic)
   const before = binding('os/dev')
-  assert.match(await g.app.query('os/dev', { query: 'image' }), /^[0-9a-f]{64}$/u)
+  assert.equal(await g.app.query('os/dev', { query: 'image' }), before.config.image)
+  assert.equal(before.config.image, await osImageDigest(g.app.cas, { packages: {}, jobs: { ...before.config.jobs } }), 'createOs records the image it binds')
 
   const old = await g.exec(['echo'], 'old')
   assert.equal(old.status, 'waiting')
@@ -65,6 +66,7 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
   assert.notEqual(after.programHash, before.programHash)
   assert.deepEqual({ ...after.config.jobs }, jobs)
   assert.equal(after.config.image, done.image)
+  assert.equal(await osImageDigest(g.app.cas, { packages: {}, jobs }), done.image, 'a page can compute the image it ships')
   assert.equal(await g.app.query('os/dev', { query: 'image' }), done.image)
   assert.deepEqual(binding('procs').config.derive.descriptors.slice().sort(),
     [...new Set([...jobDescriptors(before.config), ...jobDescriptors(after.config)])].sort(), 'the process tree keeps the old job build')
