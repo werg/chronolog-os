@@ -137,10 +137,10 @@ The Desktop spans three repositories. Chronolog owns signed history, admission, 
 | Local saves as the only authority | Shared storage with a conditional head and independent private storage | Two writers race and a cold reader sees the winner. |
 | A puzzle-specific rule in the WM | Validate generic record bounds and a declared app catalog. Keep tile limits in the puzzle adapter. | A new app needs no new reducer command. |
 | Timer per UI sending ordinary step messages | A fixed-step runtime with one clock owner, leased control state and ordered input history | Two peers reproduce the same state from one input trace, independent of render speed. |
-| Every subscriber paying for high-rate signals | Opt-in direct channels scoped by room, window and cohort | An unrelated reader sees no game input packets. |
+| Every subscriber paying for high-rate signals | A signal group per shared window, reaching only the devices that have it open | An unrelated reader sees no game input packets. |
 | One notion of activity | Separate five-minute presence, membership and short control expiry | Dropping a tab releases movement long before the tab disappears from presence. |
 
-The Desktop uses `gui-runtime.mjs` for GUI commands and `simulation-runtime.mjs` for deterministic play. An app adapter supplies its assets, input schema, initialization, step, rendering and state comparison. The process scheduler uses `dispatchLatest` to coalesce wakeups. Durable external work passes through `effect-runtime.mjs`. These boundaries let an application choose what may be superseded, what must replay in order and what requires a durable result. For builds, see [native jets and publication authority](NIX_DERIVATION_ARCHITECTURE.md).
+The Desktop uses `gui-runtime.mjs` for GUI commands and `simulation-runtime.mjs` for deterministic play. An app adapter supplies its assets, input schema, initialization, step, rendering and state comparison. The process scheduler uses `dispatchLatest` to coalesce wakeups. These boundaries let an application choose what may be superseded and what must replay in order. Desktop guest processes have no outbound HTTP; a process waiting on `await_http` stays pending. For builds, see [native jets and publication authority](NIX_DERIVATION_ARCHITECTURE.md).
 
 ## One shared world, two independent players
 
