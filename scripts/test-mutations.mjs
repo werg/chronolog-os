@@ -347,6 +347,7 @@ const sites = [
   ]],
   ['tests/notebook-kernel.test.mjs', 'the process tree transport previews first and signs only an accepted run', notebook, [
     ['        check(preview.states?.[topic]?.procs ?? {})\n', '', 'nothing is signed after a refused preview'],
+    ['      if (signal?.aborted) throw interrupted()\n', '', 'an interrupted run is not signed'],
   ]],
   ['tests/foreground-jobs.test.mjs', 'exec refuses a program with no job build, a fact that does not apply the spawn, and a bad terminal', osTopic, [
     ["  if (job === null) return { ok: false, code: 'os:not_a_terminal_program' }", "  if (false) return { ok: false, code: 'os:not_a_terminal_program' }",
@@ -363,5 +364,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 144,
+  expected: 145,
 })

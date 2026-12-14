@@ -92,6 +92,44 @@ test('desktop bridge copies the selected view and survives a rejected restore', 
   assert.deepEqual([...heap], [9,4,5,8])
 })
 
+test('a notebook sends kernel runs through the bridge and gets the reply, the refusal or an abort', async t => {
+  const { installDesktopBridge } = await import('../scripts/desktop-apps/bridge.mjs')
+  const { runInNewContext } = await import('node:vm')
+  const { once } = await import('node:events')
+  const config = { protocol:'chronolog-desktop/1', branch:'branch', token:'nonce', origin:'https://desktop.example' }
+  const window = {name:JSON.stringify(config)}
+  let peer
+  const parent = {postMessage(message, origin, ports) { peer = ports[0] }}
+  runInNewContext('(' + installDesktopBridge + ')()', {
+    window, parent, MessageChannel, Uint8Array, clearTimeout, setTimeout,
+    location:{pathname:'/'}, addEventListener() {},
+  })
+  t.after(() => peer.close())
+  const bridge = window.chronologDesktop
+  bridge.register({ mode:'project', save:() => Uint8Array.of(1), restore() {} })
+  await once(peer, 'message')
+  const request = { op:'execute', cell:'c1', source:'1 + 1' }
+  const ran = bridge.kernel(request)
+  const asked = (await once(peer, 'message'))[0]
+  assert.deepEqual(asked, { type:'kernel', id:asked.id, request })
+  peer.postMessage({ type:'kernel-reply', id:asked.id, result:{ reply:{ status:'ok' } } })
+  assert.deepEqual(JSON.parse(JSON.stringify(await ran)), { reply:{ status:'ok' } })
+
+  const stale = bridge.kernel(request)
+  const second = (await once(peer, 'message'))[0]
+  assert.notEqual(second.id, asked.id)
+  peer.postMessage({ type:'kernel-reply', id:second.id, error:'Another run was accepted first.', code:'kernel:stale', head:{ step:4 } })
+  const refused = await stale.then(() => null, error => error)
+  assert.equal(refused?.code, 'kernel:stale', 'a refusal keeps its code')
+  assert.equal(refused.head.step, 4)
+
+  const stop = new AbortController()
+  bridge.kernel(request, { signal:stop.signal }).catch(() => {})
+  const third = (await once(peer, 'message'))[0]
+  stop.abort()
+  assert.deepEqual((await once(peer, 'message'))[0], { type:'kernel-abort', id:third.id })
+})
+
 test('fresh Wasm checkpoint grows memory and restores mutable globals only after validation', async () => {
   const {exposeWasmGlobals, wasmCheckpoint} = await import('../scripts/desktop-apps/emport/wasm.mjs')
   // One page, a mutable i32 and i64, and only memory exported in the input.

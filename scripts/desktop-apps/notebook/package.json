@@ -1,0 +1,16 @@
+{
+  "name": "chronolog-desktop-notebook",
+  "private": true,
+  "license": "MIT",
+  "description": "Pinned inputs for the offline Notebook Desktop document",
+  "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-python": "6.2.1",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "dompurify": "3.5.1",
+    "esbuild": "0.28.2",
+    "marked": "18.4.1"
+  }
+}

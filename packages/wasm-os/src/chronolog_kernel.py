@@ -369,6 +369,10 @@ _pending = b''
 def boot():
     """Start the kernel and announce it with a ready frame."""
     global _kernel
+    # Extra import paths, such as a workspace's pure-Python wheels.
+    for path in os.environ.get('CHRONOLOG_KERNEL_PATH', '').split(':'):
+        if path and path not in sys.path:
+            sys.path.append(path)
     _kernel = make_kernel()
     sys.__stdout__.write(frame({'type': 'ready', 'implementation': _kernel.implementation,
                                 'python': sys.version.split()[0], 'execution_count': _kernel.count}))
