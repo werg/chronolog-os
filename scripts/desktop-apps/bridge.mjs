@@ -16,6 +16,27 @@ export function installDesktopBridge() {
   const channel = new MessageChannel()
   const port = channel.port1
   const send = (message, transfer = []) => port.postMessage(message, transfer)
+  // The document labels itself for screen readers: a language, a title (the Desktop's name for
+  // the app if it has none) and a main landmark. Its title names the window's frame on the
+  // Desktop (app-frame.mjs 'label'), kept in step when the app retitles itself.
+  let labelled = null
+  function label() {
+    const root = document.documentElement, body = document.body
+    if (!root.getAttribute('lang')) root.setAttribute('lang', 'en')
+    if (!document.title.trim() && typeof config.title === 'string') document.title = config.title.slice(0, 100)
+    if (body && !document.querySelector('main, [role="main"]')) {
+      const parts = [...body.children].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) &&
+        !el.hidden && el.getAttribute('aria-hidden') !== 'true')
+      if (parts.length === 1 && !parts[0].getAttribute('role')) parts[0].setAttribute('role', 'main')
+    }
+    const title = document.title.trim().slice(0, 100)
+    if (title !== labelled) { labelled = title; send({ type: 'label', title }) }
+  }
+  function watchTitle() {
+    label()
+    if (typeof MutationObserver === 'function' && document.head)
+      new MutationObserver(label).observe(document.head, { childList: true, subtree: true, characterData: true })
+  }
   let adapter, running = false, dirty = false, restoring = false
   let timer, revision = 0, composing = false
   const pointers = new Set()
@@ -161,6 +182,8 @@ export function installDesktopBridge() {
   parent.postMessage({
     protocol: config.protocol, token: config.token, path: location.pathname,
   }, config.origin, [channel.port2])
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', watchTitle, { once: true })
+  else watchTitle()
   addEventListener('pointerdown', e => { pointers.add(e.pointerId); send({type: 'focus'}) }, true)
   for (const event of ['pointerup','pointercancel','lostpointercapture']) {
     addEventListener(event, e => pointers.delete(e.pointerId), true)
