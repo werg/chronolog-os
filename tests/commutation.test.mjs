@@ -61,7 +61,8 @@ test('a profile can skip the local experiment or hold an input for review, and n
   assert.equal(decide(tap, zoom), 'experiment', 'an unmet condition falls back to the live experiment')
   assert.equal(decide([9, 0, 0], zoom), 'experiment', 'an unclassified input falls back to the live experiment')
   assert.equal(decide(tap, [-1, 5, 6]), 'review')
-  assert.equal(rebasePlan(shipped, build, [zoom, palette, zoom], zoom).decision, 'skip')
+  assert.deepEqual(rebasePlan(shipped, build, [zoom, palette, zoom], zoom), { decision:'skip', reason:'profile', total:3 })
+  assert.deepEqual(rebasePlan(undefined, undefined, [zoom, zoom], zoom), { decision:'skip', reason:'identical', total:2 })
   assert.deepEqual(rebasePlan(shipped, build, [palette, tap, reset], zoom),
     { decision:'review', reason:'never', pair:['Zoom in', 'Reset view'], index:2, total:3,
       counterexample:outcome(shipped, 'Zoom in', 'Reset view').counterexample },
