@@ -12,16 +12,12 @@ import {
 } from '@chronolog/peer-session'
 import {
   MemoryBytesStore,
-  executeWasiProcV3,
-  putBlobDag,
   putWasiProcV3Descriptor,
   putWasmContinuationProgram,
   seedStandardModules,
   WASI_PROC_V3_DESCRIPTOR_FORMAT,
   WASI_PROC_V3_PROFILE,
-  casRef,
 } from '@chronolog/peer-session/kernel'
-import { readStarterPackageBytes } from '../packages/wasm-os/src/packages.mjs'
 import {
   bindProcTree,
   compileReplProgram,
@@ -296,33 +292,9 @@ for (const { name, setup, query, mutate, original, changed, recovery, error, exi
   })
 }
 
-test('python3 -i interactive REPL preserves scope, recovers from errors and exits cleanly', { timeout: 60_000 }, async () => {
+test('compileReplProgram builds the js and sqlite3 REPLs; Python runs as a foreground job instead', async () => {
   await assert.rejects(() => compileReplProgram('nonexistent-repl'), /Unknown REPL program/u)
-  const cas = new (await import('@chronolog/peer-session/kernel')).ContentAddressedStore({ store: new MemoryBytesStore() })
-  const { hash } = await putBlobDag(cas, readStarterPackageBytes('py'), 'public')
-  const descriptor = {
-    format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
-    profile: WASI_PROC_V3_PROFILE,
-    program: casRef(hash),
-    maxMemoryBytes: 64 * 1024 * 1024,
-    maxFuel: 500_000_000,
-  }
-  const { output } = await executeWasiProcV3({
-    cas,
-    descriptor,
-    inputs: {
-      args: ['python3', '-i'],
-      stdin: 'x = 41\nx + 1\n1 / 0\nx = 99\nx + 1\nquit()\n',
-      maxFuel: 500_000_000,
-    },
-    context: {},
-    partition: 'public',
-  })
-  assert.equal(output.exitCode, 0, JSON.stringify(output))
-  assert.match(output.stdout, />>> /u)
-  assert.match(output.stdout, /42/u)
-  assert.match(output.stdout, /100/u)
-  assert.match(output.stderr, /ZeroDivisionError/u)
+  await assert.rejects(() => compileReplProgram('python3'), /Unknown REPL program/u, 'python3 is the image CPython, run as a job')
 })
 
 test('pi coding agent runs OpenAI virtual HTTP tool loop over /mnt VFS, resizes, and forks', { timeout: 120_000 }, async t => {

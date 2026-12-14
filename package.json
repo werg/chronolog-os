@@ -10,7 +10,7 @@
     "build:riscv-jet": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --manifest-path packages/riscv-core/jet/Cargo.toml && cp packages/riscv-core/jet/target/release/libchronolog_riscv_jet.so packages/riscv-core/jet/target/release/chronolog_riscv_jet.node",
     "build:wasm-os": "node scripts/build-wasm-tools.mjs chronolog-shell",
     "build:wasm-os:js": "node scripts/build-quickjs-wasi.mjs",
-    "build:wasm-os:all": "npm run build:wasm-os:tools -- chronolog-shell jq wasm-tools rg fd tendril-build && node scripts/build-wasm-tools.mjs py && node scripts/build-quickjs-wasi.mjs && npm run build:wasm-os:sqlite && npm run build:wasm-os:tree-sitter",
+    "build:wasm-os:all": "npm run build:wasm-os:tools -- chronolog-shell jq wasm-tools rg fd tendril-build && node scripts/build-quickjs-wasi.mjs && npm run build:wasm-os:sqlite && npm run build:wasm-os:tree-sitter",
     "build:core": "npm run build:riscv && npm run build:wasm-os",
     "build:wasm-apps": "node scripts/build-wasm-apps.mjs",
     "check:wasm-apps": "node scripts/build-wasm-apps.mjs --check",

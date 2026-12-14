@@ -27,7 +27,7 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 - **`sqlite3.wasm`** (956 KiB): SQLite 3.55 batch CLI (JSON, CSV, FTS5, RTree) over `/mnt`.
 - **`tree-sitter.wasm`** (4.2 MiB): Multi-language parser, outliner, and query engine (TS/JS, Python, Rust, Go, C, JSON).
 - **`wasm-tools.wasm`** (1.3 MiB): Bytecode Alliance WAT/Wasm compiler & validator.
-- **`py.wasm`** (7.9 MiB): RustPython runtime with `import chronolog` and PyPI wheel `sys.meta_path` loader (plus optional pinned CPython 3.13 WASI support through `chronolog env lock --cpython-zip`).
+- **Python**: not a starter tool. The image ships CPython 3.13 at `/pkg/python3` (`python3`, `python`, `py`) with the IPython libraries; its `chronolog` module reaches SQL and log queries through `/dev/chronolog`.
 
 The host needs the matching Area 1 `@chronolog/peer-session` runtime. In this
 checkout, `npm ci --ignore-scripts` installs the exact clean revision in `vendor/chronolog/PIN.json`.

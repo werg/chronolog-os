@@ -21,7 +21,6 @@
     "artifacts/rg.wasm",
     "artifacts/fd.wasm",
     "artifacts/sqlite3.wasm",
-    "artifacts/py.wasm",
     "artifacts/tree-sitter.wasm",
     "artifacts/wasm-tools.wasm",
     "artifacts/tendril-build.wasm",

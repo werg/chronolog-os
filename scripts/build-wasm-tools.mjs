@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Rebuild the locked WASI command suite with normalized compiler source paths.
-// node scripts/build-wasm-tools.mjs [--check] [chronolog-shell|jq|wasm-tools|rg|fd|py|tendril-build ...]
+// node scripts/build-wasm-tools.mjs [--check] [chronolog-shell|jq|wasm-tools|rg|fd|tendril-build ...]
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -16,7 +16,6 @@ const tools = new Map([
   ['rg', 'chronolog-search'],
   ['fd', 'chronolog-search'],
   ['tendril-build', 'chronolog-build'],
-  ['py', 'chronolog-py'],
 ])
 const args = process.argv.slice(2)
 const check = args.includes('--check')
@@ -30,15 +29,6 @@ if (!channel || version !== channel) throw new Error(`Expected rustc ${channel},
 const target = 'wasm32-wasip1'
 const crates = [...new Set(names.map(name => tools.get(name)))]
 const flags = ['--locked', '--target', target, ...crates.flatMap(crate => ['-p', crate])]
-if (names.includes('py')) {
-  const vendor = process.env.CHRONOLOG_CARGO_VENDOR && resolve(process.env.CHRONOLOG_CARGO_VENDOR)
-  const patched = vendor && resolve(vendor, 'rustpython-vm-0.5.0/build.rs')
-  if (!patched || !existsSync(patched) || !readFileSync(patched, 'utf8').includes('f.write_all(b"sysvars! {}")')) {
-    throw new Error('Python requires the patched Cargo vendor tree (see flake.nix and rustpython-reproducible.patch)')
-  }
-  flags.push('--config', 'source.crates-io.replace-with="vendored-sources"',
-    '--config', `source.vendored-sources.directory=${JSON.stringify(vendor)}`)
-}
 // Resolve this subset first, so a fresh registry cache has a source directory.
 execFileSync('cargo', ['tree', ...flags], { cwd, stdio: ['ignore', 'ignore', 'inherit'] })
 const registry = resolve(process.env.CARGO_HOME ?? resolve(homedir(), '.cargo'), 'registry/src')
@@ -79,7 +69,7 @@ for (const name of names) {
   if (!check) mkdirSync(artifacts, { recursive: true })
   const dest = resolve(artifacts, file)
   const raw = readFileSync(path)
-  const bytes = name === 'py' ? raw : shrinkWasm(raw)
+  const bytes = shrinkWasm(raw)
   if (!WebAssembly.validate(bytes)) throw new Error('Invalid module ' + file)
   if (check) {
     if (!existsSync(dest) || !bytes.equals(readFileSync(dest))) throw new Error('Artifact mismatch ' + file)

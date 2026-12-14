@@ -321,7 +321,7 @@ export async function compileResumableWasm(source, {
   }
 }
 
-const REPL_MEMORY_MIB = new Map([['js', 64], ['sqlite3', 32], ['python3', 64]])
+const REPL_MEMORY_MIB = new Map([['js', 64], ['sqlite3', 32]])
 
 /** Compile a shipped interpreter for use with args [name, '-i']. */
 export async function compileReplProgram(name, options = {}) {

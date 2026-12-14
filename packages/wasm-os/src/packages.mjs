@@ -43,16 +43,6 @@ export const STARTER_PACKAGES = Object.freeze({
     wasmPath: toolArtifact('tendril-build.wasm'),
     description: 'Oxc symbol outliner for JS/TS/JSX/TSX and basic source outlines for Python and Rust',
   }),
-  python3: Object.freeze({
-    name: 'python3',
-    wasmPath: toolArtifact('py.wasm'),
-    description: 'Python 3 runtime (RustPython) with native `import chronolog` ({sql,execute,query,read_file,write_file,sha256})',
-  }),
-  py: Object.freeze({
-    name: 'py',
-    wasmPath: toolArtifact('py.wasm'),
-    description: 'Alias for python3 (RustPython WASI runtime)',
-  }),
   'tree-sitter': Object.freeze({
     name: 'tree-sitter',
     version: '0.25.0',
@@ -122,7 +112,7 @@ export function readStarterPackageBytes(pkgName) {
  */
 export async function installStarterPackages(app, {
   name,
-  packages = ['js', 'jq', 'tendril-build', 'python3'],
+  packages = ['js', 'jq', 'tendril-build'],
   domain = 'os',
 } = {}) {
   const specs = packages.map(pkgName => {

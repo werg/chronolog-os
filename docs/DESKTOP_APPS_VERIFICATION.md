@@ -1,6 +1,6 @@
 # Desktop applications verification · draft
 
-This log records verification runs as they happened, with the commits they ran on. Several features those runs exercised were later removed from the Desktop: the evidence panel and shared observations, the live preview Join buttons and their direct WebRTC path, execution providers and native Rust builds, and machine history. Shared windows now carry live drafts over signal groups on the page's peer mesh. For current behavior, read [Desktop apps](DESKTOP_APPS.md), [generic interactions](GENERIC_INTERACTIONS.md) and [shared interactions](SHARED_INTERACTIONS.md).
+This log records verification runs as they happened, with the commits they ran on. Several features those runs exercised were later removed from the Desktop: the evidence panel and shared observations, the live preview Join buttons and their direct WebRTC path, execution providers and native Rust builds, machine history, and the RustPython interpreter (Python is now the image's CPython). Shared windows now carry live drafts over signal groups on the page's peer mesh. For current behavior, read [Desktop apps](DESKTOP_APPS.md), [generic interactions](GENERIC_INTERACTIONS.md) and [shared interactions](SHARED_INTERACTIONS.md).
 
 ## Desktop peer integration · local draft · December 12, 2026
 

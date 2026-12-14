@@ -164,7 +164,6 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
         jq: 'starter:jq',
         'tendril-build': 'starter:tendril-build',
         ast: 'starter:ast',
-        python3: 'starter:python3',
       },
     }
     assert.ok(ENV_PRESETS.web.packages['tendril-build'])
@@ -173,13 +172,13 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
       channels: { core: { app: regApp, topic: 'packages' } },
       verifyPublishers: { core: publisher.publicKeyHex },
     })
-    assert.equal(Object.keys(lock.packages).length, 5)
+    assert.equal(Object.keys(lock.packages).length, 4)
     assert.equal(lock.packages.js.version, '0.18.0')
     assert.deepEqual(lock.packages.js.schema, schema)
     const pkgNode = decodePackageNode((await app.cas.get(parseCasRef(lock.packages.js.ref))).bytes)
     assert.deepEqual(pkgNode.tool.schema, schema)
     const applied = await applyEnv(app, { lock, osName: 'dev', domain: 'os' })
-    assert.equal(applied.installed.length, 5)
+    assert.equal(applied.installed.length, 4)
 
     // 4. Test QuickJS-NG `js.wasm` (ES2023+, Promise draining, Node-compat shim, SQL, AND lazy CAS libRoot + tool.env!)
     const rSqlInit = await runOnOs(app, {
@@ -330,7 +329,7 @@ EOF
       assert.match(bad.result.stderr, /invalid preview branch/u)
     }
 
-    // 7. PyPI pure-Python wheel importer -> mount read-only at `/pkg/myutil/lib` and import from `/pkg/python3`!
+    // 7. PyPI pure-Python wheel importer -> mount read-only at `/pkg/myutil/lib` and import from the image's CPython at `/pkg/python3`!
     const whlBytes = buildTestZip([
       ['myutil/__init__.py', 'def shout(s):\n    return s.upper() + "!"\n'],
       ['myutil-1.0.0.dist-info/METADATA', 'Name: myutil\nVersion: 1.0.0\n'],
