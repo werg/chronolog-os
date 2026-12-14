@@ -164,3 +164,14 @@ test('a missing Python module suggests pip only for a wheel the image has', () =
   assert.equal(explainMissingModule("ModuleNotFoundError: No module named 'pandas.core'", { wheels }).dist, 'pandas')
   assert.equal(explainMissingModule("ModuleNotFoundError: No module named 'sklearn'", { wheels }), null, 'pip is suggested only for a wheel the image has')
 })
+
+test('moderation refusals read as who may do what, not as a window conflict', () => {
+  const said = code => { const e = explainFailure(code); return e && [e.kind, e.title] }
+  assert.deepEqual(said('sudo:voter_not_allowed'), ['denied', 'Only members of this page ask for root or vote on it.'])
+  assert.deepEqual(said('rejected: wm:guest_read_only'), ['denied', 'An administrator made this window watch-only for guests.'])
+  assert.deepEqual(said('wm:room_full'), ['denied', 'The shared desktop is full.'])
+  // Nearest case: another window code keeps the window family's words
+  assert.deepEqual(said('wm:pinned_window'), ['conflict', 'The window could not be changed.'])
+  // And a sudo-shaped word inside prose is not a code
+  assert.equal(explainFailure('pseudo:voter_not_allowed'), null)
+})

@@ -86,6 +86,15 @@ export const ERROR_MESSAGES = Object.freeze({
   'os:refused': denied('The OS refused this command.'),
   'os:sudo_exec_unsupported': denied('A terminal program cannot run as root.', 'Run it without sudo.'),
   'os:sudo_execute_outside_run': denied('Root access applies to one approved command only.', 'Ask for approval again with sudo.'),
+  // Moderation on a shared page (os-services-topic.mjs voters; the Desktop's window manager and page log)
+  'sudo:voter_not_allowed': denied('Only members of this page ask for root or vote on it.', 'Ask a member to run the command.'),
+  'wm:guest_read_only': denied('An administrator made this window watch-only for guests.', 'Watch it, or open the app just for you.'),
+  'wm:room_full': denied('The shared desktop is full.', 'Close one of your windows, or open this one just for you.'),
+  'wm:window_limit': denied('You have as many shared windows as you can have.', 'Close one of yours first.'),
+  'wm:not_window_owner': denied('Only the window’s owner or an administrator can change that.'),
+  'wm:access_unsupported': invalid('Only app windows can be made watch-only.', 'For terminals, turn off guest terminals in Who can do what.'),
+  'wm:admin_only': denied('Only an administrator of this page can do that.'),
+  'wm:kick_admin': denied('An administrator cannot be kicked.', 'Ask the page owner to change their role first.'),
   OS_ACCOUNT_REFUSED: denied('This account could not be set up here.'),
   OS_INSTALL_PACKAGE_REFUSED: denied('This package could not be installed here.'),
   OS_EXEC_REFUSED: denied('This program could not start.', 'Check the command. If it should be allowed, ask the owner or an admin of this page.'),
@@ -347,7 +356,7 @@ export const ERROR_FAMILIES = Object.freeze([
 ])
 
 // A code: `UPPER_SNAKE` (with an optional `_<digits>` tail) or `ns:snake[:snake]`.
-const CODE_RE = /(?<![A-Za-z0-9_])(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:os:wasi|os|wasi|vm|proc|vfs|sql|http|derive|chronolog|kernel|wm|journal):[a-z][a-z0-9_]*)(?![A-Za-z0-9_])/gu
+const CODE_RE = /(?<![A-Za-z0-9_])(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:os:wasi|os|wasi|vm|proc|vfs|sql|http|derive|chronolog|kernel|wm|journal|sudo):[a-z][a-z0-9_]*)(?![A-Za-z0-9_])/gu
 
 function lookup(code) {
   if (Object.hasOwn(ERROR_MESSAGES, code)) return { entry: ERROR_MESSAGES[code], exact: true }
