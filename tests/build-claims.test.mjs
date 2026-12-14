@@ -9,7 +9,8 @@ import test from 'node:test'
 import { buildOutputRef, CC_BUILD_FORMAT, CC_DRIVER_DEFAULTS, ccBuildSpec } from '../packages/wasm-os/src/build-claims.mjs'
 import { CLANG_LIMITS } from '../packages/wasm-os/src/clang-image.mjs'
 
-const A = 'a'.repeat(64), B = 'b'.repeat(64), H = 'c'.repeat(64)
+const file = (hex, size = 10) => ({ kind: 'file', contentRef: `cas:sha256-${hex.repeat(64)}`, size })
+const A = file('a'), B = file('b'), H = file('c')
 const IMAGE = 'image-1'
 const compile = (cwd, reads, extra = {}) => ccBuildSpec({ argv: ['cc', 'hello.c', '-o', 'hello'], cwd, image: IMAGE, reads, output: `${cwd}/hello`, ...extra })
 
@@ -21,7 +22,7 @@ test('the same inputs in another folder are the same build; the output is not an
   assert.match(ada.source, /^[0-9a-f]{64}$/u)
   assert.deepEqual(ada.limits, { ...CLANG_LIMITS })
   assert.deepEqual(ada.profile, { driver: 'chronolog-cc', defaults: [...CC_DRIVER_DEFAULTS] })
-  assert.equal(buildOutputRef(B), `cas:sha256-${B}`)
+  assert.equal(buildOutputRef('b'.repeat(64)), `cas:sha256-${'b'.repeat(64)}`)
 })
 
 test('nearest refusals: any changed input, a header included, the image or the arguments make another build; no read set, no build', async () => {
@@ -34,8 +35,10 @@ test('nearest refusals: any changed input, a header included, the image or the a
     await compile('/mnt/shared', { '/mnt/shared/hello.c': A, '/mnt/shared/greet.h': H }, { argv: ['cc', '-O2', 'hello.c', '-o', 'hello'] }),
   ]
   for (const other of others) assert.notEqual(other.source, base.source)
+  assert.equal((await compile('/mnt/shared', { '/mnt/shared/hello.c': { ...A, size: 99, version: 7 }, '/mnt/shared/greet.h': H })).source, base.source,
+    'the content reference names the input, not its version or other metadata')
   for (const extra of [{ reads: undefined }, { argv: ['ls', 'hello.c'] }, { argv: ['ld', 'x.o'] }, { image: '' },
-    { reads: { '/mnt/shared/hello.c': 'not-a-digest' } }, { output: undefined }]) {
+    { reads: { '/mnt/shared/hello.c': 'a'.repeat(64) } }, { reads: { '/mnt/shared/hello.c': { kind: 'file', size: 3 } } }, { output: undefined }]) {
     assert.equal(await compile('/mnt/shared', { '/mnt/shared/hello.c': A }, extra), null, JSON.stringify(extra))
   }
 })

@@ -7,16 +7,18 @@
 // commands of the image's Clang (CC_BUILD_FORMAT):
 //   source   the sha256 of [format, argv, image, inputs]: the command's arguments as typed (the
 //            command by its name), the OS image digest (it names the toolchain's bytes and its
-//            headers and libraries), and every drive file the run read with its sha256 (null for a
-//            path it looked for and did not find), by its path relative to the working directory
-//            when it is below it. The driver maps the working directory out of its output
+//            headers and libraries), and every drive path the run read with what it found there
+//            (its kind and content reference: the bytes, not their metadata; null for a path it
+//            looked for and did not find), by its path relative to the working directory when it
+//            is below it. The driver maps the working directory out of its output
 //            (-ffile-prefix-map), so the same files in another folder are the same build.
 //   profile  the driver and the defaults it adds to every compile (packages/nix-autoport/clang).
 //   limits   the commands' limits (CLANG_LIMITS).
 // The inputs must be the run's whole drive read set: a header the source includes is an input as
 // much as the source is, and a key that left one out would name two builds, so one device's honest
-// result would overturn another's. Without a read set there is no key. The output is one file,
-// claimed as `cas:sha256-<its sha256>`.
+// result would overturn another's. Without a read set there is no key. The read set is the run's
+// own (`out.reads` of Chronolog's runner), not a re-read of the files afterwards, which another
+// command could have changed. The output is one file, claimed as `cas:sha256-<its sha256>`.
 import { CC_COMMANDS, CLANG_LIMITS } from './clang-image.mjs'
 
 export const CC_BUILD_FORMAT = 'chronolog-build/cc/v1'
@@ -30,7 +32,6 @@ export const CC_DRIVER_DEFAULTS = Object.freeze([
 
 const hex = bytes => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('')
 const sha256Hex = async text => hex(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
-const SHA256 = /^[0-9a-f]{64}$/u
 
 /** `path` (absolute) relative to `cwd` when it is below it (`./x`), else as it is. */
 function relativeTo(cwd, path) {
@@ -41,8 +42,8 @@ function relativeTo(cwd, path) {
 /**
  * The build spec of one compile, or null when it is not a build this format names: `argv` (the
  * command line's words, the first a compiler command), `cwd`, `image` (the OS image digest),
- * `reads` ({ absolutePath: sha256 | null }, the run's whole drive read set) and `output` (the one
- * file it wrote, absolute). The caller turns it into a key with Chronolog's `buildKey`.
+ * `reads` ({ absolutePath: { kind, contentRef, size } | null }, the run's whole drive read set) and
+ * `output` (the one file it wrote, absolute). The caller turns it into a key with Chronolog's `buildKey`.
  */
 export async function ccBuildSpec({ argv, cwd, image, reads, output }) {
   const command = typeof argv?.[0] === 'string' ? argv[0].split('/').pop() : null
@@ -50,10 +51,10 @@ export async function ccBuildSpec({ argv, cwd, image, reads, output }) {
   if (typeof cwd !== 'string' || !cwd.startsWith('/') || typeof image !== 'string' || !image) return null
   if (!reads || typeof reads !== 'object' || typeof output !== 'string') return null
   const inputs = []
-  for (const [path, digest] of Object.entries(reads)) {
+  for (const [path, read] of Object.entries(reads)) {
     if (path === output) continue
-    if (digest !== null && !SHA256.test(digest)) return null
-    inputs.push([relativeTo(cwd, path), digest])
+    if (read !== null && (typeof read?.kind !== 'string' || typeof read.contentRef !== 'string' || !read.contentRef)) return null
+    inputs.push([relativeTo(cwd, path), read === null ? null : [read.kind, read.contentRef]])
   }
   inputs.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
   const source = await sha256Hex(JSON.stringify([CC_BUILD_FORMAT, [command, ...argv.slice(1)], image, inputs]))
