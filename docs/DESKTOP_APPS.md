@@ -289,7 +289,7 @@ The player plays a recording like a video: Play and Pause (Space or K), one seco
 
 **Take over from here** continues the match from that moment in a new shared window, at the nearest sealed moment before it, for anyone who can write. A recording of the window you are in forks that window's match. Any other recording, including one whose window was closed, starts a new match from the recording's own inputs, which the Desktop stages on the shared drive first. That window's title ends in "from a recording", and everyone who opens it rebuilds it from those inputs.
 
-The page includes [Freedoom Phase 2](https://github.com/freedoom/freedoom/releases/tag/v0.13.0) and a [Doomgeneric](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) port. Use **Credits** and **Engine source** in the window for licenses and corresponding source. See [one shared world, two independent players](SHARED_INTERACTIONS.md#one-shared-world-two-independent-players) for how the clock, inputs and saves fit together.
+The page includes [Freedoom Phase 2](https://github.com/freedoom/freedoom/releases/tag/v0.13.0) and a [Doomgeneric](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) port. Use **Credits** and **Engine source** in the window for licenses and corresponding source. See [one shared world, independent players](SHARED_INTERACTIONS.md#one-shared-world-independent-players) for how seats, inputs, sealing and saves fit together.
 
 ### Game of Life
 
