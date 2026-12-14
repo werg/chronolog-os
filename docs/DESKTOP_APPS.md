@@ -35,7 +35,7 @@ The Desktop follows these links when a page opens or when its address changes:
 | Link | Opens |
 | --- | --- |
 | `#/window/<id>` | That shared window, focused. If it was closed, the Desktop says so. |
-| `#/app/<id>` | A new window of that app in your default scope: `terminal`, a bundled app such as `fifteen`, or a program such as `pi` or `life-sim`. |
+| `#/app/<id>` | A new window of that app in your default scope: `terminal`, a bundled app such as `fifteen` or `life` (the Game of Life), or a program such as `pi`. |
 | `#/scene/<id>` | A Welcome scene: `fork`, `freedoom`, `excalidraw`, `chess`, `life`, `terminal` or `rewind`. |
 | `#/fifteen=9.13.11` | A replay of those Fifteen moves in a private window. |
 | `#overview`, `#featured-apps`, `#chronolog-crdt` | That section of the Welcome window. |

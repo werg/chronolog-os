@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// Build and pre-instrument interactive Asyncify WASI apps (`life-sim`, `pi`)
+// Build and pre-instrument the interactive Asyncify WASI app `pi`
 // so browsers, Workers, and Node hosts can spawn them in `chronolog/proc-tree` with ZERO binaryen at runtime.
 
 import { execFileSync } from 'node:child_process'
@@ -16,7 +16,6 @@ const { values } = parseArgs({ options: { check: { type: 'boolean' }, prebuilt: 
 const TARGET_DIR = values.prebuilt ? resolve(values.prebuilt) : resolve(WASM_OS, process.env.CARGO_TARGET_DIR ?? 'target', 'wasm32-wasip1/release')
 
 const APPS = [
-  { name: 'life-sim', maxMemoryBytes: 4 * 1024 * 1024, stackMemoryBytes: 256 * 1024 },
   { name: 'pi', maxMemoryBytes: 8 * 1024 * 1024, stackMemoryBytes: 512 * 1024 },
 ]
 

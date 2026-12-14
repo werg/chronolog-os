@@ -22,13 +22,6 @@ import {
 const appArtifact = file => optionalArtifactPath('wasm-os-apps', file)
 
 export const INTERACTIVE_APPS = Object.freeze({
-  'life-sim': Object.freeze({
-    name: 'life-sim',
-    kind: 'canvas',
-    wasmPath: appArtifact('life-sim.continuation.wasm'),
-    manifestPath: appArtifact('life-sim.continuation.json'),
-    description: 'Multiplayer deterministic Conway Game of Life (chronolog-canvas/v1) with O(1) fork',
-  }),
   'pi': Object.freeze({
     name: 'pi',
     kind: 'tui',
@@ -38,7 +31,7 @@ export const INTERACTIVE_APPS = Object.freeze({
   }),
 })
 
-/** Load a pre-instrumented Asyncify continuation program (`life-sim` | `pi`) with zero binaryen at runtime. */
+/** Load a pre-instrumented Asyncify continuation program (`pi`) with zero binaryen at runtime. */
 export function readInteractiveAppProgram(name) {
   if (!Object.hasOwn(INTERACTIVE_APPS, name)) return null
   const spec = INTERACTIVE_APPS[name]

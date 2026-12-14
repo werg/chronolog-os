@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Interactive Asyncify WASI TUI (`pi`) and Canvas2D (`life-sim`) apps on `chronolog/proc-tree`.
+// Interactive Asyncify WASI TUI (`pi`) and Canvas2D (tests/canvas-fixture.mjs) programs on `chronolog/proc-tree`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -33,13 +33,13 @@ import {
   stepProc,
   spawnProc,
 } from '../packages/wasm-os/src/proc-tree.mjs'
+import { canvasFixtureProgram } from './canvas-fixture.mjs'
 import { quickSettlement } from './helpers.mjs'
 
-test('interactive Asyncify WASI TUI (pi) and Canvas2D app (life-sim) suspend, resume, resize, and O(1) CoW fork', { timeout: 120_000 }, async t => {
+test('interactive Asyncify WASI TUI (pi) and a Canvas2D program suspend, resume, resize, and O(1) CoW fork', { timeout: 120_000 }, async t => {
   const tuiProg = readInteractiveAppProgram('pi')
-  const canvasProg = readInteractiveAppProgram('life-sim')
+  const canvasProg = await canvasFixtureProgram()
   assert.ok(tuiProg, 'pi pre-compiled continuation artifact must exist')
-  assert.ok(canvasProg, 'life-sim pre-compiled continuation artifact must exist')
 
   const alice = createLogIdentity({ accountId: 'alice-wm' })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -74,7 +74,7 @@ test('interactive Asyncify WASI TUI (pi) and Canvas2D app (life-sim) suspend, re
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
     profile: WASI_PROC_V3_PROFILE,
     program: canvasRef,
-    maxMemoryBytes: 4 * 1024 * 1024,
+    maxMemoryBytes: canvasProg.maxMemoryBytes,
     maxFuel: 5_000_000,
   })
   const bound = await app.session.bindTopic({
@@ -119,7 +119,7 @@ test('interactive Asyncify WASI TUI (pi) and Canvas2D app (life-sim) suspend, re
   assert.match(plain(origCheck.stdoutDelta), /Current model: alpha/u)
   assert.doesNotMatch(plain(origCheck.stdoutDelta), /beta/u)
 
-  // 5. Spawn the multiplayer Canvas2D app (`life-sim`) -> emits its initial display list (two gliders)
+  // 5. Spawn the Canvas2D program -> emits its initial display list
   const c1 = await spawnProc(app, {
     pid: 'canvas-1',
     descriptorRef: canvasDesc,
@@ -129,20 +129,20 @@ test('interactive Asyncify WASI TUI (pi) and Canvas2D app (life-sim) suspend, re
   assert.equal(c1.status, 'waiting')
   assert.equal(c1.frame?.format, 'chronolog-canvas/v1')
   assert.equal(c1.frame?.step, 0)
-  assert.equal(c1.frame?.count, 10)
+  assert.equal(c1.frame?.count, 0)
 
   // 6. Deliver semantic actions -> Canvas2D frame updates deterministically
-  const c2 = await deliverToProc(app, { pid: 'canvas-1', kind: 'message', data: JSON.stringify({ type: 'toggle', x: 5, y: 5 }), step: true })
-  assert.equal(c2.frame?.count, 11)
-  assert.equal(c2.frame?.ops.some(op => op.op === 'rect' && op.x === 2 && op.y === 2), true)
+  const c2 = await deliverToProc(app, { pid: 'canvas-1', kind: 'message', data: JSON.stringify({ type: 'add' }), step: true })
+  assert.equal(c2.frame?.count, 1)
+  assert.equal(c2.frame?.ops.some(op => op.op === 'rect' && op.x === 1 && op.y === 0), true)
   const c3 = await deliverToProc(app, { pid: 'canvas-1', kind: 'message', data: JSON.stringify({ type: 'step' }), step: true })
   assert.equal(c3.frame?.step, 1)
 
-  // 7. O(1) CoW fork the live Canvas2D app -> forked universe stamps a pulsar independently
+  // 7. O(1) CoW fork the live Canvas2D program -> the fork adds shapes independently
   await forkProc(app, { pid: 'canvas-1', childPid: 'canvas-fork' })
-  const cf = await deliverToProc(app, { pid: 'canvas-fork', kind: 'message', data: JSON.stringify({ type: 'pulsar' }), step: true })
+  const cf = await deliverToProc(app, { pid: 'canvas-fork', kind: 'message', data: JSON.stringify({ type: 'burst' }), step: true })
   assert.equal(cf.frame?.step, 1)
-  assert.ok(cf.frame?.count > c3.frame.count)
+  assert.equal(cf.frame?.count, c3.frame.count + 8)
   const origCanvas = await app.query('procs', { query: 'get', arguments: { pid: 'canvas-1' } })
   assert.equal(origCanvas.frame?.count, c3.frame.count, 'original canvas must be unaffected by forked canvas edits')
   assert.equal((await signalProc(app, { pid: 'canvas-fork', signal: 'SIGTERM', step: true })).status, 'exited')
