@@ -11,7 +11,7 @@ import { applyEnv, lockEnv } from '../packages/wasm-os/src/env.mjs'
 import { bindProcTree, createProcTreeDriver, deliverToProc, readInteractiveAppProgram, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createHash } from 'node:crypto'
 import { canvasFixtureProgram } from './canvas-fixture.mjs'
-import { quickSettlement } from './helpers.mjs'
+import { openGuestWrites, quickSettlement } from './helpers.mjs'
 
 async function openSession(t, { topics = ['os/dev', 'vfs', 'db', 'source', 'procs'] } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -124,7 +124,7 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
   const { app, creator, genesis } = fixture
   const { descriptor, topic } = await createOs(app, { name: 'dev', anonymousNames: 'allow' })
   await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
-  await app.setGuestWrites({ who: 'anyone', topics: null })
+  await openGuestWrites(app)
   await app.sync()
   const guest = await openPeer(t, fixture)
   const sandbox = new QuickJsSandbox()
@@ -195,7 +195,7 @@ test('native OS VFS policy checks direct and staged home/system writes', async t
   }
   await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
   assert.equal((await submitUpdates(app, [writeFile('/system/settings', 'owner')])).outcome, 'accepted')
-  await app.setGuestWrites({ who: 'anyone', topics: null })
+  await openGuestWrites(app)
   await app.sync()
   const guest = await openPeer(t, fixture)
   await claimOsAccount(guest, { name: 'dev', accountName: 'visitor' })
@@ -332,7 +332,7 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
   const get = pid => app.query('procs', { query: 'get', arguments: { pid } })
   const memberId = createLogIdentity({ accountId: 'process-writer' })
   await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: memberId.publicKeyHex, role: 'writer' })
-  await app.setGuestWrites({ who: 'anyone', topics: null })
+  await openGuestWrites(app)
   await app.sync()
   const guest = await openPeer(t, fixture)
   const member = await openPeer(t, fixture, memberId)
@@ -421,7 +421,7 @@ test('anonymous participants get friendly anon word-list names by default and ca
   // cannot (sudo-consensus.test.mjs)
   await bindOsServices(app, { name: 'guarded', sudo: 'sudo/guarded', voters: 'anyone' })
   await claimOsAccount(app, { name: 'guarded', accountName: 'alice' })
-  await app.setGuestWrites({ who: 'anyone', topics: null })
+  await openGuestWrites(app)
   await app.sync()
 
   const anonId = createLogIdentity()
@@ -485,7 +485,7 @@ test('anonymous participants get friendly anon word-list names by default and ca
   assert.equal(demo.result.stdout.trim(), 'friendly_visitor')
 })
 
-test('per-log derivation_deciders excludes anonymous guests by default and allows opt-in for public OS demos', async t => {
+test('anonymous guests decide no derivations unless a grant gives them decide, the opt-in of public OS demos', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
@@ -507,8 +507,7 @@ test('per-log derivation_deciders excludes anonymous guests by default and allow
   assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { allowPublicWrite: true } })).ok, true)
   await app.sync()
   const created = await createOs(app, { name: 'demo', anonymousNames: 'allow' })
-  assert.deepEqual(app.derivationDeciders(), { roles: ['writer'], guests: 'none' })
-  await app.setGuestWrites({ who: 'anyone', topics: null })
+  await openGuestWrites(app)
   await app.sync()
 
   const anonApp = await LogApplicationSession.open({
@@ -522,7 +521,7 @@ test('per-log derivation_deciders excludes anonymous guests by default and allow
   t.after(() => anonApp.close())
   await anonApp.sync()
 
-  // Under default derivation_deciders (writer+ only), anonymous guest runs a command,
+  // A guest that holds write but not decide runs a command,
   // but cannot decide its derivation for a claims-only trustedSigners:'*' reader.
   const first = await runOnOs(anonApp, {
     name: 'demo',
@@ -556,7 +555,7 @@ test('per-log derivation_deciders excludes anonymous guests by default and allow
   assert.equal((await reader.query('vfs', { query: 'readRange', arguments: { path: '/hello.txt', encoding: 'utf8' } }))?.text, 'first\n')
 
   // Opt in for a public free-for-all OS demo: anonymous guests may now decide derivations directly.
-  await app.setDerivationDeciders({ roles: ['writer'], guests: 'anyone' })
+  await openGuestWrites(app, { decide: true })
   await app.sync()
   await anonApp.sync()
   const second = await runOnOs(anonApp, {
@@ -569,6 +568,6 @@ test('per-log derivation_deciders excludes anonymous guests by default and allow
 
   // Reader converges purely from the anonymous guest's claim without owner attestation!
   await reader.sync()
-  assert.equal(reader.session.interruptedFolds.size, 0)
+  assert.equal(reader.session.interruptedFolds.size, 0, reader.session.interruptedFolds.get('os')?.message)
   assert.equal((await reader.query('vfs', { query: 'readRange', arguments: { path: '/hello.txt', encoding: 'utf8' } }))?.text, 'second\n')
 })

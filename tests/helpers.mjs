@@ -7,6 +7,22 @@ import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
 /** The drive and a database, bound as an OS binds them; `os/dev` names the drive policy's accounts. */
 const TEST_TOPICS = ['vfs', 'db', 'os/dev']
 
+/**
+ * Let keys that never joined write to a domain as guests (`tx.guest`): a grant to `@anyone` (or
+ * `@signed-in`) below the page, of a `guest` role that only writes (Chronolog's grants replace
+ * `guest_writes`). Guests decide no derivations unless `decide`: a grant of a `decider` role, whose
+ * only capability is `decide`, on the page, where replicas judge a claim (it gives no write there,
+ * so a visitor stays a guest; grants replace `derivation_deciders`).
+ */
+export async function openGuestWrites(app, { who = 'anyone', domain = 'os', decide = false } = {}) {
+  const roles = new Set(app.roles().map(r => r.name))
+  if (!roles.has('guest')) await app.defineRole('guest', { label: 'Guest writer', caps: ['write'] })
+  await app.grant({ subject: '@' + who, role: 'guest', target: 'domain:' + domain })
+  if (!decide) return
+  if (!roles.has('decider')) await app.defineRole('decider', { label: 'Decides derivations', caps: ['decide'] })
+  await app.grant({ subject: '@' + who, role: 'decider' })
+}
+
 /** Settlement window of the test logs: long enough for a write to reach the signer on a loaded machine. */
 export const TEST_SLACK_MS = 2_500
 
