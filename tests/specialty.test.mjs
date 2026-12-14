@@ -6,6 +6,7 @@ import test from 'node:test'
 import { relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
+import { readDriveRange } from '../packages/wasm-os/src/drive-read.mjs'
 import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
 import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.mjs'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
@@ -63,7 +64,8 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
     } else if (pkgName === 'wcc') {
       await run(`printf '#include <stdio.h>\\nint main(void) { puts("Hello from C"); return 0; }\\n' > hello.c`)
       await run('wcc hello.c -o hello.wasm')
-      const file = await app.query('vfs', { query: 'readRange', arguments: { path: '/hello.wasm', length: 65536 } })
+      const file = await readDriveRange(app, (topic, input) => app.query(topic, input), 'vfs', { path: '/hello.wasm', length: 1 << 20 })
+      assert.equal(Buffer.from(file.base64, 'base64').byteLength, file.size, 'the compiled program reads back whole')
       const sha256 = createHash('sha256').update(Buffer.from(file.base64, 'base64')).digest('hex')
       const build = { name, path: '/mnt/hello.wasm', pkgName: 'hello', sha256 }
       await assert.rejects(installOsPackageFromVfs(app, { ...build, sha256: '0'.repeat(64) }), /DIGEST_MISMATCH/u)

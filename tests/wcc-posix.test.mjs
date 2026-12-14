@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
+import { readDriveRange } from '../packages/wasm-os/src/drive-read.mjs'
 import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
 import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.mjs'
 import { createOs, installOsPackage, runOnOs } from '../packages/wasm-os/src/os.mjs'
@@ -101,8 +102,10 @@ test('a C program compiled by wcc in the OS uses processes, pipes and signals', 
   assert.equal((await run('base64 -d > proc.c', Buffer.from(program).toString('base64'))).exitCode, 0)
   const built = await run('wcc proc.c -o proc.wasm')
   assert.equal(built.exitCode, 0, built.stderr)
-  const file = await app.query('vfs', { query: 'readRange', arguments: { path: '/proc.wasm', length: 1 << 20 } })
+  // A wcc output over the inline write budget is stored by reference: read it from its blob.
+  const file = await readDriveRange(app, (topic, input) => app.query(topic, input), 'vfs', { path: '/proc.wasm', length: 1 << 20 })
   const bytes = Buffer.from(file.base64, 'base64')
+  assert.equal(bytes.byteLength, file.size, 'the compiled program reads back whole')
   const wasiExt = WebAssembly.Module.imports(new WebAssembly.Module(bytes)).filter(i => i.module === 'wasi_ext').map(i => i.name).sort()
   assert.deepEqual(wasiExt, ['dup2', 'pipe', 'posix_spawn', 'proc_ids', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
   await installOsPackageFromVfs(app, { name, pkgName: 'proc', path: '/mnt/proc.wasm', sha256: createHash('sha256').update(bytes).digest('hex') })
