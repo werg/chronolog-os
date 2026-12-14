@@ -82,6 +82,9 @@ export async function pathProvenance(query, path, { os = 'os/desktop', drive = '
     principal: run?.principal ?? null,
     exitCode: run?.exitCode ?? null,
     operationId: run?.operationId ?? null,
+    // What that command read (`runProvenance`), so Where from? can list it without another lookup
+    reads: run?.reads ?? null,
+    readsOver: run?.readsOver ?? null,
   }
 }
 
