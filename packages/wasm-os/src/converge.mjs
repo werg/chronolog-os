@@ -2,7 +2,7 @@
 // Keep this module browser-safe. The lock and all source bytes are supplied by the caller.
 import { decodePackageNode, parseCasRef } from '@chronolog/peer-session/kernel'
 import { mergeFields, operation } from './operation.mjs'
-import { bindOsVfs, osTopic } from './os-browser.mjs'
+import { bindOsTopic, osTopic } from './os-browser.mjs'
 
 const object = v => !!v && typeof v === 'object' && !Array.isArray(v)
 const keys = v => Object.keys(v).sort()
@@ -234,26 +234,14 @@ export async function applyEnv(app, options = {}) {
     let std = null
     let boundAny = false
     for (const t of lock.topics) {
-      const modName = t === 'vfs' ? 'chronolog/vfs'
-        : (t === 'db' || t.startsWith('db/')) ? 'chronolog/sql'
-        : (t === 'source' || t.startsWith('source/')) ? 'chronolog/source'
-        : null
-      if (!modName) continue
       if (bindings ? bindings.has(t) : (await app.query(t, null).catch(() => null)) !== null) continue
       std ??= await seedStandardModules(app.cas)
-      if (t === 'vfs') {
-        await bindOsVfs(app, { accountsTopic: osTopic(options.osName ?? 'dev'), domain, drive: t, imports: std, sync: false })
-        boundAny = true
-        continue
+      try {
+        if (await bindOsTopic(app, t, { accountsTopic: osTopic(options.osName ?? 'dev'), domain, imports: std, sync: false })) boundAny = true
+      } catch (error) {
+        // A member who may not bind still converges packages; the drive must be bound, though.
+        if (t === 'vfs' || !String(error?.message).startsWith('OS_TOPIC_BIND_REFUSED:')) throw error
       }
-      const bound = await app.session.bindTopic({
-        domain,
-        topic: t,
-        module: std[modName],
-        ...(modName === 'chronolog/source' ? { exportName: 'sourceRepo' } : {}),
-        imports: std,
-      })
-      if (bound.ok) boundAny = true
     }
     if (boundAny && typeof app.sync === 'function') await app.sync()
   }

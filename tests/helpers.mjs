@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { QuickJsSandbox } from '@chronolog/materializer'
-import { createLog, createLogIdentity, LogApplicationSession, LogService, LogSession, notaryPolicy } from '@chronolog/peer-session'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
-import { bindOsTopics, osBuiltins } from '../packages/vm/src/db.mjs'
+import { createLog, createLogIdentity, LogApplicationSession, LogService, notaryPolicy } from '@chronolog/peer-session'
+import { MemoryBytesStore } from '@chronolog/records'
+import { osBuiltins } from '../packages/vm/src/db.mjs'
+import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
 
-const TEST_TOPICS = ['vfs', 'proc/1', 'proc/2', 'db']
+/** The drive and a database, bound as an OS binds them; `os/dev` names the drive policy's accounts. */
+const TEST_TOPICS = ['vfs', 'db', 'os/dev']
 
 /** Settlement window of the test logs: long enough for a write to reach the signer on a loaded machine. */
 export const TEST_SLACK_MS = 2_500
@@ -37,28 +38,10 @@ export async function promptly(promise, witness, ms = 60_000) {
 export async function createOsTestSession({ host: existingHost, identity: existingIdentity, genesis: existingGenesis } = {}) {
   const host = existingHost ?? new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = existingIdentity ?? createLogIdentity({ accountId: 'alice' })
-  let genesis = existingGenesis
-
-  if (!genesis) {
-    genesis = await createLog(host, { settlement: quickSettlement(host),
-      creator: identity,
-      domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: TEST_TOPICS }],
-    })
-
-    const setupCas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-    const sandbox = new QuickJsSandbox({ builtins: osBuiltins() })
-    const setup = new LogSession({
-      logId: genesis.logId,
-      identity,
-      host,
-      domains: genesis.domains,
-      modules: { cas: setupCas, sandbox },
-    })
-    await setup.bootFromHost()
-    await bindOsTopics(setup, setupCas, TEST_TOPICS)
-    sandbox.dispose()
-  }
-
+  const genesis = existingGenesis ?? await createLog(host, { settlement: quickSettlement(host),
+    creator: identity,
+    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: TEST_TOPICS }],
+  })
   const app = await LogApplicationSession.open({
     genesis,
     identity,
@@ -68,5 +51,9 @@ export async function createOsTestSession({ host: existingHost, identity: existi
     builtins: osBuiltins(),
   })
   await app.sync()
+  if (!existingGenesis) {
+    for (const topic of ['vfs', 'db']) await bindOsTopic(app, topic, { accountsTopic: 'os/dev', sync: false })
+    await app.sync()
+  }
   return { host, identity, genesis, app }
 }
