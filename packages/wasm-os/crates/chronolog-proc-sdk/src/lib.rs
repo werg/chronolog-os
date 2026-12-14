@@ -375,11 +375,23 @@ pub const ERRNO_ACCES: i32 = 2;
 pub const ERRNO_NOENT: i32 = 44;
 pub const ERRNO_NOEXEC: i32 = 45;
 
-fn pipe_pair() -> Result<(i32, i32), String> {
+/// A pipe's read and write ends, each closed when dropped.
+fn pipe_pair() -> Result<(std::fs::File, std::fs::File), String> {
     let mut fds = [0i32; 2];
     let rc = unsafe { ext_pipe(fds.as_mut_ptr() as i32) };
     if rc != 0 { return Err(format!("errno:{rc}")) }
-    Ok((fds[0], fds[1]))
+    Ok((fd_file(fds[0]), fd_file(fds[1])))
+}
+
+#[cfg(target_os = "wasi")]
+fn raw(file: &std::fs::File) -> i32 {
+    use std::os::fd::AsRawFd;
+    file.as_raw_fd()
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn raw(_file: &std::fs::File) -> i32 {
+    unreachable!("spawn_path runs only on WASI")
 }
 
 #[cfg(target_os = "wasi")]
@@ -405,20 +417,20 @@ pub fn spawn_path(
     stdin: &[u8],
 ) -> Result<SpawnResult, String> {
     use std::io::{Read, Write};
-    let (in_r, in_w) = pipe_pair()?;
-    let (out_r, out_w) = pipe_pair()?;
-    let (err_r, err_w) = pipe_pair()?;
-    {
-        let mut input = fd_file(in_w);
-        input.write_all(stdin).map_err(|e| format!("spawn_stdin:{e}"))?;
-    }
+    let (in_r, mut in_w) = pipe_pair()?;
+    let (mut out_r, out_w) = pipe_pair()?;
+    let (mut err_r, err_w) = pipe_pair()?;
+    // The child runs inside posix_spawn, so its whole stdin waits in the pipe first: up to the
+    // pipe's 4 MiB, past which this is an error.
+    in_w.write_all(stdin).map_err(|e| format!("spawn_stdin:{e}"))?;
+    drop(in_w);
     let mut argv = Vec::new();
     for a in args { argv.extend_from_slice(a.as_bytes()); argv.push(0); }
     let mut envs = Vec::new();
     for (k, v) in env { envs.extend_from_slice(k.as_bytes()); envs.push(b'='); envs.extend_from_slice(v.as_bytes()); envs.push(0); }
     let actions: Vec<i32> = vec![
-        1, in_r, 0, 1, out_w, 1, 1, err_w, 2,
-        2, in_r, 0, 2, out_w, 0, 2, err_w, 0, 2, out_r, 0, 2, err_r, 0,
+        1, raw(&in_r), 0, 1, raw(&out_w), 1, 1, raw(&err_w), 2,
+        2, raw(&in_r), 0, 2, raw(&out_w), 0, 2, raw(&err_w), 0, 2, raw(&out_r), 0, 2, raw(&err_r), 0,
         3, envs.as_ptr() as i32, envs.len() as i32,
         4, cwd.as_ptr() as i32, cwd.len() as i32,
     ];
@@ -427,16 +439,14 @@ pub fn spawn_path(
         ext_posix_spawn(path.as_ptr() as i32, path.len() as i32, argv.as_ptr() as i32, argv.len() as i32,
             actions.as_ptr() as i32, (actions.len() / 3) as i32, &mut pid as *mut i32 as i32)
     };
-    drop(fd_file(in_r));
-    drop(fd_file(out_w));
-    drop(fd_file(err_w));
+    // The child has run to completion: with this side's write ends closed, its output is all in
+    // the pipes and each read ends at end of file.
+    drop((in_r, out_w, err_w));
+    if rc != 0 { return Err(format!("errno:{rc}")) }
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let mut out = fd_file(out_r);
-    let mut err = fd_file(err_r);
-    if rc != 0 { return Err(format!("errno:{rc}")) }
-    out.read_to_end(&mut stdout).map_err(|e| format!("spawn_stdout:{e}"))?;
-    err.read_to_end(&mut stderr).map_err(|e| format!("spawn_stderr:{e}"))?;
+    out_r.read_to_end(&mut stdout).map_err(|e| format!("spawn_stdout:{e}"))?;
+    err_r.read_to_end(&mut stderr).map_err(|e| format!("spawn_stderr:{e}"))?;
     let mut status = 0i32;
     let rc = unsafe { ext_waitpid(pid, &mut status as *mut i32 as i32, 0) };
     if rc != 0 { return Err(format!("errno:{rc}")) }
