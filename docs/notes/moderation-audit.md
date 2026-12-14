@@ -123,6 +123,14 @@ present guests with actions. The page's only rights signals are `canWrite()` and
 
 ## 4. Upstream needs (sent to the coordinator)
 
+Status at the end of UX7: G1 is fixed in this repository (members-only sudo voters, a floor of 2,
+`upgradeOsServices` for pages bound before). U-M1 lands with Chronolog main (DX14). U-M2 is on
+Chronolog `integration` (5a1b53a9, `member-permissions` 50ee9c3b); the Desktop's Who can do what
+panel uses it to make a program window watch-only for guests. The Shared Terminal's command line
+runs through `os/desktop`, not the process tree, so it stays page-wide (guest topics without
+`os/desktop`, `os/journals` and `procs`). U-M3 and U-M4 are open. Undo since a time (G6) is
+Tendriller's `withdrawSince`.
+
 - **U-M1 (signals and bans).** In `LogApplicationSession#mayUseSignals` (`log-application.ts:3393`) and
   `LogServiceRuntime#canUseSignals` (`log-service-runtime.ts:2832`), check
   `regs.banned.has(signerHex)` before the `who === 'anyone'` shortcut. Devices should also drop
