@@ -54,6 +54,7 @@ The Desktop follows these links when a page opens or when its address changes:
 | Link | Opens |
 | --- | --- |
 | `#/window/<id>` | That shared window, focused. If it was closed, the Desktop says so. |
+| `#/window/<id>/seat/<n>` | That game window, with seat P`<n>` highlighted and its **Join** button focused. Taking the seat is still your click; if someone took it first, the window says so. A free seat's **Invite** button makes this link. |
 | `#/app/<id>` | A new window of that app in your default scope: `terminal`, a bundled app such as `fifteen` or `life` (the Game of Life), or a program such as `pi`. |
 | `#/scene/<id>` | A Welcome scene: `fork`, `freedoom`, `excalidraw`, `chess`, `life`, `terminal` or `rewind`. |
 | `#/fifteen=9.13.11` | A replay of those Fifteen moves in a private window. |
@@ -156,13 +157,25 @@ NetHack runs NetHackWeb and the upstream NetHack 5.0 Wasm engine. In a shared wi
 
 ### Freedoom co-op
 
-Open **Freedoom co-op** from the Apps drawer. It opens a shared window. Two page members with distinct device keys open the same window and choose **Join P1** and **Join P2**. Public edit access alone is not enough; ask the owner for a writer invite if the page reports missing membership. P1 presses **Start** once both players are connected. Click the view to focus it. Use W/S to move, A/D to strafe, the arrow keys to turn, Space to use and F for action. Each player sees their own view. Audio is disabled.
+Open **Freedoom co-op** from the Apps drawer. It opens a shared window with four seats, P1 to P4, in Doom's player colours: green, indigo, brown and red. Each seat shows who holds it, by the name they show on the page or their guest name, whether they are ready, and **live** while their inputs arrive directly. Anyone who may write to the page chooses **Join** on a free seat; a reader can only watch. A seat whose player sent nothing for 15 sealed seconds shows **Take**, and anyone may take it. **Invite** on a free seat shows a link and a QR code that open the window with that seat offered.
 
-P1's browser runs the clock and orders inputs at 35 ticks per second. The players meet in a signal group for the game on the page's peer mesh, and their inputs travel on an ordered lane over it, so a lost frame is resent and steps arrive in order. The page's log service relays a frame when no direct link reaches a player.
+A new match waits in the lobby: its clock does not move until every seated player chooses **I'm ready**. A ready player can choose **Start now** to begin without the others; they catch up when they are ready. Once the match has its first input, nothing waits: someone who joins later plays at once. There is no host and no one to wait for. Every viewer runs the engine; each seat sends its own inputs to the others and writes them to the page a second at a time.
 
-Pause to save the ordered inputs, or use **Save replay**. P1 also saves every five seconds of play. A player change restarts from the last published save. Leave your player slot to **Verify replay** in a new worker or **Fork** the saved match. A match can hold 30 minutes. Replay runs from the beginning and may take longer on slow devices. The game fingerprint helps detect divergence. It cannot certify an honest player or a legal move.
+Without a seat you are **Watching**, as the badge over the view says. A watcher's engine stops while the window is hidden or the tab is in the background, and starts again from the newest snapshot when shown.
+
+Click the view to focus it. Use W/S to move, A/D to strafe, the arrow keys to turn, Space to use and F to fire; the Desktop's shortcut help lists them while the view has focus. On a touch screen, on-screen controls appear for a seated player: a stick to move and strafe, buttons to turn, use and fire. **Touch controls** shows or hides them anywhere.
+
+The line under the view reports the connection from the engine's own numbers: the input delay (2 ticks, 57 ms), how many ticks it is predicting another player, the largest rollback in the last two seconds, and how much of the match is not yet sealed. A watcher sees how far behind the players it is. The dot is green, amber or red. When a player leaves mid-match the others are told, and that player stands still until someone takes the seat. The game has no sound yet: the engine is built without it.
+
+**Verify** replays the latest sealed stretch in a separate engine and compares every recorded digest. **Rewind** scrubs sealed moments, and **Take over from here** forks the match at one.
 
 The page includes [Freedoom Phase 2](https://github.com/freedoom/freedoom/releases/tag/v0.13.0) and a [Doomgeneric](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) port. Use **Credits** and **Engine source** in the window for licenses and corresponding source. See [one shared world, two independent players](SHARED_INTERACTIONS.md#one-shared-world-two-independent-players) for how the clock, inputs and saves fit together.
+
+### Game of Life
+
+Open **Game of Life** from the Apps drawer, or the `life` scene. Take one of four seats to draw; everyone else watches. Drag to draw and right-drag to erase. Pick **Glider**, **Glider gun**, **Pulsar** or **Soup** and click to stamp it; a preview in your seat colour shows exactly the cells it will place, centred on the pointer. **Turn** or R mirrors the glider and the gun. The board is a torus, so a stamp at an edge wraps around.
+
+Pause, Step, Clear and the speed are shared: they act on everyone's board. The line beside them says who paused and who set the speed, and the list under the board names who paused, stepped, cleared, stamped or changed the speed, and who took or left a seat. Every viewer sees the others' pointers on the board.
 
 ### Room Chat and coding agents
 

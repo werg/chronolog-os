@@ -14,6 +14,10 @@ const pulsar = [[2, 0], [3, 0], [4, 0], [8, 0], [9, 0], [10, 0], [0, 2], [5, 2],
   [12, 3], [0, 4], [5, 4], [7, 4], [12, 4], [2, 5], [3, 5], [4, 5], [8, 5], [9, 5], [10, 5], [2, 7], [3, 7], [4, 7], [8, 7],
   [9, 7], [10, 7], [0, 8], [5, 8], [7, 8], [12, 8], [0, 9], [5, 9], [7, 9], [12, 9], [0, 10], [5, 10], [7, 10], [12, 10],
   [2, 12], [3, 12], [4, 12], [8, 12], [9, 12], [10, 12]]
+// The Gosper glider gun, 36 cells in a 36x9 box
+const gun = [[24, 0], [22, 1], [24, 1], [12, 2], [13, 2], [20, 2], [21, 2], [34, 2], [35, 2], [11, 3], [15, 3], [20, 3],
+  [21, 3], [34, 3], [35, 3], [0, 4], [1, 4], [10, 4], [16, 4], [20, 4], [21, 4], [0, 5], [1, 5], [10, 5], [14, 5], [16, 5],
+  [17, 5], [22, 5], [24, 5], [10, 6], [16, 6], [24, 6], [11, 7], [15, 7], [12, 8], [13, 8]]
 
 // The reference: the same header, cells and op semantics, written for clarity.
 function model(width, height) {
@@ -64,6 +68,7 @@ function model(width, height) {
           plot(x + dx, y + dy, (s & 7) < 3)
         }
       } else if (op === 10) { h.period = x > 12 ? 12 : x || 1; h.phase = 0 }
+      else if (op === 11) for (const [dx, dy] of gun) plot(x + (a & 1 ? 35 - dx : dx), y + (a & 2 ? 8 - dy : dy), true)
     },
     finish() {
       h.tick++
@@ -110,7 +115,7 @@ test('the Wasm Life engine matches the reference model on random multi-seat ops'
   const next = random(7)
   for (let tick = 0; tick < 400; tick++) {
     const inputs = Array.from({ length: seats }, () => next(4) ? { op: 0, x: 0, y: 0, a: 0, b: 0 } : {
-      op: next(11), x: next(board.width), y: next(board.height), a: next(board.width), b: next(board.height),
+      op: next(12), x: next(board.width), y: next(board.height), a: next(board.width), b: next(board.height),
     })
     for (const i of inputs) reference.apply(i.op, i.x, i.y, i.a, i.b)
     reference.finish()
@@ -146,7 +151,7 @@ test('Life restores a saved state exactly, renders it, and refuses a foreign sta
   assert.throws(() => b.restore(bad), /Invalid Life state/)
   assert.throws(() => b.restore(saved.subarray(1)), /wrong size/)
   assert.throws(() => b.tick({ inputs: [idle] }), /needs 2 inputs/)
-  assert.throws(() => b.tick({ inputs: [{ ...idle, op: 11 }, idle] }), /op must be/)
+  assert.throws(() => b.tick({ inputs: [{ ...idle, op: 12 }, idle] }), /op must be/)
   // Paused boards advance on a step only; speed changes the period.
   const p = await life.createEngine({ board: boardBytes, seats: 1 })
   p.tick({ inputs: [{ ...idle, op: life.ops.pause }] })
@@ -156,6 +161,43 @@ test('Life restores a saved state exactly, renders it, and refuses a foreign sta
   p.tick({ inputs: [{ ...idle, op: life.ops.step }] })
   assert.equal(p.players()[0].generation, generation + 1)
   assert.equal(p.players()[0].paused, true)
+})
+
+// The cells a board shows, as sorted [x, y] pairs
+function liveCells(engine) {
+  const state = engine.save(), out = []
+  for (let i = 32; i < state.length; i++) if (state[i]) out.push([(i - 32) % board.width, Math.floor((i - 32) / board.width)])
+  return out
+}
+const sorted = cells => cells.map(c => [...c]).sort((p, q) => p[1] - q[1] || p[0] - q[0])
+
+test('a stamp puts exactly its pattern on the board: the gun, mirrored and wrapped, and a glider', async t => {
+  const { life, boardBytes } = await engineModule(t)
+  const idle = { op: 0, x: 0, y: 0, a: 0, b: 0 }
+  const engine = await life.createEngine({ board: boardBytes, seats: 2 })
+  engine.tick({ inputs: [{ ...idle, op: life.ops.pause }, { ...idle, op: life.ops.clear }] })
+  assert.deepEqual(liveCells(engine), [])
+  // Seat 2 stamps a gun at (10, 20) while seat 1 does nothing: exactly the gun's 36 cells, nothing else
+  engine.tick({ inputs: [idle, { ...idle, op: life.ops.gun, x: 10, y: 20 }] })
+  assert.deepEqual(liveCells(engine), sorted(gun.map(([dx, dy]) => [10 + dx, 20 + dy])))
+  assert.equal(engine.players()[0].alive, 36)
+  assert.deepEqual(liveCells(engine).slice(0, 3), [[34, 20], [32, 21], [34, 21]])
+  // Mirrored left-right (a = 1) at the right edge wraps around the torus
+  engine.tick({ inputs: [{ ...idle, op: life.ops.clear }, idle] })
+  engine.tick({ inputs: [{ ...idle, op: life.ops.gun, x: 80, y: 60, a: 1 }, idle] })
+  const mirrored = sorted(gun.map(([dx, dy]) => [(80 + 35 - dx) % 96, (60 + dy) % 64]))
+  assert.deepEqual(liveCells(engine), mirrored)
+  assert.deepEqual(mirrored.slice(0, 4), [[3, 0], [9, 0], [18, 0], [19, 0]])
+  // A glider facing 3 at (0, 0)
+  engine.tick({ inputs: [{ ...idle, op: life.ops.clear }, { ...idle, op: life.ops.glider, x: 0, y: 0, a: 3 }] })
+  assert.deepEqual(liveCells(engine), [[0, 0], [1, 0], [2, 0], [0, 1], [1, 2]])
+  // A running gun fires: 30 generations later the board holds the gun and its first glider
+  engine.tick({ inputs: [{ ...idle, op: life.ops.clear }, { ...idle, op: life.ops.gun, x: 2, y: 2 }] })
+  for (let i = 0; i < 30; i++) engine.tick({ inputs: [{ ...idle, op: life.ops.step }, idle] })
+  assert.equal(engine.players()[0].generation, 30)
+  assert.equal(engine.players()[0].alive, 36 + 5)
+  // An op past the last one is refused before it reaches the engine
+  assert.throws(() => engine.tick({ inputs: [{ ...idle, op: 12 }, idle] }), /op must be an integer from 0 through 11/)
 })
 
 test('Life re-simulation cost per tick stays far below one 83 ms frame', async t => {
