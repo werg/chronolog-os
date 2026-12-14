@@ -21,6 +21,7 @@ const autoport = 'packages/nix-autoport/'
 const autoportTest = 'tests/nix-autoport.test.mjs'
 const emport = 'scripts/desktop-apps/emport/capture.mjs'
 const notebook = 'packages/wasm-os/src/notebook-kernel.mjs'
+const timeline = 'packages/wasm-os/src/timeline.mjs'
 // The pinned Chronolog's derivation table, where a trusting replica takes a claim instead of
 // running a derivation. The bundle's chunk name changes with the pin, so find it by its code.
 const peerSession = 'node_modules/@chronolog/peer-session'
@@ -427,6 +428,17 @@ const sites = [
     ['  if (bound.config?.image !== image) {', '  if (true) {',
       'an OS already on the image is not bound again'],
   ]],
+  ['tests/machine-timeline.test.mjs', 'a restore never overwrites what changed since unless asked, and a change in between refuses it whole', timeline, [
+    ["    const guard = current ? { expectedVersion: current.version, onConflict: 'reject' } : { expectedVersion: 0, onConflict: 'reject' }\n",
+      '    const guard = {}\n', 'a write made between the plan and the restore stands'],
+    ["  if (plan.conflicts.length && onConflict === 'refuse') {", '  if (false) {', 'a path changed since then is not overwritten unless asked'],
+  ]],
+  ['tests/machine-timeline.test.mjs', 'a deleted folder comes back from an earlier machine byte for byte, once, and only that folder', timeline, [
+    ['.filter(path => beneath(path, root)).sort()', '.sort()', 'only the chosen folder is restored'],
+  ]],
+  ['tests/machine-timeline.test.mjs', 'the machine lists each accepted change as a moment with a plain label, oldest first', timeline, [
+    ["parts.some(p => p.outcome && p.outcome !== 'accepted')) continue", 'false) continue', 'a refused command is no moment'],
+  ]],
 ]
 
 await verifyMutations({
@@ -436,5 +448,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 164,
+  expected: 168,
 })

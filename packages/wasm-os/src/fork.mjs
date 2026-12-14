@@ -7,6 +7,7 @@
 
 import { readDriveRange } from './drive-read.mjs'
 import { base64ToUtf8, runOnOs } from './os-browser.mjs'
+import { diffMachines } from './timeline.mjs'
 
 const vfsInfo = st => st.kind === 'dir'
   ? { kind: 'dir', mode: st.mode ?? 0o755 }
@@ -68,6 +69,9 @@ async function walkVfsEntries(target, drive) {
  * `chronolog/proc-tree` continuations) onto an isolated branch.
  *
  * Pass `shared: true` to create a collaborative sub-log fork others can join and publish from.
+ * Pass `at: { factId }` (a moment from `timeline.mjs`) to fork the computer as it was right after
+ * that moment; it needs a session with `readViewAt` whose `branch` takes `at` (Chronolog U-TT), and refuses with
+ * `TIME_TRAVEL_UNAVAILABLE` otherwise, rather than forking the present.
  */
 export async function forkComputer(app, {
   domain = 'os',
@@ -76,8 +80,13 @@ export async function forkComputer(app, {
   procTopic = 'procs',
   shared = false,
   follow = true,
+  at = null,
 } = {}) {
-  const branch = await app.branch({ domain, shared, follow })
+  if (at !== null && typeof app.readViewAt !== 'function') {
+    throw Object.assign(new Error('This version of Chronolog cannot fork the machine at an earlier moment.'), { code: 'TIME_TRAVEL_UNAVAILABLE' })
+  }
+  // A fork of the past never follows the present: it starts where that moment was
+  const branch = await app.branch(at === null ? { domain, shared, follow } : { domain, shared, follow: false, at })
   return {
     branch,
     domain,
@@ -122,49 +131,8 @@ export async function forkComputer(app, {
      * the parent computer.
      */
     async diff() {
-      const [parentRoot, branchRoot, parentProcs, branchProcs] = await Promise.all([
-        app.query(drive, { query: 'treeRoot', arguments: {} }).catch(() => null),
-        branch.query(drive, { query: 'treeRoot', arguments: {} }).catch(() => null),
-        app.query(procTopic, { query: 'tree', arguments: {} }).catch(() => []),
-        branch.query(procTopic, { query: 'tree', arguments: {} }).catch(() => []),
-      ])
-      const rootKey = v => (typeof v === 'string' ? v : typeof v?.treeRoot === 'string' ? v.treeRoot : null)
-      const pRoot = rootKey(parentRoot)
-      const bRoot = rootKey(branchRoot)
-      const added = []
-      const modified = []
-      const deleted = []
-      if (!pRoot || !bRoot || pRoot !== bRoot) {
-        const [parentVfs, branchVfs] = await Promise.all([
-          snapshotVfsEntries(app, drive),
-          snapshotVfsEntries(branch, drive),
-        ])
-        for (const [path, info] of branchVfs) {
-          const prev = parentVfs.get(path)
-          if (prev === undefined) {
-            added.push(path)
-          } else if (prev.kind !== info.kind || prev.contentRef !== info.contentRef || prev.size !== info.size) {
-            modified.push(path)
-          }
-        }
-        for (const path of parentVfs.keys()) {
-          if (!branchVfs.has(path)) deleted.push(path)
-        }
-        added.sort()
-        modified.sort()
-        deleted.sort()
-      }
-
-      const pMap = new Map((Array.isArray(parentProcs) ? parentProcs : []).map(p => [p.pid, p]))
-      const bMap = new Map((Array.isArray(branchProcs) ? branchProcs : []).map(p => [p.pid, p]))
-      const procsChanged = []
-      for (const [pid, bp] of bMap) {
-        const pp = pMap.get(pid)
-        if (!pp || pp.step !== bp.step || pp.status !== bp.status || pp.checkpointRoot !== bp.checkpointRoot) {
-          procsChanged.push({ pid, before: pp?.status ?? null, after: bp.status, step: bp.step })
-        }
-      }
-      return { vfs: { added, modified, deleted }, procs: procsChanged }
+      const { vfs, procs } = await diffMachines(app, branch, { drive, procTopic, snapshot: snapshotVfsEntries })
+      return { vfs, procs }
     },
 
     /** Atomically publish every speculative change on this fork back into the parent computer. */
