@@ -265,7 +265,9 @@ Without a seat you are **Watching**, as the badge over the view says. A watcher'
 
 Click the view to focus it. Use W/S to move, A/D to strafe, the arrow keys to turn, Space to use and F to fire; the Desktop's shortcut help lists them while the view has focus. On a touch screen, on-screen controls appear for a seated player: a stick to move and strafe, buttons to turn, use and fire. **Touch controls** shows or hides them anywhere.
 
-The line under the view reports the connection from the engine's own numbers: the input delay (2 ticks, 57 ms), how many ticks it is predicting another player, the largest rollback in the last two seconds, and how much of the match is not yet sealed. A watcher sees how far behind the players it is. The dot is green, amber or red. When a player leaves mid-match the others are told, and that player stands still until someone takes the seat. The game has no sound yet: the engine is built without it.
+The line under the view reports the connection from the engine's own numbers: the input delay (2 ticks, 57 ms), how many ticks it is predicting another player, the largest rollback in the last two seconds, and how much of the match is not yet sealed. A watcher sees how far behind the players it is. The dot is green, amber or red. When a player leaves mid-match the others are told, and that player stands still until someone takes the seat.
+
+Sound plays from the WAD's own sound effects, as loud and as far left or right as Doom mixes it from where your marine stands and faces. The engine lists the sounds each new tick starts; the page plays them and nothing else uses them, so sound never changes the game or its digests. A sound from a tick that a rollback corrects is not played again. **Sound on** / **Sound off** mutes the game. It is on for a seated player and off for a watcher until they turn it on. The browser starts sound only after you click or press a key in the game, and a hidden window plays nothing. There is no music.
 
 **Verify** replays the latest sealed stretch in a separate engine and compares every recorded digest. **Rewind** scrubs sealed moments, and **Take over from here** forks the match at one.
 

@@ -72,6 +72,16 @@ export async function createEngine({ wad, seat = 0, seats = 2, episode = 1, map 
     const [x, y, z, angle, health, armor, weapon, ammo, alive, kills] = runtime.HEAP32.subarray(offset, offset + 10)
     return { x: x / 65536, y: y / 65536, z: z / 65536, angle: angle >>> 0, health, armor, weapon, ammo, alive: !!alive, kills }
   }
+  // Sound names by the engine's sfx index, read once each from its table (S_sfx)
+  const soundNames = new Map()
+  function soundName(index) {
+    if (!soundNames.has(index)) {
+      let at = runtime._chronolog_sound_name(index), name = ''
+      while (runtime.HEAPU8[at] && name.length < 8) name += String.fromCharCode(runtime.HEAPU8[at++])
+      soundNames.set(index, name)
+    }
+    return soundNames.get(index)
+  }
   return {
     get tic() { return tic },
     width, height, ticRate,
@@ -102,6 +112,18 @@ export async function createEngine({ wad, seat = 0, seats = 2, episode = 1, map 
       return BigInt.asUintN(64, runtime._chronolog_digest()).toString(16).padStart(16, '0')
     },
     get seats() { return seats },
+    // The sounds the last tic started, for the page to play: { name } (the WAD lump is "DS" +
+    // name) and, for a sound with a place in the map, its x and y. Output only: not state.
+    sounds() {
+      const offset = runtime._chronolog_sounds() / 4
+      const count = Math.min(runtime.HEAP32[offset], 16), out = []
+      for (let i = 0; i < count; i++) {
+        const [sfx, placed, x, y] = runtime.HEAP32.subarray(offset + 1 + i * 4, offset + 5 + i * 4)
+        const name = soundName(sfx)
+        if (name) out.push(placed ? { name, x: x / 65536, y: y / 65536 } : { name })
+      }
+      return out
+    },
     players() { return Array.from({ length: seats }, (_, i) => player(i)) },
   }
 }
