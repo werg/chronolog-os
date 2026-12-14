@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// cc, c++, clang, clang++ and ld for Chronolog OS: the gcc-style front end of the image's Clang.
+// cc, gcc, c++, g++, clang, clang++ and ld for Chronolog OS: the gcc-style front end of the image's Clang.
 //
 // Clang and LLD are one multi-call WASI program, /pkg/llvm, that picks its tool from argv[0]. It
 // cannot start processes itself, so this driver does what clang's own driver would: a compile,
@@ -370,7 +370,7 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) push(&a, argv[i]);
     return run(a.v, NULL);
   }
-  int cxx = eq(name, "c++") || eq(name, "clang++");
+  int cxx = eq(name, "c++") || eq(name, "g++") || eq(name, "clang++");
   for (int i = 1; i < argc; i++) {
     if (eq(argv[i], "--driver-mode=g++") || eq(argv[i], "--driver-mode=cpp")) cxx = 1;
     if (eq(argv[i], "--driver-mode=gcc")) cxx = 0;

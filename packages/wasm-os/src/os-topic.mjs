@@ -55,7 +55,8 @@ const DEFAULT_MAX_FUEL = 500_000_000
 const WRITE_TOPIC_RE = /^(?:db|source|mail|sudo|procs)(\/[A-Za-z0-9_.-]+)?$/u
 const CUSTOM_WRITE_TOPIC_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}(?:\/[A-Za-z0-9_.-]{1,64})*$/u
 const FORBIDDEN_WRITE_TOPIC = t => t === 'vfs' || t === 'effects' || t.startsWith('os/') || t.startsWith('vm/')
-const PKG_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/u
+// A package or command name, as the kernel accepts it: `c++` and `clang++` are names.
+const PKG_NAME_RE = /^[A-Za-z0-9._+-]{1,64}$/u
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
 const RESERVED_ENV = new Set(['USER', 'UID', 'HOME', 'PWD', 'PATH', 'CHRONOLOG_PACKAGES', 'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_PRINCIPAL',
   'CHRONOLOG_IDENTITY', 'CHRONOLOG_OS_TOPIC', 'SUDO_USER', 'SUDO_UID'])

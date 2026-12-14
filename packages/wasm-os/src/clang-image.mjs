@@ -2,7 +2,7 @@
 // Browser-safe: the image's C/C++ toolchain as /pkg commands. scripts/build-clang-image.mjs packs
 // it (packages/nix-autoport/clang) into packages/nix-autoport/artifacts/clang/ with an index
 // (clang.json). Two programs serve every command:
-//   bin/cc.wasm    the gcc-style driver: cc, gcc, clang and ld. Each mounts the toolchain's lib
+//   bin/cc.wasm    the gcc-style driver: cc, gcc, clang, c++, g++, clang++ and ld. Each mounts the toolchain's lib
 //                  tree at /pkg/<command>/lib (sysroot, Clang's resource headers, the POSIX layer).
 //   bin/llvm.wasm  Clang, LLD and binutils as one program that picks its tool from argv[0]: llvm
 //                  (which the driver runs), wasm-ld, ar, ranlib, nm, objdump, objcopy, strip, size
@@ -12,8 +12,8 @@
 import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 
 export const CLANG_IMAGE_FORMAT = 'chronolog-os-clang-image/v1'
-// `c++` and `clang++` follow once package names may contain '+'; until then `cc --driver-mode=g++`.
-export const CC_COMMANDS = Object.freeze(['cc', 'gcc', 'clang', 'ld'])
+// The driver compiles C++ as c++, g++ or clang++ (or with --driver-mode=g++).
+export const CC_COMMANDS = Object.freeze(['cc', 'gcc', 'clang', 'c++', 'g++', 'clang++', 'ld'])
 export const LLVM_COMMANDS = Object.freeze(['llvm', 'wasm-ld', 'ar', 'ranlib', 'nm', 'objdump', 'objcopy', 'strip', 'size', 'readelf'])
 
 /**
