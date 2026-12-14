@@ -203,9 +203,17 @@ const command = (topic, name, args) => ({ topic, command: name, input: { command
  * `replace` (write over them) or `keep-both` (write beside them as `restoredName(path, label)`).
  * Resolves to `{ operationId, created, replaced, kept, same, operation }`; nothing to restore
  * resolves with no operation.
+ *
+ * From a view of the past (`openPast`; `byReference`), a file is written by reference: the
+ * present takes the pages the past `stat` names (`writeFile { path, pageRoot }`) and no byte is
+ * sent again. Its bytes go instead when the stat names no pages, when this Chronolog's drive
+ * cannot copy by reference (it would write an empty file: `supportsPageRoot` asks without
+ * writing), or when the write is refused with `vfs:page_size_mismatch` (then sent again with the
+ * bytes, under `operationId + '.bytes'`). `result.form` says which was sent: 'pages' or 'bytes'.
  */
 export async function restoreFromPast(app, past, root, {
   drive = 'vfs', domain, onConflict = 'refuse', label = 'earlier', operationId, maxBytes = 4 * 1024 * 1024,
+  byReference = Boolean(past?.at),
 } = {}) {
   if (typeof root !== 'string' || !root.startsWith('/') || root === '/') throw timeTravelError('RESTORE_INVALID_PATH', 'Choose a file or folder to restore.')
   if (!['refuse', 'replace', 'keep-both'].includes(onConflict)) throw new TypeError('onConflict is refuse, replace or keep-both')
@@ -227,12 +235,11 @@ export async function restoreFromPast(app, past, root, {
     for (const [from, to] of renamed) if (beneath(path, from)) return to + path.slice(from.length)
     return path
   }
-  const updates = []
   const created = []
   const replaced = []
   const kept = []
-  let bytes = 0
-  const blobs = new Map()
+  // Each write in order: a folder or link as it is, a file as its pages or its bytes (`build`)
+  const steps = []
   const writes = [...plan.create, ...plan.conflicts].sort()
   for (const path of writes) {
     const entry = was.get(path)
@@ -243,26 +250,84 @@ export async function restoreFromPast(app, past, root, {
     if (entry.kind === 'dir') {
       // A file standing where the folder was is never deleted by a restore: keep both instead
       if (current) throw Object.assign(timeTravelError('RESTORE_CONFLICT', to + ' is a file now.'), { paths: [to] })
-      updates.push(command(drive, 'mkdir', { path: to, parents: true }))
+      steps.push({ update: command(drive, 'mkdir', { path: to, parents: true }) })
     } else if (entry.kind === 'symlink') {
       if (current?.kind === 'dir') throw Object.assign(timeTravelError('RESTORE_CONFLICT', to + ' is a folder now.'), { paths: [to] })
-      updates.push(command(drive, 'symlink', { path: to, target: entry.target }))
+      steps.push({ update: command(drive, 'symlink', { path: to, target: entry.target }) })
     } else {
       if (current?.kind === 'dir') throw Object.assign(timeTravelError('RESTORE_CONFLICT', to + ' is a folder now.'), { paths: [to] })
-      const content = await readDriveFile(app, (topic, input) => past.query(topic, input), drive, path, { expect: entry, blobs })
-      if (content === null) throw timeTravelError('RESTORE_UNREADABLE', 'Could not read ' + path + ' at that moment.')
-      bytes += content.byteLength
-      if (bytes > maxBytes) throw timeTravelError('RESTORE_TOO_LARGE', 'Restore at most ' + Math.floor(maxBytes / 1048576) + ' MiB at a time.')
-      updates.push(command(drive, 'writeFile', { path: to, base64: bytesToBase64(content), ...guard }))
+      steps.push({ file: { path, to, entry, guard } })
     }
     if (to !== path) kept.push(to)
     else if (current) replaced.push(path)
     else created.push(path)
   }
   const id = operationId ?? null
-  if (!updates.length) return { operationId: id, created, replaced, kept, same: plan.same, operation: null }
-  const operation = await app.submit({ ...(domain ? { domain } : {}), ...(id ? { operationId: id } : {}), updates })
-  return { operationId: id, created, replaced, kept, same: plan.same, operation }
+  if (!steps.length) return { operationId: id, created, replaced, kept, same: plan.same, operation: null, form: null }
+  const blobs = new Map()
+  const build = async pages => {
+    let bytes = 0
+    const updates = []
+    for (const step of steps) {
+      if (step.update) { updates.push(step.update); continue }
+      const { path, to, entry, guard } = step.file
+      if (pages && typeof entry.pageRoot === 'string') {
+        updates.push(command(drive, 'writeFile', { path: to, pageRoot: entry.pageRoot, ...guard }))
+        continue
+      }
+      const content = await readDriveFile(app, (topic, input) => past.query(topic, input), drive, path, { expect: entry, blobs })
+      if (content === null) throw timeTravelError('RESTORE_UNREADABLE', 'Could not read ' + path + ' at that moment.')
+      bytes += content.byteLength
+      if (bytes > maxBytes) throw timeTravelError('RESTORE_TOO_LARGE', 'Restore at most ' + Math.floor(maxBytes / 1048576) + ' MiB at a time.')
+      updates.push(command(drive, 'writeFile', { path: to, base64: bytesToBase64(content), ...guard }))
+    }
+    return updates
+  }
+  const submit = (updates, opId) => app.submit({ ...(domain ? { domain } : {}), ...(opId ? { operationId: opId } : {}), updates })
+  const firstFile = steps.find(step => step.file && typeof step.file.entry.pageRoot === 'string')?.file
+  const pages = byReference && firstFile !== undefined && await supportsPageRoot(app, drive, domain, firstFile)
+  if (!pages) return { operationId: id, created, replaced, kept, same: plan.same, operation: await submit(await build(false), id), form: 'bytes' }
+  const first = await submit(await build(true), id)
+  // Pages of another size than the file's: the drive refuses, and the bytes go instead
+  const result = { operationId: id, created, replaced, kept, same: plan.same, operation: null, form: 'pages' }
+  let settled = null
+  const materialized = () => {
+    settled ??= (async () => {
+      const done = await first.materialized()
+      if (done?.outcome !== 'rejected' || done.rejectionCode !== 'vfs:page_size_mismatch') return done
+      result.form = 'bytes'
+      const again = await submit(await build(false), id ? id + '.bytes' : null)
+      return again.materialized()
+    })()
+    return settled
+  }
+  // The session's operation as it is (its own fields and methods), but settling through the fallback
+  result.operation = new Proxy(first, {
+    get(target, key) {
+      if (key === 'materialized') return materialized
+      const value = Reflect.get(target, key, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+  return result
+}
+
+/**
+ * Whether the present's drive copies a file by reference (`writeFile { path, pageRoot }`), asked
+ * without writing: a drive that can refuses `pageRoot` together with bytes (`vfs:invalid_ref`); an
+ * older one ignores `pageRoot`, takes the bytes, and would write an empty file for `pageRoot`
+ * alone. Anything else (no `simulate`, another refusal) answers no, and the bytes go.
+ */
+export async function supportsPageRoot(app, drive, domain, { to, entry, guard }) {
+  if (typeof app?.simulate !== 'function') return false
+  try {
+    const probe = await app.simulate({ ...(domain ? { domain } : {}),
+      updates: [command(drive, 'writeFile', { path: to, pageRoot: entry.pageRoot, base64: 'AA==', ...guard })] })
+    const outcome = probe?.outcomes?.find(o => o.topic === drive)
+    return outcome?.outcome === 'rejected' && outcome.reason === 'vfs:invalid_ref'
+  } catch {
+    return false
+  }
 }
 
 /** A stable operation id for restoring `root` from moment `factId`: retries and other tabs share it. */

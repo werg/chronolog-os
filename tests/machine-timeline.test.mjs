@@ -6,7 +6,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  MACHINE_TOPICS, describeMoment, diffMachines, machineMoments, openPast, planRestore, restoreFromPast, restoreOperationId, restoredName,
+  MACHINE_TOPICS, describeMoment, diffMachines, machineMoments, openPast, planRestore, restoreFromPast, restoreOperationId, restoredName, supportsPageRoot,
 } from '../packages/wasm-os/src/timeline.mjs'
 import { forkComputer } from '../packages/wasm-os/src/fork.mjs'
 import { createOsTestSession } from './helpers.mjs'
@@ -183,6 +183,93 @@ test('a view of the past says what it could not show: steps it did not run, priv
   assert.deepEqual([plain.at.pending, plain.at.withheld, plain.at.final, { ...plain.cost }], [[], [], true, { reused: 0, folded: 0 }])
   await past.release(); await past.release()
   assert.equal(released, 1)
+})
+
+// A present that records each write's form, and answers the probe as a drive with or without
+// writeFile { pageRoot } would (`pageRoot`), refusing by-reference writes with `refuse`
+function recordingPresent({ pageRoot = true, refuse = null } = {}) {
+  const sent = []
+  const app = {
+    query: async (topic, input) => (input?.query === 'tree' ? { entries: [] } : null),
+    simulate: async ({ updates }) => {
+      const args = updates[0].input.arguments
+      const rejected = pageRoot && args.pageRoot !== undefined && args.base64 !== undefined
+      return { outcomes: [{ topic: 'vfs', command: 'writeFile', outcome: rejected ? 'rejected' : 'accepted', reason: rejected ? 'vfs:invalid_ref' : null, fuel: 0 }], states: {} }
+    },
+    submit: async ({ operationId, updates }) => {
+      const files = updates.filter(u => u.input.command === 'writeFile').map(u => u.input.arguments)
+      sent.push({ operationId, forms: files.map(a => (a.pageRoot !== undefined ? 'pages' : 'bytes')), files })
+      const byRef = files.some(a => a.pageRoot !== undefined)
+      const rejectionCode = byRef && refuse ? refuse : null
+      return { operationId, materialized: async () => (rejectionCode ? { outcome: 'rejected', rejectionCode } : { outcome: 'accepted' }) }
+    },
+  }
+  return { app, sent }
+}
+const pastWith = files => ({
+  at: { factId: 'f'.repeat(64) },
+  query: async (topic, input) => {
+    if (input?.query === 'tree') return { entries: [{ path: '/p', kind: 'dir' }, ...files.map(([path, text, pageRoot]) => ({ path, kind: 'file', size: text.length, ...(pageRoot ? { pageRoot } : {}) }))] }
+    if (input?.query === 'stat') { const f = files.find(([path]) => path === input.arguments.path); return f ? { path: f[0], kind: 'file', size: f[1].length, ...(f[2] ? { pageRoot: f[2] } : {}) } : null }
+    if (input?.query === 'readRange') {
+      const f = files.find(([path]) => path === input.arguments.path)
+      return f ? { base64: b64(f[1]), size: f[1].length, offset: 0, length: f[1].length, pageRoot: f[2] ?? null } : null
+    }
+    return null
+  },
+})
+
+test('a restore from the past sends each file\'s pages, not its bytes, when the drive can take them', async () => {
+  const root = 'a'.repeat(64)
+  const { app, sent } = recordingPresent()
+  const done = await restoreFromPast(app, pastWith([['/p/a.txt', 'hello', root], ['/p/b.txt', 'no pages', null]]), '/p', { operationId: 'restore.1' })
+  assert.equal((await done.operation.materialized()).outcome, 'accepted')
+  assert.equal(done.form, 'pages')
+  assert.deepEqual(sent.map(s => s.forms), [['pages', 'bytes']], 'a file whose stat names its pages sends them; one without sends its bytes')
+  assert.deepEqual(sent[0].files[0], { path: '/p/a.txt', pageRoot: root, expectedVersion: 0, onConflict: 'reject' })
+  assert.equal(done.operation.operationId, 'restore.1', 'the operation is the session\'s own')
+})
+
+test('a restore sends bytes to a drive without copies by reference, and again with bytes when pages of another size are refused', async () => {
+  const root = 'a'.repeat(64)
+  const old = recordingPresent({ pageRoot: false })
+  const before = await restoreFromPast(old.app, pastWith([['/p/a.txt', 'hello', root]]), '/p')
+  await before.operation.materialized()
+  assert.deepEqual([before.form, old.sent.map(s => s.forms)], ['bytes', [['bytes']]], 'an older drive never gets pageRoot alone (it would write an empty file)')
+  // Nearest refused: the drive refuses the pages' size, and the bytes go under their own id
+  const sized = recordingPresent({ refuse: 'vfs:page_size_mismatch' })
+  const retried = await restoreFromPast(sized.app, pastWith([['/p/a.txt', 'hello', root]]), '/p', { operationId: 'restore.2' })
+  assert.equal((await retried.operation.materialized()).outcome, 'accepted', 'the bytes are sent when the pages are refused')
+  assert.deepEqual(sized.sent.map(s => [s.operationId, s.forms]), [['restore.2', ['pages']], ['restore.2.bytes', ['bytes']]])
+  assert.equal(retried.form, 'bytes')
+  assert.equal(new TextDecoder().decode(Buffer.from(sized.sent[1].files[0].base64, 'base64')), 'hello')
+  // Any other refusal is the answer: nothing is sent again
+  const other = recordingPresent({ refuse: 'vfs:version_conflict' })
+  const conflict = await restoreFromPast(other.app, pastWith([['/p/a.txt', 'hello', root]]), '/p')
+  assert.equal((await conflict.operation.materialized()).rejectionCode, 'vfs:version_conflict')
+  assert.equal(other.sent.length, 1)
+  // Not a view of the past (a fork): bytes, since its pages may be on this device only
+  const fork = recordingPresent()
+  const { at: _at, ...forked } = pastWith([['/p/a.txt', 'hello', root]])
+  assert.equal((await restoreFromPast(fork.app, forked, '/p')).form, 'bytes', 'a fork\'s pages may be on this device only')
+})
+
+test('this Chronolog\'s drive is asked, not assumed: an older one gets bytes and the files keep their contents', async () => {
+  const { app } = await createOsTestSession()
+  await project(app)
+  const past = await app.branch({ domain: 'os', follow: false })
+  try {
+    await run(app, vfs('delete', { path: '/project' }))
+    const restored = await restoreFromPast(app, past, '/project', { byReference: true })
+    await settle(restored.operation)
+    const entry = await app.query('vfs', { query: 'stat', arguments: { path: '/project/README.md' } })
+    const ref = await supportsPageRoot(app, 'vfs', undefined, { to: '/probe.txt', entry, guard: { expectedVersion: 0, onConflict: 'reject' } })
+    assert.equal(restored.form, ref ? 'pages' : 'bytes')
+    assert.equal(await read(app, '/project/README.md'), '# Project\n', 'never an empty file')
+    assert.equal(await app.query('vfs', { query: 'stat', arguments: { path: '/probe.txt' } }), null, 'asking writes nothing')
+  } finally {
+    await past.close?.()
+  }
 })
 
 test('two machines differ in files, processes and windows, and a machine does not differ from itself', async () => {
