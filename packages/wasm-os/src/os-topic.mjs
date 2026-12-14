@@ -39,7 +39,8 @@
 //! - `null` / `{ query: 'state' }` — topic summary
 //! - `{ query: 'image' }` — the digest of the image the binding runs (`config.image`), or null
 //! - `{ query: 'result', operationId }` — settled result for one invocation (or `{ opId }`: the
-//!   run whose fact has that id, as a drive entry's `opId` names it)
+//!   run whose write has that id, as a drive entry's `opId` names it). A result row keeps both
+//!   ids: `opId` (the write's) and `factId` (the fact that carried it, as history names it)
 //! - `{ query: 'wrote', path }` — the kept runs that wrote, created, moved or removed a drive path,
 //!   newest first (a file's history, as far back as the kept results reach)
 //!
@@ -389,7 +390,10 @@ function execCommand(state, input, tx, ctx) {
       commands: state.commands + 1,
       results: [...state.results, {
         operationId: tx.operationId,
+        // `opId` is this write's id, which the drive stamps on what it wrote; `factId` is the signed
+        // fact that carried it, which history, moment links and evidence name
         opId: tx.opId,
+        factId: tx.factId,
         principal,
         user: account.user,
         command: { argv: command.argv, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
@@ -498,7 +502,10 @@ function runCommand(state, input, tx, ctx) {
       commands: state.commands + 1,
       results: [...state.results, {
         operationId: tx.operationId,
+        // `opId` is this write's id, which the drive stamps on what it wrote; `factId` is the signed
+        // fact that carried it, which history, moment links and evidence name
         opId: tx.opId,
+        factId: tx.factId,
         principal,
         user,
         command: { ...ran, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },

@@ -37,6 +37,8 @@ export function runProvenance(row) {
   if (!row || typeof row !== 'object') return null
   return {
     opId: typeof row.opId === 'string' ? row.opId : null,
+    // The fact that ran it: what history, a moment link (`#/?t=`) and its evidence name
+    factId: typeof row.factId === 'string' ? row.factId : null,
     operationId: typeof row.operationId === 'string' ? row.operationId : null,
     command: commandText(row.command),
     cwd: typeof row.command?.cwd === 'string' ? row.command.cwd : null,
@@ -76,6 +78,9 @@ export async function pathProvenance(query, path, { os = 'os/desktop', drive = '
     // `command`: the run made this version; `direct`: a write that names the path itself (the
     // Files app, a GUI save) or a run no longer kept; `unknown`: the entry names no fact.
     source: run !== null ? 'command' : opId !== null ? 'direct' : 'unknown',
+    // The fact of the run that made this version; null for a direct write (its entry names only
+    // the write's `opId`)
+    factId: run?.factId ?? null,
     command: run?.command ?? null,
     cwd: run?.cwd ?? null,
     user: run?.user ?? null,
