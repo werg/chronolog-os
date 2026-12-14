@@ -142,7 +142,7 @@ and `npm run test:portable` to exercise the checked-in commands.
 ## Packages from nixpkgs
 
 An OS created from this checkout starts with 82 commands converted automatically from nixpkgs, 93 with the `wasm-eh-v1` profile, from 44 packages (hello, tree, cmark, md4c, scdoc, bzip2, lz4, brotli, zstd, gzip, lzop, ncompress, cabextract, dos2unix, which, xxd, figlet, getopt, duktape, jq, mawk, byacc, re2c, flac, optipng, pngcrush, xxHash, cksfv, basez, gawk, gnused, diffutils, ed, less, bc, xz, lua5_4, sqlite, nano, gnum4, bison, gifsicle, mpg123, lua5_1),
-pinned as `/pkg/<name>`. The published npm package omits these files, so an OS created from it, including the Desktop's, starts without them. The converter in [`packages/nix-autoport`](packages/nix-autoport) checks
+pinned as `/pkg/<name>`. They ship as `@chronolog/wasm-os-nixpkgs` (about 32 MiB unpacked), which every OS, including the Desktop's, loads into its content store. A terminal runs the ones that use the terminal (nano, sqlite3, bc) as foreground jobs: `scripts/build-job-programs.mjs` builds their resumable programs into the same package. The converter in [`packages/nix-autoport`](packages/nix-autoport) checks
 whether an attribute can become a WASI command or a static RISC-V machine command, builds it
 unmodified with one overlay, validates and smoke-runs the result, and publishes it to a signed
 registry log that pages install from. In a sample of 10 packages, 6 build, validate and run as plain WASI;

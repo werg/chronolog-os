@@ -54,15 +54,29 @@ function checkArtifactSources() {
   }
 }
 
+// The preinstalled image: every converted package's files, and the job builds jobs.json lists.
+const imageRoot = join(root, 'packages/nix-autoport')
+function imageFiles() {
+  const files = ['package.json', 'preinstalled.json', ...readdirSync(join(imageRoot, 'artifacts'), { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name).slice(imageRoot.length + 1))]
+  const jobs = JSON.parse(readFileSync(join(imageRoot, 'jobs.json'), 'utf8'))
+  files.push('jobs.json')
+  for (const file of new Set(Object.values(jobs.programs).map(entry => entry.file))) files.push(file, file.replace(/\.wasm$/u, '.json'))
+  return files.sort()
+}
+
 function checkPackages() {
   const pin = JSON.parse(readFileSync(join(root, 'vendor/chronolog/PIN.json'), 'utf8'))
   const peer = resolve(root, 'vendor/chronolog', pin.packages['@chronolog/peer-session'].file)
   const cwd = mkdtempSync(join(tmpdir(), 'wasm-os-consumer-'))
   try {
     const packs = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', cwd,
-      ...Object.keys(packageArtifacts).map(name => `./packages/${name}`),
+      ...Object.keys(packageArtifacts).map(name => `./packages/${name}`), './packages/nix-autoport',
     ], { cwd: root, encoding: 'utf8' }))
-    assert.equal(packs.length, 3)
+    assert.equal(packs.length, 4)
+    const image = packs.pop()
+    assert.equal(image.name, '@chronolog/wasm-os-nixpkgs')
+    assert.deepEqual(image.files.map(f => f.path).filter(path => !/(^|\/)(LICENSE|README)[^/]*$/u.test(path)).sort(), imageFiles(), 'image drift')
     for (const pack of packs) {
       const files = packageArtifacts[pack.name.replace('@chronolog/', '')]
       assert.deepEqual(pack.files.filter(f => f.path.startsWith('artifacts/')).map(f => f.path).sort(),
@@ -101,13 +115,22 @@ function checkPackages() {
       assert.throws(() => readStarterPackageBytes('jq'), /npm install @chronolog\\/wasm-os-tools/)
       assert.throws(() => readInteractiveAppProgram('life-sim'), /npm install @chronolog\\/wasm-os-apps/)
     `)
-    install(companions)
+    install([...companions, image])
+    smoke(imports + `
+      import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
+      import { preinstalledJobs, preinstalledPackages } from '@chronolog/wasm-os'
+      const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+      const pkgs = await preinstalledPackages(cas)
+      for (const command of ['nano', 'sqlite3', 'bc', 'sed', 'xz']) assert.match(pkgs[command] ?? '', /^cas:sha256-/u, command)
+      for (const command of ['less', 'lua', 'gawk', 'diff']) assert.match((await preinstalledPackages(cas, { exceptions: 'wasm-eh-v1' }))[command] ?? '', /^cas:sha256-/u, command)
+      for (const command of ['nano', 'sqlite3']) assert.match((await preinstalledJobs(cas))[command] ?? '', /^cas:sha256-/u, command)
+    `)
     smoke(imports + `
       for (const tool of ${JSON.stringify(tools)}) assert.ok(WebAssembly.validate(readStarterPackageBytes(tool)), tool)
       assert.deepEqual(readStarterPackageBytes('python3'), readStarterPackageBytes('py'))
       for (const app of ${JSON.stringify(apps)}) assert.ok(WebAssembly.validate(readInteractiveAppProgram(app).bytes), app)
     `)
-    for (const pack of packs) console.log('Packed consumer passed', pack.name, pack.version, pack.size, 'bytes (', pack.unpackedSize, 'unpacked )')
+    for (const pack of [...packs, image]) console.log('Packed consumer passed', pack.name, pack.version, pack.size, 'bytes (', pack.unpackedSize, 'unpacked )')
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }

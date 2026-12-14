@@ -11,9 +11,11 @@
 //! share a single implementation.
 
 import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { imagePackages } from './preinstalled.mjs'
+import { imageJobs } from './jobs.mjs'
 import {
   base64ToBytes,
   base64ToUtf8,
@@ -58,6 +60,7 @@ export {
 export { createDefaultJetRegistry } from './jets.mjs'
 export { captureWarmWasiSnapshot, compileWarmWasiModule, instantiateWarmWasiSnapshot, runWarmWasiSnapshot } from './wizer-snapshot.mjs'
 export { imagePackages, PREINSTALLED_FORMAT } from './preinstalled.mjs'
+export { execOnOs, foregroundArgv, imageJobs, JOBS_FORMAT, putJobProgram } from './jobs.mjs'
 
 export const SHELL_WASM_PATH = resolve(import.meta.dirname, '..', 'artifacts', 'chronolog-shell.wasm')
 const OS_TOPIC_PATH = resolve(import.meta.dirname, 'os-topic.mjs')
@@ -65,24 +68,51 @@ const ACCOUNTS_PATH = resolve(import.meta.dirname, 'accounts.mjs')
 
 const installed = new WeakMap()
 
-export const PREINSTALLED_DIR = resolve(import.meta.dirname, '../../nix-autoport')
-const imageCache = new WeakMap()
 /**
- * The preinstalled nixpkgs commands (packages/nix-autoport/preinstalled.json), stored in `cas`, as
- * `{ command: pkgRef }`. Empty where the repository's artifacts are absent (a published npm package).
+ * The image's directory: the installed `@chronolog/wasm-os-nixpkgs` package, or in a checkout
+ * packages/nix-autoport (the same files before packing).
  */
-export function preinstalledPackages(cas, { exceptions } = {}) {
-  const key = exceptions === 'wasm-eh-v1' ? 'eh' : 'base'
+function imageDir() {
+  try {
+    return dirname(fileURLToPath(import.meta.resolve('@chronolog/wasm-os-nixpkgs/preinstalled.json')))
+  } catch (error) {
+    if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error
+    return resolve(import.meta.dirname, '../../nix-autoport')
+  }
+}
+export const PREINSTALLED_DIR = imageDir()
+const imageCache = new WeakMap()
+const cached = (cas, key, load) => {
   let perCas = imageCache.get(cas)
   if (!perCas) imageCache.set(cas, perCas = new Map())
-  if (!perCas.has(key)) {
-    const indexPath = resolve(PREINSTALLED_DIR, 'preinstalled.json')
-    perCas.set(key, existsSync(indexPath)
-      ? imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions,
-        readFile: async path => new Uint8Array(readFileSync(resolve(PREINSTALLED_DIR, 'artifacts', path))) })
-      : Promise.resolve({}))
-  }
+  if (!perCas.has(key)) perCas.set(key, load())
   return perCas.get(key)
+}
+/**
+ * The preinstalled nixpkgs commands (preinstalled.json of `@chronolog/wasm-os-nixpkgs`), stored in
+ * `cas`, as `{ command: pkgRef }`. An OS without its image is an error: install the companion
+ * package or pass `packages`.
+ */
+export function preinstalledPackages(cas, { exceptions } = {}) {
+  return cached(cas, exceptions === 'wasm-eh-v1' ? 'eh' : 'base', async () => {
+    const indexPath = resolve(PREINSTALLED_DIR, 'preinstalled.json')
+    if (!existsSync(indexPath)) throw new Error('PREINSTALLED_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs')
+    return imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions,
+      readFile: async path => new Uint8Array(readFileSync(resolve(PREINSTALLED_DIR, 'artifacts', path))) })
+  })
+}
+
+/**
+ * The job builds of the image's terminal programs (jobs.json, `scripts/build-job-programs.mjs`),
+ * stored in `cas`, as `{ command: descriptorRef }`. Empty until they are built.
+ */
+export function preinstalledJobs(cas) {
+  return cached(cas, 'jobs', async () => {
+    const indexPath = resolve(PREINSTALLED_DIR, 'jobs.json')
+    if (!existsSync(indexPath)) return {}
+    return imageJobs(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')),
+      readFile: async path => new Uint8Array(readFileSync(resolve(PREINSTALLED_DIR, path))) })
+  })
 }
 
 /**
@@ -93,6 +123,8 @@ export function preinstalledPackages(cas, { exceptions } = {}) {
  */
 export async function installOsHost(cas, { packages, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes } = {}) {
   const useCache = packages === undefined && shellWasmBytes === null && exceptions === undefined && maxFuel === undefined && maxMemoryBytes === undefined
+  // A caller's own package map gets no image jobs (pass `jobs` to createOs).
+  const jobs = packages === undefined ? preinstalledJobs(cas) : Promise.resolve({})
   if (useCache) {
     const cached = installed.get(cas)
     if (cached !== undefined) return cached
@@ -103,13 +135,16 @@ export async function installOsHost(cas, { packages, shellWasmBytes = null, exce
     accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
     packages: packages === undefined ? await preinstalledPackages(cas, { exceptions }) : packages,
     exceptions, maxFuel, maxMemoryBytes,
-  }))()
+  }).then(async host => ({ ...host, jobs: await jobs })))()
   if (useCache) installed.set(cas, promise)
   return promise
 }
 
 /**
  * Bind an instant, zero-boot Wasm OS topic `os/<name>` into `domain` alongside `drive` (`vfs`).
+ * Its terminal programs are the image's job builds plus `jobs` (`{ command: descriptorRef |
+ * { descriptor, argv?, maxFuel? } }`; null removes one). Bind the process tree `procs` with
+ * `jobDescriptors(...)` among its descriptors so it may run them.
  */
 export async function createOs(app, {
   name,
@@ -124,11 +159,20 @@ export async function createOs(app, {
   exceptions,
   maxFuel, maxMemoryBytes,
   sudoTopic = null,
+  jobs = {},
+  procs = 'procs',
 } = {}) {
   const topic = osTopic(name)
   const host = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes })
+  const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
   return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
-    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic }) })
+    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs }) })
+}
+
+/** The descriptors a process tree must list to run an OS's jobs (its binding config's `jobs`). */
+export function jobDescriptors(config) {
+  return [...new Set(Object.values(config?.jobs ?? {}).map(job => typeof job === 'string' ? job : job?.descriptor)
+    .filter(ref => typeof ref === 'string'))].sort()
 }
 
 /** Bind the signed mail ledger and sudo vote using the installed reducer sources. */

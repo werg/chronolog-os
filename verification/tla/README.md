@@ -22,6 +22,13 @@ with the effect. Lost requests may repeat indefinitely. The checks establish
 bounded safety and do not establish eventual completion. The process scheduler’s
 state space is unchanged: staged signed inputs use the same inbox and interrupt
 transitions, with authorization and source selection checked separately.
+A foreground job adds no model state either. `os/<name> exec` stages one spawn
+that the process tree applies from the same fact under the staged-source check
+SignedOsServices models, and the spawned process then takes the existing spawn,
+input-wait, signal and fork transitions. Its new guards (a job build exists,
+the spawn applies in the same fact) are covered by
+[the foreground job tests](../../tests/foreground-jobs.test.mjs) and their
+mutations.
 
 For the two direct comparisons, [observations.mjs](observations.mjs) supplies
 the TLC configuration with the actual result for every input tuple. The model

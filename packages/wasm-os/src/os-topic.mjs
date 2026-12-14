@@ -11,6 +11,14 @@
 //! - `removePackage { name }`
 //! - `applyEnv { packages, remove, expected, policy?, seeds?, migration? }`
 //! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, maxFuel? }`
+//! - `exec { command: { argv, cwd?, env?, name? }, pid, tty: { cols, rows }, permissions? }`
+//!
+//! `exec` starts a terminal program as a foreground job: a resumable process in the OS's process
+//! tree (`config.procs`, default `procs`) attached to the caller's terminal. It runs the
+//! program's job build (`config.jobs[name]` for the image, `packages[name].job` for an installed
+//! package), with the same account, environment and fuel ceiling as `run`, and stages the
+//! `spawn` that `<procs> applyFrom os/<name>` applies in the same fact. Keystrokes, resizes and
+//! signals then go to the process like any proc-tree process; it may be forked while it waits.
 //!
 //! Root by consensus: with `config.sudo` naming the sudo vote topic, a `run` whose fact ends with
 //! `<sudo> execute {id}` runs as root (`USER=root`, `UID=0`, `HOME=/root`) when that request
@@ -55,6 +63,11 @@ const isMount = name => typeof name === 'string' && PKG_NAME_RE.test(name) &&
   name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
 const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v)
 const COMMAND_FIELDS = new Set(['cmd', 'argv', 'stdin', 'stdinBase64', 'cwd', 'env', 'name'])
+const EXEC_FIELDS = new Set(['command', 'pid', 'tty', 'permissions'])
+const PID_RE = /^[A-Za-z0-9._-]{1,64}$/u
+const PERMISSION_KEYS = ['compute', 'deliver', 'signal', 'fork']
+const PERMISSION_RULES = new Set(['owner', 'writers', 'anyone'])
+const JOB_PERMISSIONS = Object.freeze({ compute: 'owner', deliver: 'owner', signal: 'owner', fork: 'owner' })
 
 const isStringMap = v => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(x => typeof x === 'string')
 function sanitizeCallerEnv(raw) {
@@ -111,6 +124,7 @@ function packageEntry(input, tx, extra = {}) {
     ref: input.ref,
     ...(typeof input.description === 'string' ? { description: input.description } : {}),
     ...(input.schema && typeof input.schema === 'object' ? { schema: input.schema } : {}),
+    ...(typeof input.job === 'string' ? { job: input.job } : {}),
     addedBy: signerPrincipal(tx),
     addedAtMs: tx.authorTimestampMs,
     ...extra,
@@ -181,6 +195,130 @@ function applyEnvironment(state, input, tx, ctx) {
   } }
 }
 
+// Layer order: caller env (lowest, reserved keys stripped) < admin policy.env < system identity & package map (highest).
+function commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure }) {
+  const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
+  const env = pure
+    ? {
+        ...sanitizeCallerEnv(command.env),
+        ...state.policy?.env,
+        PWD: cwd,
+        PATH: '/pkg',
+        ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
+      }
+    : {
+        ...sanitizeCallerEnv(command.env),
+        ...state.policy?.env,
+        ...(sudo !== null
+          ? { USER: 'root', UID: '0', HOME: '/root', SUDO_USER: account.user, SUDO_UID: String(account.uid), CHRONOLOG_OS_TOPIC: self }
+          : { USER: account.user, UID: String(account.uid), HOME: `/mnt/home/${account.user}` }),
+        CHRONOLOG_PRINCIPAL: principal,
+        CHRONOLOG_IDENTITY: identityKind(tx),
+        PWD: cwd,
+        PATH: '/pkg',
+        ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
+      }
+  delete env.CHRONOLOG_ACCOUNTS
+  return env
+}
+
+function packageRefs(state) {
+  const pkgRefs = {}
+  for (const [k, v] of Object.entries(state.packages ?? {})) if (v && typeof v.ref === 'string') pkgRefs[k] = v.ref
+  return pkgRefs
+}
+
+function fuelCeiling(state, ctx) {
+  return state.policy?.maxFuel ?? ctx.config?.maxFuel ?? DEFAULT_MAX_FUEL
+}
+
+/**
+ * The job build of a terminal program: an installed package's own (`job`), else the image's
+ * (`config.jobs[name]`). An image entry is a descriptor ref or `{ descriptor, argv?, maxFuel? }`:
+ * `argv` replaces the command name (a launcher such as `ipython` → `python3 -m chronolog_ipython`)
+ * and `maxFuel` is the program's own per-input budget, set by whoever bound the OS.
+ */
+export function jobOf(state, config, program) {
+  const name = typeof program === 'string' && program.startsWith('/pkg/') ? program.slice(5) : program
+  if (!isMount(name)) return null
+  const installed = Object.hasOwn(state.packages ?? {}, name) ? state.packages[name] : null
+  const raw = installed ? installed.job : isObject(config?.jobs) && Object.hasOwn(config.jobs, name) ? config.jobs[name] : undefined
+  const entry = typeof raw === 'string' ? { descriptor: raw } : raw
+  if (!isObject(entry) || typeof entry.descriptor !== 'string' || !CAS_REF_RE.test(entry.descriptor)) return null
+  if (entry.argv !== undefined && !(Array.isArray(entry.argv) && entry.argv.length > 0 && entry.argv.every(a => typeof a === 'string'))) return null
+  if (entry.maxFuel !== undefined && !(Number.isSafeInteger(entry.maxFuel) && entry.maxFuel > 0)) return null
+  return { descriptor: entry.descriptor, argv: entry.argv ?? [name], ...(entry.maxFuel !== undefined ? { maxFuel: entry.maxFuel } : {}) }
+}
+
+function jobPermissions(raw) {
+  if (raw === undefined) return JOB_PERMISSIONS
+  if (!isObject(raw) || Object.keys(raw).some(k => !PERMISSION_KEYS.includes(k))) return null
+  const out = { ...JOB_PERMISSIONS }
+  for (const [k, rule] of Object.entries(raw)) {
+    if (!PERMISSION_RULES.has(rule)) return null
+    out[k] = rule
+  }
+  return out
+}
+
+function execCommand(state, input, tx, ctx) {
+  if (Object.keys(input).some(k => !EXEC_FIELDS.has(k))) return { ok: false, code: 'os:invalid_exec' }
+  const command = commandOf(input.command)
+  if (command === null || command.argv === undefined || command.argv.length > 256 ||
+      command.stdin !== undefined || command.stdinBase64 !== undefined) return { ok: false, code: 'os:invalid_command' }
+  if (typeof input.pid !== 'string' || !PID_RE.test(input.pid)) return { ok: false, code: 'os:invalid_pid' }
+  const tty = input.tty
+  if (!isObject(tty) || Object.keys(tty).some(k => k !== 'cols' && k !== 'rows') ||
+      ![tty.cols, tty.rows].every(n => Number.isSafeInteger(n) && n > 0 && n <= 512)) return { ok: false, code: 'os:invalid_tty' }
+  const permissions = jobPermissions(input.permissions)
+  if (permissions === null) return { ok: false, code: 'os:invalid_permissions' }
+  // A root job would keep root's identity for every later keystroke: sudo runs one command.
+  if (sudoExecution(tx, ctx.config?.sudo) !== null) return { ok: false, code: 'os:sudo_exec_unsupported' }
+  const job = jobOf(state, ctx.config, command.argv[0])
+  if (job === null) return { ok: false, code: 'os:not_a_terminal_program' }
+  const argv = [...job.argv, ...command.argv.slice(1)]
+  if (argv.length > 256) return { ok: false, code: 'os:invalid_command' }
+  const procs = typeof ctx.config?.procs === 'string' ? ctx.config.procs : 'procs'
+  // The spawn applies in this fact or not at all, so no exec result names a missing process.
+  const self = tx.updates?.[tx.updateIndex]?.topic
+  if (!tx.updates?.slice(tx.updateIndex + 1).some(u => u?.topic === procs && u.input?.command === 'applyFrom' &&
+      u.input?.arguments?.topic === self)) return { ok: false, code: 'os:exec_unapplied' }
+
+  const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
+  if (!resolved.ok) return { ok: false, code: resolved.code }
+  const { principal, accounts, nextUid, account } = resolved
+  const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
+  const env = commandEnv(state, { command, cwd, pkgRefs: packageRefs(state), account, principal, tx, sudo: null, self: null, pure: false })
+  // A job runs until it waits or exits. Each input gets the whole budget (per-transition): a
+  // runaway input is refused and the process stays at its last checkpoint.
+  const maxFuel = job.maxFuel ?? fuelCeiling(state, ctx)
+  const spawn = {
+    pid: input.pid, descriptorRef: job.descriptor, lifecycle: 'resident', entry: '_start', wasi: true,
+    argv, env, cwd, tty: { cols: tty.cols, rows: tty.rows },
+    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel, quantumFuel: maxFuel },
+    permissions, runFirstQuantum: true,
+  }
+  return {
+    ok: true,
+    state: {
+      ...state,
+      accounts,
+      nextUid,
+      commands: state.commands + 1,
+      results: [...state.results, {
+        operationId: tx.operationId,
+        principal,
+        user: account.user,
+        command: { argv: command.argv, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
+        timeMs: tx.authorTimestampMs,
+        result: { exitCode: null, stdout: '', stderr: '', cwd, user: account.user, usage: null, job: { topic: procs, pid: input.pid } },
+      }].slice(-RESULTS_KEPT),
+      driveOutput: null,
+      staged: { opId: tx.opId, topics: { [procs]: [{ command: 'spawn', arguments: spawn }] } },
+    },
+  }
+}
+
 function runCommand(state, input, tx, ctx) {
   const fn = descriptorOf(ctx)
   if (fn === null) return { ok: false, code: 'os:no_descriptor' }
@@ -208,44 +346,13 @@ function runCommand(state, input, tx, ctx) {
     if (denied !== null) return { ok: false, code: `os:${denied}` }
   }
 
-  const pkgRefs = {}
-  let hasDynamicPkgs = false
-  if (state.packages) {
-    for (const [k, v] of Object.entries(state.packages)) {
-      if (v && typeof v.ref === 'string') {
-        pkgRefs[k] = v.ref
-        hasDynamicPkgs = true
-      }
-    }
-  }
-
+  const pkgRefs = packageRefs(state)
+  const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
   const pureMode = input.pure === true
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
-  const callerEnv = sanitizeCallerEnv(command.env)
-  // Layer order: caller env (lowest, reserved keys stripped) < admin policy.env < system identity & package map (highest).
-  const env = pureMode
-    ? {
-        ...callerEnv,
-        ...state.policy?.env,
-        PWD: cwd,
-        PATH: '/pkg',
-        ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
-      }
-    : {
-        ...callerEnv,
-        ...state.policy?.env,
-        ...(sudo !== null
-          ? { USER: 'root', UID: '0', HOME: '/root', SUDO_USER: account.user, SUDO_UID: String(account.uid), CHRONOLOG_OS_TOPIC: self }
-          : { USER: account.user, UID: String(account.uid), HOME: `/mnt/home/${account.user}` }),
-        CHRONOLOG_PRINCIPAL: principal,
-        CHRONOLOG_IDENTITY: identityKind(tx),
-        PWD: cwd,
-        PATH: '/pkg',
-        ...(hasDynamicPkgs ? { CHRONOLOG_PACKAGES: JSON.stringify(pkgRefs) } : {}),
-      }
-  delete env.CHRONOLOG_ACCOUNTS
+  const env = commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure: pureMode })
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
-  const ceiling = state.policy?.maxFuel ?? ctx.config?.maxFuel ?? DEFAULT_MAX_FUEL
+  const ceiling = fuelCeiling(state, ctx)
   const maxFuel = Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
   const out = derive({
@@ -322,6 +429,7 @@ export default {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, code: 'os:invalid_input' }
 
     if (tx.intent === 'run') return runCommand(state, input, tx, ctx)
+    if (tx.intent === 'exec') return execCommand(state, input, tx, ctx)
     if (tx.intent === 'applyEnv') return applyEnvironment(state, input, tx, ctx)
 
     if (tx.intent === 'account') {
@@ -338,6 +446,8 @@ export default {
       if (!isAdmin(tx, ctx)) return { ok: false, code: 'os:admin_only' }
       if (!isMount(input.name)) return { ok: false, code: 'os:invalid_package_name' }
       if (typeof input.ref !== 'string' || !CAS_REF_RE.test(input.ref)) return { ok: false, code: 'os:invalid_package_ref' }
+      // A job build runs only if the process tree also lists its descriptor (an admin binding).
+      if (input.job !== undefined && (typeof input.job !== 'string' || !CAS_REF_RE.test(input.job))) return { ok: false, code: 'os:invalid_job' }
       const packages = { ...(state.packages || {}), [input.name]: packageEntry(input, tx) }
       return { ok: true, state: { ...state, packages, driveOutput: null, staged: null } }
     }
@@ -355,8 +465,14 @@ export default {
     return { ok: false, code: 'os:unknown_command' }
   },
 
-  query(state, q) {
+  query(state, q, ctx) {
     if (!state) return null
+    if (q?.query === 'jobs') {
+      // The commands a terminal runs as foreground jobs.
+      const names = new Set([...Object.keys(isObject(ctx?.config?.jobs) ? ctx.config.jobs : {}),
+        ...Object.entries(state.packages ?? {}).filter(([, p]) => typeof p?.job === 'string').map(([n]) => n)])
+      return [...names].filter(n => jobOf(state, ctx?.config, n) !== null).sort()
+    }
     if (q?.query === 'accountCount') {
       return { count: Object.keys(state.accounts).length }
     }
