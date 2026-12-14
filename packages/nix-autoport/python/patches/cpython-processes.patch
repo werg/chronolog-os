@@ -1,0 +1,536 @@
+Processes for CPython on WASI over libchronolog-posix (packages/wasi-posix).
+
+configure: build _posixsubprocess, fcntl and termios on WASI; do not link
+  -lwasi-emulated-getpid (libchronolog-posix defines getpid).
+_posixsubprocess.c: without fork(), start the child with posix_spawn(), with
+  file actions for what child_exec() does, and report exec failures through
+  errpipe_write in child_exec()'s format.
+subprocess.py: allow processes on WASI. The runtime runs a child to completion
+  inside the spawn, so a child with a stdin pipe starts when stdin is closed.
+posixmodule.c: no scheduler for os.posix_spawn on WASI (no
+  posix_spawnattr_setschedpolicy, although spawn.h names the flag).
+
+--- a/configure
++++ b/configure
+@@ -9712,7 +9712,7 @@
+ 
+ printf "%s\n" "#define _WASI_EMULATED_PROCESS_CLOCKS 1" >>confdefs.h
+ 
+-    LIBS="$LIBS -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks"
++    LIBS="$LIBS -lwasi-emulated-signal -lwasi-emulated-process-clocks"
+     echo "#define _WASI_EMULATED_SIGNAL 1" >> confdefs.h
+ 
+     if test "x$enable_wasm_pthreads" = xyes
+@@ -29474,7 +29474,6 @@
+     py_cv_module__gdbm=n/a
+     py_cv_module__multiprocessing=n/a
+     py_cv_module__posixshmem=n/a
+-    py_cv_module__posixsubprocess=n/a
+     py_cv_module__scproxy=n/a
+     py_cv_module__tkinter=n/a
+     py_cv_module__interpreters=n/a
+@@ -29508,9 +29507,7 @@
+     py_cv_module__testimportmultiple=n/a
+     py_cv_module__testmultiphase=n/a
+     py_cv_module__testsinglephase=n/a
+-    py_cv_module_fcntl=n/a
+     py_cv_module_mmap=n/a
+-    py_cv_module_termios=n/a
+     py_cv_module_xxlimited=n/a
+     py_cv_module_xxlimited_35=n/a
+     py_cv_module_=n/a
+--- a/Lib/subprocess.py
++++ b/Lib/subprocess.py
+@@ -75,7 +75,14 @@
+     _mswindows = True
+ 
+ # some platforms do not support subprocesses
+-_can_fork_exec = sys.platform not in {"emscripten", "wasi", "ios", "tvos", "watchos"}
++_can_fork_exec = sys.platform not in {"emscripten", "ios", "tvos", "watchos"}
++
++# On WASI, _posixsubprocess starts children with posix_spawn(), and the
++# runtime (Chronolog's wasi-proc-v3) runs a child to completion inside the
++# spawn. A child with a stdin pipe therefore starts when its input is
++# complete: when stdin is closed, or at wait(). Until then pid is None and
++# poll() returns None. Its input waits in the pipe, which holds 4 MiB.
++_CHILD_RUNS_IN_SPAWN = sys.platform == "wasi"
+ 
+ if _mswindows:
+     import _winapi
+@@ -754,6 +761,32 @@
+ # guarantee the given libc/syscall API will be used.
+ _USE_POSIX_SPAWN = _use_posix_spawn()
+ _USE_VFORK = True
++
++
++if _CHILD_RUNS_IN_SPAWN:
++    class _ChildInputIO(io.FileIO):
++        """The stdin pipe of a child that starts when the pipe is closed."""
++
++        def __init__(self, fd, popen):
++            super().__init__(fd, 'wb')
++            self._popen = popen
++
++        def close(self):
++            if self.closed:
++                return
++            try:
++                super().close()
++            finally:
++                popen, self._popen = self._popen, None
++                if popen is not None:
++                    popen._start_deferred()
++
++    # Default actions that do not end a process (no job control).
++    _SIGNALS_IGNORED_BY_DEFAULT = frozenset(
++        getattr(signal, name) for name in (
++            'SIGCHLD', 'SIGURG', 'SIGWINCH', 'SIGCONT',
++            'SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU')
++        if hasattr(signal, name))
+ _HAVE_POSIX_SPAWN_CLOSEFROM = hasattr(os, 'POSIX_SPAWN_CLOSEFROM')
+ 
+ 
+@@ -814,6 +847,9 @@
+         stdin, stdout, stderr, pid, returncode
+     """
+     _child_created = False  # Set here since __del__ checks it
++    # _execute_child() arguments of a child waiting for its stdin to close,
++    # then False once it starts (_CHILD_RUNS_IN_SPAWN).
++    _deferred = None
+ 
+     def __init__(self, args, bufsize=-1, executable=None,
+                  stdin=None, stdout=None, stderr=None,
+@@ -1020,7 +1056,17 @@
+                 errread = msvcrt.open_osfhandle(errread.Detach(), 0)
+ 
+         try:
+-            if p2cwrite != -1:
++            if p2cwrite != -1 and _CHILD_RUNS_IN_SPAWN:
++                self.stdin = _ChildInputIO(p2cwrite, self)
++                if bufsize != 0:
++                    self.stdin = io.BufferedWriter(
++                        self.stdin,
++                        bufsize if bufsize > 1 else io.DEFAULT_BUFFER_SIZE)
++                if self.text_mode:
++                    self.stdin = io.TextIOWrapper(self.stdin, write_through=True,
++                            line_buffering=line_buffering,
++                            encoding=encoding, errors=errors)
++            elif p2cwrite != -1:
+                 self.stdin = io.open(p2cwrite, 'wb', bufsize)
+                 if self.text_mode:
+                     self.stdin = io.TextIOWrapper(self.stdin, write_through=True,
+@@ -1857,6 +1903,18 @@
+             if executable is None:
+                 executable = args[0]
+ 
++            if _CHILD_RUNS_IN_SPAWN and p2cwrite != -1 and self._deferred is None:
++                self._deferred = (args, executable, preexec_fn, close_fds,
++                                  pass_fds, cwd, env,
++                                  startupinfo, creationflags, shell,
++                                  p2cread, p2cwrite,
++                                  c2pread, c2pwrite,
++                                  errread, errwrite,
++                                  restore_signals,
++                                  gid, gids, uid, umask,
++                                  start_new_session, process_group)
++                return
++
+             sys.audit("subprocess.Popen", executable, args, cwd, env)
+ 
+             if (_USE_POSIX_SPAWN
+@@ -1923,7 +1981,8 @@
+                             args, executable_list,
+                             close_fds, tuple(sorted(map(int, fds_to_keep))),
+                             cwd, env_list,
+-                            p2cread, p2cwrite, c2pread, c2pwrite,
++                            p2cread, -1 if self._deferred is False else p2cwrite,
++                            c2pread, c2pwrite,
+                             errread, errwrite,
+                             errpipe_read, errpipe_write,
+                             restore_signals, start_new_session,
+@@ -2012,6 +2071,8 @@
+             outside of the local scope (nor can any methods it calls).
+ 
+             """
++            if self._deferred:
++                return None  # Still waiting for its input.
+             if self.returncode is None:
+                 if not self._waitpid_lock.acquire(False):
+                     # Something else is busy calling waitpid.  Don't allow two
+@@ -2051,8 +2112,26 @@
+             return (pid, sts)
+ 
+ 
++        def _start_deferred(self):
++            """Start a child that was waiting for its stdin to close."""
++            deferred, self._deferred = self._deferred, False
++            if not deferred:
++                return
++            try:
++                self._execute_child(*deferred)
++            except:
++                if not self._closed_child_pipe_fds:
++                    self._close_pipe_fds(*deferred[10:16])
++                raise
++
+         def _wait(self, timeout):
+             """Internal implementation of wait() on POSIX."""
++            if self._deferred:
++                # Its input is complete once nothing else can be written.
++                try:
++                    self.stdin.close()
++                finally:
++                    self._start_deferred()
+             if self.returncode is not None:
+                 return self.returncode
+ 
+@@ -2234,6 +2313,14 @@
+             # using Popen methods: returncode is still None is this case.
+             # Calling Popen.poll() will set returncode to a default value,
+             # since waitpid() fails with ProcessLookupError.
++            if self._deferred:
++                # The child has not started: it is waiting for its input.
++                if sig in _SIGNALS_IGNORED_BY_DEFAULT:
++                    return
++                deferred, self._deferred = self._deferred, False
++                self._close_pipe_fds(*deferred[10:16])
++                self.returncode = -sig
++                return
+             self.poll()
+             if self.returncode is not None:
+                 # Skip signalling a process that we know has already died.
+--- a/Modules/posixmodule.c
++++ b/Modules/posixmodule.c
+@@ -7164,7 +7164,7 @@
+ #endif
+ 
+     if (scheduler && scheduler != Py_None) {
+-#ifdef POSIX_SPAWN_SETSCHEDULER
++#if defined(POSIX_SPAWN_SETSCHEDULER) && !defined(__wasi__)
+         PyObject *py_schedpolicy;
+         PyObject *schedparam_obj;
+         struct sched_param schedparam;
+--- a/Modules/_posixsubprocess.c
++++ b/Modules/_posixsubprocess.c
+@@ -33,6 +33,10 @@
+ 
+ #include "posixmodule.h"
+ 
++#ifndef HAVE_FORK
++#  include <spawn.h>              // posix_spawn()
++#endif
++
+ #ifdef _Py_MEMORY_SANITIZER
+ # include <sanitizer/msan_interface.h>
+ #endif
+@@ -100,6 +104,7 @@
+ 
+ #include "clinic/_posixsubprocess.c.h"
+ 
++#ifdef HAVE_FORK
+ /* Convert ASCII to a positive int, no libc call. no overflow. -1 on error. */
+ static int
+ _pos_int_from_ascii(const char *name)
+@@ -113,6 +118,7 @@
+         return -1;  /* Non digit found, not a number. */
+     return num;
+ }
++#endif
+ 
+ 
+ #if defined(__FreeBSD__) || defined(__DragonFly__)
+@@ -299,6 +305,7 @@
+ }
+ 
+ 
++#ifdef HAVE_FORK
+ /* This function must be async-signal-safe as it is called from child_exec()
+  * after fork() or vfork().
+  */
+@@ -958,6 +965,234 @@
+     _exit(255);
+     return 0;  /* Dead code to avoid a potential compiler warning. */
+ }
++#else  /* !HAVE_FORK */
++
++/* Without fork(), the child starts with posix_spawn(). Everything child_exec()
++ * does between fork and exec becomes a spawn file action, a check in the
++ * parent, or a descriptor flag the parent sets around the spawn. On Chronolog's
++ * wasi-proc-v3 (libchronolog-posix) the child runs to completion inside
++ * posix_spawn(), which is why stdin pipes are filled before the spawn
++ * (Lib/subprocess.py, _CHILD_RUNS_IN_SPAWN).
++ *
++ * An exec failure is written to errpipe_write in child_exec()'s format, so
++ * subprocess raises the same exception. There is then no child, and the pid
++ * returned is the caller's own: waitpid() of it fails with ECHILD, as for a
++ * child already reaped. */
++
++#ifdef __wasi__
++#  include <wasi/api.h>
++#endif
++
++/* Report errno in child_exec()'s format; err_msg as there. */
++static void
++spawn_report(int errpipe_write, int saved_errno, const char *err_msg)
++{
++    char hex_errno[sizeof(saved_errno)*2+1];
++    char *cur = hex_errno + sizeof(hex_errno);
++    _Py_write_noraise(errpipe_write, "OSError:", 8);
++    while (saved_errno != 0 && cur != hex_errno) {
++        *--cur = Py_hexdigits[saved_errno % 16];
++        saved_errno /= 16;
++    }
++    _Py_write_noraise(errpipe_write, cur, hex_errno + sizeof(hex_errno) - cur);
++    _Py_write_noraise(errpipe_write, ":", 1);
++    _Py_write_noraise(errpipe_write, err_msg, strlen(err_msg));
++}
++
++/* Is fd an open descriptor the child must not keep? Preopened directories
++ * are the child's file system on WASI, so close_fds keeps them. */
++static int
++spawn_should_close(int fd)
++{
++    if (fcntl(fd, F_GETFD) == -1) {
++        return 0;
++    }
++#ifdef __wasi__
++    __wasi_prestat_t prestat;
++    if (__wasi_fd_prestat_get(fd, &prestat) == 0) {
++        return 0;
++    }
++#endif
++    return 1;
++}
++
++/* Clear FD_CLOEXEC on fd for the spawn; returns the flags to restore, or -1. */
++static int
++spawn_inherit(int fd)
++{
++    int flags = fcntl(fd, F_GETFD);
++    if (flags == -1 || !(flags & FD_CLOEXEC)) {
++        return -1;
++    }
++    (void)fcntl(fd, F_SETFD, flags & ~FD_CLOEXEC);
++    return flags;
++}
++
++Py_NO_INLINE static pid_t
++do_fork_exec(char *const exec_array[],
++             char *const argv[],
++             char *const envp[],
++             const char *cwd,
++             int p2cread, int p2cwrite,
++             int c2pread, int c2pwrite,
++             int errread, int errwrite,
++             int errpipe_read, int errpipe_write,
++             int close_fds, int restore_signals,
++             int call_setsid, pid_t pgid_to_set,
++             gid_t gid,
++             Py_ssize_t extra_group_size, const gid_t *extra_groups,
++             uid_t uid, int child_umask,
++             const void *child_sigmask,
++             int *fds_to_keep, Py_ssize_t fds_to_keep_len,
++             PyObject *preexec_fn,
++             PyObject *preexec_fn_args_tuple)
++{
++    posix_spawn_file_actions_t actions;
++    pid_t pid = -1;
++    int rc = 0, saved_errno = 0, max_fd, i;
++    int stdio[3] = {p2cread, c2pwrite, errwrite};
++    int restore[3] = {-1, -1, -1};
++    int moved[2] = {-1, -1};
++    int *keep_flags = NULL;
++    struct stat st;
++
++    /* A chdir failure is the child's, before exec: find it here. */
++    if (cwd != NULL) {
++        if (stat(cwd, &st) == -1) {
++            spawn_report(errpipe_write, errno, "noexec:chdir");
++            return getpid();
++        }
++        if (!S_ISDIR(st.st_mode)) {
++            spawn_report(errpipe_write, ENOTDIR, "noexec:chdir");
++            return getpid();
++        }
++    }
++
++    /* Keep the child's stdout and stderr sources from being overwritten by
++       an earlier dup2 (#12607), as child_exec() does. */
++    if (c2pwrite == 0) {
++        if ((moved[0] = fcntl(c2pwrite, F_DUPFD_CLOEXEC, 3)) == -1) {
++            return -1;
++        }
++        stdio[1] = moved[0];
++    }
++    if (errwrite == 0 || errwrite == 1) {
++        if ((moved[1] = fcntl(errwrite, F_DUPFD_CLOEXEC, 3)) == -1) {
++            saved_errno = errno;
++            goto done;
++        }
++        stdio[2] = moved[1];
++    }
++
++    if ((rc = posix_spawn_file_actions_init(&actions)) != 0) {
++        saved_errno = rc;
++        goto done;
++    }
++    /* The parent's pipe ends. */
++    if (p2cwrite != -1 && !rc)
++        rc = posix_spawn_file_actions_addclose(&actions, p2cwrite);
++    if (c2pread != -1 && !rc)
++        rc = posix_spawn_file_actions_addclose(&actions, c2pread);
++    if (errread != -1 && !rc)
++        rc = posix_spawn_file_actions_addclose(&actions, errread);
++    if (errpipe_read != -1 && !rc)
++        rc = posix_spawn_file_actions_addclose(&actions, errpipe_read);
++    for (i = 0; i < 3 && !rc; i++) {
++        if (stdio[i] == i) {
++            /* dup2() would be a no-op that leaves FD_CLOEXEC set. */
++            restore[i] = spawn_inherit(i);
++        }
++        else if (stdio[i] != -1) {
++            rc = posix_spawn_file_actions_adddup2(&actions, stdio[i], i);
++        }
++    }
++    if (cwd != NULL && !rc)
++        rc = posix_spawn_file_actions_addchdir_np(&actions, cwd);
++    if (fds_to_keep_len > 0 && !rc) {
++        keep_flags = PyMem_RawMalloc(fds_to_keep_len * sizeof(int));
++        if (keep_flags == NULL) {
++            rc = ENOMEM;
++        }
++        for (Py_ssize_t k = 0; k < fds_to_keep_len && !rc; k++) {
++            keep_flags[k] = fds_to_keep[k] == errpipe_write ? -1 : spawn_inherit(fds_to_keep[k]);
++        }
++    }
++    if (close_fds && !rc) {
++        max_fd = (int)sysconf(_SC_OPEN_MAX);
++        if (max_fd <= 0 || max_fd > 4096) {
++            max_fd = 1024;
++        }
++        for (i = 3; i < max_fd && !rc; i++) {
++            if (_is_fd_in_sorted_fd_sequence(i, fds_to_keep, fds_to_keep_len)
++                || i == stdio[0] || i == stdio[1] || i == stdio[2]
++                || !spawn_should_close(i)) {
++                continue;
++            }
++            rc = posix_spawn_file_actions_addclose(&actions, i);
++        }
++    }
++    if (rc) {
++        saved_errno = rc;
++    }
++    else {
++        /* This loop matches the PATH search of Lib/os.py _execvpe(), as in
++           child_exec(), and reports the first error that is not ENOENT or
++           ENOTDIR. */
++        extern char **environ;
++        rc = ENOENT;
++        if (exec_array[0] == NULL) {
++            saved_errno = ENOENT;
++        }
++        for (i = 0; exec_array[i] != NULL; ++i) {
++            rc = posix_spawn(&pid, exec_array[i], &actions, NULL, argv,
++                             envp ? envp : environ);
++            if (rc == 0) {
++                break;
++            }
++            if (rc != ENOENT && rc != ENOTDIR && saved_errno == 0) {
++                saved_errno = rc;
++            }
++            if (saved_errno == 0 && exec_array[i + 1] == NULL) {
++                saved_errno = rc;
++            }
++        }
++        if (rc == 0) {
++            saved_errno = 0;
++        }
++        else {
++            spawn_report(errpipe_write, saved_errno, "");
++            saved_errno = 0;
++            pid = getpid();
++        }
++    }
++    posix_spawn_file_actions_destroy(&actions);
++
++done:
++    for (i = 0; i < 3; i++) {
++        if (restore[i] != -1) {
++            (void)fcntl(i, F_SETFD, restore[i]);
++        }
++    }
++    if (keep_flags != NULL) {
++        for (Py_ssize_t k = 0; k < fds_to_keep_len; k++) {
++            if (keep_flags[k] != -1) {
++                (void)fcntl(fds_to_keep[k], F_SETFD, keep_flags[k]);
++            }
++        }
++        PyMem_RawFree(keep_flags);
++    }
++    for (i = 0; i < 2; i++) {
++        if (moved[i] != -1) {
++            close(moved[i]);
++        }
++    }
++    if (saved_errno) {
++        errno = saved_errno;
++        return -1;
++    }
++    return pid;
++}
++#endif  /* HAVE_FORK */
+ 
+ /*[clinic input]
+ _posixsubprocess.fork_exec as subprocess_fork_exec
+@@ -1050,6 +1285,29 @@
+         return NULL;
+     }
+ 
++#ifndef HAVE_FORK
++    {
++        const char *unsupported =
++            preexec_fn != Py_None ? "preexec_fn" :
++            call_setsid ? "start_new_session" :
++            pgid_to_set >= 0 ? "process_group" :
++            child_umask >= 0 ? "umask" :
++            gid_object != Py_None ? "group" :
++            extra_groups_packed != Py_None ? "extra_groups" :
++            uid_object != Py_None ? "user" : NULL;
++        (void)need_after_fork;
++        if (unsupported != NULL) {
++            PyObject *exc = Py_BuildValue("(iN)", ENOTSUP, PyUnicode_FromFormat(
++                "%s needs fork(), which this platform does not have", unsupported));
++            if (exc != NULL) {
++                PyErr_SetObject(PyExc_OSError, exc);
++                Py_DECREF(exc);
++            }
++            return NULL;
++        }
++    }
++#endif
++
+     if (close_fds && errpipe_write < 3) {  /* precondition */
+         PyErr_SetString(PyExc_ValueError, "errpipe_write must be >= 3");
+         return NULL;
+@@ -1221,8 +1479,10 @@
+         preexec_fn_args_tuple = PyTuple_New(0);
+         if (!preexec_fn_args_tuple)
+             goto cleanup;
++#ifdef HAVE_FORK
+         PyOS_BeforeFork();
+         need_after_fork = 1;
++#endif
+     }
+ 
+     /* NOTE: When old_sigmask is non-NULL, do_fork_exec() may use vfork(). */
+@@ -1283,8 +1543,10 @@
+     }
+ #endif
+ 
++#ifdef HAVE_FORK
+     if (need_after_fork)
+         PyOS_AfterFork_Parent();
++#endif
+ 
+ cleanup:
+     if (c_fds_to_keep != NULL) {

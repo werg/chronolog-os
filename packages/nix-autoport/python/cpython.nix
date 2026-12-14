@@ -13,17 +13,26 @@
 #                                            for cross builds of extension modules
 #   lib/pkgconfig/python-3.13.pc             likewise
 #   bin/python3.wasm                         the interpreter with no extension modules
-{ native, sdk, zlib, python ? native.python313 }:
+#
+# Processes come from libchronolog-posix (`posix`, packages/wasi-posix built with this SDK): its
+# headers go ahead of wasi-libc's and the library into LIBS, so pipe, posix_spawn, waitpid, kill
+# and sigaction are found, and patches/cpython-processes.patch builds _posixsubprocess (on
+# posix_spawn), fcntl and termios. sysconfig keeps both flags, so extension modules see the same
+# headers.
+{ native, sdk, zlib, posix, python ? native.python313 }:
 let
   dropLib = [ "test" "idlelib" "tkinter" "turtledemo" "ensurepip" "turtle.py" "__phello__" "venv/scripts/nt" ];
 in native.stdenv.mkDerivation {
   pname = "chronolog-cpython-wasi";
   inherit (python) version src;
+  patches = [ ./patches/cpython-processes.patch ];
   dontFixup = true;
   enableParallelBuilding = true;
   configurePhase = ''
     runHook preConfigure
-    export CONFIG_SITE=$PWD/Tools/wasm/config.site-wasm32-wasi
+    # config.site says WASI has no pipe(); libchronolog-posix gives it.
+    echo ac_cv_func_pipe=yes > $TMPDIR/config.site-posix
+    export CONFIG_SITE="$PWD/Tools/wasm/config.site-wasm32-wasi $TMPDIR/config.site-posix"
     ./configure \
       --host=wasm32-wasip1 --build=${native.stdenv.buildPlatform.config} \
       --with-build-python=${python}/bin/python3.13 \
@@ -32,6 +41,7 @@ in native.stdenv.mkDerivation {
       CC="${sdk}/bin/clang" CPP="${sdk}/bin/clang-cpp" CXX="${sdk}/bin/clang++" \
       AR="${sdk}/bin/llvm-ar" RANLIB="${sdk}/bin/llvm-ranlib" READELF=true \
       CFLAGS="-O2 -g0 -ffile-prefix-map=$PWD=/src" \
+      CPPFLAGS="-isystem ${posix}/include" LIBS="-L${posix}/lib -lchronolog-posix" \
       ZLIB_CFLAGS="-I${zlib}/include" ZLIB_LIBS="-L${zlib}/lib -lz"
     runHook postConfigure
   '';

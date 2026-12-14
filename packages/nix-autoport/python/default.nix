@@ -15,7 +15,7 @@ let
   lib = native.lib;
   sdk = import ./wasi-sdk.nix { pkgs = native; };
   tools = import ./toolchain.nix { inherit native sdk; };
-  cpython = import ./cpython.nix { inherit native sdk; inherit (tools) zlib; };
+  cpython = import ./cpython.nix { inherit native sdk; inherit (tools) zlib posix; };
   # The build-platform interpreter that runs PEP 517 backends; the same 3.13 as the target, so
   # Cython and bytecode match it.
   buildPython = native.python313.withPackages (ps: with ps; [
@@ -45,7 +45,7 @@ let
     '';
 in {
   inherit sdk cpython buildPython mkImage;
-  inherit (tools) toolchain zlib;
+  inherit (tools) toolchain zlib posix;
   ext = exts;
   image = {
     base = mkImage { name = "base"; exts = [ ]; };
