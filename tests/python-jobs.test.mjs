@@ -17,6 +17,10 @@ import { IPYTHON_LIBS, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { buildJobProgram, pythonJobs } from '../scripts/build-job-programs.mjs'
+import { buildPythonImage } from '../scripts/build-python-image.mjs'
+import { pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { openJobOs, plain } from './job-helpers.mjs'
 
 const archivePath = process.env.CPYTHON_WASI_ZIP
@@ -61,6 +65,25 @@ async function pythonOs(t, { fuel = REPL_FUEL } = {}) {
     }
   })
 }
+
+test('the pinned release fills the image slot reproducibly, and python3 runs from it with the Chronolog modules', gate, async () => {
+  const archive = await readFile(archivePath)
+  const { index, files } = await buildPythonImage({ archive, libraryNames: [] })
+  assert.deepEqual((await buildPythonImage({ archive, libraryNames: [] })).index, index, 'a rebuild gives the same files')
+  assert.equal(index.python.source.kind, 'cpython-wasi-release')
+  assert.equal(index.python.source.sha256, CPYTHON_WASI.sha256)
+  assert.ok(index.python.files['lib/python3.13/__pycache__/os.cpython-313.pyc'], 'the standard library is precompiled')
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 128 * 1024 * 1024 })
+  const packages = await pythonImagePackages(cas, { index, readFile: async path => files.has(path) ? new Uint8Array(Buffer.from(files.get(path))) : null })
+  const result = await executeWasiProcV3({
+    cas, partition: 'public', context: {},
+    inputs: { args: ['py', '-c', 'import sys, chronolog_kernel, chronolog_ipython; print(sys.prefix, sys.version_info[:3], sys.flags.utf8_mode)'] },
+    descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.py, packages,
+      maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 1_000_000_000 },
+  })
+  assert.equal(result.output.exitCode, 0, JSON.stringify(result.output))
+  assert.equal(result.output.stdout, '/pkg/python3 (3, 13, 17) 1\n')
+})
 
 test('python is a CPython REPL whose state survives a fork at its prompt, and the branches diverge', gate, async t => {
   const g = await pythonOs(t)

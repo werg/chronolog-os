@@ -87,14 +87,18 @@ with zipfile.ZipFile(out, "w") as dest:
 sys.stdout.buffer.write(out.getvalue())
 `
 
-export async function putPythonLibrary(cas, name, spec, fetchFn, precompile) {
-  const [{ extractZipEntries, importLibraryTreeToCas }, { download }] = await Promise.all([
+/**
+ * The files of a pinned library as it is mounted at /pkg/<name>/lib: the wheel's (or the pinned
+ * source's) files, checked against the pinned digest, and with `precompile` their bytecode.
+ */
+export async function pythonLibraryFiles(name, spec, fetchFn, precompile) {
+  const [{ extractZipEntries }, { download }] = await Promise.all([
     import('./env.mjs'),
     import('./imports.mjs'),
   ])
   const pin = pins.find(x => x.name === name && spec === 'python-lib:' + x.version)
   if (!pin) throw new Error('PYTHON_LIBRARY_UNKNOWN:' + name)
-  const { version, url, sha256 } = pin
+  const { url, sha256 } = pin
   const bytes = await download(url, fetchFn)
   if (createHash('sha256').update(bytes).digest('hex') !== sha256) throw new Error('PYTHON_LIBRARY_HASH:' + name)
   const files = pin.source ? await pureSource(bytes, pin) : extractZipEntries(bytes)
@@ -124,6 +128,13 @@ export async function putPythonLibrary(cas, name, spec, fetchFn, precompile) {
     delete pyc.compiler
     Object.assign(files, pyc)
   }
+  return { pin, files, paths, compiler }
+}
+
+export async function putPythonLibrary(cas, name, spec, fetchFn, precompile) {
+  const { importLibraryTreeToCas } = await import('./env.mjs')
+  const { pin, files, paths, compiler } = await pythonLibraryFiles(name, spec, fetchFn, precompile)
+  const { version, url, sha256 } = pin
   const processed = pin.source || precompile || name === 'sympy'
   const { ref, wasmExtensions } = processed && !paths.length
     ? await importLibraryTreeToCas(cas, { name, version, files })

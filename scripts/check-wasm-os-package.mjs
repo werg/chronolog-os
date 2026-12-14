@@ -54,10 +54,12 @@ function checkArtifactSources() {
   }
 }
 
-// The preinstalled image: every converted package's files, and the job builds jobs.json lists.
+// The preinstalled image: every converted package's files, the Python image (python.json lists
+// its files under artifacts/), and the job builds jobs.json lists.
 const imageRoot = join(root, 'packages/nix-autoport')
 function imageFiles() {
-  const files = ['package.json', 'preinstalled.json', ...readdirSync(join(imageRoot, 'artifacts'), { recursive: true, withFileTypes: true })
+  JSON.parse(readFileSync(join(imageRoot, 'python.json'), 'utf8'))
+  const files = ['package.json', 'preinstalled.json', 'python.json', ...readdirSync(join(imageRoot, 'artifacts'), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name).slice(imageRoot.length + 1))]
   const jobs = JSON.parse(readFileSync(join(imageRoot, 'jobs.json'), 'utf8'))
   files.push('jobs.json')
@@ -123,7 +125,10 @@ function checkPackages() {
       const pkgs = await preinstalledPackages(cas)
       for (const command of ['nano', 'sqlite3', 'bc', 'sed', 'xz']) assert.match(pkgs[command] ?? '', /^cas:sha256-/u, command)
       for (const command of ['less', 'lua', 'gawk', 'diff']) assert.match((await preinstalledPackages(cas, { exceptions: 'wasm-eh-v1' }))[command] ?? '', /^cas:sha256-/u, command)
-      for (const command of ['nano', 'sqlite3']) assert.match((await preinstalledJobs(cas))[command] ?? '', /^cas:sha256-/u, command)
+      for (const command of ['python3', 'python', 'py', 'ipython', 'traitlets']) assert.match(pkgs[command] ?? '', /^cas:sha256-/u, command)
+      const jobs = await preinstalledJobs(cas)
+      for (const command of ['nano', 'sqlite3']) assert.match(jobs[command] ?? '', /^cas:sha256-/u, command)
+      for (const command of ['python3', 'python', 'ipython']) assert.match(jobs[command]?.descriptor ?? '', /^cas:sha256-/u, command)
     `)
     smoke(imports + `
       for (const tool of ${JSON.stringify(tools)}) assert.ok(WebAssembly.validate(readStarterPackageBytes(tool)), tool)

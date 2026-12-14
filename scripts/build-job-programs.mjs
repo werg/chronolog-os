@@ -75,13 +75,13 @@ export function pythonJobs(file, source) {
   }
 }
 
-/** The interpreter the image ships at /pkg/python3, else the pinned release (CPYTHON_WASI_ZIP). */
-async function pythonInterpreter() {
+/** The interpreter the image ships at /pkg/python3 (scripts/build-python-image.mjs puts it there). */
+function pythonInterpreter() {
   const shipped = join(root, 'artifacts', 'python3', 'bin', 'python3.wasm')
-  if (existsSync(shipped)) return readFileSync(shipped)
-  if (!process.env.CPYTHON_WASI_ZIP) throw new Error('JOBS_PYTHON_SOURCE_MISSING: set CPYTHON_WASI_ZIP to the pinned CPython WASI release archive')
-  const { cpythonWasm } = await import('../packages/wasm-os/src/cpython.mjs')
-  return cpythonWasm(readFileSync(process.env.CPYTHON_WASI_ZIP))
+  if (!existsSync(shipped)) throw new Error('JOBS_PYTHON_IMAGE_MISSING: run scripts/build-python-image.mjs first')
+  // A job cannot run an exception-handling module (see above); such an interpreter runs one-shot only.
+  if (JSON.parse(readFileSync(join(root, 'python.json'), 'utf8')).python.exceptions) throw new Error('JOBS_PYTHON_EXCEPTIONS')
+  return readFileSync(shipped)
 }
 
 async function main() {
@@ -108,7 +108,7 @@ async function main() {
     }
   }
   {
-    const bytes = await pythonInterpreter()
+    const bytes = pythonInterpreter()
     const file = 'jobs/cpython-python3.continuation.wasm'
     const started = Date.now()
     const { bytes: wasm, ...manifest } = await buildJobProgram(new Uint8Array(bytes))

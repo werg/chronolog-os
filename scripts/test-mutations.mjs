@@ -362,14 +362,22 @@ const sites = [
     ['        const interrupt = () => mod.local.set(result, mod.i32.const(EINTR))\n', '        const interrupt = () => mod.nop()\n',
       'Ctrl-C runs the handler and interrupts the read'],
   ]],
+  ['tests/python-os-image.test.mjs', 'an interpreter image fills the slot as it is, with the Chronolog modules added and raise exported', 'scripts/build-python-image.mjs', [
+    ["  if (!WebAssembly.Module.exports(new WebAssembly.Module(out)).some(e => e.name === 'raise' && e.kind === 'function')) {", '  if (false) {',
+      'an interpreter Ctrl-C cannot reach is refused'],
+  ]],
+  ['tests/python-os-image.test.mjs', 'the index mounts one interpreter as python3, python and py and each library at its name', 'packages/wasm-os/src/preinstalled.mjs', [
+    ["  if (python.exceptions === 'wasm-eh-v1' && exceptions !== 'wasm-eh-v1') return map", '  if (false) return map',
+      'an interpreter that needs the exception profile is left out of an OS without it'],
+  ]],
 ]
 
 await verifyMutations({
-  inputs: ['experiments/linux-reentry', 'packages/wasm-os/src', 'scripts/build-job-programs.mjs',
+  inputs: ['experiments/linux-reentry', 'packages/wasm-os/src', 'scripts/build-job-programs.mjs', 'scripts/build-python-image.mjs',
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 147,
+  expected: 149,
 })
