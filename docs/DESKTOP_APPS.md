@@ -96,6 +96,8 @@ The light and dark switch in **Settings** follows system appearance until you ch
 
 Every Desktop has the commands converted from nixpkgs under `/pkg`, among them `nano`, `less`, `lua`, `sqlite3`, `bc`, `gawk`, `sed`, `diff` and `xz`. Programs that use the terminal run in it as foreground jobs. Type `nano notes.txt` or `sqlite3`: the program takes over the window, your keys go to it, and the prompt returns with its exit status when it ends. **Back to shell** leaves it running, and `fg` returns to it. In a shared terminal everyone sees the same screen, every batch of keys is one operation of the shared process, and the process window's history can rewind it or fork it while it waits for input. `less`, `lua` and `gawk` use Wasm exceptions, which processes cannot suspend yet, so they run as ordinary commands: they read a finite input. `python` runs a script or `-c` code as an ordinary command until the resident CPython process lands.
 
+`sudo <command>` asks the people present to let you run one command as root. On the Desktop only members (people the page owner let in) may ask or vote, and a request needs at least two yes votes, yours included. Guests, signed in or not, get `sudo:voter_not_allowed`. Anyone can open the public demo without an account, so one person with many tabs could otherwise vote root through alone.
+
 ### Notebook
 
 **Notebook** opens a Jupyter-style notebook whose cells run in a CPython kernel process of the Desktop. The notebook document is shared like any window. Each run is a signed operation of the kernel process, so a peer shows the recorded outputs without running the cell again.

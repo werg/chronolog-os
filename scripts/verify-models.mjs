@@ -47,13 +47,17 @@ const models = {
     states: 160,
     mutations: [
       ['SameSignedFact', 'phase = "staged" /\\ source = "sameFact"', 'phase = "staged"'],
-      ['WritersNotAnyone', '(action # "signalWriters" \\/ author # "guest")', 'TRUE'],
+      ['WritersNotAnyone', '(action # "signalWriters" \\/ ~IsGuest(author))', 'TRUE'],
       ['QuorumApproval', "IF yes' >= Quorum THEN", "IF yes' >= 1 THEN"],
       ['NoLateBallot', '/\\ status = "voting" /\\ clock = "open"', '/\\ status = "voting"'],
       ['RootOnlyApproved', '/\\ status = "approved" /\\ executions < 1', '/\\ executions < 1'],
       ['SingleRoot', 'executions < 1', 'executions < 2'],
       ['RootByRequester', '/\\ actor = "requester" /\\ matches', '/\\ matches'],
       ['RootByRequester', '/\\ actor = "requester" /\\ matches', '/\\ actor = "requester"'],
+      ['EligibleBallots', '/\\ (action # "sudo" \\/ Eligible("requester"))', ''],
+      ['EligibleBallots', '{w \\in Voters \\ voted : Eligible(w)}', 'Voters \\ voted'],
+      ['EligibleBallots', '[] policy = "signed-in" -> Kind(v) # "anonymous"', '[] policy = "signed-in" -> TRUE'],
+      ['EligibleBallots', '[] OTHER -> Kind(v) = "member"', '[] OTHER -> Kind(v) # "anonymous"'],
     ],
   },
   ProcessWakeup: {

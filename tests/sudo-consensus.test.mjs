@@ -33,10 +33,10 @@ const accounts = { ann: { user: 'ann', uid: 1001 }, bob: { user: 'bob', uid: 100
 const argv = ['chronolog', 'pkg', 'install', 'hello', `cas:sha256-${'1'.repeat(64)}`]
 
 // A unit harness: `os` is the OS topic state the sudo reducer reads in the same fact.
-function harness({ minQuorum } = {}) {
+function harness({ minQuorum, voters } = {}) {
   let state = null
   let os = { accounts }
-  const config = { accountsTopic: 'os/dev', ...(minQuorum ? { minQuorum } : {}) }
+  const config = { accountsTopic: 'os/dev', ...(minQuorum ? { minQuorum } : {}), ...(voters ? { voters } : {}) }
   const ctx = () => ({ config, topic: name => name === 'os/dev' ? os : null })
   const act = (account, action, args, extra = {}) => {
     const tx = { author: 'k'.repeat(64), account, opId: extra.opId ?? `op-${account}-${action}`, operationId: extra.operationId ?? 'o',
@@ -100,6 +100,38 @@ test('a sudo request passes by one vote per account before its deadline, and fai
     'a caller-supplied requester is rejected')
 })
 
+test('an anonymous guest neither asks for root nor votes unless the binding lets anyone, and a members-only vote counts members', () => {
+  // The runtime marks a guest's fact with tx.guest: account null when it carries no sign-in
+  const anon = { tx: { guest: { account: null } } }
+  const signedIn = { tx: { guest: { account: 'github:cat' } } }
+  const ask = (h, account, quorum, extra) => h.act(account, 'request', { argv, cwd: '/mnt', quorum }, extra)
+
+  // Default (signed-in): alone and anonymous, quorum 1 was instant root; now it is refused
+  const h = harness()
+  assert.equal(ask(h, 'dan', 1, anon), 'sudo:voter_not_allowed', 'an anonymous guest cannot ask for root by default')
+  const id = h.request('ann', 3)
+  assert.equal(h.act('dan', 'vote', { id, approve: true }, anon), 'sudo:voter_not_allowed', 'an anonymous ballot does not count by default')
+  assert.equal(h.get(id).yes, 1)
+  assert.equal(h.act('cat', 'vote', { id, approve: true }, signedIn), 'ok')
+  assert.equal(h.act('bob', 'vote', { id, approve: true }), 'ok')
+  assert.equal(h.get(id).status, 'approved')
+
+  // The Desktop's binding: members only, at least two yes votes
+  const desk = harness({ voters: 'members', minQuorum: 2 })
+  assert.equal(ask(desk, 'cat', 2, signedIn), 'sudo:voter_not_allowed', 'a members-only vote refuses a signed-in guest')
+  const own = desk.request('ann', 1)
+  assert.deepEqual([desk.get(own).quorum, desk.get(own).status], [2, 'voting'], 'no member approves their own root alone')
+  assert.equal(desk.act('cat', 'vote', { id: own, approve: true }, signedIn), 'sudo:voter_not_allowed')
+  assert.equal(desk.act('dan', 'vote', { id: own, approve: true }, anon), 'sudo:voter_not_allowed')
+  assert.equal(desk.act('bob', 'vote', { id: own, approve: true }), 'ok')
+  assert.equal(desk.get(own).status, 'approved')
+
+  // Only an explicit opt-in counts anonymous ballots; an unknown policy admits nobody
+  const open = harness({ voters: 'anyone' })
+  assert.equal(ask(open, 'dan', 2, anon), 'ok', 'anyone means anonymous guests too')
+  assert.equal(ask(harness({ voters: 'everyone' }), 'ann', 2), 'sudo:voter_not_allowed', 'an unknown voter policy admits nobody')
+})
+
 test('only the requester executes an approved request, once, with the voted argv, at the end of its root run', () => {
   const h = harness()
   const id = h.request('ann', 2)
@@ -158,7 +190,7 @@ async function openRoom(t) {
   }
   for (const app of [admin, ...Object.values(peers)]) await app.sync()
   // A replica that re-executes every command, and one that trusts bob's signed execution claims.
-  return { admin, ...peers, open: () => open(creator),
+  return { admin, ...peers, open: () => open(creator), stranger: () => open(createLogIdentity()),
     trusting: () => open(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([keys.bob]), threshold: 1 }) }
 }
 
@@ -229,6 +261,24 @@ test('a passed vote lets its requester run the voted command as root once, which
     assert.deepEqual(await replica.query('sudo', null), await admin.query('sudo', null))
     assert.deepEqual(await replica.query('os/dev', null), await bob.query('os/dev', null))
     assert.deepEqual(await replica.query('os/dev', { query: 'result', operationId: 'root-run' }), ran)
+  }
+})
+
+test('where anyone may write, an anonymous guest cannot ask for root on any replica; a member can', async t => {
+  const room = await openRoom(t)
+  const { admin, bob } = room
+  await admin.setGuestWrites({ who: 'anyone', topics: null })
+  const anon = await room.stranger()
+  // Its first run gives it an anon-* account, as on the Desktop
+  const ran = await runOnOs(anon, { name: 'dev', cmd: 'whoami' })
+  assert.match(ran.result?.stdout ?? '', /^anon-[a-z]+-[a-z]+\n$/u, ran.code ?? ran.result?.stderr)
+  const ask = (app, cmd) => settle(app, [update('sudo', 'request', { argv: [cmd], cwd: '/mnt', quorum: 1 })])
+  assert.equal(await ask(anon, 'anon-root'), 'sudo:voter_not_allowed', 'an anonymous guest cannot ask for root on the log')
+  assert.equal(await ask(bob, 'member-root'), 'accepted')
+  for (const replica of [admin, anon, await room.trusting(), await room.stranger()]) {
+    await replica.sync()
+    const requests = await replica.query('sudo', { query: 'recent', arguments: {} })
+    assert.deepEqual(requests.map(r => [r.argv[0], r.requestedBy.identity]), [['member-root', 'member']])
   }
 })
 

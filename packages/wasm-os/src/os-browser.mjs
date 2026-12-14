@@ -253,13 +253,16 @@ export async function bindOsTopic(app, topic, { accountsTopic, domain = 'os', im
 
 /**
  * Bind the opt-in mail ledger and sudo vote against the same OS account namespace. `minQuorum`
- * raises every sudo request's quorum to at least that many yes votes. For root runs, bind the OS
- * topic with `sudoTopic` set to the same sudo topic.
+ * raises every sudo request's quorum to at least that many yes votes. `voters` says whose requests
+ * and ballots count: `members`, `signed-in` (the default: members and signed-in guests) or
+ * `anyone` (anonymous guests too, which lets one person vote many times). For root runs, bind the
+ * OS topic with `sudoTopic` set to the same sudo topic.
  */
 export async function bindOsServicesFromBytes(app, {
-  accountsTopic, domain = 'os', mail = 'mail', sudo = 'sudo', minQuorum = 1, servicesSource, accountsSource, stagedTopicSource,
+  accountsTopic, domain = 'os', mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in', servicesSource, accountsSource, stagedTopicSource,
 } = {}) {
   if (!Number.isSafeInteger(minQuorum) || minQuorum < 1 || minQuorum > 64) throw new Error('OS_SUDO_MIN_QUORUM_INVALID')
+  if (!['members', 'signed-in', 'anyone'].includes(voters)) throw new Error('OS_SUDO_VOTERS_INVALID')
   const topics = [['mail', mail], ['sudo', sudo]].filter(([, topic]) => topic !== null)
   if (!topics.length || new Set(topics.map(([, topic]) => topic)).size !== topics.length ||
       app.session.domainOfTopic(accountsTopic) !== domain || topics.some(([, topic]) =>
@@ -273,7 +276,9 @@ export async function bindOsServicesFromBytes(app, {
     exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'],
   }, 'public')
   for (const [exportName, topic] of topics) {
-    const config = exportName === 'sudo' && minQuorum !== 1 ? { accountsTopic, minQuorum } : { accountsTopic }
+    const config = exportName === 'sudo'
+      ? { accountsTopic, ...(minQuorum !== 1 ? { minQuorum } : {}), ...(voters !== 'signed-in' ? { voters } : {}) }
+      : { accountsTopic }
     const bound = await app.session.bindTopic({ domain, topic, module, exportName, imports, config })
     if (!bound.ok) throw new Error(`OS_SERVICE_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
   }

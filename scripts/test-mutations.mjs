@@ -301,6 +301,12 @@ const sites = [
     ["no >= request.quorum ? 'denied'", "false ? 'denied'", 'no votes reaching the quorum deny it'],
     ['const request = tally(opened, requestedBy, true, timeMs)', 'const request = opened', 'quorum is clamped and the requester votes yes'],
   ]],
+  [sudoTest, 'an anonymous guest neither asks for root nor votes unless the binding lets anyone, and a members-only vote counts members', services, [
+    ["  if (!mayVote(requestedBy, ctx)) return fail('sudo', 'voter_not_allowed')\n", '', 'an anonymous guest cannot ask for root by default'],
+    ["  if (!mayVote(voter, ctx)) return fail('sudo', 'voter_not_allowed')\n", '', 'an anonymous ballot does not count by default'],
+    ["const policy = ctx.config?.voters ?? 'signed-in'", "const policy = ctx.config?.voters ?? 'anyone'", 'an anonymous guest cannot ask for root by default'],
+    ["{ members: ['member'], 'signed-in'", "{ members: ['member', 'signed-in'], 'signed-in'", 'a members-only vote refuses a signed-in guest'],
+  ]],
   [sudoTest, 'only the requester executes an approved request, once, with the voted argv, at the end of its root run', services, [
     ["row.user !== 'root'", 'false', 'the run must have been granted root'],
     ['tx.updateIndex !== updates.length - 1 || ', '', 'execute is the last update of the fact'],
