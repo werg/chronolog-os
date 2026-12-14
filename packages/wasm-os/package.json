@@ -54,6 +54,7 @@
     "./drive-read": "./src/drive-read.mjs",
     "./cpython": "./src/cpython.mjs",
     "./notebook-kernel": "./src/notebook-kernel.mjs",
+    "./notebook-outputs": "./src/notebook-outputs.mjs",
     "./jobs": "./src/jobs.mjs",
     "./friendly-errors": "./src/friendly-errors.mjs"
   },

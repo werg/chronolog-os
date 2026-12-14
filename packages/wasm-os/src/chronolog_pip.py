@@ -35,6 +35,18 @@ DEFAULTS = {
 }
 _skipped = {}
 _wheelhouse = None
+# Who hears about each request: a notebook kernel shows them while the cell runs. Called with
+# {'event': 'fetch', 'url'} before the request (the process may then wait for the owner) and
+# {'event': 'fetched', 'url', 'status', 'bytes'} once the receipt answered it.
+reporter = None
+
+
+def report(**event):
+    if reporter is not None:
+        try:
+            reporter(event)
+        except Exception:
+            pass
 
 
 def patch(name, module):
@@ -134,10 +146,13 @@ def _patch_session(module):
             import chronolog
             if request.body is not None:
                 raise InstallationError('pip sends no request bodies here (%s %s)' % (request.method, request.url))
+            report(event='fetch', url=request.url)
             try:
                 answer = chronolog.http(request.url, request.method)
             except chronolog.ChronologError as error:
+                report(event='failed', url=request.url, error=error.args[0])
                 raise InstallationError(_explain(error.args[0], request.url)) from None
+            report(event='fetched', url=request.url, status=answer.status, bytes=len(answer.content))
             if len(answer.content) > MAX_RESPONSE_BYTES:
                 raise InstallationError(_explain('http:too_large', request.url))
             response = Response()

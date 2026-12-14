@@ -103,7 +103,7 @@ export function kernelReply(proc, requestId, { cellFuel = KERNEL_BUDGET.cellFuel
     throw refusal('exited', `${which} ended the kernel process (exit code ${proc.exitCode ?? 'unknown'}). The kernel keeps its state from before the cell.`)
   if (!waitingForInput(proc))
     throw refusal('budget', `${which} did not finish within its budget of ${cellFuel.toLocaleString('en-US')} fuel. The kernel keeps its state from before the cell.`)
-  const frame = parseKernelFrames(proc.stdoutDelta).findLast(item => item.id === requestId)
+  const frame = parseKernelFrames(proc.stdoutDelta).findLast(item => item.id === requestId && item.type !== 'progress')
   if (!frame) throw refusal('no_reply', 'The kernel did not answer. Its stdout may be full; restart the kernel.')
   if (frame.type === 'refused') throw refusal('kernel_refused', String(frame.message ?? 'The kernel refused the request.'))
   if (frame.type !== 'execute_reply' || !['ok', 'error'].includes(frame.status) ||
@@ -137,6 +137,57 @@ export function kernelOutputs(proc) {
     cells[frame.cell] = run
   }
   return { cells, runs }
+}
+
+/**
+ * What a running cell has reported so far: pip's requests (`fetch`, then `fetched` with the
+ * response's status and bytes, or `failed`), from the kernel's own progress frames in the
+ * process output. A cell that waits for its owner's HTTP receipt has written the request it
+ * waits on.
+ */
+export function kernelProgress(proc, requestId) {
+  if (!record(proc)) return []
+  return parseKernelFrames(proc.stdout ?? proc.stdoutDelta).filter(frame => frame.type === 'progress' && frame.id === requestId &&
+    ['fetch', 'fetched', 'failed'].includes(frame.event) && typeof frame.url === 'string')
+    .map(({ event, url, status, bytes, error }) => ({ event, url,
+      ...(Number.isSafeInteger(status) && { status }), ...(Number.isSafeInteger(bytes) && bytes >= 0 && { bytes }),
+      ...(typeof error === 'string' && { error }) }))
+}
+
+/** A summary of a cell's fetches: the files it downloaded and their bytes, in order. */
+export function summarizeProgress(events) {
+  const fetched = events.filter(event => event.event === 'fetched')
+  const name = url => decodeURIComponent(String(url).split(/[?#]/u)[0].split('/').filter(Boolean).at(-1) ?? url)
+  return {
+    requests: events.filter(event => event.event === 'fetch').length,
+    wheels: fetched.filter(event => /\.whl$/u.test(name(event.url))).map(event => ({ file: name(event.url), bytes: event.bytes ?? 0 })),
+    bytes: fetched.reduce((sum, event) => sum + (event.bytes ?? 0), 0),
+    waiting: events.at(-1)?.event === 'fetch' ? name(events.at(-1).url) : null,
+    failed: events.filter(event => event.event === 'failed').map(event => ({ file: name(event.url), error: event.error ?? '' })),
+  }
+}
+
+/**
+ * The kernel as it was at `atMs`: the last retained step at or before that time that ended
+ * between cells (the last frame it wrote is a reply or the ready frame), as a state a fork can name. Null
+ * when the process kept no such step that early. Returns `{ pid, incarnation, step,
+ * checkpointRoot, timeMs }`.
+ */
+export function kernelPointAt(proc, atMs, pid = proc?.pid) {
+  if (!record(proc) || !Array.isArray(proc.stepHistory) || !Number.isFinite(atMs)) return null
+  let point = null
+  for (const entry of proc.stepHistory) {
+    if (!record(entry) || !Number.isSafeInteger(entry.step) || !Number.isFinite(entry.timeMs) || entry.timeMs > atMs) continue
+    if (!CHECKPOINT.test(entry.checkpointRoot ?? '')) continue
+    // A step's output is the process output so far: it ended between cells when the last thing
+    // the kernel wrote is a reply (or its ready frame), not a request it waits on.
+    const last = parseKernelFrames(entry.stdout).at(-1)
+    const between = last?.type === 'ready' || last?.type === 'execute_reply' || last?.type === 'refused'
+    if (between && (!point || entry.step > point.step)) {
+      point = { pid, incarnation: proc.incarnation ?? null, step: entry.step, checkpointRoot: entry.checkpointRoot, timeMs: entry.timeMs }
+    }
+  }
+  return point
 }
 
 /**
@@ -260,7 +311,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
    * code kernel:stale when the kernel moved on and the user has not chosen.
    * Aborting `signal` (Interrupt) before the run is signed abandons it.
    */
-  async function execute({ named = null, cell, source, intent = 'run', requestId = newId(), signal = null }) {
+  async function execute({ named = null, cell, source, intent = 'run', requestId = newId(), signal = null, onProgress = null }) {
     const line = encodeKernelRequest({ id: requestId, cell, source })
     const head = named?.pid ? await transport.get(named.pid) : null
     const live = head && head.status !== 'exited' && head.status !== 'killed' ? kernelBasis(head, named.pid) : null
@@ -282,11 +333,21 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
     // The committed state answers; a transport that returns its preview gives
     // the same state, since the run executes with the same operation inputs.
     let after = procs?.[basis.pid] ?? await transport.get(basis.pid)
+    // Progress is what the cell itself reported, step by step: the requests it made and the bytes
+    // each receipt brought.
+    let events = []
+    const heard = proc => {
+      const all = kernelProgress(proc, requestId)
+      if (all.length <= events.length) return
+      events = all
+      onProgress?.(summarizeProgress(events))
+    }
+    heard(after)
     if (waitingForHttp(after)) {
       // The cell is committed and waits for the owner's device to release its request; the
       // delivery resumes it, and the reply is in the step that finishes the cell.
       if (typeof transport.settled !== 'function') throw refusal('http', 'This cell waits for an HTTP response, and this notebook cannot wait for one.')
-      after = await transport.settled(basis.pid, { signal })
+      after = await transport.settled(basis.pid, { signal, onStep: heard, fromStep: after?.step ?? null })
       previewed = null
     }
     let reply
@@ -298,6 +359,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
       decision: choice.decision, requeued: !!choice.requeued,
       kernel: { ...kernel, ...kernelBasis(after, basis.pid), window, count: reply.executionCount },
       reply,
+      ...(events.length > 0 && { fetches: summarizeProgress(events) }),
     }
   }
 
@@ -342,7 +404,8 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
       return procs
     },
     /** The process once it no longer waits for an HTTP receipt (the owner's device delivers it). */
-    async settled(pid, { signal = null } = {}) {
+    async settled(pid, { signal = null, onStep = null, fromStep = null } = {}) {
+      let seen = fromStep
       for (;;) {
         const changed = new Promise(resolve => {
           const off = app.onChange(() => { off(); resolve() })
@@ -350,6 +413,7 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
         })
         await app.sync?.()
         const proc = await query(pid)
+        if (proc?.step !== seen) { seen = proc?.step; onStep?.(proc) }
         if (!waitingForHttp(proc)) return proc
         if (signal?.aborted) throw interrupted()
         await changed

@@ -71,11 +71,12 @@ export function installDesktopBridge() {
     },
     // One request to the window's kernel process. The Desktop runs it as an
     // operation of that process and answers with the result or a refusal.
-    // Aborting `signal` (Interrupt) abandons the run unless it is already signed.
-    kernel(request, { signal } = {}) {
+    // Aborting `signal` (Interrupt) abandons the run unless it is already signed. `onProgress`
+    // hears what the running cell reports (pip's downloads) before the result.
+    kernel(request, { signal, onProgress } = {}) {
       const id = 'kernel-' + ++kernelSequence
       return new Promise((resolve, reject) => {
-        kernelCalls.set(id, { resolve, reject })
+        kernelCalls.set(id, { resolve, reject, onProgress })
         signal?.addEventListener('abort', () => send({ type: 'kernel-abort', id }), { once: true })
         try { send({ type: 'kernel', id, request }) } catch (error) {
           kernelCalls.delete(id)
@@ -87,6 +88,10 @@ export function installDesktopBridge() {
   port.onmessage = async ({ data }) => {
     const { id, type, bytes } = data
     if (type === 'appearance') return appearance(data.theme)
+    if (type === 'kernel-progress') {
+      try { kernelCalls.get(id)?.onProgress?.(data.progress) } catch {}
+      return
+    }
     if (type === 'kernel-reply') {
       const call = kernelCalls.get(id)
       kernelCalls.delete(id)
