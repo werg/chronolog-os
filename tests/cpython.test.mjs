@@ -133,7 +133,88 @@ test('pinned Python preset imports libraries and runs pytest on a guest file', {
   assert.match(result.output.stdout, /1 passed/u)
 })
 
-test('direct install and signed release use the same ten Python source digests', async () => {
+// IPython 9 and its pure dependencies, pinned in python-libs.json. Jedi, pexpect and psutil are left out.
+const IPYTHON_LIBS = ['asttokens', 'decorator', 'executing', 'ipython', 'ipython-pygments-lexers',
+  'matplotlib-inline', 'prompt-toolkit', 'pure-eval', 'pygments', 'stack-data', 'traitlets', 'wcwidth']
+const ipythonGate = {
+  timeout: 240000,
+  skip: process.env.CHRONOLOG_PYTHON_LIBS !== '1' && 'set CHRONOLOG_PYTHON_LIBS=1, CHRONOLOG_WHEEL_CACHE and install Python 3.13',
+}
+
+async function lockIPython() {
+  const { ENV_MANIFEST_FORMAT } = await import('../packages/wasm-os/src/env.mjs')
+  const { pythonPackages } = await import('../packages/wasm-os/src/python-libs.mjs')
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 })
+  const fetchFn = async url => {
+    if (url === CPYTHON_WASI.url && file) return new Response(await readFile(file))
+    if (process.env.CHRONOLOG_WHEEL_CACHE) {
+      return new Response(await readFile(process.env.CHRONOLOG_WHEEL_CACHE + '/' + new URL(url).pathname.split('/').at(-1)))
+    }
+    return fetch(url)
+  }
+  const manifest = { format: ENV_MANIFEST_FORMAT, runtime: 'wasm-os', packages: {
+    python3: 'cpython:' + CPYTHON_WASI.version,
+    ...Object.fromEntries(IPYTHON_LIBS.map(name => [name, pythonPackages[name]])),
+  } }
+  const lock = await lockEnv(manifest, { cas, fetchFn, cpython: { precompile: true } })
+  const packages = Object.fromEntries(Object.entries(lock.packages).map(([name, pkg]) => [name, pkg.ref]))
+  return (args, stdin = '', intentId = 'a'.repeat(64)) => executeWasiProcV3({
+    cas, partition: 'public', context: {},
+    inputs: { args, stdin, intentId, timeMs: 1_765_720_000_000, env: { HOME: '/tmp', NO_COLOR: '1' } },
+    descriptor: {
+      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3,
+      packages, maxMemoryBytes: 128 * 1024 * 1024, maxFuel: 12_000_000_000,
+    },
+  })
+}
+
+test('an IPython session keeps state across cells, recovers from an error and stops at exit', ipythonGate, async () => {
+  const run = await lockIPython()
+  const input = [
+    'x = 6*7', 'x', 'for i in range(2):', '    print(i * x)', '', 'len?', '%timeit -n2 -r1 sum(range(10))',
+    '1/0', 'x + 1', 'name = input("who? ")', 'import random; random.random()', 'exit', 'x * 100',
+  ].join('\n') + '\n'
+  const { output } = await run(['python3', '-m', 'chronolog_ipython'], input)
+  assert.equal(output.exitCode, 0, JSON.stringify(output).slice(-2000))
+  const out = output.stdout
+  assert.match(out, /^Python 3\.13\.17\nIPython 9\.19\.1 on Chronolog OS/u)
+  assert.match(out, /In \[2\]: Out\[2\]: 42\n/u, 'the second cell sees the first cell\'s variable')
+  assert.match(out, /\.\.\.: 0\n42\n/u, 'a block runs once its blank line completes it')
+  assert.match(out, /Signature: len\(obj, \/\)/u)
+  assert.match(out, /per loop \(mean ± std\. dev\. of 1 run, 2 loops each\)/u)
+  assert.match(out, /ZeroDivisionError: division by zero/u)
+  assert.match(out, /Out\[\d+\]: 43\n/u, 'state survives a failed cell')
+  assert.match(out, /StdinNotImplementedError: input\(\) cannot wait inside a cell/u)
+  assert.match(out, /Out\[\d+\]: 0\.\d+\n/u)
+  assert.doesNotMatch(out, /4200/u, 'input after exit does not run')
+  const again = await run(['python3', '-m', 'chronolog_ipython'], input)
+  assert.equal(again.output.stdout, out, 'the same operation replays the same session')
+  const other = await run(['python3', '-m', 'chronolog_ipython'], input, 'b'.repeat(64))
+  assert.notEqual(other.output.stdout.match(/Out\[\d+\]: (0\.\d+)/u)[1], out.match(/Out\[\d+\]: (0\.\d+)/u)[1],
+    'randomness comes from the operation')
+})
+
+test('IPython cells return notebook MIME bundles, and the terminal IPython app runs', ipythonGate, async () => {
+  const run = await lockIPython()
+  const code = [
+    'import json, chronolog_ipython as k',
+    'cells = [k.execute("x = 6*7"), k.execute("from IPython.display import HTML, display\\ndisplay(HTML(\\"<b>hi</b>\\"))\\nprint(\\"out\\")\\nx"), k.execute("y = 1/0")]',
+    'print(json.dumps(cells))',
+  ].join('\n')
+  const { output } = await run(['python3', '-c', code])
+  assert.equal(output.exitCode, 0, output.stderr)
+  const [first, second, failed] = JSON.parse(output.stdout)
+  assert.deepEqual(first, { status: 'ok', execution_count: 1, stdout: '', stderr: '', outputs: [] })
+  assert.equal(second.stdout, 'out\n', 'the Out[n] line becomes the execute_result bundle')
+  assert.deepEqual(second.outputs.map(o => [o.type, o.data['text/html'] ?? o.data['text/plain']]),
+    [['display_data', '<b>hi</b>'], ['execute_result', '42']])
+  assert.deepEqual([failed.status, failed.error], ['error', { ename: 'ZeroDivisionError', evalue: 'division by zero' }])
+  const app = await run(['python3', '-m', 'IPython', '--simple-prompt', '--no-banner', '--colors=nocolor'], 'x = 6*7\nx\nexit\n')
+  assert.equal(app.output.exitCode, 0, app.output.stderr)
+  assert.match(app.output.stdout, /Out\[2\]: 42/u)
+})
+
+test('direct install and signed release use the same Python source digests', async () => {
   const { default: pins } = await import('../packages/wasm-os/src/python-libs.json', { with: { type: 'json' } })
   const { default: build } = await import('../packages/core/python-sources.json', { with: { type: 'json' } })
   assert.deepEqual(Object.fromEntries(pins.map(({ name, version, url, sha256 }) => [name, { version, url, sha256 }])), build)
