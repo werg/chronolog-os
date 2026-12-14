@@ -13,6 +13,7 @@ import { canonicalJson } from '@chronolog/peer-session/browser'
 import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.mjs'
 import { submitAuthorTime } from './author-time.mjs'
 import { readDriveRange } from './drive-read.mjs'
+import { base64ToBytes, bytesToBase64 } from './base64.mjs'
 
 export { httpRequestOrigin } from './http-policy.mjs'
 export const HTTP_RECEIPT_FORMAT = 'chronolog-http-response/v2'
@@ -26,17 +27,6 @@ const encoder = new TextEncoder()
 const hex = bytes => Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('')
 export const sha256Hex = async bytes => hex(await crypto.subtle.digest('SHA-256', bytes))
 
-function base64(bytes) {
-  let text = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(text)
-}
-function fromBase64(text) {
-  const raw = atob(text)
-  const out = new Uint8Array(raw.length)
-  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i)
-  return out
-}
 
 /** The digest a receipt binds: SHA-256 of `chronolog/http/request/v2:` and the canonical request. */
 export const httpRequestDigest = request => sha256Hex(encoder.encode('chronolog/http/request/v2:' + canonicalJson(request)))
@@ -200,7 +190,7 @@ export async function releaseHttpRequest(app, request, {
       ...base, approval, via: result.via, fetchedAtMs: now(), status: result.status, sha256: await sha256Hex(result.bytes),
       headers: result.contentType === null ? {} : { 'content-type': result.contentType.slice(0, 256) },
     }
-    if (result.bytes.length <= INLINE_BYTES) receipt.base64 = base64(result.bytes)
+    if (result.bytes.length <= INLINE_BYTES) receipt.base64 = bytesToBase64(result.bytes)
     else {
       const content = await app.content.put(result.bytes, { ...contentOptions, signal })
       receipt.bodyRef = 'cas:sha256-' + (content.hash ?? content.id)
@@ -224,7 +214,7 @@ export async function readHttpBody(app, receipt, { maxBytes = HTTP_LIMITS.respon
   if (ref && (!casRefPattern.test(ref) || ref !== 'cas:sha256-' + (receipt.content?.hash ?? receipt.content?.id))) {
     throw new Error('HTTP_BODY_REF_INVALID')
   }
-  const bytes = ref ? await app.content.get(receipt.content, { maxBytes, signal }) : fromBase64(receipt.base64)
+  const bytes = ref ? await app.content.get(receipt.content, { maxBytes, signal }) : base64ToBytes(receipt.base64)
   if (!bytes || bytes.length > maxBytes || await sha256Hex(bytes) !== receipt.sha256) throw new Error('HTTP_BODY_MISMATCH')
   return bytes
 }

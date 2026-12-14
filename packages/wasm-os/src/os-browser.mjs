@@ -5,6 +5,7 @@
 
 import { DEFAULT_PROGRAM_BUILTINS, notaryPolicy } from '@chronolog/peer-session'
 import { submitAuthorTime } from './author-time.mjs'
+import { base64ToBytes, bytesToBase64 } from './base64.mjs'
 import {
   casRef,
   putBlobDag,
@@ -16,7 +17,7 @@ import {
 } from '@chronolog/peer-session/kernel'
 import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig } from './accounts.mjs'
 
-export { submitAuthorTime }
+export { submitAuthorTime, base64ToBytes }
 
 export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
 
@@ -55,16 +56,6 @@ export function osSettlement(info, overrides = {}) {
   const key = info?.anchorKeyHex
   if (typeof key !== 'string' || !key) return Object.keys(overrides).length ? { ...OWNER_SETTLEMENT, ...overrides } : OWNER_SETTLEMENT
   return notaryPolicy(key, { slackMs: OS_SETTLEMENT_WINDOW_MS, intervalMs: 10_000, ...overrides })
-}
-
-function bytesToBase64(bytes) {
-  if (globalThis.Buffer) return globalThis.Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
-  if (typeof bytes.toBase64 === 'function') return bytes.toBase64()
-  let bin = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  }
-  return globalThis.btoa(bin)
 }
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
@@ -151,15 +142,6 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
     maxFuel,
   })
   return { descriptor, module: topicPkg.ref, imports, shellRef, shellHash }
-}
-
-export function base64ToBytes(b64) {
-  if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(b64)
-  if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(b64, 'base64'))
-  const bin = globalThis.atob(b64)
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
 }
 
 export function base64ToUtf8(b64) {
