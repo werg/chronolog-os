@@ -23,6 +23,7 @@ const emport = 'scripts/desktop-apps/emport/capture.mjs'
 const notebook = 'packages/wasm-os/src/notebook-kernel.mjs'
 const notebookOutputs = 'packages/wasm-os/src/notebook-outputs.mjs'
 const kernelDriver = 'packages/wasm-os/src/chronolog_kernel.py'
+const notebookPreview = 'scripts/desktop-apps/notebook-preview.mjs'
 const timeline = 'packages/wasm-os/src/timeline.mjs'
 // The pinned Chronolog's derivation table, where a trusting replica takes a claim instead of
 // running a derivation. The bundle's chunk name changes with the pin, so find it by its code.
@@ -301,7 +302,18 @@ const sites = [
     ["no >= request.quorum ? 'denied'", "false ? 'denied'", 'no votes reaching the quorum deny it'],
     ['const request = tally(opened, requestedBy, true, timeMs)', 'const request = opened', 'quorum is clamped and the requester votes yes'],
   ]],
+  [sudoTest, 'an anonymous guest neither asks for root nor votes unless the binding lets anyone, and a members-only vote counts members', services, [
+    ["  if (!mayVote(requestedBy, ctx)) return fail('sudo', 'voter_not_allowed')\n", '', 'an anonymous guest cannot ask for root by default'],
+    ["  if (!mayVote(voter, ctx)) return fail('sudo', 'voter_not_allowed')\n", '', 'an anonymous ballot does not count by default'],
+    ["const policy = ctx.config?.voters ?? 'signed-in'", "const policy = ctx.config?.voters ?? 'anyone'", 'an anonymous guest cannot ask for root by default'],
+    ["{ members: ['member'], 'signed-in'", "{ members: ['member', 'signed-in'], 'signed-in'", 'a members-only vote refuses a signed-in guest'],
+  ]],
   [sudoTest, 'only the requester executes an approved request, once, with the voted argv, at the end of its root run', services, [
+  [sudoTest, 'a log bound before the voter rule gets it from upgradeOsServices, keeping its requests; a writer cannot, and a current binding is left alone', osBrowser, [
+    ['if (bound.module === module && bound.exportName', 'if (bound.exportName', 'an old sudo program is bound again'],
+    ['canonicalJson(bound.config ?? null) === canonicalJson(config)) continue', 'true) continue', 'a changed rule alone binds again'],
+    ['    if (bound.module === module && ', '    if (false && bound.module === module && ', 'a current binding is bound again by nobody'],
+  ]],
     ["row.user !== 'root'", 'false', 'the run must have been granted root'],
     ['tx.updateIndex !== updates.length - 1 || ', '', 'execute is the last update of the fact'],
   ]],
@@ -380,8 +392,23 @@ const sites = [
       'a step that waits for a receipt is mid-cell'],
     ["    if (!CHECKPOINT.test(entry.checkpointRoot ?? '')) continue\n", '', 'a step without a checkpoint cannot be forked'],
   ]],
+  ['tests/notebook-polish.test.mjs', 'ending a kernel signs a SIGKILL only when the tree shows it ended, and an ended kernel is left alone', notebook, [
+    ["    return [procUpdate(topic, 'signal', { pid, signal: 'SIGKILL' })]", "    return [procUpdate(topic, 'signal', { pid, signal: 'SIGTERM' })]",
+      'ending a kernel is a SIGKILL'],
+    ["      if (procs[pid]?.status !== 'killed') throw refusal('end', 'The kernel process did not end.')\n", '',
+      'a signal that does not end it is not signed'],
+  ]],
+  ['tests/notebook-polish.test.mjs', 'the save picture is the last cell that ran with its output, or its plot', notebookPreview, [
+    ['item.execution_count > last.execution_count ? item : last', 'item', 'the highest execution count, not the last cell in the page'],
+  ]],
   ['tests/notebook-polish.test.mjs', "the CPython driver reports pip's requests at once, draws open figures and names missing libraries", kernelDriver, [
     ['            pip.reporter = None\n', '            pass\n', 'the reporter belongs to one cell'],
+  ]],
+  ['tests/pip-source-builds.test.mjs', 'nearest refusals: without any one piece, pip installs wheels only and says which piece is missing', 'packages/wasm-os/src/chronolog_pip.py', [
+    ['        if source_builds() is None:\n', '        if True:\n', 'pip builds sdists only when the OS has every piece a build needs'],
+  ]],
+  ['tests/cc-hints.test.mjs', 'nearest refusals: a success with a warning, and an error with no known cause, get no hint', autoport + 'clang/driver.c', [
+    ['    if (rc != 0) hints(diagnostics);\n', '    hints(diagnostics);\n', 'cc hints only after a failed build'],
   ]],
   ['tests/foreground-jobs.test.mjs', 'sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C discards a typed line', osTopic, [
     ['    packages: pkgRefs,\n', '    packages: {},\n', 'exec mounts the packages installed in the OS'],
@@ -437,6 +464,12 @@ const sites = [
     ['!Object.hasOwn(programs, name) || Object.hasOwn(state.packages ?? {}, name)) continue', '!Object.hasOwn(programs, name)) continue',
       'an installed package of the same name gets no extra limits'],
   ]],
+  ['tests/provenance.test.mjs', 'a file written by a command resolves to that command, its author and time, on every replica', osTopic, [
+    ["      if (typeof q.opId === 'string') return state.results.find(r => r.opId === q.opId) ?? null", "      if (typeof q.opId === 'string') return state.results.find(r => r.operationId === q.opId) ?? null",
+      'the fact id finds the same run'],
+    ["      return state.results.filter(r => Array.isArray(r.wrote) && r.wrote.includes(q.path)).reverse()", "      return state.results.filter(r => Array.isArray(r.wrote)).reverse()",
+      "a file's history lists only the runs that wrote it"],
+  ]],
   ['tests/os-upgrade.test.mjs', 'an OS bound with an old image is upgraded in place: old processes keep running, new spawns get the new jobs', 'packages/wasm-os/src/os.mjs', [
     ['derive: { ...tree.config?.derive, descriptors: [...granted, ...missing] } } })', 'derive: { ...tree.config?.derive, descriptors: missing } } })',
       'the process tree keeps the old job build'],
@@ -476,7 +509,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 179,
+  expected: 186,
 })

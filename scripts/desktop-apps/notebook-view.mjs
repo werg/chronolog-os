@@ -201,7 +201,7 @@ function renderCompare(cell, into) {
   } else then.append(outputNodes(compare.outputs ?? []))
   const close = document.createElement('button')
   close.textContent = 'Close comparison'
-  close.onclick = () => { compares.delete(cell.id); render() }
+  close.onclick = () => closeCompare(cell.id)
   into.append(now, then, close)
 }
 
@@ -466,6 +466,18 @@ async function execute(id, intent) {
   return ok
 }
 
+// Closing a comparison ends its kernel fork; comparing again forks anew.
+async function closeCompare(id) {
+  compares.delete(id)
+  render()
+  if (!connection) return
+  try {
+    await connection.kernel({ op: 'end-as-of', cell: id })
+  } catch (error) {
+    note(id, 'The comparison\'s kernel could not be ended: ' + (error?.message ?? error), 'warn')
+  }
+}
+
 // Run the cell against a fork of the kernel as it was AS_OF_MINUTES ago, beside the present one,
 // which it does not touch. The result is shown, not saved.
 async function runAsOf(id) {
@@ -647,9 +659,29 @@ function bind() {
 
 bind()
 render()
+// The picture the Desktop signs into each save: the last cell that ran and its output, or its plot.
+async function preview() {
+  const model = previewModel(doc, sha256 => stored.get(sha256))
+  if (!model) return null
+  const canvas = document.createElement('canvas')
+  canvas.width = PREVIEW_WIDTH
+  canvas.height = PREVIEW_HEIGHT
+  let image = null
+  if (model.kind === 'plot') {
+    image = new Image()
+    image.src = plotUrl(model)
+    await image.decode()
+  }
+  drawPreview(canvas.getContext('2d'), model, image)
+  return canvas
+}
+
 connection = connectNotebook({
   serialize: () => doc,
   load,
   subscribe(callback) { notify = () => callback() },
+  preview,
 })
 if (!connection) banner('This notebook is not open in a Desktop window. You can read and edit it, but not run it.')
+// Comparisons a closed tab or a crash left running end now; this window has none open yet.
+else void connection.kernel({ op: 'sweep-comparisons' }).catch(() => {})

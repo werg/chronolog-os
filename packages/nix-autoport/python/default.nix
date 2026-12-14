@@ -59,7 +59,11 @@ let
   # (pandas' time zones) falls back to it.
   pureWheels = map (a: native.python313Packages.${a}.dist) [ "python-dateutil" "six" "tzdata"
     # matplotlib's
-    "cycler" "fonttools" "packaging" "pyparsing" ];
+    "cycler" "fonttools" "packaging" "pyparsing"
+    # What pip's build isolation installs to build a setuptools sdist in the OS (chronolog_pip's
+    # source builds). It installs them offline, from here: a build's child process cannot wait for
+    # the owner's approval of a fetch.
+    "setuptools" "wheel" ];
 
   wheelhouse = native.runCommand "chronolog-python-wheelhouse" {
     nativeBuildInputs = [ buildPython native.nodejs_24 ];

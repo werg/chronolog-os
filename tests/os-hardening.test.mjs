@@ -373,7 +373,9 @@ test('anonymous participants get friendly anon word-list names by default and ca
   const drive = app.session.authority.latest().registers.bindings.get('vfs')
   await createOs(app, { name: 'demo', anonymousNames: 'allow' })
   assert.equal(app.session.authority.latest().registers.bindings.get('vfs').programHash, drive.programHash, 'shared drive binding is unchanged')
-  await bindOsServices(app, { name: 'guarded', sudo: 'sudo/guarded' })
+  // This test is about spoofing, so it lets anonymous guests ask for root at all; by default they
+  // cannot (sudo-consensus.test.mjs)
+  await bindOsServices(app, { name: 'guarded', sudo: 'sudo/guarded', voters: 'anyone' })
   await claimOsAccount(app, { name: 'guarded', accountName: 'alice' })
   await app.setGuestWrites({ who: 'anyone', topics: null })
   await app.sync()
