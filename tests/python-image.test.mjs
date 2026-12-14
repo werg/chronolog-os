@@ -16,7 +16,7 @@ import { FLAGS, definedGlobals, exceptionProfile, initSymbol, localizeExtension,
 import { expandResponseFiles, linkPlan } from '../packages/nix-autoport/python/pyext-link.mjs'
 import { collect, extensionModule } from '../packages/nix-autoport/python/collect.mjs'
 import { dynamicMainProblems, exportNames, inittab } from '../packages/nix-autoport/python/image.mjs'
-import { missingExports, sideModuleInfo, wheelName } from '../packages/nix-autoport/python/wheel.mjs'
+import { missingExports, sideModuleInfo, unresolved, wheelName } from '../packages/nix-autoport/python/wheel.mjs'
 
 const fixture = new Uint8Array(readFileSync(new URL('./nix-autoport-fixtures/pyext-mod.o', import.meta.url)))
 const defined = bytes => symbols(bytes).filter(s => !(s.flags & FLAGS.undefined) && s.name)
@@ -185,4 +185,15 @@ test('a dynamic interpreter imports only the host dl calls from env and exports 
   assert.deepEqual(dynamicMainProblems(imports, exports), [])
   assert.deepEqual(dynamicMainProblems([...imports, { module: 'env', name: 'PyFoo' }], exports.filter(n => n !== 'aligned_alloc')),
     ['import:env.PyFoo', 'export:aligned_alloc'])
+})
+
+test('a global wheel provides names to the other wheels, not to itself', () => {
+  assert.deepEqual(sideModuleInfo(sideFixture, { name: 'spam' }).provides, [])
+  const blas = { file: 'blas.whl', global: true, provides: ['dgemm_', 'cblas_ddot'], needs: ['malloc', 'dgemm_'] }
+  const scipy = { file: 'scipy.whl', needs: ['dgemm_', 'cblas_ddot', 'PyLong_FromLong'] }
+  const lonely = { file: 'lonely.whl', needs: ['zgemm_'] }
+  assert.deepEqual(unresolved([blas, scipy], ['malloc', 'PyLong_FromLong']), { 'blas.whl': ['dgemm_'] })
+  assert.deepEqual(unresolved([{ ...blas, needs: ['malloc'] }, scipy, lonely], new Set(['malloc', 'PyLong_FromLong'])),
+    { 'lonely.whl': ['zgemm_'] })
+  assert.deepEqual(unresolved([scipy], ['PyLong_FromLong']), { 'scipy.whl': ['dgemm_', 'cblas_ddot'] })
 })

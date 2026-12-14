@@ -64,6 +64,33 @@ in
       "lcms" "webp" "jpeg2000" "imagequant" "xcb" "avif" ];
   };
 
+  scipy = {
+    # No Fortran compiler for the target: scipy without scipy.odr (its last Fortran code). BLAS and
+    # LAPACK from the scipy-openblas32 wheel: its pkg-config file has no libraries, so the calls stay
+    # imports, and scipy loads the library globally before its extensions (_distributor_init_local,
+    # and a requirement on scipy-openblas32 so pip installs it). Pythran's C++ is not used: scipy's
+    # Python and Cython fallbacks.
+    mesonArgs = [ "-D_without-fortran=true" "-Dblas=scipy-openblas" "-Dlapack=scipy-openblas"
+      "-Duse-pythran=false" ];
+    mesonProperties = { numpy-include-dir = "@DEPS_SITE@/numpy/_core/include"; };
+    pkgConfigDirs = [ pybind11 "$DEPS_SITE/numpy/_core/lib/pkgconfig" "$DEPS_SITE/scipy_openblas32/lib/pkgconfig" ];
+    extraPostPatch = ''
+      cat > scipy/_distributor_init_local.py <<'EOF'
+      # Chronolog OS: BLAS and LAPACK come from scipy-openblas32, loaded globally before scipy's
+      # extension modules, which import its functions.
+      import scipy_openblas32
+      scipy_openblas32.load()
+      EOF
+      python3 -I - <<'EOF'
+      import pathlib, re
+      p = pathlib.Path("pyproject.toml")
+      s, n = re.subn(r"(?m)^dependencies = \[\n", 'dependencies = [\n    "scipy-openblas32",\n', p.read_text(), count=1)
+      assert n == 1, "scipy's dependencies list moved"
+      p.write_text(s)
+      EOF
+    '';
+  };
+
   pandas = {
     # The build python cannot import the target's numpy; its headers come from the numpy wheel.
     patches = [ ./patches/pandas-numpy-include.patch ];

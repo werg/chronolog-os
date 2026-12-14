@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: MIT
+# OpenBLAS with its C translation of LAPACK for wasm32-wasip1, and the `scipy-openblas32` wheel
+# that ships it. The generic C kernels: no SIMD (the runtime admits none) and no threads, so
+# results do not depend on the machine.
+#
+# The wheel holds one side module, scipy_openblas32/_openblas, which exports every BLAS, CBLAS and
+# LAPACK function. scipy's and numpy's extension modules import those by name; scipy_openblas32.load()
+# imports the library with RTLD_GLOBAL first, so the host resolves them (Chronolog
+# docs/WASI_DYNAMIC_LINKING.md). wheel.json marks the wheel `global` with the names it provides,
+# which `wheel.mjs check` counts as available to the other wheels.
+{ native, sdk, tools, cpython, buildPython }:
+let
+  lib = native.lib;
+  version = native.openblas.version;
+  makeFlags = [
+    "CC=${sdk}/bin/clang" "AR=${sdk}/bin/llvm-ar" "RANLIB=${sdk}/bin/llvm-ranlib" "HOSTCC=cc"
+    "TARGET=GENERIC" "BINARY=32" "NOFORTRAN=1" "C_LAPACK=1" "NO_LAPACKE=1" "NO_SHARED=1"
+    "USE_THREAD=0" "USE_OPENMP=0" "USE_LOCKING=0" "NO_AFFINITY=1"
+    # Not the build machine's core count: the same library everywhere.
+    "NUM_THREADS=1" "NUM_CORES=1"
+    # A side module is position-independent and exports what it defines.
+    "CFLAGS=-fPIC -fvisibility=default -D_WASI_EMULATED_MMAN -DNO_SYSV_IPC"
+  ];
+
+  library = native.stdenv.mkDerivation {
+    pname = "chronolog-openblas-wasi";
+    inherit version;
+    inherit (native.openblas) src;
+    patches = [ ./patches/openblas-wasi.patch ];
+    nativeBuildInputs = [ native.perl ];
+    dontConfigure = true;
+    dontFixup = true;
+    buildPhase = ''
+      runHook preBuild
+      make ${lib.escapeShellArgs makeFlags} MAKE_NB_JOBS=''${NIX_BUILD_CORES:-1} libs netlib
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      make ${lib.escapeShellArgs makeFlags} PREFIX=$out install
+      runHook postInstall
+    '';
+  };
+
+  init = native.writeText "openblas-init.c" ''
+    #include <Python.h>
+    static struct PyModuleDef module = {
+      PyModuleDef_HEAD_INIT, "_openblas", "OpenBLAS ${version} with LAPACK (generic C kernels).", -1, NULL,
+    };
+    PyMODINIT_FUNC PyInit__openblas(void) { return PyModule_Create(&module); }
+  '';
+  pc = native.writeText "scipy-openblas.pc" ''
+    includedir=''${pcfiledir}/../../include
+
+    Name: scipy-openblas
+    Description: OpenBLAS with LAPACK, loaded by scipy_openblas32.load(); extensions import its functions
+    Version: ${version}
+    Cflags: -I''${includedir}
+    Libs:
+  '';
+in
+{
+  inherit library;
+  wheel = native.runCommand "chronolog-wheel-scipy-openblas32-${version}" {
+    nativeBuildInputs = [ buildPython native.nodejs_24 ];
+    passthru = { attr = "scipy-openblas32"; deps = [ ]; wheel = true; pyext = false; inherit library; };
+  } ''
+    ${tools.envFor tools.sideToolchain}
+    pkg=$TMPDIR/root/scipy_openblas32
+    mkdir -p $pkg/lib/pkgconfig
+    cp -r ${library}/include $pkg/include
+    chmod -R u+w $pkg/include
+    cp ${pc} $pkg/lib/pkgconfig/scipy-openblas.pc
+    sed 's|@version@|${version}|' ${./scipy_openblas32.py} > $pkg/__init__.py
+    $CC -O2 -I${cpython}/include/python3.13 -c ${init} -o $TMPDIR/init.o
+    $CC -shared $TMPDIR/init.o -Wl,--whole-archive ${library}/lib/libopenblas.a -Wl,--no-whole-archive \
+      -o $pkg/_openblas${cpython.extSuffix}
+    whl=$(python3 -I ${./pywheel.py} --name scipy-openblas32 --version ${version} --tag ${cpython.wheelTag} \
+      --root $TMPDIR/root --out $TMPDIR/dist \
+      --summary "OpenBLAS with LAPACK for numpy and scipy on wasm32-wasi, loaded globally")
+    node ${tools.scripts}/wheel.mjs audit --wheel "$whl" --out $out --work $TMPDIR/audit --tag ${cpython.wheelTag} --global
+  '';
+}
