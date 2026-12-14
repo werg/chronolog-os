@@ -14,7 +14,7 @@ export const groups = {
     ...tests(
       'desktop-apps', 'atomic-rollback', 'commutation', 'core-channel', 'core-npm', 'env-and-packages', 'env-cli',
       'env-convergence', 'env-npm', 'env-proc-driver', 'env-publish', 'http-policy',
-      'http', 'install-built', 'interaction', 'interactive-apps', 'linux-search',
+      'http', 'install-built', 'interaction', 'interactive-apps', 'life-engine', 'linux-search',
       'linux-shell', 'linux-sqlite', 'linux-tree-sitter', 'linux-wat', 'machine-drive-reads',
       'native-auto-state', 'native-checkpoint-cas', 'native-frontiers', 'native-gate-evidence',
       'native-lifetimes', 'native-linux-step-state', 'native-receipt', 'native-reentry-reducer',
