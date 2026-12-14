@@ -54,6 +54,8 @@ test('every bundled package ships a license text', () => {
     /Copyright \(c\) 2020 Excalidraw\n\nPermission is hereby granted/)
   assert.match(packageNotice({ name: 'clsx', version: '1.1.1', license: 'ISC', author: { name: 'Luke Edwards' } }, []),
     /ISC License\n\nCopyright \(c\) Luke Edwards/)
+  assert.match(packageNotice({ name: 'fractional-indexing', version: '3.2.0', license: 'CC0-1.0', author: 'David Greenspan' }, []),
+    /CC0 1\.0 Universal public domain dedication by David Greenspan/)
   assert.throws(() => packageNotice({ name: 'x', version: '1.0.0', license: 'GPL-3.0' }, []), /No license text for x/)
   const fonts = fontNotice(['Excalifont', 'Xiaolai'], 'SIL OPEN FONT LICENSE Version 1.1')
   assert.match(fonts, /Excalifont, Excalidraw \(SIL OFL 1\.1\)/)
