@@ -15,7 +15,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { imagePackages, pythonImagePackages } from './preinstalled.mjs'
-import { clangImagePackages } from './clang-image.mjs'
+import { clangImageLimits, clangImagePackages } from './clang-image.mjs'
 import { imageJobs } from './jobs.mjs'
 import {
   base64ToBytes,
@@ -112,6 +112,15 @@ export function preinstalledPackages(cas, { exceptions } = {}) {
 }
 
 /**
+ * The image's commands that need more memory or fuel than an ordinary one, from their manifests,
+ * as `{ command: { maxFuel, maxMemoryBytes } }`: the C/C++ toolchain (clang.json).
+ */
+export function preinstalledLimits() {
+  const clangPath = resolve(PREINSTALLED_DIR, 'clang.json')
+  return existsSync(clangPath) ? clangImageLimits(JSON.parse(readFileSync(clangPath, 'utf8'))) : {}
+}
+
+/**
  * The job builds of the image's terminal programs (jobs.json, `scripts/build-job-programs.mjs`),
  * stored in `cas`, as `{ command: descriptorRef }`. Each descriptor mounts the same image packages
  * as the OS's one-shot runs. Empty until they are built.
@@ -131,8 +140,9 @@ export function preinstalledJobs(cas, { exceptions } = {}) {
  * preinstalled nixpkgs conversions (`preinstalledPackages`); pass `packages` to choose them (`{}`
  * for a bare image).
  */
-export async function installOsHost(cas, { packages, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes } = {}) {
-  const useCache = packages === undefined && shellWasmBytes === null && exceptions === undefined && maxFuel === undefined && maxMemoryBytes === undefined
+export async function installOsHost(cas, { packages, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes, programLimits } = {}) {
+  const useCache = packages === undefined && shellWasmBytes === null && exceptions === undefined && maxFuel === undefined &&
+    maxMemoryBytes === undefined && programLimits === undefined
   // A caller's own package map gets no image jobs (pass `jobs` to createOs).
   const jobs = packages === undefined ? preinstalledJobs(cas, { exceptions }) : Promise.resolve({})
   if (useCache) {
@@ -144,6 +154,8 @@ export async function installOsHost(cas, { packages, shellWasmBytes = null, exce
     osTopicSource: readFileSync(OS_TOPIC_PATH, 'utf8'),
     accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
     packages: packages === undefined ? await preinstalledPackages(cas, { exceptions }) : packages,
+    // A caller's own package map has only the limits it passes.
+    programLimits: programLimits ?? (packages === undefined ? preinstalledLimits() : {}),
     exceptions, maxFuel, maxMemoryBytes,
   }).then(async host => ({ ...host, jobs: await jobs })))()
   if (useCache) installed.set(cas, promise)
@@ -154,7 +166,9 @@ export async function installOsHost(cas, { packages, shellWasmBytes = null, exce
  * Bind an instant, zero-boot Wasm OS topic `os/<name>` into `domain` alongside `drive` (`vfs`).
  * Its terminal programs are the image's job builds plus `jobs` (`{ command: descriptorRef |
  * { descriptor, argv?, maxFuel? } }`; null removes one). Bind the process tree `procs` with
- * `jobDescriptors(...)` among its descriptors so it may run them.
+ * `jobDescriptors(...)` among its descriptors so it may run them. `programLimits` (`{ command:
+ * { maxFuel, maxMemoryBytes } }`; by default the image's, `preinstalledLimits()`) raises the limits of
+ * a run that names one of those commands, above the OS's `maxFuel` and `maxMemoryBytes`.
  */
 export async function createOs(app, {
   name,
@@ -167,16 +181,16 @@ export async function createOs(app, {
   packages,
   shellWasmBytes = null,
   exceptions,
-  maxFuel, maxMemoryBytes,
+  maxFuel, maxMemoryBytes, programLimits,
   sudoTopic = null,
   jobs = {},
   procs = 'procs',
 } = {}) {
   const topic = osTopic(name)
-  const host = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes })
+  const host = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, programLimits })
   const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
   return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
-    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs }) })
+    config: osTopicConfig(host.descriptor, { programs: host.programs, owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs }) })
 }
 
 /** The descriptors a process tree must list to run an OS's jobs (its binding config's `jobs`). */

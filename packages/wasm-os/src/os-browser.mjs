@@ -84,6 +84,7 @@ export function osTopicState({ drive = 'vfs', packages = {} } = {}) {
 }
 
 export function osTopicConfig(descriptor, {
+  programs = {},
   owners = null,
   claimedAccounts = false,
   anonymousNames = 'generated',
@@ -96,8 +97,10 @@ export function osTopicConfig(descriptor, {
   if (!jobs || typeof jobs !== 'object' || Array.isArray(jobs) || typeof procs !== 'string' || !procs) throw new Error('OS_JOBS_INVALID')
   const normalizedOwners = normalizeOwnersConfig(owners, 'OS_OWNERS_INVALID')
   const anonMode = normalizeAnonymousNamesConfig(anonymousNames, 'OS_ANONYMOUS_NAMES_INVALID')
+  const programDescriptors = [...new Set(Object.values(programs).map(p => p.descriptor))].filter(d => d !== descriptor).sort()
   return {
-    derive: { descriptors: [descriptor] },
+    derive: { descriptors: [descriptor, ...programDescriptors] },
+    ...(Object.keys(programs).length > 0 ? { programs } : {}),
     ...(maxFuel !== DEFAULT_MAX_FUEL ? { maxFuel } : {}),
     ...(normalizedOwners !== null ? { owners: normalizedOwners } : {}),
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
@@ -127,11 +130,21 @@ async function putBlobOnce(cas, bytes) {
   return putBlobDag(cas, bytes, 'public')
 }
 
+const validLimits = ({ maxFuel, maxMemoryBytes } = {}) => Number.isSafeInteger(maxFuel) && maxFuel >= 1 &&
+  Number.isSafeInteger(maxMemoryBytes) && maxMemoryBytes >= 65536 && maxMemoryBytes % 65536 === 0
+
+/**
+ * Store the OS's shell, descriptor and reducer in `cas`. `programLimits` (`{ command: { maxFuel,
+ * maxMemoryBytes } }`, from an image's manifest such as clang.json) gives an image command more
+ * than an ordinary one: each distinct limit gets a descriptor of its own, the same image with that
+ * memory and fuel, and a run that names the command uses it (`programs`; see os-topic.mjs).
+ */
 export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSource, accountsSource = null, packages = null,
-  exceptions, maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
-  if (!Number.isSafeInteger(maxFuel) || maxFuel < 1 ||
-      !Number.isSafeInteger(maxMemoryBytes) || maxMemoryBytes < 65536 || maxMemoryBytes % 65536) {
-    throw new Error('OS_INVALID_LIMITS')
+  exceptions, maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY, programLimits = {} }) {
+  if (!validLimits({ maxFuel, maxMemoryBytes })) throw new Error('OS_INVALID_LIMITS')
+  if (!programLimits || typeof programLimits !== 'object' || Array.isArray(programLimits) ||
+      Object.entries(programLimits).some(([name, limits]) => !Object.hasOwn(packages ?? {}, name) || !validLimits(limits))) {
+    throw new Error('OS_INVALID_PROGRAM_LIMITS')
   }
   if (exceptions !== undefined && exceptions !== WASI_PROC_V3_EXCEPTIONS_V1) {
     throw new Error('OS_EXCEPTIONS_PROFILE_INVALID')
@@ -155,7 +168,7 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
     seedStandardModules(cas),
   ])
   const shellRef = casRef(shellHash)
-  const descriptor = await putWasiProcV3Descriptor(cas, {
+  const imageDescriptor = limits => putWasiProcV3Descriptor(cas, {
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
     profile: WASI_PROC_V3_PROFILE,
     program: shellRef,
@@ -163,10 +176,24 @@ export async function installOsHostFromBytes(cas, { shellWasmBytes, osTopicSourc
     packages: { ...packages, sh: shellRef },
     ...(exceptions !== undefined ? { exceptions } : {}),
     queriesLog: true,
-    maxMemoryBytes,
-    maxFuel,
+    maxMemoryBytes: limits.maxMemoryBytes,
+    maxFuel: limits.maxFuel,
   })
-  return { descriptor, module: topicPkg.ref, imports, shellRef, shellHash }
+  const descriptor = await imageDescriptor({ maxMemoryBytes, maxFuel })
+  // A program's limits never go below the OS's own.
+  const programs = {}
+  const byLimits = new Map()
+  for (const name of Object.keys(programLimits).sort()) {
+    const limits = {
+      maxMemoryBytes: Math.max(programLimits[name].maxMemoryBytes, maxMemoryBytes),
+      maxFuel: Math.max(programLimits[name].maxFuel, maxFuel),
+    }
+    if (limits.maxMemoryBytes === maxMemoryBytes && limits.maxFuel === maxFuel) continue
+    const key = `${limits.maxMemoryBytes}:${limits.maxFuel}`
+    if (!byLimits.has(key)) byLimits.set(key, await imageDescriptor(limits))
+    programs[name] = { descriptor: byLimits.get(key), ...limits }
+  }
+  return { descriptor, programs, module: topicPkg.ref, imports, shellRef, shellHash }
 }
 
 export function base64ToUtf8(b64) {
@@ -278,15 +305,15 @@ export async function createOsFromBytes(app, {
   drivePolicy,
   packages = null,
   exceptions,
-  maxFuel, maxMemoryBytes,
+  maxFuel, maxMemoryBytes, programLimits,
   sudoTopic = null,
 } = {}) {
   const topic = osTopic(name)
   const host = await installOsHostFromBytes(app.cas, {
-    shellWasmBytes, osTopicSource, accountsSource, packages, exceptions, maxFuel, maxMemoryBytes,
+    shellWasmBytes, osTopicSource, accountsSource, packages, exceptions, maxFuel, maxMemoryBytes, programLimits,
   })
   return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
-    config: osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic }) })
+    config: osTopicConfig(host.descriptor, { programs: host.programs, owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic }) })
 }
 
 /** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists in `drive`. */
