@@ -230,6 +230,17 @@ int main(int argc, char **argv) {
     printf("spawn missing: %s\n", rc == ENOENT ? "ENOENT" : strerror(rc));
     rc = posix_spawn(&pid, "/mnt/relative/prog", NULL, NULL, argv0, environ);
     printf("spawn outside /pkg: %s\n", rc == ENOENT ? "ENOENT" : strerror(rc));
+    /* A path with a slash is a program file, relative to the child's directory: this one is text. */
+    int text = open("/tmp/script", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    check(text >= 0 && write(text, "#!/bin/sh\n", 10) == 10 && close(text) == 0, "script");
+    rc = posix_spawn(&pid, "./script", NULL, NULL, argv0, environ);
+    printf("spawn text file: %s\n", rc == ENOEXEC ? "ENOEXEC" : strerror(rc));
+    posix_spawn_file_actions_t root;
+    posix_spawn_file_actions_init(&root);
+    posix_spawn_file_actions_addchdir_np(&root, "/");
+    rc = posix_spawn(&pid, "tmp/script", &root, NULL, argv0, environ);
+    printf("spawn text file after chdir: %s\n", rc == ENOEXEC ? "ENOEXEC" : strerror(rc));
+    posix_spawn_file_actions_destroy(&root);
     char *exit0[] = {"child", "exit", "0", NULL};
     check(posix_spawn(&pid, "/pkg/child", NULL, NULL, exit0, environ) == 0, "spawn");
     check(waitpid(pid, &status, 0) == pid, "wait");

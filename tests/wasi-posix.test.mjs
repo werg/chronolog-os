@@ -81,6 +81,8 @@ test('bad descriptors, non-children, missing programs and non-terminals are reje
   assert.equal(output.stdout, [
     'read(99): -1 EBADF', 'dup2(99, 5): -1 EBADF', 'dup(99): -1 EBADF', 'pipe2(bad flags): -1 EINVAL',
     'waitpid(4242): -1 ECHILD', 'wait() no children: -1 ECHILD', 'spawn missing: ENOENT', 'spawn outside /pkg: ENOENT',
+    // Needs the Chronolog pin with demo-run-io 7afcbae0, which runs a program file by its path.
+    'spawn text file: ENOEXEC', 'spawn text file after chdir: ENOEXEC',
     'waitpid reaped twice: -1 ECHILD', 'system missing shell-free: 127', 'execvp missing: -1 ENOENT',
     'tcgetattr(pipe): -1 ENOTTY', 'isatty(pipe)=0', 'kill(4242): -1 ESRCH', 'sigaction(SIGKILL): -1 EINVAL', '',
   ].join('\n'))

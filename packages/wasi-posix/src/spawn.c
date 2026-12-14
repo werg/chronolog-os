@@ -148,8 +148,8 @@ static void child_set(unsigned char *state, int fd, int open) {
 
 static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_file_actions_t *fa,
                  const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[]) {
-  char path[70];
-  int rc = __chronolog_command_path(command, path);
+  char path[PATH_MAX];
+  int rc = __chronolog_command_path(command, path, sizeof path);
   if (rc) return rc;
   if (attr) {
     int flags = attr->__flags;
@@ -217,6 +217,13 @@ static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_fil
     int target = 0;
     for (int i = 0; i < count; i++) if (actions[i].op == CHRONOLOG_ACTION_DUP2 && actions[i].b == fd) target = 1;
     if (!target) actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CLOSE, fd, 0};
+  }
+  /* A program file's relative path starts from the child's directory, as when the child of
+   * glibc's or musl's posix_spawn runs its chdir actions before execve. The host takes it absolute. */
+  if (strncmp(path, "/pkg/", 5) || strchr(path + 5, '/')) {
+    char full[PATH_MAX];
+    if ((rc = resolve(dir, path, full, sizeof full))) goto done;
+    strcpy(path, full);
   }
   {
     char pwd[PATH_MAX + 5];
