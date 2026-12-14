@@ -27,6 +27,15 @@ export function buildAttestationPayload({ outputRef, drvRef, runtime, narHash = 
 }
 
 /**
+ * Whether a registry release must not be installed: revoked by its publisher, or audited as revoked
+ * by anyone, which is how the registry's own `versions` query reports it. verifyRelease is stricter
+ * about trust but counts only audits from trusted signers.
+ */
+export function releaseRevoked(entry) {
+  return Boolean(entry?.revoked || entry?.attestations?.some(a => a.kind === 'audit' && a.verdict === 'revoked'))
+}
+
+/**
  * Accept `release` (a settled `resolve` result) only if its publisher is one of `publishers`, it is
  * not revoked or audited as revoked by a trusted builder, and at least `quorum` distinct
  * `builders` attested a rebuild of the same recipe (`drvRef`) producing the same package.

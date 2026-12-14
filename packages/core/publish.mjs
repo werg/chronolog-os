@@ -2,6 +2,7 @@
 import { decodePackageNode, parseCasRef } from '@chronolog/peer-session/kernel'
 import { publishRegistryPackage, settleOwnRelease } from '../wasm-os/src/registry.mjs'
 import { signCoreLock } from '../wasm-os/src/core.mjs'
+import { releaseRevoked } from '../wasm-os/src/release-trust.mjs'
 import { pythonLibraries } from './python.mjs'
 
 export const presets = {
@@ -75,8 +76,7 @@ export async function publishCore(app, { releases, mirror, topic = 'packages', s
     // log to settle its claim (publishRegistryPackage)
     const entry = await app.query(topic, { query: 'resolve', arguments: { name, version } })
     if (!entry) pending.push({ name, version, pkgRef: ref, description: pkg.tool?.description ?? '' })
-    else if (entry.pkgRef !== ref || entry.revoked || entry.publisher !== app.publicKeyHex ||
-        entry.attestations?.some(a => a.kind === 'audit' && a.verdict === 'revoked')) throw new Error('CORE_VERSION_CONFLICT:' + name)
+    else if (entry.pkgRef !== ref || releaseRevoked(entry) || entry.publisher !== app.publicKeyHex) throw new Error('CORE_VERSION_CONFLICT:' + name)
     else settling.push(() => settleOwnRelease(app, { topic, name, version, pkgRef: ref }))
   }
   if (mirror) await mirrorPackages(app.cas, mirror, Object.values(releases).map(p => p.ref))
