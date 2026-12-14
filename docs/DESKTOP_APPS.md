@@ -99,6 +99,14 @@ Open **Excalidraw** from the Apps drawer. In a shared page it opens a shared win
 
 When two people edit at once, the later write merges by element id. New shapes, deletions and edits to different shapes combine. Edits to different properties of one shape combine too. Two changes to the same property of one shape, or an edit to a shape the other person deleted, keep the later edit in **Recent** for review. **Undo my edit** removes only your change.
 
+### Chess
+
+**Chess** opens on the Two Knights Defense after 4.Ng5, with Black to move. Drag or click a piece to move it. The rules refuse an illegal move, and nothing is shared. Under **White** and **Black**, choose who plays each side. Choose **Engine move** to let Stockfish move for the side to move. When the engine owns the next side, the browser that made the previous move runs the search. With both sides set to the engine, the engine plays the game out. Fork an earlier move from the title bar to play a second line. The engine can then continue both lines.
+
+The window shares one game. PGN tags merge one by one, and each move is keyed by its ply and its line. When two people move on the same position, one move joins the game. The other move stays in **Apps → Resume** on that person's device and can be opened as a fork. A change of players combines with a move. **Save PGN** downloads the game in standard notation.
+
+Stockfish 19 lite runs as single-threaded WebAssembly. It has a 16 MB hash and a fixed node count of 20,000, 100,000 or 400,000, and no time limit. The game records each engine move with the engine build, node count and hash size. Every other browser repeats the search from the recorded position. **SF ✓** marks a move that the same search reproduced. **SF ✗** marks a move whose search played a different move. The board uses cm-chessboard and chess.js. Stockfish is GPL-3. **Stockfish source** and **Network** in the window download its corresponding source and its embedded NNUE network.
+
 ### NetHack
 
 NetHack runs NetHackWeb and the upstream NetHack 5.0 Wasm engine. In a shared window, finish character creation and dismiss the welcome text. After a short pause at the dungeon prompt, Desktop shares the first turn. Another browser opening NetHack joins that window. Take turns and wait for the other screen to catch up. A menu or unfinished prompt can delay sharing. **Save** still works at a command prompt.
@@ -142,6 +150,7 @@ node scripts/desktop-apps/doom-data.mjs
 node scripts/desktop-apps/doom-engine-build.mjs artifacts/desktop/doom-engine ../tendriller/docs/tutorial/templates/desktop
 node scripts/desktop-apps/doom-engine-verify.mjs
 node scripts/desktop-apps/excalidraw.mjs ../tendriller
+node scripts/desktop-apps/chess.mjs build ../tendriller
 ```
 
 Check the published part counts in `gui-catalog.mjs` after rebuilding. A changed build digest requires the matching application version for old saves. Review the upstream source, licenses and redistribution requirements before publication. Keep the staging tree in `artifacts/desktop` out of commits.
@@ -151,6 +160,7 @@ Check the published part counts in `gui-catalog.mjs` after rebuilding. A changed
 | Freedoom co-op | Doomgeneric in a Wasm worker, independent views and a 35 Hz shared clock |
 | Puzzles | Forty upstream C games compiled with Emscripten |
 | NetHack | NetHackWeb and the upstream NetHack 5.0 Wasm engine |
+| Chess | Stockfish 19 lite single-threaded WebAssembly from the pinned stockfish.js release, cm-chessboard 8.15.8 and chess.js 1.4.0 |
 | Excalidraw | `@excalidraw/excalidraw` 0.18.1 with React 19, bundled with its fonts from the lockfile in `scripts/desktop-apps/excalidraw` |
 
 ## Boundaries and history

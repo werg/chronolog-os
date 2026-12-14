@@ -1,0 +1,470 @@
+// SPDX-License-Identifier: MIT
+// The Chess app's game: shared as a chess format lens document (PGN tags and
+// moves keyed by ply, with derived move identities) and exported as canonical
+// PGN. Pure and synchronous apart from engine searches, so the browser app and
+// the Node tests share every rule. A Desktop command names the position its
+// first move was made from; on any other position it is refused, so of two moves
+// made concurrently on one position exactly one can join the shared history.
+import { Chess } from 'chess.js'
+
+export const STANDARD_START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+
+// The pinned engine. A move it plays is a function of this build, the game so
+// far, the node count and the hash size: Threads=1, no time limit and a cleared
+// hash and history ("ucinewgame") before each search.
+export const ENGINE = Object.freeze({
+  id: 'stockfish-19-lite-single',
+  wasm: 'ee4f115bdb2d32cadf96cada104a05b5ec257d7ad6f57582190b49bc71f096de',
+  name: 'Stockfish 19 lite',
+  hash: 16,
+  // The lite network is embedded in the Wasm data segments.
+  network: { name: 'nn-61e7af4bb97d.nnue', address: 39600, length: 1166381,
+    sha256: '61e7af4bb97d51eeeb25d322916f86513b5cd3a827ce189c98c6e31946f99e5b' },
+})
+export const engineBuild = ENGINE.id + '@' + ENGINE.wasm.slice(0, 12)
+export const NODE_CHOICES = Object.freeze([20000, 100000, 400000])
+export const DEFAULT_NODES = 100000
+export const SIDES = Object.freeze(['none', 'white', 'black', 'both'])
+
+export const OPENINGS = Object.freeze([
+  { id: 'two-knights', name: 'Two Knights Defense', moves: 'e2e4 e7e5 g1f3 b8c6 f1c4 g8f6 f3g5',
+    prompt: 'Black to move. The main line 4…d5, or the Traxler counterattack 4…Bc5?' },
+  { id: 'opera', name: 'Opera Game, Paris 1858', moves:
+    'e2e4 e7e5 g1f3 d7d6 d2d4 c8g4 d4e5 g4f3 d1f3 d6e5 f1c4 g8f6 f3b3 d8e7 b1c3 c7c6 c1g5 b7b5',
+    prompt: 'White to move. Morphy played 10.Nxb5. Find another way.' },
+  { id: 'najdorf', name: 'Sicilian Najdorf', moves: 'e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6',
+    prompt: 'White to move. The English Attack 6.Be3, or the sharp 6.Bg5?' },
+  { id: 'queens-gambit', name: "Queen's Gambit", moves: 'd2d4 d7d5 c2c4',
+    prompt: 'Black to move. Accept with 2…dxc4, or decline with 2…e6?' },
+  { id: 'start', name: 'Standard position', moves: '', prompt: 'White to move.' },
+])
+export const DEMO_OPENING = 'two-knights'
+
+const uciPattern = /^[a-h][1-8][a-h][1-8][qrbn]?$/
+const annotation = /^\[%engine ([a-z0-9-]+@[0-9a-f]{12}) nodes=(\d{1,9}) hash=(\d{1,5})\]$/
+
+// Small synchronous SHA-256 for move identities (UTF-8 input, hex output).
+const K = Uint32Array.from([
+  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,
+  0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,
+  0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,
+  0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,
+  0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,
+  0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2])
+export function sha256Hex(input) {
+  const data = typeof input === 'string' ? new TextEncoder().encode(input) : input
+  const length = ((data.length + 9 + 63) >> 6) << 6
+  const bytes = new Uint8Array(length)
+  bytes.set(data)
+  bytes[data.length] = 0x80
+  const view = new DataView(bytes.buffer)
+  view.setUint32(length - 8, Math.floor(data.length / 0x20000000))
+  view.setUint32(length - 4, (data.length << 3) >>> 0)
+  const h = Uint32Array.from([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19])
+  const w = new Uint32Array(64)
+  const rot = (x, n) => (x >>> n) | (x << (32 - n))
+  for (let offset = 0; offset < length; offset += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4)
+    for (let i = 16; i < 64; i++) {
+      const a = w[i - 15], b = w[i - 2]
+      w[i] = w[i - 16] + (rot(a, 7) ^ rot(a, 18) ^ (a >>> 3)) + w[i - 7] + (rot(b, 17) ^ rot(b, 19) ^ (b >>> 10))
+    }
+    let [a, b, c, d, e, f, g, k] = h
+    for (let i = 0; i < 64; i++) {
+      const t1 = k + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]
+      const t2 = (rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))
+      k = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k
+  }
+  return Array.from(h, x => x.toString(16).padStart(8, '0')).join('')
+}
+
+// A move's identity names its whole line: the start and every earlier move.
+// Two moves are the same move exactly when they are made from the same line.
+export function lineIds(start, moves) {
+  const ids = [sha256Hex('chess-start:' + start).slice(0, 16)]
+  for (const move of moves) ids.push(sha256Hex(ids.at(-1) + ':' + move.uci).slice(0, 16))
+  return ids
+}
+
+export function newGame(openingId = 'start', settings = {}) {
+  const opening = OPENINGS.find(item => item.id === openingId)
+  if (!opening) throw Error('Unknown opening.')
+  let state = { start: STANDARD_START, moves: [], opening: opening.id === 'start' ? null : opening.id,
+    engineSide: settings.engineSide ?? 'none', engineNodes: settings.engineNodes ?? DEFAULT_NODES }
+  checkSettings(state)
+  for (const uci of opening.moves.split(' ').filter(Boolean)) state = playMove(state, uci)
+  return state
+}
+
+function checkSettings(state) {
+  if (!SIDES.includes(state.engineSide)) throw Error('Unknown engine side.')
+  if (!NODE_CHOICES.includes(state.engineNodes)) throw Error('Unsupported engine node count.')
+}
+
+// Replays the whole line. Every stored SAN must be what chess.js derives.
+export function replay(state) {
+  const game = new Chess(state.start)
+  if (game.fen() !== state.start) throw Error('Unsupported start position.')
+  for (const move of state.moves) {
+    let played
+    try { played = game.move(uciMove(move.uci)) } catch { played = null }
+    if (!played || (move.san !== undefined && played.san !== move.san)) throw Error('Illegal move in the game.')
+  }
+  return game
+}
+
+function uciMove(uci) {
+  if (!uciPattern.test(uci)) throw Error('Illegal move.')
+  return { from: uci.slice(0, 2), to: uci.slice(2, 4), ...(uci[4] && { promotion: uci[4] }) }
+}
+
+// Returns a new state. A refusal leaves the old state untouched.
+export function playMove(state, uci, engine) {
+  const game = replay(state)
+  if (game.isGameOver()) throw Error('The game is over.')
+  let played
+  try { played = game.move(uciMove(uci)) } catch { played = null }
+  if (!played) throw Error('Illegal move.')
+  const move = { uci: played.lan, san: played.san }
+  if (engine) {
+    if (!Number.isSafeInteger(engine.nodes) || engine.nodes < 1 || !Number.isSafeInteger(engine.hash) || engine.hash < 1)
+      throw Error('Invalid engine settings.')
+    move.engine = { build: engine.build ?? engineBuild, nodes: engine.nodes, hash: engine.hash }
+  }
+  return { ...state, moves: [...state.moves, move] }
+}
+
+export function result(game) {
+  if (game.isCheckmate()) return game.turn() === 'w' ? '0-1' : '1-0'
+  return game.isDraw() || game.isStalemate() ? '1/2-1/2' : '*'
+}
+
+export function playerName(state, color) {
+  const side = color === 'w' ? 'white' : 'black'
+  return state.engineSide === side || state.engineSide === 'both'
+    ? `${ENGINE.name} (${state.engineNodes} nodes)` : color === 'w' ? 'White' : 'Black'
+}
+
+const quote = value => '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"'
+
+// The tag pairs of a game in canonical order.
+export function pgnTags(state) {
+  checkSettings(state)
+  const tags = [
+    ['Event', 'Chronolog Desktop game'], ['Site', 'Chronolog Desktop'], ['Date', '????.??.??'], ['Round', '-'],
+    ['White', playerName(state, 'w')], ['Black', playerName(state, 'b')], ['Result', result(replay(state))],
+  ]
+  if (state.start !== STANDARD_START) tags.push(['SetUp', '1'], ['FEN', state.start])
+  if (state.opening) {
+    const opening = OPENINGS.find(item => item.id === state.opening)
+    if (!opening) throw Error('Unknown opening.')
+    tags.push(['Opening', opening.name], ['OpeningId', opening.id])
+  }
+  tags.push(['Engine', state.engineSide], ['EngineNodes', String(state.engineNodes)])
+  return tags
+}
+
+export function serializePgn(state) {
+  const tags = pgnTags(state)
+  const outcome = tags[6][1]
+  const lines = tags.map(([key, value]) => `[${key} ${quote(value)}]`)
+  const startParts = state.start.split(' ')
+  let number = Number(startParts[5]), white = startParts[1] === 'w', resume = true
+  const tokens = []
+  for (const move of state.moves) {
+    if (white) tokens.push(number + '.')
+    else if (resume) tokens.push(number + '...')
+    tokens.push(move.san)
+    resume = false
+    if (move.engine) {
+      tokens.push(`{[%engine ${move.engine.build} nodes=${move.engine.nodes} hash=${move.engine.hash}]}`)
+      resume = true
+    }
+    if (!white) number++
+    white = !white
+  }
+  tokens.push(outcome)
+  return lines.join('\n') + '\n\n' + tokens.join(' ') + '\n'
+}
+
+// Accepts only the canonical form serializePgn writes, so a document that a
+// text merge or another tool changed in any other way is refused, not guessed.
+export function parsePgn(text) {
+  if (typeof text !== 'string' || text.length > 512 * 1024) throw Error('Not a chess game.')
+  const [head, body, ...rest] = text.split('\n\n')
+  if (rest.length || !head || body === undefined) throw Error('Not a canonical chess game.')
+  const tags = new Map()
+  for (const line of head.split('\n')) {
+    const tag = /^\[([A-Za-z]+) "((?:[^"\\]|\\.)*)"\]$/.exec(line)
+    if (!tag || tags.has(tag[1])) throw Error('Not a canonical chess game.')
+    tags.set(tag[1], tag[2].replace(/\\(.)/g, '$1'))
+  }
+  const opening = tags.has('OpeningId') ? tags.get('OpeningId') : null
+  const state = {
+    start: tags.get('SetUp') === '1' ? tags.get('FEN') : STANDARD_START, moves: [], opening,
+    engineSide: tags.get('Engine'), engineNodes: Number(tags.get('EngineNodes')),
+  }
+  const tokens = body.replace(/\n$/, '').match(/\{[^}]*\}|\S+/g) || []
+  for (const token of tokens.slice(0, -1)) {
+    if (/^\d+\.(?:\.\.)?$/.test(token)) continue
+    if (token.startsWith('{')) {
+      const engine = annotation.exec(token.slice(1, -1))
+      const last = state.moves.at(-1)
+      if (!engine || !last || last.engine) throw Error('Not a canonical chess game.')
+      last.engine = { build: engine[1], nodes: Number(engine[2]), hash: Number(engine[3]) }
+      continue
+    }
+    state.moves.push({ san: token })
+  }
+  // Resolve SAN to UCI on the replayed board; any illegal move fails here.
+  let game
+  try { game = new Chess(state.start) } catch { throw Error('Unsupported start position.') }
+  state.moves = state.moves.map(({ san, engine }) => {
+    let played
+    try { played = game.move(san, { strict: true }) } catch { played = null }
+    if (!played || played.san !== san) throw Error('Illegal move in the game.')
+    return { uci: played.lan, san, ...(engine && { engine }) }
+  })
+  if (serializePgn(state) !== text) throw Error('Not a canonical chess game.')
+  return state
+}
+
+// The shared document: the chess format lens body, in the lens's order (tags
+// by name, moves by ply). Tags merge one by one and
+// moves are keyed by ply, each with the id of the line it ends, so the Desktop
+// merges two edits item by item and two different moves at one ply conflict.
+export function gameDocument(state) {
+  const ids = lineIds(state.start, state.moves)
+  return {
+    headers: pgnTags(state).map(([name, value]) => ({ name, value })).sort((a, b) => a.name < b.name ? -1 : 1),
+    moves: state.moves.map((move, i) => ({ ply: i + 1, id: ids[i + 1], ...move })),
+  }
+}
+
+const stable = value => JSON.stringify(value, (key, item) => item && typeof item === 'object' && !Array.isArray(item)
+  ? Object.fromEntries(Object.keys(item).sort().map(name => [name, item[name]])) : item)
+
+// Reopens a document, merged or not. Moves replay from the start in ply order;
+// a gap, an illegal move, a wrong id or any tag the game would not write
+// refuses the whole document.
+export function gameFromDocument(doc) {
+  if (!doc || !Array.isArray(doc.headers) || !Array.isArray(doc.moves)) throw Error('Not a chess game.')
+  const tags = new Map(doc.headers.map(item => [item?.name, item?.value]))
+  const opening = tags.get('OpeningId') ?? null
+  let state = {
+    start: tags.get('SetUp') === '1' ? tags.get('FEN') : STANDARD_START, moves: [], opening,
+    engineSide: tags.get('Engine'), engineNodes: Number(tags.get('EngineNodes')),
+  }
+  checkSettings(state)
+  if (typeof state.start !== 'string') throw Error('Unsupported start position.')
+  try { new Chess(state.start) } catch { throw Error('Unsupported start position.') }
+  for (const [i, move] of doc.moves.entries()) {
+    if (move?.ply !== i + 1) throw Error('A move is missing from the game.')
+    state = playMove(state, move.uci, move.engine)
+  }
+  const { type, version, keyed, ...body } = doc
+  if (stable(gameDocument(state)) !== stable(body)) throw Error('Not a canonical chess game.')
+  return state
+}
+
+export function view(state) {
+  const game = replay(state)
+  const ids = lineIds(state.start, state.moves)
+  return { game, ids, position: ids.at(-1), fen: game.fen(), turn: game.turn(), result: result(game) }
+}
+
+// The side whose turn it is plays with the engine in this mode.
+export function engineToMove(state) {
+  const { game } = view(state)
+  if (game.isGameOver()) return false
+  const side = game.turn() === 'w' ? 'white' : 'black'
+  return state.engineSide === 'both' || state.engineSide === side
+}
+
+// One step per local action. Steps are compact strings so a Desktop command
+// stays far below its 2 KiB limit.
+//   m:<uci>                    a move made by hand
+//   e:<uci>:<nodes>:<hash>     an engine move; replaying it re-runs the search
+//   s:<side>                   who the engine plays for
+//   n:<nodes>                  the engine's node count
+//   g:<opening>                a new game from the opening catalog
+export function stepFor(action) {
+  switch (action.type) {
+    case 'move': return 'm:' + action.uci
+    case 'engine': return `e:${action.uci}:${action.nodes}:${action.hash}`
+    case 'side': return 's:' + action.side
+    case 'nodes': return 'n:' + action.nodes
+    case 'new': return 'g:' + action.opening
+  }
+  throw Error('Unknown chess action.')
+}
+
+export function parseStep(step) {
+  if (typeof step !== 'string') throw Error('Unknown chess step.')
+  const [kind, ...args] = step.split(':')
+  if (kind === 'm' && args.length === 1 && uciPattern.test(args[0])) return { type: 'move', uci: args[0] }
+  if (kind === 'e' && args.length === 3 && uciPattern.test(args[0]) && /^\d{1,9}$/.test(args[1]) && /^\d{1,5}$/.test(args[2]))
+    return { type: 'engine', uci: args[0], nodes: Number(args[1]), hash: Number(args[2]) }
+  if (kind === 's' && args.length === 1 && SIDES.includes(args[0])) return { type: 'side', side: args[0] }
+  if (kind === 'n' && args.length === 1 && NODE_CHOICES.includes(Number(args[0]))) return { type: 'nodes', nodes: Number(args[0]) }
+  if (kind === 'g' && args.length === 1 && OPENINGS.some(item => item.id === args[0])) return { type: 'new', opening: args[0] }
+  throw Error('Unknown chess step.')
+}
+
+const movesIn = actions => actions.some(action => action.type === 'move' || action.type === 'engine')
+
+// A Desktop command: ['chess', <position or null>, ...steps]. Settings changes
+// alone name no position, so they commute with moves made elsewhere.
+export function commandFor(before, actions) {
+  if (!actions.length || actions.length > 64) return null
+  return ['chess', movesIn(actions) ? view(before).position : null, ...actions.map(stepFor)]
+}
+
+export function describeActions(before, actions) {
+  const parts = []
+  let state = before
+  for (const action of actions) {
+    if (action.type === 'move' || action.type === 'engine') {
+      const next = playMove(state, action.uci, action.type === 'engine' ? action : null)
+      const san = next.moves.at(-1).san
+      parts.push(action.type === 'engine' ? 'Engine: ' + san : san)
+      state = next
+    } else if (action.type === 'side') {
+      parts.push({ none: 'Engine off', white: 'Engine plays White', black: 'Engine plays Black',
+        both: 'Engine plays both sides' }[action.side])
+      state = { ...state, engineSide: action.side }
+    } else if (action.type === 'nodes') {
+      parts.push(`Engine strength · ${action.nodes} nodes`)
+      state = { ...state, engineNodes: action.nodes }
+    } else if (action.type === 'new') {
+      parts.push('New game · ' + OPENINGS.find(item => item.id === action.opening).name)
+      state = newGame(action.opening, state)
+    }
+  }
+  const summary = parts.join(', ')
+  return summary.length > 120 ? summary.slice(0, 119) + '…' : summary
+}
+
+export function scopeOf(before, actions) {
+  if (!movesIn(actions)) return 'Chess game settings'
+  const { game } = view(before)
+  return `Chess game · move ${game.moveNumber()}, ${game.turn() === 'w' ? 'White' : 'Black'} to play`
+}
+
+// Applies a Desktop command. Engine steps re-run the pinned engine through
+// `search` and must find the recorded move; the caller observes the result.
+export async function performCommand(state, command, { search, build = engineBuild } = {}) {
+  if (!Array.isArray(command) || command[0] !== 'chess' || command.length < 3) throw Error('Unknown chess command.')
+  const [, position, ...steps] = command
+  const actions = steps.map(parseStep)
+  if (movesIn(actions) ? position !== view(state).position : position !== null)
+    throw Error('This move was made from another position.')
+  let next = state
+  for (const action of actions) next = await applyAction(next, action, { search, build })
+  return next
+}
+
+export async function applyAction(state, action, { search, build = engineBuild } = {}) {
+  switch (action.type) {
+    case 'move': return playMove(state, action.uci)
+    case 'engine': {
+      if (!search) throw Error('No engine to check this move.')
+      const found = await search({ start: state.start, moves: state.moves.map(move => move.uci),
+        nodes: action.nodes, hash: action.hash })
+      const next = playMove(state, action.uci, { build, nodes: action.nodes, hash: action.hash })
+      if (found !== action.uci) {
+        let other = found
+        try { other = playMove(state, found).moves.at(-1).san } catch { /* Report the raw engine answer. */ }
+        throw Error(`The engine plays ${other} here, not ${next.moves.at(-1).san}.`)
+      }
+      return next
+    }
+    case 'side': { const next = { ...state, engineSide: action.side }; checkSettings(next); return next }
+    case 'nodes': { const next = { ...state, engineNodes: action.nodes }; checkSettings(next); return next }
+    case 'new': return newGame(action.opening, state)
+  }
+  throw Error('Unknown chess action.')
+}
+
+// The UCI conversation for one deterministic search.
+export function engineCommands({ start, moves, nodes, hash }) {
+  if (!Number.isSafeInteger(nodes) || nodes < 1 || !Number.isSafeInteger(hash) || hash < 1)
+    throw Error('Invalid engine settings.')
+  const position = (start === STANDARD_START ? 'position startpos' : 'position fen ' + start) +
+    (moves.length ? ' moves ' + moves.join(' ') : '')
+  return {
+    setup: ['ucinewgame', 'setoption name Threads value 1', `setoption name Hash value ${hash}`, 'isready'],
+    search: [position, 'go nodes ' + nodes],
+  }
+}
+
+// The Worker script for the unmodified engine glue. Its one fetch, for the
+// Wasm next to it, is answered with the bytes posted as the first message.
+export function engineWorkerSource(glue) {
+  return 'let wasm;self.fetch=async()=>new Response(wasm,{headers:{"Content-Type":"application/wasm"}});' +
+    'onmessage=event=>{wasm=event.data;onmessage=null;(function(){\n' + glue + '\n}).call(self)}'
+}
+
+export function bestMove(line) {
+  const match = /^bestmove (\S+)/.exec(line)
+  if (!match) return null
+  if (!uciPattern.test(match[1])) throw Error('The engine found no move.')
+  return match[1]
+}
+
+// Engine moves recorded by the pinned engine and re-runnable here.
+export function engineMoves(state) {
+  const ids = lineIds(state.start, state.moves)
+  return state.moves.flatMap((move, i) => move.engine ? [{ index: i, id: ids[i + 1], move,
+    request: { start: state.start, moves: state.moves.slice(0, i).map(m => m.uci), nodes: move.engine.nodes, hash: move.engine.hash } }] : [])
+}
+
+// Reads bytes from the linear memory image that a Wasm module's active data
+// segments describe, without instantiating it. Missing ranges read as zeros.
+export function wasmDataSegments(bytes) {
+  let offset = 8
+  const leb = () => {
+    let value = 0, shift = 0, byte
+    do { byte = bytes[offset++]; value += (byte & 0x7f) * 2 ** shift; shift += 7 } while (byte & 0x80)
+    return value
+  }
+  if (bytes[0] !== 0 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d) throw Error('Not a Wasm module.')
+  const segments = []
+  while (offset < bytes.length) {
+    const id = bytes[offset++], size = leb(), end = offset + size
+    if (id === 11) {
+      for (let count = leb(); count > 0; count--) {
+        // Only active segments for memory 0 with an i32.const offset.
+        if (leb() !== 0 || bytes[offset++] !== 0x41) throw Error('Unsupported data segment.')
+        let address = 0, shift = 0, byte
+        do { byte = bytes[offset++]; address |= (byte & 0x7f) << shift; shift += 7 } while (byte & 0x80)
+        if (bytes[offset++] !== 0x0b) throw Error('Unsupported data segment.')
+        const length = leb()
+        segments.push({ address: address >>> 0, data: bytes.subarray(offset, offset + length) })
+        offset += length
+      }
+    }
+    offset = end
+  }
+  return segments
+}
+
+export function readWasmData(segments, address, length) {
+  const out = new Uint8Array(length)
+  for (const { address: at, data } of segments) {
+    const from = Math.max(at, address), to = Math.min(at + data.length, address + length)
+    if (from < to) out.set(data.subarray(from - at, to - at), from - address)
+  }
+  return out
+}
+
+// The GPL network file, recovered byte for byte from the engine build.
+export function embeddedNetwork(wasm) {
+  const { address, length, sha256 } = ENGINE.network
+  const data = readWasmData(wasmDataSegments(wasm), address, length)
+  if (sha256Hex(data) !== sha256) throw Error('The engine does not contain the expected network.')
+  return data
+}

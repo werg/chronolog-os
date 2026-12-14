@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: MIT
+// The Desktop Chess game: the shared lens document, canonical PGN, legality,
+// concurrent moves on one position, history labels and engine-move replay (with a stub search here;
+// desktop-chess-engine.test.mjs runs the pinned Stockfish build).
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import * as chess from '../scripts/desktop-apps/chess-game.mjs'
+
+const play = (state, ...moves) => moves.reduce((s, uci) => chess.playMove(s, uci), state)
+const engineMove = (state, uci, nodes = 100000) => chess.playMove(state, uci, { nodes, hash: 16 })
+
+test('a game saves as canonical PGN and restores to the same document and identities', () => {
+  let state = chess.newGame('two-knights', { engineSide: 'black', engineNodes: 20000 })
+  state = play(engineMove(state, 'd7d5', 20000), 'e4d5')
+  const pgn = chess.serializePgn(state)
+  assert.match(pgn, /^\[Event "Chronolog Desktop game"\]\n/)
+  assert.match(pgn, /\[Black "Stockfish 19 lite \(20000 nodes\)"\]/)
+  assert.match(pgn, /\n\n1\. e4 e5 2\. Nf3 Nc6 3\. Bc4 Nf6 4\. Ng5 d5 \{\[%engine stockfish-19-lite-single@ee4f115bdb2d nodes=20000 hash=16\]\} 5\. exd5 \*\n$/)
+  const restored = chess.parsePgn(pgn)
+  assert.deepEqual(restored, state)
+  assert.equal(chess.serializePgn(restored), pgn)
+  assert.deepEqual(chess.view(restored).ids, chess.view(state).ids)
+
+  // A start position other than the standard one, with Black to move.
+  const custom = { ...chess.newGame('start'), start: '4k3/8/8/8/8/8/4P3/4K3 b - - 0 40' }
+  const ended = play(custom, 'e8d7', 'e2e4')
+  const text = chess.serializePgn(ended)
+  assert.match(text, /\[SetUp "1"\]\n\[FEN "4k3\/8\/8\/8\/8\/8\/4P3\/4K3 b - - 0 40"\]/)
+  assert.match(text, /\n\n40\.\.\. Kd7 41\. e4 \*\n$/)
+  assert.deepEqual(chess.parsePgn(text), ended)
+
+  // A decisive game records its result in the tag and the movetext.
+  const mate = play(chess.newGame('start'), 'f2f3', 'e7e5', 'g2g4', 'd8h4')
+  assert.match(chess.serializePgn(mate), /\[Result "0-1"\][\s\S]*2\. g4 Qh4# 0-1\n$/)
+})
+
+test('restore refuses a PGN that is not a legal canonical game', () => {
+  const pgn = chess.serializePgn(play(chess.newGame('start'), 'e2e4', 'e7e5'))
+  for (const [name, text] of [
+    ['an illegal move', pgn.replace('1. e4 e5 *', '1. e4 e5 2. Nf6 *')],
+    ['two moves for one side, as a blind text merge of two futures makes', pgn.replace('1. e4 e5 *', '1. e4 e5 2. Nf3 Nc3 *')],
+    ['a wrong result', pgn.replace('1. e4 e5 *', '1. e4 e5 1-0')],
+    ['a malformed engine record', pgn.replace('e5 *', 'e5 {[%engine stockfish nodes=1 hash=16]} *')],
+    ['a free comment', pgn.replace('e5 *', 'e5 {a good move} *')],
+    ['non-canonical spacing', pgn.replace('1. e4', '1.e4')],
+    ['an unknown setting', pgn.replace('[Engine "none"]', '[Engine "sometimes"]')],
+    ['a missing tag', pgn.replace('[Round "-"]\n', '')],
+  ]) assert.throws(() => chess.parsePgn(text), /chess game|Illegal move|Unknown engine/, name)
+})
+
+test('the shared document lists tags by name and moves by ply, and reopens only as the same legal game', () => {
+  const state = play(engineMove(chess.newGame('two-knights', { engineSide: 'black' }), 'd7d5'), 'e4d5')
+  const doc = chess.gameDocument(state)
+  assert.deepEqual(doc.headers.map(item => item.name),
+    ['Black', 'Date', 'Engine', 'EngineNodes', 'Event', 'Opening', 'OpeningId', 'Result', 'Round', 'Site', 'White'])
+  const ids = chess.view(state).ids
+  assert.deepEqual(doc.moves.at(-2), { ply: 8, id: ids[8], uci: 'd7d5', san: 'd5',
+    engine: { build: chess.engineBuild, nodes: 100000, hash: 16 } })
+  assert.deepEqual(doc.moves.at(-1), { ply: 9, id: ids[9], uci: 'e4d5', san: 'exd5' })
+  // The lens adds its description; reopening ignores it and checks the rest.
+  const stored = JSON.parse(JSON.stringify({ ...doc, type: 'chess', version: 1, keyed: {} }))
+  assert.deepEqual(chess.gameFromDocument(stored), state)
+
+  const mainLine = chess.gameDocument(play(chess.newGame('two-knights'), 'd7d5'))
+  const rival = chess.gameDocument(play(chess.newGame('two-knights'), 'f8c5'))
+  // Bob's 2…Nc6 on 1.e4 e5 2.Nf3, merged after Ada replaced 1…e5 with 1…e6.
+  const bob = chess.gameDocument(play(chess.newGame('start'), 'e2e4', 'e7e5', 'g1f3', 'b8c6'))
+  const ada = chess.gameDocument(play(chess.newGame('start'), 'e2e4', 'e7e6', 'g1f3'))
+  const edit = (base, change) => { const copy = structuredClone(base); change(copy); return copy }
+  for (const [name, bad] of [
+    ['a missing ply', edit(doc, d => d.moves.splice(3, 1))],
+    ['a legal move added on a line that changed underneath it', { ...ada, moves: [...ada.moves, bob.moves[3]] }],
+    ['a move whose id names another line', edit(mainLine, d => { d.moves[7].id = rival.moves[7].id })],
+    ['an illegal move', edit(mainLine, d => { d.moves[7].uci = 'd7d4' })],
+    ['a SAN that does not match the move', edit(mainLine, d => { d.moves[7].san = 'Bc5' })],
+    ['an engine record without its build', edit(doc, d => { delete d.moves[7].engine.build })],
+    ['a stale result tag', edit(doc, d => { d.headers.find(h => h.name === 'Result').value = '1-0' })],
+    ['a stale player tag', edit(doc, d => { d.headers.find(h => h.name === 'Black').value = 'Black' })],
+    ['an unknown tag', edit(doc, d => { d.headers.push({ name: 'Annotator', value: 'x' }) })],
+    ['an unknown setting', edit(doc, d => { d.headers.find(h => h.name === 'Engine').value = 'sometimes' })],
+  ]) assert.throws(() => chess.gameFromDocument(bad), /chess game|Illegal move|missing|Unknown engine/, name)
+})
+
+test('an illegal move is refused and leaves the game unchanged', () => {
+  const state = chess.newGame('two-knights')
+  const before = chess.serializePgn(state)
+  assert.throws(() => chess.playMove(state, 'e8e6'), /^Error: Illegal move\.$/)
+  assert.throws(() => chess.playMove(state, 'e2e4'), /Illegal move/, 'a White move on Black’s turn')
+  assert.throws(() => chess.playMove(state, 'e7e5x'), /Illegal move/)
+  assert.equal(chess.serializePgn(state), before)
+  const promotion = { ...chess.newGame('start'), start: '8/4P1k1/8/8/8/8/6K1/8 w - - 0 1' }
+  assert.throws(() => chess.playMove(promotion, 'e7e8'), /Illegal move/, 'a promotion must name its piece')
+  assert.equal(chess.playMove(promotion, 'e7e8n').moves[0].san, 'e8=N+')
+  const mate = play(chess.newGame('start'), 'f2f3', 'e7e5', 'g2g4', 'd8h4')
+  assert.throws(() => chess.playMove(mate, 'a2a3'), /The game is over/)
+})
+
+test('of two moves made on one position exactly one joins the game; the other is kept for a fork', async () => {
+  // Alice plays against the engine; Bob, in the same shared window, moves at the same time.
+  const position = chess.newGame('two-knights', { engineSide: 'white' })
+  const alice = [{ type: 'move', uci: 'd7d5' }]
+  const bob = [{ type: 'move', uci: 'f8c5' }]
+  const aliceCommand = chess.commandFor(position, alice)
+  const bobCommand = chess.commandFor(position, bob)
+  assert.deepEqual(aliceCommand, ['chess', chess.view(position).position, 'm:d7d5'])
+  assert.equal(aliceCommand[1], bobCommand[1], 'both name the position they were made from')
+
+  // The Desktop orders Alice's move first, then her browser's engine reply.
+  let head = await chess.performCommand(position, aliceCommand)
+  head = engineMove(head, 'e4d5')
+  await assert.rejects(chess.performCommand(head, bobCommand), /made from another position/,
+    'a move made from another position is refused')
+
+  // Bob's move still applies to the position it names: "Keep on a fork".
+  const fork = await chess.performCommand(position, bobCommand)
+  assert.equal(fork.moves.at(-1).san, 'Bc5')
+  assert.notEqual(chess.view(fork).position, chess.view(head).position)
+  assert.equal(chess.lineIds(fork.start, fork.moves)[7], chess.lineIds(head.start, head.moves)[7], 'shared moves keep their identity')
+
+  // A settings change names no position, so it commutes with moves.
+  const setting = chess.commandFor(position, [{ type: 'side', side: 'both' }])
+  assert.deepEqual(setting, ['chess', null, 's:both'])
+  assert.equal((await chess.performCommand(head, setting)).engineSide, 'both')
+})
+
+test('history labels name the moves, the engine and the settings', () => {
+  const position = play(chess.newGame('start'), 'e2e4', 'e7e5', 'f1c4', 'g8f6', 'g1f3', 'f6e4')
+  const actions = [{ type: 'engine', uci: 'c4f7', nodes: 100000, hash: 16 }]
+  assert.equal(chess.describeActions(position, actions), 'Engine: Bxf7+')
+  assert.equal(chess.scopeOf(position, actions), 'Chess game · move 4, White to play')
+  assert.deepEqual(chess.commandFor(position, actions), ['chess', chess.view(position).position, 'e:c4f7:100000:16'])
+  const start = chess.newGame('start')
+  assert.equal(chess.describeActions(start, [{ type: 'move', uci: 'e2e4' }]), 'e4')
+  assert.equal(chess.describeActions(play(start, 'e2e4', 'e7e5'), [{ type: 'move', uci: 'g1f3' }]), 'Nf3')
+  assert.equal(chess.describeActions(start, [{ type: 'side', side: 'black' }, { type: 'nodes', nodes: 20000 }]),
+    'Engine plays Black, Engine strength · 20000 nodes')
+  assert.equal(chess.describeActions(start, [{ type: 'new', opening: 'two-knights' }]), 'New game · Two Knights Defense')
+  assert.equal(chess.scopeOf(start, [{ type: 'side', side: 'black' }]), 'Chess game settings')
+})
+
+test('an engine move replays only when the same search finds the same move', async () => {
+  const position = chess.newGame('two-knights')
+  const command = chess.commandFor(position, [{ type: 'engine', uci: 'd7d5', nodes: 20000, hash: 16 }])
+  const requests = []
+  const search = answer => async request => { requests.push(request); return answer }
+  const next = await chess.performCommand(position, command, { search: search('d7d5') })
+  assert.deepEqual(requests[0], { start: chess.STANDARD_START, moves: position.moves.map(m => m.uci), nodes: 20000, hash: 16 })
+  assert.deepEqual(next.moves.at(-1), { uci: 'd7d5', san: 'd5', engine: { build: chess.engineBuild, nodes: 20000, hash: 16 } })
+  await assert.rejects(chess.performCommand(position, command, { search: search('f8c5') }),
+    /The engine plays Bc5 here, not d5\./, 'an engine move the search does not reproduce is refused')
+  await assert.rejects(chess.performCommand(position, command), /No engine/)
+  // Every search starts from a cleared engine and is bounded by nodes only.
+  const { setup, search: go } = chess.engineCommands(requests[0])
+  assert.deepEqual(setup, ['ucinewgame', 'setoption name Threads value 1', 'setoption name Hash value 16', 'isready'])
+  assert.deepEqual(go, ['position startpos moves ' + position.moves.map(m => m.uci).join(' '), 'go nodes 20000'])
+  assert.equal(chess.bestMove('bestmove d7d5 ponder e4d5'), 'd7d5')
+  assert.throws(() => chess.bestMove('bestmove (none)'), /no move/)
+})
+
+test('move identities are SHA-256 chains over the whole line', () => {
+  assert.equal(chess.sha256Hex('abc'), createHash('sha256').update('abc').digest('hex'))
+  const long = 'x'.repeat(1000)
+  assert.equal(chess.sha256Hex(long), createHash('sha256').update(long).digest('hex'))
+  // A transposition reaches the same board by another line: a different identity.
+  const a = play(chess.newGame('start'), 'g1f3', 'g8f6', 'b1c3')
+  const b = play(chess.newGame('start'), 'b1c3', 'g8f6', 'g1f3')
+  assert.equal(chess.view(a).fen, chess.view(b).fen)
+  assert.notEqual(chess.view(a).position, chess.view(b).position)
+  assert.equal(chess.view(a).ids[0], chess.view(b).ids[0])
+})
