@@ -62,7 +62,9 @@ export function installDesktopBridge() {
   // What the Desktop last told the app (delivered again when it registers): the other viewers in
   // the window ({ key, label, color, cell, at, ... }) and who signed each saved step
   // ({ command, by, at }, names only). Each reaches `adapter.presence(viewers)` / `adapter.history(entries)`.
-  const told = { presence: null, history: null }
+  // and, in a turn-based window (Chess), its seats ([{ held, mine, by }], `adapter.seats(seats)`).
+  const told = { presence: null, history: null, seats: null }
+  const seatCalls = []
   const tell = kind => { try { if (told[kind]) adapter?.[kind]?.(told[kind]) } catch {} }
   let timer, revision = 0, composing = false
   const pointers = new Set()
@@ -150,6 +152,7 @@ export function installDesktopBridge() {
       if (pendingReveal !== undefined) { const cell = pendingReveal; pendingReveal = undefined; void reveal(cell) }
       tell('presence')
       tell('history')
+      tell('seats')
     },
     // One request to the window's kernel process. The Desktop runs it as an
     // operation of that process and answers with the result or a refusal.
@@ -160,6 +163,14 @@ export function installDesktopBridge() {
     link(cell) {
       if (!validPart(cell)) throw Error('Invalid link target')
       send({ type: 'link', cell })
+    },
+    // Take (join) or leave a seat of a turn-based window; the Desktop writes it to the log.
+    // Resolves when it is written, rejects with the refusal (a seat someone else holds).
+    seat(slot, join) {
+      return new Promise((resolve, reject) => {
+        seatCalls.push({ slot, join, resolve, reject })
+        send({ type: 'seat', slot, join })
+      })
     },
     kernel(request, { signal, onProgress } = {}) {
       const id = 'kernel-' + ++kernelSequence
@@ -176,8 +187,14 @@ export function installDesktopBridge() {
   port.onmessage = async ({ data }) => {
     const { id, type, bytes } = data
     if (type === 'appearance') return appearance(data.theme)
-    if (type === 'presence' || type === 'history') {
-      const list = type === 'presence' ? data.viewers : data.entries
+    if (type === 'seat-done') {
+      const i = seatCalls.findIndex(call => call.slot === data.slot && call.join === data.join)
+      if (i < 0) return
+      const [call] = seatCalls.splice(i, 1)
+      return typeof data.error === 'string' ? call.reject(Error(data.error)) : call.resolve()
+    }
+    if (type === 'presence' || type === 'history' || type === 'seats') {
+      const list = type === 'presence' ? data.viewers : type === 'seats' ? data.seats : data.entries
       if (Array.isArray(list)) { told[type] = list; tell(type) }
       return
     }

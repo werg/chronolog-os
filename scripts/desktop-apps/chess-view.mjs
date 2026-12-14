@@ -138,6 +138,8 @@ function local(action, { trigger = true } = {}) {
 // is captured by the Desktop first, so each move is its own history point.
 async function think({ auto = false } = {}) {
   if (thinking) return
+  // In a window with seats only a seated player asks the engine (the Desktop refuses others)
+  if (!chess.seatGate(seats, chess.view(state).turn).act) return say('Take a seat to ask the engine.')
   const token = generation, from = chess.view(state).position, nodes = state.engineNodes
   const request = { start: state.start, moves: state.moves.map(move => move.uci), nodes, hash: chess.ENGINE.hash }
   const waitFor = revision
@@ -173,6 +175,8 @@ function moveInput(event) {
       if (game.isGameOver()) { say('The game is over. Start a new game or fork an earlier move.'); return false }
       const piece = event.piece
       if (!piece || piece[0] !== game.turn()) return false
+      const gate = chess.seatGate(seats, game.turn())
+      if (!gate.move && !engineOwns(game.turn())) { say(gate.reason); return false }
       if (engineOwns(game.turn())) {
         say(`Stockfish plays ${game.turn() === 'w' ? 'White' : 'Black'}. Press Engine move, or change the players.`)
         return false
@@ -208,6 +212,8 @@ $('#move-entry').addEventListener('keydown', event => {
   const turn = game.turn()
   if (thinking) return say('Stockfish is thinking.')
   if (game.isGameOver()) return say('The game is over. Start a new game or fork an earlier move.')
+  const gate = chess.seatGate(seats, turn)
+  if (!gate.move && !engineOwns(turn)) return say(gate.reason)
   if (engineOwns(turn)) return say(`Stockfish plays ${turn === 'w' ? 'White' : 'Black'}. Press Engine move, or change the players.`)
   const move = findMove(game.moves({ verbose: true }), event.target.value)
   if (!move) return say(`Not a legal move here: ${event.target.value.trim() || 'nothing typed'}.`)
@@ -218,6 +224,8 @@ $('#move-entry').addEventListener('keydown', event => {
 // Who made each move comes from the Desktop's signed history of this window (bridge `history`),
 // the others in the window from its presence (chess-game.mjs moveAuthors)
 let history = [], viewers = []
+// White and Black seats when the window has them (the Desktop's `seats`): null means anyone moves
+let seats = null
 
 function engineBadge(entry, move, signer) {
   return trustBadge({ signer, ...chess.engineEvidence(move, entry?.status) })
@@ -271,7 +279,13 @@ function render(animate = false) {
   $('#white-player').value = engineOwns('w') ? 'engine' : 'human'
   $('#black-player').value = engineOwns('b') ? 'engine' : 'human'
   $('#nodes').value = String(state.engineNodes)
-  $('#engine-move').disabled = thinking || game.isGameOver()
+  const gate = chess.seatGate(seats, game.turn())
+  $('#engine-move').disabled = thinking || game.isGameOver() || !gate.act
+  $('#engine-move').title = gate.act ? '' : 'Take a seat to ask the engine'
+  for (const control of ['#white-player', '#black-player', '#nodes', '#new-game']) {
+    $(control).disabled = !gate.act
+    $(control).title = gate.act ? '' : 'Take a seat to change the game'
+  }
   $('#engine-move').textContent = thinking ? 'Thinking…' : 'Engine move'
 
   const opening = chess.OPENINGS.find(item => item.id === state.opening)
@@ -366,8 +380,36 @@ function renderPlayers(authors) {
   if (sides.b.size) parts.push('Black: ' + [...sides.b].join(', '))
   if (watching.length) parts.push('Also here: ' + watching.join(', '))
   const node = $('#seats')
+  if (seats) return renderSeats(node, watching.filter(name => !seats.some(seat => seat?.by === name)))
   node.hidden = !parts.length
   node.textContent = parts.join(' · ')
+}
+
+// White and Black as seats: who holds each, Sit here for a free one, Leave for yours
+function renderSeats(node, watching) {
+  node.hidden = false
+  node.replaceChildren(...seats.slice(0, 2).map((seat, slot) => {
+    const name = slot ? 'Black' : 'White'
+    const row = document.createElement('span')
+    row.className = 'seat'
+    row.dataset.slot = String(slot)
+    row.dataset.state = seat?.mine ? 'mine' : seat?.held ? 'taken' : 'free'
+    row.append(name + ': ' + (seat?.mine ? `${seat.by} (you)` : seat?.held ? seat.by : 'free') + ' ')
+    if (seat?.mine || !seat?.held) {
+      const take = !seat?.held
+      const b = button(take ? `Sit as ${name}` : 'Leave', { variant: take ? 'primary' : 'ghost', size: 'sm',
+        title: take ? `Play ${name}: only you move its pieces until you leave` : `Leave the ${name} seat`,
+        onClick: async () => {
+          b.disabled = true
+          try { await globalThis.chronologDesktop?.seat(slot, take) } catch (error) { say(error.message) } finally { b.disabled = false }
+        } })
+      b.dataset.seat = String(slot)
+      b.disabled = take && seats.some(other => other?.mine)
+      if (b.disabled) b.title = 'Leave your seat first'
+      row.append(b)
+    }
+    return row
+  }), ...(watching.length ? [Object.assign(document.createElement('span'), { textContent: 'Watching: ' + watching.join(', ') })] : []))
 }
 
 // Re-run recent engine moves that this browser has not checked yet. Only on request: a visitor
@@ -462,6 +504,7 @@ globalThis.chronologDesktop?.register({
   },
   // Who signed each saved step, and who else is in the window (the Desktop's bridge)
   history(entries) { history = entries; render() },
+  seats(list) { seats = Array.isArray(list) ? list : null; render() },
   presence(list) { viewers = list; render() },
   // A small picture of the board for others' window summaries, from the position itself
   preview: () => boardPicture(chess.view(state).fen),

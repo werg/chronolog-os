@@ -368,6 +368,11 @@ const sites = [
       ["status === 'differs' ? { overturned: 1 } : { claimed: 1 } }", "status === 'differs' ? { overturned: 1 } : null }",
         'a move signed elsewhere and not re-run here is taken on trust'],
     ]],
+  ['tests/desktop-chess.test.mjs', "a hand move names the side to move; replaying it for the other side is refused",
+    'scripts/desktop-apps/chess-game.mjs', [
+      ["      if (action.as && view(state).turn !== action.as) throw Error('This move was made for the other side.')", '',
+        'a move claimed for the side not to move is refused'],
+    ]],
   ['tests/emport.test.mjs', 'rejected checkpoints, events and traps leave a recoverable instance', emport, [
     ["if (meta?.build !== build) fail('the checkpoint belongs to a different build')", '', 'a checkpoint from another build is refused'],
     ['if (broken && !recovering) fail(', 'if (false) fail(', 'a failed frame stops the instance'],
@@ -528,5 +533,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 192,
+  expected: 193,
 })
