@@ -14,6 +14,8 @@ Every app on the Desktop opens in a window that is either private or shared. A p
 | Files and Process Manager | Browser views over the workspace. A private window can still read and edit shared files. |
 | Installed Wasm packages | The browser that acts runs each step. |
 
+A new Desktop keeps the access its creator passes with `--access`. The public demo is created with the template's `demo` preset, `tendril page new <slug> --template desktop --preset demo`, which lets anyone with the link write without an account (`write-anonymous`) and starts the primary scene on arrival. For a page that already exists, run `tendril page access <slug> write-anonymous`.
+
 The page fetches its own compressed app bundles on demand and checks the SHA-256 of each one. It needs its published assets and a workspace session for collaboration. Visitors need no companion service.
 
 ## Share a window
