@@ -127,9 +127,9 @@ Set either service topic to `null` to omit it. The CLI accepts
   and `proc signal`. The component applies deliveries/signals as the original
   signer and enforces the process's permissions. `writers` requires a member
   writer; use `anyone` if the process should accept guest input. Stage the
-  proc fact and let it fold before the driver steps it. `busDir`, `allowBusSignals`
-  and `canRelayBusAction` were removed; VFS files do not enqueue messages or
-  send signals. Explicit driver `watches` still work.
+  proc fact and let it fold before the driver steps it. Files on the drive never
+  enqueue messages or send signals; a driver `watches` entry wakes a process
+  when a watched topic or drive prefix changes.
 
 All staged actions use the signed operation's `applyFrom` part or roll back
 with the rest of the operation. Route new commands through these topics, not

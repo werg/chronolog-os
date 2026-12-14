@@ -209,12 +209,12 @@ export function isMachineRunModifying(simState, beforeState = null, { session = 
  *
  * Interactive & shared-VM options:
  * - `attest`:
- *   - `'deferred'` (default): **shared-VM fast path** — enqueue the signed command intent to the sequencer
- *     immediately (~1–2 ms) without waiting for this machine to finish running Linux! Avoids
- *     head-of-line lag contention and stale read-sets when multiple people share a VM. Once
- *     sequenced, the fastest executor (or this peer's background sync) folds it once in authored
- *     order (provisionally; nothing waits for finality) and publishes the execution claim via `publishAttestations()`,
- *     as its own fact authored when the run ends. A command of any length is never refused as late.
+ *   - `'deferred'` (default): submit the signed command intent at once, without running Linux
+ *     first, so a slow command does not hold back other people's commands or leave a stale read
+ *     set. Each replica folds the intent in log order and an executing replica runs it there; with
+ *     `wait`, this returns after this device folded it (provisionally; nothing waits for finality).
+ *     The execution claim is published by `publishAttestations()` as its own fact, authored when
+ *     the run ends. A command of any length is never refused as late.
  *   - `true`: execute locally before signing and attach the execution claim inline. The fact keeps
  *     the author time from before the run, so use it only for commands far shorter than the
  *     settlement window.
