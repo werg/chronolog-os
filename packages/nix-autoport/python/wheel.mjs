@@ -21,12 +21,17 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { extensionModule, walk } from './collect.mjs'
-import { hasTagSection } from './image.mjs'
+import { DL_IMPORTS, hasTagSection } from './image.mjs'
 
 export const WHEEL_FORMAT = 'chronolog-wheel/v1'
 const IMPORT_MODULES = new Set(['env', 'GOT.mem', 'GOT.func'])
-// Provided by the loader for each side module, not looked up in the interpreter's exports.
-const LOADER_PROVIDED = new Set(['memory', '__indirect_function_table', '__stack_pointer', '__memory_base', '__table_base'])
+// Provided by the loader for each side module, not looked up in the interpreter's exports: the
+// shared memory, table and stack pointer, the module's bases, and the host's dl calls, which the
+// host binds in a side module directly (an extension that loads libraries itself, like matplotlib's
+// _tkagg).
+const LOADER_PROVIDED = new Set(['memory', '__indirect_function_table', '__stack_pointer', '__memory_base', '__table_base', ...DL_IMPORTS])
+// The host's own names, which no module may import.
+const HOST_NAME = /^(?:__chronolog_|__asyncify_|asyncify_)/u
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
@@ -59,6 +64,9 @@ export function sideModuleInfo(bytes, { name = 'module', init = null } = {}) {
   let exceptions = null
   for (const imp of WebAssembly.Module.imports(module)) {
     if (!IMPORT_MODULES.has(imp.module)) throw new Error(`WHEEL_FOREIGN_IMPORT:${name}:${imp.module}.${imp.name}`)
+    if (HOST_NAME.test(imp.name)) throw new Error(`WHEEL_HOST_NAME:${name}:${imp.module}.${imp.name}`)
+    // The dl calls are bound only as direct calls; no module exports one to take the address of.
+    if (imp.module === 'GOT.func' && DL_IMPORTS.includes(imp.name)) throw new Error(`WHEEL_DL_ADDRESS:${name}:${imp.name}`)
     if (imp.kind === 'tag') exceptions = 'wasm-eh-v1'
     if (imp.module === 'env' && LOADER_PROVIDED.has(imp.name)) continue
     needs.add(imp.name)

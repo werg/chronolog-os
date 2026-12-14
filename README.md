@@ -185,6 +185,7 @@ one instruction at a time.
 - [Replay and fork GUI interactions in Chronolog Desktop](docs/DESKTOP_APPS.md) with Fifteen, the puzzle collection, NetHack and Freedoom co-op.
 - [Install portable Wasm apps](docs/PORTABLE_APPS.md) with a standalone Mandelbrot explorer.
 - [How shared interactions work](docs/SHARED_INTERACTIONS.md) covers provisional input, checkpoints, replay and live signals for shared windows.
+- [Python wheels](docs/PYTHON_WHEELS.md): numpy, pandas, scipy and matplotlib as wheels for the OS's one CPython, the offline wheelhouse, shared OpenBLAS, and how extensions load.
 
 - **[`docs/PROCESS_REDUCERS.md`](docs/PROCESS_REDUCERS.md)**: Wasm OS (`os/<name>`), resumable Merkle-paged continuations (`proc/<id>`), O(1) CoW fork, unified `chronolog-tool/v1`, and RV64 compatibility VM (`vm/<name>`).
 - **[`docs/CPOSIX.md`](docs/CPOSIX.md)**: `cposix/v1` deterministic Chronolog-native POSIX semantics.
