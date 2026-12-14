@@ -13,6 +13,7 @@ import {
 import { INLINE_OUTPUT_BYTES, OUTPUT_FILES, externalizeOutputs, inlineOutputs, outputFiles, outputValue } from '../packages/wasm-os/src/notebook-outputs.mjs'
 import { notebookPageHtml, PUBLISHED_POLICY } from '../scripts/desktop-apps/notebook-publish.mjs'
 import { installResult, progressText } from '../scripts/desktop-apps/notebook-status.mjs'
+import { PREVIEW_HEIGHT, PREVIEW_WIDTH, drawPreview, plotUrl, previewModel } from '../scripts/desktop-apps/notebook-preview.mjs'
 
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
 const frame = value => MARK + JSON.stringify(value) + '\n'
@@ -141,10 +142,47 @@ test('ending a kernel signs a SIGKILL only when the tree shows it ended, and an 
   kills = true
   assert.equal(await session.end('nb-w-asof-1'), true)
   assert.deepEqual(applied.map(updates => updates.map(update => [update.command, update.input.arguments])),
-    [[['signal', { pid: 'nb-w-asof-1', signal: 'SIGKILL' }]]])
+    [[['signal', { pid: 'nb-w-asof-1', signal: 'SIGKILL' }]]], 'ending a kernel is a SIGKILL')
   assert.equal(await session.end('nb-w-asof-2'), false, 'already ended')
   assert.equal(await session.end('nb-w-asof-3'), false, 'gone')
   assert.equal(applied.length, 1)
+})
+
+test('the save picture is the last cell that ran with its output, or its plot', () => {
+  const code = (id, count, source, outputs = []) => ({ id, cell_type: 'code', source, execution_count: count, outputs, metadata: {} })
+  const stream = text => ({ output_type: 'stream', name: 'stdout', text })
+  assert.equal(previewModel({ cells: [code('a', null, 'x = 1'), { id: 'm', cell_type: 'markdown', source: '# t' }] }), null, 'nothing ran: no picture')
+
+  const doc = { cells: [
+    code('late', 7, 'for i in range(9):\n  print(i)\n# a\n# b\n# c\n# d', [stream('0\n1\n2\n3\n4\n5\n6\n7\n')]),
+    code('early', 3, 'plt.plot([1, 2])', [{ output_type: 'display_data', data: { 'image/png': 'aGk=', 'text/plain': '<Figure 1>' }, metadata: {} }]),
+  ] }
+  assert.deepEqual(previewModel(doc), { kind: 'cell', count: 7, source: ['for i in range(9):', '  print(i)', '# a', '# b', '# c'],
+    output: ['0', '1', '2', '3', '4', '5'], error: false }, 'the highest execution count, not the last cell in the page')
+  doc.cells[0].execution_count = 1
+  assert.deepEqual(previewModel(doc), { kind: 'plot', count: 3, mime: 'image/png', value: 'aGk=' })
+  assert.equal(plotUrl(previewModel(doc)), 'data:image/png;base64,aGk=')
+
+  const sha = 'b'.repeat(64)
+  doc.cells[1].outputs = [{ output_type: 'display_data', data: { 'text/plain': '<Figure 1>' },
+    metadata: { [OUTPUT_FILES]: { 'image/svg+xml': { path: `/shared/.notebook-outputs/${sha}.svg`, sha256: sha, bytes: 10 } } } }]
+  assert.equal(previewModel(doc).kind, 'cell', 'a stored plot this window has not read is shown as its text')
+  assert.deepEqual(previewModel(doc, key => key === sha ? '<svg/>' : undefined), { kind: 'plot', count: 3, mime: 'image/svg+xml', value: '<svg/>' })
+  doc.cells[1].outputs = [{ output_type: 'error', ename: 'NameError', evalue: "name 'plt' is not defined", traceback: [] }]
+  assert.deepEqual(previewModel(doc).output, ["NameError: name 'plt' is not defined"])
+  assert.equal(previewModel(doc).error, true)
+
+  // Drawn on any 2D context: here one that records its calls.
+  const calls = []
+  const context = new Proxy({}, { get: (target, name) => name in target ? target[name] : (...args) => calls.push([name, ...args]),
+    set: (target, name, value) => { calls.push([name + '=', value]); return true } })
+  drawPreview(context, previewModel(doc))
+  assert.deepEqual(calls[1], ['fillRect', 0, 0, PREVIEW_WIDTH, PREVIEW_HEIGHT])
+  assert.deepEqual(calls.filter(call => call[0] === 'fillText').map(call => call[1]), ['[3]', 'plt.plot([1, 2])', "NameError: name 'plt' is not defined"])
+  assert.ok(calls.some(call => call[0] === 'fillStyle=' && call[1] === '#b3261e'), 'an error is drawn as one')
+  calls.length = 0
+  drawPreview(context, { kind: 'plot', count: 3, mime: 'image/png', value: 'aGk=' }, { width: 640, height: 480 })
+  assert.deepEqual(calls.find(call => call[0] === 'drawImage').slice(2), [54, 26, 277, 208], 'the plot fits, its aspect kept')
 })
 
 test('a published page shows the cells and their outputs and runs nothing', () => {
@@ -215,7 +253,7 @@ for name in [name for name in sys.modules if name.split('.')[0] == 'matplotlib']
     del sys.modules[name]
 sys.meta_path.insert(0, Absent())
 third = driver.handle(kernel, json.dumps({'id': 'r3', 'op': 'execute', 'cell': 'c3', 'source': 'import matplotlib'}))
-print(json.dumps({'written': out.getvalue(), 'first': first, 'second': second, 'third': third, 'reporter': pip.reporter, 'open': len(figures)}))
+print(json.dumps({'written': out.getvalue(), 'first': first, 'second': second, 'third': third, 'reporter_cleared': pip.reporter is None, 'open': len(figures)}))
 `
   const run = spawnSync(python(), ['-I', '-c', harness], { input: driver, encoding: 'utf8' })
   assert.equal(run.status, 0, run.stderr)
@@ -223,7 +261,7 @@ print(json.dumps({'written': out.getvalue(), 'first': first, 'second': second, '
   assert.ok(result.written.startsWith(MARK) && result.written.endsWith('\n') && result.written.split('\n').length === 2,
     'one progress frame, written while the cell ran')
   assert.deepEqual(JSON.parse(result.written.slice(MARK.length)), { event: 'fetch', url: 'https://pypi.org/simple/x/', type: 'progress', id: 'r1', cell: 'c1' })
-  assert.equal(result.reporter, null, 'the reporter belongs to one cell')
+  assert.equal(result.reporter_cleared, true, 'the reporter belongs to one cell')
   assert.deepEqual(result.first.outputs, [{ output_type: 'stream', name: 'stdout', text: 'after\n' }], 'progress is not a cell output')
   assert.deepEqual(result.second.outputs.filter(item => item.output_type === 'display_data').map(item => item.data),
     [{ 'image/png': Buffer.from('PNG-1').toString('base64'), 'text/plain': '<Figure 1>' },
