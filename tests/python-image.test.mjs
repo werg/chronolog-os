@@ -16,7 +16,7 @@ import { FLAGS, definedGlobals, exceptionProfile, initSymbol, localizeExtension,
 import { expandResponseFiles, linkPlan } from '../packages/nix-autoport/python/pyext-link.mjs'
 import { collect, extensionModule } from '../packages/nix-autoport/python/collect.mjs'
 import { dynamicMainProblems, exportNames, inittab } from '../packages/nix-autoport/python/image.mjs'
-import { missingExports, sideModuleInfo, unresolved, wheelName } from '../packages/nix-autoport/python/wheel.mjs'
+import { missingExports, mistyped, sideModuleInfo, unresolved, wheelName } from '../packages/nix-autoport/python/wheel.mjs'
 
 const fixture = new Uint8Array(readFileSync(new URL('./nix-autoport-fixtures/pyext-mod.o', import.meta.url)))
 const defined = bytes => symbols(bytes).filter(s => !(s.flags & FLAGS.undefined) && s.name)
@@ -124,19 +124,22 @@ test('the inittab lists every module once, sorted, before the upstream entries',
 const sideFixture = new Uint8Array(readFileSync(new URL('./nix-autoport-fixtures/pyext-side.so', import.meta.url)))
 
 /**
- * A minimal module with a dylink.0 section, one function import and a `__wasm_call_ctors` export;
- * with `define`, it also exports a function under the imported name.
+ * A minimal module with a dylink.0 section, one function import (of type `params -> results`, as
+ * valtype bytes) and a `__wasm_call_ctors` export; with `define`, it also exports a function under
+ * the imported name; with `stub`, its function is named as wasm-ld names a call through a mismatched
+ * declaration of `stub`.
  */
-function sideModuleImporting(module, name, { ctors = true, tag = false, define = false } = {}) {
+function sideModuleImporting(module, name, { ctors = true, tag = false, define = false, params = [], results = [], stub = null } = {}) {
   const str = t => [t.length, ...Buffer.from(t)]
   const section = (id, body) => [id, body.length, ...body]
   const dylink = [...str('dylink.0'), 1, 4, 0, 0, 0, 0]
-  const types = [1, 0x60, 0, 0]
+  const types = [2, 0x60, params.length, ...params, results.length, ...results, 0x60, 0, 0]
   const imports = [1, ...str(module), ...str(name), 0, 0]
+  const names = stub === null ? [] : section(0, [...str('name'), ...section(1, [1, 1, ...str(`signature_mismatch:${stub}`)])])
   return new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...section(0, dylink), ...section(1, types), ...section(2, imports),
-    ...section(3, [1, 0]), ...(tag ? section(13, [1, 0, 0]) : []),
+    ...section(3, [1, 1]), ...(tag ? section(13, [1, 0, 0]) : []),
     ...section(7, [Number(ctors) + Number(define), ...(ctors ? [...str('__wasm_call_ctors'), 0, 1] : []),
-      ...(define ? [...str(name), 0, 1] : [])]), ...section(10, [1, 2, 0, 0x0b])])
+      ...(define ? [...str(name), 0, 1] : [])]), ...section(10, [1, 2, 0, 0x0b]), ...names])
 }
 
 test('a side module states what it imports from the interpreter, and its exception profile', () => {
@@ -200,6 +203,23 @@ test('a global wheel provides names to the other wheels, not to itself', () => {
   assert.deepEqual(unresolved([{ ...blas, needs: ['malloc'] }, scipy, lonely], new Set(['malloc', 'PyLong_FromLong'])),
     { 'lonely.whl': ['zgemm_'] })
   assert.deepEqual(unresolved([scipy], ['PyLong_FromLong']), { 'scipy.whl': ['dgemm_', 'cblas_ddot'] })
+})
+
+test('a wheel importing a function with another type than the global wheel exports is refused, as is a wasm-ld stub', () => {
+  const getrf = sideModuleInfo(sideModuleImporting('env', 'dgetrf_', { params: [0x7f], results: [0x7f] }))
+  assert.deepEqual(getrf.needTypes, { dgetrf_: '(i32)->(i32)' })
+  const provider = sideModuleInfo(sideModuleImporting('env', 'malloc', { define: true }))
+  assert.deepEqual(provider.provideTypes, { malloc: '()->()' })
+  const blas = { file: 'blas.whl', global: true, provides: ['dgetrf_'], needs: [], modules: [], provideTypes: { dgetrf_: '(i32)->()' } }
+  const numpy = needTypes => ({ file: 'numpy.whl', needs: ['dgetrf_'], modules: [{ path: 'numpy/linalg/_umath_linalg.so', needTypes }] })
+  assert.deepEqual(mistyped([blas, numpy(getrf.needTypes)]),
+    { 'numpy.whl': ['numpy/linalg/_umath_linalg.so: dgetrf_ (i32)->(i32), blas.whl has (i32)->()'] },
+    'an import of another type than the global wheel exports is refused')
+  const fixed = sideModuleInfo(sideModuleImporting('env', 'dgetrf_', { params: [0x7f] }))
+  assert.deepEqual(mistyped([blas, numpy(fixed.needTypes)]), {})
+  assert.deepEqual(mistyped([numpy(getrf.needTypes)]), {}, 'a name no global wheel provides is for unresolved()')
+  assert.throws(() => sideModuleInfo(sideModuleImporting('env', 'f', { stub: 'saxpy_' }), { name: 'blas' }),
+    /WHEEL_SIGNATURE_MISMATCH:blas:saxpy_/u, 'a module with a wasm-ld signature stub is refused')
 })
 
 test('a side module calls the host dl calls directly; it may not take their address or import host names', () => {

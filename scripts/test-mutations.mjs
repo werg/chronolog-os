@@ -492,6 +492,12 @@ const sites = [
     ["      u.input?.arguments?.topic === self)) return { ok: false, code: 'os:exec_unapplied' }", "      u.input?.arguments?.topic === self) && false) return { ok: false, code: 'os:exec_unapplied' }",
       'an exec whose spawn is not applied in its fact is refused'],
   ]],
+  ['tests/python-image.test.mjs', 'a wheel importing a function with another type than the global wheel exports is refused, as is a wasm-ld stub',
+    'packages/nix-autoport/python/wheel.mjs', [
+      ['if (provider !== undefined && provider.type !== type) found.push', 'if (false) found.push',
+        'an import of another type than the global wheel exports is refused'],
+      ['if (signatures.mismatches.length) throw', 'if (false) throw', 'a module with a wasm-ld signature stub is refused'],
+    ]],
   ['tests/python-os-image.test.mjs', 'an interpreter image fills the slot as it is, with the Chronolog modules added and raise exported', 'scripts/build-python-image.mjs', [
     ["  if (!WebAssembly.Module.exports(new WebAssembly.Module(out)).some(e => e.name === 'raise' && e.kind === 'function')) {", '  if (false) {',
       'an interpreter Ctrl-C cannot reach is refused'],
@@ -631,5 +637,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 234,
+  expected: 236,
 })
