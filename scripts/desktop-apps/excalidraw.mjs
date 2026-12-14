@@ -85,6 +85,7 @@ export function packageNotice(manifest, files) {
   const holder = name.startsWith('@excalidraw/') ? '2020 Excalidraw' : author || 'the ' + manifest.name + ' authors'
   if (manifest.license === 'MIT') return name + '\n' + mit(holder)
   if (manifest.license === 'ISC') return name + '\n' + isc(holder)
+  if (manifest.license === 'CC0-1.0') return name + '\nCC0 1.0 Universal public domain dedication by ' + holder + '.\n'
   throw Error('No license text for ' + name + ' (' + manifest.license + ')')
 }
 
