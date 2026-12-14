@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { instrumentWasmModule } from '@chronolog/peer-session/kernel'
 import { assertMount } from './converge.mjs'
 import { installOsPackage, osTopic } from './os.mjs'
-import { readDriveRange } from './drive-read.mjs'
+import { readDriveFile } from './drive-read.mjs'
 import { WASI_PROC_V3_EXCEPTIONS_V1 } from './os-browser.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 
@@ -77,21 +77,6 @@ async function readApproved(view, { topic, domain, file, session, app }) {
   const stat = await query(drive, { query: 'stat', arguments: { path: file } })
   if (stat?.kind !== 'file' || (!stat.pageRoot && typeof stat.ref !== 'string') || !Number.isSafeInteger(stat.size) ||
       stat.size < 8 || stat.size > 16 * 1024 * 1024) throw new Error('OS_BUILD_FILE_INVALID')
-  const bytes = Buffer.alloc(stat.size)
-  // A file a command wrote by reference reads from its blob (readDriveRange).
-  const blobs = new Map()
-  for (let offset = 0; offset < stat.size;) {
-    const length = Math.min(65536, stat.size - offset)
-    const chunk = await readDriveRange(app, query, drive, { path: file, offset, length }, blobs)
-    if ((chunk?.pageRoot ?? null) !== (stat.pageRoot ?? null) || (!stat.pageRoot && chunk.ref !== stat.ref) ||
-        chunk.size !== stat.size || chunk.offset !== offset ||
-        chunk.version !== stat.version || chunk.length !== length || typeof chunk.base64 !== 'string') {
-      throw new Error('OS_BUILD_FILE_CHANGED')
-    }
-    const part = Buffer.from(chunk.base64, 'base64')
-    if (part.length !== length) throw new Error('OS_BUILD_FILE_CHANGED')
-    part.copy(bytes, offset)
-    offset += length
-  }
-  return bytes
+  // A file a command wrote by reference reads from its blob.
+  return readDriveFile(app, query, drive, file, { expect: stat, changed: 'OS_BUILD_FILE_CHANGED' })
 }

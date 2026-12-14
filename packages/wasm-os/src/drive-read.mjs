@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Reading drive files from the host, whichever way the drive stores them. Portable.
-import { bytesToBase64 } from './base64.mjs'
+import { base64ToBytes, bytesToBase64 } from './base64.mjs'
 
 const REF = /^cas:sha256-[0-9a-f]{64}$/u
 const TEXT = new TextDecoder()
@@ -27,4 +27,38 @@ export async function readDriveRange(app, query, drive, args, blobs = new Map())
   const part = bytes.subarray(offset, offset + length)
   const base = { size, offset, length, pageRoot: null, ref: res.ref, version: res.version }
   return args?.encoding === 'utf8' || args?.encoding === 'text' ? { ...base, text: TEXT.decode(part) } : { ...base, base64: bytesToBase64(part) }
+}
+
+/**
+ * The whole file at `path` on `drive` as bytes, read in `readDriveRange` parts, so a file a command
+ * wrote by reference reads from its blob. `expect` is what the file must be in every part: a
+ * `stat` answer (size, version, pageRoot or ref), or `{ size }` alone, as a manifest records it.
+ * Without `expect` the file is looked up with `stat` first, and a missing file or a directory
+ * gives null. A part that disagrees (the file changed between reads) throws `changed`. The first
+ * part is read alone, so a file stored by reference fetches its blob once.
+ */
+export async function readDriveFile(app, query, drive, path, { expect = null, blobs = new Map(), changed = 'OS_DRIVE_FILE_CHANGED', partBytes = 65536 } = {}) {
+  let want = expect
+  if (want === null) {
+    want = await query(drive, { query: 'stat', arguments: { path } })
+    if (want?.kind !== 'file') return null
+  }
+  const size = want.size
+  if (!Number.isSafeInteger(size) || size < 0) throw new Error(changed)
+  const bytes = new Uint8Array(size)
+  const readPart = async offset => {
+    const length = Math.min(partBytes, size - offset)
+    const part = await readDriveRange(app, query, drive, { path, offset, length }, blobs)
+    if (part?.size !== size || part.offset !== offset || part.length !== length || typeof part.base64 !== 'string' ||
+        (want.version !== undefined && (part.version !== want.version || (part.pageRoot ?? null) !== (want.pageRoot ?? null) ||
+          (!want.pageRoot && part.ref !== want.ref)))) throw new Error(changed)
+    const decoded = base64ToBytes(part.base64)
+    if (decoded.length !== length) throw new Error(changed)
+    bytes.set(decoded, offset)
+  }
+  await readPart(0)
+  const rest = []
+  for (let offset = partBytes; offset < size; offset += partBytes) rest.push(offset)
+  await Promise.all(rest.map(readPart))
+  return bytes
 }

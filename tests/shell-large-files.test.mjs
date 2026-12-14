@@ -9,7 +9,7 @@ import { LogApplicationSession, LogService, createLog, createLogIdentity } from 
 import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { casRef, putBlobDag } from '@chronolog/records'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
-import { readDriveRange } from '../packages/wasm-os/src/drive-read.mjs'
+import { readDriveFile, readDriveRange } from '../packages/wasm-os/src/drive-read.mjs'
 import { quickSettlement } from './helpers.mjs'
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -101,4 +101,51 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
     assert.deepEqual(await peer.query('vfs', { query: 'treeRoot', arguments: {} }), await app.query('vfs', { query: 'treeRoot', arguments: {} }), label)
     assert.equal(sha256(await hostRead(peer, '/copy.txt')), sha256(five), label)
   }
+})
+
+test('readDriveFile reads a paged or by-reference file whole and refuses one that is not what was expected', async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const owner = createLogIdentity({ accountId: 'owner' })
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
+    creator: owner, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs'] }],
+  })
+  const app = await LogApplicationSession.open({ genesis, identity: owner, host, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false })
+  t.after(() => app.close())
+  await app.sync()
+  const imports = await seedStandardModules(app.cas)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  await app.sync()
+  const write = async args => {
+    const done = await (await app.submit({ domain: 'os', updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: args } }] })).materialized()
+    assert.equal(done.outcome, 'accepted', done.rejectionCode)
+  }
+  const paged = Buffer.from(big.subarray(0, 150_000))
+  await write({ path: '/paged.txt', base64: paged.toString('base64') })
+  const { hash } = await putBlobDag(app.cas, five, 'public')
+  await write({ path: '/byref.txt', casRef: casRef(hash) })
+  await write({ path: '/empty.txt', text: '' })
+
+  const query = (topic, input) => app.query(topic, input)
+  // Count blob fetches; each answers with the real blob, fetched once here.
+  const blob = await app.content.get(hash)
+  const fetched = []
+  const counting = { content: { get: async id => { fetched.push(id); return blob } } }
+  assert.deepEqual(await readDriveFile(counting, query, 'vfs', '/paged.txt'), new Uint8Array(paged), 'a paged file reads in parts')
+  assert.equal(fetched.length, 0, 'a paged file needs no blob')
+  assert.deepEqual(await readDriveFile(counting, query, 'vfs', '/byref.txt'), new Uint8Array(five), 'a file stored by reference reads as its blob')
+  assert.deepEqual(fetched, [hash], 'its blob is fetched once for all parts')
+  // Through the session's own content (concurrent fetches of one blob there fail with CONTENT_CACHE_CONTENTION).
+  assert.deepEqual(await readDriveFile(app, query, 'vfs', '/byref.txt'), new Uint8Array(five))
+  assert.deepEqual(await readDriveFile(app, query, 'vfs', '/empty.txt'), new Uint8Array(0))
+  assert.equal(await readDriveFile(app, query, 'vfs', '/missing.txt'), null, 'a missing file is null')
+
+  const stat = await query('vfs', { query: 'stat', arguments: { path: '/paged.txt' } })
+  assert.deepEqual(await readDriveFile(app, query, 'vfs', '/paged.txt', { expect: stat }), new Uint8Array(paged))
+  await assert.rejects(readDriveFile(app, query, 'vfs', '/paged.txt', { expect: { size: paged.length + 1 } }), /OS_DRIVE_FILE_CHANGED/u,
+    'a file of another size than expected is refused')
+  const edited = Buffer.from(paged)
+  edited[0] ^= 1
+  await write({ path: '/paged.txt', base64: edited.toString('base64') })
+  await assert.rejects(readDriveFile(app, query, 'vfs', '/paged.txt', { expect: stat, changed: 'MY_FILE_CHANGED' }), /MY_FILE_CHANGED/u,
+    'a file rewritten at the same size since its stat is refused')
 })
