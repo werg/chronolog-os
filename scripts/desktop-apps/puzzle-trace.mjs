@@ -24,7 +24,7 @@ export function puzzleTrace({ name, ready, read, click, menu, key }) {
     Tracks: 'Edit a track', Twiddle: 'Rotate a group of tiles', Undead: 'Edit a monster placement',
     Unequal: 'Edit a number', Unruly: 'Mark a colour', Untangle: 'Move a vertex',
   }[name] ?? `Play ${name}`
-  let current
+  let current, heard = ''
   let description = { summary: 'Open ' + name, scope, command: 'open' }
 
   function board(save, text) {
@@ -120,6 +120,19 @@ export function puzzleTrace({ name, ready, read, click, menu, key }) {
     },
     describe() {
       return description
+    },
+    // For screen readers, once per committed change: what changed, unless it only names the key
+    // pressed, and the status bar when its words change (a count, "COMPLETED!"). `hear` sets the
+    // status already on screen (after opening or restoring) so it is not read as news.
+    hear(status) { heard = String(status ?? '').trim() },
+    spoken(status) {
+      const words = []
+      const keyOnly = Array.isArray(description.command) && description.command[0] === 'key' && description.summary.startsWith('Play ')
+      if (!keyOnly) words.push(description.summary)
+      const now = String(status ?? '').trim()
+      if (now && now !== heard) words.push(now)
+      heard = now
+      return words.join('. ')
     },
     perform(command) {
       if (!ready()) throw new Error('Finish the current puzzle interaction before playing')

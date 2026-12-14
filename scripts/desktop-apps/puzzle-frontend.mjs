@@ -31,7 +31,10 @@ function puzzleFlushChanges() {
         puzzleChangeQueued = false;
         if (!puzzleCanSave()) return;
         puzzleChanged = false;
-        if (puzzleTracing.commit(puzzleHint)) globalThis.chronologDesktop.changed();
+        if (puzzleTracing.commit(puzzleHint)) {
+            globalThis.chronologDesktop.changed();
+            globalThis.chronologDesktop.announce?.(puzzleTracing.spoken(statusbar?.textContent));
+        }
     });
 }
 
@@ -146,11 +149,13 @@ function puzzleRegisterBridge() {
         },
     });
     puzzleTracing.reset();
+    puzzleTracing.hear(statusbar?.textContent);
     bridge.register((${puzzleCheckpoint})({
         build: puzzleBuild, wasm, ready: puzzleCanSave, display: puzzleDisplay,
         restoreDisplay(state, surfaces) {
             puzzleRestoreDisplay(state, surfaces);
             puzzleTracing.reset(true);
+            puzzleTracing.hear(statusbar?.textContent);
         },
         label: () => name, describe: puzzleTracing.describe, observe: puzzleTracing.observe, perform: puzzleTracing.perform,
     }));

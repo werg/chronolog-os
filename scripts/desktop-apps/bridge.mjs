@@ -25,15 +25,36 @@ export function installDesktopBridge() {
     if (!root.getAttribute('lang')) root.setAttribute('lang', 'en')
     if (!document.title.trim() && typeof config.title === 'string') document.title = config.title.slice(0, 100)
     if (body && !document.querySelector('main, [role="main"]')) {
-      const parts = [...body.children].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) &&
+      const parts = [...body.children].filter(el => el !== speech && !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) &&
         !el.hidden && el.getAttribute('aria-hidden') !== 'true')
       if (parts.length === 1 && !parts[0].getAttribute('role')) parts[0].setAttribute('role', 'main')
     }
     const title = document.title.trim().slice(0, 100)
     if (title !== labelled) { labelled = title; send({ type: 'label', title }) }
   }
+  // Polite words from the app (chronologDesktop.announce), said calmly: a burst keeps only its
+  // last words, spoken 600 ms after it settles. The region exists before anything is said in it.
+  let speech = null, speechTimer
+  function announce(text) {
+    const words = String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+    if (!words) return
+    clearTimeout(speechTimer)
+    speechTimer = setTimeout(() => {
+      if (!speech) return
+      // Cleared first, so the same words for a new move are read again
+      speech.textContent = ''
+      setTimeout(() => { speech.textContent = words }, 60)
+    }, 600)
+  }
   function watchTitle() {
     label()
+    if (document.body && !speech) {
+      speech = document.createElement('div')
+      speech.setAttribute('role', 'status')
+      speech.setAttribute('aria-live', 'polite')
+      speech.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap'
+      document.body.append(speech)
+    }
     if (typeof MutationObserver === 'function' && document.head)
       new MutationObserver(label).observe(document.head, { childList: true, subtree: true, characterData: true })
   }
@@ -109,6 +130,7 @@ export function installDesktopBridge() {
     connected: true,
     branchId: config.branch,
     changed,
+    announce,
     register(api) {
       if (adapter || typeof api.save !== 'function' || typeof api.restore !== 'function')
         throw Error('Invalid or duplicate checkpoint adapter')
