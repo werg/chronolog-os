@@ -238,11 +238,12 @@ export function commutationDecision(profile, build, first, second) {
 export function rebasePlan(profile, build, intervening, proposal) {
   if (!Array.isArray(intervening) || !intervening.length)
     return { decision:'experiment', reason:'no intervening inputs' }
-  let plan = { decision:'skip', reason:'profile', total:intervening.length }
+  let plan = { decision:'skip', reason:'identical', total:intervening.length }
   for (const [index, command] of intervening.entries()) {
     const step = commutationDecision(profile, build, command, proposal)
     if (step.decision === 'review') return { ...step, index, total:intervening.length }
     if (step.decision === 'experiment' && plan.decision === 'skip') plan = { ...step, index, total:intervening.length }
+    if (step.decision === 'skip' && step.reason !== 'identical' && plan.decision === 'skip') plan.reason = 'profile'
   }
   return plan
 }
