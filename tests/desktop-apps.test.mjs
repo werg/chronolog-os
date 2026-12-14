@@ -6,8 +6,9 @@ import { join } from 'node:path'
 import { buildSelection, buildApp } from '../scripts/desktop-apps/build.mjs'
 
 test('desktop selects only declared packages without a visitor server', () => {
-  assert.deepEqual(buildSelection(['build','art','qt','art']), ['art','qt'])
-  assert.deepEqual(buildSelection(['build']), ['nethack','puzzles','art','qt','cad'])
+  assert.deepEqual(buildSelection(['build','puzzles','nethack','puzzles']), ['puzzles','nethack'])
+  assert.deepEqual(buildSelection(['build']), ['nethack','puzzles'])
+  assert.throws(() => buildSelection(['build','art']), /Use build/)
   assert.throws(() => buildSelection(['serve','https://desktop.example']), /Use build/)
   assert.throws(() => buildSelection(['build','..']), /Use build/)
 })
@@ -15,23 +16,23 @@ test('desktop selects only declared packages without a visitor server', () => {
 test('a completed build publishes its packaged entry', async t => {
   const root = await mkdtemp(join(tmpdir(), 'desktop-test-'))
   t.after(() => rm(root, {recursive:true, force:true}))
-  await buildApp(root, 'art', async staging => {
-    await mkdir(join(staging,'art'))
-    await writeFile(join(staging,'art/index.html'),'embedded')
+  await buildApp(root, 'puzzles', async staging => {
+    await mkdir(join(staging,'puzzles'))
+    await writeFile(join(staging,'puzzles/index.html'),'embedded')
   })
-  assert.equal(await readFile(join(root,'art/index.html'),'utf8'),'embedded')
+  assert.equal(await readFile(join(root,'puzzles/index.html'),'utf8'),'embedded')
 })
 
 test('an incomplete app build preserves the previous entry', async t => {
   const root = await mkdtemp(join(tmpdir(), 'desktop-test-'))
   t.after(() => rm(root, {recursive:true, force:true}))
-  await mkdir(join(root,'art'))
-  await writeFile(join(root,'art/index.html'),'original')
-  await assert.rejects(buildApp(root,'art',async staging=>{
-    await mkdir(join(staging,'art'))
-    await writeFile(join(staging,'art/index.html'),'')
+  await mkdir(join(root,'puzzles'))
+  await writeFile(join(root,'puzzles/index.html'),'original')
+  await assert.rejects(buildApp(root,'puzzles',async staging=>{
+    await mkdir(join(staging,'puzzles'))
+    await writeFile(join(staging,'puzzles/index.html'),'')
   }),/Missing application entry/)
-  assert.equal(await readFile(join(root,'art/index.html'),'utf8'),'original')
+  assert.equal(await readFile(join(root,'puzzles/index.html'),'utf8'),'original')
 })
 
 test('corrupt local puzzle source cannot replace an existing installation', async t => {

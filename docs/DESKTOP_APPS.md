@@ -12,11 +12,7 @@ Sign in on the live demo and try `@cloud Write a Python file that draws a triang
 
 ## Try a visual application
 
-Select **Vector Studio** in the gallery. Change the sun’s radius or a color in CodeMirror and watch the SVG preview. **Next scene** switches between a sunset and an orbital drawing. In a shared window, wait for the other browser to see the drawing. Use the history slider to inspect an earlier version, then **Fork here** to take the design in two directions. A private window has its own IndexedDB history.
-
-Only the SVG source is retained. The preview uses an image element inside the sandbox. It never evaluates source as page markup. An exported SVG remains a source file from its authors. Review shared files before embedding them in other sites. The app accepts up to 262,144 UTF-16 code units. A settled edit can be a compact JSON field update or splice when exact byte reconstruction succeeds. The editor uses the same head check as the other GUI apps. Simultaneous edits can conflict.
-
-To rebuild the self-contained document, run `node scripts/desktop-apps/vector-editor.mjs ../tendriller` after installing the locked Tendriller dependencies. The builder includes the upstream licenses and writes `vector.json` in the Desktop template. The page downloads it only on launch or restoration.
+Open **Puzzles** and pick a game, or start with Fifteen. Move a tile, drag History back to an earlier point and choose **Fork** to play on from there in a separate copy. A private window keeps its own IndexedDB history. The page downloads each game only on launch or restoration.
 
 | Desktop feature | Where it executes |
 | --- | --- |
@@ -33,7 +29,7 @@ The page still needs access to its published assets and a room session for colla
 
 Open the same Desktop page in two browser profiles with write access. Select **Shared** and launch **Fifteen**. Both peers see the same window. Slide tile 9 left in one profile, then slide tile 1 up in the other. Choose **Fork here** or use **Machine history** to inspect and branch a point. Reopening the page restores the room's active windows. Choose **Private** before opening a window to keep that copy on this device. Read-only visitors can watch shared windows and use private ones.
 
-**GUI apps** includes Vector Studio, Qt Robot Arm, Piskel, NetHack and OpenSCAD. **Portable Puzzles** and the Fifteen shortcut cover the 40-game collection. The page fetches its own compressed bundles on demand and checks the SHA-256 of each document. Visitors need no companion service. The page already provides a CodeMirror editor and a shared VFS.
+**NetHack** and **Freedoom** are bundled GUI apps. **Puzzles** opens a picker for the 40-game collection. The page fetches its own compressed bundles on demand and checks the SHA-256 of each document. Visitors need no companion service.
 
 Each browser renders the upstream app in an isolated frame. The shared window manager orders settled edits and stores the app build, parent, command when available, digest and checkpoint reference. A writer must name the current head. Concurrent writes against one head can have only one winner. An out-of-date writer rejoins the latest accepted state and may lose uncommitted changes. A shared fork refers to an existing checkpoint and has its own subsequent history. Anyone with access to the room can read shared checkpoints, including document contents.
 
@@ -49,7 +45,7 @@ Type `python` for a prompt. Try `6 * 7`. Each submission starts a fresh interpre
 
 The peer count includes this tab and humans and agents seen over the last five minutes. It measures recent activity. Idle tabs can drop out and closed tabs can linger until cleanup. New shared edits carry the tab's presence identifier and refresh the count even if ephemeral signals are unavailable. There is no periodic heartbeat.
 
-The light and dark switch follows system appearance until a preference is saved. It styles the desktop, app controls and Fifteen display. Art, dungeon colors and game palettes retain their meaning. Qt's native scene theme is a replayable action controlled inside Qt.
+The light and dark switch follows system appearance until a preference is saved. It styles the desktop, app controls and Fifteen display. Dungeon colors and game palettes retain their meaning.
 
 ## Share drafts while working
 
@@ -86,11 +82,11 @@ Choose **Slide 9 left**, then **Fork here**. Try a different move in the copy an
 
 The journal always retains an independent checkpoint. Command sizes are UTF-8 JSON sizes and exclude the checkpoint, metadata and digest. They measure replay instructions, not total storage. Saves retain private document data. Private checkpoints stay in this browser. Shared checkpoints go to the room.
 
-The [bridge](../scripts/desktop-apps/bridge.mjs) accepts an adapter with `save()`, `restore(bytes)`, and optional `label()`, `describe()`, `observe()` and `perform(command)`. An automatic adapter calls `changed()` after relevant changes. The bridge groups notifications over 150 ms. For an observing adapter it rejects ongoing composition or pointer input and looks for two equal canonical strings at least 55 ms apart, with a limit of 16 observations. Qt also waits for its own animation and native controls to settle. This is a heuristic. Later callbacks and hidden state can still change.
+The [bridge](../scripts/desktop-apps/bridge.mjs) accepts an adapter with `save()`, `restore(bytes)`, and optional `label()`, `describe()`, `observe()` and `perform(command)`. An automatic adapter calls `changed()` after relevant changes. The bridge groups notifications over 150 ms. For an observing adapter it rejects ongoing composition or pointer input and looks for two equal canonical strings at least 55 ms apart, with a limit of 16 observations. This is a heuristic. Later callbacks and hidden state can still change.
 
-An observer chooses which facts matter. The puzzle adapter uses the engine's save with timer and cursor information excluded. Clicks, keys and menu actions have interpreters shared by the collection. Fifteen refines a click into a tile command. A drag or configuration operation can retain a label and snapshot alone. The Robot Arm adapter reads the native Qt accessibility labels and samples the material background from WebGL. It replays named changes via native controls, correcting slider rounding with arrow keys. This integration is specific to the pinned example.
+An observer chooses which facts matter. The puzzle adapter uses the engine's save with timer and cursor information excluded. Clicks, keys and menu actions have interpreters shared by the collection. Fifteen refines a click into a tile command. A drag or configuration operation can retain a label and snapshot alone.
 
-The desktop runs one automatic verifier per window with a backlog of three. It keeps the live frame usable. Automatic execution is confined to supported puzzle and Robot Arm interpreters. Project edits use an exact digest after reconstruction, with a 2 MiB limit on the diff inputs and a 2 KiB command limit. Larger projects retain checkpoints. No background replay of arbitrary shell commands, network actions or external file writes is performed.
+The desktop runs one automatic verifier per window with a backlog of three. It keeps the live frame usable. Automatic execution is confined to supported puzzle interpreters. Project edits use an exact digest after reconstruction, with a 2 MiB limit on the diff inputs and a 2 KiB command limit. Larger projects retain checkpoints. No background replay of arbitrary shell commands, network actions or external file writes is performed.
 
 ## Refresh packaged assets
 
@@ -100,7 +96,6 @@ The desktop ships its app bundles. Maintainers can regenerate them from the Chro
 node scripts/desktop-apps.mjs build
 node scripts/desktop-apps.mjs embed
 node scripts/desktop-apps/puzzle-pack.mjs
-node scripts/desktop-apps/embed-art.mjs art qt cad
 node scripts/desktop-apps/embed-nethack.mjs artifacts/desktop/nethack ../tendriller/docs/tutorial/templates/desktop
 node scripts/desktop-apps/doom-data.mjs
 node scripts/desktop-apps/doom-engine-build.mjs artifacts/desktop/doom-engine ../tendriller/docs/tutorial/templates/desktop
@@ -112,11 +107,8 @@ Check the published part counts in `gui-catalog.mjs` after rebuilding. A changed
 | App | What runs | Try |
 | --- | --- | --- |
 | Freedoom Phase 2 | Doomgeneric in a Wasm worker, independent views and a 35 Hz shared clock | Join with two page members, play, pause and verify the replay |
-| Qt Robot Arm | Official Qt 6.8.0 Wasm, Qt Quick 3D and WebGL 2 | Change the arm controls and switch themes |
 | Portable Puzzles | Forty upstream C games compiled with Emscripten | Open Fifteen, move a tile, drag History back, then choose Latest |
-| Piskel | Upstream JavaScript pixel editor with in-frame confirmation dialogs | Draw, export PNG and import another image |
 | NetHack | NetHackWeb and the upstream NetHack 5.0 Wasm engine | Accept a role, dismiss the welcome text and take turns in one shared dungeon |
-| OpenSCAD | Playground, plain source editor and the OpenSCAD Wasm engine | Edit a model and press F5. Optional library packs are omitted |
 
 ## Boundaries and history
 
@@ -127,9 +119,6 @@ Chronolog process windows have retained step history and checkpoint forks. GUI a
 | Application | Checkpoint boundary | Restored state |
 | --- | --- | --- |
 | Fifteen and the 40-game collection | Accepted actions at the common C frontend, after control returns to JavaScript | Linear memory, typed mutable Wasm globals, drawing surfaces, timers and UI controls |
-| Qt Robot Arm | Completed supported gestures and keyboard actions | Four joint angles, collision status and Material theme. Transient focus and animation timing are excluded. |
-| Piskel | Project edits | Native sprite project including layers, frames and playback speed |
-| OpenSCAD | Project changes | Source and project settings. Geometry rebuilds. Camera position, worker and editor undo state are transient. |
 | NetHack | Shared windows save after idle input at a dungeon prompt. Use Save in a private window. | Native dungeon save and settings. The engine reopens the save to continue. Its normal save semantics apply. |
 
 For the Wasm path, `puzzle-wasm.mjs` exports numeric mutable globals at build time and copies the heap and global values at a safe point. It assumes a fixed function table, an idle stack and a host adapter that can restore every relevant resource. All puzzle titles share one adapter. Arbitrary browser windows with live workers, network requests or GPU objects need separate support.
@@ -140,13 +129,13 @@ The Desktop owns the timeline. Each document sends a private MessagePort with a 
 
 For shared GUI edits, Desktop saves an independent copy in this browser before submitting the guarded shared write. A settled acceptance clears the recovery copy. A refusal, interrupted connection or pending receipt keeps it in **Apps → Resume**. **Open recovered copy** opens the exact saved state in a focused private window. If this browser cannot save the recovery, Desktop keeps the edited window open and shows the storage error.
 
-Piskel reconciles edits on a single layer and frame with the same canvas dimensions. It compares whole RGBA pixels and can combine disjoint strokes or identical changes. When both sides changed the image, the browser codec supports opaque and fully transparent pixels. The single-frame checkpoint has no durable identities for ordered layers or frames, so structural changes require a separate copy. Piskel merges project fields such as playback speed and layer opacity. The shared tip's tool, brush size and selected colors stay in the shared result. The recovered copy retains its exact original controls. Vector Studio and OpenSCAD combine disjoint text changes. OpenSCAD also merges independent fields and changes in distinct files when source paths and order are stable.
+The generic reconciler in the Tendriller kit combines disjoint changes. For a PNG image on a single frame with unchanged dimensions it compares whole RGBA pixels and can combine disjoint strokes or identical changes. It combines disjoint text changes and merges independent JSON project fields. Structural changes such as reordered layers or files with unstable paths require a separate copy. The recovered copy retains its exact original state.
 
 **Merge into shared** in the recovery drawer can reconcile a saved branch after reopening. It uses the original checkpoint as the common ancestor and submits against the current shared head. Overlapping edits, a different build, an unavailable ancestor or incompatible document structure leave both versions intact. **Undo my edit** submits a compensating change for the latest eligible edit accepted from the current tab. If a newer edit changed the same values, the undo is refused. These checks cover saved document state and cannot infer dependencies such as the region a flood fill read.
 
 The title bar **Evidence** panel checks adjacent saved operations in fresh copies. [The replay guide](GENERIC_INTERACTIONS.md#what-the-desktop-learns-from-other-processes) lists each observation, its limits and what peers receive. The other portable puzzles probe Undo and Redo. NetHack supports a wait probe from an idle turn. Save a starting position and then two turns separately to compare the order of those turns.
 
-Fifteen and Qt Robot Arm compare three successor actions after replay in disposable copies. Fifteen checks undo, redo and refusal of an invalid tile. Qt changes a joint, returns to the saved angle and checks refusal of an out-of-range angle. An expected refusal must leave the observation unchanged. History shows the checks or the first discrepancy and retains the original checkpoint. The evidence covers the declared observation and these finite actions.
+Fifteen compares three successor actions after replay in disposable copies. It checks undo, redo and refusal of an invalid tile. An expected refusal must leave the observation unchanged. History shows the checks or the first discrepancy and retains the original checkpoint. The evidence covers the declared observation and these finite actions.
 
 IndexedDB holds up to 24 private copies and eight shared recovery copies per page. Each copy is limited to 48 points or 64 MiB after compression, with each input at most 32 MiB. Browser writes update the payload and branch together and reject stale heads. Reopen checks the app build, byte length and SHA-256 digest. The Resume drawer can delete a closed copy's Desktop history. This does not clear an upstream app's own databases. Browser storage eviction or a build change can make saves unavailable. Keep important work separately.
 
@@ -156,7 +145,7 @@ Run `checkActionHistory(page, screenshotPath)` from [browser-check.mjs](../scrip
 
 The Desktop template lives under `docs/tutorial/templates/desktop` in Tendriller. Run `checkSharedGui(a,b,screenshot)` in two separately signed-in Playwright contexts on a fresh page. The check covers moves from both authors, fork visibility and reload. Run `checkMachine(page,prefix)` in a fresh private context for the machine timeline and theme switch. `checkBuiltin(page,screenshot)` deliberately damages an older point of a local test fork and verifies the live board survives. Pass the Playwright browser to `checkPuzzleCollection(browser)` for the upstream adapter checks.
 
-From a built Tendriller checkout, run `DESKTOP_GUI_RECONCILE=1 node --test scripts/test/browser/desktop-wm-e2e.test.mjs` for two signed-in Chromium peers drawing in Piskel. It holds one submission after capture, verifies merge and conditional undo, then reopens the losing branch after reload, checks refusal of the unresolved overlap and merges the corrected branch. The focused Node tests in `scripts/test/gui-runtime.test.mjs` cover conflicting pixels, guarded text and field changes, a missing common ancestor, a difference in a successor, a refusal that changed state, and final settlement that disagrees with a provisional result.
+The focused Node tests in `scripts/test/gui-runtime.test.mjs` cover conflicting pixels, guarded text and field changes, a missing common ancestor, a difference in a successor, a refusal that changed state, and final settlement that disagrees with a provisional result.
 
 Run the portable contract checks on Node 24 with the following command.
 

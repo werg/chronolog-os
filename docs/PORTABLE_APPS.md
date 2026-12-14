@@ -35,7 +35,7 @@ Import only `env.memory` with a minimum of one 64 KiB page. If a maximum is decl
 | −1, x, y | Tap a pixel |
 | 1 through 8, 0, 0 | Invoke a declared button by its one-based index |
 
-This profile suits compact visual tools, turn-based games and simulations. The existing Qt, Piskel, NetHack, OpenSCAD and fixed-clock apps retain their own runtimes. Arbitrary native executables, GTK window forwarding and unrestricted browser scripts are outside this ABI.
+This profile suits compact visual tools, turn-based games and simulations. The existing puzzle, NetHack and fixed-clock apps retain their own runtimes. Arbitrary native executables, GTK window forwarding and unrestricted browser scripts are outside this ABI.
 
 ## What a successful step means
 
