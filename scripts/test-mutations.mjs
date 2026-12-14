@@ -395,6 +395,12 @@ const sites = [
   ['tests/notebook-polish.test.mjs', "the CPython driver reports pip's requests at once, draws open figures and names missing libraries", kernelDriver, [
     ['            pip.reporter = None\n', '            pass\n', 'the reporter belongs to one cell'],
   ]],
+  ['tests/pip-source-builds.test.mjs', 'nearest refusals: without any one piece, pip installs wheels only and says which piece is missing', 'packages/wasm-os/src/chronolog_pip.py', [
+    ['        if source_builds() is None:\n', '        if True:\n', 'pip builds sdists only when the OS has every piece a build needs'],
+  ]],
+  ['tests/cc-hints.test.mjs', 'nearest refusals: a success with a warning, and an error with no known cause, get no hint', autoport + 'clang/driver.c', [
+    ['    if (rc != 0) hints(diagnostics);\n', '    hints(diagnostics);\n', 'cc hints only after a failed build'],
+  ]],
   ['tests/foreground-jobs.test.mjs', 'sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C discards a typed line', osTopic, [
     ['    packages: pkgRefs,\n', '    packages: {},\n', 'exec mounts the packages installed in the OS'],
   ]],
@@ -496,5 +502,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 183,
+  expected: 185,
 })

@@ -2,8 +2,8 @@
 // pip on Chronolog OS: the image's pip installs into the user site on the shared drive
 // (/mnt/shared/.venv), from the image's wheelhouse (/pkg/wheels) offline and from PyPI through the
 // owner's HTTP egress, so `pip list`, `freeze`, `show` and `uninstall` work, the next Python imports
-// what it installed, and IPython's %pip runs in process. Wheels for other platforms and source-only
-// projects are refused with a message that says why.
+// what it installed, and IPython's %pip runs in process. Wheels for other platforms are refused with
+// a message that says why, and so are source-only projects on an image that cannot build them.
 //
 // The first two tests run the image's CPython once (no device). They use the committed image when
 // it ships pip, else build it from CPYTHON_WASI_ZIP (with CHRONOLOG_PYTHON_LIBS=1 and, offline,
@@ -143,8 +143,8 @@ for name in ['binonly', 'srconly']:
   assert.match(stdout, /^srconly 1$/mu)
   assert.ok(stderr.includes('There is no wasm32-wasi build of binonly: its wheels are for other platforms (such as cp313-cp313-manylinux_2_17_x86_64). ' +
     'Pure-Python wheels install from PyPI, and the image has wasm32-wasi builds of fakenum, tinyhello.'), stderr)
-  assert.ok(stderr.includes('srconly has only a source distribution. Building one runs its build backend in a separate process, ' +
-    'which WASI does not have, so only wheels install here.'), stderr)
+  // This image cannot build sdists (chronolog_pip.source_builds names why; tests/pip-source-builds.test.mjs has each case).
+  assert.match(stderr, /srconly has only a source distribution\. Building it (?:makes a compiled module, which this Python cannot load|needs Python's C headers|runs its build backend in a separate process|needs a C compiler)[^\n]*, so only wheels install here\./u)
   assert.ok(run.commands.some(c => c.command === 'writeFile' && c.arguments?.path === '/shared/.venv/lib/python3.13/site-packages/fakenum/__init__.py'),
     'the install is files on the shared drive')
   // The run is a function of its inputs: a replay writes the same files and prints the same.

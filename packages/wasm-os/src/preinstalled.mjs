@@ -99,7 +99,10 @@ export async function pythonImagePackages(cas, { index, readFile, exceptions } =
   const entry = 'bin/python3.wasm'
   const ref = (await putPackageDag(cas, {
     name: 'python3', version: python.version, runtime: 'wasi-proc-v3',
-    files: { [entry]: await read(python.dir, entry), ...(python.files.LICENSE && { LICENSE: await read(python.dir, 'LICENSE') }) },
+    files: { [entry]: await read(python.dir, entry), ...(python.files.LICENSE && { LICENSE: await read(python.dir, 'LICENSE') }),
+      // C headers (a dynamic image's), at /pkg/python3/include where sysconfig looks for them.
+      ...Object.fromEntries(await Promise.all(Object.keys(python.files).filter(path => path.startsWith('include/')).sort()
+        .map(async path => [path, await read(python.dir, path)]))) },
     wasm: { entry, abi: 'wasi-proc-v3' },
     tool: {
       bin: Object.fromEntries(PYTHON_COMMANDS.map(name => [name, entry])),

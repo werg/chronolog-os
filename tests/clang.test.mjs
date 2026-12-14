@@ -109,6 +109,20 @@ test('a compile error is refused with clang\'s diagnostic and exit status 1, and
     files: { '/mnt/nolink.c': 'int nowhere(void);\nint main(void) { return nowhere(); }\n' } })
   assert.match(unlinked.stdout, /^status=1$/mu)
   assert.match(unlinked.stderr, /undefined symbol: nowhere/u)
+  assert.match(unlinked.stderr, /^cc: hint: nothing you linked defines nowhere\. /mu)
+  assert.doesNotMatch(failed.stderr, /cc: hint:/u, 'an error with no known cause gets no hint')
+  assert.doesNotMatch(failed.stderr + unlinked.stderr, /\x1b\[/u, 'no colour when standard error is not a terminal')
+  // The commonest mistakes get a plain hint after Clang's or wasm-ld's own diagnostic (tests/cc-hints.test.mjs
+  // has every case); CLICOLOR_FORCE colours both, as the Desktop's terminal asks.
+  const mistakes = await sh('cd /mnt && cc noinclude.c -o noinclude; cc nomain.c -o nomain; CLICOLOR_FORCE=1 cc noheader.c -o noheader; true', {
+    files: { '/mnt/noinclude.c': 'int main(void) { printf("hi\\n"); return 0; }\n', '/mnt/nomain.c': 'int helper(void) { return 1; }\n',
+      '/mnt/noheader.c': '#include "missing.h"\nint main(void) { return 0; }\n' } })
+  assert.match(mistakes.stderr, /noinclude\.c:1:\d+: error: call to undeclared library function 'printf'/u)
+  assert.match(mistakes.stderr, /^cc: hint: add #include <stdio\.h> at the top of the file: it declares printf\.$/mu)
+  assert.match(mistakes.stderr, /undefined symbol: (?:main|__main_argc_argv|__main_void)\b/u)
+  assert.match(mistakes.stderr, /^cc: hint: there is no main function\. /mu)
+  assert.match(mistakes.stderr, /\x1b\[[0-9;]*m[^\n]*fatal error: [^\n]*'missing\.h' file not found/u, 'Clang\'s colours')
+  assert.ok(mistakes.stderr.includes('\x1b[1mcc: \x1b[1;36mhint:\x1b[0m there is no header missing.h'), mistakes.stderr)
 })
 
 test('C++ with exceptions compiles in the OS and runs as a command of an OS with wasm-eh-v1', { timeout: 600_000 }, async t => {

@@ -69,12 +69,14 @@ export function releaseSlot(archive) {
   }
 }
 
-/** The slot from an interpreter image directory (bin/python3.wasm, lib/python3.13/, python-image.json). */
+/** The slot from an interpreter image directory (bin/python3.wasm, lib/python3.13/, python-image.json, and include/python3.13/ when it has one). */
 export function imageSlot(dir) {
   const manifest = JSON.parse(readFileSync(join(dir, 'python-image.json'), 'utf8'))
   if (manifest.format !== INTERPRETER_IMAGE_FORMAT || manifest.prefix !== '/pkg/python3') throw new Error('PYTHON_IMAGE_MANIFEST_INVALID')
   const files = { 'bin/python3.wasm': shippedWasm(readFileSync(join(dir, 'bin/python3.wasm'))) }
   for (const path of walk(join(dir, 'lib'))) files[relative(dir, path)] = readFileSync(path)
+  // The dynamic image's C headers, for extension builds in the OS (/pkg/python3/include).
+  if (existsSync(join(dir, 'include'))) for (const path of walk(join(dir, 'include'))) files[relative(dir, path)] = readFileSync(path)
   if (existsSync(join(dir, 'LICENSE'))) files.LICENSE = readFileSync(join(dir, 'LICENSE'))
   Object.assign(files, under('lib/', PYTHON_DRIVERS))
   return {
