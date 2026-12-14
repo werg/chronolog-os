@@ -22,12 +22,13 @@ export async function runPromptJob(t, { main, lib }) {
   assert.match(plain(started.stdout), /library\? $/u)
 
   // Nearest refusals: a missing file and a file that is not a side module fail the dlopen with
-  // dlerror's message, deterministically, and the process goes on.
-  const missing = await g.send('dl', 'nope.so\r')
+  // dlerror's message, deterministically, and the process goes on. A name with a slash is a path
+  // from the working directory; a bare name is searched only along LD_LIBRARY_PATH, as POSIX has it.
+  const missing = await g.send('dl', './nope.so\r')
   assert.equal(missing.status, 'waiting')
   assert.match(plain(missing.stdoutDelta), /dlopen failed: [^\n]*nope\.so[\s\S]*library\? $/u)
   await g.writeFile('/notes.txt', 'not a library\n')
-  const text = await g.send('dl', 'notes.txt\r')
+  const text = await g.send('dl', './notes.txt\r')
   assert.equal(text.status, 'waiting')
   assert.match(plain(text.stdoutDelta), /dlopen failed: [^\n]*notes\.txt[\s\S]*library\? $/u)
 
@@ -36,7 +37,7 @@ export async function runPromptJob(t, { main, lib }) {
     input: { command: 'writeFile', arguments: { path: '/libprompt.so', base64: Buffer.from(lib).toString('base64') } } }] })).materialized()
   assert.equal(put.outcome, 'accepted', put.rejectionCode)
   await g.app.sync()
-  const inside = await g.send('dl', 'libprompt.so\r')
+  const inside = await g.send('dl', './libprompt.so\r')
   assert.equal(inside.status, 'waiting', JSON.stringify(inside).slice(-1500))
   assert.equal(inside.waitReason, 'stdin')
   assert.match(plain(inside.stdoutDelta), /name\? $/u, 'the process waits inside the library')
