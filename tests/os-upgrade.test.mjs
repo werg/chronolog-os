@@ -40,7 +40,7 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
   const binding = topic => g.app.session.authority.latest().registers.bindings.get(topic)
   const before = binding('os/dev')
   assert.equal(await g.app.query('os/dev', { query: 'image' }), before.config.image)
-  assert.equal(before.config.image, await osImageDigest(g.app.cas, { packages: {}, jobs: { ...before.config.jobs } }), 'createOs records the image it binds')
+  assert.equal(before.config.image, osImageDigest({ packages: {}, jobs: { ...before.config.jobs } }), 'createOs records the image it binds')
 
   const old = await g.exec(['echo'], 'old')
   assert.equal(old.status, 'waiting')
@@ -66,7 +66,7 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
   assert.notEqual(after.programHash, before.programHash)
   assert.deepEqual({ ...after.config.jobs }, jobs)
   assert.equal(after.config.image, done.image)
-  assert.equal(await osImageDigest(g.app.cas, { packages: {}, jobs }), done.image, 'a page can compute the image it ships')
+  assert.equal(osImageDigest({ packages: {}, jobs }), done.image, 'a page can compute the image it ships')
   assert.equal(await g.app.query('os/dev', { query: 'image' }), done.image)
   assert.deepEqual(binding('procs').config.derive.descriptors.slice().sort(),
     [...new Set([...jobDescriptors(before.config), ...jobDescriptors(after.config)])].sort(), 'the process tree keeps the old job build')
@@ -102,4 +102,15 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
     assert.deepEqual(await procs(replica), expected, JSON.stringify(derive))
     assert.equal(replica.session.authority.latest().registers.bindings.get('os/dev').programHash, after.programHash)
   }
+})
+
+test('the image digest reads the indexes, not the image, so an owner device checks it on every open', t => {
+  const started = performance.now()
+  const image = osImageDigest({ exceptions: 'wasm-eh-v1' })
+  const elapsed = performance.now() - started
+  t.diagnostic(`osImageDigest of the preinstalled image: ${elapsed.toFixed(1)} ms`)
+  assert.match(image, /^[0-9a-f]{64}$/u)
+  assert.equal(osImageDigest({ exceptions: 'wasm-eh-v1' }), image, 'the same options give the same digest')
+  assert.notEqual(osImageDigest({}), image, 'the exceptions profile is part of the image')
+  assert.ok(elapsed < 1000, `the digest took ${elapsed} ms`)
 })
