@@ -71,6 +71,20 @@ Drafts are best effort. A frame can be lost or arrive late, and nothing is buffe
 
 The peer count includes this tab and the people and agents the page's presence reports. Idle tabs can drop out and closed tabs can linger until cleanup.
 
+### A second screen, live cursors and the tour
+
+Alone on the page, the Desktop invites you to open it on a phone, in another browser or in a private window, with the page's link and a QR code. Another tab of the same browser counts as you: it shares this browser's key, so it does not show up as a second person and live cursors do not pass between your own tabs. When someone joins, the Desktop says so ("Brave Fox 10 joined") and the invitation goes away. **People → Invite** and **People → Take the tour** are always there.
+
+In a shared window, each device that has it open sees the others' pointers with their names, an avatar per viewer in the title bar (ringed for whoever is using that window), and in a shared terminal what each person is typing before they press Enter. A program that takes over the terminal, such as nano, shares only that someone is typing. Over a drawing surface such as the Game of Life board, a pointer lands on the same cell on every screen. A frame app such as the Notebook shows who has it open; it does not share a pointer. Visitors without an account appear under their guest name. All of it travels in the window's live group and is never saved.
+
+The tour walks through real actions: bring a second screen, run a command in the shared terminal ("Run it for me" really runs it), draw in the Game of Life, run a notebook cell, rewind. A step that waits for something finishes when it happens, such as a person joining or the command finishing. Escape or **End tour** stops it.
+
+### The network indicator and working offline
+
+The status bar says how this page is connected, from what the session reports: "Just you", "Direct to 2 people" (WebRTC links between your devices), "Direct to 1 of 2" (the host passes live cursors and changes on to whoever no link reaches yet) or "Offline · 3 changes waiting". Its panel lists each person as a direct link or through the host. Your changes are signed on your device and everyone checks the signatures, so the host cannot change or forge them. The host also gets your changes, to store them for people who come later. On a public page the host, and anyone with the link, can read what is there.
+
+Offline, keep working: your changes are saved on this device. When the network is back they go out, and the Desktop says "Synced 3 changes". A linked person may get them sooner, directly. **Pause host sync** stops syncing with the host only; direct links stay open. To cut everything, turn off the device's network.
+
 The light and dark switch in **Settings** follows system appearance until you choose. It styles the desktop, app controls and Fifteen display. Dungeon colors and game palettes keep their meaning.
 
 ## Apps
