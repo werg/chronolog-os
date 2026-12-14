@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
-  KERNEL_PROTOCOL, createKernelSession, kernelPointAt, kernelProgress, kernelReply, summarizeProgress,
+  KERNEL_PROTOCOL, createKernelSession, kernelPending, kernelPointAt, kernelProgress, kernelReply, summarizeProgress,
 } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { INLINE_OUTPUT_BYTES, OUTPUT_FILES, externalizeOutputs, inlineOutputs, outputFiles, outputValue } from '../packages/wasm-os/src/notebook-outputs.mjs'
 import { notebookPageHtml, PUBLISHED_POLICY } from '../scripts/desktop-apps/notebook-publish.mjs'
@@ -103,6 +103,37 @@ test('a cell\'s progress is the requests the kernel reported, and the reply is s
     onProgress: progress => heard.push([progress.requests, progress.wheels.length, progress.waiting]) })
   assert.deepEqual(heard, [[2, 0, 'tinyhello-1.0-py3-none-any.whl'], [2, 1, null]], 'once per step that reported something new')
   assert.deepEqual(result.fetches.wheels, summary.wheels)
+})
+
+test('a cell whose processes wait on pipes is committed and answered by the step that finishes it', async () => {
+  assert.equal(kernelPending({ status: 'waiting', waitReason: 'pipe' }), true)
+  assert.equal(kernelPending({ status: 'yielded', waitReason: 'quantum' }), true)
+  assert.equal(kernelPending({ status: 'waiting', waitReason: 'http:3' }), true)
+  assert.equal(kernelPending({ status: 'waiting', waitReason: 'stdin' }), false)
+  const id = 'r1'
+  const reply = frame({ type: 'execute_reply', id, cell: 'c', status: 'ok', execution_count: 2,
+    outputs: [{ output_type: 'stream', name: 'stdout', text: 'a.txt\n' }] })
+  const waiting = { pid: 'k', status: 'waiting', waitReason: 'pipe', step: 3, stdout: '', stdoutDelta: '' }
+  const settledCalls = []
+  const transport = {
+    get: async () => ({ pid: 'k', status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1, stdout: '' }),
+    async apply(updates, { check }) { check({ k: waiting }); return { k: waiting } },
+    async settled(pid, options) {
+      settledCalls.push([pid, options.fromStep])
+      return { pid: 'k', status: 'waiting', waitReason: 'stdin', step: 6, checkpointRoot: root(6), incarnation: 1, stdout: reply, stdoutDelta: reply }
+    },
+  }
+  const session = createKernelSession({ transport, window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
+  const result = await session.execute({ named: { pid: 'k', window: 'w', step: 2, checkpointRoot: root(2), incarnation: 1 },
+    cell: 'c', source: 'import subprocess; print(subprocess.run(["ls"], capture_output=True).stdout.decode())', requestId: id }).catch(error => error)
+  assert.equal(result.code, undefined, 'a cell that waits on its processes is not refused')
+  assert.deepEqual(settledCalls, [['k', 3]], 'committed, then it waits for the processes to finish')
+  assert.equal(result.reply.executionCount, 2)
+  assert.equal(result.kernel.step, 6)
+  const { settled, ...without } = transport
+  await assert.rejects(createKernelSession({ transport: without, window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
+    .execute({ named: { pid: 'k', window: 'w', step: 2, checkpointRoot: root(2), incarnation: 1 }, cell: 'c', source: 'x', requestId: id }),
+  error => error.code === 'kernel:http', 'a transport that cannot wait says so')
 })
 
 test('as of a time names the last state between cells, never a cell waiting mid-way', () => {

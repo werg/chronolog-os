@@ -158,3 +158,35 @@ test('a watch wakes on provisional state, without a final read', async () => {
   await createProcTreeDriver(app, { watches: [{ topic: 'vfs', pid: 'indexer' }] }).tick()
   assert.equal(wakes.length, 1, 'a provisional change must wake the watch at once')
 })
+
+test('a step whose pipe wakes run out of chained quanta leaves the rest yielded, and the driver steps them next', async t => {
+  const advance = clock(t)
+  // The writer's step fills a pipe; its reader would go on in the same fact, but the chain is spent.
+  const procs = {
+    writer: { pid: 'writer', status: 'ready', inbox: [] },
+    reader: { pid: 'reader', status: 'waiting', waitReason: 'pipe', inbox: [] },
+  }
+  const steps = []
+  const driver = createProcTreeDriver({
+    onChange() { return () => {} },
+    async query(topic, { query, arguments: { pid } }) { return query === 'list' ? { procs } : procs[pid] },
+    async submit({ updates: [{ input }] }) {
+      const { pid } = input.arguments
+      steps.push(pid)
+      if (pid === 'writer') {
+        procs.writer = { ...procs.writer, status: 'waiting', waitReason: 'stdin' }
+        procs.reader = { ...procs.reader, status: 'yielded', waitReason: 'quantum' }
+      } else procs.reader = { ...procs.reader, status: 'waiting', waitReason: 'stdin' }
+      return { accepted: true }
+    },
+  })
+  t.after(driver.stop)
+  driver.start()
+  await advance(0)
+  await advance(0)
+  await advance(0)
+  assert.deepEqual(steps, ['writer', 'reader'], 'the yielded reader is stepped without another change')
+  assert.equal(procs.reader.status, 'waiting')
+  await advance(60000)
+  assert.deepEqual(steps, ['writer', 'reader'], 'then the driver sleeps')
+})
