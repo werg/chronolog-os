@@ -21,6 +21,7 @@ export const KERNEL_BUDGET = Object.freeze({ cellFuel: PYTHON_FUEL })
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
 const PID = /^[A-Za-z0-9._-]{1,64}$/u
 const CHECKPOINT = /^cas:sha256-[a-f0-9]{64}$/u
+const CELL = /^[A-Za-z0-9_-]{1,64}$/u
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const outputTypes = new Set(['stream', 'display_data', 'execute_result', 'error'])
 
@@ -115,6 +116,27 @@ export function kernelReply(proc, requestId, { cellFuel = KERNEL_BUDGET.cellFuel
     ...(frame.clipped ? { clipped: true } : {}),
     ...(frame.ename ? { ename: frame.ename, evalue: String(frame.evalue ?? '') } : {}),
   }
+}
+
+/**
+ * What a notebook window shows of a kernel it has not run or loaded: each cell's latest reply, as
+ * the kernel recorded it in its output. The output is part of the process state every replica
+ * folds from the signed facts, so a visitor sees who ran what without the kernel's program, its
+ * checkpoint or its memory. Returns `{ cells: { [cell]: { requestId, executionCount, status,
+ * outputs } }, runs }`, `runs` being the replies in order.
+ */
+export function kernelOutputs(proc) {
+  const cells = {}
+  const runs = []
+  for (const frame of parseKernelFrames(record(proc) ? proc.stdout : '')) {
+    if (frame.type !== 'execute_reply' || !CELL.test(frame.cell ?? '') || !Array.isArray(frame.outputs) ||
+        !Number.isSafeInteger(frame.execution_count) || !frame.outputs.every(validOutput)) continue
+    const run = { cell: frame.cell, requestId: String(frame.id ?? ''), executionCount: frame.execution_count,
+      status: frame.status === 'ok' ? 'ok' : 'error', outputs: frame.outputs }
+    runs.push(run)
+    cells[frame.cell] = run
+  }
+  return { cells, runs }
 }
 
 /**

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { verifyMutations } from './mutation-runner.mjs'
 
 const native = 'experiments/linux-reentry/kernel-'
@@ -19,6 +21,19 @@ const autoport = 'packages/nix-autoport/'
 const autoportTest = 'tests/nix-autoport.test.mjs'
 const emport = 'scripts/desktop-apps/emport/capture.mjs'
 const notebook = 'packages/wasm-os/src/notebook-kernel.mjs'
+// The pinned Chronolog's derivation table, where a trusting replica takes a claim instead of
+// running a derivation. The bundle's chunk name changes with the pin, so find it by its code.
+const peerSession = 'node_modules/@chronolog/peer-session'
+const trustBranch = '} else if (policy.mode !== "execute") {'
+const trustChunk = (() => {
+  const dir = join(peerSession, 'chunks')
+  const found = readdirSync(resolve(import.meta.dirname, '..', dir))
+    .filter(name => readFileSync(resolve(import.meta.dirname, '..', dir, name), 'utf8').includes(trustBranch))
+  if (found.length !== 1) throw new Error('Expected one pinned chunk with the trust branch, found ' + found.length)
+  return join(dir, found[0])
+})()
+const lazyTest = ['tests/lazy-replicas.test.mjs',
+  'a replica with no window open folds notebook runs, a terminal command and a job without running or fetching them, and runs a cell only when it acts']
 const sites = [
   ['tests/install-built.test.mjs', 'install exactly the reviewed /mnt bytes as a public WASI package in one fact',
     'packages/wasm-os/src/install-built.mjs', [
@@ -390,6 +405,12 @@ const sites = [
   ['tests/notebook-kernel.test.mjs', 'the process tree transport applies the files a cell writes in the cell\'s own fact', 'packages/wasm-os/src/notebook-kernel.mjs', [
     ['        if (tree?.driveOutput?.commands?.length) {', '        if (false) {', 'the drive the process tree names applies the staged files'],
   ]],
+  [...lazyTest, trustChunk, [
+    [trustBranch, '} else if (false) {', 'a background replica instantiates no guest program'],
+  ]],
+  [...lazyTest, notebook, [
+    ['    cells[frame.cell] = run\n', '    cells[frame.cell] ??= run\n', 'the notebook shows each cell\'s latest run'],
+  ]],
   ['tests/program-limits.test.mjs', 'a run that names an image command gets its memory and fuel; other runs keep the OS limits', osTopic, [
     ['  const fn = program?.descriptor ?? base', '  const fn = base', 'a run that names the command gets its memory'],
     ['  const ceiling = Math.max(fuelCeiling(state, ctx), program?.maxFuel ?? 0)', '  const ceiling = fuelCeiling(state, ctx)',
@@ -404,7 +425,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 159,
+  expected: 161,
 })
