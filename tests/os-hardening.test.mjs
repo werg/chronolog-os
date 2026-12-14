@@ -4,7 +4,7 @@ import test from 'node:test'
 import { extractClaimAssertions, signClaimFact } from '@chronolog/derivations'
 import { DerivationClaimIndex, DerivationTable, QuickJsSandbox, seedStandardModules } from '@chronolog/materializer'
 import { admitPrincipal, createLog, DEFAULT_PROGRAM_BUILTINS, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
-import { putPackageDag } from '@chronolog/peer-session/kernel'
+import { compileWasmContinuation, putPackageDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
 import { bindOsServices, bindOsVfs, claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { applyEnv, lockEnv } from '../packages/wasm-os/src/env.mjs'
@@ -341,6 +341,24 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
   await app.sync()
   assert.equal((await get('writer')).status, 'killed')
   assert.equal((await signalProc(app, { pid: 'private', signal: 'SIGKILL' })).status, 'killed')
+})
+
+test('a precompiled program binds with the memory it was compiled for, and a smaller descriptor cap is refused', async t => {
+  const { app } = await openSession(t, { topics: ['procs', 'procs-explicit'] })
+  const { default: binaryen } = await import('binaryen')
+  const mod = binaryen.parseText('(module (memory (export "memory") 1) (func (export "_start")))')
+  const MiB = 1024 * 1024
+  let program
+  try {
+    program = await compileWasmContinuation(mod.emitBinary(), { maxMemoryBytes: 32 * MiB, allowWasi: true })
+  } finally { mod.dispose() }
+  assert.equal(program.maxMemoryBytes, 32 * MiB)
+  const bound = await bindProcTree(app, { programs: [{ name: 'big', compiledProgram: program, maxFuel: 100_000 }] })
+  const explicit = await bindProcTree(app, { topic: 'procs-explicit', programs: [{ name: 'big', compiledProgram: program, maxMemoryBytes: 32 * MiB, maxFuel: 100_000 }] })
+  assert.equal(bound.programs.big.descriptorRef, explicit.programs.big.descriptorRef,
+    'without an explicit cap the descriptor takes the program\'s maximum')
+  await assert.rejects(bindProcTree(app, { programs: [{ name: 'small', compiledProgram: program, maxMemoryBytes: 16 * MiB, maxFuel: 100_000 }] }),
+    /WASI_PROC_V3_PROGRAM_MEMORY_EXCEEDS_DESCRIPTOR/u, 'a cap below the program\'s compiled maximum is refused at binding')
 })
 
 test('applyFrom accepts live signed output but refuses a replay of an earlier staged proc command', async t => {

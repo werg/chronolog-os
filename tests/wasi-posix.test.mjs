@@ -11,7 +11,8 @@ import {
   ContentAddressedStore, MemoryBytesStore, casRef, executeWasiProcV3, putWasiProcV3Descriptor, putWasmContinuationProgram,
   seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
-import { compileResumableWasm, deliverToProc, resizeProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
+import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
+import { deliverToProc, resizeProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 import { validateWasiAbi } from '../scripts/validate-wasi-abi.mjs'
 import { quickSettlement } from './helpers.mjs'
@@ -112,7 +113,7 @@ async function terminalLog(t) {
   const descriptors = {}
   for (const [name, bytes] of Object.entries({ tty: ttyTest, curses: cursesDemo })) {
     const program = await putWasmContinuationProgram(app.cas,
-      await compileResumableWasm(bytes, { maxMemoryBytes: 16 << 20, allowWasi: true }), 'public')
+      await compileWasmContinuation(bytes, { maxMemoryBytes: 16 << 20, allowWasi: true }), 'public')
     descriptors[name] = await putWasiProcV3Descriptor(app.cas, {
       format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxMemoryBytes: 16 << 20, maxFuel: 400_000_000,
     })

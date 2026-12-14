@@ -15,12 +15,20 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
-import { compileResumableWasm } from '../packages/wasm-os/src/proc-tree.mjs'
+import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 import { IPYTHON_LIBS, JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 
 const root = resolve(import.meta.dirname, '../packages/nix-autoport')
 export const TERMINAL_INTERPRETERS = Object.freeze(['bc'])
 export const JOB_MEMORY_BYTES = 64 * 1024 * 1024
+/**
+ * The Asyncify stack of a job: the frames between its entry and the wait it stops at, all saved
+ * in each checkpoint. The compiler's 256 KiB holds a command's; CPython's are deeper (its REPL
+ * and input() wait under the interpreter loop, imports and IPython's prompt). PROVISIONAL until
+ * measured: the first u32 of a checkpoint's stackRoot blob is the stack a stop used.
+ */
+export const JOB_STACK_BYTES = 256 * 1024
+export const PYTHON_JOB_STACK_BYTES = 1024 * 1024
 const TTY_IMPORTS = new Set(['tty_get', 'tty_set'])
 
 export function isTerminalProgram(bytes, name) {
@@ -56,9 +64,14 @@ async function withoutMissingImports(bytes) {
   }
 }
 
-/** The job program of one command binary. */
-export async function buildJobProgram(bytes) {
-  return compileResumableWasm(await withoutMissingImports(bytes), { maxMemoryBytes: JOB_MEMORY_BYTES, allowWasi: true, polls: 'io', optimize: 'none' })
+/**
+ * The job program of one command binary: Chronolog's resumable compiler, stopping only where the
+ * program waits (`polls: 'io'`), with its default cleanup, which keeps frames small.
+ */
+export async function buildJobProgram(bytes, { stackMemoryBytes = JOB_STACK_BYTES } = {}) {
+  return compileWasmContinuation(await withoutMissingImports(bytes), {
+    maxMemoryBytes: JOB_MEMORY_BYTES, stackMemoryBytes, allowWasi: true, polls: 'io',
+  })
 }
 
 // The Python jobs: one CPython interpreter. `python` and `python3` run it on the terminal (its REPL
@@ -116,7 +129,7 @@ async function main() {
     const bytes = pythonInterpreter()
     const file = 'jobs/cpython-python3.continuation.wasm'
     const started = Date.now()
-    const { bytes: wasm, ...manifest } = await buildJobProgram(new Uint8Array(bytes))
+    const { bytes: wasm, ...manifest } = await buildJobProgram(new Uint8Array(bytes), { stackMemoryBytes: PYTHON_JOB_STACK_BYTES })
     files.set(file, { wasm, manifest })
     console.log(`python3: ${(bytes.length / 2 ** 20).toFixed(2)} MiB -> ${(wasm.length / 2 ** 20).toFixed(2)} MiB in ${Date.now() - started} ms`)
     Object.assign(programs, pythonJobs(file, createHash('sha256').update(bytes).digest('hex')))
