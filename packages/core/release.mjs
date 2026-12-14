@@ -52,7 +52,7 @@ export async function assemble(cas, { verified, python, version }) {
     if (!WebAssembly.validate(wasmBytes)) throw new Error('CORE_INVALID_WASM:' + file)
     const lib = tool + '.lib.zip'
     const libFiles = expectedFiles.includes(lib) ? extractZipEntries(await bytes(lib)) : null
-    const names = tool === 'tendril-build' ? [tool, 'oxc', 'ast'] : tool === 'py' ? ['python3'] : [tool]
+    const names = tool === 'tendril-build' ? [tool, 'oxc', 'ast'] : [tool]
     for (const name of names) {
       const { ref } = await putWasiToolPackage(cas, { name, version, wasmBytes, libFiles })
       releases[name] = { version, ref }

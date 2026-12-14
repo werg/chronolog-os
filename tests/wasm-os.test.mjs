@@ -330,9 +330,9 @@ echo "$XARGS_OUT"
     assert.match(rBash.result.stdout, /item a/u)
     assert.match(rBash.result.stdout, /item c/u)
 
-    // 9. Starter /pkg/ runtimes: hot-install /pkg/js (Boa ES2023) & /pkg/python3 (RustPython) with native chronolog_proc!
-    if (readStarterPackageBytes('js') !== null && readStarterPackageBytes('python3') !== null) {
-      await installStarterPackages(submitter, { name: 'dev', packages: ['js', 'python3'] })
+    // 9. Runtimes: hot-install the /pkg/js starter (QuickJS-NG) with native chronolog_proc, beside the image's CPython.
+    if (readStarterPackageBytes('js') !== null) {
+      await installStarterPackages(submitter, { name: 'dev', packages: ['js'] })
       const rJs = await runOnOs(submitter, {
         name: 'dev',
         cmd: `js -e 'const r = JSON.parse(chronolog.sql("SELECT COUNT(*) FROM tasks")); console.log("js_tasks=" + r.rows[0][0] + " sum=" + [1,2,3,4].reduce((a,b)=>a+b,0));'`,

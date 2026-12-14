@@ -92,7 +92,6 @@ console.log(result.stdout)
 | `starter:tree-sitter` | Syntax checks, outlines, queries and capture replacements for Python, Rust, Go, C, JavaScript, TypeScript and JSON. |
 | `starter:sqlite3` | Batch SQL, JSON, CSV, FTS5 and RTree on SQLite files up to 8 MiB. These files live on the drive separately from the log's SQL topic. |
 | `starter:wasm-tools` | Parse WAT, print and validate core Wasm. |
-| `starter:python3` | RustPython with the Chronolog bridge. See below for CPython. |
 | `cas:sha256-…` | An existing WASI package root. Its graph must be available at apply time. |
 
 The shell also supports `patch -p1`, `git apply --check`, `git apply --3way`,
@@ -240,8 +239,17 @@ CPYTHON_WASI_ZIP=./python.zip CHRONOLOG_PYTHON_LIBS=1 CPYTHON_PRECOMPILE=1 node 
 ```
 
 The tests run pytest in the guest, apply a lock twice, and read back a CSV
-report committed to the drive. The CPython bridge includes file helpers.
-The RustPython bridge also supports SQL and log queries.
+report committed to the drive.
+
+Every OS image already ships CPython 3.13 at `/pkg/python3`, run as
+`python3`, `python` or `py`, with the IPython libraries. In a terminal,
+`python` and `ipython` run as foreground jobs. Its `chronolog` module reads
+and writes files, and reaches SQL and log queries through the
+`/dev/chronolog` device, which any program can use:
+`chronolog.sql(query, params)` returns `{columns, rows}`,
+`chronolog.execute(query, params)` stages a write to `db` (declare it with
+`writes: ['db']`), and `chronolog.query(topic, request)` queries any topic.
+A refused call raises `chronolog.ChronologError` with its code.
 
 ## Stage a branch preview
 
@@ -359,7 +367,7 @@ node scripts/build-tree-sitter.mjs --check
 Omit `--check` to update the corresponding artifacts. The Rust script covers
 the shell, jaq and Wasm tools. On Linux, `nix build .#wasm-tools` builds
 this same subset with locked inputs. `npm run build:wasm-os:all` also builds
-Oxc and RustPython with Cargo.
+Oxc with Cargo.
 
 ## Reproduce the shell comparison
 

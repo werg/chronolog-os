@@ -58,7 +58,7 @@ export const ENV_PRESETS = Object.freeze({
   }),
   data: Object.freeze({
     format: ENV_MANIFEST_FORMAT, runtime: 'wasm-os',
-    packages: { python3: 'starter:python3', jq: 'starter:jq', js: 'starter:js', sqlite3: 'starter:sqlite3' },
+    packages: { jq: 'starter:jq', js: 'starter:js', sqlite3: 'starter:sqlite3' },
     topics: ['vfs', 'db', 'source'],
     sql: ['CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY, payload TEXT NOT NULL)'],
   }),
@@ -76,7 +76,6 @@ export const ENV_PRESETS = Object.freeze({
       'wasm-tools': 'starter:wasm-tools',
       rg: 'starter:rg',
       fd: 'starter:fd',
-      python3: 'starter:python3',
       'tree-sitter': 'starter:tree-sitter',
       jq: 'starter:jq',
       'tendril-build': 'starter:tendril-build',

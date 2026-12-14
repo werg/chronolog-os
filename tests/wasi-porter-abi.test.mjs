@@ -46,7 +46,7 @@ test('packaged starter commands must pass the same ABI gate as ported tools', ()
   assertCleanWasm(guest({ host: 'chronolog_proc', name: 'sha256' }), 'js.wasm')
   assert.throws(() => assertCleanWasm(guest({ host: 'env', name: 'run' }), 'jq.wasm'), /Forbidden host import/,
     'packaged command cannot bypass ABI validation')
-  assert.throws(() => assertCleanWasm(guest({ host: 'chronolog_proc', name: 'unknown' }), 'py.wasm'), /Forbidden/)
+  assert.throws(() => assertCleanWasm(guest({ host: 'chronolog_proc', name: 'unknown' }), 'js.wasm'), /Forbidden/)
   assert.throws(() => assertCleanWasm(guest({ start: 'main' }), 'chronolog-shell.wasm'), /_start/)
 })
 

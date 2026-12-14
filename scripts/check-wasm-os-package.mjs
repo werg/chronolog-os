@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { validateWasiAbi } from './validate-wasi-abi.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const tools = ['fd', 'jq', 'js', 'py', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
+const tools = ['fd', 'jq', 'js', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
 // Import-free libraries the host runs (Chronolog's pinned process-proof verifier), not WASI commands.
 const libraries = ['sequence-verifier.wasm']
 const apps = ['pi']
@@ -24,7 +24,6 @@ const packageArtifacts = {
 const interpreter = ['sha256', 'sql_query', 'sql_exec', 'log_query', 'read_last_out']
 const procImports = {
   'js.wasm': interpreter,
-  'py.wasm': interpreter,
   'tendril-build.wasm': ['sha256'],
   'zk.wasm': ['zk_verify'],
   'chronolog-shell.wasm': [...interpreter, 'topic_write', 'source_push', 'user_lookup', 'source_query',
@@ -132,7 +131,7 @@ function checkPackages() {
     `)
     smoke(imports + `
       for (const tool of ${JSON.stringify(tools)}) assert.ok(WebAssembly.validate(readStarterPackageBytes(tool)), tool)
-      assert.deepEqual(readStarterPackageBytes('python3'), readStarterPackageBytes('py'))
+      for (const name of ['python3', 'py']) assert.equal(readStarterPackageBytes(name), null, name + ' is the image CPython, not a starter')
       for (const app of ${JSON.stringify(apps)}) assert.ok(WebAssembly.validate(readInteractiveAppProgram(app).bytes), app)
     `)
     for (const pack of [...packs, image]) console.log('Packed consumer passed', pack.name, pack.version, pack.size, 'bytes (', pack.unpackedSize, 'unpacked )')

@@ -6,7 +6,7 @@ import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFil
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-export const starter = ['chronolog-shell', 'jq', 'wasm-tools', 'rg', 'fd', 'tendril-build', 'py', 'sqlite3', 'tree-sitter', 'js']
+export const starter = ['chronolog-shell', 'jq', 'wasm-tools', 'rg', 'fd', 'tendril-build', 'sqlite3', 'tree-sitter', 'js']
 export const specialty = ['resvg', 'ruff', 'dot', 'biome', 'cc', 'llvm', 'wcc', 'typst']
 export const expectedFiles = [...starter, ...specialty].map(name => name + '.wasm').concat('cc.lib.zip', 'dot.lib.zip', 'llvm.lib.zip', 'wcc.lib.zip', 'typst.lib.zip').sort()
 

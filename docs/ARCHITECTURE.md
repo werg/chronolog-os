@@ -10,8 +10,8 @@ contract:
    - Ships `chronolog-shell.wasm` (1.0 MiB Rust shell + 35 coreutils + CAS-native `git` + structured
      `result.cwd`) plus unified `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) `/pkg/*` packages:
      QuickJS-NG `js.wasm` (709 KiB), `jaq` `jq.wasm` (951 KiB), Oxc `tendril-build.wasm` (2.3 MiB
-     page builder + transpiler + reducer linter + `/pkg/ast`), and Python (`py.wasm` + PyPI pure-wheel
-     CAS `libRoot` mounts).
+     page builder + transpiler + reducer linter + `/pkg/ast`), and the image's CPython 3.13
+     (`/pkg/python3`, with IPython and PyPI pure-wheel CAS `libRoot` mounts).
    - Signed `chronolog/registry` package channels, declarative `chronolog.env.json` manifests, O(1)
      `forkComputer`, sleep-at-zero-cost `chronolog/proc-tree` Asyncify daemons, cross-log `pure: true`
      build caching, and execution-proven auto-ephemeral reads (`ephemeral: 'auto'`).
@@ -93,7 +93,7 @@ A shared machine is a durable reducer every follower folds, and the only way Lin
 Alongside the RV64 Linux compatibility machine (`vm/<name>`), Chronolog ships two lighter, Chronolog-native compute reducers built directly on `wasi-proc-v3`:
 
 1. **Svelte Wasm OS (`os/<name>`, `packages/wasm-os`):**
-   - Runs `chronolog-shell.wasm` (POSIX/bash shell, coreutils, `awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`, `chronolog pkg|env|proc|fetch` CLI, CAS-native `git`) plus hot-installable CAS `/pkg/<name>` Wasm tools (`/pkg/js` QuickJS-NG v0.18.0, `/pkg/jq` jaq, `/pkg/rg` & `/pkg/fd`, `/pkg/tendril-build` Oxc, `/pkg/tree-sitter`, `/pkg/sqlite3`, `/pkg/wasm-tools`, `/pkg/python3` RustPython / CPython 3.13, and custom tools) over demand-paged `/mnt` (`chronolog/vfs`) and direct `chronolog_proc` host imports. Zero boot, ~12 ms warm local branch execution.
+   - Runs `chronolog-shell.wasm` (POSIX/bash shell, coreutils, `awk`, `xargs`, `grep -E`, `patch`, `tar`/`gzip`/`zstd`, `chronolog pkg|env|proc|fetch` CLI, CAS-native `git`) plus hot-installable CAS `/pkg/<name>` Wasm tools (`/pkg/js` QuickJS-NG v0.18.0, `/pkg/jq` jaq, `/pkg/rg` & `/pkg/fd`, `/pkg/tendril-build` Oxc, `/pkg/tree-sitter`, `/pkg/sqlite3`, `/pkg/wasm-tools`, `/pkg/python3` CPython 3.13 (also `python` and `py`), and custom tools) over demand-paged `/mnt` (`chronolog/vfs`) and direct `chronolog_proc` host imports. Zero boot, ~12 ms warm local branch execution.
    - Drive files of any size: a command's run records small files inline and stores larger ones as blobs it names (`writeFile { casRef }`, Chronolog `WASI_PROC_V3_INLINE_WRITE_BYTES`), so the drive keeps them by reference and every replica, executing or trusting, reads them back through the blob. Host-side readers go through `readDriveRange` (`drive-read.mjs`, public blobs up to 16 MiB). Each file is capped at the shell descriptor's memory limit (`FBIG`). A run's output stays within 64 KiB: a stdout or stderr too large for it is a blob the result names (`stdoutRef`, `stderrRef`), which `runOnOs` reads back, so a 300 KB `cat` works; a stream past 4 MiB refuses the command (`os:wasi:output_too_large`) and leaves the computer working (`tests/shell-large-files.test.mjs`).
 2. **One Reducer Per Process Tree (`chronolog/proc-tree`, `chronolog-proc-spec/v1`):**
    - Each bound `chronolog/proc-tree` topic (`procs` or `proc-tree/<name>`) owns one complete process tree: spawning child processes (`spawn`) and O(1) CoW forks (`fork`) create PIDs inside the tree topic without needing an authority `bindTopic` per child.

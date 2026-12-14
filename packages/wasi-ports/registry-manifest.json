@@ -48,22 +48,6 @@
     "verdict": "active"
   },
   {
-    "name": "py",
-    "version": "0.1.0",
-    "category": "Languages",
-    "description": "Run Python scripts with RustPython and Chronolog host bindings.",
-    "abi": "wasi-proc-v3",
-    "tier": "B",
-    "sizeBytes": 8154375,
-    "drvHash": "8f18851b8be2f5daa759485bb11d535214587c374ed0b74eee08ed07e2916ab1",
-    "outputSha256": "a1106ba036e5edae1a48ca9729f32fa060cd74af9a40db3f080736866583a8ce",
-    "casRef": "cas:sha256-a1106ba036e5edae1a48ca9729f32fa060cd74af9a40db3f080736866583a8ce",
-    "nixpkgsAttr": "default",
-    "sample": "py -c 'print(6 * 7)'",
-    "publisher": "chronolog-official",
-    "verdict": "active"
-  },
-  {
     "name": "resvg",
     "version": "0.1.0",
     "category": "Graphics",
