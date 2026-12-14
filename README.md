@@ -65,11 +65,13 @@ Different applications need different evidence. A drawing tool can preview a str
 - **Checkpoints** let a new participant resume without replaying the entire history.
 - **Receipts** record what was accepted, refused or consumed. Replaying a historical answer must never send a second external request.
 
-Try changing different pixels in the same Piskel frame from two browsers. The edits can combine. If the two people give one pixel different colors, the losing proposal stays on its author's device for review. Fifteen and Qt Robot Arm check a saved board or pose and try a short sequence of future actions in disposable copies. A deterministic process can be checked more deeply, including memory, output, reads, writes and metered work. [Desktop apps](docs/DESKTOP_APPS.md) describes the guarantee for each app.
+Fifteen checks each saved move on two disposable copies. One replays the move from the previous board. The other opens the saved board. Both then try Undo, Redo and an illegal tile, and their observations must match after each step. A deterministic process can be checked more deeply, including memory, output, reads, writes and metered work. [Desktop apps](docs/DESKTOP_APPS.md) describes the guarantee for each app.
 
-**Can two actions trade places?** Install [Mandelbrot Explorer](examples/portable/mandelbrot.json) in a Desktop with the updated runtime. Zoom, reset, and watch **Evidence** in another browser. Desktop checks new pairs automatically. Choose **Compare orders** to run the experiment yourself. The browser forks the same checkpoint twice and runs both orders. Two zooms agree. A zoom and reset disagree. In **Strict** mode, a delayed input can cross a whole sequence of edits if it commutes at every checkpoint. The demo defaults to **High trust**, which can apply your input once on the latest state even when order matters. Choose [Concurrent edits](docs/GENERIC_INTERACTIONS.md#choosing-how-to-handle-a-race) in Apps to switch. No fractal-specific merge rule is involved. [See the six mechanisms and wrap an ordinary offline form](docs/GENERIC_INTERACTIONS.md).
+**Can two actions trade places?** Install [Mandelbrot Explorer](examples/portable/mandelbrot.json) under **Workspace apps**. Zoom, reset, then choose **Compare orders**. The browser forks the same checkpoint twice and runs both orders. Two zooms agree. A zoom and reset disagree. No fractal-specific merge rule is involved.
 
-**Try Undo as a test of the past.** Rotate two different tiles in Net. Either order can leave the same board, yet Undo can reveal which tile moved last. In the updated Desktop template, open **Evidence** to see how disposable copies compare those histories. The same interface can check a terminal frame, a sprite, a robot pose or a paused multiplayer input tape. [What each experiment observes and where it stops](docs/GENERIC_INTERACTIONS.md#what-the-desktop-learns-from-other-processes).
+When two people act at once, **Settings → When my edits conflict** decides what your browser does with the input that lost the race. **Ask me to review** moves it across the intervening edits only if it commutes at every checkpoint, and otherwise holds it for you to fork or discard. **Apply them in order**, the demo's default, applies it once on the latest state even when order matters. [How each choice works, and how to wrap an ordinary offline form](docs/GENERIC_INTERACTIONS.md).
+
+**Undo is a test of the past.** Rotate two different tiles in the Net puzzle. Either order can leave the same board, yet Undo can reveal which tile moved last. That is why comparisons run follow-up actions after the pair. [What a replay on a disposable copy checks](docs/GENERIC_INTERACTIONS.md#replaying-a-process-on-a-disposable-copy).
 
 ## From source code to a process you can rewind
 
@@ -97,7 +99,7 @@ Compare `drvHash` and `outputSha256` in `drv.json` with the [example on the demo
 
 ### Inside the shared computer
 
-Open **Packages → Wasm Build Studio**. With the appropriate room tools installed, you can turn C or WebAssembly text into a module. The build records source, compiler and validator references, output digest and usage. Someone else can inspect the receipt, install the package or reproduce the work. Execution permission is a separate decision.
+The Desktop's window manager can also accept a build made inside the room. WAT needs `/pkg/wasm-tools` and C also needs `/pkg/wcc`. With them installed, the kit's `compileAppInSandbox` turns C or WebAssembly text into a portable app as one Chronolog derivation, and `publishCompiledRoomApp` installs it. The build records source, compiler and validator references, output digest and usage. Someone else can inspect the receipt, install the package or reproduce the work. Execution permission is a separate decision. The Desktop has no build window; call these helpers from code.
 
 A trusted room can accept a signed result and save every other laptop the cost of recompiling. A stricter replica can execute the derivation itself. A signature identifies the author of a claim. Independent execution checks the computation.
 
@@ -139,8 +141,8 @@ and `npm run test:portable` to exercise the checked-in commands.
 
 ## Packages from nixpkgs
 
-Every new OS starts with 82 commands converted automatically from nixpkgs, 95 with the `wasm-eh-v1` profile (hello, tree, cmark, md4c, scdoc, bzip2, lz4, brotli, zstd, gzip, lzop, ncompress, cabextract, dos2unix, which, xxd, figlet, getopt, duktape, jq, mawk, byacc, re2c, flac, optipng, pngcrush, xxHash, cksfv, basez, gawk, gnused, diffutils, ed, less, bc, xz, lua5_4, sqlite, nano, gnum4, bison, gifsicle, mpg123, lua5_1),
-pinned as `/pkg/<name>`. The converter in [`packages/nix-autoport`](packages/nix-autoport) checks
+An OS created from this checkout starts with 82 commands converted automatically from nixpkgs, 93 with the `wasm-eh-v1` profile, from 44 packages (hello, tree, cmark, md4c, scdoc, bzip2, lz4, brotli, zstd, gzip, lzop, ncompress, cabextract, dos2unix, which, xxd, figlet, getopt, duktape, jq, mawk, byacc, re2c, flac, optipng, pngcrush, xxHash, cksfv, basez, gawk, gnused, diffutils, ed, less, bc, xz, lua5_4, sqlite, nano, gnum4, bison, gifsicle, mpg123, lua5_1),
+pinned as `/pkg/<name>`. The published npm package omits these files, so an OS created from it, including the Desktop's, starts without them. The converter in [`packages/nix-autoport`](packages/nix-autoport) checks
 whether an attribute can become a WASI command or a static RISC-V machine command, builds it
 unmodified with one overlay, validates and smoke-runs the result, and publishes it to a signed
 registry log that pages install from. In a sample of 10 packages, 6 build, validate and run as plain WASI;
@@ -179,8 +181,8 @@ one instruction at a time.
 
 ## Documentation
 
-- [Nix-style content-addressed dev environment & attested Wasm builds](docs/NIX_DERIVATION_ARCHITECTURE.md) covers automatic nixpkgs conversion (check, convert, validate, publish, install), `npm`/`pip`/`cargo` FOD vendoring, in-sandbox C (`/pkg/wcc`) & WAT (`/pkg/wasm-tools`) compilation, opt-in native Rust and encrypted web publishers, and dynamic Room App publication.
-- [Replay and fork GUI interactions in Chronolog Desktop](docs/DESKTOP_APPS.md) with the built-in Fifteen demo, Qt Robot Arm, OpenSCAD, NetHack, Portable Puzzles, Piskel and Freedoom.
+- [Nix-style content-addressed dev environment & attested Wasm builds](docs/NIX_DERIVATION_ARCHITECTURE.md) covers automatic nixpkgs conversion (check, convert, validate, publish, install), `npm`/`pip`/`cargo` FOD vendoring, in-sandbox C (`/pkg/wcc`) & WAT (`/pkg/wasm-tools`) compilation, encrypted web publishers, and publishing a compiled app to a room.
+- [Replay and fork GUI interactions in Chronolog Desktop](docs/DESKTOP_APPS.md) with Fifteen, the puzzle collection, NetHack and Freedoom co-op.
 - [Install portable Wasm apps](docs/PORTABLE_APPS.md) with a standalone Mandelbrot explorer.
 - [How shared interactions work](docs/SHARED_INTERACTIONS.md) covers provisional input, checkpoints, replay and direct peer sessions.
 

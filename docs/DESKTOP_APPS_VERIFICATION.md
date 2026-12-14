@@ -1,5 +1,7 @@
 # Desktop applications verification · draft
 
+This log records verification runs as they happened, with the commits they ran on. Several features those runs exercised were later removed from the Desktop: the evidence panel and shared observations, the live preview Join buttons and their direct WebRTC path, execution providers and native Rust builds, and machine history. Shared windows now carry live drafts over signal groups on the page's peer mesh. For current behavior, read [Desktop apps](DESKTOP_APPS.md), [generic interactions](GENERIC_INTERACTIONS.md) and [shared interactions](SHARED_INTERACTIONS.md).
+
 ## Desktop peer integration · local draft · December 12, 2026
 
 ### Behavior and invariants
@@ -172,7 +174,7 @@ The rendered demo preview and GitHub use the same teal icon and hero bytes. Prod
 
 ### Behavior and invariants
 
-A trial can observe two orders of an input pair from independent restores. The original trace must reproduce supplied SHA-256 observations. The live process, checkpoint, files, effect journal, signed output, read and write sets, fuel and receipt remain unchanged by the experiment. An optional, separate signed window manager update carries the bounded observation. It has no authority over the process. A failing restore, cancellation, external effect or exhausted budget cannot count as agreement. A matched application projection can omit hidden state. [Coverage by surface](GENERIC_INTERACTIONS.md#what-the-desktop-learns-from-other-processes) describes those limits.
+A trial can observe two orders of an input pair from independent restores. The original trace must reproduce supplied SHA-256 observations. The live process, checkpoint, files, effect journal, signed output, read and write sets, fuel and receipt remain unchanged by the experiment. An optional, separate signed window manager update carries the bounded observation. It has no authority over the process. A failing restore, cancellation, external effect or exhausted budget cannot count as agreement. A matched application projection can omit hidden state. [Replaying a process on a disposable copy](GENERIC_INTERACTIONS.md#replaying-a-process-on-a-disposable-copy) describes the limits that still apply.
 
 ### Verification evidence
 
