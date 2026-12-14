@@ -49,8 +49,9 @@ export function identityKind(tx) {
   return tx?.guest ? 'signed-in' : 'member'
 }
 
+/** Whether the signer administers the log. Without the runtime's `ctx.can` nobody does. */
 export function isAdmin(tx, ctx) {
-  return typeof ctx?.can !== 'function' || ctx.can('administrator', tx.author) === true
+  return typeof ctx?.can === 'function' && ctx.can('administrator', tx.author) === true
 }
 
 export function mayWrite(tx, ctx) {

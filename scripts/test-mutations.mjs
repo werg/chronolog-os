@@ -304,6 +304,16 @@ const sites = [
     ["const restricted = isAnonymousGuest(tx) && ctx.config?.anonymousNames !== 'allow'", 'const restricted = false', 'anonymous participant must not claim custom username by default'],
     ["const allowCustom = !anon || ctx.config?.anonymousNames === 'allow'", 'const allowCustom = true', 'anonymous guest must receive friendly word-list anon name'],
   ]],
+  ['tests/vm-topic-access.test.mjs', 'vm topic: a missing ctx.can is denied, never taken as an administrator', accounts, [
+    ["return typeof ctx?.can === 'function' && ctx.can('administrator', tx.author) === true", "return typeof ctx?.can !== 'function' || ctx.can('administrator', tx.author) === true", 'a missing ctx.can is denied'],
+  ]],
+  ['tests/execd.test.mjs', 'execd refuses an exec without an account and writes no account id into /etc/passwd', 'packages/linux-image/src/chronolog-execd.py', [
+    ['raise ValueError("EXEC_NO_ACCOUNT")', 'return {"cwd": "/", "env": os.environ.copy()}, None', 'an exec without an account is refused'],
+    ['{SHARED_GID}::/home/{user}', '{SHARED_GID}:,chronolog={acct.get("principal")}:/home/{user}', 'no account id in /etc/passwd'],
+  ]],
+  ['tests/vm-drive-owners.test.mjs', 'drive users: the share answers one user at a time, and a run depends only on those it looked up', 'packages/vm/src/machine-host/server.mjs', [
+    ['${SHARED_GID}::/home/${u.user}', '${SHARED_GID}:,chronolog=${u.principal}:/home/${u.user}', "no user can read another user's account id"],
+  ]],
 ]
 
 await verifyMutations({
@@ -311,7 +321,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src'],
+    'tests/helpers.mjs', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 131,
+  expected: 135,
 })

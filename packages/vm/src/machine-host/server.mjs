@@ -61,9 +61,13 @@ export function driveOwner(path, homes) {
   return { uid: 0, gid: 0, strict: false }
 }
 
-/** A machine user's passwd line (`/etc/passwd` for the one a command runs as, `chronolog nscd` for the rest). */
+/**
+ * A machine user's passwd line (`/etc/passwd` for the one a command runs as, `chronolog nscd` for the
+ * rest). The GECOS field stays empty: every user can read these lines, and a principal there would
+ * tie each Linux user to its Chronolog account.
+ */
 export function passwdLine(u) {
-  return `${u.user}:x:${u.uid}:${SHARED_GID}:,chronolog=${u.principal}:/home/${u.user}:/bin/bash\n`
+  return `${u.user}:x:${u.uid}:${SHARED_GID}::/home/${u.user}:/bin/bash\n`
 }
 
 /**

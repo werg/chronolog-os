@@ -138,3 +138,23 @@ test('vm topic: anonymous guests get friendly word-list names by default and cus
 
   assert.throws(() => vmTopicConfig('d', { anonymousNames: 'bogus' }), /VM_ANONYMOUS_NAMES_INVALID/u)
 })
+
+test('vm topic: a missing ctx.can is denied, never taken as an administrator', () => {
+  const config = vmTopicConfig('cas:sha256-' + '3'.repeat(64))
+  const state = { ...vmTopicState(machine), sessions: { s: { machine, owner: stranger } } }
+  const image = tx(owner, { intent: 'image', payload: { machine } })
+  const promote = tx(owner, { intent: 'promote', payload: { session: 's' } })
+  const endOther = tx(owner, { intent: 'end', payload: { session: 's' } })
+  for (const ctx of [ctxOf(config), { ...ctxOf(config), can: undefined }, { ...ctxOf(config), can: () => false }]) {
+    assert.equal(vm.reduce(state, image, ctx).code, 'vm:admin_only', 'a missing ctx.can is denied')
+    assert.equal(vm.reduce(state, promote, ctx).code, 'vm:admin_only', 'a missing ctx.can is denied')
+    assert.equal(vm.reduce(state, endOther, ctx).code, 'vm:not_your_session', 'a missing ctx.can is denied')
+    assert.equal(vm.reduce(state, tx(owner, { intent: 'boot', payload: { bundle: 'cas:sha256-' + '4'.repeat(64) } }), ctx).code, 'vm:admin_only', 'a missing ctx.can is denied')
+  }
+  // The nearest accepted case: the runtime says the signer administers the log
+  const admin = { ...ctxOf(config), can: (role, author) => role === 'administrator' && author === owner }
+  assert.equal(vm.reduce(state, image, admin).ok, true)
+  assert.equal(vm.reduce(state, promote, admin).ok, true)
+  assert.equal(vm.reduce(state, image, { ...admin, can: () => true }).ok, true)
+  assert.equal(vm.reduce(state, tx(stranger, { intent: 'image', payload: { machine } }), admin).code, 'vm:admin_only')
+})

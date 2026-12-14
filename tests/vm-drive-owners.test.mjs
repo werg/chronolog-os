@@ -62,7 +62,10 @@ test('drive users: the share answers one user at a time, and a run depends only 
     call({ type: P9_TYPE.Tclunk, fid })
     return Buffer.from(r.data).toString()
   }
-  assert.equal(read('/chronolog/users/uid/1002'), 'bob:x:1002:1000:,chronolog=acct_bob:/home/bob:/bin/bash\n')
+  // What `chronolog nscd` answers: the user, never the account behind it (an empty GECOS field)
+  const answer = read('/chronolog/users/uid/1002')
+  assert.doesNotMatch(answer, /acct_bob|chronolog=/u, 'no user can read another user\'s account id')
+  assert.equal(answer, 'bob:x:1002:1000::/home/bob:/bin/bash\n')
   assert.equal(read('/chronolog/users/name/carol'), null)
   assert.deepEqual(server.users.reads, { names: { carol: null }, uids: { 1002: passwdLine(bob) } })
   // Valid while those lookups give the same: a new user nobody looked up changes nothing

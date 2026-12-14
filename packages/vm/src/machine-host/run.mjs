@@ -38,8 +38,8 @@ const FIRST_PORT = 40_000
  * `device`: what the last command left (`{ ninep, nextPort }`) or null.
  * `users`: the machine's users (`[{ principal, user, uid }]`), which it looks up through the share.
  * `log`: the command's way to the log (a `LogPort`), or null for none.
- * `command`: `{ argv | cmd, stdin?, cwd?, env?, timeoutMs?, account?: { principal, user, uid } }`:
- * with `account`, the command runs as `account.user` (`USERS_SCRIPT` first makes it the machine's).
+ * `command`: `{ argv | cmd, stdin?, cwd?, env?, timeoutMs?, account: { principal, user, uid } }`: the
+ * command runs as `account.user`; `chronolog-execd` refuses one without an account (`EXEC_NO_ACCOUNT`).
  * Returns `{ result, device, cycles, users }` or `{ rejected, cycles, users }` (`users`: the lookups
  * it made, `UserTable.reads`).
  */
@@ -60,7 +60,8 @@ export function runCommand({ machine, drive, users = [], log = null, device = nu
     ...(command.argv ? { argv: command.argv } : { cmd: command.cmd ?? '' }),
     env: { ...cacheEnv(user), ...command.env },
     ...(command.cwd ? { cwd: command.cwd } : {}),
-    ...(command.account ? { account: { user: command.account.user, uid: command.account.uid, principal: command.account.principal } } : {}),
+    // The guest learns the user, never the account behind it
+    ...(command.account ? { account: { user: command.account.user, uid: command.account.uid } } : {}),
     ...(command.stdin ? { stdinB64: command.stdin } : {}),
     timeoutMs: command.timeoutMs ?? 600_000,
   })

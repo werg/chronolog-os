@@ -23,7 +23,7 @@ export const groups = {
       'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
       'zk-processes',
       'zk-shell',
-      'shell-large-files',
+      'shell-large-files', 'execd',
     ),
   ],
   chaos: tests('vfs-crdt-chaos'),

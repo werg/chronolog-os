@@ -15,6 +15,8 @@ import { createOsTestSession } from './helpers.mjs'
 const LINUX_DIR = resolve(import.meta.dirname, '../artifacts/linux')
 const HAS_ALPINE = ['fw_jump.bin', 'Image', 'alpine-riscv64-initramfs.cpio'].every(f => existsSync(resolve(LINUX_DIR, f)))
 const T = 1_765_000_000_000
+const dave = { principal: 'acct_dave_7f3e', user: 'dave', uid: 1001 }
+const erin = { principal: 'acct_erin_91c2', user: 'erin', uid: 1002 }
 
 test('machine host in the sandbox: one command on the canonical machine against the log drive, twice the same, and the same again faulting in every RAM page', { skip: !HAS_ALPINE, timeout: 1_800_000 }, async () => {
   const { app } = await createOsTestSession()
@@ -39,7 +41,7 @@ test('machine host in the sandbox: one command on the canonical machine against 
       state: null,
       payload: {
         emulator: `cas:sha256-${emulator}`,
-        context: { drive, users: [{ principal: 'dave', user: 'dave', uid: 1001 }] },
+        context: { drive, users: [dave, erin] },
         inputs: { ...inputs, timeMs: T, author: 'c'.repeat(64), opId: 'd'.repeat(64) },
       },
       tx: { logId: 'a'.repeat(64), opId: 'b'.repeat(64), author: 'c'.repeat(64), authorTimestampMs: T, operationId: 'b'.repeat(64) },
@@ -64,7 +66,7 @@ test('machine host in the sandbox: one command on the canonical machine against 
     const ramNodes = await preloadRamTree(cas, machine.ramRoot.replace(/^cas:sha256-/u, ''))
     const invoke = (store = cas) => derive({
       machine,
-      command: { cmd: 'set -e; whoami; cat /mnt/input.txt; echo made > /mnt/made.txt; ls /mnt', account: { principal: 'dave', user: 'dave', uid: 1001 } },
+      command: { cmd: 'set -e; whoami; cat /mnt/input.txt; echo made > /mnt/made.txt; ls /mnt', account: dave },
       maxCycles: 20_000_000_000,
     }, store)
     const runs = []
@@ -116,6 +118,23 @@ test('machine host in the sandbox: one command on the canonical machine against 
     assert.deepEqual(a.commands.map(c => [c.command, c.arguments.path]), [['mkdir', '/home'], ['mkdir', '/home/dave'], ['writeFile', '/made.txt']], 'the user\'s home is made on the drive')
     assert.ok(Object.hasOwn(a.reads.entries, '/input.txt'))
     assert.deepEqual(b, a)
+
+    // Inside the guest: a command runs as its user, and neither /etc/passwd nor `chronolog nscd`
+    // (erin, looked up through the share) tells anyone which account is behind a user
+    const asDave = await derive({ machine, command: { cmd: "id -u; cat /etc/passwd; python3 -c 'import pwd; print(*pwd.getpwnam(\"erin\"), sep=\":\")'", account: dave }, maxCycles: 20_000_000_000 })
+    assert.equal(asDave.ok, true, asDave.ok ? '' : `${asDave.code} ${asDave.detail ?? ''}`)
+    const seen = asDave.value.output.result
+    assert.equal(seen.exitCode, 0, JSON.stringify(seen))
+    assert.equal(seen.stdout.split('\n')[0], '1001', 'the command runs as its user, never uid 0')
+    assert.match(seen.stdout, /^dave:x:1001:1000::\/home\/dave:\/bin\/bash$/mu)
+    assert.match(seen.stdout, /^erin:x:1002:1000::\/home\/erin:\/bin\/bash$/mu, 'nscd answers for another user')
+    assert.doesNotMatch(seen.stdout, /acct_|chronolog=/u, 'no account id in /etc/passwd or in nscd answers')
+    // ...and one without an account never runs: not as uid 0, not at all
+    const noAccount = await derive({ machine, command: { cmd: 'id -u > /mnt/ran-as.txt; id -u' }, maxCycles: 20_000_000_000 })
+    assert.equal(noAccount.ok, true, noAccount.ok ? '' : `${noAccount.code} ${noAccount.detail ?? ''}`)
+    const refused = noAccount.value.output
+    assert.deepEqual(refused.result, { exitCode: 125, stdout: '', stderr: 'chronolog: EXEC_NO_ACCOUNT\n' }, 'an exec with no account never runs as uid 0')
+    assert.equal((refused.commands ?? []).some(c => c.arguments?.path === '/ran-as.txt'), false, 'nothing it would have written reaches the drive')
   } finally {
     await app.close()
   }
