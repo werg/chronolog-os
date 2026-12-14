@@ -45,7 +45,7 @@ let
   wheelFor = attr: deps: mkExt { inherit attr deps; choices = choices.${attr} or { }; wheel = true; };
   openblas = import ./openblas.nix { inherit native sdk tools cpython buildPython; };
   wheels = {
-    numpy = wheelFor "numpy" [ ];
+    numpy = mkExt { attr = "numpy"; deps = [ wheels.scipy-openblas32 ]; choices = choices.numpy-wheel; wheel = true; };
     pandas = wheelFor "pandas" [ wheels.numpy ];
     contourpy = wheelFor "contourpy" [ wheels.numpy ];
     kiwisolver = wheelFor "kiwisolver" [ ];
