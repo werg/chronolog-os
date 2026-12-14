@@ -153,6 +153,10 @@ def write_file(path, data):
     with open(path, 'wb') as target:
         return target.write(data)
 
+def sha256(data):
+    import hashlib
+    return hashlib.sha256(data.encode('utf-8') if isinstance(data, str) else data).hexdigest()
+
 listdir = os.listdir
 exists = os.path.exists
 `
