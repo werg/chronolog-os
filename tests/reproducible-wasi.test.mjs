@@ -8,6 +8,15 @@ import { expectedFiles, starter, verifyWasiBuilds } from '../scripts/verify-wasi
 
 const artifacts = resolve(import.meta.dirname, '../packages/wasm-os-tools/artifacts')
 const core = resolve(import.meta.dirname, '../packages/wasm-os/artifacts')
+/** A module whose `_start` is its only export and whose one import is `module.name`. */
+function commandImporting(module, name) {
+  const text = value => [value.length, ...Buffer.from(value)]
+  const section = (id, body) => [id, body.length, ...body]
+  const imports = [1, ...text(module), ...text(name), 0, 0]
+  return Uint8Array.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...section(1, [1, 0x60, 0, 0]), ...section(2, imports),
+    ...section(3, [1, 0]), ...section(7, [1, ...text('_start'), 0, 1]), ...section(10, [1, 2, 0, 0x0b])])
+}
+
 test('two builders must supply identical complete WASI command sets', t => {
   const tmp = mkdtempSync(resolve(tmpdir(), 'wasi-repro-'))
   t.after(() => rmSync(tmp, { recursive: true, force: true }))
@@ -42,6 +51,14 @@ test('two builders must supply identical complete WASI command sets', t => {
   writeFileSync(changed, Buffer.from('invalid'))
   assert.throws(verify, WebAssembly.CompileError)
   assert.equal(existsSync(output), false)
+  // A command may import the POSIX calls the OS binds (the shell's posix_spawn, waitpid and pipe),
+  // and no other wasi_ext name, even one Chronolog's host knows (mmap)
+  const shellImports = WebAssembly.Module.imports(new WebAssembly.Module(readFileSync(resolve(a, 'chronolog-shell.wasm'))))
+  assert.ok(shellImports.some(i => i.module === 'wasi_ext' && i.name === 'posix_spawn'), 'the shell spawns through wasi_ext')
+  for (const dir of [a, b]) writeFileSync(resolve(dir, 'ruff.wasm'), commandImporting('wasi_ext', 'mmap'))
+  assert.throws(verify, /Unexpected command ABI in ruff\.wasm/)
+  assert.equal(existsSync(output), false)
+  copyFileSync(resolve(artifacts, 'fd.wasm'), resolve(a, 'ruff.wasm'))
   copyFileSync(resolve(a, 'ruff.wasm'), changed)
   verify()
   const lines = readFileSync(resolve(output, 'SHA256SUMS'), 'utf8').trim().split('\n')

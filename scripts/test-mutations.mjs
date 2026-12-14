@@ -49,6 +49,9 @@ const sites = [
     'packages/wasm-os/src/install-built.mjs', [
       ["(!stat.pageRoot && typeof stat.ref !== 'string')", '!stat.pageRoot', 'a module stored by reference must install'],
     ]],
+  ['tests/reproducible-wasi.test.mjs', 'two builders must supply identical complete WASI command sets', 'scripts/verify-wasi-builds.mjs', [
+    ["!(i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS.includes(i.name))", "!(i.module === 'wasi_ext')", 'a command imports only the wasi_ext calls the OS binds'],
+  ]],
   ['tests/install-built.test.mjs', 'install-built admits standardized exceptions only with an explicit OS profile and private tags',
     'packages/wasm-os/src/install-built.mjs', [
       ['exceptions === WASI_PROC_V3_EXCEPTIONS_V1 ? lowerWasmExceptions(bytes) : bytes', 'lowerWasmExceptions(bytes)', 'only the exceptions profile lowers a module before the check'],
@@ -593,7 +596,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs'],
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
   expected: 222,
 })
