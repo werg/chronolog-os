@@ -140,11 +140,12 @@ function compileStdlib(archive, oci = false) {
   return { compiler, files }
 }
 
-const bridge = `"""Chronolog from Python: files, SQL and log queries.
+const bridge = `"""Chronolog from Python: files, SQL, log queries and HTTP.
 
-sql, execute and query go through /dev/chronolog, which any program can use: open it
-read-write, write one JSON request {"call", "topic", "request"}, and read the JSON result,
-or {"error": code}, to the end. Each call opens the device anew. The calls are charged and
+sql, execute, query and http go through /dev/chronolog, which any program can use: open it
+read-write, write one JSON request {"call", "topic", "request"} and a newline, and read the
+answer to the end: {"value": ...} or {"error": code} and a newline (for http, the line and
+then the response bytes). Each call opens the device anew. The calls are charged and
 permitted as the chronolog_proc imports are.
 """
 import os
@@ -153,12 +154,13 @@ DEVICE = '/dev/chronolog'
 
 
 class ChronologError(RuntimeError):
-    """A refused call; args[0] is its code (for example db:invalid_topic)."""
+    """A refused call; args[0] is its code (for example db:invalid_topic or http:denied)."""
 
 
-def call(name, topic, request=None):
+def _exchange(payload):
+    """Write one request to a newly opened device and read its whole answer."""
     import json
-    data = json.dumps({'call': name, 'topic': topic, 'request': request}, separators=(',', ':')).encode('utf-8')
+    data = json.dumps(payload, separators=(',', ':')).encode('utf-8') + b'\\n'
     fd = os.open(DEVICE, os.O_RDWR)
     try:
         view = memoryview(data)
@@ -166,16 +168,58 @@ def call(name, topic, request=None):
             view = view[os.write(fd, view):]
         parts = []
         while True:
-            part = os.read(fd, 65536)
+            try:
+                part = os.read(fd, 1 << 20)
+            except BlockingIOError:
+                # An http answer before its receipt: the process waits here and reads again.
+                continue
             if not part:
                 break
             parts.append(part)
     finally:
         os.close(fd)
-    reply = json.loads(b''.join(parts))
-    if isinstance(reply, dict) and list(reply) == ['error']:
+    return b''.join(parts)
+
+
+def _value(line):
+    import json
+    reply = json.loads(line)
+    if not isinstance(reply, dict) or ('error' in reply) == ('value' in reply):
+        raise ChronologError('chronolog:invalid_answer')
+    if 'error' in reply:
         raise ChronologError(reply['error'])
-    return reply
+    return reply['value']
+
+
+def call(name, topic, request=None):
+    """One call, as its import makes it: the answer's value, or ChronologError(code)."""
+    return _value(_exchange({'call': name, 'topic': topic, 'request': request}))
+
+
+class Response:
+    """An HTTP response from the receipt the owner's device recorded."""
+
+    def __init__(self, status, headers, content):
+        self.status, self.headers, self.content = status, headers, content
+
+    def __repr__(self):
+        return f'<chronolog.Response {self.status} {len(self.content)} bytes>'
+
+
+def http(url, method='GET', body=None):
+    """Fetch through the owner's HTTP egress: the owner approves the origin once, and the
+    receipt makes every replica read the same bytes. Only https, at most 8 MiB. A process
+    waits for the receipt; a one-shot run cannot (chronolog:unavailable). Raises
+    ChronologError('http:<code>') when the request was denied or failed."""
+    request = {'method': method, 'url': url}
+    if body is not None:
+        request['body'] = body
+    raw = _exchange({'call': 'http', 'request': request})
+    head, newline, content = raw.partition(b'\\n')
+    value = _value(head)
+    if not newline or not isinstance(value, dict) or len(content) != value.get('length'):
+        raise ChronologError('http:truncated')
+    return Response(value['status'], value.get('headers') or {}, content)
 
 
 def sql(query, params=(), topic='db'):
@@ -221,6 +265,9 @@ const ipythonDriver = readFileSync(new URL('./chronolog_ipython.py', import.meta
 // The notebook kernel (`python3 -m chronolog_kernel`, notebook-kernel.mjs) uses
 // IPython when it is mounted and the standard library otherwise.
 const kernelDriver = readFileSync(new URL('./chronolog_kernel.py', import.meta.url))
+// The release is built without zlib, which pip needs for wheels and compressed responses. An
+// interpreter image that builds zlib in (nix-autoport/python/cpython.nix) needs no fallback.
+const zlibFallback = readFileSync(new URL('./python-zlib.py', import.meta.url))
 
 function openCPythonArchive(archive) {
   if (!(archive instanceof Uint8Array) || createHash('sha256').update(archive).digest('hex') !== CPYTHON_WASI.sha256) {
@@ -237,14 +284,36 @@ export function cpythonWasm(archive) {
   return stripCustomSections(exportNamedFunction(openCPythonArchive(archive)['python.wasm'], 'raise'))
 }
 
-/** The Chronolog modules every /pkg/python3 adds to its standard library, by path below lib/. */
+const source = name => readFileSync(new URL(name, import.meta.url))
+
+/**
+ * The Chronolog modules every /pkg/python3 adds to its standard library, by path below lib/: the
+ * chronolog module, the IPython and kernel drivers, pip's adapter, the site hook that loads it
+ * (and fills in os.getuid), and mmap, which WASI builds leave out.
+ */
 export const PYTHON_DRIVERS = Object.freeze({
   'python3.13/chronolog.py': bridge, 'python3.13/chronolog_ipython.py': ipythonDriver, 'python3.13/chronolog_kernel.py': kernelDriver,
+  'python3.13/chronolog_pip.py': source('./chronolog_pip.py'), 'python3.13/sitecustomize.py': source('./sitecustomize.py'),
+  'python3.13/mmap.py': source('./python-mmap.py'),
 })
+
+/** Where site finds the image's libraries: one `.pth` in /pkg/python3's site-packages. */
+export const PYTHON_LIBRARIES_PTH = 'python3.13/site-packages/chronolog-image.pth'
+
+/**
+ * The `.pth` that puts each library mount (/pkg/<name>/lib) on every Python's path, after the
+ * standard library and the user site (where pip installs), so importlib.metadata and pip see the
+ * libraries' dist-info as installed.
+ */
+export function librariesPth(names) {
+  return Buffer.from(['# The image\'s Python libraries, each mounted at /pkg/<name>/lib.',
+    ...[...new Set(names)].sort().map(name => `/pkg/${name}/lib`), ''].join('\n'))
+}
 
 /**
  * The library of the pinned release as /pkg/python3/lib holds it: the standard library, with
- * `precompile` its bytecode (from the builder's python3.13, named in `compiler`), and the drivers.
+ * `precompile` its bytecode (from the builder's python3.13, named in `compiler`), the drivers,
+ * and a pure-Python zlib in place of the one the release leaves out.
  */
 export function cpythonLib(archive, { precompile = false } = {}) {
   const files = openCPythonArchive(archive)
@@ -253,7 +322,7 @@ export function cpythonLib(archive, { precompile = false } = {}) {
     .map(([path, bytes]) => [path.slice(4), bytes]))
   const compiled = precompile ? compileStdlib(archive) : null
   if (compiled) Object.assign(lib, compiled.files)
-  Object.assign(lib, PYTHON_DRIVERS)
+  Object.assign(lib, PYTHON_DRIVERS, { 'python3.13/zlib.py': zlibFallback })
   return { lib, compiler: compiled?.compiler ?? null, license: files.LICENSE }
 }
 
@@ -276,6 +345,7 @@ export async function putCPythonWasiPackage(cas, { archive, libraries = [], prec
   }
   const wasm = cpythonWasm(archive)
   const { lib, compiler } = cpythonLib(archive, { precompile })
+  if (libraries.length > 0) lib[PYTHON_LIBRARIES_PTH] = librariesPth(libraries)
   const tree = await putTreeDag(cas, lib, 'public')
   const entry = 'bin/python3.wasm'
   const runtime = 'wasi-proc-v3'

@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { compileResumableWasm } from '../packages/wasm-os/src/proc-tree.mjs'
-import { IPYTHON_LIBS, JOBS_FORMAT, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
+import { IPYTHON_LIBS, JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 
 const root = resolve(import.meta.dirname, '../packages/nix-autoport')
 export const TERMINAL_INTERPRETERS = Object.freeze(['bc'])
@@ -63,15 +63,20 @@ export async function buildJobProgram(bytes) {
 
 // The Python jobs: one CPython interpreter. `python` and `python3` run it on the terminal (its REPL
 // when given no script, and `input()` waits for the terminal); `ipython` is a launcher for the
-// IPython session driver. They run only where the image ships /pkg/python3 (and, for IPython, its
-// libraries): each entry names the packages it requires.
+// IPython session driver, and `pip`/`pip3` for the image's pip, which fetches through the owner's
+// approval and so runs as a job. They run only where the image ships /pkg/python3 (and the
+// library a launcher needs): each entry names the packages it requires.
 export function pythonJobs(file, source) {
-  const python = { file, source, requires: ['python3'], env: pythonEnv(), maxFuel: PYTHON_FUEL }
+  const env = pythonEnv()
+  // Each starts the interpreter by its path (PYTHON_EXECUTABLE), as argv[0].
+  const python = { file, source, argv: [PYTHON_EXECUTABLE], requires: ['python3'], env, maxFuel: PYTHON_FUEL }
+  const launcher = (args, requires) => ({ aliasOf: 'python3', argv: [PYTHON_EXECUTABLE, ...args], requires: ['python3', ...requires], env, maxFuel: PYTHON_FUEL })
   return {
     python3: python,
-    python: { aliasOf: 'python3', argv: ['python3'], requires: python.requires, env: python.env, maxFuel: PYTHON_FUEL },
-    ipython: { aliasOf: 'python3', argv: ['python3', '-m', 'chronolog_ipython'], requires: ['python3', ...IPYTHON_LIBS],
-      env: pythonEnv(IPYTHON_LIBS), maxFuel: PYTHON_FUEL },
+    python: launcher([], []),
+    ipython: launcher(['-m', 'chronolog_ipython'], IPYTHON_LIBS),
+    pip: launcher(['-m', 'pip'], ['pip']),
+    pip3: launcher(['-m', 'pip'], ['pip']),
   }
 }
 

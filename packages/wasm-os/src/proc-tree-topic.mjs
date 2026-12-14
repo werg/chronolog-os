@@ -12,6 +12,8 @@ const procOf = (state, pid) => typeof pid === 'string' ? own(state?.procs, pid) 
 const liveProc = proc => proc && proc.status !== 'killed' && proc.status !== 'exited'
 const refuse = code => ({ ok: false, code: 'proc:' + code })
 const SPAWN_FIELDS = ['pid', 'descriptorRef', 'lifecycle', 'entry', 'wasi', 'argv', 'env', 'cwd', 'tty', 'halt', 'permissions', 'runFirstQuantum', 'packages']
+// An exec with `writes` also narrows the process's capabilities (topicWrites).
+const SPAWN_WITH_CAPABILITIES = [...SPAWN_FIELDS, 'capabilities']
 
 function watchKey({ pid, subject, prefix }) {
   if ([pid, subject, prefix].some(value => typeof value !== 'string' || value.length === 0 || value.length > 512)) return null
@@ -149,7 +151,8 @@ export default componentProgram({
     const source = tx.payload.topic
     return applyStagedTopic(state, tx, ctx, { source, code: 'proc', apply(next, command, input) {
       // An OS topic's exec: its reducer chose the job build, account environment and budget.
-      if (command === 'spawn' && typeof source === 'string' && source.startsWith('os/') && fieldsMatch(input, SPAWN_FIELDS)) {
+      if (command === 'spawn' && typeof source === 'string' && source.startsWith('os/') &&
+          (fieldsMatch(input, SPAWN_FIELDS) || fieldsMatch(input, SPAWN_WITH_CAPABILITIES))) {
         return reduceProc(next, { ...tx, payload: { ...input, action: 'spawn' } }, ctx)
       }
       if (command === 'deliver' && fieldsMatch(input, ['pid', 'data']) && typeof input.data === 'string') {

@@ -14,22 +14,36 @@ export const JOB_MAX_FUEL = 8_000_000_000
 /**
  * The budget of one input to a CPython process: a job's line, the kernel's cell, and in either the
  * start before it. Asyncify-instrumented CPython needs about 3 billion to start and run a cell, and
- * importing IPython 4 to 5.6 billion (DX9), so a session with IPython fits with room to spare.
+ * importing IPython 4 to 5.6 billion (DX9). pip is heavier: uninstrumented, `pip list` takes 3.2
+ * billion and installing two small wheels from the wheelhouse, with list, uninstall and freeze,
+ * 6.3 billion (DX8e), so an Asyncify run with the IPython start before it needs several times 8.
  */
-export const PYTHON_FUEL = 8_000_000_000
+export const PYTHON_FUEL = 32_000_000_000
 
 /** The pinned IPython libraries (python-libs.json), each mounted at /pkg/<name>/lib. */
 export const IPYTHON_LIBS = Object.freeze(['asttokens', 'decorator', 'executing', 'ipython', 'ipython-pygments-lexers',
   'matplotlib-inline', 'prompt-toolkit', 'pure-eval', 'pygments', 'stack-data', 'traitlets', 'wcwidth'])
+/** The libraries the image ships with its Python: IPython's and pip. */
+export const PYTHON_IMAGE_LIBS = Object.freeze([...IPYTHON_LIBS, 'pip'].sort())
 /**
- * The environment of a CPython process: /pkg/python3 is its home, and `libs` are on its path. A
- * one-shot run gets the same from the python3 package; a process gets it from whoever spawns it.
+ * argv[0] of a CPython process: the interpreter's own path. A bare `python3` is not a file on a
+ * process's PATH (/pkg/python3 is a directory), so getpath would take the working directory for the
+ * executable's and look there for a build tree; this also gives `sys.executable` a real path.
  */
-export function pythonEnv(libs = []) {
+export const PYTHON_EXECUTABLE = '/pkg/python3/bin/python3.wasm'
+/** Where pip installs (the user site, `lib/python3.13/site-packages` below it): the shared drive. */
+export const PYTHON_USER_BASE = '/mnt/shared/.venv'
+
+/**
+ * The environment of a CPython process. /pkg/python3 is its home; site puts the image's libraries
+ * on its path (a `.pth`) and, once pip has installed something, the user site on the shared drive
+ * ahead of them. (pip's own settings are chronolog_pip's DEFAULTS.) A one-shot run gets the same
+ * from the python3 package; a process gets it from whoever spawns it.
+ */
+export function pythonEnv() {
   return {
-    PYTHONHOME: '/pkg/python3',
-    PYTHONPATH: ['/pkg/python3/lib/python3.13', ...libs.map(name => `/pkg/${name}/lib`)].join(':'),
-    PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', PYTHONUTF8: '1', PYTHONNOUSERSITE: '1',
+    PYTHONHOME: '/pkg/python3', PYTHONPATH: '/pkg/python3/lib/python3.13', PYTHONUSERBASE: PYTHON_USER_BASE,
+    PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', PYTHONUTF8: '1',
   }
 }
 
@@ -77,7 +91,8 @@ export function foregroundArgv(line) {
  * Store a compiled job program and its `wasi-proc-v3` descriptor; returns the descriptor ref.
  * `packages` (name -> ref) are the image's `/pkg` mounts, pinned in the descriptor as an OS's shell
  * descriptor pins them for one-shot runs: the descriptor a process tree admits then fixes what a
- * job sees, and an exec only adds the packages installed since.
+ * job sees, and an exec only adds the packages installed since. A job may query the log, as a
+ * one-shot run may; what it may write is the exec's `writes`.
  */
 export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL, packages = {} } = {}) {
   const { putWasiProcV3Descriptor, putWasmContinuationProgram, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE } = await kernel()
@@ -88,6 +103,8 @@ export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL, pack
     program: programRef,
     maxMemoryBytes: program.maxMemoryBytes,
     maxFuel,
+    // As the shell's: a job may ask its log (sql, query) through /dev/chronolog.
+    queriesLog: true,
     ...(Object.keys(packages).length > 0 ? { packages: Object.fromEntries(Object.entries(packages).sort(([a], [b]) => a < b ? -1 : 1)) } : {}),
   })
 }
@@ -102,15 +119,19 @@ export async function imageJobs(cas, { index, readFile, maxFuel = JOB_MAX_FUEL, 
   if (index?.format !== JOBS_FORMAT || !index.programs || typeof index.programs !== 'object') throw new Error('JOBS_INDEX_INVALID')
   const out = {}
   const stored = new Map()
+  const fileOf = entry => entry.aliasOf ? index.programs[entry.aliasOf]?.file : entry.file
+  // A descriptor's fuel caps every input, so a program's is the largest its commands set (Python's).
+  const fuelOf = file => Math.max(maxFuel, ...Object.values(index.programs)
+    .filter(entry => fileOf(entry) === file && Number.isSafeInteger(entry.maxFuel)).map(entry => entry.maxFuel))
   for (const [command, entry] of Object.entries(index.programs)) {
     if ((entry.requires ?? []).some(name => !Object.hasOwn(packages, name))) continue
-    const file = entry.aliasOf ? index.programs[entry.aliasOf]?.file : entry.file
+    const file = fileOf(entry)
     if (typeof file !== 'string') throw new Error(`JOBS_INDEX_INVALID:${command}`)
     if (!stored.has(file)) {
       const manifest = JSON.parse(new TextDecoder().decode(await readFile(file.replace(/\.wasm$/u, '.json'))))
       const bytes = await readFile(file)
       if (!(bytes instanceof Uint8Array)) throw new Error(`JOBS_FILE_MISSING:${file}`)
-      stored.set(file, await putJobProgram(cas, { ...manifest, bytes }, { maxFuel, packages }))
+      stored.set(file, await putJobProgram(cas, { ...manifest, bytes }, { maxFuel: fuelOf(file), packages }))
     }
     const extra = Object.fromEntries(['argv', 'env', 'maxFuel'].filter(key => entry[key] !== undefined).map(key => [key, entry[key]]))
     out[command] = Object.keys(extra).length > 0 ? { descriptor: stored.get(file), ...extra } : stored.get(file)
@@ -121,16 +142,17 @@ export async function imageJobs(cas, { index, readFile, maxFuel = JOB_MAX_FUEL, 
 /**
  * Start `argv` as a foreground job of `os/<name>` on a terminal of `tty` ({ cols, rows }). Returns
  * the process. `permissions` says who else may type into it, step it, signal it or fork it
- * (`owner` by default; a shared terminal passes `writers`).
+ * (`owner` by default; a shared terminal passes `writers`). `writes` are the topics it may write
+ * (`["db"]` for `chronolog.execute`); a step that stages a write must apply that topic in its fact.
  */
 export async function execOnOs(app, {
-  name, argv, pid, tty, cwd = null, env = null, permissions, procs = 'procs', domain = 'os',
+  name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, procs = 'procs', domain = 'os',
   operationId = `os.exec.${globalThis.crypto.randomUUID()}`, attest = true,
 }) {
   const topic = `os/${name}`
   const input = {
     command: { argv: argv.map(String), ...(cwd !== null ? { cwd } : {}), ...(env !== null ? { env } : {}) },
-    pid, tty: { cols: tty.cols, rows: tty.rows }, ...(permissions ? { permissions } : {}),
+    pid, tty: { cols: tty.cols, rows: tty.rows }, ...(permissions ? { permissions } : {}), ...(writes ? { writes } : {}),
   }
   const updates = [
     { topic, command: 'exec', input },

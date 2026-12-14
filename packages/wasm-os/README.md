@@ -9,7 +9,7 @@ Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Tur
 | `@chronolog/wasm-os` | Reducers, Node/browser host APIs, `chronolog` CLI, and `chronolog-shell.wasm` (about 1.4 MiB) |
 | `@chronolog/wasm-os-tools` | Optional `/pkg` starter tools (below) |
 | `@chronolog/wasm-os-apps` | Optional compiled continuation app: pi (coding agent) |
-| `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, the image's Python (`/pkg/python3`, also `python` and `py`, and the IPython libraries at `/pkg/<name>/lib`; `scripts/build-python-image.mjs`), and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` |
+| `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, the image's Python (`/pkg/python3`, also `python` and `py`, the IPython libraries and pip at `/pkg/<name>/lib`, and the wheelhouse at `/pkg/wheels`; `scripts/build-python-image.mjs`), and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` |
 
 Install only the companions you need. Existing `readStarterPackageBytes`,
 `installStarterPackages`, `readInteractiveAppProgram`, and `compileReplProgram`
@@ -27,7 +27,8 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 - **`sqlite3.wasm`** (956 KiB): SQLite 3.55 batch CLI (JSON, CSV, FTS5, RTree) over `/mnt`.
 - **`tree-sitter.wasm`** (4.2 MiB): Multi-language parser, outliner, and query engine (TS/JS, Python, Rust, Go, C, JSON).
 - **`wasm-tools.wasm`** (1.3 MiB): Bytecode Alliance WAT/Wasm compiler & validator.
-- **Python**: not a starter tool. The image ships CPython 3.13 at `/pkg/python3` (`python3`, `python`, `py`) with the IPython libraries; its `chronolog` module reaches SQL and log queries through `/dev/chronolog`.
+- **Python**: not a starter tool. The image ships CPython 3.13 at `/pkg/python3` (`python3`, `python`, `py`) with the IPython libraries and pip; its `chronolog` module reaches SQL, log queries and the owner's HTTP egress through `/dev/chronolog`.
+- **pip**: the real pip (`pip`, `pip3`, `python -m pip`, `%pip` in IPython and notebooks) installs into the shared drive's user site, `/mnt/shared/.venv` (`PYTHONUSERBASE`), which every run, job and kernel imports from. It installs wheels only: first from the image's wheelhouse at `/pkg/wheels` (offline, wasm32-wasi builds tagged `cp313-cp313-wasi_0_0_0_wasm32`), then pure-Python wheels from PyPI, fetched through the owner's HTTP approval and replayed from the receipts (8 MiB per response). Binary wheels for other platforms and source-only projects are refused with a message naming what the image has. A fetch needs a job (the terminal's `pip`, a notebook cell); a one-shot `python -m pip` installs from the wheelhouse only.
 
 The host needs the matching Area 1 `@chronolog/peer-session` runtime. In this
 checkout, `npm ci --ignore-scripts` installs the exact clean revision in `vendor/chronolog/PIN.json`.
@@ -151,7 +152,7 @@ Set either service topic to `null` to omit it. The CLI accepts
   the image's `/pkg` mounts; the spawn adds the packages installed since.
   `python`/`python3` run CPython's REPL or a script whose `input()` waits for
   the terminal, and `ipython` runs `python3 -m chronolog_ipython`, each with
-  `PYTHON_FUEL` (8 billion) per input, as a notebook kernel's cell gets, where the image ships `/pkg/python3`. Bind `procs` with `jobDescriptors(config)` among its
+  `PYTHON_FUEL` (32 billion, enough for a pip install) per input, as a notebook kernel's cell gets, where the image ships `/pkg/python3`. Bind `procs` with `jobDescriptors(config)` among its
   `derive.descriptors`; query `os/<name> {query: 'jobs'}` for the commands.
 
 All staged actions use the signed operation's `applyFrom` part or roll back

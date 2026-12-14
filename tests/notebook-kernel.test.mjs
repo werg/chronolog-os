@@ -70,6 +70,12 @@ function stubTree() {
       const request = JSON.parse(args.data)
       if (request.source === 'loop') { next.status = 'yielded'; next.waitReason = null; next.step += 1; next.stdoutDelta = ''; state.set(next.pid, next); return }
       if (request.source === 'exit') { next.status = 'exited'; next.exitCode = 3; next.step += 1; state.set(next.pid, next); return }
+      // `fetch: <cell>` waits for an HTTP receipt mid-cell; the delivery (`receipt`) runs the rest.
+      if (request.source.startsWith('fetch:')) {
+        Object.assign(next, { status: 'waiting', waitReason: 'http:r' + next.step, step: next.step + 1, stdoutDelta: '', fetching: request })
+        state.set(next.pid, next)
+        return
+      }
       next.count += 1
       const ran = runCell(next.vars, next.count, request.source)
       settle(next, frame({ type: 'execute_reply', id: request.id, cell: request.cell, execution_count: next.count, ...ran }))
@@ -88,6 +94,18 @@ function stubTree() {
       state.set(args.childPid, child)
     } else throw Error('unknown command ' + command)
   }
+  // The owner's device delivering a receipt: the waiting cell finishes in that step.
+  const receipt = pid => {
+    const next = snapshot(procs.get(pid))
+    const request = next.fetching
+    delete next.fetching
+    next.count += 1
+    const ran = runCell(next.vars, next.count, request.source.slice(6))
+    settle(next, frame({ type: 'execute_reply', id: request.id, cell: request.cell, execution_count: next.count, ...ran }))
+    procs.set(pid, next)
+    commits.push(['deliver http'])
+    return snapshot(next)
+  }
   const transport = {
     async get(pid) { return procs.has(pid) ? snapshot(procs.get(pid)) : null },
     async apply(updates, { check, expected, signal }) {
@@ -103,7 +121,7 @@ function stubTree() {
       return projected
     },
   }
-  return { transport, procs, commits }
+  return { transport, procs, commits, receipt }
 }
 
 let ids = 0
@@ -265,11 +283,49 @@ test('the process tree transport previews first and signs only an accepted run',
   assert.deepEqual(submitted.map(op => [op.domain, op.attest, op.updates[0].command]), [['os', true, 'deliver']])
 })
 
+test('a cell that waits for its owner\'s HTTP receipt is committed, and the delivery\'s step answers it', async () => {
+  const tree = stubTree()
+  const waiting = []
+  const kernel = createKernelSession({
+    transport: { ...tree.transport, async settled(pid) { waiting.push((await tree.transport.get(pid)).waitReason); return tree.receipt(pid) } },
+    window: 'w-http', descriptorRef: 'cas:sha256-' + 'd'.repeat(64), newId: () => 'id' + ++ids,
+  })
+  const first = await kernel.execute({ cell: 'c1', source: 'n = 40' })
+  const fetched = await kernel.execute({ named: first.kernel, cell: 'c2', source: 'fetch:n = n + 2\nn' }).catch(error => ({ error }))
+  assert.deepEqual(waiting, ['http:r1'], 'the cell waits at its HTTP request, after it was committed')
+  assert.equal(fetched.error, undefined)
+  assert.equal(text(fetched.reply), '42', 'the reply comes from the step that delivered the receipt')
+  assert.deepEqual(tree.commits.slice(-2), [['deliver'], ['deliver http']])
+  assert.equal(text((await kernel.execute({ named: fetched.kernel, cell: 'c3', source: 'n' })).reply), '42', 'the next cell runs after it')
+  // A transport that cannot wait for the receipt says so; the committed cell waits for its delivery.
+  const plain = session(stubTree(), 'w-plain')
+  const ready = await plain.execute({ cell: 'c1', source: 'n = 1' })
+  await assert.rejects(plain.execute({ named: ready.kernel, cell: 'c2', source: 'fetch:n' }), error => error.code === 'kernel:http')
+})
+
+test('the process tree transport applies the files a cell writes in the cell\'s own fact', async () => {
+  const submitted = []
+  const proc = { status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 }
+  const app = {
+    async query(topic, { arguments: { pid } }) { return { ...proc, pid } },
+    async submit(op) { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
+  }
+  const staged = { procs: { k: proc }, drive: 'files', driveOutput: { opId: 'o', commands: [{ command: 'writeFile', arguments: { path: '/shared/x' } }] } }
+  const transport = procTreeKernelTransport(app, { simulate: async () => ({ outcomes: [{ outcome: 'accepted' }], states: { procs: staged } }) })
+  const procs = await transport.apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
+  assert.deepEqual(submitted[0].updates.map(u => [u.topic, u.command]), [['procs', 'deliver'], ['files', 'applyFrom']],
+    'the drive the process tree names applies the staged files')
+  assert.deepEqual(Object.keys(procs), ['k'])
+  const quiet = procTreeKernelTransport(app, { simulate: async () => ({ outcomes: [{ outcome: 'accepted' }], states: { procs: { procs: { k: proc } } } }) })
+  await quiet.apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
+  assert.deepEqual(submitted[1].updates.map(u => u.command), ['deliver'], 'a cell without files applies none')
+})
+
 test('the CPython driver speaks the same protocol and ships in the CPython package', async () => {
   const driver = await readFile(new URL('../packages/wasm-os/src/chronolog_kernel.py', import.meta.url), 'utf8')
   assert.match(driver, new RegExp(`^PROTOCOL = '${KERNEL_PROTOCOL}'$`, 'mu'))
   assert.match(driver, /^def boot\(\):$/mu)
   assert.match(driver, /^def step\(\):$/mu)
-  const packaging = await readFile(new URL('../packages/wasm-os/src/cpython.mjs', import.meta.url), 'utf8')
-  assert.match(packaging, /lib\['python3\.13\/chronolog_kernel\.py'\] = kernelDriver/u)
+  const { PYTHON_DRIVERS } = await import('../packages/wasm-os/src/cpython.mjs')
+  assert.equal(String(PYTHON_DRIVERS['python3.13/chronolog_kernel.py']), driver, 'every /pkg/python3 ships the driver')
 })
