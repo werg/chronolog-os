@@ -19,6 +19,16 @@ function accountOf(tx, ctx) {
   return account ? { user: account.user, uid: account.uid, principal, identity: identityKind(tx), author: tx.author } : null
 }
 
+// Who may ask for root and vote (`config.voters`): `members` (devices that joined the log),
+// `signed-in` (also guests whose facts carry a sign-in) or `anyone` (also anonymous guests).
+// Absent: `signed-in`. An anonymous identity costs nothing, so counting its ballots would let one
+// person open tabs until root passes. An unknown value admits nobody.
+const VOTER_KINDS = { members: ['member'], 'signed-in': ['member', 'signed-in'], anyone: ['member', 'signed-in', 'anonymous'] }
+function mayVote(voter, ctx) {
+  const policy = ctx.config?.voters ?? 'signed-in'
+  return Object.hasOwn(VOTER_KINDS, policy) && VOTER_KINDS[policy].includes(voter.identity)
+}
+
 function sendMail(state, input, tx, ctx) {
   if (!fieldsMatch(input, ['to', 'body']) || !validName(input.to) ||
       typeof input.body !== 'string' || input.body.length > 16_384) return fail('mail', 'invalid_message')
@@ -45,6 +55,7 @@ function requestSudo(state, input, tx, ctx, index) {
       !Number.isSafeInteger(input.quorum)) return fail('sudo', 'invalid_request')
   const requestedBy = accountOf(tx, ctx)
   if (requestedBy === null) return fail('sudo', 'no_account')
+  if (!mayVote(requestedBy, ctx)) return fail('sudo', 'voter_not_allowed')
   const id = `${tx.opId}:${tx.updateIndex ?? 0}:${index}`
   if (Object.hasOwn(state.requests, id)) return fail('sudo', 'duplicate_request')
   const floor = Number.isSafeInteger(ctx.config.minQuorum) ? ctx.config.minQuorum : 1
@@ -65,6 +76,7 @@ function voteSudo(state, input, tx, ctx) {
   if (request === null) return fail('sudo', 'unknown_request')
   const voter = accountOf(tx, ctx)
   if (voter === null) return fail('sudo', 'no_account')
+  if (!mayVote(voter, ctx)) return fail('sudo', 'voter_not_allowed')
   if (request.status !== 'voting') return fail('sudo', 'voting_closed')
   if (!(tx.authorTimestampMs < request.deadlineMs)) return fail('sudo', 'expired')
   if (Object.hasOwn(request.ballots, voter.principal)) return fail('sudo', 'already_voted')
