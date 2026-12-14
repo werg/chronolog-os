@@ -1,13 +1,10 @@
 //! SQL topics for Linux-on-Chronolog: the standard `chronolog/sql` module (Merkle-paged SQLite,
 //! `chronolog-db`) bound next to `vfs`, plus the host half of the guest's `/chronolog/db/*` files.
 //!
-//! - `bindOsTopics` binds each OS topic to its standard module (`vfs`, `proc/*`, `db`, `db/*`).
-//! - `ensureSqlTopic` binds a SQL topic into an existing log that predates it.
 //! - `sqlQuery` runs one read-only statement; `sqlExec` dry-runs a transaction (so a failing
 //!   statement never becomes a signed operation), then submits it and waits for its outcome.
 //! Errors are `SqlError`s with a short `code` and SQLite's own message.
 
-import { seedStandardModules } from '@chronolog/materializer'
 import { createBuiltinRuntime, machineProvider, sqliteProvider } from '@chronolog/peer-session/log-service'
 
 import { isReadStatement, ROW_FORMATS, renderRows, SqlError, sqlErrorFrom } from './machine-host/sql-text.mjs'
@@ -21,14 +18,6 @@ export function isSqlTopic(topic) {
   return typeof topic === 'string' && /^db(\/[A-Za-z0-9_.-]+)?$/u.test(topic)
 }
 
-/** The standard module an OS topic runs. */
-export function osTopicModule(topic) {
-  if (topic === 'vfs') return 'chronolog/vfs'
-  if (topic.startsWith('proc/')) return 'chronolog/proc'
-  if (isSqlTopic(topic)) return 'chronolog/sql'
-  throw new Error(`OS_TOPIC_UNKNOWN:${topic} (expected vfs, proc/<pid>, db or db/<name>)`)
-}
-
 let builtins = null
 /**
  * The process's heavy builtins (`chronolog:sqlite`, `chronolog:machine`): one runtime, so each loads
@@ -37,33 +26,6 @@ let builtins = null
 export function osBuiltins() {
   builtins ??= createBuiltinRuntime({ providers: [sqliteProvider(), machineProvider()] })
   return builtins
-}
-
-/** Bind every topic to its standard module through a `LogSession` that may bind (the log's creator). */
-export async function bindOsTopics(session, cas, topics, { domain = 'os' } = {}) {
-  const imports = await seedStandardModules(cas)
-  for (const topic of topics) {
-    const r = await session.bindTopic({ domain, topic, module: imports[osTopicModule(topic)], imports })
-    if (!r.ok) throw new Error(`BIND_FAILED:${topic}:${r.code ?? 'unknown'}`)
-  }
-}
-
-async function topicBound(app, topic) {
-  try {
-    await app.query(topic, null)
-    return true
-  } catch (e) {
-    if (String(e?.message ?? e).includes('UNKNOWN_TOPIC')) return false
-    throw e
-  }
-}
-
-/** Bind a SQL topic into a log created before SQL topics existed. Returns whether it bound one. */
-export async function ensureSqlTopic(app, topic = DEFAULT_SQL_TOPIC, { domain = 'os' } = {}) {
-  if (await topicBound(app, topic)) return false
-  await bindOsTopics(app.session, app.cas, [topic], { domain })
-  await app.sync()
-  return true
 }
 
 function requireSqlTopic(topic) {

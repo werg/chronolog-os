@@ -191,6 +191,34 @@ export async function bindOsVfs(app, { accountsTopic, drive = 'vfs', domain = 'o
   return drive
 }
 
+/** The standard module of an OS topic: the drive, a SQL database (`db`, `db/<name>`) or a Git source repo. */
+function osTopicModule(topic) {
+  if (topic === 'vfs') return 'chronolog/vfs'
+  if (/^db(\/[A-Za-z0-9_.-]+)?$/u.test(topic)) return 'chronolog/sql'
+  if (topic === 'source' || topic.startsWith('source/')) return 'chronolog/source'
+  return null
+}
+
+/**
+ * Bind an OS topic as every OS binds it: `vfs` with native path policy against `accountsTopic`
+ * (bindOsVfs), `db`/`db/<name>` to `chronolog/sql`, `source`/`source/<name>` to `chronolog/source`.
+ * Returns false for a topic that is none of these.
+ */
+export async function bindOsTopic(app, topic, { accountsTopic, domain = 'os', imports, sync = true } = {}) {
+  const module = osTopicModule(topic)
+  if (module === null) return false
+  imports ??= await seedStandardModules(app.cas)
+  if (module === 'chronolog/vfs') {
+    await bindOsVfs(app, { accountsTopic, drive: topic, domain, imports, sync })
+    return true
+  }
+  const bound = await app.session.bindTopic({ domain, topic, module: imports[module], imports,
+    ...(module === 'chronolog/source' ? { exportName: 'sourceRepo' } : {}) })
+  if (!bound.ok) throw new Error(`OS_TOPIC_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
+  if (sync) await app.sync()
+  return true
+}
+
 /**
  * Bind the opt-in mail ledger and sudo vote against the same OS account namespace. `minQuorum`
  * raises every sudo request's quorum to at least that many yes votes. For root runs, bind the OS
