@@ -36,7 +36,7 @@ Everything a peer records or hashes must come out the same in every engine and l
 | Long-press selects the window chrome | iOS Safari | `-webkit-user-select: none` on title bars and the taskbar |
 | HTML drag and drop does not start from touch | iOS Safari, Chrome on Android | Title bars take pointer events: a drag swaps panes, a sideways swipe on a narrow screen shows the next window |
 | The pane divider scrolls the page instead | All touch | `touch-action: none` on the divider |
-| No `requestFullscreen` | iPhone Safari (iPad has it) | The fullscreen button has no effect there (`templates/desktop/dock.mjs`); known gap |
+| No full screen for a page (only for videos) | iPhone Safari (iPad has it) | The full-screen button says so and points to Share → Add to Home Screen (`templates/desktop/dock.mjs`); the page declares itself a Home Screen web app (`apple-mobile-web-app-capable`), which opens without Safari's bars |
 
 The Desktop needs HTTPS on a phone, as everywhere outside `localhost`: Web Crypto, which signs every change, needs a secure context. It needs no cross-origin isolation (COOP/COEP).
 
@@ -46,8 +46,8 @@ The Desktop needs HTTPS on a phone, as everywhere outside `localhost`: Web Crypt
 - **Alt+digit on a Mac.** Option+1 types `¡`, so shortcuts read `event.code` (the physical key) in `desktop-keys.mjs`, and Alt+1 … Alt+9 work on any layout.
 - **`OffscreenCanvas`.** Present in Safari 16.4 and later; `canvas-view.mjs` falls back to a canvas in the page.
 - **`DecompressionStream`.** In every supported version; `shared/helpers/gui-runtime.mjs` calls it without a check, which is fine at the minimums above.
-- **`backdrop-filter`.** Safari before 18 needs `-webkit-backdrop-filter`; without it, panels are solid, which is readable.
-- **WebRTC messages.** Firefox and Safari limit a data channel message to 256 KiB where Chrome allows more. An app stream message above that over a direct link can fail between Chrome and the others; known gap, in Chronolog's peer session.
+- **`backdrop-filter`.** Unprefixed in Safari 18 and later, so in every supported browser.
+- **WebRTC messages.** Firefox and Safari accept data channel messages up to 256 KiB, Chrome larger ones. The Desktop opens no app streams of its own. Chronolog's app streams accept messages up to 1 MiB, so an app that sends more than 256 KiB at once over a direct link to Firefox or Safari fails; known gap, in Chronolog's peer session.
 
 ## How it is checked
 
