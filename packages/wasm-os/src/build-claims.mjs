@@ -7,10 +7,12 @@
 // commands of the image's Clang (CC_BUILD_FORMAT):
 //   source   the sha256 of [format, argv, image, inputs]: the command's arguments as typed (the
 //            command by its name), the OS image digest (it names the toolchain's bytes and its
-//            headers and libraries), and every drive path the run read with what it found there
-//            (its kind and content reference: the bytes, not their metadata; null for a path it
-//            looked for and did not find), by its path relative to the working directory when it
-//            is below it. The driver maps the working directory out of its output
+//            headers and libraries), and every drive path the run read with what it found there,
+//            by its path relative to the working directory when it is below it (the folders
+//            above it left out, as where it is): a file by its
+//            content reference (the bytes, not their metadata; null for an empty file), a
+//            directory as one, a symlink by its target, and null for a path it looked for and did
+//            not find. The driver maps the working directory out of its output
 //            (-ffile-prefix-map), so the same files in another folder are the same build.
 //   profile  the driver and the defaults it adds to every compile (packages/nix-autoport/clang).
 //   limits   the commands' limits (CLANG_LIMITS).
@@ -33,16 +35,39 @@ export const CC_DRIVER_DEFAULTS = Object.freeze([
 const hex = bytes => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('')
 const sha256Hex = async text => hex(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
 
-/** `path` (absolute) relative to `cwd` when it is below it (`./x`), else as it is. */
+/** `path` (absolute) relative to `cwd` when it is `cwd` (`.`) or below it (`./x`), else as it is. */
 function relativeTo(cwd, path) {
   const dir = cwd.endsWith('/') ? cwd : `${cwd}/`
+  if (path === cwd || path === dir) return '.'
   return path.startsWith(dir) ? `./${path.slice(dir.length)}` : path
+}
+
+/** Whether `path` is a directory above `cwd` (`/mnt` for `/mnt/shared`): implied by `cwd` itself. */
+const above = (cwd, path) => path !== cwd && cwd.startsWith(path.endsWith('/') ? path : `${path}/`)
+
+/**
+ * What a read found, as a build input: `[kind, contentRef]` for a file (null only when it is
+ * empty, as Chronolog's read set gives it) and a directory (no content of its own), `[kind,
+ * target]` for a symlink. Undefined for anything else, which names no build.
+ */
+function inputOf(read) {
+  if (read === null) return null
+  if (typeof read !== 'object') return undefined
+  const ref = read.contentRef
+  if (read.kind === 'file') {
+    if (typeof ref === 'string' && ref) return ['file', ref]
+    return ref === null && read.size === 0 ? ['file', null] : undefined
+  }
+  if (read.kind === 'dir') return ref === null || ref === undefined ? ['dir', null] : undefined
+  if (read.kind === 'symlink') return typeof read.target === 'string' ? ['symlink', read.target] : undefined
+  return undefined
 }
 
 /**
  * The build spec of one compile, or null when it is not a build this format names: `argv` (the
  * command line's words, the first a compiler command), `cwd`, `image` (the OS image digest),
- * `reads` ({ absolutePath: { kind, contentRef, size } | null }, the run's whole drive read set) and
+ * `reads` ({ '/mnt/…': { kind, contentRef, size, target? } | null }, the run's whole drive read set, its
+ * `result.reads`) and
  * `output` (the one file it wrote, absolute). The caller turns it into a key with Chronolog's `buildKey`.
  */
 export async function ccBuildSpec({ argv, cwd, image, reads, output }) {
@@ -53,8 +78,11 @@ export async function ccBuildSpec({ argv, cwd, image, reads, output }) {
   const inputs = []
   for (const [path, read] of Object.entries(reads)) {
     if (path === output) continue
-    if (read !== null && (typeof read?.kind !== 'string' || typeof read.contentRef !== 'string' || !read.contentRef)) return null
-    inputs.push([relativeTo(cwd, path), read === null ? null : [read.kind, read.contentRef]])
+    const input = inputOf(read)
+    if (input === undefined) return null
+    // The folders above the working directory are where it is, which the key leaves out.
+    if (above(cwd, path) && input?.[0] === 'dir') continue
+    inputs.push([relativeTo(cwd, path), input])
   }
   inputs.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
   const source = await sha256Hex(JSON.stringify([CC_BUILD_FORMAT, [command, ...argv.slice(1)], image, inputs]))

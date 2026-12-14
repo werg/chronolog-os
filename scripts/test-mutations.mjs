@@ -453,6 +453,14 @@ const sites = [
   ['tests/cc-hints.test.mjs', 'nearest refusals: a success with a warning, and an error with no known cause, get no hint', autoport + 'clang/driver.c', [
     ['    if (rc != 0) hints(diagnostics);\n', '    hints(diagnostics);\n', 'cc hints only after a failed build'],
   ]],
+  ['tests/build-claims.test.mjs', 'nearest refusals: any changed input, a header included, the image or the arguments make another build; no read set, no build', 'packages/wasm-os/src/build-claims.mjs', [
+    ["    return ref === null && read.size === 0 ? ['file', null] : undefined\n", "    return ref === null ? ['file', null] : undefined\n", '"contentRef":null,"size":3'],
+  ]],
+  ['tests/build-claims.test.mjs', 'a read set as the OS keeps it: the working directory and the folders above it, an empty file, a symlink, absolute /mnt paths', 'packages/wasm-os/src/build-claims.mjs', [
+    ["['symlink', read.target]", "['symlink', null]", 'a symlink by its target'],
+    ["    if (above(cwd, path) && input?.[0] === 'dir') continue\n", "    if (false) continue\n", 'the folders above the working directory are where it is'],
+    ["  if (path === cwd || path === dir) return '.'\n", "", 'the folders above the working directory are where it is'],
+  ]],
   ['tests/posix-cloexec.test.mjs', 'pipe2(O_CLOEXEC) marks both ends and posix_spawn keeps them out of the child; pipe2(0) and F_SETFD 0 let them in', 'packages/wasi-posix/src/process.c', [
     ['  __chronolog_cloexec_set(fds[1], (flags & O_CLOEXEC) != 0);\n', '  __chronolog_cloexec_set(fds[1], 0);\n', 'pipe2(O_CLOEXEC) marks both ends close-on-exec'],
   ]],
@@ -587,5 +595,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs'],
   sites,
-  expected: 218,
+  expected: 222,
 })
