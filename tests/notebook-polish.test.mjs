@@ -12,7 +12,9 @@ import {
 } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { INLINE_OUTPUT_BYTES, OUTPUT_FILES, externalizeOutputs, inlineOutputs, outputFiles, outputValue } from '../packages/wasm-os/src/notebook-outputs.mjs'
 import { notebookPageHtml, PUBLISHED_POLICY } from '../scripts/desktop-apps/notebook-publish.mjs'
-import { installResult, progressText } from '../scripts/desktop-apps/notebook-status.mjs'
+import { installResult, linkedCell, progressText } from '../scripts/desktop-apps/notebook-status.mjs'
+import { installDesktopBridge } from '../scripts/desktop-apps/bridge.mjs'
+import vm from 'node:vm'
 import { PREVIEW_HEIGHT, PREVIEW_WIDTH, drawPreview, plotUrl, previewModel } from '../scripts/desktop-apps/notebook-preview.mjs'
 
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
@@ -183,6 +185,59 @@ test('the save picture is the last cell that ran with its output, or its plot', 
   calls.length = 0
   drawPreview(context, { kind: 'plot', count: 3, mime: 'image/png', value: 'aGk=' }, { width: 640, height: 480 })
   assert.deepEqual(calls.find(call => call[0] === 'drawImage').slice(2), [54, 26, 277, 208], 'the plot fits, its aspect kept')
+})
+
+// The bridge as a Desktop frame runs it (its source text), against a stub document; `port` is the Desktop's end.
+function frameBridge(t) {
+  const element = tagName => ({ tagName, hidden: false, children: [], attrs: {}, style: {}, getAttribute(k) { return this.attrs[k] ?? null },
+    setAttribute(k, v) { this.attrs[k] = String(v) }, append(...nodes) { this.children.push(...nodes) } })
+  const document = { title: 'Notebook', readyState: 'complete', documentElement: element('HTML'), head: null, body: element('BODY'),
+    querySelector: () => ({}), createElement: element }
+  let port
+  const window = { name: JSON.stringify({ protocol: 'chronolog-desktop/1', token: 't', branch: 'b', origin: 'https://desk.example', title: 'Notebook' }),
+    document, MessageChannel, JSON, String, Error, Map, Set, Uint8Array, Promise, Number, location: { pathname: '/' }, addEventListener() {}, setTimeout, clearTimeout,
+    parent: { postMessage(message, origin, ports) { port = ports[0] } } }
+  window.window = window
+  vm.runInNewContext(`(${installDesktopBridge})()`, window)
+  const said = []
+  port.onmessage = ({ data }) => said.push(data)
+  // An open port keeps the test process alive, so it closes however the test ends.
+  t.after(() => port.close())
+  const settle = () => new Promise(resolve => setTimeout(resolve, 20))
+  return { desktop: window.chronologDesktop, port, said, settle }
+}
+
+test('a cell link opens at its cell, and a cell asks the Desktop for its link', async t => {
+  const cells = [{ id: 'load' }, { id: 'walk' }]
+  assert.equal(linkedCell(cells, 'walk'), cells[1])
+  assert.equal(linkedCell(cells, 0), cells[0])
+  for (const missing of ['nope', 2, -1, 1.5, null]) assert.equal(linkedCell(cells, missing), null)
+
+  const { desktop, port, said, settle } = frameBridge(t)
+  const plain = frameBridge(t)
+  const asked = []
+  port.postMessage({ type: 'reveal', cell: 'walk' })
+  await settle()
+  assert.deepEqual(said.filter(m => m.type === 'revealed'), [], 'a link that arrives first waits for the app')
+  desktop.register({ save: () => new Uint8Array(), restore() {}, reveal: cell => { asked.push(cell); return linkedCell(cells, cell) !== null } })
+  await settle()
+  port.postMessage({ type: 'reveal', cell: 5 })
+  port.postMessage({ type: 'reveal', cell: '../walk' })
+  await settle()
+  assert.deepEqual(said.filter(m => m.type === 'revealed'), [
+    { type: 'revealed', cell: 'walk', found: true }, { type: 'revealed', cell: 5, found: false }, { type: 'revealed', cell: null, found: false },
+  ], 'the Desktop hears whether the cell exists')
+  assert.deepEqual(asked, ['walk', 5])
+  desktop.link('walk')
+  desktop.link(1)
+  assert.throws(() => desktop.link('a b'), /Invalid link target/u)
+  await settle()
+  assert.deepEqual(said.filter(m => m.type === 'link'), [{ type: 'link', cell: 'walk' }, { type: 'link', cell: 1 }])
+
+  plain.desktop.register({ save: () => new Uint8Array(), restore() {} })
+  plain.port.postMessage({ type: 'reveal', cell: 0 })
+  await plain.settle()
+  assert.deepEqual(plain.said.filter(m => m.type === 'revealed'), [{ type: 'revealed', cell: 0, found: false }], 'an app that cannot reveal says not found')
 })
 
 test('a published page shows the cells and their outputs and runs nothing', () => {

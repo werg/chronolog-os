@@ -35,6 +35,7 @@ const views = new Map()
 const notes = new Map() // id -> { text, kind } shown under a cell, never saved
 const stored = new Map() // sha256 -> a stored output's value, read once from the drive
 const trusted = new Map() // operation id -> { state, label } from the Desktop, asked once
+let revealed = null // the cell a link just opened, marked for a moment
 const compares = new Map() // id -> { label, outputs, error } from a run as of an earlier time, never saved
 // Re-run a cell against the kernel as it was this long ago.
 const AS_OF_MINUTES = 5
@@ -303,11 +304,19 @@ function cellView(cell) {
   el.tabIndex = -1
   el.dataset.id = cell.id
   el.innerHTML = '<div class="prompt"></div><div class="body"><div class="editor"></div><div class="rendered"></div>' +
-    '<div class="ran"></div><div class="outputs"></div><div class="note" role="status"></div><div class="compare"></div></div>'
+    '<div class="ran"></div><div class="outputs"></div><div class="note" role="status"></div><div class="compare"></div></div>' +
+    '<button type="button" class="cell-link" title="Copy link to this cell" aria-label="Copy link to this cell">Link</button>'
   const view = { el, prompt: el.querySelector('.prompt'), editor: el.querySelector('.editor'),
     rendered: el.querySelector('.rendered'), outputs: el.querySelector('.outputs'), note: el.querySelector('.note'),
     ran: el.querySelector('.ran'), compare: el.querySelector('.compare'),
     editing: false, editorView: null, type: cell.cell_type }
+  const link = el.querySelector('.cell-link')
+  link.hidden = typeof connection?.link !== 'function'
+  link.addEventListener('mousedown', event => event.stopPropagation())
+  // The Desktop builds the cell's link, copies it and says so.
+  link.addEventListener('click', () => {
+    try { connection.link(cell.id) } catch (error) { note(cell.id, 'No link: ' + (error?.message ?? error), 'warn') }
+  })
   el.addEventListener('mousedown', () => select(cell.id, false))
   view.rendered.addEventListener('dblclick', () => { view.editing = true; markdownView(find(cell.id), view) })
   return view
@@ -321,7 +330,7 @@ function updateView(cell, view) {
     view.editing = false
   }
   view.el.className = 'cell ' + cell.cell_type + (cell.id === selected ? ' selected' : '') + (running?.id === cell.id ? ' running' : '') +
-    (queue.includes(cell.id) ? ' queued' : '')
+    (queue.includes(cell.id) ? ' queued' : '') + (cell.id === revealed ? ' revealed' : '')
   view.el.dataset.cellNumber = String(position(cell.id) + 1)
   // Named for screen readers; the [n]: prompt is visual only
   const number = position(cell.id) + 1
@@ -676,11 +685,28 @@ async function preview() {
   return canvas
 }
 
+// A link to a cell (the Desktop's c= links): select it, scroll to it and mark it for a moment.
+function reveal(ref) {
+  const cell = linkedCell(doc.cells, ref)
+  const view = cell && views.get(cell.id)
+  if (!view) return false
+  selected = cell.id
+  render()
+  const still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  view.el.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' })
+  revealed = cell.id
+  updateView(cell, view)
+  view.el.focus?.({ preventScroll: true })
+  setTimeout(() => { if (revealed === cell.id) { revealed = null; render() } }, 2400)
+  return true
+}
+
 connection = connectNotebook({
   serialize: () => doc,
   load,
   subscribe(callback) { notify = () => callback() },
   preview,
+  reveal,
 })
 if (!connection) banner('This notebook is not open in a Desktop window. You can read and edit it, but not run it.')
 // Comparisons a closed tab or a crash left running end now; this window has none open yet.

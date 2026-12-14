@@ -57,6 +57,9 @@ body{display:flex;flex-direction:column}
 .trust[data-tone=info]{border-color:#2f6db3;color:#2f6db3}.trust[data-tone=violet]{border-color:#7a4fb3;color:#7a4fb3}
 .trust[data-tone=warn]{border-color:var(--warn);color:var(--warn)}.trust[data-tone=danger]{border-color:var(--error);color:var(--error)}
 .stored{padding:10px;border:1px dashed var(--line);border-radius:4px;font-size:12px;color:var(--muted)}.stored img{display:block}
+.cell{position:relative}.cell-link{position:absolute;top:2px;right:2px;opacity:0;font:inherit;font-size:11px;padding:0 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--muted)}
+.cell:hover>.cell-link,.cell.selected>.cell-link,.cell-link:focus-visible{opacity:1}
+.cell.revealed{outline:3px solid #e0a800;outline-offset:2px}@media (prefers-reduced-motion:no-preference){.cell.revealed{transition:outline-color .4s}}
 .compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:4px}.compare:empty{display:none}
 .compare>div{border:1px solid var(--line);border-radius:4px;padding:4px 8px;min-width:0}.compare h4{margin:2px 0 4px;font-size:12px;color:var(--muted)}
 .compare>button{grid-column:1/-1;justify-self:start;font:inherit;font-size:12px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:inherit}

@@ -117,6 +117,17 @@ export function installDesktopBridge() {
     } catch {}
     return null
   }
+  // A link names a part of the app: a 0-based index or a short id.
+  const validPart = cell => (Number.isSafeInteger(cell) && cell >= 0) || (typeof cell === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(cell))
+  // The Desktop opened a link to a part of the app: the app scrolls to it and marks it
+  // (`adapter.reveal(cell)` -> found). A reveal before the app registers waits for it.
+  let pendingReveal
+  async function reveal(cell) {
+    if (!adapter) { pendingReveal = cell; return }
+    let found = false
+    try { found = typeof adapter.reveal === 'function' && (await adapter.reveal(cell)) === true } catch {}
+    send({ type: 'revealed', cell, found })
+  }
   function changed() {
     if (!adapter || adapter.manual || restoring) return
     revision++
@@ -136,6 +147,7 @@ export function installDesktopBridge() {
         throw Error('Invalid or duplicate checkpoint adapter')
       adapter = api
       send({ type: 'ready', manual: !!api.manual, mode: api.mode || 'state' })
+      if (pendingReveal !== undefined) { const cell = pendingReveal; pendingReveal = undefined; void reveal(cell) }
       tell('presence')
       tell('history')
     },
@@ -143,6 +155,12 @@ export function installDesktopBridge() {
     // operation of that process and answers with the result or a refusal.
     // Aborting `signal` (Interrupt) abandons the run unless it is already signed. `onProgress`
     // hears what the running cell reports (pip's downloads) before the result.
+    // Ask the Desktop for a link to a part of the app (a notebook cell: its id or 0-based index);
+    // the Desktop builds the link and copies it.
+    link(cell) {
+      if (!validPart(cell)) throw Error('Invalid link target')
+      send({ type: 'link', cell })
+    },
     kernel(request, { signal, onProgress } = {}) {
       const id = 'kernel-' + ++kernelSequence
       return new Promise((resolve, reject) => {
@@ -161,6 +179,11 @@ export function installDesktopBridge() {
     if (type === 'presence' || type === 'history') {
       const list = type === 'presence' ? data.viewers : data.entries
       if (Array.isArray(list)) { told[type] = list; tell(type) }
+      return
+    }
+    if (type === 'reveal') {
+      if (validPart(data.cell)) await reveal(data.cell)
+      else send({ type: 'revealed', cell: null, found: false })
       return
     }
     if (type === 'kernel-progress') {
