@@ -9,6 +9,8 @@ subprocess.py: allow processes on WASI. The runtime runs a child to completion
   inside the spawn, so a child with a stdin pipe starts when stdin is closed.
 posixmodule.c: no scheduler for os.posix_spawn on WASI (no
   posix_spawnattr_setschedpolicy, although spawn.h names the flag).
+pylifecycle.c: install handlers without SA_ONSTACK where it does not exist
+  (no alternate signal stacks).
 
 --- a/configure
 +++ b/configure
@@ -534,3 +536,18 @@ posixmodule.c: no scheduler for os.posix_spawn on WASI (no
  
  cleanup:
      if (c_fds_to_keep != NULL) {
+--- a/Python/pylifecycle.c
++++ b/Python/pylifecycle.c
+@@ -3617,7 +3617,12 @@
+     /* Using SA_ONSTACK is friendlier to other C/C++/Golang-VM code that
+      * extension module or embedding code may use where tiny thread stacks
+      * are used.  https://bugs.python.org/issue43390 */
++#ifdef SA_ONSTACK
+     context.sa_flags = SA_ONSTACK;
++#else
++    /* No alternate signal stacks (WASI with libchronolog-posix). */
++    context.sa_flags = 0;
++#endif
+     if (sigaction(sig, &context, &ocontext) == -1)
+         return SIG_ERR;
+     return ocontext.sa_handler;
