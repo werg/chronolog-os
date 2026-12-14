@@ -1,15 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! Reading drive files from the host, whichever way the drive stores them. Portable: no imports.
+//! Reading drive files from the host, whichever way the drive stores them. Portable.
+import { bytesToBase64 } from './base64.mjs'
 
 const REF = /^cas:sha256-[0-9a-f]{64}$/u
 const TEXT = new TextDecoder()
-
-function toBase64(bytes) {
-  if (typeof bytes.toBase64 === 'function') return bytes.toBase64()
-  let s = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(s)
-}
 
 /**
  * A `chronolog/vfs` `readRange` answer through `query`, with the bytes of a file stored by
@@ -32,5 +26,5 @@ export async function readDriveRange(app, query, drive, args, blobs = new Map())
   const length = Math.min(wanted, size - offset)
   const part = bytes.subarray(offset, offset + length)
   const base = { size, offset, length, pageRoot: null, ref: res.ref, version: res.version }
-  return args?.encoding === 'utf8' || args?.encoding === 'text' ? { ...base, text: TEXT.decode(part) } : { ...base, base64: toBase64(part) }
+  return args?.encoding === 'utf8' || args?.encoding === 'text' ? { ...base, text: TEXT.decode(part) } : { ...base, base64: bytesToBase64(part) }
 }

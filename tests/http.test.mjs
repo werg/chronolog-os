@@ -279,11 +279,33 @@ test('release refuses malformed requests without asking and requires an approval
 })
 
 test('the gateway is portable: no node: imports, Buffer or process in its module graph', () => {
-  for (const file of ['http.mjs', 'http-policy.mjs', 'author-time.mjs', 'drive-read.mjs']) {
+  const local = ['./http-policy.mjs', './author-time.mjs', './drive-read.mjs', './base64.mjs']
+  for (const file of ['http.mjs', 'http-policy.mjs', 'author-time.mjs', 'drive-read.mjs', 'base64.mjs']) {
     const source = readFileSync(new URL('../packages/wasm-os/src/' + file, import.meta.url), 'utf8')
     const imports = [...source.matchAll(/^\s*(?:import|export)\s[^'"]*?from\s+['"]([^'"]+)['"]/gmu)].map(m => m[1])
-    assert.ok(imports.length > 0 || file === 'author-time.mjs' || file === 'drive-read.mjs', file)
-    assert.deepEqual(imports.filter(spec => !['@chronolog/peer-session/browser', './http-policy.mjs', './author-time.mjs', './drive-read.mjs'].includes(spec)), [], file)
-    assert.doesNotMatch(source, /\bBuffer\b|\bprocess\.|require\(|node:/u, file)
+    assert.ok(imports.length > 0 || file === 'author-time.mjs' || file === 'base64.mjs', file)
+    assert.deepEqual(imports.filter(spec => !['@chronolog/peer-session/browser', ...local].includes(spec)), [], file)
+    // base64.mjs may only feature-detect Node's Buffer, as a faster path; the test below runs it without.
+    const checked = file === 'base64.mjs' ? source.replaceAll('const NodeBuffer = globalThis.Buffer', '') : source
+    assert.doesNotMatch(checked, /\bBuffer\b|\bprocess\.|require\(|node:/u, file)
   }
+})
+
+test('base64 gives the same text and bytes with and without Node Buffer', async () => {
+  const { base64ToBytes, bytesToBase64 } = await import('../packages/wasm-os/src/base64.mjs')
+  const big = Uint8Array.from({ length: 0x8000 * 2 + 7 }, (_, i) => (i * 131) & 255)
+  const cases = [new Uint8Array(0), Uint8Array.of(0), Uint8Array.of(255, 254), new TextEncoder().encode('é😀'), big, big.subarray(3, 0x8000 + 5)]
+  const withBuffer = cases.map(bytes => bytesToBase64(bytes))
+  assert.deepEqual(withBuffer, cases.map(bytes => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')))
+  const saved = globalThis.Buffer
+  let without
+  try {
+    globalThis.Buffer = undefined
+    without = cases.map(bytes => bytesToBase64(bytes))
+    assert.deepEqual(without.map(base64ToBytes), cases.map(bytes => Uint8Array.from(bytes)), 'atob decodes what btoa encoded')
+  } finally {
+    globalThis.Buffer = saved
+  }
+  assert.deepEqual(without, withBuffer, 'the portable path gives the same text as Buffer')
+  assert.deepEqual(withBuffer.map(base64ToBytes), cases.map(bytes => Uint8Array.from(bytes)))
 })
