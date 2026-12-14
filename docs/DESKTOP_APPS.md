@@ -160,6 +160,7 @@ Everything on the Desktop works from the keyboard. **Alt+Shift+/** (⌥⇧/ on a
 | Alt+Shift+H | Minimize: the window leaves the screen and keeps its taskbar button |
 | Alt+Shift+W | Close the window, if you may |
 | Alt+Shift+T | Go to the taskbar; the way out of a terminal, where Tab completes |
+| Alt+Shift+G | Open or close the Welcome guide; closing it puts focus back where it was |
 | Escape | Close the menu, palette or dialog |
 
 The keys name physical keys, so they work on any keyboard layout and with Option on a Mac. The Desktop takes them before the focused window, so a terminal program does not see Alt+Shift plus these keys. In the taskbar, the arrow keys move between window buttons. The first Tab on the page offers **Skip to windows** and **Skip to taskbar**. Apps add their own keys through `desktop-keys.mjs`, and a key can have only one owner.
