@@ -8,6 +8,7 @@ import { emscriptenInstances } from '../scripts/desktop-apps/emport/process.mjs'
 import { sdl2Adapter, sdl2Profile } from '../scripts/desktop-apps/emport/sdl2.mjs'
 import { exposeWasmGlobals } from '../scripts/desktop-apps/emport/wasm.mjs'
 import { replayableProcess } from '../packages/wasm-os/src/interaction.mjs'
+import { runCapturedPage } from '../scripts/desktop-apps/emport/page.mjs'
 
 // A small program shaped like Emscripten output: main() registers input
 // handlers and a main loop, and each frame reads the clock and randomness.
@@ -238,4 +239,49 @@ test('replay experiments open fresh captured instances that rest without effects
   assert.equal(keys.outcome, 'different', 'key order reaches the accumulated state')
   await assert.rejects(process.experiment({ checkpoint, actions: [{ frames: 11 }] }), /a command is/)
   assert.equal(opened.length, 5)
+})
+
+test('a restored window shows its point and runs frames again only after local input', async () => {
+  const listeners = {}
+  const canvas = { width: 320, height: 200, after() {}, focus() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 320, height: 200 }),
+    addEventListener: (type, fn) => { listeners[type] = fn } }
+  let clock = 0, callbacks = []
+  const tick = (ms = 1000 / 60) => { clock += ms; const due = callbacks; callbacks = []; for (const fn of due) fn(clock) }
+  const frames = []
+  const capture = { frameNumber: 0, exited: null, start: async () => {}, save: () => new Uint8Array([1]),
+    frame(events) { capture.frameNumber++; frames.push(events.map(e => e.type)) },
+    restore(bytes) { capture.frameNumber = 100 + bytes[0] } }
+  let registered
+  const saved = { document: globalThis.document, raf: globalThis.requestAnimationFrame, now: performance.now, desktop: globalThis.chronologDesktop }
+  globalThis.document = { createElement: () => ({ setAttribute() {}, textContent: '' }) }
+  globalThis.requestAnimationFrame = fn => callbacks.push(fn)
+  performance.now = () => clock
+  globalThis.chronologDesktop = { register: host => { registered = host }, changed() {} }
+  try {
+    await runCapturedPage({ capture, factory: null, canvas, label: 'test' })
+    for (let i = 0; i < 3; i++) tick()
+    assert.equal(frames.length, 3, 'the program runs for the device that opened it')
+    const deflated = new Uint8Array(await new Response(new Blob([new Uint8Array([7])]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer())
+    await registered.restore(deflated)
+    assert.equal(capture.frameNumber, 107)
+    for (let i = 0; i < 30; i++) tick()
+    assert.equal(frames.length, 3, 'a restored point is shown, not run')
+    assert.equal(callbacks.length, 0, 'and no frame loop is left waiting')
+    listeners.mousemove({ clientX: 5, clientY: 5 })
+    tick()
+    assert.equal(frames.length, 3, 'a pointer passing over is not input')
+    listeners.keydown({ code: 'KeyA', key: 'a', keyCode: 65, location: 0, preventDefault() {} })
+    listeners.keydown({ code: 'KeyB', key: 'b', keyCode: 66, location: 0, preventDefault() {} })
+    assert.equal(callbacks.length, 1, 'input schedules one frame loop')
+    tick()
+    assert.deepEqual(frames[3], ['mousemove', 'keydown', 'text', 'keydown', 'text'], 'the next frame takes the queued input')
+    assert.equal(frames.length, 4, 'from the restored frame, without a burst of missed frames')
+    for (let i = 0; i < 2; i++) tick()
+    assert.equal(frames.length, 6)
+  } finally {
+    globalThis.document = saved.document
+    globalThis.requestAnimationFrame = saved.raf
+    performance.now = saved.now
+    globalThis.chronologDesktop = saved.desktop
+  }
 })

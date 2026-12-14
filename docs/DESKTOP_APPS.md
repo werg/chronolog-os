@@ -26,6 +26,25 @@ Each browser renders the upstream app in an isolated frame. The shared window ma
 
 A shared window retains the most recent 48 points. When the window manager and shared drive belong to the same log domain, saves up to 28 KiB commit with their VFS bytes. Larger saves and workspaces with separate domains stage immutable chunks first and commit the reference last, up to 4 MiB stored and 32 MiB decoded. Staged bytes can survive a rejected edit. Old files remain in the shared drive after history eviction or window close. The browser validates size and SHA-256 on restoration.
 
+### What a visitor's browser runs
+
+A Desktop is lazy by default: each browser pays for what its visitor looks at or touches.
+
+- **A window someone else opens** appears as a summary: its title, latest step, who signed it,
+  and the seats taken. Choose **Open**, its tab or a link to load the app. The app loads at once
+  for the person who opened the window and for a seated player.
+- **A shown window** restores the latest saved point. It does not replay the step that made it.
+  The point is marked as signed and not replayed here. **Verify** in History replays it on this
+  device.
+- **A hidden window** (behind another window, or in a background tab) waits. It catches up when
+  it is shown again.
+- **An app runs here** only while you act in it. An Emscripten window stops its frame loop after
+  restoring a point, until you press a key or click.
+- **Apps warm** only when a pointer rests on a launcher or it has keyboard focus, and only if the
+  app is small and data saver is off.
+
+The rule and the remaining exceptions are in [the lazy-everywhere audit](notes/lazy-everywhere-audit.md).
+
 ### Invite and links
 
 A shared window's **Invite** button copies a link to that window and shows it as a QR code to scan with a phone. Whoever opens the link lands in the window. The dialog says who can use it: on a page that lets anyone write, no account is needed; on a page for signed-in writers, others can watch until they sign in.

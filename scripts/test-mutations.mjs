@@ -350,6 +350,9 @@ const sites = [
       'random_get: (pointer, length) => { crypto.getRandomValues(u8().subarray(pointer, pointer + length)); return 0 },',
       'the input tape reproduces the state'],
   ]],
+  ['tests/emport.test.mjs', 'a restored window shows its point and runs frames again only after local input', 'scripts/desktop-apps/emport/page.mjs', [
+    ['      paused = true\n', '', 'a restored point is shown, not run'],
+  ]],
   ['tests/notebook-kernel.test.mjs', 'a cell over budget or ending the process commits nothing; the kernel keeps its checkpoint', notebook, [
     ["  if (!waitingForInput(proc))\n    throw refusal('budget'", "  if (false)\n    throw refusal('budget'", 'a cell that does not finish is refused and commits nothing'],
   ]],
@@ -433,5 +436,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 163,
+  expected: 164,
 })

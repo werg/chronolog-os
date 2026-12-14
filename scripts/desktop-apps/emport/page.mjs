@@ -2,8 +2,17 @@
 // Browser host for a wrapped app. Self-contained so wrap can embed its source.
 // DOM input becomes tape events; frames advance at a fixed logical rate. Wall
 // time only decides when the next frame runs, never what it computes.
+// Lazy: a restored point shows as saved (its author ran it). Frames run here
+// again only after local input.
 export async function runCapturedPage({ capture, factory, canvas, label, frameMs = 1000 / 60 }) {
   const queue = []
+  let paused = false
+  // Input wakes a paused program; frames then continue from the restored one.
+  const input = event => {
+    queue.push(event)
+    // Half a frame back, so the next animation frame runs exactly one frame
+    if (paused && !failed) { paused = false; origin = performance.now() - (done + 0.5) * frameMs; schedule() }
+  }
   const desktop = globalThis.chronologDesktop
   const status = document.createElement('p')
   status.setAttribute('role', 'status')
@@ -17,30 +26,36 @@ export async function runCapturedPage({ capture, factory, canvas, label, frameMs
   const key = event => ({ code: event.code, key: new TextEncoder().encode(event.key).length < 32 ? event.key : '',
     keyCode: event.keyCode, location: event.location })
   canvas.addEventListener('keydown', event => {
-    queue.push({ type: 'keydown', ...key(event) })
-    if ([...event.key].length === 1 && !event.ctrlKey && !event.metaKey) queue.push({ type: 'text', text: event.key })
+    input({ type: 'keydown', ...key(event) })
+    if ([...event.key].length === 1 && !event.ctrlKey && !event.metaKey) input({ type: 'text', text: event.key })
     event.preventDefault()
   })
-  canvas.addEventListener('keyup', event => { queue.push({ type: 'keyup', ...key(event) }); event.preventDefault() })
+  canvas.addEventListener('keyup', event => { input({ type: 'keyup', ...key(event) }); event.preventDefault() })
   for (const type of ['mousedown', 'mouseup']) {
     canvas.addEventListener(type, event => {
       if (type === 'mousedown') canvas.focus()
-      queue.push({ type, ...at(event), button: Math.min(4, event.button) })
+      input({ type, ...at(event), button: Math.min(4, event.button) })
     })
   }
+  // A pointer passing over a paused program is not input; it is queued for the next frame.
   canvas.addEventListener('mousemove', event => queue.push({ type: 'mousemove', ...at(event) }))
   canvas.addEventListener('wheel', event => {
-    queue.push({ type: 'wheel', deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode })
+    input({ type: 'wheel', deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode })
     event.preventDefault()
   }, { passive: false })
   canvas.addEventListener('contextmenu', event => event.preventDefault())
-  canvas.addEventListener('focus', () => queue.push({ type: 'focus' }))
+  canvas.addEventListener('focus', () => input({ type: 'focus' }))
   canvas.addEventListener('blur', () => queue.push({ type: 'blur' }))
 
   await capture.start(factory)
-  let origin = performance.now(), done = capture.frameNumber, failed = false
+  let origin = performance.now(), done = capture.frameNumber, failed = false, scheduled = false
+  function schedule() {
+    if (scheduled) return
+    scheduled = true
+    requestAnimationFrame(now => { scheduled = false; step(now) })
+  }
   function step(now) {
-    if (failed) return
+    if (failed || paused) return
     try {
       const due = Math.min(done + 4, Math.floor((now - origin) / frameMs))
       while (done < due) {
@@ -58,9 +73,9 @@ export async function runCapturedPage({ capture, factory, canvas, label, frameMs
       status.textContent = String(error.message || error)
       return
     }
-    requestAnimationFrame(step)
+    schedule()
   }
-  requestAnimationFrame(step)
+  schedule()
 
   async function through(bytes, transform) {
     return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(transform)).arrayBuffer())
@@ -75,11 +90,9 @@ export async function runCapturedPage({ capture, factory, canvas, label, frameMs
       origin = performance.now() - capture.frameNumber * frameMs
       done = capture.frameNumber
       queue.length = 0
-      if (failed) {
-        failed = false
-        status.textContent = ''
-        requestAnimationFrame(step)
-      }
+      if (failed) status.textContent = ''
+      failed = false
+      paused = true
     },
   })
 }
