@@ -23,6 +23,8 @@ const outputTypes = new Set(['stream', 'display_data', 'execute_result', 'error'
 function refusal(code, message, extra = {}) {
   return Object.assign(new Error(message), { code: 'kernel:' + code, refused: true, ...extra })
 }
+/** Interrupt: the run is abandoned before it is signed; the kernel keeps its last checkpoint. */
+export const interrupted = () => refusal('interrupted', 'Interrupted. The kernel keeps its state from before the cell.')
 
 /** The request line a run delivers to the kernel's stdin. */
 export function encodeKernelRequest({ id, cell, source }) {
@@ -179,11 +181,11 @@ export const kernelUpdates = {
  *   get(pid) -> proc | null
  *   apply(updates, { check(procs) }) -> procs after the operation
  * `check` sees the projected processes before anything is committed; when it
- * throws, the transport commits nothing. The Desktop's transport simulates
+ * throws, the transport commits nothing. Nor does it once `signal` aborts. The Desktop's transport simulates
  * first, then submits the planned operation with its read assumptions.
  */
 export function createKernelSession({ transport, window, descriptorRef, topic = 'procs', cellFuel = KERNEL_BUDGET.cellFuel,
-  env = {}, newId = () => globalThis.crypto.randomUUID() }) {
+  env = {}, permissions, newId = () => globalThis.crypto.randomUUID() }) {
   const pidFor = () => kernelPid(window, newId())
 
   async function start(pid, updates) {
@@ -201,7 +203,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
 
   async function spawn() {
     const pid = pidFor()
-    const proc = await start(pid, kernelUpdates.spawn({ topic, pid, descriptorRef, cellFuel, env }))
+    const proc = await start(pid, kernelUpdates.spawn({ topic, pid, descriptorRef, cellFuel, env, ...(permissions && { permissions }) }))
     const ready = kernelReady(proc)
     if (!ready) throw refusal('start', 'The kernel did not start. ' + String(proc?.stderr ?? '').trim().split('\n').at(-1))
     return { ...kernelBasis(proc, pid), window, ...ready, count: 0 }
@@ -224,8 +226,9 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
    * Run one cell. Returns { kernel, reply, decision } where `kernel` is the
    * record the document stores with the outputs. Throws a refusal with
    * code kernel:stale when the kernel moved on and the user has not chosen.
+   * Aborting `signal` (Interrupt) before the run is signed abandons it.
    */
-  async function execute({ named = null, cell, source, intent = 'run', requestId = newId() }) {
+  async function execute({ named = null, cell, source, intent = 'run', requestId = newId(), signal = null }) {
     const line = encodeKernelRequest({ id: requestId, cell, source })
     const head = named?.pid ? await transport.get(named.pid) : null
     const live = head && head.status !== 'exited' && head.status !== 'killed' ? kernelBasis(head, named.pid) : null
@@ -235,15 +238,22 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
     let kernel = named
     if (choice.decision === 'spawn') kernel = basis = await spawn()
     else if (choice.decision === 'fork') kernel = basis = await fork(choice.from)
-    let reply
+    let previewed
     const procs = await transport.apply(kernelUpdates.execute({ topic, pid: basis.pid, line }), {
       expected: basis,
+      signal,
       check(projected) {
-        reply = kernelReply(projected?.[basis.pid], requestId, { cellFuel, cell })
+        previewed = kernelReply(projected?.[basis.pid], requestId, { cellFuel, cell })
       },
     })
+    // The committed state answers; a transport that returns its preview gives
+    // the same state, since the run executes with the same operation inputs.
     const after = procs?.[basis.pid] ?? await transport.get(basis.pid)
-    reply ??= kernelReply(after, requestId, { cellFuel, cell })
+    let reply
+    try { reply = kernelReply(after, requestId, { cellFuel, cell }) } catch (error) {
+      if (!previewed) throw error
+      reply = previewed
+    }
     return {
       decision: choice.decision, requeued: !!choice.requeued,
       kernel: { ...kernel, ...kernelBasis(after, basis.pid), window, count: reply.executionCount },
@@ -265,7 +275,7 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
   const query = pid => app.query(topic, { query: 'get', arguments: { pid } })
   return {
     get: query,
-    async apply(updates, { check, expected = null }) {
+    async apply(updates, { check, expected = null, signal = null }) {
       if (expected && !sameKernelState(kernelBasis(await query(expected.pid), expected.pid), expected))
         throw refusal('stale', 'The kernel moved on before this run was sent.')
       if (simulate) {
@@ -274,6 +284,7 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
           throw refusal('refused', String(preview?.outcomes?.find(item => item?.outcome !== 'accepted')?.reason ?? 'The kernel operation was refused.'))
         check(preview.states?.[topic]?.procs ?? {})
       }
+      if (signal?.aborted) throw interrupted()
       const op = await app.submit({ domain, attest, updates })
       const done = await op.materialized()
       if (done.outcome !== 'accepted') throw refusal('refused', String(done.rejectionCode ?? 'The kernel operation was refused.'))

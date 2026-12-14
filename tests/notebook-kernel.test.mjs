@@ -90,7 +90,8 @@ function stubTree() {
   }
   const transport = {
     async get(pid) { return procs.has(pid) ? snapshot(procs.get(pid)) : null },
-    async apply(updates, { check, expected }) {
+    async apply(updates, { check, expected, signal }) {
+      if (signal?.aborted) throw Object.assign(Error('interrupted'), { code: 'kernel:interrupted' })
       const draft = new Map(procs)
       if (expected && root([expected.step, expected.checkpointRoot]) !== root([draft.get(expected.pid)?.step, draft.get(expected.pid)?.checkpointRoot]))
         throw Object.assign(Error('proc:prompt_changed'), { code: 'kernel:stale' })
@@ -201,6 +202,11 @@ test('a cell over budget or ending the process commits nothing; the kernel keeps
     assert.equal(tree.commits.length, commits)
     assert.equal(tree.procs.get(kernel.pid).checkpointRoot, kernel.checkpointRoot)
   }
+  const stop = new AbortController()
+  stop.abort()
+  const interrupted = await nb.execute({ named: kernel, cell: 'c2', source: 'x = 8', signal: stop.signal }).then(() => null, error => error)
+  assert.equal(interrupted?.code, 'kernel:interrupted')
+  assert.equal(tree.commits.length, commits)
   assert.equal(text((await nb.execute({ named: kernel, cell: 'c3', source: 'x' })).reply), '7')
 })
 
@@ -250,6 +256,11 @@ test('the process tree transport previews first and signs only an accepted run',
   assert.equal(outcome, refused)
   await assert.rejects(transport.apply(updates, { check() {}, expected: { pid: 'k', step: 1, checkpointRoot: root(1), incarnation: 1 } }),
     error => error.code === 'kernel:stale')
+  const stop = new AbortController()
+  stop.abort()
+  const abandoned = await transport.apply(updates, { check() {}, signal: stop.signal }).then(() => null, error => error)
+  assert.equal(abandoned?.code, 'kernel:interrupted', 'an interrupted run is not signed')
+  assert.equal(submitted.length, 0)
   await transport.apply(updates, { check() {}, expected: kernelBasis(proc, 'k') })
   assert.deepEqual(submitted.map(op => [op.domain, op.attest, op.updates[0].command]), [['os', true, 'deliver']])
 })

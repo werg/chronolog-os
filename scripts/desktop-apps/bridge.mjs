@@ -19,6 +19,9 @@ export function installDesktopBridge() {
   let adapter, running = false, dirty = false, restoring = false
   let timer, revision = 0, composing = false
   const pointers = new Set()
+  // Runs an app sends to its window's kernel process (a notebook), by request id.
+  const kernelCalls = new Map()
+  let kernelSequence = 0
   // Framework signals delimit possible edits. The adapter decides which
   // observable facts matter, so blinking cursors need not prevent a rest.
   async function rest() {
@@ -66,10 +69,31 @@ export function installDesktopBridge() {
       adapter = api
       send({ type: 'ready', manual: !!api.manual, mode: api.mode || 'state' })
     },
+    // One request to the window's kernel process. The Desktop runs it as an
+    // operation of that process and answers with the result or a refusal.
+    // Aborting `signal` (Interrupt) abandons the run unless it is already signed.
+    kernel(request, { signal } = {}) {
+      const id = 'kernel-' + ++kernelSequence
+      return new Promise((resolve, reject) => {
+        kernelCalls.set(id, { resolve, reject })
+        signal?.addEventListener('abort', () => send({ type: 'kernel-abort', id }), { once: true })
+        try { send({ type: 'kernel', id, request }) } catch (error) {
+          kernelCalls.delete(id)
+          reject(error)
+        }
+      })
+    },
   })
   port.onmessage = async ({ data }) => {
     const { id, type, bytes } = data
     if (type === 'appearance') return appearance(data.theme)
+    if (type === 'kernel-reply') {
+      const call = kernelCalls.get(id)
+      kernelCalls.delete(id)
+      if (!call) return
+      if (typeof data.error !== 'string') return call.resolve(data.result)
+      return call.reject(Object.assign(Error(data.error), { code: String(data.code ?? 'kernel:error'), ...(data.head && { head: data.head }) }))
+    }
     if (!adapter || running || !['save', 'restore', 'perform'].includes(type)) {
       send({ id, error: 'The application is busy.' })
       return
@@ -119,6 +143,8 @@ export function installDesktopBridge() {
   addEventListener('blur', () => { pointers.clear(); composing = false })
   addEventListener('pagehide', () => {
     clearTimeout(timer)
+    for (const call of kernelCalls.values()) call.reject(Error('The window closed.'))
+    kernelCalls.clear()
     port.close()
   }, { once: true })
 }
