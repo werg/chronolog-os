@@ -11,6 +11,13 @@ export const JOBS_FORMAT = 'chronolog-os-jobs/v1'
 /** The ceiling of one job input: what `exec` budgets when neither the OS nor the job sets one. */
 export const JOB_MAX_FUEL = 8_000_000_000
 
+/**
+ * The budget of one input to a CPython process: a job's line, the kernel's cell, and in either the
+ * start before it. Asyncify-instrumented CPython needs about 3 billion to start and run a cell, and
+ * importing IPython 4 to 5.6 billion (DX9), so a session with IPython fits with room to spare.
+ */
+export const PYTHON_FUEL = 8_000_000_000
+
 /** The pinned IPython libraries (python-libs.json), each mounted at /pkg/<name>/lib. */
 export const IPYTHON_LIBS = Object.freeze(['asttokens', 'decorator', 'executing', 'ipython', 'ipython-pygments-lexers',
   'matplotlib-inline', 'prompt-toolkit', 'pure-eval', 'pygments', 'stack-data', 'traitlets', 'wcwidth'])

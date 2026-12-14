@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { compileResumableWasm } from '../packages/wasm-os/src/proc-tree.mjs'
-import { IPYTHON_LIBS, JOBS_FORMAT, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
+import { IPYTHON_LIBS, JOBS_FORMAT, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 
 const root = resolve(import.meta.dirname, '../packages/nix-autoport')
 export const TERMINAL_INTERPRETERS = Object.freeze(['bc'])
@@ -65,15 +65,13 @@ export async function buildJobProgram(bytes) {
 // when given no script, and `input()` waits for the terminal); `ipython` is a launcher for the
 // IPython session driver. They run only where the image ships /pkg/python3 (and, for IPython, its
 // libraries): each entry names the packages it requires.
-/** An IPython session reads cells all its life: each input gets this budget (DX9: 4–5.6 billion to start). */
-export const PYTHON_MAX_FUEL = 8_000_000_000
 export function pythonJobs(file, source) {
-  const python = { file, source, requires: ['python3'], env: pythonEnv(), maxFuel: PYTHON_MAX_FUEL }
+  const python = { file, source, requires: ['python3'], env: pythonEnv(), maxFuel: PYTHON_FUEL }
   return {
     python3: python,
-    python: { aliasOf: 'python3', argv: ['python3'], requires: python.requires, env: python.env, maxFuel: PYTHON_MAX_FUEL },
+    python: { aliasOf: 'python3', argv: ['python3'], requires: python.requires, env: python.env, maxFuel: PYTHON_FUEL },
     ipython: { aliasOf: 'python3', argv: ['python3', '-m', 'chronolog_ipython'], requires: ['python3', ...IPYTHON_LIBS],
-      env: pythonEnv(IPYTHON_LIBS), maxFuel: PYTHON_MAX_FUEL },
+      env: pythonEnv(IPYTHON_LIBS), maxFuel: PYTHON_FUEL },
   }
 }
 

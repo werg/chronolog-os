@@ -139,3 +139,81 @@ test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C di
   assert.equal(killed.exitCode, 137)
   assert.equal((await g.send('sql', '.quit\r')).exitCode, 0)
 })
+
+// A program that exports libc `raise` gets its signals where it waits: the read is interrupted
+// (EINTR), and `raise` ran first. This one prints the signal number it caught, and what it read.
+const signalProgram = async ({ raise }) => {
+  const { default: binaryen } = await import('binaryen')
+  const module = binaryen.parseText(`(module
+  (import "wasi_snapshot_preview1" "fd_read" (func $fd_read (param i32 i32 i32 i32) (result i32)))
+  (import "wasi_snapshot_preview1" "fd_write" (func $fd_write (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 96) "caught ")
+  (data (i32.const 112) "got ")
+  (global $caught (mut i32) (i32.const 0))
+  (func $raise ${raise ? '(export "raise")' : ''} (param $sig i32) (result i32)
+    (global.set $caught (local.get $sig)) (i32.const 0))
+  (func $out (param $ptr i32) (param $len i32)
+    (i32.store (i32.const 24) (local.get $ptr)) (i32.store (i32.const 28) (local.get $len))
+    (drop (call $fd_write (i32.const 1) (i32.const 24) (i32.const 1) (i32.const 32))))
+  (func (export "_start") (local $r i32)
+    (i32.store (i32.const 16) (i32.const 64)) (i32.store (i32.const 20) (i32.const 32))
+    (loop $next
+      (local.set $r (call $fd_read (i32.const 0) (i32.const 16) (i32.const 1) (i32.const 8)))
+      (if (i32.eq (local.get $r) (i32.const 27)) (then
+        (i32.store8 (i32.const 103) (i32.add (i32.const 48) (i32.div_u (global.get $caught) (i32.const 10))))
+        (i32.store8 (i32.const 104) (i32.add (i32.const 48) (i32.rem_u (global.get $caught) (i32.const 10))))
+        (i32.store8 (i32.const 105) (i32.const 10))
+        (call $out (i32.const 96) (i32.const 10))
+        (br $next)))
+      (br_if $next (i32.eq (local.get $r) (i32.const 6)))
+      (if (i32.or (local.get $r) (i32.eqz (i32.load (i32.const 8)))) (then (return)))
+      (call $out (i32.const 112) (i32.const 4))
+      (call $out (i32.const 64) (i32.load (i32.const 8)))
+      (br $next))))`)
+  try {
+    module.setFeatures(binaryen.Features.All)
+    return await buildJobProgram(module.emitBinary())
+  } finally {
+    module.dispose()
+  }
+}
+
+test('Ctrl-C interrupts a waiting job through its own raise; a program without one only loses the line', { timeout: 120_000 }, async t => {
+  const g = await openJobOs(t, { catcher: await signalProgram({ raise: true }), plain: await signalProgram({ raise: false }) })
+  const started = await g.exec(['catcher'], 'catch', { permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } })
+  assert.equal(started.status, 'waiting')
+  await g.send('catch', 'ab')
+  const interrupted = await g.send('catch', '\x03')
+  assert.equal(interrupted.status, 'waiting')
+  assert.match(interrupted.stdoutDelta, /\^C/u)
+  assert.match(interrupted.stdoutDelta, /caught 02\r?\n/u, 'Ctrl-C runs the handler and interrupts the read')
+  assert.match((await g.send('catch', 'hi\r')).stdoutDelta, /got hi\r?\n/u, 'the interrupted line is gone')
+  // A queued signal interrupts the wait in the same way, by its number.
+  const usr1 = await signalProc(g.app, { pid: 'catch', signal: 'SIGUSR1', step: true })
+  assert.match(usr1.stdout, /caught 10\r?\n$/u)
+  assert.equal(usr1.status, 'waiting')
+
+  // Retained and restored execution agree on the interrupted process.
+  for (const derive of [{ policy: { mode: 'execute' } },
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+    const replica = await g.open(derive)
+    try {
+      await replica.sync()
+      const restored = await g.proc('catch', replica)
+      assert.equal(restored.stdout, usr1.stdout)
+      assert.equal(restored.stateRoot, usr1.stateRoot)
+    } finally {
+      await replica.close()
+    }
+  }
+  const exited = await g.send('catch', '\x04')
+  assert.equal(exited.status, 'exited')
+
+  await g.exec(['plain'], 'plain')
+  await g.send('plain', 'ab')
+  const ignored = await g.send('plain', '\x03')
+  assert.equal(ignored.status, 'waiting')
+  assert.doesNotMatch(ignored.stdoutDelta, /caught/u, 'without raise the program never sees the signal')
+  assert.match((await g.send('plain', 'hi\r')).stdoutDelta, /got hi\r?\n/u)
+})
