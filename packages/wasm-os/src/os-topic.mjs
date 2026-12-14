@@ -78,6 +78,12 @@ const EXEC_FIELDS = new Set(['command', 'pid', 'tty', 'permissions', 'writes'])
 const PID_RE = /^[A-Za-z0-9._-]{1,64}$/u
 const PERMISSION_KEYS = ['compute', 'deliver', 'signal', 'fork']
 const PERMISSION_RULES = new Set(['owner', 'writers', 'anyone'])
+// What a run's rejection may record. Chronolog's runner turns an unexpected exception in a quantum
+// into `wasi:<its message, lowercased>`, and engines word those differently (V8 "maximum call
+// stack size exceeded", Firefox "too much recursion"), so an engine's text would make replicas
+// record different outcomes. A runner code is one lowercase word; anything else is one fixed code.
+const RUNNER_CODE_RE = /^wasi:[a-z][a-z0-9_]{0,63}$/u
+export const runnerCode = rejected => typeof rejected === 'string' && RUNNER_CODE_RE.test(rejected) ? rejected : 'wasi:quantum_failed'
 const JOB_PERMISSIONS = Object.freeze({ compute: 'owner', deliver: 'owner', signal: 'owner', fork: 'owner' })
 
 const isStringMap = v => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(x => typeof x === 'string')
@@ -420,7 +426,7 @@ function runCommand(state, input, tx, ctx) {
     },
     context: { drive: ctx.topic(state.drive), ...(!pureMode ? { accounts } : {}) },
   })
-  if (out.rejected !== undefined) return { ok: false, code: `os:${out.rejected}` }
+  if (out.rejected !== undefined) return { ok: false, code: `os:${runnerCode(out.rejected)}` }
 
   const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
   let packages = state.packages

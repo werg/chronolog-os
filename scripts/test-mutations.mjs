@@ -439,6 +439,21 @@ const sites = [
   ['tests/machine-timeline.test.mjs', 'the machine lists each accepted change as a moment with a plain label, oldest first', timeline, [
     ["parts.some(p => p.outcome && p.outcome !== 'accepted')) continue", 'false) continue', 'a refused command is no moment'],
   ]],
+  // A run's failure records a stable code, never an engine's words (UX8a).
+  ['tests/stable-codes.test.mjs', 'an engine-worded runner failure records one fixed code, the same on every engine', osTopic, [
+    ['code: `os:${runnerCode(out.rejected)}`', 'code: `os:${out.rejected}`', 'engine text reached the recorded code'],
+    ['const RUNNER_CODE_RE = /^wasi:[a-z][a-z0-9_]{0,63}$/u', 'const RUNNER_CODE_RE = /^wasi:/u', 'engine text reached the recorded code'],
+  ]],
+  ['tests/friendly-errors.test.mjs', 'the innermost known code explains a nested failure, and the whole text stays in details', 'packages/wasm-os/src/friendly-errors.mjs', [
+    ['codes.indexOf(code) > codes.indexOf(best.code)', 'codes.indexOf(code) < codes.indexOf(best.code)', 'the innermost code explains a nested failure'],
+    ["  if (code.startsWith('os:wasi:')) return lookup(code.slice(3))\n", '', 'the os: topic prefix on a runner code'],
+  ]],
+  ['tests/friendly-errors.test.mjs', 'the time limit: SIGXCPU status 152 or the shell line, in DX19 words', 'packages/wasm-os/src/friendly-errors.mjs', [
+    ['  if (cpu || status === CPU_LIMIT_STATUS) {', '  if (cpu) {', 'status 152 is the time limit'],
+  ]],
+  ['tests/friendly-errors.test.mjs', 'a missing Python module suggests pip only for a wheel the image has', 'packages/wasm-os/src/friendly-errors.mjs', [
+    ['.find(name => name && have.has(name))', '.find(name => name)', 'pip is suggested only for a wheel the image has'],
+  ]],
 ]
 
 await verifyMutations({
@@ -448,5 +463,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 168,
+  expected: 174,
 })
