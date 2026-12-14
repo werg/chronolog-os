@@ -522,6 +522,15 @@ const sites = [
       '    const guard = {}\n', 'a write made between the plan and the restore stands'],
     ["  if (plan.conflicts.length && onConflict === 'refuse') {", '  if (false) {', 'a path changed since then is not overwritten unless asked'],
   ]],
+  // A restore from the past sends pages by reference (DX20 writeFile { pageRoot }), never to a drive that cannot take them
+  ['tests/machine-timeline.test.mjs', 'a restore from the past sends each file\'s pages, not its bytes, when the drive can take them', timeline, [
+    ["      if (pages && typeof entry.pageRoot === 'string') {", '      if (false) {', 'a file whose stat names its pages sends them; one without sends its bytes'],
+  ]],
+  ['tests/machine-timeline.test.mjs', 'a restore sends bytes to a drive without copies by reference, and again with bytes when pages of another size are refused', timeline, [
+    ["    return outcome?.outcome === 'rejected' && outcome.reason === 'vfs:invalid_ref'", '    return true', 'an older drive never gets pageRoot alone (it would write an empty file)'],
+    ["      if (done?.outcome !== 'rejected' || done.rejectionCode !== 'vfs:page_size_mismatch') return done", '      return done', 'the bytes are sent when the pages are refused'],
+    ['  byReference = Boolean(past?.at),', '  byReference = true,', 'a fork\'s pages may be on this device only'],
+  ]],
   ['tests/machine-timeline.test.mjs', 'a deleted folder comes back from an earlier machine byte for byte, once, and only that folder', timeline, [
     ['.filter(path => beneath(path, root)).sort()', '.sort()', 'only the chosen folder is restored'],
   ]],
