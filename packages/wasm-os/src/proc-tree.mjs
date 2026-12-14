@@ -9,8 +9,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.mjs'
 import { readStarterPackageBytes } from './packages.mjs'
-import { compileWasmContinuation } from './continuation-compiler.mjs'
 import {
+  compileWasmContinuation,
   putPackageDag,
   putWasiProcV3Descriptor,
   putWasmContinuationProgram,
@@ -133,12 +133,6 @@ export async function bindProcTree(app, {
         program = (spec.asyncify ?? asyncify)
           ? await compileWasmContinuation(spec.wasmBytes, { maxMemoryBytes: mem, allowWasi: spec.allowWasi ?? allowWasi })
           : { wasmBytes: spec.wasmBytes, maxMemoryBytes: mem }
-      }
-      // A program compiled for more memory than its descriptor's cap would fail once it grows past
-      // the cap. Chronolog's main line refuses it when the descriptor is stored and run; its
-      // development line does not yet, so the OS refuses it here, at binding, with the same code.
-      if (Number.isFinite(program.maxMemoryBytes) && program.maxMemoryBytes > mem) {
-        throw new Error('WASI_PROC_V3_PROGRAM_MEMORY_EXCEEDS_DESCRIPTOR')
       }
       const programRef = await putWasmContinuationProgram(app.cas, program, 'public')
       const descriptorRef = await putWasiProcV3Descriptor(app.cas, {

@@ -15,7 +15,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
-import { compileWasmContinuation } from '../packages/wasm-os/src/continuation-compiler.mjs'
+import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 import { IPYTHON_LIBS, JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 
 const root = resolve(import.meta.dirname, '../packages/nix-autoport')
@@ -65,7 +65,7 @@ async function withoutMissingImports(bytes) {
 }
 
 /**
- * The job program of one command binary: the resumable compiler, stopping only where the
+ * The job program of one command binary: Chronolog's resumable compiler, stopping only where the
  * program waits (`polls: 'io'`), with its default cleanup, which keeps frames small.
  */
 export async function buildJobProgram(bytes, { stackMemoryBytes = JOB_STACK_BYTES } = {}) {
