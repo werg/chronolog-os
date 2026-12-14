@@ -14,7 +14,7 @@ export async function proveSignedReentry(configuration, anchor, expectedRef, ret
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity(), domain = 'public', topic = 'native-reentry'
   const genesis = await createLog(host, { creator: identity,
-    domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic] }] })
+    domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
   const { logId, domains } = genesis
   const install = cas => installReentry(cas, configuration, { ...anchor, logId, topic })
   const cas = emptyCas(), local = await install(cas)

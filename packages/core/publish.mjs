@@ -52,7 +52,7 @@ export async function mirrorPackages(cas, mirror, refs) {
 
 export async function publishCore(app, { releases, mirror, topic = 'packages', selected = Object.keys(presets) }) {
   const domain = app.session.domainOfTopic(topic)
-  if (!app.session.domains.some(d => d.domain === domain && d.label === 'public')) throw new Error('CORE_PUBLIC_LOG_REQUIRED')
+  if (!app.session.domains.some(d => d.domain === domain && d.privacy?.content === 'public')) throw new Error('CORE_PUBLIC_LOG_REQUIRED')
   const plans = new Map()
   for (const preset of selected) {
     if (!Object.hasOwn(presets, preset)) throw new Error('CORE_PRESET_INVALID')

@@ -25,7 +25,7 @@ const update = (topic, command, args) => ({ topic, command, input: { command, ar
 async function openLog(t, topics, names) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator, domains: [{ domain: topics[0].domain, isDefaultDomain: true, topics: topics.map(x => x.topic), order: 'arrival' }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator, domains: [{ domain: topics[0].domain, isDefaultDomain: true, topics: topics.map(x => x.topic) }] })
   const apps = {}
   for (const name of names) {
     const identity = name === names[0] ? creator : createLogIdentity()
