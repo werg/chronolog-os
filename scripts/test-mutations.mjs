@@ -370,6 +370,12 @@ const sites = [
     ["  if (python.exceptions === 'wasm-eh-v1' && exceptions !== 'wasm-eh-v1') return map", '  if (false) return map',
       'an interpreter that needs the exception profile is left out of an OS without it'],
   ]],
+  ['tests/python-device.test.mjs', 'the chronolog module opens the device once per call, writes one request and reads the whole reply', 'packages/wasm-os/src/cpython.mjs', [
+    ["    if isinstance(reply, dict) and list(reply) == ['error']:", '    if False:',
+      'a reply that is only {"error": code} raises ChronologError(code)'],
+    ['            view = view[os.write(fd, view):]', '            os.write(fd, view); break',
+      'each call is one whole request on its own open device, written across short writes'],
+  ]],
 ]
 
 await verifyMutations({
@@ -379,5 +385,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 149,
+  expected: 151,
 })

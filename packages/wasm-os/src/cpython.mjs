@@ -140,12 +140,64 @@ function compileStdlib(archive, oci = false) {
   return { compiler, files }
 }
 
-const bridge = `"""Guest file helpers operating only on the Chronolog WASI filesystem."""
+const bridge = `"""Chronolog from Python: files, SQL and log queries.
+
+sql, execute and query go through /dev/chronolog, which any program can use: open it
+read-write, write one JSON request {"call", "topic", "request"}, and read the JSON result,
+or {"error": code}, to the end. Each call opens the device anew. The calls are charged and
+permitted as the chronolog_proc imports are.
+"""
 import os
+
+DEVICE = '/dev/chronolog'
+
+
+class ChronologError(RuntimeError):
+    """A refused call; args[0] is its code (for example db:invalid_topic)."""
+
+
+def call(name, topic, request=None):
+    import json
+    data = json.dumps({'call': name, 'topic': topic, 'request': request}, separators=(',', ':')).encode('utf-8')
+    fd = os.open(DEVICE, os.O_RDWR)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        parts = []
+        while True:
+            part = os.read(fd, 65536)
+            if not part:
+                break
+            parts.append(part)
+    finally:
+        os.close(fd)
+    reply = json.loads(b''.join(parts))
+    if isinstance(reply, dict) and list(reply) == ['error']:
+        raise ChronologError(reply['error'])
+    return reply
+
+
+def sql(query, params=(), topic='db'):
+    """Read: the result of one SQL query, {"columns": [...], "rows": [[...], ...]}."""
+    return call('sql_query', topic, {'sql': query, 'params': list(params)})
+
+
+def execute(query, params=(), topic='db'):
+    """Write: stage one SQL statement; it applies with the command's fact."""
+    call('sql_exec', topic, {'statements': [{'sql': query, 'params': list(params)}]})
+    return True
+
+
+def query(topic, request=None):
+    """A query of any topic, as the topic answers it."""
+    return call('log_query', topic, request)
+
 
 def read_file(path):
     with open(path, 'rb') as source:
         return source.read()
+
 
 def write_file(path, data):
     if isinstance(data, str):
@@ -153,9 +205,11 @@ def write_file(path, data):
     with open(path, 'wb') as target:
         return target.write(data)
 
+
 def sha256(data):
     import hashlib
     return hashlib.sha256(data.encode('utf-8') if isinstance(data, str) else data).hexdigest()
+
 
 listdir = os.listdir
 exists = os.path.exists
