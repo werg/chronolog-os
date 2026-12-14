@@ -14,7 +14,7 @@ The Desktop runs Wasm guests built with the exception-handling proposal's `exnre
 
 A few platform calls set a lower minimum: `AbortSignal.any` needs Safari 17.4 and Firefox 124, `Promise.withResolvers` (`shared/helpers/gui-replay.mjs`) needs Safari 17.4 and Firefox 121. Both are below the Wasm minimum.
 
-Known gap: the page does not check `WebAssembly.validate` on a tiny `exnref` module before it opens the workspace. An older browser fails when the first guest compiles, with the engine's own error. It should say which browser version is needed.
+Before it boots, the Desktop validates one tiny module per Wasm feature the image is built with (`templates/desktop/engine-support.mjs`): exnref exceptions, multi-value, reference types, bulk memory, sign extension, saturating float-to-int and mutable global exports. It also looks up `AbortSignal.any`, `Promise.withResolvers` and Web Crypto. If one is missing, a full-page card says "This demo needs a newer browser" with the versions above, and lists what is missing under **What this browser is missing**. No WebAssembly at all (Lockdown Mode on an iPhone, iPad or Mac) and a page without HTTPS get their own words. `scripts/test/desktop-engine.test.mjs` runs the exnref module in V8 with exnref turned off and expects exactly that feature to be reported.
 
 ## Determinism: nothing browser-specific is recorded
 
@@ -42,7 +42,7 @@ The Desktop needs HTTPS on a phone, as everywhere outside `localhost`: Web Crypt
 
 ## Other differences
 
-- **Paste in the terminal.** The terminal reads `navigator.clipboard.readText()` on Ctrl+V (`shared/helpers/xterm-terminal.mjs`). Firefox and Safari show a paste confirmation for each read; the browser's own paste (the context menu, or Cmd+V in Safari) works without it. Known gap.
+- **Paste in the terminal.** The terminal takes the browser's paste event (Ctrl+Shift+V, Cmd+V, the context menu, a phone's Paste) and reads its text (`shared/helpers/xterm-terminal.mjs`). It no longer calls `navigator.clipboard.readText()`, for which Firefox and Safari ask each time.
 - **Alt+digit on a Mac.** Option+1 types `¡`, so shortcuts read `event.code` (the physical key) in `desktop-keys.mjs`, and Alt+1 … Alt+9 work on any layout.
 - **`OffscreenCanvas`.** Present in Safari 16.4 and later; `canvas-view.mjs` falls back to a canvas in the page.
 - **`DecompressionStream`.** In every supported version; `shared/helpers/gui-runtime.mjs` calls it without a check, which is fine at the minimums above.
