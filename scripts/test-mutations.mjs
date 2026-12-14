@@ -83,6 +83,11 @@ const sites = [
     'packages/wasm-os/src/registry.mjs', [
       ["if (backendForRuntime(entry.runtime) !== 'wasi-proc-v3') throw", 'if (false) throw', 'root votes install OS packages; machine commands are drive files'],
     ]],
+  ['tests/nix-autoport-install.test.mjs', 'a root install request refuses a release that any audit marked revoked, as a direct install does',
+    'packages/wasm-os/src/registry.mjs', [
+      ['REGISTRY_PACKAGE_NOT_FOUND:${pkgName}`)\n  if (releaseRevoked(entry))', 'REGISTRY_PACKAGE_NOT_FOUND:${pkgName}`)\n  if (entry.revoked)',
+        'a member cannot ask the room to install a release an audit revoked'],
+    ]],
   ['tests/interaction.test.mjs', 'replay processes restore isolated copies, validate traces and dispose interrupted probes',
     'packages/wasm-os/src/interaction.mjs', [
       ['checkpoint?.build !== build','false','foreign checkpoints must fail'],
@@ -300,5 +305,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src'],
   sites,
-  expected: 126,
+  expected: 127,
 })

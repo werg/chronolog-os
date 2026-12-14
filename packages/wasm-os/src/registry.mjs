@@ -14,7 +14,7 @@ import { casRef, decodeTreeNode, parseCasRef, readBlobDag, seedStandardModules }
 import { assertMount, copyDags, ensurePackages } from './converge.mjs'
 import { installOsPackage } from './os.mjs'
 import { readDriveRange } from './drive-read.mjs'
-import { attestationMessage, buildAttestationPayload, verifyRelease } from './release-trust.mjs'
+import { attestationMessage, buildAttestationPayload, releaseRevoked, verifyRelease } from './release-trust.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
 
 export { verifyRelease } from './release-trust.mjs'
@@ -181,7 +181,7 @@ export async function settleOwnRelease(app, { topic, name, version, pkgRef, sett
 /** This replica's release of name@version after a sync: settled and provisional writes alike. */
 async function localRelease(app, { topic, name, version }) {
   const entry = await app.query(topic, { query: 'resolve', arguments: { name, version } })
-  if (entry?.revoked || entry?.attestations?.some(a => a.kind === 'audit' && a.verdict === 'revoked')) {
+  if (releaseRevoked(entry)) {
     throw new Error('REGISTRY_PACKAGE_REVOKED:' + name + '@' + version)
   }
   return entry
@@ -245,7 +245,7 @@ export async function installFromRegistry(targetApp, {
     },
   })
   if (!entry) throw new Error(`REGISTRY_PACKAGE_NOT_FOUND:${pkgName}${version ? `@${version}` : ''}`)
-  if (entry.revoked || entry.attestations?.some(a => a.kind === 'audit' && a.verdict === 'revoked')) throw new Error(`REGISTRY_PACKAGE_REVOKED:${pkgName}@${entry.version}`)
+  if (releaseRevoked(entry)) throw new Error(`REGISTRY_PACKAGE_REVOKED:${pkgName}@${entry.version}`)
   const normalized = { ...entry, ref: entry.pkgRef, publisherKey: entry.publisher }
   if (typeof verifyPublisher === 'string' && entry.publisher !== verifyPublisher) {
     throw new Error(`REGISTRY_PUBLISHER_UNTRUSTED:${entry.publisher}`)
@@ -305,7 +305,7 @@ export async function rootInstallRequest(targetApp, { registryApp, registryTopic
   if (typeof registryApp.sync === 'function') await registryApp.sync()
   const entry = await registryApp.query(registryTopic, { query: 'resolve', arguments: { name: pkgName, ...(version !== null ? { version } : {}) } })
   if (!entry) throw new Error(`REGISTRY_PACKAGE_NOT_FOUND:${pkgName}`)
-  if (entry.revoked) throw new Error(`REGISTRY_PACKAGE_REVOKED:${pkgName}@${entry.version}`)
+  if (releaseRevoked(entry)) throw new Error(`REGISTRY_PACKAGE_REVOKED:${pkgName}@${entry.version}`)
   if (backendForRuntime(entry.runtime) !== 'wasi-proc-v3') throw new Error(`REGISTRY_RUNTIME_NOT_WASI:${entry.runtime}`)
   const name = targetPkgName ?? pkgName
   assertMount(name)

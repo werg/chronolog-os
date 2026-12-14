@@ -2,6 +2,7 @@
 import semver from 'semver'
 import { parseCasRef } from '@chronolog/peer-session/kernel'
 import { ensurePackages } from './converge.mjs'
+import { releaseRevoked } from './release-trust.mjs'
 
 async function chooseRelease(app, topic, name, range) {
   if (!range || semver.valid(range) || !semver.validRange(range)) return { version: range }
@@ -67,7 +68,7 @@ export function channelResolver({ cas, declarations = [], channels, verifyPublis
         throw new Error('ENV_RELEASE_MISMATCH:' + spec)
       }
       const audits = (entry.attestations ?? []).filter(a => a.kind === 'audit')
-      if (entry.revoked || audits.some(a => a.verdict === 'revoked')) throw new Error('ENV_PACKAGE_REVOKED:' + spec)
+      if (releaseRevoked(entry)) throw new Error('ENV_PACKAGE_REVOKED:' + spec)
       const check = verifyPublishers[channel]
       if ((typeof check === 'string' && entry.publisher !== check) ||
           (typeof check === 'function' && await check(entry) !== true) ||

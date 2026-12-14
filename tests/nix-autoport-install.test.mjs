@@ -6,11 +6,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService, signMLDSA65Sync } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { packageOutput, validateOutput } from '../packages/nix-autoport/convert.mjs'
 import { matchRelease, publishConverted, readPackageManifest } from '../packages/nix-autoport/publish.mjs'
-import { verifyRelease } from '../packages/wasm-os/src/release-trust.mjs'
+import { ATTESTATION_FORMAT, attestationMessage, verifyRelease } from '../packages/wasm-os/src/release-trust.mjs'
 import { openScratchLog, smokeWasi } from '../packages/nix-autoport/smoke.mjs'
 import { bindOsServices, claimOsAccount, createOs, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { quickSettlement } from './helpers.mjs'
@@ -45,11 +45,12 @@ async function openLog(t, topics, names) {
   return apps
 }
 
-async function settle(app, updates, operationId = `op.${globalThis.crypto.randomUUID()}`) {
-  const done = await (await app.submit({ domain: 'os', operationId, updates, attest: true })).materialized()
+async function settleOn(app, domain, updates, operationId = `op.${globalThis.crypto.randomUUID()}`) {
+  const done = await (await app.submit({ domain, operationId, updates, attest: true })).materialized()
   await app.sync()
   return done.outcome === 'accepted' ? 'accepted' : done.rejectionCode
 }
+const settle = (app, updates, operationId) => settleOn(app, 'os', updates, operationId)
 
 test('a converted nixpkgs package publishes with its recipe and installs by an administrator or a passed root vote', { timeout: 300_000 }, async t => {
   const index = preinstalled()
@@ -242,4 +243,26 @@ test('a release is trusted only from a trusted publisher with a quorum of signed
   assert.deepEqual(matchRelease(release, manifest, { ...rebuilt, output: { narHash: 'sha256-y' }, commands: [{ name: 'hello', pkgRef: otherRecipe }] }).mismatch,
     ['narHash', 'pkgRef'], 'a rebuild that differs is not attested')
   assert.deepEqual(matchRelease(release, manifest, { ...rebuilt, recipe: { ...recipe, overlaySha256: 'p' } }).mismatch, ['recipe.overlaySha256'])
+})
+
+test('a root install request refuses a release that any audit marked revoked, as a direct install does', { timeout: 120_000 }, async t => {
+  const { publisher } = await openLog(t, [{ domain: 'registry', topic: 'packages' }], ['publisher'])
+  await createPackageRegistry(publisher)
+  const { commands: [cmark] } = await packageOutput(publisher.cas, artifact('cmark'), { validation: validateOutput(artifact('cmark')) })
+  await publishRegistryPackage(publisher, { name: 'cmark', version: '1', pkgRef: cmark.pkgRef })
+  const { app } = await openScratchLog(['vfs'])
+  t.after(() => app.close())
+  const request = await rootInstallRequest(app, { registryApp: publisher, pkgName: 'cmark' })
+  assert.deepEqual(request.argv, ['chronolog', 'pkg', 'install', 'cmark', cmark.pkgRef], 'an unaudited release can be put to a root vote')
+
+  // Any registry writer may record an audit; the registry reducer marks the release revoked for it.
+  const auditor = createLogIdentity()
+  const payload = { format: ATTESTATION_FORMAT, kind: 'audit', outputRef: cmark.pkgRef, verdict: 'revoked' }
+  const signature = Buffer.from(signMLDSA65Sync(auditor.signingSeed, attestationMessage(payload))).toString('hex')
+  assert.equal(await settleOn(publisher, 'registry', [update('packages', 'attest', { attestation: { payload, signer: auditor.publicKeyHex, signature } })]), 'accepted')
+  const versions = await publisher.query('packages', { query: 'versions', arguments: { name: 'cmark' } })
+  assert.equal(versions[0].revoked, true, 'the registry lists the audited release as revoked')
+  await assert.rejects(installFromRegistry(app, { registryApp: publisher, osName: 'dev', pkgName: 'cmark' }), /REGISTRY_PACKAGE_REVOKED:cmark@1/u)
+  await assert.rejects(rootInstallRequest(app, { registryApp: publisher, pkgName: 'cmark' }), /REGISTRY_PACKAGE_REVOKED:cmark@1/u,
+    'a member cannot ask the room to install a release an audit revoked')
 })
