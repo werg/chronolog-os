@@ -2,7 +2,8 @@
 // Provenance: which command made a file. Each OS run keeps the id of its fact and the drive paths
 // it wrote, and a drive entry names the fact that last changed it, so one `stat` and one result
 // lookup name the command, its author and its time. A trusting replica that ran nothing resolves
-// the same answer as the executing writer, and so does either after reopening.
+// the same answer as the executing writer, and so does either after reopening. A run also keeps
+// what it read (`result.reads`): each drive path it looked up, by content, null where nothing was.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { LogApplicationSession, LogService, admitPrincipal, createLog, createLogIdentity } from '@chronolog/peer-session'
@@ -61,6 +62,7 @@ test('a file written by a command resolves to that command, its author and time,
     author: keys.ada, atMs: row.timeMs, createdBy: keys.ada,
     source: 'command', command: 'mkdir -p /mnt/shared && echo hello > /mnt/shared/notes.txt', cwd: null,
     user: 'ada', principal: row.principal, exitCode: 0, operationId: 'write-notes',
+    reads: row.result.reads ?? null, readsOver: null,
   }
   assert.deepEqual(await pathProvenance(asks(ada), '/mnt/shared/notes.txt', OS), expected)
 
@@ -73,6 +75,15 @@ test('a file written by a command resolves to that command, its author and time,
   const now = await pathProvenance(asks(ada), '/shared/notes.txt', OS)
   assert.deepEqual([now.version, now.author, now.createdBy, now.user, now.command, now.cwd, now.atMs, now.opId],
     [2, keys.bob, keys.ada, 'bob', 'echo more >> notes.txt', '/mnt/shared', appended.timeMs, appended.opId])
+  // What Bob's run read: the file as it was before his append, by content, never by version or time
+  const bobRead = appended.result.reads
+  assert.ok(bobRead && typeof bobRead === 'object', 'a run keeps its drive read set')
+  assert.deepEqual(Object.keys(bobRead['/mnt/shared/notes.txt'] ?? {}).sort(), ['contentRef', 'kind', 'size'])
+  assert.deepEqual([bobRead['/mnt/shared/notes.txt'].kind, bobRead['/mnt/shared/notes.txt'].size], ['file', 6])
+  assert.equal(typeof bobRead['/mnt/shared/notes.txt'].contentRef, 'string')
+  assert.deepEqual(second.result.reads, bobRead, 'the OS bridge returns the same reads the topic kept')
+  assert.deepEqual((await pathProvenance(asks(ada), '/shared/notes.txt', OS)).reads, bobRead, "a file's provenance names what its command read")
+  assert.ok(Object.keys(bobRead).every(path => path === '/mnt' || path.startsWith('/mnt/')), 'reads are named by their path in the OS')
   const history = await fileHistory(asks(ada), '/mnt/shared/notes.txt', OS)
   assert.deepEqual(history.map(h => [h.user, h.command, h.operationId]), [
     ['bob', 'echo more >> notes.txt', 'append-notes'],
@@ -82,6 +93,8 @@ test('a file written by a command resolves to that command, its author and time,
   // A command that fails before writing changes no file's provenance.
   const failed = await runOnOs(bob, { name: 'dev', cmd: 'cat /mnt/missing > /mnt/shared/other.txt && echo x > /mnt/shared/notes.txt' })
   assert.notEqual(failed.result?.exitCode, 0)
+  assert.ok(Object.hasOwn(failed.result.reads ?? {}, '/mnt/missing') && failed.result.reads['/mnt/missing'] === null,
+    'a path the run looked for and did not find is in its reads as null')
   await ada.sync()
   assert.deepEqual(await pathProvenance(asks(ada), '/shared/notes.txt', OS), now, 'a failed command leaves the provenance as it was')
   assert.equal((await fileHistory(asks(ada), '/shared/notes.txt', OS)).length, 2, "a file's history lists only the runs that wrote it")
@@ -103,6 +116,7 @@ test('a file written by a command resolves to that command, its author and time,
     await replica.sync()
     assert.deepEqual(await pathProvenance(asks(replica), '/shared/notes.txt', OS), now)
     assert.deepEqual(await fileHistory(asks(replica), '/shared/notes.txt', OS), history)
+    assert.deepEqual((await replica.query('os/dev', { query: 'result', operationId: 'append-notes' })).result.reads, bobRead, 'every replica keeps the same reads')
   }
   await visitor.close()
   const reopened = await trusting(reader, store)

@@ -42,6 +42,9 @@
 //!   run whose fact has that id, as a drive entry's `opId` names it)
 //! - `{ query: 'wrote', path }` — the kept runs that wrote, created, moved or removed a drive path,
 //!   newest first (a file's history, as far back as the kept results reach)
+//!
+//! A run's `result.reads` names each drive path it looked up (`/mnt/…`) with what it found there by
+//! content, or null for a path that was not there (at most 64; past that only `readsOver`).
 //! - `{ query: 'describe' }` — unified `chronolog-tool/v1` descriptor for humans and agents
 
 import { derive } from 'chronolog:derive'
@@ -101,6 +104,30 @@ function wrotePaths(commands) {
     for (const key of ['path', 'from', 'to']) if (typeof args[key] === 'string' && args[key].startsWith('/')) paths.add(args[key])
   }
   return [...paths].sort().slice(0, WROTE_KEPT)
+}
+
+/** How many drive paths a run's `result.reads` keeps; a run that looked up more keeps their count. */
+const READS_KEPT = 64
+
+/**
+ * What a run read (its `result.reads`), from Chronolog's read set (`derive({ reads: true })`): each
+ * drive path it looked up, by its path in the OS (`/mnt/…`), with what it found there by content
+ * (`{ kind, contentRef, size }`, a symlink's `target`), or null for a path that was not there. The
+ * same on an executing and a trusting replica. Whole or absent: past READS_KEPT paths the run keeps
+ * `readsOver` (how many) instead, so nothing reads part of a run's inputs as all of them.
+ */
+function runReads(readSet) {
+  const entries = readSet && typeof readSet.entries === 'object' && readSet.entries !== null ? readSet.entries : null
+  if (entries === null) return {}
+  const paths = Object.keys(entries).filter(p => p.startsWith('/')).sort()
+  if (paths.length > READS_KEPT) return { readsOver: paths.length }
+  const found = e => (e === null || typeof e !== 'object' ? null : {
+    kind: String(e.kind), contentRef: typeof e.contentRef === 'string' ? e.contentRef : null, size: Number.isSafeInteger(e.size) ? e.size : 0,
+    ...(typeof e.target === 'string' ? { target: e.target } : {}),
+  })
+  const reads = {}
+  for (const p of paths) reads[p === '/' ? '/mnt' : `/mnt${p}`] = found(entries[p])
+  return { reads }
 }
 
 const isStringMap = v => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(x => typeof x === 'string')
@@ -404,8 +431,9 @@ function runCommand(state, input, tx, ctx) {
   const ceiling = fuelCeiling(state, ctx)
   const maxFuel = Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
-  const out = derive({
+  const answer = derive({
     fn,
+    reads: true,
     inputs: {
       args,
       env,
@@ -422,6 +450,9 @@ function runCommand(state, input, tx, ctx) {
     },
     context: { drive: ctx.topic(state.drive), ...(!pureMode ? { accounts } : {}) },
   })
+  // `{ output, reads }`; a Chronolog before 152a19b4 ignores `reads` and answers the output alone
+  const asked = answer !== null && typeof answer === 'object' && Object.hasOwn(answer, 'output') && Object.hasOwn(answer, 'reads')
+  const out = asked ? answer.output : answer
   if (out.rejected !== undefined) return { ok: false, code: `os:${runnerCode(out.rejected)}` }
 
   const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
@@ -448,6 +479,7 @@ function runCommand(state, input, tx, ctx) {
     cwd: typeof out.cwd === 'string' && out.cwd.startsWith('/') ? out.cwd : cwd,
     user,
     usage: out.usage ?? null,
+    ...(asked ? runReads(answer.reads) : {}),
   }
   return {
     ok: true,
