@@ -56,6 +56,7 @@
     "./cpython": "./src/cpython.mjs",
     "./notebook-kernel": "./src/notebook-kernel.mjs",
     "./notebook-outputs": "./src/notebook-outputs.mjs",
+    "./zk-verifier": "./src/zk-verifier.mjs",
     "./jobs": "./src/jobs.mjs",
     "./provenance": "./src/provenance.mjs",
     "./friendly-errors": "./src/friendly-errors.mjs"

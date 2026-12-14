@@ -73,14 +73,29 @@ const zkWasm = () => (zkBytes ??= pinned(ZK_WASM_PATH, ZK_WASM_SHA256, 'COMMAND'
 /** The pinned process-proof verifier (Chronolog also refuses any other bytes). */
 export const zkVerifierWasm = () => (verifierBytes ??= pinned(ZK_VERIFIER_WASM_PATH, ZK_VERIFIER_SHA256, 'VERIFIER'))
 
+let verifierLoad = null
+/** The pinned verifier, read and checked when first asked for (a failed read is not kept). */
+export function loadZkVerifier() {
+  if (verifierBytes) return Promise.resolve(verifierBytes)
+  return (verifierLoad ??= readFile(ZK_VERIFIER_WASM_PATH).then(buf => {
+    if (createHash('sha256').update(buf).digest('hex') !== ZK_VERIFIER_SHA256) throw new Error('ZK_VERIFIER_MISMATCH')
+    return (verifierBytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength))
+  }).catch(error => {
+    verifierLoad = null
+    throw error.code === 'ENOENT' ? new Error(`Missing ${ZK_VERIFIER_WASM_PATH}; install @chronolog/wasm-os-tools`) : error
+  }))
+}
+
 /**
  * Session options that let this replica's derivations verify process proofs in-process: pass them
  * in `derive` (`LogApplicationSession.open({ derive: { policy, ...zkDeriveOptions() } })`), and the
- * shell's `/pkg/zk verify` answers through `chronolog_proc.zk_verify`. A replica without them
- * stops its fold at such a command (host fault) and never folds a different verdict.
+ * shell's `/pkg/zk verify` answers through `chronolog_proc.zk_verify`. The verifier is read only
+ * when a run first calls `zk_verify` or a process proof is adopted (`processProofs.loadVerifier`),
+ * not at open. A replica without these options stops its fold at such a command (host fault) and
+ * never folds a different verdict. (A page passes `zkVerifierLoader` from `zk-verifier.mjs`.)
  */
 export function zkDeriveOptions({ trustedJetImages } = {}) {
-  return { processProofs: { verifierWasm: zkVerifierWasm(), ...(trustedJetImages ? { trustedJetImages: new Set(trustedJetImages) } : {}) } }
+  return { processProofs: { loadVerifier: loadZkVerifier, ...(trustedJetImages ? { trustedJetImages: new Set(trustedJetImages) } : {}) } }
 }
 
 /**
