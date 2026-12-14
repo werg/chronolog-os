@@ -6,14 +6,15 @@
 // makes a side module that passes the wheel audit (packages/nix-autoport/python/wheel.mjs).
 // Needs the image's clang.json and artifacts/clang/; without them every test here fails. Running
 // `./hello` and the commands c++, g++ and clang++ also need the Chronolog pin with demo-run-io
-// 7afcbae0 (`+` in names, posix_spawn of a drive path) and a rebuilt chronolog-shell.wasm.
+// 7afcbae0 (`+` in names, posix_spawn of a drive path, cold runs that load a package tree at a
+// time) and a rebuilt chronolog-shell.wasm.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
-import { ContentAddressedStore, MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
+import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.mjs'
 import { clangImageLimits } from '../packages/wasm-os/src/clang-image.mjs'
@@ -35,10 +36,9 @@ async function openOs(t) {
     domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
   const open = async () => {
     const store = new MemoryBytesStore()
-    // The toolchain (75 MB of Clang and 74 MB of headers and libraries) must stay in the store's
-    // memory cache: a run restarts at each node it faults in (see the report's CHECK REQUEST).
+    // The store's defaults: a cold run loads the toolchain (75 MB of Clang, 74 MB of headers and
+    // libraries) a package tree at a time and holds it for the run (maxRetainedBytes, 512 MiB).
     const app = await LogApplicationSession.open({ genesis, identity, host, store, syncIntervalMs: 0,
-      cas: new ContentAddressedStore({ store, maxCacheBytes: 1024 * 1024 * 1024 }),
       derive: { policy: { mode: 'execute' }, attest: false } })
     t.after(() => app.close())
     await app.sync()
