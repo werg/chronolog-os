@@ -80,7 +80,8 @@ Node 24 and Python 3.13.5.
 npm ci --ignore-scripts
 (cd verified && sha256sum --check SHA256SUMS)
 (cd python && sha256sum --check SHA256SUMS)
-CORE_PYTHON_DIR=python npm run test:sandbox
+npm run test:portable
+CORE_PYTHON_DIR=python node scripts/test-strict.mjs --group core-python
 node packages/core/release.mjs --verified verified --python python \
   --version 0.0.0-test --presets web,python,systems --out trial-locks
 ```
