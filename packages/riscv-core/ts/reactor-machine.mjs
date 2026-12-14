@@ -168,8 +168,7 @@ export class ReactorMachine {
   vsockPushRx(pkt) {
     this.missingHash = null
     const rc = this._withInput(pkt, (p, n) => this.x.cm_vsock_push(p, n))
-    // Reactors predating resumable page faults returned void here.
-    if (rc !== undefined) this._deviceResult(rc, 'MACHINE_VSOCK_PUSH_FAILED')
+    this._deviceResult(rc, 'MACHINE_VSOCK_PUSH_FAILED')
   }
   vsockDrainTx() {
     const buf = this._out(this.x.cm_vsock_drain())
