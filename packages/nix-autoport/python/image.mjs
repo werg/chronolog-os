@@ -100,8 +100,8 @@ export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, 
   const args = ['-fwasm-exceptions', ...words(v.PY_CORE_LDFLAGS), ...words(v.LINKFORSHARED), ...ldflags, '-o', wasm,
     entry ?? join(configDir, 'python.o'), join(work, 'config.o'), ...modules.map(m => m.object), libpython,
     ...words(v.LIBS), ...words(v.MODLIBS), ...words(v.SYSLIBS),
-    '-lunwind', '-lsetjmp', '-lwasi-emulated-mman', '-lwasi-emulated-signal', '-lwasi-emulated-getpid',
-    '-lwasi-emulated-process-clocks', '-lc-printscan-long-double', '-Wl,--strip-debug']
+    '-lunwind', '-lsetjmp', '-lwasi-emulated-mman', '-lwasi-emulated-signal',
+    '-lwasi-emulated-process-clocks', '-lc-printscan-long-double', '-Wl,--export=raise', '-Wl,--strip-debug']
   writeFileSync(join(work, 'link.json'), JSON.stringify(args, null, 1))
   execFileSync(join(sdk, 'bin', 'clang++'), args, { cwd: configDir, stdio: 'inherit' })
   const expected = modules.some(m => m.exceptions) ? 'wasm-eh-v1' : null

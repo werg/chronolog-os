@@ -4,10 +4,16 @@
 // results must be identical (stdout, stderr, exit status), which is the determinism check: numpy's
 // generator is seeded in the program, there is no wall clock and no thread.
 //
+// The processes case spawns /pkg/sh (the OS shell) and /pkg/python3 itself through subprocess,
+// os.posix_spawn and os.system (libchronolog-posix; children run inside the spawn).
+//
 //   node packages/nix-autoport/python/smoke.mjs <image dir> [--case name ...] [--memory MiB] [--fuel N]
+import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
+import { SHELL_WASM_PATH } from '../../wasm-os/src/os.mjs'
+import { putWasiToolPackage } from '../../wasm-os/src/wasi-package.mjs'
 import { putPythonImage } from './package.mjs'
 
 export const CASES = {
@@ -30,6 +36,50 @@ export const CASES = {
     expect: '[5, 7, 9, 11, 13]\n[0.345584192064786, 0.8216181435011584, 0.33043707618338714]\n[2.0, 3.0]\n' +
       '[(6+0j), (-2+2j), (-2+0j), (-2-2j)]\n[1, 2, 3] [1, 2, 3] 0.3333333333333333\n',
   },
+  processes: {
+    needs: [],
+    shell: true,
+    code: [
+      'import errno, os, signal, subprocess',
+      "r = subprocess.run(['sh', '-c', 'echo hi; exit 3'], capture_output=True)",
+      'print(r.returncode, r.stdout)',
+      // A stdin pipe: the child starts once its input is written and closed.
+      "r = subprocess.run(['python3', '-c', 'import sys; print(sys.stdin.read().upper())'], input=b'piped', capture_output=True)",
+      'print(r.returncode, r.stdout)',
+      // A pipeline: the second child reads the first one's whole output, then end of file.
+      "p1 = subprocess.Popen(['sh', '-c', 'echo a; echo b; echo c'], stdout=subprocess.PIPE)",
+      "p2 = subprocess.Popen(['python3', '-c', 'import sys; print(len(sys.stdin.read().split()))'], stdin=p1.stdout, stdout=subprocess.PIPE)",
+      'p1.stdout.close()',
+      'print(p2.communicate()[0], p1.wait(), p2.returncode)',
+      "print(subprocess.check_output('echo shell; exit 0', shell=True))",
+      'try:',
+      "    subprocess.run(['nosuchcmd'])",
+      'except FileNotFoundError as e:',
+      "    print('missing', e.errno == errno.ENOENT, e.filename)",
+      'try:',
+      "    subprocess.run(['sh', '-c', 'true'], start_new_session=True)",
+      'except OSError as e:',
+      "    print('unsupported', e.errno == errno.ENOTSUP, e.strerror)",
+      'r, w = os.pipe()',
+      "os.write(w, b'x')",
+      'os.close(w)',
+      'print(os.read(r, 5), os.read(r, 5))',
+      "pid = os.posix_spawn('/bin/sh', ['sh', '-c', 'exit 5'], os.environ)",
+      'print(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))',
+      'got = []',
+      'signal.signal(signal.SIGUSR1, lambda s, f: got.append(s))',
+      'signal.raise_signal(signal.SIGUSR1)',
+      "print(got, os.system('exit 7') >> 8)",
+    ].join('\n'),
+    expect: "3 b'hi\\n'\n0 b'PIPED\\n'\nb'3\\n' 0 0\nb'shell\\n'\nmissing True nosuchcmd\n" +
+      "unsupported True start_new_session needs fork(), which this platform does not have\n" +
+      "b'x' b''\n5\n[10] 7\n",
+  },
+}
+
+/** The OS shell as package `sh`, for cases that spawn it. */
+async function putShell(cas) {
+  return (await putWasiToolPackage(cas, { name: 'sh', wasmBytes: new Uint8Array(readFileSync(SHELL_WASM_PATH)) })).ref
 }
 
 export async function smokeImage(dir, { cases = null, memoryMiB = 256, maxFuel = 20_000_000_000 } = {}) {
@@ -38,12 +88,13 @@ export async function smokeImage(dir, { cases = null, memoryMiB = 256, maxFuel =
   const have = new Set(image.manifest.packages.map(p => p.attr))
   const chosen = Object.entries(CASES).filter(([name, c]) => (cases ? cases.includes(name) : true) && c.needs.every(n => have.has(n)))
   const report = { image: image.manifest.name, ref: image.ref, wasmBytes: image.wasmBytes, exceptions: image.exceptions, cases: {} }
+  const shell = chosen.some(([, c]) => c.shell) ? await putShell(cas) : null
   for (const [name, c] of chosen) {
     const run = () => executeWasiProcV3({
       cas, partition: 'public', context: {}, inputs: { args: ['python3', '-c', c.code] },
       descriptor: {
         format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: image.ref,
-        packages: { python3: image.ref }, maxMemoryBytes: memoryMiB * 1024 * 1024, maxFuel,
+        packages: { python3: image.ref, ...(c.shell ? { sh: shell } : {}) }, maxMemoryBytes: memoryMiB * 1024 * 1024, maxFuel,
         ...(image.exceptions ? { exceptions: image.exceptions } : {}),
       },
     })

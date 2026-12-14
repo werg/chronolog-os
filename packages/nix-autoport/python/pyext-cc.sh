@@ -5,10 +5,11 @@
 # and setjmp/longjmp over exnref, the OS `wasm-eh-v1` profile) and without position-independent
 # code. A `-shared` link -- an extension module -- becomes one relocatable object instead (see
 # pyext-link.mjs); the interpreter image links those objects statically, as there is no dlopen.
+# libchronolog-posix's headers come ahead of wasi-libc's, as for the interpreter (cpython.nix).
 # @driver@ is clang or clang++.
 set -u
 flags=(-fwasm-exceptions -mllvm -wasm-use-legacy-eh=false -mllvm -wasm-enable-sjlj
-  -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_MMAN
+  -isystem @posix@/include -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_MMAN
   "-ffile-prefix-map=${NIX_BUILD_TOP:-/build}=/build")
 args=()
 compile=0
@@ -33,5 +34,5 @@ if [ $compile = 1 ] || [ $# = 0 ]; then
   exec @sdk@/bin/@driver@ "${flags[@]}" "${args[@]}"
 fi
 # An executable: configure and meson probes, or a build-time helper the build never runs.
-exec @sdk@/bin/@driver@ "${flags[@]}" "${args[@]}" -lunwind -lsetjmp -lwasi-emulated-signal \
-  -lwasi-emulated-process-clocks -lwasi-emulated-getpid -lwasi-emulated-mman
+exec @sdk@/bin/@driver@ "${flags[@]}" "${args[@]}" -L@posix@/lib -lchronolog-posix -lunwind -lsetjmp \
+  -lwasi-emulated-signal -lwasi-emulated-process-clocks -lwasi-emulated-mman

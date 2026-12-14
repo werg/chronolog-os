@@ -2,7 +2,7 @@
 # The compilers a Python package build sees, and C libraries the interpreter and extension modules
 # link. `pyext-cc`/`pyext-c++` compile for wasm32-wasip1 with exception handling and turn a
 # `-shared` link into a relocatable extension object; `noop-strip` keeps build systems from
-# stripping the relocation sections those objects need.
+# stripping the relocation sections those objects need. `posix` is libchronolog-posix for this SDK.
 { native, sdk }:
 let
   # The Node steps import their sibling pyext-object.mjs.
@@ -13,14 +13,29 @@ let
     cp ${./collect.mjs} $out/collect.mjs
     cp ${./image.mjs} $out/image.mjs
   '';
+  # libchronolog-posix (packages/wasi-posix: processes, pipes, signals, terminals over wasi_ext)
+  # built against this SDK's wasi-libc, for CPython's posix variant.
+  posix = native.stdenv.mkDerivation {
+    pname = "chronolog-posix-wasi-sdk";
+    version = "0.1.0";
+    src = native.lib.fileset.toSource {
+      root = ../../wasi-posix;
+      fileset = native.lib.fileset.unions [ ../../wasi-posix/Makefile ../../wasi-posix/include ../../wasi-posix/src ];
+    };
+    dontConfigure = true;
+    dontFixup = true;
+    makeFlags = [ "CC=${sdk}/bin/clang" "AR=${sdk}/bin/llvm-ar" "PREFIX=${placeholder "out"}" ];
+    installTargets = [ "install" ];
+  };
+
   wrapIn = driver: native.replaceVarsWith {
     src = ./pyext-cc.sh;
     isExecutable = true;
     replacements = { bash = "${native.bash}/bin/bash"; node = "${native.nodejs_24}/bin/node";
-      link = "${scripts}/pyext-link.mjs"; inherit driver sdk; };
+      link = "${scripts}/pyext-link.mjs"; inherit driver sdk posix; };
   };
 in rec {
-  inherit sdk scripts;
+  inherit sdk scripts posix;
   toolchain = native.runCommand "chronolog-pyext-toolchain" { } ''
     mkdir -p $out/bin
     ln -s ${wrapIn "clang"} $out/bin/pyext-cc
