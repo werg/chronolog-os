@@ -2,6 +2,7 @@
 // Host-side builder. No network, toolchain or native imports enter the guest.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { extractZipEntries } from './env.mjs'
 
@@ -92,6 +93,10 @@ listdir = os.listdir
 exists = os.path.exists
 `
 
+// The IPython session driver imports IPython only when used. Mount the pinned
+// IPython libraries (the python preset does) to run `python3 -m chronolog_ipython`.
+const ipythonDriver = readFileSync(new URL('./chronolog_ipython.py', import.meta.url))
+
 function openCPythonArchive(archive) {
   if (!(archive instanceof Uint8Array) || createHash('sha256').update(archive).digest('hex') !== CPYTHON_WASI.sha256) {
     throw new Error('CPYTHON_ARCHIVE_DIGEST_MISMATCH')
@@ -123,6 +128,7 @@ export async function putCPythonWasiPackage(cas, { archive, libraries = [], prec
   const compiled = precompile ? compileStdlib(archive) : null
   if (compiled) Object.assign(lib, compiled.files)
   lib['python3.13/chronolog.py'] = bridge
+  lib['python3.13/chronolog_ipython.py'] = ipythonDriver
   const tree = await putTreeDag(cas, lib, 'public')
   const entry = 'bin/python3.wasm'
   const runtime = 'wasi-proc-v3'

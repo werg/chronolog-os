@@ -54,7 +54,7 @@ from a guest or a project manifest.
 | Preset | Selected packages |
 | --- | --- |
 | web | QuickJS, jq, rg, fd, tendril-build with oxc and ast aliases, Biome |
-| python | CPython with a python3 alias, ten pinned libraries, Ruff, tree-sitter, jq, ast |
+| python | CPython with a python3 alias, 21 pinned libraries including IPython, Ruff, tree-sitter, jq, ast |
 | systems | Clang driver, LLVM and SDK, wasm-tools, tree-sitter, jq, ast |
 | data | DuckDB 1.4.4 (`.#duckdb`, `wasm-eh-v1`), SQLite, Typst, resvg, Graphviz dot, jq |
 

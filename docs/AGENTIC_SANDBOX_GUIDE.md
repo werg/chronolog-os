@@ -217,11 +217,14 @@ npm run chronolog -- env lock --precompile
 ```
 
 In a fresh directory, this resolves the pinned CPython 3.13.17 WASI
-archive and ten library distributions, including pytest, PyYAML, Jinja2
-and SymPy. The loader verifies each digest before unpacking. It selects
+archive and 21 library distributions, including pytest, PyYAML, Jinja2,
+SymPy and IPython. The loader verifies each digest before unpacking. It selects
 pure Python files from the PyYAML and MarkupSafe sources and uses the
 standard library to measure C long width for SymPy on WASI. It never runs
-a package's setup script. To supply a cached interpreter, add
+a package's setup script. `python3 -m chronolog_ipython` starts an
+IPython session, and `chronolog_ipython.execute(code)` runs one cell and
+returns its outputs as MIME bundles. IPython needs about 4 billion fuel to
+start. To supply a cached interpreter, add
 `--cpython-zip ./python.zip`. For just the standard library use
 `"python3": "cpython:3.13.17"` under `packages`.
 
