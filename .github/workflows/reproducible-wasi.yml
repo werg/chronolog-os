@@ -45,6 +45,7 @@ on:
       - 'tests/specialty*.test.mjs'
       - 'tests/core-*.test.mjs'
       - 'tests/python-extension-jobs.test.mjs'
+      - 'tests/python-wheels-runtime.test.mjs'
       - 'tests/fixtures/python-extension/**'
       - 'tests/python-sdist-build.test.mjs'
       - 'tests/fixtures/python-sdist/**'
@@ -110,9 +111,10 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Compare all interactive applications and manifests with their checked-in bytes
         run: node scripts/build-interactive-apps.mjs --check --prebuilt interactive
-      - name: Import a C extension in a CPython job on the dynamic interpreter
+      - name: Import a C extension in a CPython job on the dynamic interpreter, and run the wheelhouse's numpy, pandas, scipy and matplotlib
         run: |
           export PYTHON_DYNAMIC_IMAGE=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.image.dynamic)
+          export PYTHON_WHEELHOUSE=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.wheelhouse)
           node scripts/test-strict.mjs --group python-dynamic
       - name: Build a C extension from its sdist with pip in the OS (the dynamic interpreter, its wheelhouse and the image's Clang)
         run: |

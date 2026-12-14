@@ -36,8 +36,10 @@ export const groups = {
   'chess-engine': tests('desktop-chess-engine'),
   // The image's C/C++ toolchain: needs clang.json (scripts/build-clang-image.mjs).
   clang: tests('clang'),
-  // C extensions in a CPython job: needs PYTHON_DYNAMIC_IMAGE (nix build .#autoport.python.image.dynamic).
-  'python-dynamic': tests('python-extension-jobs'),
+  // C extensions in a CPython job, and the wheelhouse's numpy, pandas, scipy and matplotlib at run
+  // time: needs PYTHON_DYNAMIC_IMAGE and PYTHON_WHEELHOUSE (nix build .#autoport.python.image.dynamic
+  // and .#autoport.python.wheelhouse).
+  'python-dynamic': tests('python-extension-jobs', 'python-wheels-runtime'),
   // pip builds a C extension from its sdist in the OS: needs python.json built from the dynamic
   // interpreter and its wheelhouse, and clang.json (.github/workflows/reproducible-wasi.yml).
   'python-build': tests('python-sdist-build'),
