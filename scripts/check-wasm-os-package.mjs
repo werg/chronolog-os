@@ -2,7 +2,7 @@
 // Check the distributable before release in a consumer outside the monorepo.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -29,6 +29,10 @@ const procImports = {
   'chronolog-shell.wasm': [...interpreter, 'topic_write', 'source_push', 'user_lookup', 'source_query',
     'spawn', 'cas_get', 'sha1', 'cas_put'],
 }
+// The shell runs a program file (`./hello`) through libchronolog-posix's process calls.
+const extImports = {
+  'chronolog-shell.wasm': ['pipe', 'posix_spawn', 'waitpid'],
+}
 
 // Treat known build-environment markers and common credential shapes as fatal.
 // Never include the matched bytes in diagnostics.
@@ -41,7 +45,8 @@ export function assertCleanWasm(bytes, artifact) {
   if (libraries.includes(artifact)) {
     if (WebAssembly.Module.imports(new WebAssembly.Module(bytes)).length > 0) throw new Error(`PACKAGED_LIBRARY_IMPORTS:${artifact}`)
   } else if (packageArtifacts['wasm-os'].includes(artifact) || packageArtifacts['wasm-os-tools'].includes(artifact)) {
-    validateWasiAbi(bytes, (procImports[artifact] ?? []).map(name => 'chronolog_proc.' + name))
+    validateWasiAbi(bytes, [...(procImports[artifact] ?? []).map(name => 'chronolog_proc.' + name),
+      ...(extImports[artifact] ?? []).map(name => 'wasi_ext.' + name)])
   }
 }
 
@@ -58,7 +63,9 @@ function checkArtifactSources() {
 const imageRoot = join(root, 'packages/nix-autoport')
 function imageFiles() {
   JSON.parse(readFileSync(join(imageRoot, 'python.json'), 'utf8'))
-  const files = ['package.json', 'preinstalled.json', 'python.json', ...readdirSync(join(imageRoot, 'artifacts'), { recursive: true, withFileTypes: true })
+  // The C/C++ toolchain's index once scripts/build-clang-image.mjs has packed it.
+  const clang = existsSync(join(imageRoot, 'clang.json')) ? ['clang.json'] : []
+  const files = ['package.json', 'preinstalled.json', 'python.json', ...clang, ...readdirSync(join(imageRoot, 'artifacts'), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name).slice(imageRoot.length + 1))]
   const jobs = JSON.parse(readFileSync(join(imageRoot, 'jobs.json'), 'utf8'))
   files.push('jobs.json')
