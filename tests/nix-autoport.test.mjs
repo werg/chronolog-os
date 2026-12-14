@@ -134,7 +134,7 @@ function outputDir(files, { target = 'wasi', exceptions = {} } = {}) {
   return dir
 }
 
-test('validation admits a Preview 1 command and rejects SIMD, threads, legacy exceptions and scripts', t => {
+test('validation admits a Preview 1 command and either exception form under its profile, and rejects SIMD, threads and scripts', t => {
   const check = (files, opts) => {
     const dir = outputDir(files, opts)
     t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -148,9 +148,11 @@ test('validation admits a Preview 1 command and rejects SIMD, threads, legacy ex
     assert.equal(bad.ok, false, `${kind} must be rejected`)
     assert.match(bad.binaries[0].errors.join(), /^ADMISSION:/u, `${kind} is refused by the runtime's admission`)
   }
+  // Chronolog lowers both exception forms to plain Wasm before metering (wasi-sdk links legacy
+  // try/catch from its C++ runtime with try_table from its compiler)
   const legacy = check({ eh: MODULES.legacyEh }, { exceptions: { eh: 'wasm-eh-v1' } })
-  assert.equal(legacy.ok, false, 'legacy try/catch is refused even under the wasm-eh-v1 profile')
-  assert.match(legacy.binaries[0].errors.join(), /ADMISSION:/u)
+  assert.equal(legacy.ok, true, 'legacy try/catch is admitted under wasm-eh-v1: ' + JSON.stringify(legacy.binaries))
+  assert.equal(check({ eh: MODULES.legacyEh }).binaries[0].errors[0], 'BIN_EXCEPTIONS_MISMATCH', 'legacy try/catch needs the profile recorded too')
   const exnref = check({ eh: wasmEhGuest() }, { exceptions: { eh: 'wasm-eh-v1' } })
   assert.equal(exnref.ok, true, 'try_table/exnref is admitted under wasm-eh-v1')
   assert.equal(check({ eh: wasmEhGuest() }).binaries[0].errors[0], 'BIN_EXCEPTIONS_MISMATCH', 'the profile a module needs must be recorded')

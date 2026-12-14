@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Host review boundary between guest build products and immutable public tools.
 import { createHash } from 'node:crypto'
-import { instrumentWasmModule } from '@chronolog/peer-session/kernel'
+import { instrumentWasmModule, lowerWasmExceptions } from '@chronolog/peer-session/kernel'
 import { assertMount } from './converge.mjs'
 import { installOsPackage, osTopic } from './os.mjs'
 import { readDriveFile } from './drive-read.mjs'
@@ -37,7 +37,7 @@ export async function installOsPackageFromVfs(app, {
   if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(sha256)) throw new Error('OS_BUILD_DIGEST_REQUIRED')
   await app.sync()
   const domain = app.session.domainOfTopic(topic)
-  if (!app.session.domains.some(d => d.domain === domain && d.label === 'public')) throw new Error('OS_BUILD_PRIVATE')
+  if (!app.session.domains.some(d => d.domain === domain && d.privacy?.content === 'public')) throw new Error('OS_BUILD_PRIVATE')
   const view = await app.readView()
   let bytes
   try {
@@ -55,11 +55,12 @@ export async function installOsPackageFromVfs(app, {
         !(i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS.includes(i.name))))) {
     throw new Error('OS_BUILD_ABI_INVALID')
   }
+  // A program with exceptions runs lowered to plain Wasm (Chronolog's wasi-proc-v3), so it is
+  // checked the way it will run; without the OS's exceptions profile it is checked as it is.
   try {
-    instrumentWasmModule(bytes, {
+    instrumentWasmModule(exceptions === WASI_PROC_V3_EXCEPTIONS_V1 ? lowerWasmExceptions(bytes) : bytes, {
       allowWasiImports: true,
       allowProcImports: true,
-      allowExceptions: exceptions === WASI_PROC_V3_EXCEPTIONS_V1,
       memoryMaxBytes: 64 * 1024 * 1024,
     })
   } catch {

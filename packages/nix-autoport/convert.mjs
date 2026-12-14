@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { instrumentWasmModule, casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { instrumentWasmModule, lowerWasmExceptions, casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { validateWasiAbi } from '../../scripts/validate-wasi-abi.mjs'
 import { putWasiToolPackage } from '../wasm-os/src/registry.mjs'
 import { elfInfo, fileKind, wasmSections } from './postprocess.mjs'
@@ -123,8 +123,9 @@ export function validateOutput(dir, { limits = LIMITS } = {}) {
       const usesExceptions = wasmSections(bytes).usesExceptions
       if (usesExceptions !== (entry.exceptions === 'wasm-eh-v1')) b.errors.push('BIN_EXCEPTIONS_MISMATCH')
       try { validateWasiAbi(bytes, posix ? POSIX_IMPORTS : []) } catch (error) { b.errors.push(`ABI:${error.message}`) }
+      // Checked as it runs: a program with exceptions is lowered to plain Wasm first (wasi-proc-v3)
       try {
-        instrumentWasmModule(bytes, { allowWasiImports: true, allowProcImports: posix, allowExceptions: usesExceptions, memoryMaxBytes: limits.memoryBytes })
+        instrumentWasmModule(usesExceptions ? lowerWasmExceptions(bytes) : bytes, { allowWasiImports: true, allowProcImports: posix, memoryMaxBytes: limits.memoryBytes })
       } catch (error) { b.errors.push(`ADMISSION:${error.message ?? error.code}`) }
       b.exceptions = usesExceptions ? 'wasm-eh-v1' : null
     }

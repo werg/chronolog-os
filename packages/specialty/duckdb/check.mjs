@@ -35,14 +35,14 @@ export async function checkQueries(dir, run) {
 
 export async function checkWasi(bytes, { jetRegistry } = {}) {
   const { ContentAddressedStore, MemoryBytesStore, WASI_PROC_V3_DESCRIPTOR_FORMAT, casRef, putBlobDag,
-    executeWasiProcV3, instrumentWasmModule } = await import('@chronolog/peer-session/kernel')
+    executeWasiProcV3, instrumentWasmModule, lowerWasmExceptions } = await import('@chronolog/peer-session/kernel')
   const { putWasiToolPackage } = await import('../../wasm-os/src/registry.mjs')
   const maxMemoryBytes = 256 * 1024 * 1024
   const module = new WebAssembly.Module(bytes)
   assert.ok(WebAssembly.Module.imports(module).every(i => i.module === 'wasi_snapshot_preview1' && i.kind === 'function'))
   assert.ok(WebAssembly.Module.exports(module).some(e => e.name === '_start' && e.kind === 'function'))
   assert.ok(WebAssembly.Module.exports(module).every(e => e.kind !== 'tag'))
-  instrumentWasmModule(bytes, { allowWasiImports: true, allowExceptions: true, memoryMaxBytes: maxMemoryBytes })
+  instrumentWasmModule(lowerWasmExceptions(bytes), { allowWasiImports: true, memoryMaxBytes: maxMemoryBytes })
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const pkg = await putWasiToolPackage(cas, { name: 'duckdb', wasmBytes: bytes })
   const shell = readFileSync(new URL('../../wasm-os/artifacts/chronolog-shell.wasm', import.meta.url))
