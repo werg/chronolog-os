@@ -26,6 +26,7 @@ Tests: `scripts/test/desktop-keys.test.mjs` covers parsing, Mac labels, Alt+digi
 - Full-screen terminal programs (the alternate screen: nano, Pi, NetHack) are read through `createScreenAnnouncer` in `terminal-announcer.mjs`. On a new screen it reads the title row, the cursor row and the first footer row. After that it reads only the changed title, the topmost changed footer row that has text (nano's message line), and the cursor row when the cursor moves. Rows that are only spaces or box drawing are silent, and the shortcut rows are not read again. Tested with nano screens in `scripts/test/terminal-announcer.test.mjs`.
 - Game canvases: `game-descriptions.mjs` gives the Life and Freedoom canvas an `aria-describedby` description built from the seat's heads-up values, the lobby and (for Life) the cell under the pointer. It is refreshed every 2 s, only while the canvas is on screen. Discrete events are announced once, politely: paused or running, empty board, health low (crossing 25), down, out of ammo. Joins and leaves stay with the lobby feed. Tested in `scripts/test/game-descriptions.test.mjs`.
 - Chess (`scripts/desktop-apps/chess-text.mjs`): the board image is hidden from readers. A hidden paragraph lists every piece by square, a status line says each move once in words, and a **Your move** field takes SAN or coordinates (case-aware, so "bc4" is the pawn). Tested in Chronolog OS `tests/chess-text.test.mjs`.
+- Puzzles: the bridge offers `chronologDesktop.announce(text)`, a polite region in the app document. A burst of calls is said once, as its last words, 600 ms after it settles. The puzzle frontend calls it after each committed change with `puzzleTrace().spoken(status)`, which gives the move or menu action ("Rotate or lock a tile", "Undo the last move", "Slide 3 left"), except a bare key press, and the status bar when its words change ("COMPLETED!", a count). The status already on screen after opening or restoring is not read as news. Tested in `tests/desktop-bridge-labels.test.mjs`.
 - App frames: the bridge (`scripts/desktop-apps/bridge.mjs`) gives every app document a `lang`, the app's name as a title if it has none, and `role=main` on its one top-level container when there is no main landmark. It sends the title to the Desktop, which names the frame with `frameTitle` ("Puzzles: Net") and follows retitling. Tested in `tests/desktop-bridge-labels.test.mjs` (the serialized bridge run in a `vm`) and `scripts/test/app-frame-title.test.mjs`.
 - Notebook cells are named "Code cell 2, run 4", "…, running" or "…, waiting to run" and marked `aria-busy` while running. Outputs are a group named "Output of cell 2", and the `[n]:` prompt is hidden from readers. Tested in Chronolog OS `tests/notebook-a11y.test.mjs`.
 - `announce()` (polite) and `toast()` (polite, assertive for danger) are the only live regions new UI should add. `#status` stays a polite status.
@@ -37,6 +38,20 @@ Tests: `scripts/test/desktop-keys.test.mjs` covers parsing, Mac labels, Alt+digi
 - `forced-colors: active` keeps borders on windows, panels, menus and dialogs, outlines the focused window and active taskbar button with `Highlight`, and draws the title-bar icons (CSS masks over `currentColor`) in `ButtonText`. Before, those icons vanished.
 - Sounds (`desktop-sounds.mjs`) are off by default and synthesised with Web Audio. When the browser keeps audio suspended, a sound is skipped, not queued. A window-open sound plays only for a window the visitor opened moments ago (`navigator.userActivation`). Tested in `scripts/test/desktop-sounds.test.mjs`.
 
+## Automated checks: axe-core, 200% zoom, forced colours
+
+`DESKTOP_A11Y=1` runs `scripts/test/browser/desktop-a11y-audit.mjs` after the keyboard scenario. It uses axe-core 4.14.1, a pinned dev dependency of Tendriller with the WCAG 2.x A/AA and best-practice rules. axe runs over the Desktop with a Terminal and Life open, inside the Chess, Notebook and Fifteen frames, and over the chrome in the light and dark themes. The scenario then checks the chrome at 200% zoom (half the CSS viewport) and in forced colours. No visible control may be off screen, covered at its centre or cut off without an ellipsis. Screenshots go to `test-results/desktop-a11y`. Serious and critical findings fail the run.
+
+Accepted exceptions are listed in `AXE_EXCEPTIONS` in the scenario, and each must be listed here with its reason:
+
+- None.
+
+What the 200% zoom pass changed:
+- The command palette fits a short viewport, and its list scrolls.
+- In a window narrower than 380px, the title bar keeps its title and Close. Share and Fork show only their icons, other buttons shorten, and the Private/Shared badge and viewer count step aside.
+
+What the forced-colours pass changed: pressed, checked, selected and current states, which were drawn only with a fill, now get a `Highlight` outline.
+
 ## Known gaps
 
 - **Full-screen terminal review**: only the message/status line and cursor line are read. Reading another part of a full-screen program means the reader's own review of the "Terminal screen" mirror. xterm.js's `screenReaderMode` is not turned on.
@@ -44,6 +59,6 @@ Tests: `scripts/test/desktop-keys.test.mjs` covers parsing, Mac labels, Alt+digi
 - **Inside app frames**: the bridge adds only a language, a title and a main landmark. The rest of an app's accessibility is its own: Excalidraw's canvas, and the puzzles' canvases. The Notebook labels and Chess changes need their bundles (`notebook.json`, `chess.json`) rebuilt to ship.
 - **Moving windows between panes** is keyboard-operable, but free placement does not exist: the window manager tiles at most two panes.
 - **The Welcome window** is outside the window manager. It closes with Escape but is not in the Alt+digit order.
-- **No automated axe-core run**: axe-core is not a dependency of either repository. The browser scenario checks keyboard reach and focus, not ARIA validity in general.
+- **Keyboard cursors inside puzzles** are the upstream games' own. A puzzle says what a move did, but not where its cursor is.
 - **Contrast over the wallpaper**: text on the see-through taskbar and status bar sits over an image, so its contrast cannot be computed from tokens. The more-contrast mode makes those bars solid. The default mode relies on the 70–88% surface tint.
 - **Other tracks' panels** (timeline, trust badges, lobbies, moderation) are covered only where they use the tokens and primitives.
