@@ -541,6 +541,12 @@ const sites = [
       "a file's history lists only the runs that wrote it"],
     ["  for (const p of paths) reads[p === '/' ? '/mnt' : `/mnt${p}`] = found(entries[p])", "  for (const p of paths) if (entries[p] !== null) reads[p === '/' ? '/mnt' : `/mnt${p}`] = found(entries[p])",
       'a path the run looked for and did not find is in its reads as null'],
+    ['        factId: tx.factId,\n        principal,\n        user,\n', '        factId: tx.opId,\n        principal,\n        user,\n',
+      'a run names the fact that ran it'],
+  ]],
+  ['tests/provenance.test.mjs', 'a file written by a command resolves to that command, its author and time, on every replica', 'packages/wasm-os/src/provenance.mjs', [
+    ["    factId: typeof row.factId === 'string' ? row.factId : null,", "    factId: typeof row.opId === 'string' ? row.opId : null,",
+      'Expected values to be strictly deep-equal'],
   ]],
   ['tests/os-upgrade.test.mjs', 'an OS bound with an old image is upgraded in place: old processes keep running, new spawns get the new jobs', 'packages/wasm-os/src/os.mjs', [
     ['derive: { ...tree.config?.derive, descriptors: [...granted, ...missing] } } })', 'derive: { ...tree.config?.derive, descriptors: missing } } })',
@@ -607,5 +613,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 227,
+  expected: 229,
 })

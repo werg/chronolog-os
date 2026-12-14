@@ -56,11 +56,16 @@ test('a file written by a command resolves to that command, its author and time,
   assert.match(row.opId, /^[0-9a-f]{64}$/u, 'the run keeps the id of its fact')
   assert.deepEqual(row.wrote, ['/shared', '/shared/notes.txt'])
   assert.deepEqual(await ada.query('os/dev', { query: 'result', opId: row.opId }), row, 'the fact id finds the same run')
+  // The run also names the signed fact that carried it, as history and a moment link name it
+  const runs = (await ada.history({ topics: ['os/dev'] })).commands
+    .filter(c => c.parts.some(p => p.topic === 'os/dev' && (p.command ?? p.input?.command) === 'run' && p.outcome === 'accepted'))
+  assert.equal(row.factId, runs[0].factId, 'a run names the fact that ran it')
+  assert.notEqual(row.factId, row.opId, "the fact's id is not the write's id")
 
   const expected = {
     path: '/shared/notes.txt', kind: 'file', version: 1, size: 6, opId: row.opId,
     author: keys.ada, atMs: row.timeMs, createdBy: keys.ada,
-    source: 'command', command: 'mkdir -p /mnt/shared && echo hello > /mnt/shared/notes.txt', cwd: null,
+    source: 'command', factId: row.factId, command: 'mkdir -p /mnt/shared && echo hello > /mnt/shared/notes.txt', cwd: null,
     user: 'ada', principal: row.principal, exitCode: 0, operationId: 'write-notes',
     reads: row.result.reads ?? null, readsOver: null,
   }
@@ -73,8 +78,8 @@ test('a file written by a command resolves to that command, its author and time,
   await ada.sync()
   const appended = await ada.query('os/dev', { query: 'result', operationId: 'append-notes' })
   const now = await pathProvenance(asks(ada), '/shared/notes.txt', OS)
-  assert.deepEqual([now.version, now.author, now.createdBy, now.user, now.command, now.cwd, now.atMs, now.opId],
-    [2, keys.bob, keys.ada, 'bob', 'echo more >> notes.txt', '/mnt/shared', appended.timeMs, appended.opId])
+  assert.deepEqual([now.version, now.author, now.createdBy, now.user, now.command, now.cwd, now.atMs, now.opId, now.factId],
+    [2, keys.bob, keys.ada, 'bob', 'echo more >> notes.txt', '/mnt/shared', appended.timeMs, appended.opId, appended.factId])
   // What Bob's run read: the file as it was before his append, by content, never by version or time
   const bobRead = appended.result.reads
   assert.ok(bobRead && typeof bobRead === 'object', 'a run keeps its drive read set')
@@ -85,9 +90,9 @@ test('a file written by a command resolves to that command, its author and time,
   assert.deepEqual((await pathProvenance(asks(ada), '/shared/notes.txt', OS)).reads, bobRead, "a file's provenance names what its command read")
   assert.ok(Object.keys(bobRead).every(path => path === '/mnt' || path.startsWith('/mnt/')), 'reads are named by their path in the OS')
   const history = await fileHistory(asks(ada), '/mnt/shared/notes.txt', OS)
-  assert.deepEqual(history.map(h => [h.user, h.command, h.operationId]), [
-    ['bob', 'echo more >> notes.txt', 'append-notes'],
-    ['ada', 'mkdir -p /mnt/shared && echo hello > /mnt/shared/notes.txt', 'write-notes'],
+  assert.deepEqual(history.map(h => [h.user, h.command, h.operationId, h.factId]), [
+    ['bob', 'echo more >> notes.txt', 'append-notes', appended.factId],
+    ['ada', 'mkdir -p /mnt/shared && echo hello > /mnt/shared/notes.txt', 'write-notes', row.factId],
   ])
 
   // A command that fails before writing changes no file's provenance.
@@ -104,7 +109,7 @@ test('a file written by a command resolves to that command, its author and time,
     input: { command: 'writeFile', arguments: { path: '/shared/direct.txt', text: 'saved\n' } } }] })).materialized()
   assert.equal(direct.outcome, 'accepted', direct.rejectionCode)
   const saved = await pathProvenance(asks(ada), '/shared/direct.txt', OS)
-  assert.deepEqual([saved.source, saved.command, saved.author, saved.version], ['direct', null, keys.ada, 1])
+  assert.deepEqual([saved.source, saved.command, saved.factId, saved.author, saved.version], ['direct', null, null, keys.ada, 1])
   assert.equal(await pathProvenance(asks(ada), '/shared/nothing-here.txt', OS), null)
   assert.equal(await pathProvenance(asks(ada), '/../escape', OS), null)
 
