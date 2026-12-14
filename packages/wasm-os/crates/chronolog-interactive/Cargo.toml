@@ -3,11 +3,7 @@ name = "chronolog-interactive"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Interactive Asyncify WASI apps (Game of Life canvas and the pi coding agent) for chronolog/proc-tree"
-
-[[bin]]
-name = "life-sim"
-path = "src/bin/life_sim.rs"
+description = "The pi coding agent, an interactive Asyncify WASI app for chronolog/proc-tree"
 
 [[bin]]
 name = "pi"

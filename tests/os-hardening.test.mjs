@@ -10,6 +10,7 @@ import { bindOsServices, bindOsVfs, claimOsAccount, createOs, runOnOs } from '..
 import { applyEnv, lockEnv } from '../packages/wasm-os/src/env.mjs'
 import { bindProcTree, createProcTreeDriver, deliverToProc, readInteractiveAppProgram, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createHash } from 'node:crypto'
+import { canvasFixtureProgram } from './canvas-fixture.mjs'
 import { quickSettlement } from './helpers.mjs'
 
 async function openSession(t, { topics = ['os/dev', 'vfs', 'db', 'source', 'procs'] } = {}) {
@@ -264,18 +265,21 @@ test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES'
 test('multi-program bindProcTree and reactive driver wake a sleeping daemon on a signed delivery', async t => {
   const { app } = await openSession(t, { topics: ['os/dev', 'vfs', 'procs'] })
   await createOs(app, { name: 'dev' })
-  const programs = ['life-sim', 'pi'].map(name => ({ name, compiledProgram: readInteractiveAppProgram(name), maxFuel: 2_000_000 }))
+  const programs = [
+    { name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 },
+    { name: 'pi', compiledProgram: readInteractiveAppProgram('pi'), maxFuel: 2_000_000 },
+  ]
   const bound = await bindProcTree(app, { programs })
   assert.equal(bound.descriptors.length, 2)
-  assert.ok(bound.programs['life-sim'].descriptorRef)
+  assert.ok(bound.programs.canvas.descriptorRef)
   assert.ok(bound.programs.pi.descriptorRef)
-  await spawnProc(app, { pid: 'life-1', descriptorRef: bound.programs['life-sim'].descriptorRef,
+  await spawnProc(app, { pid: 'daemon-1', descriptorRef: bound.programs.canvas.descriptorRef,
     halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 } })
-  const get = () => app.query('procs', { query: 'get', arguments: { pid: 'life-1' } })
+  const get = () => app.query('procs', { query: 'get', arguments: { pid: 'daemon-1' } })
   assert.equal((await get()).frame.step, 0)
   const driver = createProcTreeDriver(app, { attest: true })
   await driver.tick()
-  const cmd = `chronolog proc send life-1 '{"type":"step"}'`
+  const cmd = `chronolog proc send daemon-1 '{"type":"step"}'`
   const undeclared = await runOnOs(app, { name: 'dev', cmd, ephemeral: 'always' })
   assert.equal(undeclared.result.exitCode, 1)
   assert.match(undeclared.result.stderr, /declare procs/)
@@ -284,7 +288,7 @@ test('multi-program bindProcTree and reactive driver wake a sleeping daemon on a
   assert.equal(send.result?.exitCode, 0, send.code ?? send.result?.stderr)
   assert.equal((await get()).inbox[0].kind, 'message')
   await driver.tick()
-  assert.equal((await get()).frame.step, 1, 'signed message woke sleeping life-sim daemon and advanced generation')
+  assert.equal((await get()).frame.step, 1, 'signed message woke the sleeping daemon and advanced its step')
 })
 
 test('signed proc actions enforce writer and owner rules and ignore forged VFS bus entries', async t => {
@@ -292,10 +296,10 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
   const { app, host, genesis, creator } = fixture
   await createOs(app, { name: 'dev' })
   const bound = await bindProcTree(app, { allowPublicWrite: true, programs: [
-    { name: 'life-sim', compiledProgram: readInteractiveAppProgram('life-sim'), maxFuel: 2_000_000 },
+    { name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 },
   ] })
   for (const [pid, rule] of [['writer', 'writers'], ['private', 'owner'], ['open', 'anyone']]) {
-    await spawnProc(app, { pid, descriptorRef: bound.programs['life-sim'].descriptorRef,
+    await spawnProc(app, { pid, descriptorRef: bound.programs.canvas.descriptorRef,
       permissions: { compute: 'writers', deliver: rule, signal: rule },
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 } })
   }
@@ -351,7 +355,7 @@ test('applyFrom accepts live signed output but refuses a replay of an earlier st
     } }` },
   }, 'public')
   assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'source', module })).ok, true)
-  const bound = await bindProcTree(app, { compiledProgram: readInteractiveAppProgram('life-sim'), maxFuel: 2_000_000 })
+  const bound = await bindProcTree(app, { compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 })
   await spawnProc(app, { pid: 'receiver', descriptorRef: bound.descriptorRef })
   const apply = update('procs', 'applyFrom', { topic: 'source' })
   const batch = command => [update('source', command, {}), apply]

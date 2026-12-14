@@ -8,7 +8,7 @@ Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Tur
 |---|---|
 | `@chronolog/wasm-os` | Reducers, Node/browser host APIs, `chronolog` CLI, and `chronolog-shell.wasm` (about 1.4 MiB) |
 | `@chronolog/wasm-os-tools` | Optional `/pkg` starter tools (below) |
-| `@chronolog/wasm-os-apps` | Optional compiled continuation apps: life-sim (Game of Life) and pi (coding agent) |
+| `@chronolog/wasm-os-apps` | Optional compiled continuation app: pi (coding agent) |
 | `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` |
 
 Install only the companions you need. Existing `readStarterPackageBytes`,
