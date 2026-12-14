@@ -5,6 +5,9 @@ export const size = bytes => bytes < 1024 ? bytes + ' bytes' : bytes < 1024 * 10
 
 // What a running cell reported: pip's downloads, each one fetched by the owner's browser.
 export function progressText(progress) {
+  // What this device is downloading for the cell (the Python image on a cold start), in bytes.
+  if (typeof progress.download?.text === 'string') return progress.download.text
+  if (!progress.requests && !progress.failed.length && !progress.waiting) return ''
   const done = progress.wheels.length
   const so = done ? ' · ' + done + (done === 1 ? ' wheel' : ' wheels') + ', ' + size(progress.bytes) + ' so far' : progress.bytes ? ' · ' + size(progress.bytes) + ' so far' : ''
   if (progress.failed.length) return 'Could not fetch ' + progress.failed.at(-1).file + so

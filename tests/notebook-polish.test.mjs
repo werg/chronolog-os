@@ -361,3 +361,10 @@ function python() {
   for (const name of ['python3.13', 'python3']) if (spawnSync(name, ['-c', 'pass']).status === 0) return name
   return null
 }
+
+test('a cell shows what its device downloads, and nothing once there is nothing to show', () => {
+  const none = { requests: 0, wheels: [], bytes: 0, waiting: null, failed: [] }
+  assert.equal(progressText({ ...none, download: { received: 12e6, total: null, fraction: null, text: 'Downloading · 12 MB so far' } }),
+    'Downloading · 12 MB so far', 'the download shows while it runs')
+  assert.equal(progressText(none), '', 'a finished download leaves no note')
+})
