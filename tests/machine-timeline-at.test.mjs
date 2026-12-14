@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MIT
-// PENDING Chronolog U-TT (`readViewAt`, `branch({ at })`). Not in the verification inventory yet:
-// at the pin that ships U-TT, rename this file to tests/machine-timeline-at.test.mjs, register
-// 'machine-timeline-at' in the portable group, and drop the "predates U-TT" assertion from
-// tests/machine-timeline.test.mjs. Tests here:
+// Time travel on a real session (Chronolog U-TT: `readViewAt`, `branch({ at })`). Tests here:
 //   - a folder removed later is there at an earlier moment, and Restore brings it back from it
 //   - a fork from a moment is that moment's machine exactly, then goes its own way
 //   - a fresh replica reads the same moment the same (warm and cold reads agree)
@@ -38,6 +35,9 @@ test('a folder removed later is there at an earlier moment, and Restore brings i
   const past = await openPast(app, { factId: before.id })
   try {
     assert.equal(past.at.factId, before.id)
+    // Nothing here needed a step run again, and nothing is private
+    assert.deepEqual([past.at.pending, past.at.withheld], [[], []])
+    assert.ok(Number.isSafeInteger(past.cost.reused) && Number.isSafeInteger(past.cost.folded))
     assert.equal(await read(past, '/project/src/main.py'), 'print("hi")\n')
     assert.equal(new TextDecoder().decode(await past.readFile('/project/README.md')), '# Project\n')
     assert.equal(typeof past.submit, 'undefined', 'the past is read only')

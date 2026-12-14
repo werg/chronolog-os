@@ -2,7 +2,7 @@
 // The machine's timeline: its moments, a folder brought back from an earlier machine, and the
 // difference between two machines. The past here is a frozen local branch taken before the
 // change, a real read-only machine; tests/machine-timeline-at.u-tt.mjs reads the same past with
-// `readViewAt` once the pinned Chronolog has it (U-TT).
+// `readViewAt` (Chronolog U-TT; machine-timeline-at.test.mjs runs it on a real session).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -160,12 +160,29 @@ test('kept-both names go before the extension and a folder renames everything be
   assert.deepEqual(planRestore(past, now, '/pq').found, false)
 })
 
-test('looking at or forking from an earlier moment says plainly when this Chronolog cannot', async () => {
-  const { app } = await createOsTestSession()
-  assert.equal(typeof app.readViewAt, 'undefined', 'the pinned Chronolog predates U-TT: move the U-TT tests in when this fails')
+test('looking at or forking from an earlier moment says plainly when a session cannot', async () => {
+  // A session without Chronolog U-TT's readViewAt (the real one has it: machine-timeline-at.test.mjs)
+  const app = { branch: async () => { throw Error('forked the present') } }
   await assert.rejects(openPast(app, { factId: 'a'.repeat(64) }), { code: 'TIME_TRAVEL_UNAVAILABLE' })
   await assert.rejects(openPast(app, {}), { code: 'TIME_TRAVEL_UNKNOWN_FACT' })
   await assert.rejects(forkComputer(app, { at: { factId: 'a'.repeat(64) } }), { code: 'TIME_TRAVEL_UNAVAILABLE' })
+})
+
+test('a view of the past says what it could not show: steps it did not run, private domains, and whether the moment is final', async () => {
+  // The session's LogMomentView (Chronolog U-TT): `at` and `cost` as readViewAt gives them
+  let released = 0
+  const at = { factId: 'f'.repeat(64), authorTimeMs: 1234, final: false,
+    pending: [{ domain: 'os', factId: 'e'.repeat(64), reason: 'DERIVATION_AWAITING_ATTESTATION:d1' }],
+    withheld: [{ domain: 'notes', access: 'now' }] }
+  const app = { readViewAt: async target => ({ at, cost: { reused: 40, folded: 2 }, grants: {}, query: () => 'q', release: () => { released += 1 } }) }
+  const past = await openPast(app, { factId: at.factId })
+  assert.deepEqual({ ...past.at }, { factId: at.factId, atMs: 1234, final: false, pending: at.pending, withheld: at.withheld })
+  assert.deepEqual({ ...past.cost }, { reused: 40, folded: 2 })
+  // A view that names none of them shows none, never a guess
+  const plain = await openPast({ readViewAt: async () => ({ at: { factId: null, authorTimeMs: 5, final: true }, query: () => null }) }, { atMs: 5 })
+  assert.deepEqual([plain.at.pending, plain.at.withheld, plain.at.final, { ...plain.cost }], [[], [], true, { reused: 0, folded: 0 }])
+  await past.release(); await past.release()
+  assert.equal(released, 1)
 })
 
 test('two machines differ in files, processes and windows, and a machine does not differ from itself', async () => {
