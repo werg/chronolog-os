@@ -11,7 +11,7 @@ import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
-import { bindOsServices, claimOsAccount, createOs, isOsRunModifying, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { bindOsServices, bindOsServicesFromBytes, claimOsAccount, createOs, isOsRunModifying, runOnOs, upgradeOsServices } from '../packages/wasm-os/src/os.mjs'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS } from '../packages/wasm-os/src/accounts.mjs'
 import { quickSettlement } from './helpers.mjs'
 
@@ -163,7 +163,7 @@ test('only the requester executes an approved request, once, with the voted argv
 
 const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
 
-async function openRoom(t) {
+async function openRoom(t, { bindServices = admin => bindOsServices(admin, { name: 'dev', mail: null }) } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { settlement: quickSettlement(host), creator,
@@ -177,7 +177,7 @@ async function openRoom(t) {
   }
   const admin = await open(creator)
   await createOs(admin, { name: 'dev', sudoTopic: 'sudo' })
-  await bindOsServices(admin, { name: 'dev', mail: null })
+  await bindServices(admin)
   await claimOsAccount(admin, { name: 'dev', accountName: 'ann' })
   const peers = {}
   const keys = {}
@@ -280,6 +280,44 @@ test('where anyone may write, an anonymous guest cannot ask for root on any repl
     const requests = await replica.query('sudo', { query: 'recent', arguments: {} })
     assert.deepEqual(requests.map(r => [r.argv[0], r.requestedBy.identity]), [['member-root', 'member']])
   }
+})
+
+test('a log bound before the voter rule gets it from upgradeOsServices, keeping its requests; a writer cannot, and a current binding is left alone', async t => {
+  // The sudo program as it was before the rule: anyone with an account asks and votes
+  const read = file => readFileSync(resolve(src, file), 'utf8')
+  const before = read('os-services-topic.mjs')
+    .replace("  if (!mayVote(requestedBy, ctx)) return fail('sudo', 'voter_not_allowed')\n", '')
+    .replace("  if (!mayVote(voter, ctx)) return fail('sudo', 'voter_not_allowed')\n", '')
+  // Bound with the Desktop's rules already, which that program does not read
+  const rules = { name: 'dev', mail: null, voters: 'members', minQuorum: 2 }
+  const room = await openRoom(t, { bindServices: admin => bindOsServicesFromBytes(admin, { accountsTopic: 'os/dev', mail: null,
+    voters: rules.voters, minQuorum: rules.minQuorum,
+    servicesSource: before, accountsSource: read('accounts.mjs'), stagedTopicSource: read('staged-topic.mjs') }) })
+  const { admin, bob } = room
+  await admin.setGuestWrites({ who: 'anyone', topics: null })
+  const anon = await room.stranger()
+  await runOnOs(anon, { name: 'dev', cmd: 'whoami' })
+  const ask = (app, cmd) => settle(app, [update('sudo', 'request', { argv: [cmd], cwd: '/mnt', quorum: 1 })])
+  const asked = async replica => {
+    await replica.sync()
+    return (await replica.query('sudo', { query: 'recent', arguments: {} })).map(r => [r.argv[0], r.requestedBy.identity, r.status]).sort()
+  }
+  // The hole: an anonymous guest's request and ballot count
+  assert.equal(await ask(anon, 'before-fix'), 'accepted')
+  assert.deepEqual(await asked(admin), [['before-fix', 'anonymous', 'voting']])
+
+  await bob.sync()
+  await assert.rejects(upgradeOsServices(bob, rules), /OS_SERVICE_UPGRADE_REFUSED:sudo/, 'a writer cannot rebind the sudo vote')
+  assert.deepEqual(await upgradeOsServices(admin, rules), { upgraded: ['sudo'] }, 'an old sudo program is bound again')
+  assert.deepEqual(await upgradeOsServices(admin, rules), { upgraded: [] }, 'a current binding is bound again by nobody')
+  assert.deepEqual(await upgradeOsServices(admin, { ...rules, minQuorum: 3 }), { upgraded: ['sudo'] }, 'a changed rule alone binds again')
+
+  await anon.sync()
+  assert.equal(await ask(anon, 'after-fix'), 'sudo:voter_not_allowed', 'after the upgrade an anonymous guest cannot ask for root')
+  assert.equal(await ask(bob, 'member-asks'), 'accepted')
+  // The earlier request stays (history is not rewritten; an administrator can withdraw it)
+  const expected = [['before-fix', 'anonymous', 'voting'], ['member-asks', 'member', 'voting']]
+  for (const replica of [admin, anon, await room.trusting(), await room.stranger()]) assert.deepEqual(await asked(replica), expected)
 })
 
 test('a denied or expired request never runs as root, and shell votes are signed by the voter', async t => {
