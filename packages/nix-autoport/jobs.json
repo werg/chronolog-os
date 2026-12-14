@@ -9,6 +9,38 @@
       "file": "jobs/bison-bison.continuation.wasm",
       "source": "178efd79d0bdc35e064c0c0d0d02e9a731f18510b7ad07afe9b04d461ed03c4d"
     },
+    "ipython": {
+      "aliasOf": "python3",
+      "argv": [
+        "/pkg/python3/bin/python3.wasm",
+        "-m",
+        "chronolog_ipython"
+      ],
+      "requires": [
+        "python3",
+        "asttokens",
+        "decorator",
+        "executing",
+        "ipython",
+        "ipython-pygments-lexers",
+        "matplotlib-inline",
+        "prompt-toolkit",
+        "pure-eval",
+        "pygments",
+        "stack-data",
+        "traitlets",
+        "wcwidth"
+      ],
+      "env": {
+        "PYTHONHOME": "/pkg/python3",
+        "PYTHONPATH": "/pkg/python3/lib/python3.13",
+        "PYTHONUSERBASE": "/mnt/shared/.venv",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONHASHSEED": "0",
+        "PYTHONUTF8": "1"
+      },
+      "maxFuel": 32000000000
+    },
     "mpg123": {
       "file": "jobs/mpg123-mpg123.continuation.wasm",
       "source": "0f2d58c7c7fb18a6739da407fa6a5eab51a0b658aef88638d10188dca628f129"
@@ -16,6 +48,85 @@
     "nano": {
       "file": "jobs/nano-nano.continuation.wasm",
       "source": "6f3d05062ef5120560f1b85568d9ef11e8d80595099a1cbc462b5bc2ca310eba"
+    },
+    "pip": {
+      "aliasOf": "python3",
+      "argv": [
+        "/pkg/python3/bin/python3.wasm",
+        "-m",
+        "pip"
+      ],
+      "requires": [
+        "python3",
+        "pip"
+      ],
+      "env": {
+        "PYTHONHOME": "/pkg/python3",
+        "PYTHONPATH": "/pkg/python3/lib/python3.13",
+        "PYTHONUSERBASE": "/mnt/shared/.venv",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONHASHSEED": "0",
+        "PYTHONUTF8": "1"
+      },
+      "maxFuel": 32000000000
+    },
+    "pip3": {
+      "aliasOf": "python3",
+      "argv": [
+        "/pkg/python3/bin/python3.wasm",
+        "-m",
+        "pip"
+      ],
+      "requires": [
+        "python3",
+        "pip"
+      ],
+      "env": {
+        "PYTHONHOME": "/pkg/python3",
+        "PYTHONPATH": "/pkg/python3/lib/python3.13",
+        "PYTHONUSERBASE": "/mnt/shared/.venv",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONHASHSEED": "0",
+        "PYTHONUTF8": "1"
+      },
+      "maxFuel": 32000000000
+    },
+    "python": {
+      "aliasOf": "python3",
+      "argv": [
+        "/pkg/python3/bin/python3.wasm"
+      ],
+      "requires": [
+        "python3"
+      ],
+      "env": {
+        "PYTHONHOME": "/pkg/python3",
+        "PYTHONPATH": "/pkg/python3/lib/python3.13",
+        "PYTHONUSERBASE": "/mnt/shared/.venv",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONHASHSEED": "0",
+        "PYTHONUTF8": "1"
+      },
+      "maxFuel": 32000000000
+    },
+    "python3": {
+      "file": "jobs/cpython-python3.continuation.wasm",
+      "source": "738301021c2b846c11a5c55d07ae0645bef5c7d6e07f1d709e1ac6895cc5480a",
+      "argv": [
+        "/pkg/python3/bin/python3.wasm"
+      ],
+      "requires": [
+        "python3"
+      ],
+      "env": {
+        "PYTHONHOME": "/pkg/python3",
+        "PYTHONPATH": "/pkg/python3/lib/python3.13",
+        "PYTHONUSERBASE": "/mnt/shared/.venv",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONHASHSEED": "0",
+        "PYTHONUTF8": "1"
+      },
+      "maxFuel": 32000000000
     },
     "rnano": {
       "file": "jobs/nano-nano.continuation.wasm",
