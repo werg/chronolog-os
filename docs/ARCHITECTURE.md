@@ -50,7 +50,6 @@ contract:
 | `0x1000_1000` | VirtIO-MMIO `9p` | `9` | `1` | `9P2000.L`: the drive at `/mnt` and the `/chronolog` control files, served by the device host |
 | `0x1000_2000` | VirtIO-MMIO `rng` | `4` | `2` | Deterministic `vmgenid`-seeded SplitMix64 entropy |
 | `0x1000_4000` | `vmgenid` + RNG MMIO | — | `12` | 16-byte fork generation ID rotated on `fork()` |
-| `0x1000_5000` | Legacy 9P Mailbox | — | `11` | Direct deterministic request/response mailbox |
 | `0x1000_7000` | VirtIO-MMIO `vsock` | `19` | `5` | `AF_VSOCK` to `chronolog-execd`: the device host hands it the command |
 | `0x8000_0000` | Main RAM | — | — | Paged memory, a Merkle tree of pages in CAS |
 

@@ -4,7 +4,6 @@
 //! - PLIC (`0x0c00_0000`): deterministic priority/enable/claim/complete interrupt controller
 //! - NS16550A UART (`0x1000_0000`): deterministic console TX output + RX FIFO input
 //! - VMGENID + Deterministic RNG MMIO (`0x1000_4000`): 16-byte fork generation ID + deterministic SplitMix64 stream
-//! - VirtIO-9P Mailbox (`0x1000_2000`): deterministic request/response ring for `virtio-9p` host bridge
 
 use std::collections::VecDeque;
 
@@ -13,10 +12,8 @@ pub const CLINT_BASE: u64 = 0x0200_0000;
 pub const PLIC_BASE: u64 = 0x0c00_0000;
 pub const UART_BASE: u64 = 0x1000_0000;
 pub const VMGENID_BASE: u64 = 0x1000_4000;
-pub const VIRTIO_9P_BASE: u64 = 0x1000_5000;
 
 pub const IRQ_UART: u32 = 10;
-pub const IRQ_VIRTIO_9P: u32 = 11;
 pub const IRQ_VMGENID: u32 = 12;
 
 #[derive(Clone, Debug)]
@@ -305,62 +302,6 @@ impl VmGenIdAndRng {
             0x10 => self.fork_generation,
             0x18 => self.next_u64(),
             _ => 0,
-        }
-    }
-}
-
-/// Minimal deterministic VirtIO-9P mailbox (guest writes req_addr/req_len & rings doorbell;
-/// machine yields `StopReason::Virtio9pRequest` so the host `virtio-9p` bridge answers against `chronolog/vfs`!).
-#[derive(Clone, Debug)]
-pub struct Virtio9pMailbox {
-    pub req_addr: u64,
-    pub req_len: u32,
-    pub resp_addr: u64,
-    pub resp_len: u32,
-    pub status: u32,
-    pub pending_request: bool,
-}
-
-impl Virtio9pMailbox {
-    pub fn new() -> Self {
-        Self {
-            req_addr: 0,
-            req_len: 0,
-            resp_addr: 0,
-            resp_len: 0,
-            status: 0,
-            pending_request: false,
-        }
-    }
-
-    pub fn read_u64(&self, offset: u64) -> u64 {
-        match offset {
-            0x00 => 0x7472_6976, // VirtIO magic "virt"
-            0x04 => 2,           // Version 2
-            0x08 => 9,           // Device ID 9 (9P transport)
-            0x10 => self.req_addr,
-            0x18 => self.req_len as u64,
-            0x20 => self.resp_addr,
-            0x28 => self.resp_len as u64,
-            0x30 => self.status as u64,
-            _ => 0,
-        }
-    }
-
-    pub fn write_u64(&mut self, offset: u64, val: u64) {
-        match offset {
-            0x10 => self.req_addr = val,
-            0x18 => self.req_len = val as u32,
-            0x20 => self.resp_addr = val,
-            0x28 => self.resp_len = val as u32,
-            0x30 => {
-                // Writing 1 to doorbell submits a 9P2000.L request
-                if val == 1 {
-                    self.status = 1;
-                    self.pending_request = true;
-                }
-            }
-            _ => {}
         }
     }
 }

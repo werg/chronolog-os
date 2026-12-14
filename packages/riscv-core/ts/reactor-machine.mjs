@@ -6,7 +6,8 @@
 
 import { MerklePageFile } from '@chronolog/records'
 
-const STOP_KINDS = ['cycles', 'wfi', 'virtio9p', 'halted', 'fatal', 'virtioMmio9p', 'virtioMmioVsock', 'pageMissing', 'pageLost']
+// Tag 2 is reserved (`chronolog:machine@1` still names the retired 9P mailbox there); an unknown tag is fatal.
+const STOP_KINDS = ['cycles', 'wfi', null, 'halted', 'fatal', 'virtioMmio9p', 'virtioMmioVsock', 'pageMissing', 'pageLost']
 const TEXT_ENCODER = new TextEncoder()
 const TEXT_DECODER = new TextDecoder()
 /** `chronolog_pages_read`'s answer for a page the store does not hold yet: the machine stops (`pageMissing`). */
