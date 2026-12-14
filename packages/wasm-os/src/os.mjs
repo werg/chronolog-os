@@ -32,6 +32,7 @@ import {
   osTopicState,
   osVfsPolicy,
   runOnOs,
+  upgradeOsServicesFromBytes,
   bindInstalledOs,
   OS_SETTLEMENT_WINDOW_MS,
   OWNER_SETTLEMENT,
@@ -57,6 +58,7 @@ export {
   osTopicState,
   osVfsPolicy,
   runOnOs,
+  upgradeOsServicesFromBytes,
 }
 
 export { createDefaultJetRegistry } from './jets.mjs'
@@ -315,6 +317,15 @@ export async function upgradeOs(app, {
 export function jobDescriptors(config) {
   return [...new Set(Object.values(config?.jobs ?? {}).map(job => typeof job === 'string' ? job : job?.descriptor)
     .filter(ref => typeof ref === 'string'))].sort()
+}
+
+/** `upgradeOsServicesFromBytes` with the installed reducer sources: bring bound mail and sudo to them and to these rules. */
+export function upgradeOsServices(app, { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
+  return upgradeOsServicesFromBytes(app, { ...options, accountsTopic,
+    servicesSource: readFileSync(new URL('./os-services-topic.mjs', import.meta.url), 'utf8'),
+    accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
+    stagedTopicSource: readFileSync(new URL('./staged-topic.mjs', import.meta.url), 'utf8'),
+  })
 }
 
 /** Bind the signed mail ledger and sudo vote using the installed reducer sources. */

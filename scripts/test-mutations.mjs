@@ -308,6 +308,11 @@ const sites = [
     ["{ members: ['member'], 'signed-in'", "{ members: ['member', 'signed-in'], 'signed-in'", 'a members-only vote refuses a signed-in guest'],
   ]],
   [sudoTest, 'only the requester executes an approved request, once, with the voted argv, at the end of its root run', services, [
+  [sudoTest, 'a log bound before the voter rule gets it from upgradeOsServices, keeping its requests; a writer cannot, and a current binding is left alone', osBrowser, [
+    ['if (bound.module === module && bound.exportName', 'if (bound.exportName', 'an old sudo program is bound again'],
+    ['canonicalJson(bound.config ?? null) === canonicalJson(config)) continue', 'true) continue', 'a changed rule alone binds again'],
+    ['    if (bound.module === module && ', '    if (false && bound.module === module && ', 'a current binding is bound again by nobody'],
+  ]],
     ["row.user !== 'root'", 'false', 'the run must have been granted root'],
     ['tx.updateIndex !== updates.length - 1 || ', '', 'execute is the last update of the fact'],
   ]],
