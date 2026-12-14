@@ -20,12 +20,12 @@
 //! `spawn` that `<procs> applyFrom os/<name>` applies in the same fact. Keystrokes, resizes and
 //! signals then go to the process like any proc-tree process; it may be forked while it waits.
 //!
-//! An image command may have limits of its own (`config.programs[name]`, `{ descriptor, maxFuel,
-//! maxMemoryBytes }`, from the image's manifest: the C/C++ toolchain's 256 MiB and 20 G fuel). A
-//! `run` whose command line names one, as a word, runs with that descriptor (the same image with
-//! that memory) and at least that fuel ceiling; any other run keeps the OS's own.
+//! A run's fuel is the OS's ceiling (`config.maxFuel`, or the policy's) unless the run asks for
+//! less, and its memory the descriptor's. Within them each program has its package's own limits
+//! (`tool.limits`, pinned by the package ref), wherever it starts: the C/C++ toolchain's 256 MiB
+//! and 20 G fuel apply to `cc` run by the shell, by make or by pip alike.
 //!
-//! The image (this reducer, its descriptors, job builds and program limits) is the binding's, not
+//! The image (this reducer, its descriptor and job builds) is the binding's, not
 //! the state's: an upgrade binds the topic again (`upgradeOs` in os.mjs, the log's `bind` right),
 //! which keeps the state, so no command here changes what a run may derive.
 //!
@@ -64,7 +64,8 @@ export const OS_TOPIC_FORMAT = 'chronolog-os/v1'
 export const TOOL_CONTRACT_FORMAT = 'chronolog-tool/v1'
 export { FIRST_UID, RESULTS_KEPT } from './accounts.mjs'
 
-const DEFAULT_MAX_FUEL = 500_000_000
+// The OS's caps (os-browser.mjs): a run may use this much fuel unless the OS's settings say less.
+const DEFAULT_MAX_FUEL = 40_000_000_000
 const WRITE_TOPIC_RE = /^(?:db|source|mail|sudo|procs)(\/[A-Za-z0-9_.-]+)?$/u
 const CUSTOM_WRITE_TOPIC_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}(?:\/[A-Za-z0-9_.-]{1,64})*$/u
 const FORBIDDEN_WRITE_TOPIC = t => t === 'vfs' || t === 'effects' || t.startsWith('os/') || t.startsWith('vm/')
@@ -367,33 +368,11 @@ function execCommand(state, input, tx, ctx) {
   }
 }
 
-// The image program with the largest limits that the command line names as a word (`cc` in
-// `cd /mnt && cc -O2 a.c`, or `/pkg/cc`), unless an installed package of that name replaces it.
-// A word that only looks like one (`echo cc`) gets the limits too: they are a ceiling, and the
-// run is metered the same.
-export function programOf(state, config, command) {
-  const programs = isObject(config?.programs) ? config.programs : null
-  if (programs === null) return null
-  const text = command.argv !== undefined ? command.argv.join(' ') : command.cmd
-  let best = null
-  for (const word of String(text).split(/[\s;&|()<>`$"'{}=]+/u)) {
-    const name = word.startsWith('/pkg/') ? word.slice(5) : word
-    if (!isMount(name) || !Object.hasOwn(programs, name) || Object.hasOwn(state.packages ?? {}, name)) continue
-    const p = programs[name]
-    if (!isObject(p) || typeof p.descriptor !== 'string' || !CAS_REF_RE.test(p.descriptor) ||
-        !Number.isSafeInteger(p.maxFuel) || !Number.isSafeInteger(p.maxMemoryBytes)) continue
-    if (best === null || p.maxMemoryBytes > best.maxMemoryBytes || (p.maxMemoryBytes === best.maxMemoryBytes && p.maxFuel > best.maxFuel)) best = p
-  }
-  return best
-}
-
 function runCommand(state, input, tx, ctx) {
-  const base = descriptorOf(ctx)
-  if (base === null) return { ok: false, code: 'os:no_descriptor' }
+  const fn = descriptorOf(ctx)
+  if (fn === null) return { ok: false, code: 'os:no_descriptor' }
   const command = commandOf(input.command)
   if (command === null) return { ok: false, code: 'os:invalid_command' }
-  const program = programOf(state, ctx.config, command)
-  const fn = program?.descriptor ?? base
   const allowCustomWrites = Array.isArray(state.policy?.writes)
   const writes = writesOf(input.writes, allowCustomWrites ? customWriteTopic : standardWriteTopic)
   if (writes === null) return { ok: false, code: 'os:invalid_writes' }
@@ -422,7 +401,7 @@ function runCommand(state, input, tx, ctx) {
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
   const env = commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure: pureMode })
   const args = command.argv !== undefined ? command.argv : ['sh', '-c', command.cmd]
-  const ceiling = Math.max(fuelCeiling(state, ctx), program?.maxFuel ?? 0)
+  const ceiling = fuelCeiling(state, ctx)
   const maxFuel = Number.isSafeInteger(input.maxFuel) && input.maxFuel > 0 ? Math.min(input.maxFuel, ceiling) : ceiling
 
   const out = derive({
