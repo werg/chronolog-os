@@ -1,0 +1,12 @@
+{
+  "name": "chronolog-desktop-excalidraw",
+  "private": true,
+  "license": "MIT",
+  "description": "Pinned inputs for the offline Excalidraw Desktop document",
+  "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "esbuild": "0.28.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

@@ -75,6 +75,12 @@ An observer chooses which facts matter. The puzzle adapter uses the engine's sav
 
 The desktop runs one automatic verifier per window with a backlog of three. It keeps the live frame usable. Automatic execution is confined to supported puzzle interpreters. Project edits use an exact digest after reconstruction, with a 2 MiB limit on the diff inputs and a 2 KiB command limit. Larger projects retain checkpoints. No background replay of arbitrary shell commands, network actions or external file writes is performed.
 
+### Excalidraw
+
+Open **Excalidraw** from the Apps drawer. In a shared page it opens a shared window with a small architecture diagram. Draw as usual. Each settled edit becomes a checkpoint named after the change, such as *Added rectangle 'Cache'* or *Moved diamond 'Database'*. Use the history bar to rewind and **Fork** to continue from an earlier drawing in a separate window. The window runs offline: no collaboration server, library downloads, embeds or AI features. English is the only interface language. **Licenses and source** in the main menu downloads the notices for Excalidraw, React, the other bundled packages and the fonts.
+
+When two people edit at once, the later write merges by element id. New shapes, deletions and edits to different shapes combine. Edits to different properties of one shape combine too. Two changes to the same property of one shape, or an edit to a shape the other person deleted, keep the later edit in **Recent** for review. **Undo my edit** removes only your change.
+
 ### NetHack
 
 NetHack runs NetHackWeb and the upstream NetHack 5.0 Wasm engine. In a shared window, finish character creation and dismiss the welcome text. After a short pause at the dungeon prompt, Desktop shares the first turn. Another browser opening NetHack joins that window. Take turns and wait for the other screen to catch up. A menu or unfinished prompt can delay sharing. **Save** still works at a command prompt.
@@ -117,6 +123,7 @@ node scripts/desktop-apps/embed-nethack.mjs artifacts/desktop/nethack ../tendril
 node scripts/desktop-apps/doom-data.mjs
 node scripts/desktop-apps/doom-engine-build.mjs artifacts/desktop/doom-engine ../tendriller/docs/tutorial/templates/desktop
 node scripts/desktop-apps/doom-engine-verify.mjs
+node scripts/desktop-apps/excalidraw.mjs ../tendriller
 ```
 
 Check the published part counts in `gui-catalog.mjs` after rebuilding. A changed build digest requires the matching application version for old saves. Review the upstream source, licenses and redistribution requirements before publication. Keep the staging tree in `artifacts/desktop` out of commits.
@@ -126,6 +133,7 @@ Check the published part counts in `gui-catalog.mjs` after rebuilding. A changed
 | Freedoom co-op | Doomgeneric in a Wasm worker, independent views and a 35 Hz shared clock |
 | Puzzles | Forty upstream C games compiled with Emscripten |
 | NetHack | NetHackWeb and the upstream NetHack 5.0 Wasm engine |
+| Excalidraw | `@excalidraw/excalidraw` 0.18.1 with React 19, bundled with its fonts from the lockfile in `scripts/desktop-apps/excalidraw` |
 
 ## Boundaries and history
 
@@ -137,6 +145,7 @@ Chronolog process windows have retained step history and checkpoint forks. GUI a
 | --- | --- | --- |
 | Fifteen and the 40-game collection | Accepted actions at the common C frontend, after control returns to JavaScript | Linear memory, typed mutable Wasm globals, drawing surfaces, timers and UI controls |
 | NetHack | Shared windows save after idle input at a dungeon prompt. Use Save in a private window. | Native dungeon save and settings. The engine reopens the save to continue. Its normal save semantics apply. |
+| Excalidraw | A settled scene: no pointer down and two equal readings of the canonical scene | Elements, referenced image files and the canvas background. Selection, zoom, scroll and open menus stay in each window. |
 
 For the Wasm path, `puzzle-wasm.mjs` exports numeric mutable globals at build time and copies the heap and global values at a safe point. It assumes a fixed function table, an idle stack and a host adapter that can restore every relevant resource. All puzzle titles share one adapter. Arbitrary browser windows with live workers, network requests or GPU objects need separate support.
 
@@ -147,6 +156,8 @@ The Desktop owns the timeline. Each document sends a private MessagePort with a 
 For shared GUI edits, Desktop saves an independent copy in this browser before submitting the guarded shared write. A settled acceptance clears the recovery copy. A refusal, interrupted connection or pending receipt keeps it in the **Recent** list of the Apps drawer. **Open recovered copy** opens the exact saved state in a focused private window. If this browser cannot save the recovery, Desktop keeps the edited window open and shows the storage error.
 
 The generic reconciler in the Tendriller kit combines disjoint changes. For a PNG image on a single frame with unchanged dimensions it compares whole RGBA pixels and can combine disjoint strokes or identical changes. It combines disjoint text changes and merges independent JSON project fields. Structural changes such as reordered layers or files with unstable paths require a separate copy. The recovered copy retains its exact original state.
+
+A document built with a format lens (`format-lens.mjs` in the kit) names its keyed collections inside the checkpoint, for example Excalidraw's elements by `id`, ordered by their fractional `index` and stamped by `version`. The reconciler merges such a document item by item: additions and deletions on one side apply, edits to different fields of one item combine, set fields such as `boundElements` merge as sets, and two inserts at the same place get fresh order keys. Two edits that touch different items commute without running either. For shared items both orders are applied to the data and compared. A different result, or an edit to a deleted item, is a conflict and follows the recovery path above. The merged checkpoint is reopened in a hidden copy of the app and must save back unchanged before it is shared.
 
 **Merge into shared** in the recovery drawer can reconcile a saved branch after reopening. It uses the original checkpoint as the common ancestor and submits against the current shared head. Overlapping edits, a different build, an unavailable ancestor or incompatible document structure leave both versions intact. **Undo my edit** submits a compensating change for the latest eligible edit accepted from the current tab. If a newer edit changed the same values, the undo is refused. These checks cover saved document state and cannot infer dependencies such as the region a flood fill read.
 

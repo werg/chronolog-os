@@ -1,0 +1,70 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
+import {
+  excalidrawPage, fontNotice, inlineFonts, packDocument, packageNotice,
+} from '../scripts/desktop-apps/excalidraw.mjs'
+import { seedScene } from '../scripts/desktop-apps/excalidraw-seed.mjs'
+
+// Shaped like Excalidraw 0.18.1's dist/prod chunk that declares font faces.
+const chunk = 'var a="./fonts/Excalifont/Excalifont-Regular-349fac6ca4700ffec595a7150a0d1e1d.woff2";' +
+  'var b="./fonts/Xiaolai/Xiaolai-Regular-0a1b.woff2",c=`./fonts/Virgil/Virgil-Regular.woff2`;'
+
+test('Excalidraw fonts become data URIs and the CJK fallback makes no request', () => {
+  const reads = []
+  const { js, families } = inlineFonts(chunk, file => { reads.push(file); return Buffer.from('wOF2' + file) })
+  assert.deepEqual(families, ['Excalifont', 'Virgil', 'Xiaolai'])
+  assert.deepEqual(reads, ['Excalifont/Excalifont-Regular-349fac6ca4700ffec595a7150a0d1e1d.woff2', 'Virgil/Virgil-Regular.woff2'])
+  assert.ok(!js.includes('./fonts/'))
+  assert.match(js, /var b="data:font\/woff2;base64,"/)
+  assert.ok(js.includes('`data:font/woff2;base64,' + Buffer.from('wOF2Virgil/Virgil-Regular.woff2').toString('base64') + '`'))
+  assert.throws(() => inlineFonts(chunk, () => null), /Missing Excalidraw font Excalifont/)
+})
+
+test('the page is offline: no network origin, bridge first, licenses inside', () => {
+  const page = excalidrawPage({ script: 'console.log("</script>")', css: '.x{color:red}</style>', notices: 'MIT <b>' })
+  const policy = page.match(/Content-Security-Policy" content="([^"]+)"/)[1]
+  assert.match(policy, /^default-src 'none';/)
+  assert.doesNotMatch(policy, /https?:|\*|'self'/)
+  assert.match(policy, /connect-src data: blob:;/)
+  assert.ok(page.indexOf('chronolog-desktop/1') < page.indexOf('data:text/javascript;base64,'), 'bridge runs before the app')
+  assert.ok(page.includes('MIT &lt;b&gt;'))
+  assert.ok(page.includes('<\\/style>') && !page.includes('</style></style>'))
+  assert.throws(() => excalidrawPage({ script: 'x="./fonts/Nunito/a.woff2"', css: '', notices: '' }), /network path/)
+})
+
+test('a large page splits into parts that reassemble to the checked digest', () => {
+  const page = Array.from({ length: 4000 }, (_, i) => createHash('sha256').update(String(i)).digest('hex')).join('\n')
+  const whole = packDocument(page)
+  assert.deepEqual(whole.parts, [])
+  assert.equal(whole.manifest.digest, createHash('sha256').update(page).digest('hex'))
+  const split = packDocument(page, 50_000)
+  assert.equal(split.manifest.parts, split.parts.length)
+  assert.ok(split.parts.length > 1 && split.parts.every(part => part.length <= 50_000))
+  assert.equal(split.manifest.data, undefined)
+  const html = gunzipSync(Buffer.from(split.parts.join(''), 'base64')).toString()
+  assert.equal(createHash('sha256').update(html).digest('hex'), split.manifest.digest)
+})
+
+test('every bundled package ships a license text', () => {
+  assert.match(packageNotice({ name: 'react', version: '19.3.1', license: 'MIT' }, [{ name: 'LICENSE', text: 'MIT License\n\nCopyright (c) Meta' }]),
+    /^react 19\.3\.1\nMIT License\n\nCopyright \(c\) Meta/)
+  assert.match(packageNotice({ name: '@excalidraw/excalidraw', version: '0.18.1', license: 'MIT' }, []),
+    /Copyright \(c\) 2020 Excalidraw\n\nPermission is hereby granted/)
+  assert.match(packageNotice({ name: 'clsx', version: '1.1.1', license: 'ISC', author: { name: 'Luke Edwards' } }, []),
+    /ISC License\n\nCopyright \(c\) Luke Edwards/)
+  assert.throws(() => packageNotice({ name: 'x', version: '1.0.0', license: 'GPL-3.0' }, []), /No license text for x/)
+  const fonts = fontNotice(['Excalifont', 'Xiaolai'], 'SIL OPEN FONT LICENSE Version 1.1')
+  assert.match(fonts, /Excalifont, Excalidraw \(SIL OFL 1\.1\)/)
+  assert.doesNotMatch(fonts, /- Xiaolai/)
+  assert.throws(() => fontNotice(['Mystery'], ''), /Unreviewed Excalidraw font/)
+})
+
+test('the opening scene uses unique ids and binds arrows to its shapes', () => {
+  const ids = seedScene.map(element => element.id)
+  assert.equal(new Set(ids).size, ids.length)
+  for (const arrow of seedScene.filter(element => element.type === 'arrow')) {
+    assert.ok(ids.includes(arrow.start.id) && ids.includes(arrow.end.id), arrow.id)
+  }
+})
