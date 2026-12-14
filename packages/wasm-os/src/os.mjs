@@ -191,7 +191,8 @@ export async function createOs(app, {
   const host = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, programLimits })
   const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
   const config = osTopicConfig(host.descriptor, { programs: host.programs, owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
-  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy, config: withImage(config, host) })
+  const image = osImageDigest({ packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, programLimits, jobs })
+  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy, config: { ...config, image } })
 }
 
 // The parts of an OS binding that come from its image (the reducer, its descriptors, the job builds
@@ -200,31 +201,49 @@ export async function createOs(app, {
 const IMAGE_KEYS = Object.freeze(['derive', 'programs', 'jobs', 'image'])
 const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
-const sameJson = (a, b) => canonical(a ?? null) === canonical(b ?? null)
 
-/**
- * `config` with `image`: the SHA-256 of what the image decides (the reducer package, its imports
- * and the image keys), so a page can tell whether its OS runs the image it ships.
- */
-function withImage(config, { module, imports }) {
-  const parts = Object.fromEntries(IMAGE_KEYS.filter(k => k !== 'image' && Object.hasOwn(config, k)).map(k => [k, config[k]]))
-  const image = createHash('sha256').update(canonical({ module, imports, ...parts })).digest('hex')
-  return { ...config, image }
-}
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+// The OS sources that turn an image into packages, descriptors and a reducer.
+const IMAGE_SOURCES = Object.freeze(['os.mjs', 'os-browser.mjs', 'os-topic.mjs', 'accounts.mjs', 'preinstalled.mjs',
+  'clang-image.mjs', 'jobs.mjs', 'wasi-package.mjs'])
+let kernelVersion
+const chronologVersion = () => kernelVersion ??= JSON.parse(readFileSync(resolve(dirname(fileURLToPath(
+  import.meta.resolve('@chronolog/peer-session/kernel'))), 'package.json'), 'utf8')).version
 
-// The image `createOs` options give: the host (reducer, shell, descriptors) and the image keys.
-async function shippedImage(cas, { packages, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes, programLimits, jobs = {} }) {
-  const host = await installOsHost(cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, programLimits })
-  const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
-  return { host, image: withImage(osTopicConfig(host.descriptor, { programs: host.programs, jobs: allJobs, maxFuel }), host) }
+// The image's indexes as they are on disk. Each names its files by SHA-256 (a job build by its
+// sidecar's moduleHash), so they stand for the bytes without reading them.
+function imageIndexes() {
+  const read = name => {
+    const path = resolve(PREINSTALLED_DIR, name)
+    return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
+  }
+  const jobs = read('jobs.json')
+  const builds = Object.values(jobs?.programs ?? {}).map(entry => entry?.file).filter(file => typeof file === 'string')
+  return {
+    preinstalled: read('preinstalled.json'), python: read('python.json'), clang: read('clang.json'), jobs,
+    builds: Object.fromEntries([...new Set(builds)].sort().map(file => [file, read(file.replace(/\.wasm$/u, '.json'))])),
+  }
 }
 
 /**
  * The `image` digest (`{ query: 'image' }` on `os/<name>`) of an OS that `createOs` or `upgradeOs`
- * binds with these options, stored in `cas`: a page ships it to tell whether its log's OS is current.
+ * binds with these options: the SHA-256 of what decides its packages, descriptors and reducer (the
+ * image's indexes, the shell, the OS sources, the Chronolog version and the options). It reads the
+ * indexes and hashes the 1 MB shell, never the image's files, so a page ships it and an owner's
+ * device checks it on every open. Equal options on equal files give equal digests everywhere.
  */
-export async function osImageDigest(cas, options = {}) {
-  return (await shippedImage(cas, options)).image.image
+export function osImageDigest({ packages, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes, programLimits, jobs = {} } = {}) {
+  return sha256(canonical({
+    format: 'chronolog-os-image/v1',
+    chronolog: chronologVersion(),
+    sources: Object.fromEntries(IMAGE_SOURCES.map(file => [file, sha256(readFileSync(resolve(import.meta.dirname, file)))])),
+    shell: sha256(shellWasmBytes ?? readFileSync(SHELL_WASM_PATH)),
+    image: packages === undefined ? imageIndexes() : null,
+    packages: packages ?? null,
+    programLimits: programLimits ?? (packages === undefined ? preinstalledLimits() : {}),
+    jobs,
+    exceptions: exceptions ?? null, maxFuel: maxFuel ?? null, maxMemoryBytes: maxMemoryBytes ?? null,
+  }))
 }
 
 /**
@@ -253,12 +272,8 @@ export async function upgradeOs(app, {
   const bindings = () => app.session.authority?.latest().registers.bindings
   const bound = bindings()?.get(topic)
   if (!bound) throw new Error(`OS_NOT_BOUND:${topic}`)
-  const { host, image: fresh } = await shippedImage(app.cas, { packages, shellWasmBytes, exceptions,
-    maxFuel: bound.config?.maxFuel, maxMemoryBytes, programLimits, jobs })
-  const config = Object.fromEntries(Object.entries({
-    ...Object.fromEntries(Object.entries(bound.config ?? {}).filter(([k]) => !IMAGE_KEYS.includes(k))),
-    ...Object.fromEntries(Object.entries(fresh).filter(([k]) => IMAGE_KEYS.includes(k))),
-  }).sort(([a], [b]) => a < b ? -1 : 1))
+  const maxFuel = bound.config?.maxFuel
+  const image = osImageDigest({ packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, programLimits, jobs })
   const rebind = async (target, binding, next) => {
     const done = await app.session.bindTopic({ domain: binding.domain ?? domain, topic: target, module: next.module,
       exportName: binding.exportName ?? 'default', imports: next.imports, builtins: binding.builtins ?? {},
@@ -266,7 +281,17 @@ export async function upgradeOs(app, {
     if (!done.ok) throw new Error(`OS_UPGRADE_REFUSED:${target}:${done.code ?? 'refused'}`)
   }
   let upgraded = false
-  if (bound.module !== host.module || !sameJson(bound.imports, host.imports) || !sameJson(bound.config, config)) {
+  let config = bound.config ?? {}
+  // Only a different image is stored and bound: the current one costs no more than its digest.
+  if (bound.config?.image !== image) {
+    const host = await installOsHost(app.cas, { packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, programLimits })
+    const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
+    const fresh = osTopicConfig(host.descriptor, { programs: host.programs, jobs: allJobs, maxFuel })
+    config = Object.fromEntries(Object.entries({
+      ...Object.fromEntries(Object.entries(bound.config ?? {}).filter(([k]) => !IMAGE_KEYS.includes(k))),
+      ...Object.fromEntries(Object.entries(fresh).filter(([k]) => IMAGE_KEYS.includes(k))),
+      image,
+    }).sort(([a], [b]) => a < b ? -1 : 1))
     await rebind(topic, bound, { module: host.module, imports: host.imports, config })
     upgraded = true
   }
@@ -283,7 +308,7 @@ export async function upgradeOs(app, {
     }
   }
   if (upgraded) await app.sync()
-  return { upgraded, topic, descriptor: host.descriptor, image: config.image }
+  return { upgraded, topic, image }
 }
 
 /** The descriptors a process tree must list to run an OS's jobs (its binding config's `jobs`). */

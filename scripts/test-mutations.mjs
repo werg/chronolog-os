@@ -421,7 +421,7 @@ const sites = [
   ['tests/os-upgrade.test.mjs', 'an OS bound with an old image is upgraded in place: old processes keep running, new spawns get the new jobs', 'packages/wasm-os/src/os.mjs', [
     ['derive: { ...tree.config?.derive, descriptors: [...granted, ...missing] } } })', 'derive: { ...tree.config?.derive, descriptors: missing } } })',
       'the process tree keeps the old job build'],
-    ['  if (bound.module !== host.module || !sameJson(bound.imports, host.imports) || !sameJson(bound.config, config)) {', '  if (true) {',
+    ['  if (bound.config?.image !== image) {', '  if (true) {',
       'an OS already on the image is not bound again'],
   ]],
 ]
