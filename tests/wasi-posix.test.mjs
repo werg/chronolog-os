@@ -58,6 +58,8 @@ const expected = {
   big: 'last line 19999\nlines=20000 status=0\n',
   popen: 'popen r: from-shell\npclose r: WEXITSTATUS=3\nWRITTEN THROUGH POPEN\npclose w: WEXITSTATUS=0\n',
   system: 'via system\nsystem: WIFEXITED=1 WEXITSTATUS=5\nsystem(NULL)=1\n',
+  // pipe2(O_CLOEXEC) ends stay out of a child; closing a descriptor the child lacks succeeds.
+  cloexec: 'FD_CLOEXEC: 1 1, 0 0\nfd 5 closed\nfd 7 open\nfd 7 open\ncloses: rc=0 exit=0\n',
   signals: 'handler saw 10\nblocked: got=0 pending=1\nunblocked: got=10\nwrite to closed pipe: -1 EPIPE, SIGPIPE handler=13\n',
 }
 

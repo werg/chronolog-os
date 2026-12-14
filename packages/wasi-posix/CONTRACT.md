@@ -82,7 +82,10 @@ the parent's descriptor table. That makes the following exact, not approximate:
   as exec would. The new image has the child's PID, not the caller's. A failed exec returns -1.
 - `posix_spawn_file_actions_addopen` opens the file in the parent and moves it into the child's
   slot; `addchdir_np` sets the child's starting directory. Close-on-exec descriptors
-  (`FD_CLOEXEC`, `F_DUPFD_CLOEXEC`) are closed in the child. Spawn attributes that need sessions,
+  (`FD_CLOEXEC`, `F_DUPFD_CLOEXEC`, `pipe2` and `dup3` with `O_CLOEXEC`) are closed in the child.
+  `O_CLOEXEC` is a flag of its own here (wasi-libc's is 0); `open` ignores it. A close action for a
+  descriptor the child does not have (never open, or closed by an earlier action) succeeds, as in
+  glibc and musl. Spawn attributes that need sessions,
   process groups, schedulers or a non-empty signal mask are `ENOTSUP`; children start with default
   dispositions.
 - `fork` and `vfork` are not provided: a forked child would have to run concurrently with its

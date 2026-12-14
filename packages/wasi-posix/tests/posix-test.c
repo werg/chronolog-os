@@ -145,6 +145,34 @@ int main(int argc, char **argv) {
     check(run(fdk, NULL, &status) == 0 && run(fdd, NULL, &status) == 0, "spawn fd");
     return 0;
   }
+  if (!strcmp(c, "cloexec")) {
+    /* pipe2(O_CLOEXEC) ends do not reach a child; pipe2(0) ends do. */
+    int status, ce[2], plain[2];
+    check(pipe2(ce, O_CLOEXEC) == 0 && pipe2(plain, 0) == 0, "pipe2");
+    printf("FD_CLOEXEC: %d %d, %d %d\n", fcntl(ce[0], F_GETFD), fcntl(ce[1], F_GETFD),
+           fcntl(plain[0], F_GETFD), fcntl(plain[1], F_GETFD));
+    char b1[8], b2[8];
+    snprintf(b1, sizeof b1, "%d", ce[1]);
+    snprintf(b2, sizeof b2, "%d", plain[1]);
+    char *fd1[] = {"child", "fd", b1, NULL}, *fd2[] = {"child", "fd", b2, NULL};
+    fflush(stdout);
+    check(run(fd1, NULL, &status) == 0 && run(fd2, NULL, &status) == 0, "spawn fd");
+    /* Closing what the child never gets, or closing twice, succeeds as with glibc and musl: a
+     * close-on-exec descriptor the caller also closes, a descriptor closed by an earlier action,
+     * and one that is not open at all. */
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addclose(&fa, ce[0]);
+    posix_spawn_file_actions_addclose(&fa, plain[0]);
+    posix_spawn_file_actions_addclose(&fa, plain[0]);
+    posix_spawn_file_actions_addclose(&fa, 200);
+    char *fd3[] = {"child", "fd", b2, NULL};
+    fflush(stdout);
+    int rc = run(fd3, &fa, &status);
+    posix_spawn_file_actions_destroy(&fa);
+    printf("closes: rc=%d exit=%d\n", rc, rc ? -1 : WEXITSTATUS(status));
+    return 0;
+  }
   if (!strcmp(c, "big")) {
     FILE *p = popen("child big", "r");
     check(p != NULL, "popen");

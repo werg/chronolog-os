@@ -127,6 +127,25 @@ static int is_preopen(int fd) {
   return __wasi_fd_prestat_get(fd, &pre) == 0;
 }
 
+static int is_open(int fd) {
+  __wasi_fdstat_t st;
+  return __wasi_fd_fdstat_get(fd, &st) != __WASI_ERRNO_BADF;
+}
+
+/* What the child's descriptor table will hold at `fd`, as the actions so far leave it. */
+enum { FD_UNKNOWN, FD_OPEN, FD_CLOSED };
+#define TRACKED_FDS 1024
+
+static int child_open(unsigned char *state, int fd) {
+  if (fd < 0 || fd >= TRACKED_FDS) return 1;
+  if (state[fd] == FD_UNKNOWN) state[fd] = is_open(fd) ? FD_OPEN : FD_CLOSED;
+  return state[fd] == FD_OPEN;
+}
+
+static void child_set(unsigned char *state, int fd, int open) {
+  if (fd >= 0 && fd < TRACKED_FDS) state[fd] = open ? FD_OPEN : FD_CLOSED;
+}
+
 static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_file_actions_t *fa,
                  const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[]) {
   char path[70];
@@ -144,6 +163,10 @@ static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_fil
   struct buffer args = {0}, env = {0};
   struct chronolog_action *actions = NULL;
   int count = 0, opened[64], open_count = 0;
+  /* As in glibc and musl, closing a descriptor the child does not have (never open, or closed by
+   * an earlier action) is no error: such a close is left out of the actions the host runs. */
+  static unsigned char state[TRACKED_FDS];
+  memset(state, FD_UNKNOWN, sizeof state);
   char cwd[PATH_MAX], dir[PATH_MAX];
   rc = 0;
   if (!getcwd(cwd, sizeof cwd)) { rc = errno; goto done; }
@@ -159,8 +182,14 @@ static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_fil
   strcpy(dir, cwd);
   for (int i = 0; fa && i < fa->__count; i++) {
     const struct __chronolog_spawn_action *a = &fa->__actions[i];
-    if (a->kind == FA_CLOSE) actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CLOSE, a->fd, 0};
-    else if (a->kind == FA_DUP2) actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_DUP2, a->fd, a->newfd};
+    if (a->kind == FA_CLOSE) {
+      if (!child_open(state, a->fd)) continue;
+      actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CLOSE, a->fd, 0};
+      child_set(state, a->fd, 0);
+    } else if (a->kind == FA_DUP2) {
+      actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_DUP2, a->fd, a->newfd};
+      child_set(state, a->newfd, 1);
+    }
     else if (a->kind == FA_CHDIR) {
       char next[PATH_MAX];
       if ((rc = resolve(dir, a->path, next, sizeof next))) goto done;
@@ -176,12 +205,15 @@ static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_fil
       if (fd != a->fd) {
         actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_DUP2, fd, a->fd};
         actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CLOSE, fd, 0};
+        child_set(state, fd, 0);
       }
+      child_set(state, a->fd, 1);
     }
   }
-  /* Close-on-exec descriptors do not reach the child. Preopened directories always do. */
-  for (int fd = 3; fd < 1024 && count < capacity - 2; fd++) {
-    if (!__chronolog_cloexec_get(fd) || is_preopen(fd)) continue;
+  /* Close-on-exec descriptors do not reach the child, unless an action already closed them.
+   * Preopened directories always do. */
+  for (int fd = 3; fd < TRACKED_FDS && count < capacity - 2; fd++) {
+    if (!__chronolog_cloexec_get(fd) || state[fd] == FD_CLOSED || is_preopen(fd)) continue;
     int target = 0;
     for (int i = 0; i < count; i++) if (actions[i].op == CHRONOLOG_ACTION_DUP2 && actions[i].b == fd) target = 1;
     if (!target) actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CLOSE, fd, 0};
