@@ -6,15 +6,18 @@
 //!   const r = await runOnMachine(app, { name: 'build', cmd: 'make test' })   // { operationId, result }
 //!
 //! Linux runs only in these derivations: the image itself is made by one (`boot`), from the kernel
-//! and initrd in the content store.
+//! and initrd in the content store. A device that booted a bundle once starts its next machine with
+//! the same boot key from that image (`findBootImage`), without booting again.
 //!
 //! A command runs on the machine's image as the signer's own account and reads and writes the
 //! shared drive; `session` continues a computation in memory (see `vm-topic.mjs`). Who a device
 //! believes, and whether it attests what it runs for others, is its session's derive policy
 //! (`LogApplicationSession.open({ derive })`).
 
-import { readdirSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
 import {
   MACHINE_BUILTIN_ID, MACHINE_DESCRIPTOR_FORMAT, MACHINE_PAGE_SIZE, MACHINE_PROFILE, putMachineDescriptor,
   seedStandardModules, seedStandardPackages,
@@ -24,6 +27,11 @@ import { encodeBootBundle, linuxBootArtifacts } from '../../riscv-core/ts/boot.m
 import { REACTOR_WASM_PATH } from '../../riscv-core/ts/reactor.mjs'
 import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig } from '../../wasm-os/src/accounts.mjs'
 import { submitAuthorTime } from '../../wasm-os/src/author-time.mjs'
+import { ensureDefaultJets } from '../../wasm-os/src/jets.mjs'
+
+// Jets on by default: a session opened after this module loads runs machines on the native RV64
+// jet when it is built (opt out with CHRONOLOG_JETS=0, or per session with `jetRegistry: null`)
+await ensureDefaultJets()
 
 const HOST_DIR = resolve(import.meta.dirname, 'machine-host')
 const ACCOUNTS_PATH = resolve(import.meta.dirname, '../../wasm-os/src/accounts.mjs')
@@ -53,11 +61,29 @@ export function linuxBootBundle({ arch = 'riscv64', linuxDir = undefined, initrd
   return { bytes, profile: a.profileId }
 }
 
+/** What identifies the checkout's default boot bundle without reading it: its files' paths, sizes and times. */
+function defaultBundleId() {
+  const a = linuxBootArtifacts({})
+  const files = [a.fwPath, a.imgPath, a.initrdPath].map(f => { if (!f) return null; const st = statSync(f); return [f, st.size, st.mtimeMs, st.ino] })
+  return { id: JSON.stringify([files, a.bootargs, a.profileId]), profile: a.profileId }
+}
+/** Default bundle id -> its reference, per store. */
+const defaultBundleRefs = new WeakMap()
+
+/** Bundle bytes -> their page file's reference, per store (a bundle is tens of megabytes to hash). */
+const bundleRefs = new WeakMap()
+
 /** A boot bundle as the page file `boot` reads (`cas:sha256-` reference). */
 export async function putBootBundle(cas, bytes) {
+  let refs = bundleRefs.get(cas)
+  if (refs === undefined) bundleRefs.set(cas, refs = new WeakMap())
+  const known = refs.get(bytes)
+  if (known !== undefined && await cas.get(known.slice('cas:sha256-'.length), 'public').catch(() => null) !== null) return known
   const file = new MerklePageFile({ dbRoot: null, cas, partition: 'public', pageSize: MACHINE_PAGE_SIZE, onMissingCas: h => { throw new Error(`VM_BOOT_BUNDLE_MISSING:${h}`) } })
   file.writeFrom(0, bytes)
-  return `cas:sha256-${file.commit()}`
+  const ref = `cas:sha256-${file.commit()}`
+  refs.set(bytes, ref)
+  return ref
 }
 
 const installed = new WeakMap()
@@ -132,8 +158,13 @@ export function vmTopicConfig(descriptor, { owners = null, claimedAccounts = fal
  * (an administrator's) boots `boot` (`linuxBootBundle()` by default) in a derivation this device
  * runs and attests. The binding declares what it names (descriptor, emulator, host), and the boot's
  * fact its bundle. `owners` gates every command (`vmTopicConfig`).
+ *
+ * When this device already booted the same bundle with the same machine host, RAM size and profile
+ * (`bootImageKey`), the machine starts from that image with an `image { machine }` command instead
+ * of booting again (`reuseImage: false` always boots). See `findBootImage` for what is trusted.
+ * Returns `{ topic, state, bootedFrom: 'boot' | 'image' }`.
  */
-export async function createMachine(app, { name, boot = null, ramSize = 256 * 1024 * 1024, domain = 'os', drive = 'vfs', owners = null, claimedAccounts = false, anonymousNames = 'generated', accountsFrom = null }) {
+export async function createMachine(app, { name, boot = null, ramSize = 256 * 1024 * 1024, domain = 'os', drive = 'vfs', owners = null, claimedAccounts = false, anonymousNames = 'generated', accountsFrom = null, reuseImage = true }) {
   const topic = machineTopic(name)
   const { descriptor, module, imports } = await installMachineHost(app.cas)
   const bound = await app.session.bindTopic({
@@ -142,8 +173,157 @@ export async function createMachine(app, { name, boot = null, ramSize = 256 * 10
     initialState: vmTopicState(null, { drive }),
   })
   if (!bound.ok) throw new Error(`VM_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
-  await bootMachine(app, { name, boot, ramSize })
-  return { topic, state: await app.query(topic, null) }
+  const prepared = await bootKeyFor(app, { boot, ramSize })
+  const image = reuseImage ? await findBootImage(app.cas, prepared.key) : null
+  if (image !== null) await setMachineImage(app, { name, machine: image.machine, domain })
+  else await bootPrepared(app, { name, ramSize, maxCycles: null, prepared })
+  return { topic, state: await app.query(topic, null), bootedFrom: image === null ? 'boot' : 'image' }
+}
+
+/**
+ * Replace the shared machine `name`'s image with `machine` (`chronolog-machine/v1`): the `image`
+ * command, an administrator's. Every replica folds it as the administrator's choice of image, as it
+ * folds `promote`; the fact names the machine's pages, so a replica can fetch them.
+ */
+export async function setMachineImage(app, { name, machine, domain = 'os' }) {
+  const topic = machineTopic(name)
+  const op = await app.submit({
+    domain,
+    updates: [{ topic, command: 'image', input: { machine } }],
+    content: machineRoots(machine),
+  })
+  await app.sync()
+  const done = await op.materialized()
+  if (done.outcome !== 'accepted') throw new Error(`VM_IMAGE_REFUSED:${done.rejectionCode ?? 'refused'}`)
+}
+
+/** The CAS roots of a machine state: its device snapshot (a page file) and its RAM pages. */
+function machineRoots(machine) {
+  if (machine?.format !== 'chronolog-machine/v1') throw new Error('VM_MACHINE_INVALID')
+  return [machine.snapshot, machine.ramRoot].map(ref => {
+    if (typeof ref !== 'string' || !CAS_REF_RE.test(ref)) throw new Error('VM_MACHINE_INVALID')
+    return ref.slice('cas:sha256-'.length)
+  })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Booted images, reused
+// ---------------------------------------------------------------------------------------------
+
+const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/u
+export const BOOT_IMAGE_FORMAT = 'chronolog-vm-boot-image/v1'
+const BOOT_KEY_FIELDS = ['descriptor', 'emulator', 'bundle', 'ramSize', 'profile']
+/** Boot key -> record hash, written only after this device folded its own boot (`rememberBootImage`). */
+const bootImages = new Map()
+
+/**
+ * The key of a booted image: what the `boot` derivation's machine depends on apart from the moment
+ * it ran. That is the machine host (`descriptor`, which pins the emulator, the host package and the
+ * limits), the emulator, the boot bundle, the RAM size and the profile. A boot looks up no user,
+ * and the `boot` command applies no drive write, so the drive does not change the image. The
+ * moment does: the guest sets its clock from the boot's author time, and a reused image keeps the
+ * clock of the boot that made it (every command starts at its image's boot time).
+ */
+export function bootImageKey({ descriptor, emulator, bundle, ramSize, profile }) {
+  for (const ref of [descriptor, bundle]) if (typeof ref !== 'string' || !CAS_REF_RE.test(ref)) throw new Error('VM_BOOT_KEY_INVALID')
+  if (typeof emulator !== 'string' || !/^[0-9a-f]{64}$/u.test(emulator) || !Number.isSafeInteger(ramSize) || ![1, 2, 3].includes(profile)) throw new Error('VM_BOOT_KEY_INVALID')
+  return createHash('sha256').update(JSON.stringify(['chronolog-vm-boot-key/v1', descriptor, emulator, bundle, ramSize, profile])).digest('hex')
+}
+
+/** The private directory where a Node process keeps the boot image index across restarts, or null. */
+function imageIndexDir() {
+  if (process.env.CHRONOLOG_VM_IMAGE_INDEX === '0') return null
+  const dir = resolve(process.env.CHRONOLOG_VM_IMAGE_INDEX || join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'chronolog-os', 'vm-images'))
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    // Only an index this user alone can write: anyone else could point it at a record a peer published
+    const st = lstatSync(dir)
+    if (!st.isDirectory() || (process.geteuid && (st.uid !== process.geteuid() || (st.mode & 0o077) !== 0))) return null
+    return dir
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Remember the image a boot made: a record in the content store (`BOOT_IMAGE_FORMAT`, the key
+ * fields and the machine, linking the machine's pages), indexed under `bootImageKey(key)` in this
+ * process and in the private on-disk index. `bootMachine` calls it after this device folded its own boot.
+ */
+export async function rememberBootImage(cas, key, { machine, operationId = null, timeMs = null }) {
+  const id = bootImageKey(key)
+  const record = { format: BOOT_IMAGE_FORMAT, ...Object.fromEntries(BOOT_KEY_FIELDS.map(f => [f, key[f]])), machine, operationId, timeMs }
+  const hash = await cas.put(new TextEncoder().encode(JSON.stringify(record)), machineRoots(machine), 'public')
+  bootImages.set(id, hash)
+  const dir = imageIndexDir()
+  if (dir !== null) {
+    try {
+      const tmp = join(dir, `${id}.${process.pid}.tmp`)
+      writeFileSync(tmp, hash + '\n', { mode: 0o600 })
+      renameSync(tmp, join(dir, `${id}.ref`))
+    } catch {}
+  }
+  return hash
+}
+
+/**
+ * The image this device booted for `key` (`bootImageKey`'s fields), or null: `{ machine, recordHash }`.
+ *
+ * Trusted: this device's own earlier boot. Why: a boot's machine is a function of the key and the
+ * boot moment (see `bootImageKey`), so booting again makes the same machine but for its clock. The
+ * index is written only after this device folded its own boot fact (`bootMachine`), in this process
+ * or in a private directory only this user can write; a record merely present in the store (a peer
+ * can publish one) is never looked up. Checked on every reuse: the record is a `BOOT_IMAGE_FORMAT`
+ * record whose key fields equal the request, its machine is a `chronolog-machine/v1` state of that
+ * RAM size and profile, and its device snapshot and RAM root are in the store; otherwise the machine
+ * boots. Every replica folds the `image` command as an administrator's image (as `promote`), and
+ * every command on it stays a derivation checked by the replica's own policy.
+ */
+export async function findBootImage(cas, key) {
+  const id = bootImageKey(key)
+  let hash = bootImages.get(id) ?? null
+  if (hash === null) {
+    const dir = imageIndexDir()
+    const file = dir === null ? null : join(dir, `${id}.ref`)
+    if (file !== null && existsSync(file)) hash = readFileSync(file, 'utf8').trim()
+  }
+  if (hash === null || !/^[0-9a-f]{64}$/u.test(hash)) return null
+  const node = await cas.get(hash, 'public').catch(() => null)
+  if (node === null) return null
+  let record
+  try { record = JSON.parse(new TextDecoder().decode(node.bytes)) } catch { return null }
+  if (record?.format !== BOOT_IMAGE_FORMAT) return null
+  for (const field of BOOT_KEY_FIELDS) if (record[field] !== key[field]) return null
+  const machine = record.machine
+  if (machine?.format !== 'chronolog-machine/v1' || machine.ramSize !== key.ramSize || (machine.profile ?? 1) !== key.profile) return null
+  let roots
+  try { roots = machineRoots(machine) } catch { return null }
+  for (const root of roots) if (await cas.get(root, 'public').catch(() => null) === null) return null
+  bootImages.set(id, hash)
+  return { machine, recordHash: hash }
+}
+
+/** The boot key of booting `boot` (`linuxBootBundle()` by default) with `ramSize` in `app`'s store. */
+async function bootKeyFor(app, { boot, ramSize }) {
+  const { descriptor, emulator } = await installMachineHost(app.cas)
+  let bundle, profile
+  if (boot === null) {
+    // The default bundle is read and hashed once per store while its files stay the same
+    const known = defaultBundleId()
+    let refs = defaultBundleRefs.get(app.cas)
+    if (refs === undefined) defaultBundleRefs.set(app.cas, refs = new Map())
+    bundle = refs.get(known.id)
+    if (bundle === undefined || await app.cas.get(bundle.slice('cas:sha256-'.length), 'public').catch(() => null) === null) {
+      const linux = linuxBootBundle()
+      bundle = await putBootBundle(app.cas, linux.bytes)
+      refs.set(known.id, bundle)
+    }
+    profile = known.profile
+  } else {
+    bundle = await putBootBundle(app.cas, boot.bytes)
+    profile = boot.profile
+  }
+  return { key: { descriptor, emulator, bundle, ramSize, profile }, bundle, profile }
 }
 
 /**
@@ -154,12 +334,17 @@ export async function createMachine(app, { name, boot = null, ramSize = 256 * 10
  * queued at once (`attest: 'deferred'`) and the boot runs when this device folds it, its
  * execution claim recorded as its own fact authored when the run ends. Run before signing, the
  * fact would carry an author time a whole boot old and its signers would refuse it as late.
+ * Once this device folded its boot, it remembers the image (`rememberBootImage`).
  */
 export async function bootMachine(app, { name, boot = null, ramSize = 256 * 1024 * 1024, maxCycles = null }) {
+  return bootPrepared(app, { name, ramSize, maxCycles, prepared: await bootKeyFor(app, { boot, ramSize }) })
+}
+
+async function bootPrepared(app, { name, ramSize, maxCycles, prepared: { key, bundle, profile } }) {
   const topic = machineTopic(name)
-  const { bytes, profile } = boot ?? linuxBootBundle()
-  const bundle = await putBootBundle(app.cas, bytes)
+  const operationId = `vm.boot.${globalThis.crypto.randomUUID()}`
   const op = await app.submit({
+    operationId,
     updates: [{ topic, command: 'boot', input: { bundle, ramSize, profile, ...(maxCycles !== null ? { maxCycles } : {}) } }],
     content: [bundle.slice('cas:sha256-'.length)],
     attest: 'deferred',
@@ -168,6 +353,12 @@ export async function bootMachine(app, { name, boot = null, ramSize = 256 * 1024
   await app.sync()
   const done = await op.materialized()
   if (done.outcome !== 'accepted') throw new Error(`VM_BOOT_FAILED:${done.rejectionCode ?? 'refused'}`)
+  // This device folded its own boot: the next machine with the same key starts from its image
+  const state = await app.query(topic, null)
+  const booted = state?.results?.find(r => r.operationId === operationId)
+  if (booted !== undefined && state.image?.format === 'chronolog-machine/v1') {
+    await rememberBootImage(app.cas, key, { machine: state.image, operationId, timeMs: booted.timeMs }).catch(() => {})
+  }
 }
 
 /**

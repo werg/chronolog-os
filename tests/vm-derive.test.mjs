@@ -9,8 +9,9 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { QuickJsSandbox, seedStandardModules } from '@chronolog/materializer'
-import { createLog, createLogIdentity, LogSession } from '@chronolog/peer-session'
-import { installMachineHost, linuxBootBundle, putBootBundle, vmTopicConfig, vmTopicState } from '../packages/vm/src/machines.mjs'
+import { createLog, createLogIdentity, LogApplicationSession, LogService, LogSession } from '@chronolog/peer-session'
+import { MemoryBytesStore } from '@chronolog/records'
+import { createMachine, installMachineHost, linuxBootBundle, putBootBundle, runOnMachine, vmTopicConfig, vmTopicState } from '../packages/vm/src/machines.mjs'
 import { createOsTestSession, quickSettlement } from './helpers.mjs'
 import { osBuiltins } from '../packages/vm/src/db.mjs'
 
@@ -296,5 +297,48 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
   } finally {
     sandbox.dispose()
     await app.close()
+  }
+})
+
+test('createMachine: a second machine with a boot key this device booted starts from its image and boots nothing', { skip: !HAS_ALPINE, timeout: 1_800_000 }, async t => {
+  const prior = process.env.CHRONOLOG_VM_IMAGE_INDEX
+  process.env.CHRONOLOG_VM_IMAGE_INDEX = '0' // this process's index only
+  t.after(() => { if (prior === undefined) delete process.env.CHRONOLOG_VM_IMAGE_INDEX; else process.env.CHRONOLOG_VM_IMAGE_INDEX = prior })
+  const sandbox = new QuickJsSandbox({ builtins: osBuiltins() })
+  const counter = { boots: 0, runs: 0 }
+  const counted = new Proxy(sandbox, {
+    get(target, key) {
+      if (key === 'invoke') return input => { if (input.method === 'derive') counter[input.payload?.inputs?.boot ? 'boots' : 'runs']++; return target.invoke(input) }
+      const v = target[key]
+      return typeof v === 'function' ? v.bind(target) : v
+    },
+  })
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const alice = createLogIdentity({ accountId: 'alice' })
+  const genesis = await createLog(host, { settlement: quickSettlement(host), creator: alice, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'vm/a', 'vm/b'] }] })
+  const app = await LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0, sandbox: counted, derive: { policy: { mode: 'execute' }, attest: true } })
+  try {
+    await app.sync()
+    const std = await seedStandardModules(app.cas)
+    assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { allowPublicWrite: true } })).ok, true)
+    await app.sync()
+    const linux = linuxBootBundle({ linuxDir: LINUX_DIR })
+    let t0 = Date.now()
+    const a = await createMachine(app, { name: 'a', boot: linux })
+    console.log(`# createMachine, booting: ${Date.now() - t0} ms`)
+    assert.equal(a.bootedFrom, 'boot')
+    assert.equal(counter.boots, 1)
+    t0 = Date.now()
+    const b = await createMachine(app, { name: 'b', boot: linux })
+    console.log(`# createMachine, from the booted image: ${Date.now() - t0} ms`)
+    assert.equal(b.bootedFrom, 'image')
+    assert.equal(counter.boots, 1, 'the second machine with the same boot key performs no boot')
+    assert.deepEqual(b.state.image, a.state.image)
+    const r = await runOnMachine(app, { name: 'b', cmd: 'echo warm', accountName: 'alice' })
+    assert.equal(r.result?.stdout, 'warm\n', JSON.stringify(r))
+    assert.equal(counter.boots, 1)
+  } finally {
+    await app.close()
+    sandbox.dispose()
   }
 })
