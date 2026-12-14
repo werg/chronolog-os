@@ -39,9 +39,9 @@ test('interactive Asyncify WASI TUI (pi) and a Canvas2D program suspend, resume,
 
   const alice = createLogIdentity({ accountId: 'alice-wm' })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
+  const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: alice,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis,
@@ -148,9 +148,9 @@ test('interactive Asyncify WASI TUI (pi) and a Canvas2D program suspend, resume,
 async function openGuests(t, programs) {
   const identity = createLogIdentity({ accountId: 'interactive-guests' })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
+  const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,

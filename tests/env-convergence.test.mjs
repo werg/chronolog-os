@@ -13,9 +13,9 @@ import { quickSettlement } from './helpers.mjs'
 test('one signed environment fact, stale diffs, idempotence and multi-topic rollback', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'alice' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
+  const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db', 'procs'] }],
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0,

@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: MIT
 //! When to author a write that was simulated first. Portable: no imports.
 
-/** Chronolog's default settlement window (`DEFAULT_SETTLEMENT.slackMs`), for a log that names none. */
+/** Chronolog's default finality window (`DEFAULT_SETTLEMENT.slackMs`), for a log that names none. */
 const DEFAULT_SLACK_MS = 600_000
 
-/** The settlement window of `domain` in `app`'s log, or Infinity when nothing settles it. */
+/**
+ * The finality window of `domain` in `app`'s log (its genesis record's `finality` binding, else the
+ * authority domain's), or Infinity when nothing anchors it.
+ */
 function slackMsOf(app, domain) {
   const genesis = app.genesis ?? app.session?.genesis ?? null
   if (!genesis) return Infinity
-  const policy = genesis.domains?.find(d => d.domain === domain)?.settlement ?? genesis.settlement
+  const binding = genesis.domains?.find(d => d.domain === domain)?.finality ?? genesis.authorityFinality
+  const policy = binding?.policy ?? binding
   if (policy === 'none') return Infinity
   return policy?.slackMs ?? DEFAULT_SLACK_MS
 }

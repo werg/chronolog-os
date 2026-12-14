@@ -45,8 +45,8 @@ export const OWNER_SETTLEMENT = Object.freeze({
 })
 
 /**
- * Settlement for a log (or a domain) that hosts an OS: pass the result as `settlement` or as the
- * domain's `DomainSpec.settlement` in the genesis.
+ * Finality for a log (or a domain) that hosts an OS: pass the result as `createLog`'s `finality` or
+ * as the domain's `finality` (`DomainOptions`).
  *
  * A host that offers an anchor key (`info.anchorKeyHex`, e.g. a Tendriller page service) is the
  * notary by default: it anchors alone, debounced (at most every 10 s, only when the log changed),

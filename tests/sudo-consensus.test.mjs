@@ -166,8 +166,8 @@ const update = (topic, command, args) => ({ topic, command, input: { command, ar
 async function openRoom(t, { bindServices = admin => bindOsServices(admin, { name: 'dev', mail: null }) } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { settlement: quickSettlement(host), creator,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'sudo'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'sudo'] }] })
   const open = async (identity, policy = { mode: 'execute' }) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
       syncIntervalMs: 0, prefetch: false, derive: { policy } })

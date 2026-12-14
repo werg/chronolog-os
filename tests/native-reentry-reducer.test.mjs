@@ -120,8 +120,8 @@ async function openPrefix() {
   const { config, anchor } = fixture()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity(), store = new MemoryBytesStore()
-  const genesis = await createLog(host, { settlement: quickSettlement(host), creator: identity,
-    domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
+    domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
   const cas = new ContentAddressedStore({ store })
   const installed = await installReentry(cas, config, { ...anchor, logId: genesis.logId,
     topic, maxTransitions: 3, notifyCompletion: true })
@@ -231,8 +231,8 @@ test('a checkpoint reader rebuilds only the requested prefix and its receipt sta
     // cannot use the original receipt as a new delivery intention.
     const identity = createLogIdentity()
     const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-    const genesis = await createLog(host, { settlement: quickSettlement(host), creator: identity,
-      domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic] }] })
+    const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
+      domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
     sibling = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
       cas: app.cas, syncIntervalMs: 0, derive })
     await sibling.sync()

@@ -21,8 +21,8 @@ export const plain = text => String(text ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]|
 export async function openJobOs(t, jobs) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'alice' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host), creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs'] }] })
   const open = derive => LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(),
     syncIntervalMs: 0, builtins: osBuiltins(), derive })
   const app = await open({ policy: { mode: 'execute' }, attest: true })

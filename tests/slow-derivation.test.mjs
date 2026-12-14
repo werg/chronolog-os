@@ -19,8 +19,8 @@ async function setup(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), now })
   const alice = createLogIdentity({ accountId: 'alice' })
   const bob = createLogIdentity({ accountId: 'bob' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host), creator: alice,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
   const open = async identity => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), now,
