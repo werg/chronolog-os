@@ -17,6 +17,7 @@ export const categories = {
   html5: ['shim', 'Input callbacks are recorded and fed from the input tape'],
   asm: ['shim', 'Inline JavaScript checked per code block'],
   adapter: ['shim', 'Supplied by a runtime-family adapter'],
+  frontend: ['keep', 'Application frontend import; its adapter saves the host state it touches'],
   disabled: ['disabled', 'Unreachable under the adapter configuration; traps if called'],
   display: ['trap', 'Canvas and window queries need a runtime-family adapter'],
   gl: ['trap', 'WebGL objects live outside linear memory and cannot be checkpointed'],
@@ -89,6 +90,30 @@ export function classifyImport(name) {
   return byName.get(name) ?? rules.find(([pattern]) => pattern.test(name))?.[1] ?? 'unknown'
 }
 
+// Maps import fields to Emscripten library names. Optimized builds rename
+// imports (a.a, a.b, ...); the glue's wasmImports table keeps the real names.
+export function importNames(glue) {
+  const names = {}
+  const table = /var\s+wasmImports\s*=\s*\{([^}]*)\}/.exec(glue)
+  if (!table) return names
+  for (const entry of table[1].split(',')) {
+    const pair = /^\s*["']?([\w$]+)["']?\s*:\s*([\w$]+)\s*$/.exec(entry)
+    if (pair) names[pair[1]] = pair[2].replace(/^_/, '')
+  }
+  return names
+}
+
+// Maps Emscripten export names to the module's (possibly renamed) fields.
+export function exportNames(glue) {
+  const names = {}
+  for (const [, first, field] of glue.matchAll(/([\w$]+)=(?:[\w$]+(?:\[["'][\w$]+["']\])?=)*wasmExports\[["']([\w$]+)["']\]/g)) {
+    const name = first === 'memory' || first === 'wasmMemory' ? 'memory'
+      : first === '__indirect_function_table' ? first : first.replace(/^_/, '')
+    names[name] = field
+  }
+  return names
+}
+
 // Inline JavaScript blocks (EM_ASM, EM_JS) from minified or plain glue.
 export function asmConsts(glue) {
   const found = {}
@@ -139,10 +164,15 @@ export function classifyAsm(body, adapters = []) {
   return 'pure'
 }
 
-// Adapter profiles: { name, provides: [import names], disable: [[RegExp, reason]], asm(body) }.
+// Adapter profiles: { name, provides: [import names], keep: [[RegExp, reason]],
+// disable: [[RegExp, reason]], asm(body) }. keep marks an application's own
+// JavaScript library; disable marks imports the adapter configuration avoids.
 export function classifyModule({ wasm, glue = '', adapters = [] }) {
   const parsed = parseWasm(wasm)
   const blockers = []
+  const fields = exportNames(glue)
+  const exported = new Set(parsed.exports.map(({ name }) => name))
+  for (const [name, field] of Object.entries(fields)) if (exported.has(field)) exported.add(name)
   const nonFunction = parsed.imports.filter(({ kind }) => kind !== 'function')
   if (nonFunction.length) {
     blockers.push(`imports ${nonFunction.map(i => `${i.module}.${i.name} (${i.kind})`).join(', ')}; ` +
@@ -150,29 +180,35 @@ export function classifyModule({ wasm, glue = '', adapters = [] }) {
   }
   if (parsed.memory?.shared) blockers.push('shared memory means threads')
   if (parsed.memory?.memory64) blockers.push('64-bit memory is not supported')
-  if (!parsed.exports.some(({ kind, name }) => kind === 'memory' && name === 'memory')) blockers.push('the module does not export its memory')
+  if (!parsed.exports.some(({ kind, name }) => kind === 'memory' && (name === 'memory' || name === fields.memory))) {
+    blockers.push('the module does not export its memory')
+  }
   if (parsed.exports.some(({ name }) => name.startsWith('asyncify_'))) blockers.push('Asyncify suspends the Wasm stack across frames')
   if (parsed.globals.some(({ mutable, type }) => mutable && !['i32', 'i64', 'f32', 'f64'].includes(type))) {
     blockers.push('a mutable reference or vector global cannot be checkpointed')
   }
   const plan = {}
   const imports = []
+  const real = importNames(glue)
   for (const entry of parsed.imports.filter(({ kind }) => kind === 'function')) {
+    const name = real[entry.name] ?? entry.name
     const qualified = `${entry.module}.${entry.name}`
-    let category = classifyImport(entry.name)
+    if (name !== entry.name) plan[`name:${qualified}`] = name
+    let category = classifyImport(name)
     let reason = categories[category][1]
-    const provider = adapters.find(adapter => adapter.provides?.includes(entry.name))
-    const disabled = adapters.map(adapter => adapter.disable?.find(([pattern]) => pattern.test(entry.name)))
-      .find(Boolean)
+    const match = field => adapters.map(adapter => adapter[field]?.find(([pattern]) => pattern.test(name))).find(Boolean)
+    const provider = adapters.find(adapter => adapter.provides?.includes(name))
+    const kept = match('keep'), disabled = match('disable')
     if (provider) { category = 'adapter'; reason = `${provider.name}: ${categories.adapter[1]}` }
+    else if (kept && category === 'unknown') { category = 'frontend'; reason = kept[1] }
     else if (disabled && categories[category][0] === 'trap') { category = 'disabled'; reason = disabled[1] }
     // Without BigInt integration, i64 time values are split and the shims would misread them.
-    if (category === 'clock' && /^_(mktime|timegm)_js$/.test(entry.name) && entry.type?.results[0] !== 'i64') {
+    if (category === 'clock' && /^_(mktime|timegm)_js$/.test(name) && entry.type?.results[0] !== 'i64') {
       category = 'unknown'
       reason = 'Build with -sWASM_BIGINT so 64-bit times cross the boundary intact'
     }
     plan[qualified] = category
-    imports.push({ name: qualified, category, action: categories[category][0], reason,
+    imports.push({ name: name === entry.name ? qualified : `${qualified} (${name})`, category, action: categories[category][0], reason,
       signature: entry.type ? `(${entry.type.params.join(',')})->(${entry.type.results.join(',')})` : null })
   }
   const blocks = Object.entries(asmConsts(glue)).map(([code, body]) => {
@@ -192,7 +228,7 @@ export function classifyModule({ wasm, glue = '', adapters = [] }) {
       requirements.push('export the filesystem with -sEXPORTED_RUNTIME_METHODS=FS')
     }
   }
-  const exported = new Set(parsed.exports.map(({ name }) => name))
+  for (const [name, field] of Object.entries(fields)) if (name !== field) plan[`export:${name}`] = field
   const callbacks = imports.some(({ category }) => category === 'mainloop' || category === 'html5')
   if (callbacks && !exported.has('__indirect_function_table')) requirements.push('callbacks need the exported function table')
   if (imports.some(({ category }) => category === 'html5') && !exported.has('malloc') &&

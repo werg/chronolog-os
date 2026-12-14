@@ -168,6 +168,36 @@ Chronolog process windows have retained step history and checkpoint forks. GUI a
 
 For the Wasm path, `emport/wasm.mjs` exports numeric mutable globals at build time and copies the heap and global values at a safe point. It assumes a fixed function table, an idle stack and a host adapter that can restore every relevant resource. All puzzle titles share one adapter. Arbitrary browser windows with live workers, network requests or GPU objects need separate support.
 
+### Port an Emscripten app
+
+`scripts/desktop-apps/emport.mjs` checks whether an Emscripten build can be checkpointed and packs it as a Desktop window.
+
+```sh
+node scripts/desktop-apps/emport.mjs check app.wasm app.js --adapter sdl2
+node scripts/desktop-apps/emport.mjs wrap app.wasm app.js app.json --adapter sdl2 --title App --width 640 --height 480
+```
+
+The check lists every import with its category and prints a verdict. It exits 0 for `convertible`, 2 for `guarded` and 1 for `not convertible`. A guarded module has imports that stop the program if called, for example WebGL in an app that might only use it in one mode. Pass `--allow-traps` to wrap it anyway. Imported memory, tables or globals (threads, dynamic linking), shared or 64-bit memory and Asyncify cannot be wrapped. Wrap needs `-sMODULARIZE=1 -sEXPORT_ES6=1`, the separate `.wasm` file and, for apps that use files, `-sEXPORTED_RUNTIME_METHODS=FS`.
+
+The capture in `emport/capture.mjs` takes over the module's imports through `Module.instantiateWasm`:
+
+| Category | Behavior in a capture |
+| --- | --- |
+| Clock and time zone | Frame number times the frame length, plus a small step per read so busy waits end. UTC. |
+| Randomness | `random_get`, `getentropy`, `emscripten_random` and `/dev/urandom` read a seeded generator saved in the checkpoint. |
+| Environment | Emscripten's default variables with `LANG=C.UTF-8`, the adapter's entries and fixed arguments. |
+| Main loop and timers | Recorded, then run only by `frame()`: due timers, tape events, animation frames, then the main loop. |
+| HTML5 input | Handlers are recorded. Tape events (`keydown`, `keyup`, `text`, `mousedown`, `mouseup`, `mousemove`, `click`, `dblclick`, `wheel`, `focus`, `blur`) are written into Emscripten's event structs. |
+| Files | Emscripten's MEMFS. The checkpoint holds the tree, open descriptors, working directory and inode numbers. Input files are read-only and saved by digest. `stat` times read as zero. |
+| Inline JavaScript | Each `EM_ASM` block is classified from the glue. Only pure and drawing blocks run. |
+| Everything else | Kept when deterministic, otherwise replaced by a trap that names the import. |
+
+A checkpoint is the nonzero linear memory pages, the exported mutable globals, the logical host state, the files and each adapter's state. `save()` returns bytes, `restore(bytes)` checks the build and every field before it changes the instance, and `stateDigest()` is the SHA-256 of `save()`. The input tape records each frame's events, so a fresh instance that replays the tape reaches the same digest. `emport/process.mjs` opens such instances for `replayableProcess` experiments; their cost counts frames, not instructions.
+
+A runtime-family adapter supplies its environment entries, Module options such as the canvas, the imports it owns, `save` and `restore` for its host state and `frame()` for the presented picture. A build-time profile names the same imports, the imports its configuration never reaches and a rule for inline JavaScript. The SDL2 adapter (`emport/sdl2.mjs`) answers canvas and window queries from its own canvas, refuses WebGL so SDL keeps its software renderer, sets `SDL_AUDIODRIVER=dummy` and records the last `putImageData` frame.
+
+Limits: a restore into an instance whose memory has already grown larger keeps the extra zero pages, so later saves from it are larger than those of an instance that never grew. Rendering and digest reads leave presentation data in memory, so two players' saves of the same tic can differ; compare their engine digests instead. Console output is not checkpointed. The SDL2 adapter has not yet run a real SDL2 build.
+
 The Desktop owns the timeline. Each document sends a private MessagePort with a per-frame nonce. The parent checks its source, origin and nonce. The bundled app runs in an opaque sandbox. Restore starts a hidden instance and keeps the original until the candidate reports success. A fork owns an independent copy of the selected point. In a private window, editing after a rewind appends a new point and retains later points until eviction. Resume opens the latest saved point. Wait for the save indicator to clear before closing.
 
 ### Concurrent edits and recovery

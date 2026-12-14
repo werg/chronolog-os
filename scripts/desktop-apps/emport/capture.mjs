@@ -420,12 +420,14 @@ export function emscriptenCapture(config = {}) {
   function trap(name, category) {
     return () => fail(`${name} (${category}) was called; it cannot run deterministically inside a capture`)
   }
-  function shim(namespace, name, original) {
-    const qualified = `${namespace}.${name}`
+  function shim(namespace, field, original) {
+    const qualified = `${namespace}.${field}`
+    // Optimized builds rename imports; the plan records Emscripten's name.
+    const name = plan[`name:${qualified}`] ?? field
     const category = plan[qualified]
-    const missing = () => fail(`${qualified} has no Emscripten implementation`)
+    const missing = () => fail(`${qualified} (${name}) has no Emscripten implementation`)
     const pass = () => typeof original === 'function' ? original : trap(qualified, 'missing')
-    if (category === 'pure' || category === 'output' || category === 'memory') return pass()
+    if (['pure', 'output', 'memory', 'frontend'].includes(category)) return pass()
     if (category === 'fs') return statArgument[name] ? scrubStat(pass(), statArgument[name]) : pass()
     const group = { clock: clockImports, random: randomImports, environment: environmentImports,
       mainloop: loopImports, html5: html5Imports }[category]
@@ -457,7 +459,8 @@ export function emscriptenCapture(config = {}) {
         linked[entry.module][entry.name] = shim(entry.module, entry.name, imports[entry.module]?.[entry.name])
       }
       instance = await WebAssembly.instantiate(module, linked)
-      exports = instance.exports
+      // Exports by their Emscripten names, also when the build renamed them.
+      exports = new Proxy(instance.exports, { get: (target, key) => target[plan[`export:${String(key)}`] ?? key] })
       memory = exports.memory
       table = exports.__indirect_function_table
       if (!(memory instanceof WebAssembly.Memory)) fail('the module must export its memory')
@@ -520,8 +523,10 @@ export function emscriptenCapture(config = {}) {
     inputs.set(path, digest)
   }
 
-  function idle() {
-    if (broken) fail(`an earlier frame failed: ${broken.message ?? broken}`)
+  // A failed frame or restore leaves the instance unusable until a
+  // checkpoint replaces its whole state.
+  function idle(recovering = false) {
+    if (broken && !recovering) fail(`an earlier frame failed: ${broken.message ?? broken}`)
     if (!Module) fail('the module is not ready')
     if (inFrame) fail('the module is inside a frame')
     if (table && table.length !== tableLength) fail('the function table grew; added functions are not checkpointed')
@@ -760,9 +765,19 @@ export function emscriptenCapture(config = {}) {
 
   // check(app) may reject the host's own state before anything changes.
   function restore(bytes, check) {
-    idle()
+    idle(true)
     const { meta, values, pages, blobs } = parse(bytes)
     check?.(meta.app)
+    try {
+      apply(meta, values, pages, blobs)
+      broken = null
+    } catch (error) {
+      broken = error
+      throw error
+    }
+    return meta.app
+  }
+  function apply(meta, values, pages, blobs) {
     const growth = meta.pages - memory.buffer.byteLength / page
     if (growth > 0) {
       memory.grow(growth)

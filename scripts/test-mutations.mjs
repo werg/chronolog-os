@@ -17,6 +17,7 @@ const hardening = 'tests/os-hardening.test.mjs'
 const sudoTest = 'tests/sudo-consensus.test.mjs'
 const autoport = 'packages/nix-autoport/'
 const autoportTest = 'tests/nix-autoport.test.mjs'
+const emport = 'scripts/desktop-apps/emport/capture.mjs'
 const sites = [
   ['tests/install-built.test.mjs', 'install exactly the reviewed /mnt bytes as a public WASI package in one fact',
     'packages/wasm-os/src/install-built.mjs', [
@@ -313,6 +314,17 @@ const sites = [
   ['tests/vm-drive-owners.test.mjs', 'drive users: the share answers one user at a time, and a run depends only on those it looked up', 'packages/vm/src/machine-host/server.mjs', [
     ['${SHARED_GID}::/home/${u.user}', '${SHARED_GID}:,chronolog=${u.principal}:/home/${u.user}', "no user can read another user's account id"],
   ]],
+  ['tests/emport.test.mjs', 'rejected checkpoints, events and traps leave a recoverable instance', emport, [
+    ["if (meta?.build !== build) fail('the checkpoint belongs to a different build')", '', 'a checkpoint from another build is refused'],
+    ['if (broken && !recovering) fail(', 'if (false) fail(', 'a failed frame stops the instance'],
+    ["return trap(qualified, category ?? 'unknown')", 'return pass()', 'an unclassified import traps when called'],
+  ]],
+  ['tests/emport.test.mjs', 'a captured module replays its tape and resumes from a checkpoint in a fresh instance', emport, [
+    ['emscripten_get_now: () => now(),', 'emscripten_get_now: () => performance.now(),', 'clock comes from the frame number'],
+    ['random_get: (pointer, length) => { randomFill(u8(), pointer, length); return 0 },',
+      'random_get: (pointer, length) => { crypto.getRandomValues(u8().subarray(pointer, pointer + length)); return 0 },',
+      'the input tape reproduces the state'],
+  ]],
 ]
 
 await verifyMutations({
@@ -320,7 +332,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'scripts/desktop-apps/profile.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
+    'tests/helpers.mjs', 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 131,
+  expected: 136,
 })
