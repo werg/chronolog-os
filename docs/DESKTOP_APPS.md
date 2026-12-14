@@ -174,7 +174,7 @@ Chronolog process windows have retained step history and checkpoint forks. GUI a
 | Fifteen and the 40-game collection | Accepted actions at the common C frontend, after control returns to JavaScript | Linear memory, typed mutable Wasm globals, drawing surfaces, timers and UI controls |
 | NetHack | Shared windows save after idle input at a dungeon prompt. Use Save in a private window. | Native dungeon save and settings. The engine reopens the save to continue. Its normal save semantics apply. |
 | Excalidraw | A settled scene: no pointer down and two equal readings of the canonical scene | Elements, referenced image files and the canvas background. Selection, zoom, scroll and open menus stay in each window. |
-| Freedoom engine | Between tics. `engine.save()` and `engine.restore(bytes)` | Linear memory, typed mutable Wasm globals and the open WAD descriptor. The WAD is named by its SHA-256 digest, not copied. |
+| Freedoom engine | Between tics. `engine.save()` and `engine.restore(bytes)` | Linear memory, typed mutable Wasm globals and the open WAD descriptor for two to four seats. The WAD is named by its SHA-256 digest, not copied. Only nonzero pages are kept, about 6.8 MiB, 2.2 to 2.7 MiB gzipped, because Doom's zone has a fixed size. |
 
 For the Wasm path, `emport/wasm.mjs` exports numeric mutable globals at build time and copies the heap and global values at a safe point. It assumes a fixed function table, an idle stack and a host adapter that can restore every relevant resource. All puzzle titles share one adapter. Arbitrary browser windows with live workers, network requests or GPU objects need separate support.
 
