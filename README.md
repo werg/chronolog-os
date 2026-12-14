@@ -29,7 +29,7 @@ Chronolog OS brings that idea to a shared desktop. Its shell and interactive pro
 
 On the shared Desktop you can:
 
-- **Play real-time multiplayer Doom-engine co-op (Freedoom), peer to peer.** Up to 4 players, no server: every browser runs the game. Rewind the match, verify it, or take over from any sealed moment.
+- **Play a multiplayer Doom clone (Freedoom): real-time co-op, peer to peer.** Up to 4 players, no server: every browser runs the game. Rewind the match, verify it, or take over from any sealed moment.
 - Fork a running program while it waits for input, and keep both futures.
 - Play chess against Stockfish and re-run any engine move in your own browser to check it, or draw on a Game of Life board together.
 
