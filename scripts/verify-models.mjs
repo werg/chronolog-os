@@ -60,6 +60,26 @@ const models = {
       ['EligibleBallots', '[] OTHER -> Kind(v) = "member"', '[] OTHER -> Kind(v) # "anonymous"'],
     ],
   },
+  DesktopModeration: {
+    states: 442,
+    mutations: [
+      ['NoBannedWrite', 'Standing(a) == a \\notin banned', 'Standing(a) == TRUE'],
+      ['WatchOnlyHonoured', 'MayUseW(a) == Standing(a) /\\ (a # "guest" \\/ access = "write")', 'MayUseW(a) == Standing(a)'],
+      ['OnlyAdminsModerate', '/\\ a = "admin" /\\ s \\in {"member", "guest"}', '/\\ s \\in {"member", "guest"}'],
+      ['OnlyAdminsModerate', '/\\ a = "admin" /\\ s # "admin"', '/\\ s # "admin"'],
+      ['OnlyAdminsModerate', 'Withdraw(a) ==\n  /\\ a = "admin"', 'Withdraw(a) ==\n  /\\ TRUE'],
+      ['OnlyAdminsModerate', "/\\ a # \"guest\" /\\ access' = v", "/\\ access' = v"],
+      ['CreatorStays', '/\\ a = "admin" /\\ s # "admin"', '/\\ a = "admin"'],
+      ['CreatorStays', 's \\in {"member", "guest"}', 's \\in Actors'],
+      ['KickClears', "seat' = IF seat = s THEN \"none\" ELSE seat", "seat' = seat"],
+      ['KickClears', "gw' = IF s = \"guest\" THEN 0 ELSE gw", "gw' = gw"],
+      ['GuestCapHolds', '(a # "guest" \\/ gw < GuestCap)', 'TRUE'],
+      ['GuestsEvictOwn', '(a # "guest" \\/ b = "guest")', 'TRUE'],
+      ['UndoOnlySince', 'Gone == facts \\cap {"guestAfter", "memberOnGuest"}', 'Gone == facts \\cap {"guestBefore", "guestAfter", "memberOnGuest"}'],
+      ['UndoComplete', 'Gone == facts \\cap {"guestAfter", "memberOnGuest"}', 'Gone == facts \\cap {"guestAfter"}'],
+      ['UndoReported', 'Reported == Gone \\cap {"memberOnGuest"}', 'Reported == {}'],
+    ],
+  },
   ProcessWakeup: {
     states: 384, observe: processWakeup,
     mutations: [
