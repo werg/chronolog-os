@@ -121,6 +121,13 @@ in
       s, n = re.subn(r"(?m)^dependencies = \[\n", 'dependencies = [\n    "scipy-openblas32",\n', p.read_text(), count=1)
       assert n == 1, "scipy's dependencies list moved"
       p.write_text(s)
+      # wasi-libc has only round-to-nearest, so its fenv.h names no other rounding mode. The test
+      # helper scipy.special._test_internal names two; give them values fesetround() refuses, so
+      # its have_fenv() answers False and the rounding tests skip.
+      p = pathlib.Path("scipy/special/meson.build")
+      old = "py3.extension_module('_test_internal',\n  [cython_gen.process('_test_internal.pyx'), 'dd_real_wrappers.cpp'],\n"
+      assert p.read_text().count(old) == 1, "scipy.special._test_internal moved"
+      p.write_text(p.read_text().replace(old, old + "  c_args: ['-DFE_UPWARD=0x800', '-DFE_DOWNWARD=0x400'],\n"))
       EOF
     '';
   };

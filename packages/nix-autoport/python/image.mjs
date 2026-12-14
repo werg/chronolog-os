@@ -244,8 +244,11 @@ export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, 
       mkdirSync(dirname(dest), { recursive: true })
       copyFileSync(join(cpython, 'include', PY, f.rel), dest)
     }
+    // The copy keeps the store's read-only mode: replace the file rather than write into it.
     const data = join(lib, `${SYSCONFIGDATA}.py`)
-    writeFileSync(data, guestCompiler(readFileSync(data, 'utf8'), sdk))
+    const text = guestCompiler(readFileSync(data, 'utf8'), sdk)
+    rmSync(data)
+    writeFileSync(data, text)
   }
   const site = join(lib, 'site-packages')
   for (const p of pyexts) {
