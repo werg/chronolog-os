@@ -41,6 +41,7 @@
     "./registry": "./src/registry.mjs",
     "./preinstalled": "./src/preinstalled.mjs",
     "./clang-image": "./src/clang-image.mjs",
+    "./build-claims": "./src/build-claims.mjs",
     "./release-trust": "./src/release-trust.mjs",
     "./install-built": "./src/install-built.mjs",
     "./operation": "./src/operation.mjs",
