@@ -34,8 +34,8 @@ assert.deepEqual(JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'clang.json'), '
 async function openOs(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'builder' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host), creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
   const open = async () => {
     const store = new MemoryBytesStore()
     // The store's defaults: a cold run loads the toolchain (75 MB of Clang, 74 MB of headers and

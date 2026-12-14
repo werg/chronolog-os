@@ -139,8 +139,8 @@ export async function osGroup({ rounds }) {
   await begin('create-os-cold')
   const t0 = performance.now()
   const genesis = await createLog(host, {
-    settlement: neverAnchors, creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs', 'os/dev', 'os/warm', 'os/inst'] }],
+    finality: neverAnchors, creator: identity,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs', 'os/dev', 'os/warm', 'os/inst'] }],
   })
   const app = countFinality(await LogApplicationSession.open({
     genesis, identity, host, store, syncIntervalMs: 0, derive: { policy: { mode: 'execute' }, attest: true },
@@ -545,7 +545,7 @@ export async function vmCreateGroup() {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'bench' })
   const neverAnchors = notaryPolicy(createLogIdentity().publicKeyHex, { slackMs: 120_000, intervalMs: 10_000 })
-  const genesis = await createLog(host, { settlement: neverAnchors, creator: identity, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'vm/a', 'vm/b'] }] })
+  const genesis = await createLog(host, { finality: neverAnchors, creator: identity, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'vm/a', 'vm/b'] }] })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0, sandbox: counted, derive: { policy: { mode: 'execute' }, attest: true } })
   try {
     await app.sync()

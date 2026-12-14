@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
+import { compileWasmContinuation } from '../packages/wasm-os/src/continuation-compiler.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const WASM_OS = join(ROOT, 'packages/wasm-os')

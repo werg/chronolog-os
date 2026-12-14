@@ -92,9 +92,9 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
   // 1. Signed `chronolog/registry` channel log (SQLite + FTS5)
   const regHost = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const publisher = createLogIdentity({ accountId: 'core-publisher' })
-  const regGenesis = await createLog(regHost, { settlement: quickSettlement(regHost),
+  const regGenesis = await createLog(regHost, { finality: quickSettlement(regHost),
     creator: publisher,
-    domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'] }],
+    domains: [{ domain: 'registry', isDefaultDomain: true, topics: ['packages'] }],
   })
   const regApp = await LogApplicationSession.open({
     genesis: regGenesis,
@@ -107,9 +107,9 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
   // 2. User workspace log
   const wsHost = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const dev = createLogIdentity({ accountId: 'dev' })
-  const wsGenesis = await createLog(wsHost, { settlement: quickSettlement(wsHost),
+  const wsGenesis = await createLog(wsHost, { finality: quickSettlement(wsHost),
     creator: dev,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'db', 'source', 'os/dev'] }],
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'db', 'source', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
     genesis: wsGenesis,
@@ -387,9 +387,9 @@ EOF
 test('QuickJS loads relative, Node builtin and CAS-backed ESM modules in a real guest', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'developer' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
+  const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
     genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,

@@ -40,7 +40,7 @@ const host = new LogService({ identity: createLogIdentity(), store: new MemoryBy
 const identity = createLogIdentity({ accountId: 'operator' })
 const domain = 'os', topic = 'linux'
 const genesis = await createLog(host, { creator: identity,
-  domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic] }] })
+  domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
 const install = cas => installLinuxStep(cas, config, { logId: genesis.logId, topic, quantumFuel: 900_000_000, maxSteps: 3 })
 const machine = await install(cas)
 const sandbox = new QuickJsSandbox()

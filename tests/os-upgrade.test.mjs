@@ -48,7 +48,7 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
   const runs = (await g.app.query('os/dev', null)).results.length
 
   // A device without the bind right (a guest the log lets write) cannot upgrade the OS.
-  await g.app.setGuestWrites({ who: 'anyone', topics: null })
+  await g.app.grant({ subject: '@anyone', role: 'writer', target: 'domain:os' })
   await g.app.sync()
   const guest = await LogApplicationSession.open({ genesis: g.genesis, host: g.host, identity: createLogIdentity(),
     store: new MemoryBytesStore(), syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })

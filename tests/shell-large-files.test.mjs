@@ -29,8 +29,8 @@ async function hostRead(app, path) {
 test('shell commands write and read 300 KB and 5 MB files, the same on every replica', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const owner = createLogIdentity({ accountId: 'owner' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
-    creator: owner, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
+  const genesis = await createLog(host, { finality: quickSettlement(host),
+    creator: owner, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const open = async (identity, derive, store = new MemoryBytesStore()) => {
     const app = await LogApplicationSession.open({ genesis, identity, host, store, syncIntervalMs: 0, prefetch: false, derive })
@@ -106,8 +106,8 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
 test('readDriveFile reads a paged or by-reference file whole and refuses one that is not what was expected', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const owner = createLogIdentity({ accountId: 'owner' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
-    creator: owner, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs'] }],
+  const genesis = await createLog(host, { finality: quickSettlement(host),
+    creator: owner, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs'] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity: owner, host, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false })
   t.after(() => app.close())

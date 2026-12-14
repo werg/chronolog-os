@@ -46,9 +46,9 @@ async function setup(t, { settlement = null } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
   const bob = createLogIdentity({ accountId: 'bob' })
-  const genesis = await createLog(host, { settlement: settlement ?? quickSettlement(host),
+  const genesis = await createLog(host, { finality: settlement ?? quickSettlement(host),
     creator: alice,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
   const open = async (identity, mode = 'execute') => {
@@ -139,7 +139,7 @@ test('an approved request resumes the owner\'s process with a receipt every repl
 })
 
 test('a delivery completes on a log that never settles; a refused delivery is sent again without a second fetch', { timeout: 180000 }, async t => {
-  const { app, spawn, get } = await setup(t, { settlement: neverAnchors() })
+  const { app, spawn, get } = await setup(t, { finality: neverAnchors() })
   await spawn(app, 'reader', 'get')
   const fetchFn = fetchStub(() => new Response('ok', { headers: { 'content-type': 'text/plain' } }))
   const journal = memoryHttpJournal()

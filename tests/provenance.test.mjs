@@ -24,8 +24,8 @@ test('drive paths: the OS mount is stripped, dot segments resolve, an escape abo
 async function openRoom(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { settlement: quickSettlement(host), creator,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
   const open = async (identity, derive = { policy: { mode: 'execute' }, attest: true }, store = new MemoryBytesStore()) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store, syncIntervalMs: 0, prefetch: false, derive })
     t.after(() => app.close())

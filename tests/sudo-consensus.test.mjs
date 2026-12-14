@@ -166,8 +166,8 @@ const update = (topic, command, args) => ({ topic, command, input: { command, ar
 async function openRoom(t, { bindServices = admin => bindOsServices(admin, { name: 'dev', mail: null }) } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
-  const genesis = await createLog(host, { settlement: quickSettlement(host), creator,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'sudo'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'sudo'] }] })
   const open = async (identity, policy = { mode: 'execute' }) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
       syncIntervalMs: 0, prefetch: false, derive: { policy } })
@@ -267,7 +267,7 @@ test('a passed vote lets its requester run the voted command as root once, which
 test('where anyone may write, an anonymous guest cannot ask for root on any replica; a member can', async t => {
   const room = await openRoom(t)
   const { admin, bob } = room
-  await admin.setGuestWrites({ who: 'anyone', topics: null })
+  await admin.grant({ subject: '@anyone', role: 'writer', target: 'domain:os' })
   const anon = await room.stranger()
   // Its first run gives it an anon-* account, as on the Desktop
   const ran = await runOnOs(anon, { name: 'dev', cmd: 'whoami' })
@@ -294,7 +294,7 @@ test('a log bound before the voter rule gets it from upgradeOsServices, keeping 
     voters: rules.voters, minQuorum: rules.minQuorum,
     servicesSource: before, accountsSource: read('accounts.mjs'), stagedTopicSource: read('staged-topic.mjs') }) })
   const { admin, bob } = room
-  await admin.setGuestWrites({ who: 'anyone', topics: null })
+  await admin.grant({ subject: '@anyone', role: 'writer', target: 'domain:os' })
   const anon = await room.stranger()
   await runOnOs(anon, { name: 'dev', cmd: 'whoami' })
   const ask = (app, cmd) => settle(app, [update('sudo', 'request', { argv: [cmd], cwd: '/mnt', quorum: 1 })])
