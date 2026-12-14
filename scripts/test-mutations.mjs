@@ -314,6 +314,10 @@ const sites = [
   ['tests/vm-drive-owners.test.mjs', 'drive users: the share answers one user at a time, and a run depends only on those it looked up', 'packages/vm/src/machine-host/server.mjs', [
     ['${SHARED_GID}::/home/${u.user}', '${SHARED_GID}:,chronolog=${u.principal}:/home/${u.user}', "no user can read another user's account id"],
   ]],
+  ['tests/bench-os.test.mjs', 'budgets made from a run pass on it and fail on the nearest regression', 'scripts/bench-os.mjs', [
+    ["  for (const name of Object.keys(results)) if (!Object.hasOwn(budgets.scenarios, name)) failures.push(`${name}: no budget`)\n", '',
+      'a result without a budget fails the check'],
+  ]],
 ]
 
 await verifyMutations({
@@ -321,7 +325,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
+    'tests/helpers.mjs', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs'],
   sites,
-  expected: 135,
+  expected: 136,
 })
