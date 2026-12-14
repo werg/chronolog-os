@@ -101,7 +101,7 @@ Tendriller separates live previews, prepared attempts, signed operations and set
 
 ## Terminals
 
-The terminal screen is an observation. Process identity also includes the incarnation, step, checkpoint and state roots. Pi groups an editable prompt through Enter. Ctrl+C discards a pending prompt, or interrupts the process when there is no draft. Raw programs receive ordered bursts. An explicit submission ID, author time and topic assumptions follow the exact batch from simulation through commit. If the guest stages files, the second simulation includes the drive update in the same fact. Kilo’s save test compares RAM, checkpoint, fuel and file contents on executing and trusting replicas.
+The terminal screen is an observation. Process identity also includes the incarnation, step, checkpoint and state roots. Pi groups an editable prompt through Enter. Ctrl+C discards a pending prompt, or interrupts the process when there is no draft. Raw programs receive ordered bursts. An explicit submission ID, author time and topic assumptions follow the exact batch from simulation through commit. If the guest stages files, the second simulation includes the drive update in the same fact. Pi's file-writing test compares state, RAM, fuel and its HTTP receipt on executing and trusting replicas.
 
 This does not infer a shell language from ANSI escape sequences. Unsigned keystrokes remain local. An outbox in tab storage cannot recover a lost device. A process topic assumption can cause a conservative refusal after unrelated process activity.
 
