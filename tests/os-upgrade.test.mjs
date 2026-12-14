@@ -12,6 +12,7 @@ import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { jobDescriptors, osImageDigest, upgradeOs } from '../packages/wasm-os/src/os.mjs'
 import { buildJobProgram } from '../scripts/build-job-programs.mjs'
 import { openJobOs, plain } from './job-helpers.mjs'
+import { openGuestWrites } from './helpers.mjs'
 
 // Echoes each line it reads, after a two-letter tag; exits at end of input.
 const echo = tag => {
@@ -48,7 +49,7 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
   const runs = (await g.app.query('os/dev', null)).results.length
 
   // A device without the bind right (a guest the log lets write) cannot upgrade the OS.
-  await g.app.setGuestWrites({ who: 'anyone', topics: null })
+  await openGuestWrites(g.app)
   await g.app.sync()
   const guest = await LogApplicationSession.open({ genesis: g.genesis, host: g.host, identity: createLogIdentity(),
     store: new MemoryBytesStore(), syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })

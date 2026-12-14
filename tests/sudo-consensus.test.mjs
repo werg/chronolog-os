@@ -13,7 +13,7 @@ import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
 import { bindOsServices, bindOsServicesFromBytes, claimOsAccount, createOs, isOsRunModifying, runOnOs, upgradeOsServices } from '../packages/wasm-os/src/os.mjs'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS } from '../packages/wasm-os/src/accounts.mjs'
-import { quickSettlement } from './helpers.mjs'
+import { openGuestWrites, quickSettlement } from './helpers.mjs'
 
 const src = resolve(import.meta.dirname, '../packages/wasm-os/src')
 const href = file => pathToFileURL(resolve(src, file)).href
@@ -267,7 +267,7 @@ test('a passed vote lets its requester run the voted command as root once, which
 test('where anyone may write, an anonymous guest cannot ask for root on any replica; a member can', async t => {
   const room = await openRoom(t)
   const { admin, bob } = room
-  await admin.setGuestWrites({ who: 'anyone', topics: null })
+  await openGuestWrites(admin)
   const anon = await room.stranger()
   // Its first run gives it an anon-* account, as on the Desktop
   const ran = await runOnOs(anon, { name: 'dev', cmd: 'whoami' })
@@ -294,7 +294,7 @@ test('a log bound before the voter rule gets it from upgradeOsServices, keeping 
     voters: rules.voters, minQuorum: rules.minQuorum,
     servicesSource: before, accountsSource: read('accounts.mjs'), stagedTopicSource: read('staged-topic.mjs') }) })
   const { admin, bob } = room
-  await admin.setGuestWrites({ who: 'anyone', topics: null })
+  await openGuestWrites(admin)
   const anon = await room.stranger()
   await runOnOs(anon, { name: 'dev', cmd: 'whoami' })
   const ask = (app, cmd) => settle(app, [update('sudo', 'request', { argv: [cmd], cwd: '/mnt', quorum: 1 })])
@@ -344,9 +344,10 @@ test('a denied or expired request never runs as root, and shell votes are signed
   assert.deepEqual(Object.values(settled.ballots).map(b => b.user).sort(), ['ann', 'bob', 'cat'])
   assert.equal(await rootRun(bob, settled), 'os:sudo_not_approved', 'a denied request never runs as root')
 
-  // A request cannot be backdated past its vote period: that window has closed, so the
-  // session refuses the write as `late` and no replica ever folds it (the reducer's own
-  // deadline rule is checked at exact times above). Commands never wait for finality, so the
+  // A request cannot be backdated: its window has closed, so the session refuses the write as
+  // `late` and no replica ever folds it (the reducer's own deadline rule is checked at exact
+  // times above). It is dated past its vote period, or at the log's creation if the log is
+  // younger than that (a fact dated before the genesis is refused outright). Commands never wait for finality, so the
   // test waits here, once, until bob's device has seen an anchor past that window; a device
   // that has not yet would fold the write provisionally and then show the same `late` refusal.
   await bob.whenFinal('os', { signal: AbortSignal.timeout(60_000) })
@@ -354,7 +355,7 @@ test('a denied or expired request never runs as root, and shell votes are signed
   // Signed inline, so bob's own session judges it while authoring. (A deferred intent dated two
   // minutes back would first be refused by the service: bob was not a member yet.)
   const backdated = await runOnOs(bob, { name: 'dev', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' }, cmd: 'sudo whoami',
-    authorTimeMs: now - SUDO_VOTE_MS - 1000, attest: true })
+    authorTimeMs: Math.max(now - SUDO_VOTE_MS - 1000, bob.genesis.createdAtMs + 1), attest: true })
   assert.equal(backdated.code, 'late', 'a request authored before a closed window is refused')
   await admin.sync()
   assert.equal((await admin.query('sudo', { query: 'recent', arguments: {} })).some(r => r.argv.join(' ') === 'whoami'), false)
