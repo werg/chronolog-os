@@ -69,6 +69,12 @@ export { FIRST_UID, RESULTS_KEPT } from './accounts.mjs'
 
 // The OS's caps (os-browser.mjs): a run may use this much fuel unless the OS's settings say less.
 const DEFAULT_MAX_FUEL = 40_000_000_000
+/**
+ * The fuel of one slice of a job (its quantum): a job compiled with `polls: 'io+fuel'` stops after
+ * it, so a program that never waits returns to the terminal between slices and Ctrl-C ends it at
+ * the next one. PROVISIONAL until measured: about a second of a browser's metered Wasm.
+ */
+export const JOB_SLICE_FUEL = 1_000_000_000
 const WRITE_TOPIC_RE = /^(?:db|source|mail|sudo|procs)(\/[A-Za-z0-9_.-]+)?$/u
 const CUSTOM_WRITE_TOPIC_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}(?:\/[A-Za-z0-9_.-]{1,64})*$/u
 const FORBIDDEN_WRITE_TOPIC = t => t === 'vfs' || t === 'effects' || t.startsWith('os/') || t.startsWith('vm/')
@@ -361,13 +367,14 @@ function execCommand(state, input, tx, ctx) {
   const pkgRefs = packageRefs(state)
   // The program's own environment (a launcher's PYTHONHOME, say), under the account's.
   const env = { ...job.env, ...commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo: null, self: null, pure: false }) }
-  // A job runs until it waits or exits. Each input gets the whole budget (per-transition): a
-  // runaway input is refused and the process stays at its last checkpoint.
+  // A job runs in slices until it waits or exits. Each input gets the whole budget (per-transition):
+  // past it the input is refused and the process stays at its last checkpoint. Between slices it
+  // is yielded, the device's scheduler steps it, and a signal (Ctrl-C) lands at the boundary.
   const maxFuel = job.maxFuel ?? fuelCeiling(state, ctx)
   const spawn = {
     pid: input.pid, descriptorRef: job.descriptor, lifecycle: 'resident', entry: '_start', wasi: true,
     argv, env, cwd, tty: { cols: tty.cols, rows: tty.rows },
-    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel, quantumFuel: maxFuel },
+    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel, quantumFuel: Math.min(maxFuel, JOB_SLICE_FUEL) },
     permissions, runFirstQuantum: true,
     // Installed packages, mounted at /pkg over the image's, which the job's descriptor pins.
     packages: pkgRefs,
