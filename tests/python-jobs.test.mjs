@@ -16,7 +16,7 @@ import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { IPYTHON_LIBS, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
-import { buildJobProgram, pythonJobs } from '../scripts/build-job-programs.mjs'
+import { buildJobProgram, PYTHON_JOB_STACK_BYTES, pythonJobs } from '../scripts/build-job-programs.mjs'
 import { buildPythonImage } from '../scripts/build-python-image.mjs'
 import { pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
@@ -40,7 +40,7 @@ function python() {
     const committed = join(PREINSTALLED_DIR, 'jobs/cpython-python3.continuation')
     const program = existsSync(committed + '.wasm')
       ? { ...JSON.parse(readFileSync(committed + '.json', 'utf8')), bytes: new Uint8Array(readFileSync(committed + '.wasm')) }
-      : await buildJobProgram(new Uint8Array(cpythonWasm(archive)))
+      : await buildJobProgram(new Uint8Array(cpythonWasm(archive)), { stackMemoryBytes: PYTHON_JOB_STACK_BYTES })
     return { archive, program }
   })()
   return shared

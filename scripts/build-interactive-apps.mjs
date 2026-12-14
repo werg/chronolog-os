@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { compileResumableWasm } from '../packages/wasm-os/src/proc-tree.mjs'
+import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const WASM_OS = join(ROOT, 'packages/wasm-os')
@@ -39,7 +39,7 @@ function emit(file, bytes) {
 
 for (const app of APPS) {
   const raw = new Uint8Array(readFileSync(join(TARGET_DIR, `${app.name}.wasm`)))
-  const compiled = await compileResumableWasm(raw, {
+  const compiled = await compileWasmContinuation(raw, {
     maxMemoryBytes: app.maxMemoryBytes,
     stackMemoryBytes: app.stackMemoryBytes,
     allowWasi: true,

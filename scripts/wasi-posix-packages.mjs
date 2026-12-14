@@ -79,7 +79,8 @@ const terminalCases = [
 if (terminalCases.some(c => existsSync(join(dir, c.needs + '.wasm')))) {
   const { LogApplicationSession, LogService, createLog, createLogIdentity } = await import('@chronolog/peer-session')
   const { putWasiProcV3Descriptor, putWasmContinuationProgram, seedStandardModules } = await import('@chronolog/peer-session/kernel')
-  const { compileResumableWasm, deliverToProc, spawnProc, stepProc } = await import('../packages/wasm-os/src/proc-tree.mjs')
+  const { compileWasmContinuation } = await import('@chronolog/peer-session/kernel')
+  const { deliverToProc, spawnProc, stepProc } = await import('../packages/wasm-os/src/proc-tree.mjs')
   const { osSettlement } = await import('../packages/wasm-os/src/os-browser.mjs')
   for (const c of terminalCases) {
     const path = join(dir, c.needs + '.wasm')
@@ -93,7 +94,7 @@ if (terminalCases.some(c => existsSync(join(dir, c.needs + '.wasm')))) {
     await app.sync()
     const std = await seedStandardModules(app.cas)
     const program = await putWasmContinuationProgram(app.cas,
-      await compileResumableWasm(new Uint8Array(readFileSync(path)), { maxMemoryBytes: 64 << 20, allowWasi: true }), 'public')
+      await compileWasmContinuation(new Uint8Array(readFileSync(path)), { maxMemoryBytes: 64 << 20, allowWasi: true }), 'public')
     const descriptorRef = await putWasiProcV3Descriptor(app.cas, { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE,
       program, maxMemoryBytes: 64 << 20, maxFuel: 4_000_000_000 })
     await app.session.bindTopic({ domain: 'os', topic: 'procs', module: std['chronolog/proc-tree'], imports: std,

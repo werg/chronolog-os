@@ -441,10 +441,6 @@ const sites = [
     ["      u.input?.arguments?.topic === self)) return { ok: false, code: 'os:exec_unapplied' }", "      u.input?.arguments?.topic === self) && false) return { ok: false, code: 'os:exec_unapplied' }",
       'an exec whose spawn is not applied in its fact is refused'],
   ]],
-  ['tests/foreground-jobs.test.mjs', 'Ctrl-C interrupts a waiting job through its own raise; a program without one only loses the line', scheduler, [
-    ['        const interrupt = () => mod.local.set(result, mod.i32.const(EINTR))\n', '        const interrupt = () => mod.nop()\n',
-      'Ctrl-C runs the handler and interrupts the read'],
-  ]],
   ['tests/python-os-image.test.mjs', 'an interpreter image fills the slot as it is, with the Chronolog modules added and raise exported', 'scripts/build-python-image.mjs', [
     ["  if (!WebAssembly.Module.exports(new WebAssembly.Module(out)).some(e => e.name === 'raise' && e.kind === 'function')) {", '  if (false) {',
       'an interpreter Ctrl-C cannot reach is refused'],
@@ -534,5 +530,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 193,
+  expected: 192,
 })

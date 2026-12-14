@@ -3,7 +3,7 @@
 // then sleeps in `await_input` until an inbox event: a message with "type":"step" advances
 // `step`, "type":"add" adds one shape and "type":"burst" adds eight; a SIGTERM or SIGKILL
 // event ends it. Its state lives in linear memory, so checkpoints and forks carry it.
-import { compileResumableWasm } from '../packages/wasm-os/src/proc-tree.mjs'
+import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 
 const WAT = String.raw`(module
   (import "chronolog_proc" "await_input" (func $await_input (param i32) (result i32)))
@@ -103,7 +103,7 @@ export async function canvasFixtureProgram() {
     const mod = binaryen.parseText(WAT)
     try {
       if (!mod.validate()) throw new Error('canvas fixture does not validate')
-      compiled = compileResumableWasm(mod.emitBinary(), { maxMemoryBytes: 1 << 20, stackMemoryBytes: 64 * 1024, allowWasi: true })
+      compiled = compileWasmContinuation(mod.emitBinary(), { maxMemoryBytes: 1 << 20, stackMemoryBytes: 64 * 1024, allowWasi: true })
     } finally { mod.dispose() }
   }
   return compiled
