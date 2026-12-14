@@ -347,13 +347,14 @@ From a moment:
 - **Fork from here** makes a fork of the whole computer as it was at that moment (see below). Signed-in visitors can then choose **Make it a separate page**.
 - **Copy link** copies the moment's link (`#/?t=<moment>`).
 
-**Forks**, in the History bar, lists the forks of this computer made in this tab, and **Fork this computer now** makes one. A fork is a copy of the whole computer, its files, windows and processes, on a branch of the page's log. It is made at once, without an account, and changes nothing here. For each fork:
+**Forks**, in the History bar, lists the forks of this computer, whoever made them, and **Fork this computer now** makes one. A fork is a copy of the whole computer, its files, windows and processes, on a shared branch of the page's log. It is made at once, without an account, and changes nothing here. The page records its name, who made it and when, so anyone who can read the page can open it. A member keeps up to eight forks, a guest two, and a page sixteen; when they are used up, discard one first. For each fork:
 
 - **Files** lists its drive. **Bring this file to now** or **Bring this folder to now** copies it into the present, with the same Keep both and Replace choices as Restore.
 - **Compare with main** lists what differs between the fork and the present, and **Compare** does the same with another fork. Each row opens on the sides that have it.
-- **Discard** closes it. Closing the page discards its forks too.
+- **Copy link** copies the fork's link (`#/?k=<fork>`, with `&f=<path>` from **Files** for a file in it). Opening the link shows the fork's files.
+- **Discard** removes the fork from the list. Only whoever made it, or an administrator, can.
 
-A fork lives in the tab that made it, so its link (`#/?k=<fork>`) opens only there for now; elsewhere the Desktop says so.
+A link to a discarded fork says so and shows the computer as it is now.
 
 The page's Chronolog must read the past (`readViewAt`) for **Files then**, **Restore**, **Compare** and **Fork from here**. Until it does, the timeline still lists every moment and each window shows what it kept of it. **Files then** says "Files at this moment need a newer Chronolog".
 
