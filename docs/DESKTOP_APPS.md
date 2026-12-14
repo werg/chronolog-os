@@ -4,7 +4,7 @@ Every app on the Desktop opens in a window that is either private or shared. A p
 
 ## Open a window
 
-[Open the public Desktop](https://chronolog-os-demo-f4fg.tendriller.site/) and open the Apps drawer. **New windows** in the taskbar chooses where the next window opens: **Private** or **Shared**. Shared needs write access. Read-only visitors can watch shared windows and use private ones. Reopening the page restores the workspace's shared windows.
+[Open the public Desktop](https://chronolog-os-demo-f4fg.tendriller.site/) and open the Apps drawer. **New windows** in the taskbar chooses where the next window opens: **Private** or **Shared**. Anyone who may write here starts on **Shared**, including a visitor without an account on a page that lets anyone write; choose **Private** to keep a window to yourself. Read-only visitors can watch shared windows and use private ones. A visitor without an account shows a name made from its device key, such as "Calm Otter 3f", the same on every visit. Reopening the page restores the workspace's shared windows.
 
 | Window | Where it executes |
 | --- | --- |
@@ -18,11 +18,27 @@ The page fetches its own compressed app bundles on demand and checks the SHA-256
 
 ## Share a window
 
-Set **New windows** to **Shared** and open **Fifteen** in two browser profiles with write access. Both see the same window. Slide tile 9 left in one profile, then slide tile 1 up in the other. Open **History**, select an earlier point and choose **Fork** in the title bar to branch from it. The original window keeps going.
+Open **Fifteen** in two browser profiles with write access, with **New windows** on **Shared**. Both see the same window. Slide tile 9 left in one profile, then slide tile 1 up in the other. Open **History**, select an earlier point and choose **Fork** in the title bar to branch from it. The original window keeps going.
 
 Each browser renders the upstream app in an isolated frame. The shared window manager orders settled edits and stores the app build, parent, command when available, digest and checkpoint reference. A writer must name the current head. Concurrent writes against one head can have only one winner. An out-of-date writer rejoins the latest accepted state and may lose uncommitted changes. **Settings → When my edits conflict** decides whether your browser retries a losing input on the new head or holds it for review; see [choosing how to handle a race](GENERIC_INTERACTIONS.md#choosing-how-to-handle-a-race). A shared fork refers to an existing checkpoint and has its own subsequent history. Anyone with access to the workspace can read shared checkpoints, including document contents.
 
 A shared window retains the most recent 48 points. When the window manager and shared drive belong to the same log domain, saves up to 28 KiB commit with their VFS bytes. Larger saves and workspaces with separate domains stage immutable chunks first and commit the reference last, up to 4 MiB stored and 32 MiB decoded. Staged bytes can survive a rejected edit. Old files remain in the shared drive after history eviction or window close. The browser validates size and SHA-256 on restoration.
+
+### Invite and links
+
+A shared window's **Invite** button copies a link to that window and shows it as a QR code to scan with a phone. Whoever opens the link lands in the window. The dialog says who can use it: on a page that lets anyone write, no account is needed; on a page for signed-in writers, others can watch until they sign in.
+
+The Desktop follows these links when a page opens or when its address changes:
+
+| Link | Opens |
+| --- | --- |
+| `#/window/<id>` | That shared window, focused. If it was closed, the Desktop says so. |
+| `#/app/<id>` | A new window of that app in your default scope: `terminal`, a bundled app such as `fifteen`, or a program such as `pi` or `life-sim`. |
+| `#/scene/<id>` | A Welcome scene: `fork`, `freedoom`, `excalidraw`, `chess`, `life`, `terminal` or `rewind`. |
+| `#/fifteen=9.13.11` | A replay of those Fifteen moves in a private window. |
+| `#overview`, `#featured-apps`, `#chronolog-crdt` | That section of the Welcome window. |
+
+A link keeps a confidential branch prefix such as `#~team/window/<id>`. After the Desktop follows a link it removes it from the address bar, so a reload does not open the window again. `?demo=replay` with or without a `#fifteen=` path, `?demo=history` and `?demo=1` still work.
 
 ### Live drafts
 
@@ -52,11 +68,11 @@ In a shared window, Fifteen can advance an up-to-date peer by executing the slid
 
 #### Play the demo
 
-On the Welcome screen, choose **Play the demo**. The built-in Fifteen app needs no local server. Its real Wasm engine plays three moves. Open **History** on narrow screens. The journal shows how a movement becomes a named command, how many bytes the command takes, and whether a second instance reproduced the observed result.
+On the Welcome screen, choose **Watch a replay**. The built-in Fifteen app needs no local server. Its real Wasm engine plays three moves. **Rewind it yourself** instead opens Fifteen with the same three moves already recorded, ready to rewind. Open **History** on narrow screens. The journal shows how a movement becomes a named command, how many bytes the command takes, and whether a second instance reproduced the observed result.
 
 Select **Slide 9 left**, then **Fork** in the title bar. Try a different move in the copy and choose **Latest** in the original. **Replay this path** follows the selected point's ancestors, including a rewind followed by a new continuation. It plays in a disposable copy. **Stop playback** returns to the live app.
 
-**Copy replay link** is available for verified paths from the built-in starting board with up to 47 slides. For example, `?demo=replay#fifteen=9.13.11` contains only the tile targets. The recipient runs those moves afresh against their own copy of this demo. A link contains no source checkpoint or expected digest. It depends on this version's opening layout. The app rejects illegal moves.
+**Copy replay link** is available for verified paths from the built-in starting board with up to 47 slides. For example, `#/fifteen=9.13.11` contains only the tile targets. The recipient runs those moves afresh against their own copy of this demo. A link contains no source checkpoint or expected digest. It depends on this version's opening layout. The app rejects illegal moves.
 
 #### What a match means
 
