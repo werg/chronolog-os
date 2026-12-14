@@ -79,8 +79,12 @@ The Desktop follows these links when a page opens or when its address changes:
 | `#/scene/<id>` | A Welcome scene: `fork`, `freedoom`, `excalidraw`, `chess`, `life`, `terminal` or `rewind`. |
 | `#/fifteen=9.13.11` | A replay of those Fifteen moves in a private window. |
 | `#overview`, `#featured-apps`, `#chronolog-crdt` | That section of the Welcome window. |
+| `#/?t=<moment>` | The whole computer at that moment, read-only (see [Time travel](#time-travel)). |
+| `#/?w=<window>`, `#/?f=<path>` | That window, focused, or that file in Files. With `t=`, the window or file as it was at that moment. |
 
-A link keeps a confidential branch prefix such as `#~team/window/<id>`. After the Desktop follows a link it removes it from the address bar, so a reload does not open the window again. `?demo=replay` with or without a `#fifteen=` path, `?demo=history` and `?demo=1` still work.
+The parts of a `#/?` link combine, for example `#/?t=<moment>&w=<window>&f=/home/ada/project/notes.txt`. **Copy link** on a moment, on a window at a moment, or on a file in Files makes one; **Invite** gives a window's link. A visitor without an account can open it on a page that anyone can read. When a part cannot be shown, the Desktop shows the rest and says why in a sentence: the window was closed, the file is not there now, that moment is not in this device's history yet, or this page cannot show it.
+
+A link keeps a confidential branch prefix such as `#~team/window/<id>`. After the Desktop follows a `#/window/` or `#/app/` link it removes it from the address bar, so a reload does not open the window again. A moment link stays in the address while the moment is shown, so a reload shows it again, and goes when you choose **Back to now**. `?demo=replay` with or without a `#fifteen=` path, `?demo=history` and `?demo=1` still work.
 
 ### Live drafts
 
@@ -154,7 +158,6 @@ With the image's Clang, `cc hello.c -o hello && ./hello` compiles, links and run
 - **`%pip install`.** While the cell runs, it shows each download as pip makes it: "Waiting for the owner's browser to fetch numpy-….whl · 2 wheels, 3.1 MB so far". Each request goes through the owner's approval and the owner's browser, and its response is recorded with a receipt. When the cell ends it says what happened: "Installed tinyhello-1.0. Downloaded 1 wheel (3 KB) through the owner's browser.", or "Already installed".
 - **Who ran a cell.** Under each run cell: "Ran by Ana · 14/12/2026, 09:30", with a badge. A run made in this window says so. For any other run, the badge shows what the Desktop could check of its signed operation, and "Not checked here" until it can say more.
 - **As of 5 min ago.** This runs the selected cell on a fork of the kernel. The fork starts from the last kernel state between cells at least five minutes old. The fork runs in a window of its own, and its output is shown next to the present output. The present kernel and the notebook are left as they are. If the kernel kept no state from that long ago, the panel gives the time of the earliest state it kept. The fork is a real process in the Desktop's log, and it ends (SIGKILL) when you close the comparison, compare the cell again or close the window. Opening the comparison again forks again. A comparison left running by a closed tab or a crash ends the next time this device opens the notebook: it is found among this device's own forks in the comparison's namespace, as the process tree recorded them.
-- **Save picture.** Each save carries a small picture for others' window summaries: the last cell that ran and its output, or its plot. It shows only what the notebook recorded.
 - **Publish page.** This downloads one HTML file with the cells, their recorded outputs and the plots, plus who ran each cell and when, and when it was published. The page loads nothing and runs nothing; its policy is `default-src 'none'`. It is a snapshot to share as it stands. The live notebook stays in the Desktop's log.
 
 ### Puzzles and Fifteen
@@ -273,6 +276,24 @@ Check the published part counts in `gui-catalog.mjs` after rebuilding. A changed
 ## Boundaries and history
 
 Chronolog process windows have retained step history and checkpoint forks. GUI applications share their declared checkpoint state and actions. Their DOM, JavaScript runtime, GPU resources and event timing remain local to each renderer.
+
+### Time travel
+
+**History**, in the taskbar, opens one timeline for the whole computer: every accepted change to its files, windows, processes and journals is a moment, with who made it and when ("Ran rm -rf ~/project · Ada · 14.02"). Drag the slider, or press Alt+Shift+[ and Alt+Shift+] to step, and the Desktop shows the computer at that moment. Nothing runs again: the moment is read from the page's log. The moments load when History opens, and a moment's files and windows load when you stop on it.
+
+While a moment is shown, a banner says so and the Desktop under it does not take input. Nothing you do there writes to the present. Every shared write is refused with `VIEWING_PAST`, except due process wake-ups and the clock of a shared game others are playing. **Back to now** (or Escape) returns. The address holds the moment's link while it is shown.
+
+From a moment:
+
+- **Files then** lists the drive as it was. Choose a file to read its start. **Restore this file** or **Restore this folder** writes it back to the present in one operation. If something at that path changed since then, the Desktop asks: **Keep both** puts the earlier version beside the newer one as `name (restored 14.02).ext`, **Replace** writes over it. A restore never overwrites a change made after it was planned; it fails instead and you try again. Two people restoring the same moment write it once.
+- **Windows then** shows each window at that moment: its last saved point, a process's step and screen, or that it opened later.
+- **Compare with now** lists the files added, changed and gone since then, the windows opened, closed or moved on, and the processes that changed. Each row opens either side.
+- **Fork from here** opens a copy of the whole computer as it was at that moment, on this page and with its own link. Anyone who may write here can do it, without an account. Signed-in visitors can then choose **Make it a separate page**.
+- **Copy link** copies the moment's link (`#/?t=<moment>`).
+
+The page's Chronolog must read the past (`readViewAt`) for **Files then**, **Restore**, **Compare** and **Fork from here**. Until it does, the timeline still lists every moment and each window shows what it kept of it. **Files then** says "Files at this moment need a newer Chronolog".
+
+`@chronolog/wasm-os/timeline` holds the same operations for programs: `machineMoments`, `openPast`, `planRestore`, `restoreFromPast` and `diffMachines`.
 
 ### What each window can restore
 
