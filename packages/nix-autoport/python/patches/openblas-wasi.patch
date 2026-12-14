@@ -1,0 +1,64 @@
+OpenBLAS for wasm32-wasip1 without SIMD or threads.
+
+ctest.c: wasi is the wasm architecture (OpenBLAS knew only Emscripten, which it treats as Windows).
+c_check: wasm32 is a 32-bit target (OpenBLAS forced 64 for Emscripten's emulation).
+Makefile.wasm: no -msimd128; TARGET=GENERIC selects the generic C kernels.
+memory.c: sys/ipc.h only with System V IPC, which WASI does not have (NO_SYSV_IPC).
+
+--- a/c_check
++++ b/c_check
+@@ -131,7 +131,11 @@
+     	defined=1
+     	;;
+     arm|arm64) defined=1 ;;
+-    zarch|e2k|alpha|ia64|riscv64|loongarch64|wasm)
++    wasm)
++    	defined=1
++    	BINARY=32
++    	;;
++    zarch|e2k|alpha|ia64|riscv64|loongarch64)
+     	defined=1
+     	BINARY=64
+     	;;
+--- a/ctest.c
++++ b/ctest.c
+@@ -182,6 +182,10 @@
+ OS_WINDOWS
+ #endif
+ 
++#if defined(__wasi__)
++ARCH_WASM
++#endif
++
+ #if defined(TARGET_OS_IPHONE)
+ OS_IOS
+ #endif
+--- a/driver/others/memory.c
++++ b/driver/others/memory.c
+@@ -144,9 +144,9 @@
+ #include <sys/mman.h>
+ #ifndef NO_SYSV_IPC
+ #include <sys/shm.h>
+-#endif
+ #include <sys/ipc.h>
+ #endif
++#endif
+ 
+ #include <sys/types.h>
+ 
+@@ -1725,9 +1725,9 @@
+ #include <sys/mman.h>
+ #ifndef NO_SYSV_IPC
+ #include <sys/shm.h>
+-#endif
+ #include <sys/ipc.h>
+ #endif
++#endif
+ 
+ #include <sys/types.h>
+ 
+--- a/Makefile.wasm
++++ b/Makefile.wasm
+@@ -1 +1 @@
+-CCOMMON_OPT += -msimd128
++# wasm32-wasip1 without SIMD: the generic C kernels.

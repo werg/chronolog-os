@@ -3,8 +3,12 @@
 // the interpreter's dlopen loads. `audit` checks a built wheel and writes what it needs next to it;
 // `check` compares those needs with what a dynamic interpreter exports (image.mjs --dynamic).
 //
-//   node wheel.mjs audit --wheel dist/x.whl --out $out --work $TMPDIR [--tag cp313-cp313-wasi_0_0_0_wasm32]
+//   node wheel.mjs audit --wheel dist/x.whl --out $out --work $TMPDIR [--tag cp313-cp313-wasi_0_0_0_wasm32] [--global]
 //   node wheel.mjs check --exports <python3.exports> <wheel.json> ...
+//
+// A `--global` wheel is a library loaded with RTLD_GLOBAL before the modules that use it (such as
+// scipy-openblas32): its wheel.json lists what its modules export (`provides`), and `check` counts
+// those names as available to the other wheels it is given.
 //
 // A side module may import only from `env` (functions, the memory, the table, the stack pointer,
 // memory and table bases, exception tags) and `GOT.mem`/`GOT.func`; anything else, a WASI import
@@ -60,10 +64,11 @@ export function sideModuleInfo(bytes, { name = 'module', init = null } = {}) {
     needs.add(imp.name)
   }
   const exports = WebAssembly.Module.exports(module).map(e => e.name)
+  const provides = exports.filter(n => !n.startsWith('__wasm_') && !n.startsWith('PyInit_')).sort()
   if (!exports.includes('__wasm_call_ctors')) throw new Error(`WHEEL_NO_CTORS:${name}`)
   if (init !== null && !exports.includes(init)) throw new Error(`WHEEL_NO_INIT:${name}:${init}`)
   return { bytes: bytes.length, sha256: sha256(bytes), memSize: dylink.memSize, tableSize: dylink.tableSize,
-    exceptions, needs: [...needs].sort() }
+    exceptions, needs: [...needs].sort(), provides }
 }
 
 /** The name, version and tag of a wheel file name (PEP 427). */
@@ -74,7 +79,7 @@ export function wheelName(file) {
 }
 
 /** Audit a built wheel: copy it to `out` with wheel.json describing its side modules. */
-export function auditWheel(wheel, out, work, { tag = null } = {}) {
+export function auditWheel(wheel, out, work, { tag = null, global = false } = {}) {
   const id = wheelName(wheel)
   if (tag !== null && id.tag !== tag) throw new Error(`WHEEL_TAG:${basename(wheel)}:expected ${tag}`)
   const root = join(work, 'wheel')
@@ -86,7 +91,8 @@ export function auditWheel(wheel, out, work, { tag = null } = {}) {
     const module = extensionModule(f.rel.replace(/^[^/]+\.data\/(?:platlib|purelib)\//u, ''))
     if (module === null) throw new Error(`WHEEL_EXTENSION_NAME:${f.rel}`)
     const info = sideModuleInfo(readFileSync(join(root, f.rel)), { name: f.rel, init: `PyInit_${module.split('.').at(-1)}` })
-    modules.push({ path: f.rel, module, ...info })
+    const { provides, ...rest } = info
+    modules.push({ path: f.rel, module, ...rest, ...(global ? { provides } : {}) })
   }
   modules.sort((a, b) => a.path < b.path ? -1 : 1)
   const bytes = readFileSync(wheel)
@@ -95,7 +101,9 @@ export function auditWheel(wheel, out, work, { tag = null } = {}) {
   const manifest = {
     format: WHEEL_FORMAT, file: basename(wheel), ...id, sha256: sha256(bytes), bytes: bytes.length,
     exceptions: modules.some(m => m.exceptions) ? 'wasm-eh-v1' : null,
-    needs: [...new Set(modules.flatMap(m => m.needs))].sort(), modules,
+    needs: [...new Set(modules.flatMap(m => m.needs))].sort(),
+    ...(global ? { global: true, provides: [...new Set(modules.flatMap(m => m.provides))].sort() } : {}),
+    modules,
   }
   writeFileSync(join(out, 'wheel.json'), JSON.stringify(manifest, null, 1) + '\n')
   return manifest
@@ -107,23 +115,35 @@ export function missingExports(manifest, exports) {
   return manifest.needs.filter(n => !have.has(n))
 }
 
+/**
+ * For each wheel, the names neither the interpreter nor a global wheel provides: `{file: [names]}`
+ * for the wheels with any. A global wheel's own needs are checked against the interpreter alone.
+ */
+export function unresolved(manifests, exports) {
+  const interpreter = exports instanceof Set ? exports : new Set(exports)
+  const all = new Set([...interpreter, ...manifests.filter(m => m.global).flatMap(m => m.provides)])
+  const out = {}
+  for (const m of manifests) {
+    const missing = missingExports(m, m.global ? interpreter : all)
+    if (missing.length) out[m.file] = missing
+  }
+  return out
+}
+
 if (import.meta.main) {
   const [command, ...rest] = process.argv.slice(2)
   if (command === 'audit') {
     const { values } = parseArgs({ args: rest, options: { wheel: { type: 'string' }, out: { type: 'string' },
-      work: { type: 'string' }, tag: { type: 'string' } } })
-    const m = auditWheel(values.wheel, values.out, values.work, { tag: values.tag ?? null })
+      work: { type: 'string' }, tag: { type: 'string' }, global: { type: 'boolean', default: false } } })
+    const m = auditWheel(values.wheel, values.out, values.work, { tag: values.tag ?? null, global: values.global })
     process.stdout.write(`${m.file}: ${m.modules.length} side modules, ${m.bytes} bytes, ${m.needs.length} imports\n`)
   } else if (command === 'check') {
     const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { exports: { type: 'string' } } })
     const exports = new Set(readFileSync(values.exports, 'utf8').split('\n').filter(Boolean))
-    let bad = 0
-    for (const file of positionals) {
-      const m = JSON.parse(readFileSync(file, 'utf8'))
-      const missing = missingExports(m, exports)
-      if (missing.length) { bad++; process.stderr.write(`${m.file}: the interpreter does not export ${missing.join(' ')}\n`) }
-    }
-    if (bad) process.exit(1)
+    const problems = unresolved(positionals.map(file => JSON.parse(readFileSync(file, 'utf8'))), exports)
+    for (const [file, missing] of Object.entries(problems))
+      process.stderr.write(`${file}: neither the interpreter nor a global wheel exports ${missing.join(' ')}\n`)
+    if (Object.keys(problems).length) process.exit(1)
   } else {
     process.stderr.write('usage: wheel.mjs audit|check ...\n')
     process.exit(2)

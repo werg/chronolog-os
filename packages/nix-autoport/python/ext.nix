@@ -8,8 +8,10 @@
 # `wheel = true` builds the shipped form: a wheel tagged for our CPython whose extension modules are
 # side modules (pyext-cc in side mode), audited by wheel.mjs ($out/<file>.whl, $out/wheel.json).
 # `wheel = false` builds extension objects for a static interpreter image (collect.mjs).
-# A wheel's `deps` are wheels too: they are unpacked into $DEPS_SITE for the build (headers, .pxd
-# files, pure Python); the cross file's properties may name @DEPS_SITE@.
+# A wheel's `deps` are wheels too: they are unpacked into $DEPS_SITE for their headers and
+# pkg-config files, which the cross file's properties and `pkgConfigDirs` may name (@DEPS_SITE@,
+# $DEPS_SITE). They are not on PYTHONPATH: build-time imports and cimports get the build Python's
+# own copy (numpy), since the wheel's extension modules do not load on the build machine.
 { native, cpython, tools, buildPython }:
 { attr, pkg ? native.python313Packages.${attr}, deps ? [ ], choices ? { }, wheel ? false }:
 let
@@ -67,7 +69,7 @@ in native.stdenv.mkDerivation {
     ${lib.concatMapStrings (d: lib.optionalString (d.passthru.wheel or false) ''
       for w in ${d}/*.whl; do python3 -I -m zipfile -e "$w" $DEPS_SITE; done
     '') deps}
-    export PYTHONPATH=${cpython}/lib/cross:$DEPS_SITE${lib.concatMapStrings (d: lib.optionalString (!(d.passthru.wheel or false)) ":${d}/site") deps}
+    export PYTHONPATH=${cpython}/lib/cross${lib.concatMapStrings (d: lib.optionalString (!(d.passthru.wheel or false)) ":${d}/site") deps}
     sed "s|@DEPS_SITE@|$DEPS_SITE|g" ${crossFile} > $PWD/cross.ini
     export PKG_CONFIG_LIBDIR=${pkgConfigPath} PKG_CONFIG_PATH=
     ${lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}\n") (choices.env or { }))}

@@ -17,6 +17,9 @@
 #                           what image.dynamic exports (wheel.mjs check)
 #   python.image.dynamic    the interpreter side modules load into: exports libpython, libc, the
 #                           C++ runtime and libchronolog-posix whole; python3.exports lists them
+#   python.openblas         OpenBLAS with LAPACK in C, generic kernels, as a PIC static library;
+#   python.wheel.scipy-openblas32  the same as one side module loaded with RTLD_GLOBAL (openblas.nix),
+#                           which scipy imports BLAS and LAPACK from
 #   python.mkImage          { name, exts, entry ? null, ldflags ? [], optimize ? false, dynamic ? false }
 #                           -> image; `entry` replaces python.o (main), e.g. with a reactor entry object
 #   python.recipe           what an output's identity covers
@@ -27,10 +30,11 @@ let
   tools = import ./toolchain.nix { inherit native sdk; };
   cpython = import ./cpython.nix { inherit native sdk; inherit (tools) zlib posix; };
   # The build-platform interpreter that runs PEP 517 backends; the same 3.13 as the target, so
-  # Cython and bytecode match it.
+  # Cython and bytecode match it. numpy is the same release as wheel.numpy, for what builds import
+  # or cimport at build time (f2py, code generators, .pxd files); headers come from the wheel.
   buildPython = native.python313.withPackages (ps: with ps; [
     build meson-python cython setuptools setuptools-scm wheel packaging pyproject-metadata
-    pybind11 cppy versioneer
+    pybind11 cppy versioneer numpy
   ]);
   mkExt = import ./ext.nix { inherit native cpython tools buildPython; };
   choices = import ./python-overrides.nix { inherit native tools buildPython; ext = exts; };
@@ -39,6 +43,7 @@ let
     numpy = extFor "numpy" [ ];
   };
   wheelFor = attr: deps: mkExt { inherit attr deps; choices = choices.${attr} or { }; wheel = true; };
+  openblas = import ./openblas.nix { inherit native sdk tools cpython buildPython; };
   wheels = {
     numpy = wheelFor "numpy" [ ];
     pandas = wheelFor "pandas" [ wheels.numpy ];
@@ -46,6 +51,8 @@ let
     kiwisolver = wheelFor "kiwisolver" [ ];
     pillow = wheelFor "pillow" [ ];
     matplotlib = wheelFor "matplotlib" [ wheels.numpy ];
+    scipy-openblas32 = openblas.wheel;
+    scipy = wheelFor "scipy" [ wheels.numpy wheels.scipy-openblas32 ];
   };
   # Pure-Python wheels the platform wheels require, as nixpkgs built them (tag py3-none-any;
   # wheelhouse.py refuses any other). tzdata: WASI has no system time zone database, and zoneinfo
@@ -86,6 +93,7 @@ let
 in {
   inherit sdk cpython buildPython mkImage wheelhouse;
   inherit (tools) toolchain sideToolchain zlib posix;
+  openblas = openblas.library;
   ext = exts;
   wheel = wheels;
   image = images;
