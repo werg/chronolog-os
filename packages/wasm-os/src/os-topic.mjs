@@ -38,7 +38,10 @@
 //! Queries:
 //! - `null` / `{ query: 'state' }` — topic summary
 //! - `{ query: 'image' }` — the digest of the image the binding runs (`config.image`), or null
-//! - `{ query: 'result', operationId }` — settled result for one invocation
+//! - `{ query: 'result', operationId }` — settled result for one invocation (or `{ opId }`: the
+//!   run whose fact has that id, as a drive entry's `opId` names it)
+//! - `{ query: 'wrote', path }` — the kept runs that wrote, created, moved or removed a drive path,
+//!   newest first (a file's history, as far back as the kept results reach)
 //! - `{ query: 'describe' }` — unified `chronolog-tool/v1` descriptor for humans and agents
 
 import { derive } from 'chronolog:derive'
@@ -85,6 +88,19 @@ const PERMISSION_RULES = new Set(['owner', 'writers', 'anyone'])
 const RUNNER_CODE_RE = /^wasi:[a-z][a-z0-9_]{0,63}$/u
 export const runnerCode = rejected => typeof rejected === 'string' && RUNNER_CODE_RE.test(rejected) ? rejected : 'wasi:quantum_failed'
 const JOB_PERMISSIONS = Object.freeze({ compute: 'owner', deliver: 'owner', signal: 'owner', fork: 'owner' })
+
+/** How many paths a run's `wrote` keeps. */
+const WROTE_KEPT = 64
+
+/** The drive paths a run's write list touches, sorted, once each, at most WROTE_KEPT (its `wrote`). */
+function wrotePaths(commands) {
+  const paths = new Set()
+  for (const c of Array.isArray(commands) ? commands : []) {
+    const args = c && typeof c.arguments === 'object' && c.arguments !== null ? c.arguments : {}
+    for (const key of ['path', 'from', 'to']) if (typeof args[key] === 'string' && args[key].startsWith('/')) paths.add(args[key])
+  }
+  return [...paths].sort().slice(0, WROTE_KEPT)
+}
 
 const isStringMap = v => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(x => typeof x === 'string')
 function sanitizeCallerEnv(raw) {
@@ -338,6 +354,7 @@ function execCommand(state, input, tx, ctx) {
       commands: state.commands + 1,
       results: [...state.results, {
         operationId: tx.operationId,
+        opId: tx.opId,
         principal,
         user: account.user,
         command: { argv: command.argv, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
@@ -441,6 +458,7 @@ function runCommand(state, input, tx, ctx) {
   const user = sudo !== null ? 'root' : account.user
 
   const ran = command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }
+  const driveCommands = Array.isArray(out.commands) ? out.commands : []
   const result = {
     exitCode: out.exitCode,
     stdout: out.stdout ?? '',
@@ -462,14 +480,17 @@ function runCommand(state, input, tx, ctx) {
       commands: state.commands + 1,
       results: [...state.results, {
         operationId: tx.operationId,
+        opId: tx.opId,
         principal,
         user,
         command: { ...ran, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
         ...(sudo !== null ? { sudo } : {}),
         timeMs: tx.authorTimestampMs,
+        // The drive paths this run wrote (provenance: which command made a file)
+        wrote: wrotePaths(driveCommands),
         result,
       }].slice(-RESULTS_KEPT),
-      driveOutput: { opId: tx.opId, commands: Array.isArray(out.commands) ? out.commands : [] },
+      driveOutput: { opId: tx.opId, commands: driveCommands },
       staged: { opId: tx.opId, topics: staged },
     },
   }
@@ -539,7 +560,12 @@ export default {
         migration: state.migration ?? null, envRevision: state.envRevision ?? 0 }
     }
     if (q && typeof q === 'object' && q.query === 'result') {
+      if (typeof q.opId === 'string') return state.results.find(r => r.opId === q.opId) ?? null
       return state.results.find(r => r.operationId === q.operationId) ?? null
+    }
+    if (q && typeof q === 'object' && q.query === 'wrote') {
+      if (typeof q.path !== 'string') return []
+      return state.results.filter(r => Array.isArray(r.wrote) && r.wrote.includes(q.path)).reverse()
     }
     if (q && typeof q === 'object' && q.query === 'describe') {
       return {
