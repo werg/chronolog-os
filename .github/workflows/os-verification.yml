@@ -29,6 +29,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run verify:inventory
+      - run: npm run check:docs
       - run: npm run test:models
       - run: npm run test:mutations
       - name: Recover the VFS ledger after faults and compare cold replicas

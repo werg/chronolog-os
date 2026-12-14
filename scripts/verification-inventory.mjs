@@ -74,7 +74,7 @@ export function checkWorkflows(workflows) {
   }
   for (const [name, files] of Object.entries(groups)) expect('node scripts/test-strict.mjs --group ' + name, files)
   for (const command of [
-    'npm run verify:inventory', 'npm run test:models', 'npm run test:mutations', 'npm run test:rust',
+    'npm run verify:inventory', 'npm run check:docs', 'npm run test:models', 'npm run test:mutations', 'npm run test:rust',
     'npm run verify:upstream -- ../chronolog', 'npm run chronolog:check', 'node scripts/verify-riscv-isa.mjs',
     'node scripts/test-riscv-mutations.mjs',
   ]) expect(command)
