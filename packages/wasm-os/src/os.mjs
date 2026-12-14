@@ -15,6 +15,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { imagePackages, pythonImagePackages } from './preinstalled.mjs'
+import { clangImagePackages } from './clang-image.mjs'
 import { imageJobs } from './jobs.mjs'
 import {
   base64ToBytes,
@@ -89,9 +90,10 @@ const cached = (cas, key, load) => {
   return perCas.get(key)
 }
 /**
- * The preinstalled nixpkgs commands (preinstalled.json of `@chronolog/wasm-os-nixpkgs`) and the
- * image's Python (python.json), stored in `cas`, as `{ command: pkgRef }`. An OS without its image is an error: install the companion
- * package or pass `packages`.
+ * The preinstalled nixpkgs commands (preinstalled.json of `@chronolog/wasm-os-nixpkgs`), the
+ * image's Python (python.json) and its C/C++ toolchain (clang.json), stored in `cas`, as
+ * `{ command: pkgRef }`. An OS without its image is an error: install the companion package or
+ * pass `packages`.
  */
 export function preinstalledPackages(cas, { exceptions } = {}) {
   return cached(cas, exceptions === 'wasm-eh-v1' ? 'eh' : 'base', async () => {
@@ -100,8 +102,12 @@ export function preinstalledPackages(cas, { exceptions } = {}) {
     const readFile = async path => new Uint8Array(readFileSync(resolve(PREINSTALLED_DIR, 'artifacts', path)))
     const commands = await imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions, readFile })
     const pythonPath = resolve(PREINSTALLED_DIR, 'python.json')
-    if (!existsSync(pythonPath)) return commands
-    return { ...await pythonImagePackages(cas, { index: JSON.parse(readFileSync(pythonPath, 'utf8')), exceptions, readFile }), ...commands }
+    const clangPath = resolve(PREINSTALLED_DIR, 'clang.json')
+    return {
+      ...existsSync(clangPath) ? await clangImagePackages(cas, { index: JSON.parse(readFileSync(clangPath, 'utf8')), readFile }) : {},
+      ...existsSync(pythonPath) ? await pythonImagePackages(cas, { index: JSON.parse(readFileSync(pythonPath, 'utf8')), exceptions, readFile }) : {},
+      ...commands,
+    }
   })
 }
 

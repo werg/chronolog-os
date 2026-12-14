@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MIT
+// Browser-safe: the image's C/C++ toolchain as /pkg commands. scripts/build-clang-image.mjs packs
+// it (packages/nix-autoport/clang) into packages/nix-autoport/artifacts/clang/ with an index
+// (clang.json). Two programs serve every command:
+//   bin/cc.wasm    the gcc-style driver: cc, gcc, clang and ld. Each mounts the toolchain's lib
+//                  tree at /pkg/<command>/lib (sysroot, Clang's resource headers, the POSIX layer).
+//   bin/llvm.wasm  Clang, LLD and binutils as one program that picks its tool from argv[0]: llvm
+//                  (which the driver runs), wasm-ld, ar, ranlib, nm, objdump, objcopy, strip, size
+//                  and readelf.
+// Neither program uses Wasm exceptions, so both run in an OS without the wasm-eh-v1 profile. A C++
+// program they build does use them, and runs where the profile is on (or as a job, which lowers them).
+import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
+
+export const CLANG_IMAGE_FORMAT = 'chronolog-os-clang-image/v1'
+// `c++` and `clang++` follow once package names may contain '+'; until then `cc --driver-mode=g++`.
+export const CC_COMMANDS = Object.freeze(['cc', 'gcc', 'clang', 'ld'])
+export const LLVM_COMMANDS = Object.freeze(['llvm', 'wasm-ld', 'ar', 'ranlib', 'nm', 'objdump', 'objcopy', 'strip', 'size', 'readelf'])
+
+/**
+ * Store the toolchain in `cas` and return `{ command: pkgRef }` for CC_COMMANDS and LLVM_COMMANDS.
+ * `readFile(path)` returns the bytes of a path below the artifacts directory (`clang/bin/cc.wasm`).
+ */
+export async function clangImagePackages(cas, { index, readFile } = {}) {
+  if (index?.format !== CLANG_IMAGE_FORMAT || typeof index.dir !== 'string' || typeof index.files !== 'object' ||
+      !index.files['bin/cc.wasm'] || !index.files['bin/llvm.wasm']) {
+    throw new Error('CLANG_IMAGE_INDEX_INVALID')
+  }
+  const read = async path => {
+    const bytes = await readFile(`${index.dir}/${path}`)
+    if (!(bytes instanceof Uint8Array)) throw new Error(`CLANG_IMAGE_FILE_MISSING:${path}`)
+    return bytes
+  }
+  const lib = {}
+  for (const path of Object.keys(index.files).sort()) if (path.startsWith('lib/')) lib[path.slice(4)] = await read(path)
+  const libRoot = (await putTreeDag(cas, lib, 'public')).ref
+  const version = String(index.llvm)
+  const program = async (name, entry, commands, tool) => {
+    const { hash } = await putBlobDag(cas, await read(entry), 'public')
+    const ref = (await putPackageDag(cas, {
+      name, version, runtime: 'wasi-proc-v3',
+      fileRefs: { [entry]: casRef(hash) },
+      wasm: { entry, abi: 'wasi-proc-v3' },
+      tool: { bin: Object.fromEntries(commands.map(command => [command, entry])), ...tool },
+    }, 'public')).ref
+    return Object.fromEntries(commands.map(command => [command, ref]))
+  }
+  return {
+    ...await program('cc', 'bin/cc.wasm', CC_COMMANDS, {
+      libRoot, description: `C and C++ compiler driver (Clang ${version}, wasi-sdk ${index.wasiSdk} sysroot)`,
+    }),
+    ...await program('llvm', 'bin/llvm.wasm', LLVM_COMMANDS, {
+      description: `Clang, LLD and LLVM binutils ${version} (llvm-project ${String(index.rev).slice(0, 12)})`,
+    }),
+  }
+}
