@@ -69,6 +69,9 @@ async function bundle(tendriller) {
     alias: {
       'chronolog-format-lens': join(helpers, 'format-lens.mjs'),
       'chronolog-chess-lens': join(helpers, 'chess-lens.mjs'),
+      // The Desktop's trust words and design system, so engine moves carry the same badges
+      'chronolog-trust': join(helpers, 'trust.mjs'),
+      'chronolog-desktop-design': resolve(tendriller, 'docs/tutorial/templates/desktop/desktop-design.mjs'),
     },
   })
   const packages = new Set(Object.keys(result.metafile.inputs).flatMap(name =>
@@ -134,7 +137,7 @@ export async function buildChess(tendriller, files) {
 <script>(${installDesktopBridge})()</script>
 <body>${sprite('cm-chessboard-sprite', pieces)}${sprite('cm-chessboard-markers', markers)}
 <main>
-  <section class="board-wrap" aria-label="Board"><div id="board" aria-hidden="true"></div><p id="board-text" class="sr-only"></p></section>
+  <section class="board-wrap" aria-label="Board"><div id="eval" class="eval" role="img" hidden></div><div id="board" aria-hidden="true"></div><p id="board-text" class="sr-only"></p></section>
   <aside>
     <header><h1>Chess</h1><output id="status" role="status"></output><p id="last-move" class="sr-only" role="status"></p></header>
     <div id="prompt" class="prompt"><strong></strong><span></span>
@@ -144,6 +147,7 @@ export async function buildChess(tendriller, files) {
       <label><span class="dot black"></span>Black <select id="black-player"><option value="human">Human</option><option value="engine">Stockfish</option></select></label>
       <label>Strength <select id="nodes"><option value="20000">Quick · 20,000 nodes</option><option value="100000">Standard · 100,000 nodes</option><option value="400000">Deep · 400,000 nodes</option></select></label>
     </div>
+    <p id="seats" class="seats" hidden></p>
     <label class="move-entry">Your move <input id="move-entry" autocomplete="off" spellcheck="false" placeholder="e4, Nf3, O-O" aria-describedby="status"></label>
     <div class="actions">
       <button id="engine-move" class="primary" type="button">Engine move</button>
@@ -151,7 +155,12 @@ export async function buildChess(tendriller, files) {
       <button id="flip" type="button" title="Turn the board in this window only">Flip</button>
     </div>
     <ol id="moves" aria-label="Moves"></ol>
-    <div id="proof" class="proof" hidden><b></b><span></span><button id="verify" type="button" hidden>Verify</button></div>
+    <div id="proof" class="proof" hidden>
+      <div class="proof-head"><b></b><span class="trust"></span></div>
+      <p class="analysis"><span id="score"></span> · depth <span id="depth"></span><br>Best line: <span id="pv"></span></p>
+      <span class="detail"></span>
+      <div class="verify-row"></div>
+    </div>
     <footer>
       <button id="pgn" type="button">Save PGN</button>
       <details><summary>Source and licenses</summary>
@@ -200,7 +209,12 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff;fo
 .sf{font:600 10px system-ui;margin-left:5px;padding:1px 4px;border-radius:4px;background:#8883;vertical-align:1px;cursor:help}
 .sf.ok,.proof.ok b{color:#1d7a46}.sf.ok{background:#2f9e5c26}.sf.bad,.proof.bad b{color:#b3261e}.sf.bad{background:#b3261e22}
 .proof{display:grid;gap:2px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:12.5px}
-.proof span{color:var(--muted)}.proof button{justify-self:start}
+.proof .detail,#verify-progress{color:var(--muted)}.proof-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.analysis{margin:0;font-variant-numeric:tabular-nums}.analysis #pv{font-family:ui-monospace,monospace}#verify-progress{margin:0}
+.verify-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.seats{margin:0;color:var(--muted);font-size:12.5px}
+.board-wrap:has(.eval:not([hidden])){grid-template-columns:auto minmax(0,1fr);gap:8px}
+.eval{--white:50%;width:12px;align-self:stretch;max-height:calc(100dvh - 28px);border-radius:4px;border:1px solid var(--line);
+background:linear-gradient(to top,#f4f4f4 var(--white),#2b2b2b var(--white))}
 footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px}
 details{margin-left:auto}summary{cursor:pointer;color:var(--muted)}
 details[open]{position:fixed;inset:6% 5%;z-index:9;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow:auto;box-shadow:0 10px 40px #0005}
