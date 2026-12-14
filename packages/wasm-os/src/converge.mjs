@@ -10,7 +10,7 @@ const normalize = v => JSON.stringify(v, (_, item) => object(item)
   ? Object.fromEntries(keys(item).map(k => [k, item[k]])) : item)
 
 export function assertMount(name) {
-  if (!/^[A-Za-z0-9._-]{1,64}$/u.test(name) || name === '.' || name === '..' || Object.hasOwn(Object.prototype, name)) {
+  if (!/^[A-Za-z0-9._+-]{1,64}$/u.test(name) || name === '.' || name === '..' || Object.hasOwn(Object.prototype, name)) {
     throw new Error('ENV_MOUNT_INVALID:' + name)
   }
 }
