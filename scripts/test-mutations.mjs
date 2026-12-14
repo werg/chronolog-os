@@ -438,6 +438,16 @@ const sites = [
   ['tests/cc-hints.test.mjs', 'nearest refusals: a success with a warning, and an error with no known cause, get no hint', autoport + 'clang/driver.c', [
     ['    if (rc != 0) hints(diagnostics);\n', '    hints(diagnostics);\n', 'cc hints only after a failed build'],
   ]],
+  ['tests/posix-cloexec.test.mjs', 'pipe2(O_CLOEXEC) marks both ends and posix_spawn keeps them out of the child; pipe2(0) and F_SETFD 0 let them in', 'packages/wasi-posix/src/process.c', [
+    ['  __chronolog_cloexec_set(fds[1], (flags & O_CLOEXEC) != 0);\n', '  __chronolog_cloexec_set(fds[1], 0);\n', 'pipe2(O_CLOEXEC) marks both ends close-on-exec'],
+  ]],
+  ['tests/posix-cloexec.test.mjs', 'nearest refusals: pipe2 refuses a flag it does not know, and a dup2 between two closes keeps both', 'packages/wasi-posix/src/process.c', [
+    ['  if (flags & ~(O_NONBLOCK | O_CLOEXEC)) return fail(EINVAL);\n', '  if (flags & ~(O_NONBLOCK | O_CLOEXEC | O_APPEND)) return fail(EINVAL);\n', 'pipe2 refuses a flag it does not know'],
+  ]],
+  ['tests/posix-cloexec.test.mjs', 'a close action for a descriptor the child lacks is dropped: closed by an earlier action, marked close-on-exec, or never open', 'packages/wasi-posix/src/spawn.c', [
+    ['      if (!child_open(state, a->fd)) continue;\n', '      if (0) continue;\n', 'each descriptor is closed once'],
+    [' || state[fd] == FD_CLOSED || is_preopen(fd)) continue;\n', ' || is_preopen(fd)) continue;\n', 'each descriptor is closed once: a close for one the child lacks'],
+  ]],
   ['tests/foreground-jobs.test.mjs', 'sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C discards a typed line', osTopic, [
     ['    packages: pkgRefs,\n', '    packages: {},\n', 'exec mounts the packages installed in the OS'],
   ]],
@@ -534,7 +544,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 194,
+  expected: 198,
 })
