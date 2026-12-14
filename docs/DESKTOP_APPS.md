@@ -86,7 +86,29 @@ The status bar says how this page is connected, from what the session reports: "
 
 Offline, keep working: your changes are saved on this device. When the network is back they go out, and the Desktop says "Synced 3 changes". A linked person may get them sooner, directly. **Pause host sync** stops syncing with the host only; direct links stay open. To cut everything, turn off the device's network.
 
-The light and dark switch in **Settings** follows system appearance until you choose. It styles the desktop, app controls and Fifteen display. Dungeon colors and game palettes keep their meaning.
+### Keyboard, screen readers and appearance
+
+Everything on the Desktop works from the keyboard. **Alt+Shift+/** (⌥⇧/ on a Mac) lists the shortcuts that work right now, including those of the focused window:
+
+| Keys | Does |
+| --- | --- |
+| Ctrl+K (⌘K) | Search apps, windows and files |
+| Alt+Shift+A | Open or close the Apps menu; type to filter, Enter opens the first match |
+| Alt+1 … Alt+9 | Go to that window in the taskbar |
+| Alt+Shift+↓ / ↑ | Next or previous window |
+| Alt+Shift+← / → | Move the window to the left or right pane |
+| Alt+Shift+− / = | Make the left pane narrower or wider (or focus the divider and use the arrow keys, Home, End, Enter) |
+| Alt+Shift+M | Maximize or restore |
+| Alt+Shift+H | Minimize: the window leaves the screen and keeps its taskbar button |
+| Alt+Shift+W | Close the window, if you may |
+| Alt+Shift+T | Go to the taskbar; the way out of a terminal, where Tab completes |
+| Escape | Close the menu, palette or dialog |
+
+The keys name physical keys, so they work on any keyboard layout and with Option on a Mac. The Desktop takes them before the focused window, so a terminal program does not see Alt+Shift plus these keys. In the taskbar, the arrow keys move between window buttons. The first Tab on the page offers **Skip to windows** and **Skip to taskbar**. Apps add their own keys through `desktop-keys.mjs`, and a key can have only one owner.
+
+For screen readers, each window is a region named after its title and whether it is private or shared. A terminal reads new output aloud line by line, and a burst of output is read as its first ten lines and a count. A Notebook cell is named by its kind, number and run state ("Code cell 2, run 4"), and its outputs are a labelled group. Status messages and toasts are read politely, and error toasts are read at once.
+
+**Settings → Theme** matches the system until you choose Light or Dark. It styles the desktop, app controls and Fifteen display, and dungeon colors and game palettes keep their meaning. **Settings → Motion** follows the system's reduced-motion setting, or always reduces or always allows the window animations. A system request for more contrast gives darker text, stronger borders and solid panels. Windows Contrast themes (forced colors) keep window borders, the focused window and title-bar icons visible. **Settings → Sounds** is off until you turn it on. Its three quiet sounds mark a window you open, a notification and an error, and play only after you have clicked or typed on the page. All three settings are kept in this browser. [Accessibility notes](notes/accessibility.md) list what is covered and the known gaps.
 
 ## Apps
 
