@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: MIT
+// The scientific wheels at run time: the dynamic interpreter (`.#autoport.python.image.dynamic`)
+// runs as a one-shot wasi-proc-v3 process, and Chronolog's loader (dlopen, dylink.0 side modules)
+// loads the extension modules of the wheelhouse (`.#autoport.python.wheelhouse`):
+// - numpy solves a 50×50 system through OpenBLAS, which scipy-openblas32 loads with RTLD_GLOBAL;
+//   before that, an extension that calls LAPACK fails to load, naming a missing symbol;
+// - pandas groups and sums a DataFrame;
+// - scipy factors with LU, solves a linear program with HiGHS (one worker) and takes an FFT;
+// - matplotlib draws a line plot with Agg and writes a PNG, which Pillow reads back;
+// - pip installs numpy and pandas from /pkg/wheels into the user site, and the same process
+//   imports them from there.
+// The wheels for the first four are unpacked here into a site-packages mounted at /pkg/sci/lib;
+// pip unpacks them itself in the last. A second, warm run of the numpy process gives the same
+// output, stdout, drive writes and usage as the first.
+//
+// Needs PYTHON_DYNAMIC_IMAGE and PYTHON_WHEELHOUSE (the outputs of those two nix builds) and the
+// committed pip library (packages/nix-autoport/artifacts/python-libs/pip).
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { inflateRawSync } from 'node:zlib'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
+import { librariesPth, PYTHON_LIBRARIES_PTH } from '../packages/wasm-os/src/cpython.mjs'
+import { PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_USER_BASE, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
+import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
+import { PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
+import { imageSlot, readWheelhouse } from '../scripts/build-python-image.mjs'
+
+const imageDir = process.env.PYTHON_DYNAMIC_IMAGE
+const wheelhouseDir = process.env.PYTHON_WHEELHOUSE
+assert.ok(imageDir, 'set PYTHON_DYNAMIC_IMAGE to the output of nix build .#autoport.python.image.dynamic')
+assert.ok(wheelhouseDir, 'set PYTHON_WHEELHOUSE to the output of nix build .#autoport.python.wheelhouse')
+const SCI = '/pkg/sci/lib'
+const SITE = `${PYTHON_USER_BASE}/lib/python3.13/site-packages`
+const timeout = 1_800_000
+
+/** The files of a wheel (a zip of stored or deflated members). */
+function unzip(bytes) {
+  const buf = Buffer.from(bytes)
+  const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+  assert.ok(end >= 0, 'a zip file')
+  const files = {}
+  for (let i = 0, p = buf.readUInt32LE(end + 16); i < buf.readUInt16LE(end + 10); i++) {
+    assert.equal(buf.readUInt32LE(p), 0x02014b50)
+    const method = buf.readUInt16LE(p + 10), size = buf.readUInt32LE(p + 20), local = buf.readUInt32LE(p + 42)
+    const nameLength = buf.readUInt16LE(p + 28)
+    const name = buf.toString('utf8', p + 46, p + 46 + nameLength)
+    p += 46 + nameLength + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32)
+    if (name.endsWith('/')) continue
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28)
+    const data = buf.subarray(start, start + size)
+    assert.ok(method === 0 || method === 8, `${name}: compression method ${method}`)
+    files[name] = new Uint8Array(method === 0 ? data : inflateRawSync(data))
+  }
+  return files
+}
+
+/** site-packages with every wheel of the wheelhouse installed as pip lays it out. */
+function sitePackages(house) {
+  const tree = {}
+  for (const [file, bytes] of Object.entries(house.files)) {
+    if (!file.endsWith('.whl')) continue
+    for (const [path, data] of Object.entries(unzip(bytes))) {
+      if (/^[^/]+\.data\//u.test(path) && !/^[^/]+\.data\/(?:purelib|platlib)\//u.test(path)) continue
+      tree[path.replace(/^[^/]+\.data\/(?:purelib|platlib)\//u, '')] = data
+    }
+  }
+  return tree
+}
+
+let setup = null
+/** The packages every run mounts: python3 (the dynamic image), pip, /pkg/wheels and /pkg/sci. */
+function packages() {
+  setup ??= (async () => {
+    const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 1024 * 1024 * 1024 })
+    const committed = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
+    const pip = committed.libraries.find(lib => lib.name === 'pip')
+    assert.ok(pip, 'the committed image index lists pip')
+    const slot = imageSlot(imageDir)
+    assert.equal(slot.exceptions, 'wasm-eh-v1')
+    slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(['pip'])
+    const house = readWheelhouse(wheelhouseDir)
+    const listed = files => Object.fromEntries(Object.keys(files).map(path => [path, '']))
+    const index = {
+      format: PYTHON_IMAGE_FORMAT,
+      python: { dir: 'python3', version: slot.version, exceptions: slot.exceptions, source: slot.source, files: listed(slot.files) },
+      libraries: [pip],
+      wheelhouse: { dir: 'python-wheels', source: house.source, files: listed(house.files) },
+    }
+    const readFile = async path => {
+      if (path.startsWith('python3/')) return new Uint8Array(slot.files[path.slice('python3/'.length)])
+      if (path.startsWith('python-wheels/')) return new Uint8Array(house.files[path.slice('python-wheels/'.length)])
+      return new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', path)))
+    }
+    const map = await pythonImagePackages(cas, { index, readFile, exceptions: 'wasm-eh-v1' })
+    assert.ok(map.python3 && map.pip && map.wheels, Object.keys(map).join(','))
+    map.sci = (await putPackageDag(cas, {
+      name: 'sci', version: '1', runtime: 'wasi-proc-v3',
+      files: { 'manifest.json': JSON.stringify({ format: 'chronolog-lib-tree/v1', name: 'sci', version: '1' }) },
+      tool: { libRoot: (await putTreeDag(cas, sitePackages(house), 'public')).ref, description: 'the wheelhouse, unpacked' },
+    }, 'public')).ref
+    return { cas, map }
+  })()
+  return setup
+}
+
+/** One run of the dynamic interpreter: `python -c source`. */
+async function python(source, env = {}) {
+  const { cas, map } = await packages()
+  const result = await executeWasiProcV3({
+    cas, partition: 'public', context: {},
+    inputs: { args: [PYTHON_EXECUTABLE, '-c', source], env: { ...pythonEnv(), UID: '1000', HOME: '/mnt/home/alice', ...env } },
+    descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: map.python3, packages: map,
+      exceptions: 'wasm-eh-v1', maxMemoryBytes: 512 * 1024 * 1024, maxFuel: PYTHON_FUEL },
+  })
+  const out = result.output ?? result
+  assert.ok(!out.stdoutRef && !out.stderrRef, 'the output fits inline')
+  return out
+}
+const ran = (out, label) => `${label}: exit ${out.exitCode}, ${out.usage?.wasmOps} ops\n${out.stdout.slice(-2000)}\n${out.stderr.slice(-4000)}`
+
+const NUMPY = `import sys
+sys.path.insert(0, ${JSON.stringify(SCI)})
+import importlib.util
+# Nearest refusal: numpy's LAPACK module before OpenBLAS is loaded globally.
+spec = importlib.util.spec_from_file_location('numpy.linalg._umath_linalg',
+    ${JSON.stringify(SCI)} + '/numpy/linalg/_umath_linalg.cpython-313-wasm32-wasi.so')
+try:
+    importlib.util.module_from_spec(spec)
+    print('loaded without OpenBLAS')
+except ImportError as e:
+    print('refused:', e)
+import numpy as np
+print('openblas', 'scipy_openblas32._openblas' in sys.modules)
+print('blas', np.__config__.CONFIG['Build Dependencies']['blas']['name'])
+rng = np.random.default_rng(0)
+a = rng.standard_normal((50, 50)) + 50 * np.eye(50)
+b = rng.standard_normal(50)
+x = np.linalg.solve(a, b)
+print('residual', bool(np.max(np.abs(a @ x - b)) < 1e-12))
+print('x', float(x.sum()).hex())
+`
+
+test('numpy solves a 50×50 system through the global OpenBLAS, which a LAPACK caller cannot load without', { timeout }, async () => {
+  const out = await python(NUMPY)
+  assert.equal(out.exitCode, 0, ran(out, 'numpy'))
+  assert.match(out.stdout, /^refused: [^\n]*_umath_linalg[^\n]*: symbol not found: \w+$/mu, ran(out, 'numpy'))
+  assert.match(out.stdout, /^openblas True$/mu)
+  assert.match(out.stdout, /^blas scipy-openblas$/mu)
+  assert.match(out.stdout, /^residual True$/mu)
+  assert.match(out.stdout, /^x -?0x1\.[0-9a-f]+p[-+]\d+$/mu)
+  // Warm (compiled modules cached): the same output, writes and usage.
+  assert.deepEqual(await python(NUMPY), out)
+})
+
+test('pandas groups and sums a DataFrame', { timeout }, async () => {
+  const out = await python(`import sys
+sys.path.insert(0, ${JSON.stringify(SCI)})
+import pandas as pd
+df = pd.DataFrame({'k': ['a', 'b', 'a', 'c', 'b', 'a'], 'v': [1, 2, 3, 4, 5, 6]})
+print('sums', df.groupby('k').sum()['v'].to_dict())
+print('pandas', pd.__version__)
+`)
+  assert.equal(out.exitCode, 0, ran(out, 'pandas'))
+  assert.match(out.stdout, /^sums \{'a': 10, 'b': 7, 'c': 4\}$/mu)
+  assert.match(out.stdout, /^pandas 3\.0\.4$/mu)
+})
+
+test('scipy factors with LU, solves a linear program with HiGHS and takes an FFT', { timeout }, async () => {
+  const out = await python(`import sys
+sys.path.insert(0, ${JSON.stringify(SCI)})
+import numpy as np
+import scipy.linalg, scipy.optimize, scipy.fft
+a = np.array([[4., 3., 2.], [6., 3., 1.], [2., 5., 7.]])
+p, l, u = scipy.linalg.lu(a)
+print('lu', bool(np.allclose(p @ l @ u, a)), bool(np.allclose(np.tril(l), l)), bool(np.allclose(np.triu(u), u)))
+res = scipy.optimize.linprog(c=[-1, -2], A_ub=[[1, 1], [1, -1]], b_ub=[4, 1], bounds=[(0, None), (0, None)], method='highs')
+print('linprog', res.status, [round(float(v), 9) + 0.0 for v in res.x], round(float(res.fun), 9))
+print('fft', bool(np.allclose(scipy.fft.fft([1., 2., 3., 4.]), [10, -2 + 2j, -2, -2 - 2j])))
+`)
+  assert.equal(out.exitCode, 0, ran(out, 'scipy'))
+  assert.match(out.stdout, /^lu True True True$/mu)
+  assert.match(out.stdout, /^linprog 0 \[0\.0, 4\.0\] -8\.0$/mu)
+  assert.match(out.stdout, /^fft True$/mu)
+})
+
+test('matplotlib draws a line plot with Agg into a PNG that Pillow reads back', { timeout }, async () => {
+  const out = await python(`import sys, io
+sys.path.insert(0, ${JSON.stringify(SCI)})
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+fig, ax = plt.subplots(figsize=(4, 3), dpi=50)
+ax.plot([0, 1, 2, 3], [0, 1, 4, 9])
+ax.set_title('chronolog')
+buf = io.BytesIO()
+fig.savefig(buf, format='png')
+data = buf.getvalue()
+print('png', data[:8] == b'\\x89PNG\\r\\n\\x1a\\n', len(data) > 1000)
+import PIL.Image
+print('size', PIL.Image.open(io.BytesIO(data)).size)
+`, { MPLCONFIGDIR: '/tmp/matplotlib' })
+  assert.equal(out.exitCode, 0, ran(out, 'matplotlib'))
+  assert.match(out.stdout, /^png True True$/mu)
+  assert.match(out.stdout, /^size \(200, 150\)$/mu)
+})
+
+test('pip installs numpy and pandas from the wheelhouse into the user site, and the process imports them', { timeout }, async () => {
+  const out = await python(`import chronolog_pip as pip
+print('install', pip.main(['install', 'numpy', 'pandas']))
+import numpy, pandas
+print('numpy', numpy.__file__)
+print('openblas', __import__('sys').modules['scipy_openblas32._openblas'].__file__)
+print('sums', pandas.DataFrame({'k': ['a', 'b', 'a'], 'v': [1, 2, 3]}).groupby('k').sum()['v'].to_dict())
+print('dot', float(numpy.ones(64) @ numpy.arange(64.0)))
+`)
+  assert.equal(out.exitCode, 0, ran(out, 'pip'))
+  assert.match(out.stdout, /^Successfully installed [^\n]*\bnumpy-2\.5\.4\b[^\n]*\bpandas-3\.0\.4\b[^\n]*\bscipy[-_]openblas32-0\.3\.33\b/mu, ran(out, 'pip'))
+  assert.match(out.stdout, /^install 0$/mu)
+  assert.ok(out.stdout.includes(`numpy ${SITE}/numpy/__init__.py`), ran(out, 'pip'))
+  assert.match(out.stdout, new RegExp(`^openblas ${SITE.replace(/\./gu, '\\.')}/scipy_openblas32/_openblas\\.cpython-313-wasm32-wasi\\.so$`, 'mu'))
+  assert.match(out.stdout, /^sums \{'a': 4, 'b': 2\}$/mu)
+  assert.match(out.stdout, /^dot 2016\.0$/mu)
+})
