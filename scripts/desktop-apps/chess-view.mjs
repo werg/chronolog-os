@@ -385,20 +385,28 @@ function renderPlayers(authors) {
   node.textContent = parts.join(' · ')
 }
 
-// White and Black as seats: who holds each, Sit here for a free one, Leave for yours
+// White and Black as seats: who holds each, Sit here for a free one, Leave for yours, Take for
+// one whose holder saved nothing for ten minutes (the Desktop frees it then; turn-seats.mjs)
+let idleTimer = null
 function renderSeats(node, watching) {
   node.hidden = false
+  const now = Date.now()
+  clearTimeout(idleTimer)
+  const next = Math.min(...seats.map(seat => seat?.idleAt > now ? seat.idleAt : Infinity))
+  if (next < Infinity) idleTimer = setTimeout(render, Math.min(next - now + 50, 2 ** 31 - 1))
   node.replaceChildren(...seats.slice(0, 2).map((seat, slot) => {
     const name = slot ? 'Black' : 'White'
+    const idle = !!seat?.held && !seat.mine && seat.idleAt <= now
     const row = document.createElement('span')
     row.className = 'seat'
     row.dataset.slot = String(slot)
-    row.dataset.state = seat?.mine ? 'mine' : seat?.held ? 'taken' : 'free'
-    row.append(name + ': ' + (seat?.mine ? `${seat.by} (you)` : seat?.held ? seat.by : 'free') + ' ')
-    if (seat?.mine || !seat?.held) {
-      const take = !seat?.held
-      const b = button(take ? `Sit as ${name}` : 'Leave', { variant: take ? 'primary' : 'ghost', size: 'sm',
-        title: take ? `Play ${name}: only you move its pieces until you leave` : `Leave the ${name} seat`,
+    row.dataset.state = seat?.mine ? 'mine' : idle ? 'idle' : seat?.held ? 'taken' : 'free'
+    row.append(name + ': ' + (seat?.mine ? `${seat.by} (you)` : idle ? `${seat.by} (away)` : seat?.held ? seat.by : 'free') + ' ')
+    if (seat?.mine || !seat?.held || idle) {
+      const take = !seat?.mine
+      const b = button(idle ? 'Take' : take ? `Sit as ${name}` : 'Leave', { variant: take ? 'primary' : 'ghost', size: 'sm',
+        title: idle ? `${seat.by} saved nothing for ten minutes: play ${name} instead`
+          : take ? `Play ${name}: only you move its pieces until you leave` : `Leave the ${name} seat`,
         onClick: async () => {
           b.disabled = true
           try { await globalThis.chronologDesktop?.seat(slot, take) } catch (error) { say(error.message) } finally { b.disabled = false }
