@@ -35,6 +35,14 @@
 // add) and -pthread are dropped.
 //
 // ld runs wasm-ld (the llvm multi-call binary's `ld` is the ELF linker).
+//
+// Diagnostics: Clang and wasm-ld write them to a pipe, so the driver turns colour on for them
+// (-fcolor-diagnostics, -Wl,--color-diagnostics) when its own standard error wants it: never with
+// NO_COLOR set, always with CLICOLOR_FORCE set (not 0), else when standard error is a terminal
+// whose TERM is not dumb. A -f[no-]color-diagnostics or -fdiagnostics-color of the caller's wins.
+// When a build fails, the driver adds a plain hint after the diagnostics for the commonest
+// mistakes: a header that is not there, a function used before its header is included, no main,
+// a symbol nothing linked defines, a missing library or input file.
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -46,7 +54,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+// A native build of this file for its tests names another program (tests/cc-hints.test.mjs).
+#ifndef LLVM
 #define LLVM "/pkg/llvm"
+#endif
 #define STACK "-Wl,-z,stack-size=8388608"
 #define MAX_ARGS 1024
 
@@ -160,6 +171,167 @@ static int run(const char **argv, char **capture) {
 }
 
 static int eq(const char *a, const char *b) { return strcmp(a, b) == 0; }
+
+// ---- Hints for a failed build ----
+
+static int color = 0;
+
+// Whether diagnostics are coloured: the caller's own flag, NO_COLOR, CLICOLOR_FORCE, a terminal.
+static int want_color(int argc, char **argv) {
+  for (int i = 1; i < argc; i++)
+    if (strcmp(argv[i], "-fcolor-diagnostics") == 0 || strcmp(argv[i], "-fno-color-diagnostics") == 0 ||
+        strncmp(argv[i], "-fdiagnostics-color", 19) == 0 || strncmp(argv[i], "-fno-diagnostics-color", 22) == 0)
+      return -1;
+  const char *no = getenv("NO_COLOR");
+  if (no && *no) return 0;
+  const char *force = getenv("CLICOLOR_FORCE");
+  if (force && *force && strcmp(force, "0") != 0) return 1;
+  const char *term = getenv("TERM");
+  return isatty(2) && term && *term && strcmp(term, "dumb") != 0;
+}
+
+// The text without ANSI escapes, for matching.
+static char *plain_text(const char *s) {
+  char *out = xmalloc(strlen(s) + 1), *o = out;
+  while (*s) {
+    if (s[0] == '\033' && s[1] == '[') {
+      s += 2;
+      while (*s && !((*s >= '@' && *s <= '~'))) s++;
+      if (*s) s++;
+      continue;
+    }
+    *o++ = *s++;
+  }
+  *o = '\0';
+  return out;
+}
+
+// The quoted name after `after` in `line` ('name' or `name'), into buf; 0 when there is none.
+static int quoted_after(const char *line, const char *after, char *buf, size_t size) {
+  const char *p = strstr(line, after);
+  if (!p) return 0;
+  p += strlen(after);
+  if (*p != '\'' && *p != '`' && *p != '"') return 0;
+  char close = *p == '"' ? '"' : '\'';
+  p++;
+  size_t n = 0;
+  while (p[n] && p[n] != close && p[n] != '\n') n++;
+  if (p[n] != close || n == 0 || n >= size) return 0;
+  memcpy(buf, p, n);
+  buf[n] = '\0';
+  return 1;
+}
+
+// The header that declares a common C library name, or NULL.
+static const char *header_of(const char *name) {
+  static const char *table[][2] = {
+    {"printf", "stdio.h"}, {"fprintf", "stdio.h"}, {"sprintf", "stdio.h"}, {"snprintf", "stdio.h"}, {"puts", "stdio.h"},
+    {"putchar", "stdio.h"}, {"getchar", "stdio.h"}, {"scanf", "stdio.h"}, {"fopen", "stdio.h"}, {"fclose", "stdio.h"},
+    {"fgets", "stdio.h"}, {"fputs", "stdio.h"}, {"perror", "stdio.h"}, {"FILE", "stdio.h"}, {"EOF", "stdio.h"},
+    {"stdin", "stdio.h"}, {"stdout", "stdio.h"}, {"stderr", "stdio.h"},
+    {"malloc", "stdlib.h"}, {"calloc", "stdlib.h"}, {"realloc", "stdlib.h"}, {"free", "stdlib.h"}, {"exit", "stdlib.h"},
+    {"atoi", "stdlib.h"}, {"atof", "stdlib.h"}, {"strtol", "stdlib.h"}, {"strtod", "stdlib.h"}, {"rand", "stdlib.h"},
+    {"srand", "stdlib.h"}, {"abs", "stdlib.h"}, {"qsort", "stdlib.h"}, {"getenv", "stdlib.h"},
+    {"EXIT_SUCCESS", "stdlib.h"}, {"EXIT_FAILURE", "stdlib.h"},
+    {"strlen", "string.h"}, {"strcpy", "string.h"}, {"strncpy", "string.h"}, {"strcmp", "string.h"},
+    {"strncmp", "string.h"}, {"strcat", "string.h"}, {"strchr", "string.h"}, {"strrchr", "string.h"},
+    {"strstr", "string.h"}, {"strdup", "string.h"}, {"memcpy", "string.h"}, {"memmove", "string.h"},
+    {"memset", "string.h"}, {"memcmp", "string.h"},
+    {"sqrt", "math.h"}, {"pow", "math.h"}, {"sin", "math.h"}, {"cos", "math.h"}, {"tan", "math.h"}, {"exp", "math.h"},
+    {"log", "math.h"}, {"floor", "math.h"}, {"ceil", "math.h"}, {"fabs", "math.h"}, {"round", "math.h"},
+    {"isalpha", "ctype.h"}, {"isdigit", "ctype.h"}, {"isspace", "ctype.h"}, {"isupper", "ctype.h"},
+    {"islower", "ctype.h"}, {"toupper", "ctype.h"}, {"tolower", "ctype.h"},
+    {"time", "time.h"}, {"clock", "time.h"}, {"sleep", "unistd.h"}, {"usleep", "unistd.h"}, {"read", "unistd.h"},
+    {"write", "unistd.h"}, {"close", "unistd.h"}, {"getpid", "unistd.h"}, {"isatty", "unistd.h"},
+    {"assert", "assert.h"}, {"errno", "errno.h"}, {"bool", "stdbool.h"}, {"true", "stdbool.h"},
+    {"false", "stdbool.h"}, {"NULL", "stddef.h"}, {"size_t", "stddef.h"}, {"INT_MAX", "limits.h"},
+    {"INT_MIN", "limits.h"}, {"int8_t", "stdint.h"}, {"int16_t", "stdint.h"}, {"int32_t", "stdint.h"},
+    {"int64_t", "stdint.h"}, {"uint8_t", "stdint.h"}, {"uint16_t", "stdint.h"}, {"uint32_t", "stdint.h"},
+    {"uint64_t", "stdint.h"}, {NULL, NULL}};
+  for (int k = 0; table[k][0]; k++)
+    if (strcmp(name, table[k][0]) == 0) return table[k][1];
+  return NULL;
+}
+
+static char *given[8];
+static int given_count = 0;
+
+// One hint, at most once and at most eight.
+static void hint(const char *text) {
+  for (int k = 0; k < given_count; k++)
+    if (strcmp(given[k], text) == 0) return;
+  if (given_count == 8) return;
+  given[given_count++] = xstrdup(text);
+  if (color) fprintf(stderr, "\033[1m%s: \033[1;36mhint:\033[0m %s\n", self, text);
+  else fprintf(stderr, "%s: hint: %s\n", self, text);
+}
+
+// Hints for the diagnostics of a build that failed.
+static void hints(const char *diagnostics);
+
+// Run argv with its diagnostics captured, pass them on to standard error, then hints if it failed.
+static int run_reported(const char **argv) {
+  char *diagnostics = NULL;
+  int rc = run(argv, &diagnostics);
+  if (diagnostics) {
+    fputs(diagnostics, stderr);
+    if (rc != 0) hints(diagnostics);
+    free(diagnostics);
+  }
+  return rc;
+}
+
+static void hints(const char *diagnostics) {
+  if (!diagnostics || !*diagnostics) return;
+  char *text = plain_text(diagnostics);
+  char name[256], msg[768];
+  int no_main = 0, undefined = 0;
+  for (char *line = strtok(text, "\n"); line; line = strtok(NULL, "\n")) {
+    if (strstr(line, "file not found") && quoted_after(line, "error: ", name, sizeof name)) {
+      if (strcmp(name, "Python.h") == 0) {
+        struct stat st;
+        if (stat("/pkg/python3/include/python3.13/Python.h", &st) == 0)
+          hint("Python's C headers are in /pkg/python3/include/python3.13: add -I/pkg/python3/include/python3.13, or let pip build the extension (pip install .).");
+        else
+          hint("this OS's Python has no C headers, so C extensions cannot be built here.");
+      } else {
+        snprintf(msg, sizeof msg, "there is no header %s in this OS's C library or in any -I folder. Check its name; for a header of your own, add -I<folder>.", name);
+        hint(msg);
+      }
+    } else if ((strstr(line, "undeclared function") || strstr(line, "implicit declaration of function") ||
+                strstr(line, "undeclared library function") || strstr(line, "undeclared identifier") ||
+                strstr(line, "unknown type name")) &&
+               (quoted_after(line, "function ", name, sizeof name) || quoted_after(line, "identifier ", name, sizeof name) ||
+                quoted_after(line, "type name ", name, sizeof name))) {
+      const char *header = header_of(name);
+      if (header) {
+        snprintf(msg, sizeof msg, "add #include <%s> at the top of the file: it declares %s.", header, name);
+        hint(msg);
+      } else if (strstr(line, "function")) {
+        snprintf(msg, sizeof msg, "%s is used before anything declares it. Include the header that declares it, or declare it above its first use.", name);
+        hint(msg);
+      }
+    } else if (strstr(line, "undefined symbol: ")) {
+      const char *sym = strstr(line, "undefined symbol: ") + 18;
+      if (strcmp(sym, "main") == 0 || strcmp(sym, "__main_argc_argv") == 0 || strcmp(sym, "__main_void") == 0) {
+        if (!no_main++)
+          hint("there is no main function. A program starts at int main(void) or int main(int argc, char **argv). "
+               "To build a library instead, use cc -c (an object file) or cc -shared (a library to load).");
+      } else if (undefined++ < 2) {
+        snprintf(msg, sizeof msg, "nothing you linked defines %.200s. Add the .c file that defines it to the command (cc main.c other.c), or the library that has it (-l<name>).", sym);
+        hint(msg);
+      }
+    } else if (strstr(line, "unable to find library -l")) {
+      const char *lib = strstr(line, "unable to find library -l") + 25;
+      snprintf(msg, sizeof msg, "this OS has no library %.200s. libm and libdl are part of its C library; for another library, build it here first and pass -L<folder>.", lib);
+      hint(msg);
+    } else if (strstr(line, "no such file or directory: ") && quoted_after(line, "no such file or directory: ", name, sizeof name)) {
+      snprintf(msg, sizeof msg, "there is no %s in this folder. Check the name, or run ls to see what is here.", name);
+      hint(msg);
+    }
+  }
+  free(text);
+}
 static int starts(const char *s, const char *prefix) { return strncmp(s, prefix, strlen(prefix)) == 0; }
 
 static const char *base(const char *path) {
@@ -260,6 +432,8 @@ static int compiler(int argc, char **argv, int cxx) {
 
   char cwd[PATH_MAX];
   if (getcwd(cwd, sizeof cwd) == NULL) strcpy(cwd, "/");
+  int colour = want_color(argc, argv);
+  color = colour > 0 || (colour < 0 && has(argc, argv, "-fcolor-diagnostics"));
 
   Args a = args_new();
   push(&a, cxx ? "clang++" : "clang");
@@ -277,13 +451,15 @@ static int compiler(int argc, char **argv, int cxx) {
   if (cxx && eh) push(&a, "-fwasm-exceptions");
   push(&a, concat("-ffile-prefix-map=", concat(cwd, "=.")));
   push(&a, "-Qunused-arguments");
+  if (colour > 0) push(&a, "-fcolor-diagnostics");
   if (shared) push(&a, "-fPIC");
   for (int i = 1; i < argc; i++) {
     if (gnu_ld_only(argv[i]) || (shared && link && loader_library(argv[i]))) continue;
     push(&a, argv[i]);
   }
 
-  if (!link) return run(a.v, NULL);
+  if (!link) return run_reported(a.v);
+  if (colour > 0) push(&a, "-Wl,--color-diagnostics");
 
   if (shared) {
     if (!nostdlib) push(&a, "-nostdlib");
@@ -305,8 +481,10 @@ static int compiler(int argc, char **argv, int cxx) {
   char *plan = NULL;
   int rc = run(a.v, &plan);
   if (rc != 0) {
+    char *all = xstrdup(plan);
     for (char *line = strtok(plan, "\n"); line; line = strtok(NULL, "\n"))
       if (!banner(line) && !starts(line, " \"")) fprintf(stderr, "%s\n", line);
+    hints(all);
     return rc;
   }
   // Split before running anything: job lines, then the rest (warnings, -v output).
@@ -327,7 +505,7 @@ static int compiler(int argc, char **argv, int cxx) {
   if (count == 0) {
     // A driver-only action after all (-print-*, --help): run it as it is.
     a.v[--a.n] = NULL;
-    return run(a.v, NULL);
+    return run_reported(a.v);
   }
   // The temporary files the jobs pass between them, removed at the end as clang would.
   Args temps = args_new();
@@ -348,7 +526,7 @@ static int compiler(int argc, char **argv, int cxx) {
     }
     for (int k = 1; k + 1 < job.n; k++)
       if (eq(job.v[k], "-o") && starts(job.v[k + 1], "/tmp/") && j + 1 < count) push(&temps, job.v[k + 1]);
-    rc = run(argv_job, NULL);
+    rc = run_reported(argv_job);
     if (rc != 0) break;
   }
   for (int t = 0; t < temps.n; t++) unlink(temps.v[t]);

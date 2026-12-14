@@ -14,6 +14,9 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { connectNotebook, fromIpynb, ipynbLens, ipynbText } from 'chronolog-ipynb-lens'
 import { EXPLORE_NOTEBOOK } from 'chronolog-notebook-seed'
+import { inlineOutputs, outputFiles } from '../../packages/wasm-os/src/notebook-outputs.mjs'
+import { notebookPageHtml } from './notebook-publish.mjs'
+import { cellLabel, installResult, outputsLabel, progressText, size } from './notebook-status.mjs'
 
 const notices = globalThis.chronologNotebookNotices ?? ''
 const $ = selector => document.querySelector(selector)
@@ -30,6 +33,11 @@ let rewound = false
 const queue = []
 const views = new Map()
 const notes = new Map() // id -> { text, kind } shown under a cell, never saved
+const stored = new Map() // sha256 -> a stored output's value, read once from the drive
+const trusted = new Map() // operation id -> { state, label } from the Desktop, asked once
+const compares = new Map() // id -> { label, outputs, error } from a run as of an earlier time, never saved
+// Re-run a cell against the kernel as it was this long ago.
+const AS_OF_MINUTES = 5
 
 // ANSI SGR colors as used by IPython tracebacks, rendered as escaped HTML.
 const palette = ['#000', '#c4302b', '#2f7d32', '#a6750b', '#2f6fd0', '#9c3fb0', '#11808a', '#888',
@@ -69,8 +77,46 @@ export function ansiToHtml(text) {
   return out
 }
 
+
+// A plot stored on the shared drive: read when it scrolls into view, then kept.
+const lazy = typeof IntersectionObserver === 'function'
+  ? new IntersectionObserver(entries => { for (const entry of entries) if (entry.isIntersecting) { lazy.unobserve(entry.target); void loadStored(entry.target) } })
+  : null
+function storedView(output) {
+  const [mime, ref] = outputFiles(output)[0]
+  const box = document.createElement('div')
+  box.className = 'rich stored'
+  box.dataset.mime = mime
+  box.dataset.ref = JSON.stringify(ref)
+  box.dataset.alt = output.data?.['text/plain'] ?? 'Plot'
+  if (stored.has(ref.sha256)) showStored(box, stored.get(ref.sha256))
+  else {
+    box.textContent = 'Plot (' + size(ref.bytes) + '), stored on the shared drive' + (connection ? ': loading…' : '. Open this notebook in a Desktop window to see it.')
+    if (connection) lazy ? lazy.observe(box) : void loadStored(box)
+  }
+  return box
+}
+function showStored(box, value) {
+  const image = new Image()
+  image.alt = box.dataset.alt
+  image.src = box.dataset.mime === 'image/svg+xml' ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(value)
+    : 'data:' + box.dataset.mime + ';base64,' + value
+  box.replaceChildren(image)
+}
+async function loadStored(box) {
+  const ref = JSON.parse(box.dataset.ref)
+  try {
+    const { value } = await connection.kernel({ op: 'output', mime: box.dataset.mime, ...ref })
+    stored.set(ref.sha256, value)
+    showStored(box, value)
+  } catch (error) {
+    box.textContent = 'This plot could not be read: ' + (error?.message ?? error)
+  }
+}
+
 // The richest representation of a display or result output, as Jupyter picks it.
-function renderData(data) {
+function renderData(data, output = null) {
+  if (output && outputFiles(output).some(([mime]) => data[mime] === undefined)) return storedView(output)
   const box = document.createElement('div')
   box.className = 'rich'
   if (typeof data['text/html'] === 'string') box.innerHTML = sanitize(data['text/html'])
@@ -93,6 +139,73 @@ function renderData(data) {
   return box
 }
 
+function outputNodes(outputs) {
+  const box = document.createElement('div')
+  renderOutputs({ outputs }, box)
+  return box
+}
+
+// Who ran the cell and when (the document's record), with what the Desktop could check of it.
+function renderRun(cell, into) {
+  into.replaceChildren()
+  const run = cell.metadata?.chronolog?.run
+  if (cell.cell_type !== 'code' || !run?.by) return
+  const when = Number.isFinite(run.at) ? new Date(run.at) : null
+  const text = document.createElement('span')
+  text.textContent = 'Ran by ' + run.by + (when ? ' · ' + when.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '')
+  if (when) text.title = when.toISOString()
+  into.append(text, trustBadge(run))
+}
+
+// The Desktop's trust badge for the run (UX2's trustBadge, answered by the host): who signed it,
+// whether this window ran it, and what this browser checked. Nothing is claimed until it answers.
+function trustBadge(run) {
+  const badge = document.createElement('span')
+  badge.className = 'trust'
+  const known = trusted.get(run.operationId)
+  if (known) {
+    badge.dataset.state = known.state
+    if (known.tone) badge.dataset.tone = known.tone
+    badge.textContent = known.label
+    if (known.detail) badge.title = known.detail
+  } else if (connection && typeof run.operationId === 'string') {
+    badge.dataset.state = 'checking'
+    badge.textContent = 'Checking…'
+    trusted.set(run.operationId, { state: 'checking', label: 'Checking…' })
+    connection.kernel({ op: 'trust', operationId: run.operationId, by: run.by }).then(
+      answer => { trusted.set(run.operationId, { state: String(answer?.state ?? 'unknown'), label: String(answer?.label ?? 'Not checked'),
+        tone: typeof answer?.tone === 'string' ? answer.tone : null, detail: typeof answer?.detail === 'string' ? answer.detail : null }) },
+      () => { trusted.set(run.operationId, { state: 'unknown', label: 'Not checked' }) },
+    ).finally(render)
+  } else {
+    badge.dataset.state = 'unknown'
+    badge.textContent = 'Not checked'
+  }
+  return badge
+}
+
+function renderCompare(cell, into) {
+  into.replaceChildren()
+  const compare = compares.get(cell.id)
+  if (!compare) return
+  const now = document.createElement('div')
+  now.innerHTML = '<h4>Now</h4>'
+  now.append(outputNodes(cell.outputs ?? []))
+  const then = document.createElement('div')
+  then.innerHTML = '<h4></h4>'
+  then.querySelector('h4').textContent = compare.label
+  if (compare.error) {
+    const note = document.createElement('p')
+    note.className = 'note warn'
+    note.textContent = compare.error
+    then.append(note)
+  } else then.append(outputNodes(compare.outputs ?? []))
+  const close = document.createElement('button')
+  close.textContent = 'Close comparison'
+  close.onclick = () => closeCompare(cell.id)
+  into.append(now, then, close)
+}
+
 function renderOutputs(cell, into) {
   into.replaceChildren()
   for (const output of cell.outputs ?? []) {
@@ -106,7 +219,7 @@ function renderOutputs(cell, into) {
       node.className = 'error'
       node.innerHTML = ansiToHtml(output.traceback?.length ? output.traceback.join('\n') : output.ename + ': ' + output.evalue)
     } else {
-      node = renderData(output.data ?? {})
+      node = renderData(output.data ?? {}, output)
       if (output.output_type === 'execute_result') node.classList.add('result')
     }
     into.append(node)
@@ -190,9 +303,10 @@ function cellView(cell) {
   el.tabIndex = -1
   el.dataset.id = cell.id
   el.innerHTML = '<div class="prompt"></div><div class="body"><div class="editor"></div><div class="rendered"></div>' +
-    '<div class="outputs"></div><div class="note" role="status"></div></div>'
+    '<div class="ran"></div><div class="outputs"></div><div class="note" role="status"></div><div class="compare"></div></div>'
   const view = { el, prompt: el.querySelector('.prompt'), editor: el.querySelector('.editor'),
     rendered: el.querySelector('.rendered'), outputs: el.querySelector('.outputs'), note: el.querySelector('.note'),
+    ran: el.querySelector('.ran'), compare: el.querySelector('.compare'),
     editing: false, editorView: null, type: cell.cell_type }
   el.addEventListener('mousedown', () => select(cell.id, false))
   view.rendered.addEventListener('dblclick', () => { view.editing = true; markdownView(find(cell.id), view) })
@@ -209,6 +323,13 @@ function updateView(cell, view) {
   view.el.className = 'cell ' + cell.cell_type + (cell.id === selected ? ' selected' : '') + (running?.id === cell.id ? ' running' : '') +
     (queue.includes(cell.id) ? ' queued' : '')
   view.el.dataset.cellNumber = String(position(cell.id) + 1)
+  // Named for screen readers; the [n]: prompt is visual only
+  const number = position(cell.id) + 1
+  view.el.setAttribute('aria-label', cellLabel(cell, number, { running: running?.id === cell.id, queued: queue.includes(cell.id) }))
+  view.el.setAttribute('aria-busy', String(running?.id === cell.id))
+  view.prompt.setAttribute('aria-hidden', 'true')
+  view.outputs.setAttribute('role', 'group')
+  view.outputs.setAttribute('aria-label', outputsLabel(number, cell.outputs?.length ?? 0))
   if (cell.cell_type === 'markdown') markdownView(cell, view)
   else {
     view.rendered.hidden = true
@@ -222,6 +343,8 @@ function updateView(cell, view) {
     running?.id === cell.id || queue.includes(cell.id) ? '[*]:' : '[' + (cell.execution_count ?? ' ') + ']:'
   if (cell.cell_type === 'code') renderOutputs(cell, view.outputs)
   else view.outputs.replaceChildren()
+  renderRun(cell, view.ran)
+  renderCompare(cell, view.compare)
   const note = notes.get(cell.id)
   view.note.textContent = note?.text ?? ''
   view.note.className = 'note' + (note?.kind ? ' ' + note.kind : '')
@@ -308,12 +431,15 @@ async function execute(id, intent) {
     if (!connection) throw Object.assign(Error('This notebook is not open in a Desktop window, so it has no kernel.'), { code: 'kernel:none' })
     const cell = find(id)
     const result = await connection.kernel({ op: 'execute', cell: id, source: cell.source, named: doc.kernel ?? null, intent },
-      { signal: stop.signal })
-    const { reply, kernel, decision, requeued } = result
+      { signal: stop.signal, onProgress: progress => note(id, progressText(progress)) })
+    const { reply, kernel, decision, requeued, run, fetches } = result
     rewound = false
     setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id
-      ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount } : item) })
+      ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount,
+        metadata: { ...item.metadata, chronolog: { ...item.metadata?.chronolog, ...(run && { run }) } } } : item) })
+    const installed = installResult(reply.outputs, fetches)
     if (stop.signal.aborted) note(id, 'The cell finished before the interrupt reached the kernel.')
+    else if (installed) note(id, installed)
     else if (decision === 'spawn') note(id, 'Started a kernel for this notebook.')
     else if (decision === 'fork') note(id, intent === 'restore' ? 'Restored the kernel to this point.' : 'Forked the kernel for this notebook.')
     else if (requeued) note(id, 'Ran on the current kernel, after the runs accepted before it.')
@@ -338,6 +464,68 @@ async function execute(id, intent) {
     if (next) void execute(next, rewound ? 'restore' : 'run')
   }
   return ok
+}
+
+// Closing a comparison ends its kernel fork; comparing again forks anew.
+async function closeCompare(id) {
+  compares.delete(id)
+  render()
+  if (!connection) return
+  try {
+    await connection.kernel({ op: 'end-as-of', cell: id })
+  } catch (error) {
+    note(id, 'The comparison\'s kernel could not be ended: ' + (error?.message ?? error), 'warn')
+  }
+}
+
+// Run the cell against a fork of the kernel as it was AS_OF_MINUTES ago, beside the present one,
+// which it does not touch. The result is shown, not saved.
+async function runAsOf(id) {
+  commitAll()
+  const cell = find(id)
+  if (!cell || cell.cell_type !== 'code') return
+  if (!connection || !doc.kernel) {
+    compares.set(id, { label: AS_OF_MINUTES + ' minutes ago', error: doc.kernel ? 'This notebook is not open in a Desktop window.' : 'This notebook has no kernel yet: run a cell first.' })
+    return render()
+  }
+  compares.set(id, { label: 'As of ' + AS_OF_MINUTES + ' minutes ago', outputs: [{ output_type: 'stream', name: 'stdout', text: 'Forking the kernel…' }] })
+  render()
+  try {
+    const result = await connection.kernel({ op: 'execute-as-of', cell: id, source: cell.source, named: doc.kernel, minutesAgo: AS_OF_MINUTES })
+    const at = new Date(result.point.timeMs)
+    compares.set(id, { label: 'As of ' + at.toLocaleTimeString([], { timeStyle: 'short' }) + ' (kernel state ' + result.point.step + ', a fork)',
+      outputs: result.reply.outputs })
+  } catch (error) {
+    compares.set(id, { label: 'As of ' + AS_OF_MINUTES + ' minutes ago', error: error?.message ?? String(error) })
+  }
+  render()
+}
+
+// The notebook with its stored plots read back in, for a file that leaves the Desktop.
+async function withStoredOutputs() {
+  commitAll()
+  const read = async path => {
+    const found = doc.cells.flatMap(item => item.outputs ?? []).flatMap(outputFiles).find(([, ref]) => ref.path === path)
+    if (!found) return null
+    const [mime, ref] = found
+    let value = stored.get(ref.sha256)
+    if (value === undefined && connection) value = (await connection.kernel({ op: 'output', mime, ...ref }).catch(() => ({}))).value
+    if (typeof value !== 'string') return null
+    stored.set(ref.sha256, value)
+    return mime === 'image/svg+xml' ? new TextEncoder().encode(value) : Uint8Array.from(atob(value), c => c.charCodeAt(0))
+  }
+  const cells = []
+  for (const cell of doc.cells) cells.push(cell.outputs ? { ...cell, outputs: await inlineOutputs(cell.outputs, read) } : cell)
+  return { ...doc, cells }
+}
+
+// A static page of the notebook, plots included, downloaded as one HTML file.
+async function publish() {
+  const html = notebookPageHtml(await withStoredOutputs(), {
+    title: 'Explore the notebook', publishedAt: Date.now(),
+    markdown: text => marked.parse(text, { async: false }), sanitize,
+  })
+  download('explore.html', html, 'text/html')
 }
 
 async function runAndAdvance(id) {
@@ -436,7 +624,9 @@ function bind() {
     up: () => move(-1),
     down: () => move(1),
     delete: remove,
-    export: () => { commitAll(); download('explore.ipynb', ipynbText(doc), 'application/x-ipynb+json') },
+    export: async () => download('explore.ipynb', ipynbText(await withStoredOutputs()), 'application/x-ipynb+json'),
+    'as-of': () => selected && runAsOf(selected),
+    publish,
     notices: () => download('Notebook-LICENSES.txt', notices, 'text/plain'),
   }
   for (const button of document.querySelectorAll('[data-act]')) {
@@ -469,9 +659,29 @@ function bind() {
 
 bind()
 render()
+// The picture the Desktop signs into each save: the last cell that ran and its output, or its plot.
+async function preview() {
+  const model = previewModel(doc, sha256 => stored.get(sha256))
+  if (!model) return null
+  const canvas = document.createElement('canvas')
+  canvas.width = PREVIEW_WIDTH
+  canvas.height = PREVIEW_HEIGHT
+  let image = null
+  if (model.kind === 'plot') {
+    image = new Image()
+    image.src = plotUrl(model)
+    await image.decode()
+  }
+  drawPreview(canvas.getContext('2d'), model, image)
+  return canvas
+}
+
 connection = connectNotebook({
   serialize: () => doc,
   load,
   subscribe(callback) { notify = () => callback() },
+  preview,
 })
 if (!connection) banner('This notebook is not open in a Desktop window. You can read and edit it, but not run it.')
+// Comparisons a closed tab or a crash left running end now; this window has none open yet.
+else void connection.kernel({ op: 'sweep-comparisons' }).catch(() => {})

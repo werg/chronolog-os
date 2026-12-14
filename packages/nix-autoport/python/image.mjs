@@ -16,6 +16,9 @@
 // extension objects: it exports every symbol, its table grows, and it holds all of libpython, libc,
 // libsetjmp, the C++ runtime with exceptions, compiler-rt and libchronolog-posix, whatever it uses
 // itself, because a side module imports what it needs from it. python3.exports lists the names.
+// It also carries what building an extension in the OS needs (chronolog_pip's source builds):
+// include/python3.13/ (the headers, with the wasm32 pyconfig.h; /pkg/python3/include in the OS),
+// and a sysconfig that names the OS's compiler (cc, c++, ar) instead of the build machine's.
 // It follows docs/WASI_DYNAMIC_LINKING.md in Chronolog: an ordinary executable, without wasi-libc's
 // libdl stubs, whose dlopen, dlsym, dlclose and dlerror are `env` imports the host provides.
 // Zero npm dependencies: Nix runs it with plain Node 24.
@@ -44,6 +47,18 @@ export function inittab(configC, modules) {
   const decls = sorted.map(m => `extern PyObject* ${m.symbol}(void);\n`).join('')
   const entries = sorted.map(m => `    {${JSON.stringify(m.name)}, ${m.symbol}},\n`).join('')
   return configC.replace(m1, decls + m1).replace(m2, entries + m2)
+}
+
+const SYSCONFIGDATA = '_sysconfigdata__wasi_wasm32-wasi'
+
+/** sysconfig data with the OS's compiler commands in place of wasi-sdk's paths on the build machine. */
+export function guestCompiler(text, sdk) {
+  const bin = `${sdk}/bin/`
+  let out = text
+  for (const [tool, command] of [['clang++', 'c++'], ['clang', 'cc'], ['llvm-ar', 'ar'], ['llvm-ranlib', 'ranlib']]) {
+    out = out.split(`'${bin}${tool} `).join(`'${command} `).split(`'${bin}${tool}'`).join(`'${command}'`)
+  }
+  return out
 }
 
 /** Whether a linked module has a tag section (it throws or catches). */
@@ -221,6 +236,16 @@ export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, 
     const dest = join(lib, f.rel)
     mkdirSync(dirname(dest), { recursive: true })
     copyFileSync(join(cpython, 'lib', PY, f.rel), dest)
+  }
+  if (dynamic) {
+    for (const f of walk(join(cpython, 'include', PY))) {
+      if (f.dir) continue
+      const dest = join(out, 'include', PY, f.rel)
+      mkdirSync(dirname(dest), { recursive: true })
+      copyFileSync(join(cpython, 'include', PY, f.rel), dest)
+    }
+    const data = join(lib, `${SYSCONFIGDATA}.py`)
+    writeFileSync(data, guestCompiler(readFileSync(data, 'utf8'), sdk))
   }
   const site = join(lib, 'site-packages')
   for (const p of pyexts) {

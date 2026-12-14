@@ -16,7 +16,33 @@ export function installDesktopBridge() {
   const channel = new MessageChannel()
   const port = channel.port1
   const send = (message, transfer = []) => port.postMessage(message, transfer)
+  // The document labels itself for screen readers: a language, a title (the Desktop's name for
+  // the app if it has none) and a main landmark. Its title names the window's frame on the
+  // Desktop (app-frame.mjs 'label'), kept in step when the app retitles itself.
+  let labelled = null
+  function label() {
+    const root = document.documentElement, body = document.body
+    if (!root.getAttribute('lang')) root.setAttribute('lang', 'en')
+    if (!document.title.trim() && typeof config.title === 'string') document.title = config.title.slice(0, 100)
+    if (body && !document.querySelector('main, [role="main"]')) {
+      const parts = [...body.children].filter(el => !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) &&
+        !el.hidden && el.getAttribute('aria-hidden') !== 'true')
+      if (parts.length === 1 && !parts[0].getAttribute('role')) parts[0].setAttribute('role', 'main')
+    }
+    const title = document.title.trim().slice(0, 100)
+    if (title !== labelled) { labelled = title; send({ type: 'label', title }) }
+  }
+  function watchTitle() {
+    label()
+    if (typeof MutationObserver === 'function' && document.head)
+      new MutationObserver(label).observe(document.head, { childList: true, subtree: true, characterData: true })
+  }
   let adapter, running = false, dirty = false, restoring = false
+  // What the Desktop last told the app (delivered again when it registers): the other viewers in
+  // the window ({ key, label, color, cell, at, ... }) and who signed each saved step
+  // ({ command, by, at }, names only). Each reaches `adapter.presence(viewers)` / `adapter.history(entries)`.
+  const told = { presence: null, history: null }
+  const tell = kind => { try { if (told[kind]) adapter?.[kind]?.(told[kind]) } catch {} }
   let timer, revision = 0, composing = false
   const pointers = new Set()
   // Runs an app sends to its window's kernel process (a notebook), by request id.
@@ -50,6 +76,26 @@ export function installDesktopBridge() {
       executable: Array.isArray(info.command) && !!adapter.perform && !!adapter.observe,
     }
   }
+  // A small picture of the app for others' summaries: what `adapter.preview()` returns (a canvas,
+  // or `{ bytes, mediaType }`), as WebP within 16 KiB. Optional; a failure only drops the picture.
+  async function preview() {
+    if (typeof adapter.preview !== 'function') return null
+    try {
+      const value = await adapter.preview()
+      if (value?.bytes instanceof Uint8Array && value.bytes.length <= 16384 && /^image\//.test(value.mediaType))
+        return { bytes: new Uint8Array(value.bytes), mediaType: value.mediaType }
+      if (!(value instanceof HTMLCanvasElement) || !value.width || !value.height) return null
+      for (const width of [192, 144, 96]) {
+        const small = document.createElement('canvas')
+        small.width = Math.min(width, value.width)
+        small.height = Math.max(1, Math.round(value.height * small.width / value.width))
+        small.getContext('2d').drawImage(value, 0, 0, small.width, small.height)
+        const blob = await new Promise(resolve => small.toBlob(resolve, 'image/webp', 0.6))
+        if (blob && blob.size <= 16384) return { bytes: new Uint8Array(await blob.arrayBuffer()), mediaType: blob.type || 'image/webp' }
+      }
+    } catch {}
+    return null
+  }
   function changed() {
     if (!adapter || adapter.manual || restoring) return
     revision++
@@ -68,14 +114,17 @@ export function installDesktopBridge() {
         throw Error('Invalid or duplicate checkpoint adapter')
       adapter = api
       send({ type: 'ready', manual: !!api.manual, mode: api.mode || 'state' })
+      tell('presence')
+      tell('history')
     },
     // One request to the window's kernel process. The Desktop runs it as an
     // operation of that process and answers with the result or a refusal.
-    // Aborting `signal` (Interrupt) abandons the run unless it is already signed.
-    kernel(request, { signal } = {}) {
+    // Aborting `signal` (Interrupt) abandons the run unless it is already signed. `onProgress`
+    // hears what the running cell reports (pip's downloads) before the result.
+    kernel(request, { signal, onProgress } = {}) {
       const id = 'kernel-' + ++kernelSequence
       return new Promise((resolve, reject) => {
-        kernelCalls.set(id, { resolve, reject })
+        kernelCalls.set(id, { resolve, reject, onProgress })
         signal?.addEventListener('abort', () => send({ type: 'kernel-abort', id }), { once: true })
         try { send({ type: 'kernel', id, request }) } catch (error) {
           kernelCalls.delete(id)
@@ -87,6 +136,15 @@ export function installDesktopBridge() {
   port.onmessage = async ({ data }) => {
     const { id, type, bytes } = data
     if (type === 'appearance') return appearance(data.theme)
+    if (type === 'presence' || type === 'history') {
+      const list = type === 'presence' ? data.viewers : data.entries
+      if (Array.isArray(list)) { told[type] = list; tell(type) }
+      return
+    }
+    if (type === 'kernel-progress') {
+      try { kernelCalls.get(id)?.onProgress?.(data.progress) } catch {}
+      return
+    }
     if (type === 'kernel-reply') {
       const call = kernelCalls.get(id)
       kernelCalls.delete(id)
@@ -122,7 +180,9 @@ export function installDesktopBridge() {
         // Never detach a guest heap or transfer memory outside the returned view.
         const payload = new Uint8Array(value)
         const label = String(adapter.label?.() || document.title).slice(0, 100)
-        send({ id, label, bytes: payload, ...((adapter.describe || observed) && {action: {...description(), observed}}) }, [payload.buffer])
+        const picture = await preview()
+        send({ id, label, bytes: payload, ...((adapter.describe || observed) && {action: {...description(), observed}}), ...(picture && { preview: picture }) },
+          [payload.buffer, ...(picture ? [picture.bytes.buffer] : [])])
       }
     } catch (error) {
       send({ id, error: String(error.message || error).slice(0, 180) })
@@ -134,6 +194,8 @@ export function installDesktopBridge() {
   parent.postMessage({
     protocol: config.protocol, token: config.token, path: location.pathname,
   }, config.origin, [channel.port2])
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', watchTitle, { once: true })
+  else watchTitle()
   addEventListener('pointerdown', e => { pointers.add(e.pointerId); send({type: 'focus'}) }, true)
   for (const event of ['pointerup','pointercancel','lostpointercapture']) {
     addEventListener(event, e => pointers.delete(e.pointerId), true)

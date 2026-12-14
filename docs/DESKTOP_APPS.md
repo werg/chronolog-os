@@ -26,6 +26,45 @@ Each browser renders the upstream app in an isolated frame. The shared window ma
 
 A shared window retains the most recent 48 points. When the window manager and shared drive belong to the same log domain, saves up to 28 KiB commit with their VFS bytes. Larger saves and workspaces with separate domains stage immutable chunks first and commit the reference last, up to 4 MiB stored and 32 MiB decoded. Staged bytes can survive a rejected edit. Old files remain in the shared drive after history eviction or window close. The browser validates size and SHA-256 on restoration.
 
+### What a visitor's browser runs
+
+A Desktop is lazy by default: each browser pays for what its visitor looks at or touches.
+
+- **A window someone else opens** appears as a summary: its title, latest step, who signed it,
+  the seats taken, and a small picture of the app if its author's app supplied one. Choose **Open**, its tab or a link to load the app. The app loads at once
+  for the person who opened the window and for a seated player.
+- **A shown window** restores the latest saved point. It does not replay the step that made it.
+  The point is marked as signed and not replayed here. **Verify** in History replays it on this
+  device.
+- **A hidden window** (behind another window, or in a background tab) waits. It catches up when
+  it is shown again.
+- **An app runs here** only while you act in it. An Emscripten window stops its frame loop after
+  restoring a point, until you press a key or click.
+- **Apps warm** only when a pointer rests on a launcher or it has keyboard focus, and only if the
+  app is small and data saver is off.
+
+The rule and the remaining exceptions are in [the lazy-everywhere audit](notes/lazy-everywhere-audit.md).
+
+### How you know a result
+
+Every result from someone else carries a badge that says how your browser knows it:
+
+| Badge | Meaning |
+| --- | --- |
+| **Signed by Ada · not checked** | Ada's device ran it and signed the result. Your browser shows it without running it. |
+| **Signed by Ada · checked in your browser** | Your browser ran the step again and got the same result. |
+| **Signed by Ada · proved (zk)** | A zero-knowledge proof of the result was checked in your browser, without running the step. |
+| **Ran in your browser** | You made it, or your browser ran the step itself instead of taking a signed result. |
+| **Waiting for a signed result** | Nobody has signed this step yet. Your browser runs it if you act on it. |
+| **Overturned** | Your browser ran the step and got a different result. It shows its own and reports the difference. |
+| **Ada's preview · not checked** | A small picture Ada signed of her window. It is not the result: open the window to see and check it. |
+
+Under a shared terminal, the strip shows the latest result's badge. **Who ran what** lists every kept command. Choose one to see the command, who ran it, when and how it ended. **Verify** runs it again in your browser and shows what it fetched while it runs, then whether the result matches. **Jump to that moment** links to the point in the page's history where the command ran (`#/?t=<fact id>`). The page never waits for a check: results show at once and their badges change when the evidence arrives.
+
+In **Files**, **Where from?** names the command or save that made the selected file, who ran it, when, and its badge. **History of this file** lists the kept commands that wrote it, newest first. The OS keeps each run's fact id and the drive paths it wrote, for its last 32 runs (`{ query: 'result', opId }`, `{ query: 'wrote', path }` on the OS topic, and `pathProvenance` / `fileHistory` in `@chronolog/wasm-os/provenance`). A file saved directly, for example from Files, shows its author and time without a command. Nothing is read until you ask.
+
+**What my browser did**, in the status bar, shows what this browser downloaded, how many programs it started, and how many steps it ran itself, trusted, checked or took from a proof, and the same for each open window, for example "You downloaded 1.2 MB; you trusted 14 signed steps and checked 1". It reads the counters only while it is open.
+
 ### Invite and links
 
 A shared window's **Invite** button copies a link to that window and shows it as a QR code to scan with a phone. Whoever opens the link lands in the window. The dialog says who can use it: on a page that lets anyone write, no account is needed; on a page for signed-in writers, others can watch until they sign in.
@@ -35,12 +74,17 @@ The Desktop follows these links when a page opens or when its address changes:
 | Link | Opens |
 | --- | --- |
 | `#/window/<id>` | That shared window, focused. If it was closed, the Desktop says so. |
+| `#/window/<id>/seat/<n>` | That game window, with seat P`<n>` highlighted and its **Join** button focused. Taking the seat is still your click; if someone took it first, the window says so. A free seat's **Invite** button makes this link. |
 | `#/app/<id>` | A new window of that app in your default scope: `terminal`, a bundled app such as `fifteen` or `life` (the Game of Life), or a program such as `pi`. |
 | `#/scene/<id>` | A Welcome scene: `fork`, `freedoom`, `excalidraw`, `chess`, `life`, `terminal` or `rewind`. |
 | `#/fifteen=9.13.11` | A replay of those Fifteen moves in a private window. |
 | `#overview`, `#featured-apps`, `#chronolog-crdt` | That section of the Welcome window. |
+| `#/?t=<moment>` | The whole computer at that moment, read-only (see [Time travel](#time-travel)). |
+| `#/?w=<window>`, `#/?f=<path>` | That window, focused, or that file in Files. With `t=`, the window or file as it was at that moment. |
 
-A link keeps a confidential branch prefix such as `#~team/window/<id>`. After the Desktop follows a link it removes it from the address bar, so a reload does not open the window again. `?demo=replay` with or without a `#fifteen=` path, `?demo=history` and `?demo=1` still work.
+The parts of a `#/?` link combine, for example `#/?t=<moment>&w=<window>&f=/home/ada/project/notes.txt`. **Copy link** makes one: on a moment, on a window at a moment, on a file in Files, and **Copy link to this window** in a shared window's ⋯ menu. A visitor without an account can open it on a page that anyone can read. When a part cannot be shown, the Desktop shows the rest and says why in a sentence: the window was closed, the file is not there now, that moment is not in this device's history yet, or this page cannot show it.
+
+A link keeps a confidential branch prefix such as `#~team/window/<id>`. After the Desktop follows a `#/window/` or `#/app/` link it removes it from the address bar, so a reload does not open the window again. A moment link stays in the address while the moment is shown, so a reload shows it again, and goes when you choose **Back to now**. `?demo=replay` with or without a `#fifteen=` path, `?demo=history` and `?demo=1` still work.
 
 ### Live drafts
 
@@ -52,7 +96,83 @@ Drafts are best effort. A frame can be lost or arrive late, and nothing is buffe
 
 The peer count includes this tab and the people and agents the page's presence reports. Idle tabs can drop out and closed tabs can linger until cleanup.
 
-The light and dark switch in **Settings** follows system appearance until you choose. It styles the desktop, app controls and Fifteen display. Dungeon colors and game palettes keep their meaning.
+### Who can do what, and moderation
+
+**Who can do what** in the People menu says what you are on this page and why: administrator, member (the owner let you in), signed-in guest, guest (anyone with the link, no account), visitor (can only watch) or banned. It lists what you can do, each with its reason: open windows (guests up to 4 of their own; a full room never closes someone else's window for a guest's), type in terminals and programs, change files, use watch-only windows, how many changes a minute a guest may make, and ask for root (members only). The page's log decides each of these on every device; the panel only reads the rules.
+
+Administrators also see the guests present and banned. A guest is named by its device key ("Calm Otter 3f", with a device fingerprint), never by the name it gives itself; that name is shown beside it as "calls itself …". For each guest:
+
+- **Kick** closes the guest's shared windows, frees the seats it held and stops its programs. The guest can come back.
+- **Ban…** stops that device from making changes on the page: every device refuses its later changes. The dialog can also undo what the guest did in the last 10 minutes, the last hour, or as far back as this device holds. Undone changes are withdrawn from the page's log for everyone. A change someone else made on top of them can then be refused too; the result says how many.
+- **Unban** lets the device make changes again.
+
+The administrator section also sets who can use the page (anyone with the link, signed-in visitors, or watch only), whether guests can type in terminals and programs (off: they watch them; members still use them), and how many changes a minute guests may make (normal: 30 per guest; strict: 10 per guest and 100 for all guests together). Each app window can be made watch-only for guests. Terminals follow the page setting.
+
+A guest is one browser. Someone who clears it comes back as a new guest with a new name, and the panel says so. For bans that stick, let only signed-in visitors use the page: a ban then also covers their account. Until Chronolog checks bans on live signals, a banned guest's cursor and presence still reach others; its changes do not.
+
+### A second screen, live cursors and the tour
+
+Alone on the page, the Desktop invites you to open it on a phone, in another browser or in a private window, with the page's link and a QR code. Another tab of the same browser counts as you: it shares this browser's key, so it does not show up as a second person and live cursors do not pass between your own tabs. When someone joins, the Desktop says so ("Brave Fox 10 joined") and the invitation goes away. **People → Invite** and **People → Take the tour** are always there.
+
+In a shared window, each device that has it open sees the others' pointers with their names, an avatar per viewer in the title bar (ringed for whoever is using that window), and in a shared terminal what each person is typing before they press Enter. A program that takes over the terminal, such as nano, shares only that someone is typing. Over a drawing surface such as the Game of Life board, a pointer lands on the same cell on every screen. A frame app such as the Notebook shows who has it open, and shares a place only when the app posts one (below). Visitors without an account appear under their guest name. All of it travels in the window's live group and is never saved.
+
+An app in a window can share its own place, so others see the exact board cell or notebook cell rather than a pointer over letterboxing. It posts `{ type: 'presence', cell, at }` on its Desktop port (an app in the page dispatches an `app-presence` event with `{ cell, at }` on its window instead). `cell` is the app's own name for the place, such as `"12,7"` for a board cell or a notebook cell id: at most 64 of `A-Za-z0-9_.:,-`, or `null` to clear it. `at` is `[x, y]` from 0 to 1 over the app's own surface, or `null`. Every device checks these like any other viewer's fields and drops a bad value. The app receives the other viewers as `{ type: 'presence', viewers: [{ key, label, color, cell, at, on, typing }] }`, with `on: 'app'` for places posted by the app; the Desktop draws no pointer for those over the app, which draws them where only it can.
+
+The tour walks through real actions: bring a second screen, run a command in the shared terminal ("Run it for me" really runs it), draw in the Game of Life, run a notebook cell, rewind. A step that waits for something finishes when it happens, such as a person joining or the command finishing. Escape or **End tour** stops it.
+
+### The network indicator and working offline
+
+The status bar says how this page is connected, from what the session reports: "Just you", "Direct to 2 people" (WebRTC links between your devices), "Direct to 1 of 2" (the host passes live cursors and changes on to whoever no link reaches yet) or "Offline · 3 changes waiting". Its panel lists each person as a direct link or through the host. Your changes are signed on your device and everyone checks the signatures, so the host cannot change or forge them. The host also gets your changes, to store them for people who come later. On a public page the host, and anyone with the link, can read what is there.
+
+Offline, keep working: your changes are saved on this device. When the network is back they go out, and the Desktop says "Synced 3 changes". A linked person may get them sooner, directly. **Pause host sync** stops syncing with the host only; direct links stay open. To cut everything, turn off the device's network.
+
+A short drop (a tunnel, a laptop waking, Wi-Fi switching) changes nothing on screen: the page reconnects on its own, the indicator keeps what it showed with "Reconnecting…" as its tooltip, and no "Synced" message follows. The indicator says Offline once the page has been offline for 8 seconds; its panel always says the true state. **Pause host sync** shows at once.
+
+### Programs that reach the network
+
+A program in a shared window, such as `pip install` or a notebook cell that downloads a file, reaches the internet only through the browser of the person who started it, and only with their approval. Their Desktop asks which program it is ("pip (Python)" or the notebook's name), what it wants (to download from a site, or to send data to it) and the full address, and says that the answer is saved in the page for everyone. **Allow once** allows this request. **Always allow** *site* remembers the site for downloads in this browser; a request that sends data (POST, PUT, DELETE) always asks. **Don't allow** answers the program with a refusal. The network panel's **Network access you allowed…** lists the remembered sites, for which program and since when, with **Revoke** for each. The browser makes the one request directly, without cookies or saved logins, and no server relays it. The answer goes into the page's log with a signed receipt, so every device sees the same bytes.
+
+### When something goes wrong
+
+Errors say what happened and what to try next, in plain words. The code stays on a small line below, for reports.
+
+- **A command that does not exist.** `sh: pyhton: command not found` is followed by "Did you mean python?" for a close command that is installed, or "numpy is a Python package. Install it with pip install numpy" for a wheel this OS has. Nothing is suggested that is not really there.
+- **A missing Python module.** `ModuleNotFoundError: No module named 'PIL'` suggests `pip install pillow` only when the image has that wheel.
+- **Time and memory limits.** A program that runs out of time ends with status 152 and "This program reached its time limit. Press Ctrl-C to stop a running job; very long work may need a higher limit set by its package." Running out of memory has its own message. Limits come from the package; there is no command to raise them.
+- **A refused change.** "You cannot change files here. Open a private terminal to work on your own copy, or ask the owner or an admin of this page." A program's own error output is shown as the program wrote it.
+- **Loading.** Opening something not yet on this device shows how much has arrived, such as "Opening… (2.1 MB loaded)", counted from what really came from the host and other people.
+
+Every code the OS can report has its words in `@chronolog/wasm-os/friendly-errors`, and a test fails when a new code has none. A failure records a fixed code, never a browser's own error text, so every browser records the same thing.
+
+### Keyboard, screen readers and appearance
+
+Everything on the Desktop works from the keyboard. **Alt+Shift+/** (⌥⇧/ on a Mac) lists the shortcuts that work right now, including those of the focused window:
+
+| Keys | Does |
+| --- | --- |
+| Ctrl+K (⌘K) | Search apps, windows and files |
+| Alt+Shift+A | Open or close the Apps menu; type to filter, Enter opens the first match |
+| Alt+1 … Alt+9 | Go to that window in the taskbar |
+| Alt+Shift+↓ / ↑ | Next or previous window |
+| Alt+Shift+← / → | Move the window to the left or right pane |
+| Alt+Shift+− / = | Make the left pane narrower or wider (or focus the divider and use the arrow keys, Home, End, Enter) |
+| Alt+Shift+M | Maximize or restore |
+| Alt+Shift+H | Minimize: the window leaves the screen and keeps its taskbar button |
+| Alt+Shift+W | Close the window, if you may |
+| Alt+Shift+T | Go to the taskbar; the way out of a terminal, where Tab completes |
+| Escape | Close the menu, palette or dialog |
+
+The keys name physical keys, so they work on any keyboard layout and with Option on a Mac. The Desktop takes them before the focused window, so a terminal program does not see Alt+Shift plus these keys. In the taskbar, the arrow keys move between window buttons. The first Tab on the page offers **Skip to windows** and **Skip to taskbar**. Apps add their own keys through `desktop-keys.mjs`, and a key can have only one owner.
+
+For screen readers, each window is a region named after its title and whether it is private or shared. A terminal reads new output aloud line by line, and a burst of output is read as its first ten lines and a count. A Notebook cell is named by its kind, number and run state ("Code cell 2, run 4"), and its outputs are a labelled group. Status messages and toasts are read politely, and error toasts are read at once. In nano and other full-screen programs, only what matters is read: the message or status line when it changes, and the line the cursor moves to, not the whole screen. The Game of Life and Freedoom boards carry a description that is refreshed every two seconds, such as "Game of Life, generation 1,204, 342 live cells, running normal. Cell column 3, row 5. Playing: you (P1), Ada (P2)." Pausing, an empty board, low health, being down and running out of ammo are each said once. Chess reads the board piece by piece, says each move once ("Black knight g8 takes on f6, check."), and takes typed moves in its **Your move** field (e4, Nf3, O-O, e7e8q). An app inside a window gives its frame a language, a title and a main landmark, and its own title names the frame ("Puzzles: Net").
+
+**Settings → Theme** matches the system until you choose Light or Dark. It styles the desktop, app controls and Fifteen display, and dungeon colors and game palettes keep their meaning. **Settings → Motion** follows the system's reduced-motion setting, or always reduces or always allows the window animations. A system request for more contrast gives darker text, stronger borders and solid panels. Windows Contrast themes (forced colors) keep window borders, the focused window and title-bar icons visible. **Settings → Sounds** is off until you turn it on. Its three quiet sounds mark a window you open, a notification and an error, and play only after you have clicked or typed on the page. All three settings are kept in this browser. [Accessibility notes](notes/accessibility.md) list what is covered and the known gaps.
+
+### Phones and touch
+
+On a phone or a narrow window the Desktop shows one window at a time, with the others in the taskbar. Swipe the title bar sideways for the next or previous window. On a wider touch screen, drag a title bar onto the other pane to swap the two, and drag the divider to resize; the close, minimize and maximize buttons are large enough for a finger. Controls stay clear of the notch and the home indicator.
+
+When a terminal has the focus on a touch screen, a key bar sits above the on-screen keyboard: **Esc**, **Tab**, **Ctrl**, **Alt**, the arrows, **Ctrl-C** and `|`, `~`, `/`, `-`. **Ctrl** and **Alt** apply to the next key, from the bar or the keyboard: Ctrl then C stops the running program, Ctrl then L clears the screen. The keys send what a hardware keyboard sends, so full-screen programs such as `nano` and `less` work. Tapping the bar keeps the on-screen keyboard open. The terminal and the notebook stay above the keyboard, and text fields do not zoom in iOS Safari. Games have their own touch controls. [Browser support](notes/browser-support.md) lists what each browser needs.
 
 ## Apps
 
@@ -61,6 +181,24 @@ The light and dark switch in **Settings** follows system appearance until you ch
 **Terminal** opens a shell. With **New windows** set to **Shared**, it opens a shared shell. Run `ls` in one browser and `pwd` in another. Each submitted command records its working directory and output with the drive update. Peers display the retained transcript without running the command again. Drafts stay on the device. Each stream retains up to 64 entries with a character budget, and each output channel is clipped after 4,096 characters.
 
 Every Desktop has the commands converted from nixpkgs under `/pkg`, among them `nano`, `less`, `lua`, `sqlite3`, `bc`, `gawk`, `sed`, `diff` and `xz`. Programs that use the terminal run in it as foreground jobs. Type `nano notes.txt` or `sqlite3`: the program takes over the window, your keys go to it, and the prompt returns with its exit status when it ends. **Back to shell** leaves it running, and `fg` returns to it. In a shared terminal everyone sees the same screen, every batch of keys is one operation of the shared process, and the process window's history can rewind it or fork it while it waits for input. `less`, `lua` and `gawk` use Wasm exceptions, which processes cannot suspend yet, so they run as ordinary commands: they read a finite input. `python` runs a script or `-c` code as an ordinary command until the resident CPython process lands.
+
+#### Compile in the browser
+
+With the image's Clang, `cc hello.c -o hello && ./hello` compiles, links and runs C in the terminal (also `gcc`, `clang`, and `c++`, `g++`, `clang++` for C++). The terminal asks for colour (`CLICOLOR_FORCE=1`), so Clang's and wasm-ld's diagnostics are coloured; `NO_COLOR` turns colour off. When a build fails, `cc` adds one plain hint per known mistake after the diagnostics. It covers a header that is not there, a function used before its header is included (`add #include <stdio.h> at the top of the file: it declares printf.`), no `main`, a symbol that nothing linked defines, a missing library and a missing input file. An error with no known cause gets no hint. After a successful compile the terminal adds a note: `✓ Compiled in your browser in 2.4 s`, then the sha256 of each output file, read back from the drive. The time is how long you waited in this browser from pressing Enter. The browser that submits a command runs it, so the note appears only in that browser. The OS's runs keep no clock of their own. Code that does not embed the build time (`__DATE__`, `__TIME__`) builds to the same bytes from the same source, flags and image, so two people can compare the hashes.
+
+`pip install` builds a source distribution in the OS when the image has everything a build needs. These are the dynamic CPython that loads extension modules, its C headers (`/pkg/python3/include/python3.13`), processes, and `cc`. pip's build isolation installs setuptools and wheel offline from the image's wheelhouse. The build backend runs as a child of the pip job. setuptools compiles with `cc` and links a side module with `cc -shared`. The wheel is tagged `cp313-cp313-wasi_0_0_0_wasm32` and installs into `/mnt/shared/.venv` like any other. Wheels still come first. When pip built a wheel, the terminal notes `✓ Built mmh3 from source in this OS` with the wheel's sha256 as pip printed it. Without one of those pieces pip installs wheels only, and a source-only project fails with a message that names the missing piece. A build's requirements must be in the wheelhouse: a child process cannot wait for the owner to approve a download. Projects built with meson-python or another backend that needs native tools beyond `cc` do not build yet.
+
+`sudo <command>` asks the people present to let you run one command as root. On the Desktop only members (people the page owner let in) may ask or vote, and a request needs at least two yes votes, yours included. Guests, signed in or not, get `sudo:voter_not_allowed`. Anyone can open the public demo without an account, so one person with many tabs could otherwise vote root through alone.
+
+### Notebook
+
+**Notebook** opens a Jupyter-style notebook whose cells run in a CPython kernel process of the Desktop. The notebook document is shared like any window. Each run is a signed operation of the kernel process, so a peer shows the recorded outputs without running the cell again.
+
+- **Plots.** A matplotlib figure that is still open when a cell ends is drawn as a PNG under the cell. This works once the image ships matplotlib. Until then, `import matplotlib` fails with a line that says it is not installed and that `%pip install matplotlib` says why it cannot be installed. A plot over 8 KB is written to the shared drive as `/shared/.notebook-outputs/<sha256>.png`, and the notebook keeps only a reference to that file. Opening a notebook therefore reads only its text. Each plot is read when it scrolls into view, and it is shown only if the file matches its sha256. **Export .ipynb** puts the plots back into the file.
+- **`%pip install`.** While the cell runs, it shows each download as pip makes it: "Waiting for the owner's browser to fetch numpy-….whl · 2 wheels, 3.1 MB so far". Each request goes through the owner's approval and the owner's browser, and its response is recorded with a receipt. When the cell ends it says what happened: "Installed tinyhello-1.0. Downloaded 1 wheel (3 KB) through the owner's browser.", or "Already installed".
+- **Who ran a cell.** Under each run cell: "Ran by Ana · 14/12/2026, 09:30", with the Desktop's trust badge, as on shared terminal results: "Ran in your browser" for a run this tab made, otherwise who signed it and what this browser checked of the kernel's steps (signed, checked or proved). Hover it for the details.
+- **As of 5 min ago.** This runs the selected cell on a fork of the kernel. The fork starts from the last kernel state between cells at least five minutes old. The fork runs in a window of its own, and its output is shown next to the present output. The present kernel and the notebook are left as they are. If the kernel kept no state from that long ago, the panel gives the time of the earliest state it kept. The fork is a real process in the Desktop's log, and it ends (SIGKILL) when you close the comparison, compare the cell again or close the window. Opening the comparison again forks again. A comparison left running by a closed tab or a crash ends the next time this device opens the notebook: it is found among this device's own forks in the comparison's namespace, as the process tree recorded them.
+- **Publish page.** This downloads one HTML file with the cells, their recorded outputs and the plots, plus who ran each cell and when, and when it was published. The page loads nothing and runs nothing; its policy is `default-src 'none'`. It is a snapshot to share as it stands. The live notebook stays in the Desktop's log.
 
 ### Puzzles and Fifteen
 
@@ -87,7 +225,7 @@ Select **Slide 9 left**, then **Fork** in the title bar. Try a different move in
 
 The journal always retains an independent checkpoint. Command sizes are UTF-8 JSON sizes and exclude the checkpoint, metadata and digest. They measure replay instructions, not total storage. Saves retain private document data. Private checkpoints stay in this browser. Shared checkpoints go to the workspace.
 
-The [bridge](../scripts/desktop-apps/bridge.mjs) accepts an adapter with `save()`, `restore(bytes)`, and optional `label()`, `describe()`, `observe()` and `perform(command)`. An automatic adapter calls `changed()` after relevant changes. The bridge groups notifications over 150 ms. For an observing adapter it rejects ongoing composition or pointer input and looks for two equal canonical strings at least 55 ms apart, with a limit of 16 observations. This is a heuristic. Later callbacks and hidden state can still change.
+The [bridge](../scripts/desktop-apps/bridge.mjs) accepts an adapter with `save()`, `restore(bytes)`, and optional `label()`, `describe()`, `observe()` and `perform(command)`. An optional `preview()` returns a canvas (or `{ bytes, mediaType }`). The bridge sends a WebP of at most 16 KiB with the save, and the Desktop signs it into the shared write. Visitors who have not opened the window see that picture, labelled with its author. Only a visitor whose summary is on screen reads it. It is never part of the state. An automatic adapter calls `changed()` after relevant changes. The bridge groups notifications over 150 ms. For an observing adapter it rejects ongoing composition or pointer input and looks for two equal canonical strings at least 55 ms apart, with a limit of 16 observations. This is a heuristic. Later callbacks and hidden state can still change.
 
 An observer chooses which facts matter. The puzzle adapter uses the engine's save with timer and cursor information excluded. Clicks, keys and menu actions have interpreters shared by the collection. Fifteen refines a click into a tile command. A drag or configuration operation can retain a label and snapshot alone.
 
@@ -105,7 +243,13 @@ When two people edit at once, the later write merges by element id. New shapes, 
 
 The window shares one game. PGN tags merge one by one, and each move is keyed by its ply and its line. When two people move on the same position, one move joins the game. The other move stays in **Apps → Resume** on that person's device and can be opened as a fork. A change of players combines with a move. **Save PGN** downloads the game in standard notation.
 
-Stockfish 19 lite runs as single-threaded WebAssembly. It has a 16 MB hash and a fixed node count of 20,000, 100,000 or 400,000, and no time limit. The game records each engine move with the engine build, node count and hash size. Every other browser repeats the search from the recorded position. **SF ✓** marks a move that the same search reproduced. **SF ✗** marks a move whose search played a different move. The board uses cm-chessboard and chess.js. Stockfish is GPL-3. **Stockfish source** and **Network** in the window download its corresponding source and its embedded NNUE network.
+Stockfish 19 lite runs as single-threaded WebAssembly. It has a 16 MB hash and a fixed node count of 20,000, 100,000 or 400,000, and no time limit. The game records each engine move with the engine build, node count and hash size, and with what the search reported: its depth, its score and the start of its best line. A score is for the side that moved, in pawns or as mate in some moves; **≤** or **≥** marks a search that stopped with only a bound. After an engine move, the panel under the move list shows that score, the depth and the best line in standard notation. The bar beside the board shows the same score from White's side.
+
+A browser that did not run the search shows the move as signed, with the Desktop's badge: **Signed by Ada · not checked**. **Verify** runs the same search again in that browser. The search must find the same move with the same depth, score and line. The badge then reads **checked in your browser**, and the move list marks the move **SF ✓**. If the search finds something else, the badge reads **Overturned** and the move list marks it **SF ✗**. The game keeps the signed move; fork the window to continue from your own. Your own engine moves read **Ran in your browser**. A move recorded by another engine build cannot be checked here and stays signed. The Desktop's own audit replay of a step runs the same check.
+
+In a shared window, the move list names who made each move: hover a move to see **Played by** or **Stockfish, run by** a name. The names come from the window's signed history. The line above the moves lists who played **White** and **Black** and who else is in the window. It does not reserve a side: anyone who can write may move. Undo a move with the window's history; a fork from an earlier move keeps both lines. Others' window summaries show a small picture of the board.
+
+The board uses cm-chessboard and chess.js. Stockfish is GPL-3. **Stockfish source** and **Network** in the window download its corresponding source and its embedded NNUE network.
 
 ### NetHack
 
@@ -113,13 +257,33 @@ NetHack runs NetHackWeb and the upstream NetHack 5.0 Wasm engine. In a shared wi
 
 ### Freedoom co-op
 
-Open **Freedoom co-op** from the Apps drawer. It opens a shared window. Two page members with distinct device keys open the same window and choose **Join P1** and **Join P2**. Public edit access alone is not enough; ask the owner for a writer invite if the page reports missing membership. P1 presses **Start** once both players are connected. Click the view to focus it. Use W/S to move, A/D to strafe, the arrow keys to turn, Space to use and F for action. Each player sees their own view. Audio is disabled.
+Open **Freedoom co-op** from the Apps drawer. It opens a shared window with four seats, P1 to P4, in Doom's player colours: green, indigo, brown and red. Each seat shows who holds it, by the name they show on the page or their guest name, whether they are ready, and **live** while their inputs arrive directly. Anyone who may write to the page chooses **Join** on a free seat; a reader can only watch. A seat whose player sent nothing for 15 sealed seconds shows **Take**, and anyone may take it. **Invite** on a free seat shows a link and a QR code that open the window with that seat offered.
 
-P1's browser runs the clock and orders inputs at 35 ticks per second. The players meet in a signal group for the game on the page's peer mesh, and their inputs travel on an ordered lane over it, so a lost frame is resent and steps arrive in order. The page's log service relays a frame when no direct link reaches a player.
+A new match waits in the lobby: its clock does not move until every seated player chooses **I'm ready**. A ready player can choose **Start now** to begin without the others; they catch up when they are ready. Once the match has its first input, nothing waits: someone who joins later plays at once. There is no host and no one to wait for. Every viewer runs the engine; each seat sends its own inputs to the others and writes them to the page a second at a time.
 
-Pause to save the ordered inputs, or use **Save replay**. P1 also saves every five seconds of play. A player change restarts from the last published save. Leave your player slot to **Verify replay** in a new worker or **Fork** the saved match. A match can hold 30 minutes. Replay runs from the beginning and may take longer on slow devices. The game fingerprint helps detect divergence. It cannot certify an honest player or a legal move.
+Without a seat you are **Watching**, as the badge over the view says. A watcher's engine stops while the window is hidden or the tab is in the background, and starts again from the newest snapshot when shown.
+
+Click the view to focus it. Use W/S to move, A/D to strafe, the arrow keys to turn, Space to use and F to fire; the Desktop's shortcut help lists them while the view has focus. On a touch screen, on-screen controls appear for a seated player: a stick to move and strafe, buttons to turn, use and fire. **Touch controls** shows or hides them anywhere.
+
+The line under the view reports the connection from the engine's own numbers: the input delay (2 ticks, 57 ms), how many ticks it is predicting another player, the largest rollback in the last two seconds, and how much of the match is not yet sealed. A watcher sees how far behind the players it is. The dot is green, amber or red. When a player leaves mid-match the others are told, and that player stands still until someone takes the seat. The game has no sound yet: the engine is built without it.
+
+**Verify** replays the latest sealed stretch in a separate engine and compares every recorded digest. **Rewind** scrubs sealed moments, and **Take over from here** forks the match at one.
+
+### Recordings
+
+A Game of Life or Freedoom window can save its match as a recording. In **Rewind**, **Save recording** copies the match so far to `/shared/recordings/` on the shared drive: the sealed inputs of every seat, where the match started, and the state digests its players sealed. **Recordings** in the window's bar lists the saved ones. Anyone who can read the page can play one.
+
+The player plays a recording like a video: Play and Pause (Space or K), one second back and forward (the arrow keys, J and L), a speed of 0.5× to 4×, and a slider to any moment. It runs the same engine on the same inputs, so each frame is the frame the players saw. As it plays, it compares each sealed checkpoint with the digest the players sealed and says how many match. If a copy was changed after the match sealed it, the player stops and says from which moment it differs. A recording is always labelled **Recording · not live**: nobody in it is here now, and it takes no input.
+
+**Take over from here** continues the match from that moment in a new shared window, at the nearest sealed moment before it. It is offered while the window the recording came from is still open and you can write. A recording whose window was closed can be played but not taken over yet.
 
 The page includes [Freedoom Phase 2](https://github.com/freedoom/freedoom/releases/tag/v0.13.0) and a [Doomgeneric](https://github.com/ozkl/doomgeneric/tree/e257a09527062bfb986b6e5e0780839b6cbd5b71) port. Use **Credits** and **Engine source** in the window for licenses and corresponding source. See [one shared world, two independent players](SHARED_INTERACTIONS.md#one-shared-world-two-independent-players) for how the clock, inputs and saves fit together.
+
+### Game of Life
+
+Open **Game of Life** from the Apps drawer, or the `life` scene. Take one of four seats to draw; everyone else watches. Drag to draw and right-drag to erase. Pick **Glider**, **Glider gun**, **Pulsar** or **Soup** and click to stamp it; a preview in your seat colour shows exactly the cells it will place, centred on the pointer. **Turn** or R mirrors the glider and the gun. The board is a torus, so a stamp at an edge wraps around.
+
+Pause, Step, Clear and the speed are shared: they act on everyone's board. The line beside them says who paused and who set the speed, and the list under the board names who paused, stepped, cleared, stamped or changed the speed, and who took or left a seat. Every viewer sees the others' pointers on the board.
 
 ### Room Chat and coding agents
 
@@ -166,6 +330,32 @@ Check the published part counts in `gui-catalog.mjs` after rebuilding. A changed
 ## Boundaries and history
 
 Chronolog process windows have retained step history and checkpoint forks. GUI applications share their declared checkpoint state and actions. Their DOM, JavaScript runtime, GPU resources and event timing remain local to each renderer.
+
+### Time travel
+
+**History**, in the taskbar, opens one timeline for the whole computer: every accepted change to its files, windows, processes and journals is a moment, with who made it and when ("Ran rm -rf ~/project · Ada · 14.02"). Drag the slider, or press Alt+Shift+[ and Alt+Shift+] to step, and the Desktop shows the computer at that moment. Nothing runs again: the moment is read from the page's log. The moments load when History opens, and a moment's files and windows load when you stop on it.
+
+While a moment is shown, a banner says so and the Desktop under it does not take input. Nothing you do there writes to the present. Every shared write is refused with `VIEWING_PAST`, except due process wake-ups and the clock of a shared game others are playing. **Back to now** (or Escape) returns. The address holds the moment's link while it is shown.
+
+From a moment:
+
+- **Files then** lists the drive as it was. Choose a file to read its start. **Restore this file** or **Restore this folder** writes it back to the present in one operation. If something at that path changed since then, the Desktop asks: **Keep both** puts the earlier version beside the newer one as `name (restored 14.02).ext`, **Replace** writes over it. A restore never overwrites a change made after it was planned; it fails instead and you try again. Two people restoring the same moment write it once.
+- **Windows then** shows each window at that moment: its last saved point, a process's step and screen, or that it opened later.
+- **Compare with now** lists the files, windows and processes that differ between then and now: those only then, those only now, and those on both sides but different. Each row opens on the sides that have it.
+- **Fork from here** makes a fork of the whole computer as it was at that moment (see below). Signed-in visitors can then choose **Make it a separate page**.
+- **Copy link** copies the moment's link (`#/?t=<moment>`).
+
+**Forks**, in the History bar, lists the forks of this computer made in this tab, and **Fork this computer now** makes one. A fork is a copy of the whole computer, its files, windows and processes, on a branch of the page's log. It is made at once, without an account, and changes nothing here. For each fork:
+
+- **Files** lists its drive. **Bring this file to now** or **Bring this folder to now** copies it into the present, with the same Keep both and Replace choices as Restore.
+- **Compare with main** lists what differs between the fork and the present, and **Compare** does the same with another fork. Each row opens on the sides that have it.
+- **Discard** closes it. Closing the page discards its forks too.
+
+A fork lives in the tab that made it, so its link (`#/?k=<fork>`) opens only there for now; elsewhere the Desktop says so.
+
+The page's Chronolog must read the past (`readViewAt`) for **Files then**, **Restore**, **Compare** and **Fork from here**. Until it does, the timeline still lists every moment and each window shows what it kept of it. **Files then** says "Files at this moment need a newer Chronolog".
+
+`@chronolog/wasm-os/timeline` holds the same operations for programs: `machineMoments`, `openPast`, `planRestore`, `restoreFromPast` and `diffMachines`.
 
 ### What each window can restore
 

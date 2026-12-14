@@ -55,7 +55,7 @@ function startEngine() {
       const out = await ask(search, /^bestmove/)
       // The last principal variation, without wall-clock fields.
       const info = out.filter(line => / pv /.test(line)).at(-1).replace(/ (?:time|nps) \d+/g, '')
-      return { best: chess.bestMove(out.at(-1)), info }
+      return { best: chess.bestMove(out.at(-1)), info, result: chess.searchResult(out) }
     },
   }
 }
@@ -107,12 +107,16 @@ test('fixed-node searches give the same move, score and node count in fresh engi
 test('the pinned engine re-runs an engine move and refuses one it would not play', async () => {
   const engine = startEngine()
   await engine.open()
-  const search = async request => (await engine.search(request)).best
+  const search = async request => (await engine.search(request)).result
   const position = chess.newGame('two-knights')
-  const best = await search({ start: position.start, moves: position.moves.map(m => m.uci), nodes: 20000, hash: 16 })
-  const command = uci => chess.commandFor(position, [{ type: 'engine', uci, nodes: 20000, hash: 16 }])
+  const { uci: best, analysis } = await search({ start: position.start, moves: position.moves.map(m => m.uci), nodes: 20000, hash: 16 })
+  assert.ok(analysis && analysis.depth > 0 && analysis.pv[0] === best, 'the search reports a depth, a score and a line')
+  const command = (uci, extra = analysis) => chess.commandFor(position, [{ type: 'engine', uci, nodes: 20000, hash: 16, ...extra }])
   const next = await chess.performCommand(position, command(best), { search })
-  assert.equal(next.moves.at(-1).uci, best)
+  assert.deepEqual(next.moves.at(-1).engine, { build: chess.engineBuild, nodes: 20000, hash: 16, ...analysis })
   const other = ['d7d5', 'f8c5', 'h7h6'].find(uci => uci !== best)
   await assert.rejects(chess.performCommand(position, command(other), { search }), /The engine plays .* here, not /)
+  const [, n, bound] = /^cp(-?\d+)([ul]?)$/.exec(analysis.score) ?? [, '0', '']
+  await assert.rejects(chess.performCommand(position, command(best, { ...analysis, score: 'cp' + (Number(n) + 1) + bound }), { search }),
+    /analysis here differs/, 'a recorded score the search does not report is refused')
 })
