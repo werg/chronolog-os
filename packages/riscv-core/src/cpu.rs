@@ -4,9 +4,9 @@
 
 use crate::bb_cache::{decode_rv64_op, DecodedBlock, OpKind, BB_CACHE_SIZE, MAX_BLOCK_OPS};
 use crate::devices::{
-    Clint, Plic, Uart16550, Virtio9pMailbox, VmGenIdAndRng,
-    CLINT_BASE, IRQ_UART, IRQ_VIRTIO_9P, IRQ_VMGENID, PLIC_BASE,
-    TEST_FINISHER_BASE, UART_BASE, VIRTIO_9P_BASE, VMGENID_BASE,
+    Clint, Plic, Uart16550, VmGenIdAndRng,
+    CLINT_BASE, IRQ_UART, IRQ_VMGENID, PLIC_BASE,
+    TEST_FINISHER_BASE, UART_BASE, VMGENID_BASE,
 };
 use crate::fp::{
     self, canon_f32, canon_f64, is_snan_f32, is_snan_f64, resolve_rm, unbox_f32_bits,
@@ -50,8 +50,6 @@ pub enum StopReason {
     CycleBudgetExhausted,
     /// Guest executed WFI; host scheduler may sleep until `wake_at_mtime` (when `Some`).
     WfiWait { wake_at_mtime: Option<u64> },
-    /// Guest submitted a 9P2000.L request in RAM (`req_addr..req_addr+req_len`).
-    Virtio9pRequest { req_addr: u64, req_len: u32, resp_addr: u64 },
     /// Linux guest submitted a standard VirtIO-MMIO v2 `virtio-9p` split-virtqueue request.
     VirtioMmio9p { req_len: u32 },
     /// Linux guest transmitted one or more `virtio-vsock` packets for the host `VsockHostMux`.
@@ -236,7 +234,6 @@ pub struct RiscvMachine {
     pub clint: Clint,
     pub plic: Plic,
     pub uart: Uart16550,
-    pub virtio9p: Virtio9pMailbox,
     pub virtio_mmio_9p: VirtioMmio9p,
     pub virtio_mmio_rng: VirtioMmioRng,
     pub virtio_mmio_gpu: VirtioMmioGpu,
@@ -308,7 +305,6 @@ impl RiscvMachine {
             clint: Clint::new(),
             plic: Plic::new(),
             uart: Uart16550::new(),
-            virtio9p: Virtio9pMailbox::new(),
             virtio_mmio_9p: VirtioMmio9p::new("chronolog"),
             virtio_mmio_rng: VirtioMmioRng::new(),
             virtio_mmio_gpu: VirtioMmioGpu::new(1024, 768),
@@ -346,17 +342,6 @@ impl RiscvMachine {
         if self.clint.timer_pending() {
             self.wfi = false;
         }
-    }
-
-    /// Complete a pending `Virtio9pRequest` after host `virtio-9p` bridge processes it.
-    pub fn complete_virtio_9p(&mut self, resp_bytes: &[u8]) -> Result<(), ()> {
-        self.mem.load_bytes(self.virtio9p.resp_addr, resp_bytes)?;
-        self.virtio9p.resp_len = resp_bytes.len() as u32;
-        self.virtio9p.status = 2; // DONE
-        self.virtio9p.pending_request = false;
-        self.plic.raise(IRQ_VIRTIO_9P);
-        self.wfi = false;
-        Ok(())
     }
 
     /// Complete a pending standard VirtIO-MMIO v2 `virtio-9p` request with host reply bytes.
@@ -725,9 +710,6 @@ impl RiscvMachine {
         if paddr >= VIRTIO_MMIO_VSOCK_BASE && paddr < VIRTIO_MMIO_VSOCK_BASE + 0x1000 {
             return Ok(self.virtio_mmio_vsock.transport.read(paddr - VIRTIO_MMIO_VSOCK_BASE, size));
         }
-        if paddr >= VIRTIO_9P_BASE && paddr < VIRTIO_9P_BASE + 0x1000 {
-            return Ok(self.virtio9p.read_u64(paddr - VIRTIO_9P_BASE));
-        }
         if paddr >= VMGENID_BASE && paddr < VMGENID_BASE + 0x100 {
             return Ok(self.vmgenid.read_u64(paddr - VMGENID_BASE));
         }
@@ -848,13 +830,6 @@ impl RiscvMachine {
                 if got_tx {
                     self.need_stop_check = true;
                 }
-            }
-            return Ok(());
-        }
-        if paddr >= VIRTIO_9P_BASE && paddr < VIRTIO_9P_BASE + 0x1000 {
-            self.virtio9p.write_u64(paddr - VIRTIO_9P_BASE, val);
-            if self.virtio9p.pending_request {
-                self.need_stop_check = true;
             }
             return Ok(());
         }
@@ -1807,13 +1782,6 @@ impl RiscvMachine {
         if !self.virtio_mmio_vsock.tx_packets.is_empty() {
             return StopReason::VirtioMmioVsock { pending_tx: self.virtio_mmio_vsock.tx_packets.len() as u32 };
         }
-        if self.virtio9p.pending_request {
-            return StopReason::Virtio9pRequest {
-                req_addr: self.virtio9p.req_addr,
-                req_len: self.virtio9p.req_len,
-                resp_addr: self.virtio9p.resp_addr,
-            };
-        }
 
         let mut remaining = max_cycles;
         while remaining > 0 {
@@ -2000,13 +1968,6 @@ impl RiscvMachine {
                                     if !self.virtio_mmio_vsock.tx_packets.is_empty() {
                                         return StopReason::VirtioMmioVsock { pending_tx: self.virtio_mmio_vsock.tx_packets.len() as u32 };
                                     }
-                                    if self.virtio9p.pending_request {
-                                        return StopReason::Virtio9pRequest {
-                                            req_addr: self.virtio9p.req_addr,
-                                            req_len: self.virtio9p.req_len,
-                                            resp_addr: self.virtio9p.resp_addr,
-                                        };
-                                    }
                                 }
                                 cur_timer_room = cur_timer_room.saturating_sub(executed);
                                 if self.irq_check_needed || remaining < 2 || cur_timer_room < 2 {
@@ -2063,13 +2024,6 @@ impl RiscvMachine {
                                 }
                                 if !self.virtio_mmio_vsock.tx_packets.is_empty() {
                                     return StopReason::VirtioMmioVsock { pending_tx: self.virtio_mmio_vsock.tx_packets.len() as u32 };
-                                }
-                                if self.virtio9p.pending_request {
-                                    return StopReason::Virtio9pRequest {
-                                        req_addr: self.virtio9p.req_addr,
-                                        req_len: self.virtio9p.req_len,
-                                        resp_addr: self.virtio9p.resp_addr,
-                                    };
                                 }
                             }
                             cur_timer_room = cur_timer_room.saturating_sub(executed);
@@ -2142,13 +2096,6 @@ impl RiscvMachine {
                 }
                 if !self.virtio_mmio_vsock.tx_packets.is_empty() {
                     return StopReason::VirtioMmioVsock { pending_tx: self.virtio_mmio_vsock.tx_packets.len() as u32 };
-                }
-                if self.virtio9p.pending_request {
-                    return StopReason::Virtio9pRequest {
-                        req_addr: self.virtio9p.req_addr,
-                        req_len: self.virtio9p.req_len,
-                        resp_addr: self.virtio9p.resp_addr,
-                    };
                 }
                 if self.wfi {
                     if (self.effective_mip() & self.mie) != 0 {

@@ -150,16 +150,10 @@ impl AnyMachine {
         }
     }
 
-    /// Complete the in-flight 9P request (VirtIO-MMIO, or the legacy RISC-V mailbox).
+    /// Complete the in-flight VirtIO-MMIO 9P request.
     pub fn complete_9p(&mut self, resp: &[u8]) -> Result<(), ()> {
         match self {
-            AnyMachine::Riscv(m) => {
-                if m.virtio_mmio_9p.inflight.is_some() {
-                    m.complete_virtio_mmio_9p(resp)
-                } else {
-                    m.complete_virtio_9p(resp)
-                }
-            }
+            AnyMachine::Riscv(m) => m.complete_virtio_mmio_9p(resp),
             AnyMachine::Arm64(m) => m.complete_virtio_mmio_9p(resp),
         }
     }

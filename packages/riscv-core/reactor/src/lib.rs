@@ -158,10 +158,10 @@ pub extern "C" fn cm_resume(max_cycles: u64) -> u32 {
 
 fn stop_tag(stop: StopReason) -> u32 {
     let missing = m().mem().missing;
+    // Tag 2 is reserved: `chronolog:machine@1` names it (`virtio9p`, a mailbox no longer emulated)
     let (tag, a0, a1) = match stop {
         StopReason::CycleBudgetExhausted => (0, 0, 0),
         StopReason::WfiWait { wake_at_mtime } => (1, wake_at_mtime.unwrap_or(0), wake_at_mtime.is_some() as u64),
-        StopReason::Virtio9pRequest { req_addr, req_len, .. } => (2, req_addr, req_len as u64),
         StopReason::Halted { exit_code } => (3, exit_code as i64 as u64, 0),
         StopReason::FatalTrap { cause, tval, .. } => (4, cause, tval),
         StopReason::VirtioMmio9p { req_len } => (5, req_len as u64, 0),

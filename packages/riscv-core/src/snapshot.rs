@@ -1,7 +1,7 @@
 //! Complete deterministic machine snapshot format (`chronolog-rv-snap/v1`).
 //!
 //! Captures EVERY architectural register, CSR, privilege mode, LR/SC reservation,
-//! CLINT (`msip`, `mtime`, `mtimecmp`), PLIC, UART FIFOs, VirtIO-9P mailbox state,
+//! CLINT (`msip`, `mtime`, `mtimecmp`), PLIC, UART FIFOs, VirtIO-MMIO device state,
 //! `vmgenid`, and deterministic PRNG counter. RAM lives in `MerklePageFile` (64 KiB pages)
 //! so snapshots serialize only ~2 KiB of device/CPU state + dirty RAM page indices!
 
@@ -12,7 +12,7 @@ use crate::virtio::{
     VirtioMmioTransport, VirtioMmioVsock,
 };
 
-const SNAP_MAGIC: &[u8; 8] = b"CRVSNP05";
+const SNAP_MAGIC: &[u8; 8] = b"CRVSNP06";
 
 fn push_virtio_transport(out: &mut Vec<u8>, t: &VirtioMmioTransport) {
     push_u64(out, t.driver_features);
@@ -154,14 +154,6 @@ pub fn serialize_device_snapshot(m: &RiscvMachine) -> Vec<u8> {
     push_uart(&mut out, &m.uart);
     push_virtio_set(&mut out, &m.virtio_mmio_9p, &m.virtio_mmio_rng, &m.virtio_mmio_gpu, &m.virtio_mmio_console, &m.virtio_mmio_vsock);
 
-    // VirtIO-9P mailbox
-    push_u64(&mut out, m.virtio9p.req_addr);
-    push_u32(&mut out, m.virtio9p.req_len);
-    push_u64(&mut out, m.virtio9p.resp_addr);
-    push_u32(&mut out, m.virtio9p.resp_len);
-    push_u32(&mut out, m.virtio9p.status);
-    push_u8(&mut out, if m.virtio9p.pending_request { 1 } else { 0 });
-
     push_vmgenid(&mut out, &m.vmgenid);
 
     out
@@ -232,13 +224,6 @@ pub fn restore_device_snapshot(bytes: &[u8]) -> Result<RiscvMachine, &'static st
 
     read_uart(&mut r, &mut m.uart)?;
     read_virtio_set(&mut r, &mut m.virtio_mmio_9p, &mut m.virtio_mmio_rng, &mut m.virtio_mmio_gpu, &mut m.virtio_mmio_console, &mut m.virtio_mmio_vsock)?;
-
-    m.virtio9p.req_addr = r.u64()?;
-    m.virtio9p.req_len = r.u32()?;
-    m.virtio9p.resp_addr = r.u64()?;
-    m.virtio9p.resp_len = r.u32()?;
-    m.virtio9p.status = r.u32()?;
-    m.virtio9p.pending_request = r.u8()? != 0;
 
     read_vmgenid(&mut r, &mut m.vmgenid)?;
 

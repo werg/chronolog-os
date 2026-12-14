@@ -344,10 +344,10 @@ fn lost(mach: &AnyMachine) -> Option<u32> {
 fn stop_tag(r: &mut JetReactor, stop: StopReason) -> u32 {
     let mach = r.machine.as_ref().unwrap();
     let missing = mach.mem().missing;
+    // Tag 2 is reserved, as in the reactor
     let (tag, a0, a1) = match stop {
         StopReason::CycleBudgetExhausted => (0, 0, 0),
         StopReason::WfiWait { wake_at_mtime } => (1, wake_at_mtime.unwrap_or(0), wake_at_mtime.is_some() as u64),
-        StopReason::Virtio9pRequest { req_addr, req_len, .. } => (2, req_addr, req_len as u64),
         StopReason::Halted { exit_code } => (3, exit_code as i64 as u64, 0),
         StopReason::FatalTrap { cause, tval, .. } => (4, cause, tval),
         StopReason::VirtioMmio9p { req_len } => (5, req_len as u64, 0),
