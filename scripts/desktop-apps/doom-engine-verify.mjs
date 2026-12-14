@@ -124,5 +124,6 @@ for (let i = 60; i < 280; i++) {
   assert.equal(squadJoin.stateDigest(), squadLater[i - 60], `four-seat restored parity at tic ${i + 1}`)
 }
 assert.deepEqual(squadJoin.players(), squadEnd)
+assert.equal(north.stateDigest(), '7766cf54390cd335')
 console.log(`Freedoom co-op: 350 matching native tics across render schedules, two moving seats, divergent input and invalid input checked; a ${saved.length}-byte save (${gzipSync(saved).length} gzip) resumed 300 matching tics in a fresh seat and in place.`)
 console.log(`Freedoom four seats: 280 matching tics, four moving marines, a seat-3 save (${gzipSync(squadSave).length} gzip) resumed in seat 1; final digest ${north.stateDigest()}.`)
