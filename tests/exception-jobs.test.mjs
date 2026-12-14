@@ -42,8 +42,9 @@ test('the fixture uses Wasm exceptions, and the job program has none left', asyn
   assert.ok(!sections(compiled.bytes).includes(13), 'the job program has no tag section')
   // The exception in flight is a mutable i64 global, kept by every checkpoint.
   assert.ok(compiled.globals.filter(g => g.type === 'i64').length >= 2, JSON.stringify(compiled.globals))
-  // The program records the profile a process builds its side modules with: it stops only at waits.
-  assert.equal(compiled.profile?.polls, 'io', JSON.stringify(compiled.profile))
+  // The program records the profile a process builds its side modules with: it stops at waits and
+  // at the first fuel check after each quantum's fuel (a job runs in slices).
+  assert.equal(compiled.profile?.polls, 'io+fuel', JSON.stringify(compiled.profile))
   // The same source compiles to the same program.
   assert.equal((await buildJobProgram(source)).moduleHash, compiled.moduleHash)
 })
