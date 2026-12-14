@@ -34,7 +34,6 @@ const queue = []
 const views = new Map()
 const notes = new Map() // id -> { text, kind } shown under a cell, never saved
 const stored = new Map() // sha256 -> a stored output's value, read once from the drive
-const mine = new Set() // operation ids of the runs this window made
 const trusted = new Map() // operation id -> { state, label } from the Desktop, asked once
 const compares = new Map() // id -> { label, outputs, error } from a run as of an earlier time, never saved
 // Re-run a cell against the kernel as it was this long ago.
@@ -158,22 +157,24 @@ function renderRun(cell, into) {
   into.append(text, trustBadge(run))
 }
 
-// PLACEHOLDER for the Desktop's trust badge (UX2): what this window knows of the run's signed
-// operation. A run made here says so; any other run shows what the Desktop answers, and nothing
-// until it has.
+// The Desktop's trust badge for the run (UX2's trustBadge, answered by the host): who signed it,
+// whether this window ran it, and what this browser checked. Nothing is claimed until it answers.
 function trustBadge(run) {
   const badge = document.createElement('span')
   badge.className = 'trust'
-  const known = mine.has(run.operationId) ? { state: 'ran-here', label: 'Run in this window' } : trusted.get(run.operationId)
+  const known = trusted.get(run.operationId)
   if (known) {
     badge.dataset.state = known.state
+    if (known.tone) badge.dataset.tone = known.tone
     badge.textContent = known.label
+    if (known.detail) badge.title = known.detail
   } else if (connection && typeof run.operationId === 'string') {
-    badge.dataset.state = 'asking'
+    badge.dataset.state = 'checking'
     badge.textContent = 'Checking…'
-    trusted.set(run.operationId, { state: 'asking', label: 'Checking…' })
-    connection.kernel({ op: 'trust', operationId: run.operationId }).then(
-      answer => { trusted.set(run.operationId, { state: String(answer?.state ?? 'unknown'), label: String(answer?.label ?? 'Not checked') }) },
+    trusted.set(run.operationId, { state: 'checking', label: 'Checking…' })
+    connection.kernel({ op: 'trust', operationId: run.operationId, by: run.by }).then(
+      answer => { trusted.set(run.operationId, { state: String(answer?.state ?? 'unknown'), label: String(answer?.label ?? 'Not checked'),
+        tone: typeof answer?.tone === 'string' ? answer.tone : null, detail: typeof answer?.detail === 'string' ? answer.detail : null }) },
       () => { trusted.set(run.operationId, { state: 'unknown', label: 'Not checked' }) },
     ).finally(render)
   } else {
@@ -433,7 +434,6 @@ async function execute(id, intent) {
       { signal: stop.signal, onProgress: progress => note(id, progressText(progress)) })
     const { reply, kernel, decision, requeued, run, fetches } = result
     rewound = false
-    if (typeof run?.operationId === 'string') mine.add(run.operationId)
     setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id
       ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount,
         metadata: { ...item.metadata, chronolog: { ...item.metadata?.chronolog, ...(run && { run }) } } } : item) })
