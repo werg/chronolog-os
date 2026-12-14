@@ -16,7 +16,7 @@ import { connectNotebook, fromIpynb, ipynbLens, ipynbText } from 'chronolog-ipyn
 import { EXPLORE_NOTEBOOK } from 'chronolog-notebook-seed'
 import { inlineOutputs, outputFiles } from '../../packages/wasm-os/src/notebook-outputs.mjs'
 import { notebookPageHtml } from './notebook-publish.mjs'
-import { installResult, progressText, size } from './notebook-status.mjs'
+import { cellLabel, installResult, outputsLabel, progressText, size } from './notebook-status.mjs'
 
 const notices = globalThis.chronologNotebookNotices ?? ''
 const $ = selector => document.querySelector(selector)
@@ -322,6 +322,13 @@ function updateView(cell, view) {
   view.el.className = 'cell ' + cell.cell_type + (cell.id === selected ? ' selected' : '') + (running?.id === cell.id ? ' running' : '') +
     (queue.includes(cell.id) ? ' queued' : '')
   view.el.dataset.cellNumber = String(position(cell.id) + 1)
+  // Named for screen readers; the [n]: prompt is visual only
+  const number = position(cell.id) + 1
+  view.el.setAttribute('aria-label', cellLabel(cell, number, { running: running?.id === cell.id, queued: queue.includes(cell.id) }))
+  view.el.setAttribute('aria-busy', String(running?.id === cell.id))
+  view.prompt.setAttribute('aria-hidden', 'true')
+  view.outputs.setAttribute('role', 'group')
+  view.outputs.setAttribute('aria-label', outputsLabel(number, cell.outputs?.length ?? 0))
   if (cell.cell_type === 'markdown') markdownView(cell, view)
   else {
     view.rendered.hidden = true

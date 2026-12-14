@@ -24,3 +24,12 @@ export function installResult(outputs, fetches) {
   return fetches?.requests ? fetched.trim() : null
 }
 
+
+// What a screen reader hears for a cell and its outputs: its kind, number, run count and state.
+export function cellLabel(cell, number, { running = false, queued = false } = {}) {
+  const kind = cell.cell_type === 'code' ? 'Code cell' : cell.cell_type === 'markdown' ? 'Text cell' : 'Raw cell'
+  const state = running ? ', running' : queued ? ', waiting to run' :
+    cell.cell_type === 'code' && cell.execution_count != null ? ', run ' + cell.execution_count : ''
+  return kind + ' ' + number + state
+}
+export const outputsLabel = (number, count) => 'Output of cell ' + number + (count ? '' : ', none yet')
