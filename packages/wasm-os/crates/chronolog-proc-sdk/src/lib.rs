@@ -65,6 +65,26 @@ mod host_stub {
 #[cfg(not(target_arch = "wasm32"))]
 use host_stub::*;
 
+// libchronolog-posix's process calls (docs/WASI_PROCESSES.md in Chronolog): a program file on the
+// drive runs only through posix_spawn, which takes its absolute path.
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "wasi_ext")]
+extern "C" {
+    #[link_name = "pipe"]
+    fn ext_pipe(fds: i32) -> i32;
+    #[link_name = "posix_spawn"]
+    fn ext_posix_spawn(path: i32, path_len: i32, argv: i32, argv_len: i32, actions: i32, count: i32, pid_out: i32) -> i32;
+    #[link_name = "waitpid"]
+    fn ext_waitpid(pid: i32, status_out: i32, options: i32) -> i32;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_pipe(_fds: i32) -> i32 { 52 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_posix_spawn(_p: i32, _pl: i32, _a: i32, _al: i32, _ac: i32, _c: i32, _o: i32) -> i32 { 52 }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn ext_waitpid(_pid: i32, _out: i32, _options: i32) -> i32 { 52 }
+
 const INITIAL_BUF: usize = 8192;
 
 fn read_result_buf(first_len: i32, mut buf: Vec<u8>) -> Result<Vec<u8>, String> {
@@ -348,6 +368,79 @@ pub fn spawn_program(
         "stdinBase64": b64_encode(stdin),
     });
     spawn_request(&req)
+}
+
+/// WASI errno values `spawn_path` reports as `Err("errno:<n>")`.
+pub const ERRNO_ACCES: i32 = 2;
+pub const ERRNO_NOENT: i32 = 44;
+pub const ERRNO_NOEXEC: i32 = 45;
+
+fn pipe_pair() -> Result<(i32, i32), String> {
+    let mut fds = [0i32; 2];
+    let rc = unsafe { ext_pipe(fds.as_mut_ptr() as i32) };
+    if rc != 0 { return Err(format!("errno:{rc}")) }
+    Ok((fds[0], fds[1]))
+}
+
+#[cfg(target_os = "wasi")]
+fn fd_file(fd: i32) -> std::fs::File {
+    use std::os::fd::FromRawFd;
+    unsafe { std::fs::File::from_raw_fd(fd) }
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn fd_file(_fd: i32) -> std::fs::File {
+    unreachable!("spawn_path runs only on WASI")
+}
+
+/// Run the Wasm program file at the absolute `path` (`./hello` after the caller resolved it, or a
+/// package file such as `/pkg/python3/bin/python3.wasm`) with `stdin`, capturing its output, as
+/// `spawn_package` does for a package's command. A child runs to completion inside the spawn, so
+/// its output waits in the pipes until it is read here.
+pub fn spawn_path(
+    path: &str,
+    args: &[String],
+    env: &std::collections::BTreeMap<String, String>,
+    cwd: &str,
+    stdin: &[u8],
+) -> Result<SpawnResult, String> {
+    use std::io::{Read, Write};
+    let (in_r, in_w) = pipe_pair()?;
+    let (out_r, out_w) = pipe_pair()?;
+    let (err_r, err_w) = pipe_pair()?;
+    {
+        let mut input = fd_file(in_w);
+        input.write_all(stdin).map_err(|e| format!("spawn_stdin:{e}"))?;
+    }
+    let mut argv = Vec::new();
+    for a in args { argv.extend_from_slice(a.as_bytes()); argv.push(0); }
+    let mut envs = Vec::new();
+    for (k, v) in env { envs.extend_from_slice(k.as_bytes()); envs.push(b'='); envs.extend_from_slice(v.as_bytes()); envs.push(0); }
+    let actions: Vec<i32> = vec![
+        1, in_r, 0, 1, out_w, 1, 1, err_w, 2,
+        2, in_r, 0, 2, out_w, 0, 2, err_w, 0, 2, out_r, 0, 2, err_r, 0,
+        3, envs.as_ptr() as i32, envs.len() as i32,
+        4, cwd.as_ptr() as i32, cwd.len() as i32,
+    ];
+    let mut pid = 0i32;
+    let rc = unsafe {
+        ext_posix_spawn(path.as_ptr() as i32, path.len() as i32, argv.as_ptr() as i32, argv.len() as i32,
+            actions.as_ptr() as i32, (actions.len() / 3) as i32, &mut pid as *mut i32 as i32)
+    };
+    drop(fd_file(in_r));
+    drop(fd_file(out_w));
+    drop(fd_file(err_w));
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut out = fd_file(out_r);
+    let mut err = fd_file(err_r);
+    if rc != 0 { return Err(format!("errno:{rc}")) }
+    out.read_to_end(&mut stdout).map_err(|e| format!("spawn_stdout:{e}"))?;
+    err.read_to_end(&mut stderr).map_err(|e| format!("spawn_stderr:{e}"))?;
+    let mut status = 0i32;
+    let rc = unsafe { ext_waitpid(pid, &mut status as *mut i32 as i32, 0) };
+    if rc != 0 { return Err(format!("errno:{rc}")) }
+    Ok(SpawnResult { exit_code: (status >> 8) & 255, stdout, stderr })
 }
 
 fn spawn_request(req: &Value) -> Result<SpawnResult, String> {

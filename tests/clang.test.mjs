@@ -4,7 +4,9 @@
 // throws and catches, a static library links, the same build gives the same bytes in another
 // operation, a compile error is refused with clang's diagnostic and exit status, and `cc -shared`
 // makes a side module that passes the wheel audit (packages/nix-autoport/python/wheel.mjs).
-// Needs the image's clang.json and artifacts/clang/; without them every test here fails.
+// Needs the image's clang.json and artifacts/clang/; without them every test here fails. Running
+// `./hello` and the commands c++, g++ and clang++ also need the Chronolog pin with demo-run-io
+// 7afcbae0 (`+` in names, posix_spawn of a drive path) and a rebuilt chronolog-shell.wasm.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -66,6 +68,10 @@ test('cc compiles and links C in the OS; the program installs as a command, runs
   const again = await sh('mkdir -p /mnt/b && cp /mnt/hello.c /mnt/b/ && cd /mnt/b && cc -O2 hello.c -o hello && sha256sum hello')
   assert.equal(again.stdout.trim().split(/\s+/u)[0], sha256)
 
+  // The linked file runs by its path, before anyone installs it.
+  const direct = await sh('cd /mnt && cc hello.c -o hello && ./hello x')
+  assert.deepEqual([direct.stdout, direct.exitCode], ['hello from ./hello, 2 args\n', 3])
+
   await installOsPackageFromVfs(app, { name: 'dev', pkgName: 'hello-c', path: '/mnt/hello', sha256 })
   const ran = await sh('hello-c a b')
   assert.equal(ran.stdout, 'hello from hello-c, 3 args\n')
@@ -104,14 +110,18 @@ test('C++ with exceptions compiles in the OS and runs as a command of an OS with
   const source = '#include <iostream>\n#include <stdexcept>\n#include <vector>\n' +
     'int main() {\n  std::vector<int> v{1, 2, 3};\n  try { v.at(7); } catch (const std::out_of_range &) { std::cout << "out of range" << std::endl; }\n' +
     '  try { throw std::runtime_error("thrown"); } catch (const std::exception &e) { std::cout << "caught " << e.what() << std::endl; }\n  return 0;\n}\n'
-  const built = await sh('cd /mnt && cc --driver-mode=g++ -O2 ex.cpp -o ex && sha256sum ex', { files: { '/mnt/ex.cpp': source } })
+  const built = await sh('cd /mnt && c++ -O2 ex.cpp -o ex && sha256sum ex', { files: { '/mnt/ex.cpp': source } })
   assert.equal(built.exitCode, 0, built.stderr)
   await installOsPackageFromVfs(app, { name: 'dev', pkgName: 'ex', path: '/mnt/ex', sha256: built.stdout.trim().split(/\s+/u)[0], exceptions: 'wasm-eh-v1' })
   const ran = await sh('ex')
   assert.equal(ran.stdout, 'out of range\ncaught thrown\n')
   assert.equal(ran.exitCode, 0)
+  // clang++, g++ and cc --driver-mode=g++ are the same C++ compiler: the same bytes.
+  const same = await sh('cd /mnt && clang++ -O2 ex.cpp -o ex1 && g++ -O2 ex.cpp -o ex2 && cc --driver-mode=g++ -O2 ex.cpp -o ex3 && sha256sum ex1 ex2 ex3')
+  assert.equal(same.exitCode, 0, same.stderr)
+  assert.deepEqual(same.stdout.trim().split('\n').map(line => line.split(/\s+/u)[0]), Array(3).fill(built.stdout.trim().split(/\s+/u)[0]))
   // -fno-exceptions refuses a throw at compile time.
-  const refused = await sh('cd /mnt && cc --driver-mode=g++ -fno-exceptions -c ex.cpp -o ex.o; echo "status=$?"')
+  const refused = await sh('cd /mnt && c++ -fno-exceptions -c ex.cpp -o ex.o; echo "status=$?"')
   assert.match(refused.stdout, /^status=1$/mu)
   assert.match(refused.stderr, /cannot use 'try' with exceptions disabled/u)
 })
