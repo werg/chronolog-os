@@ -163,16 +163,22 @@ pid_t getpgid(pid_t pid) {
   return getpid();
 }
 
-int __chronolog_command_path(const char *path, char out[70]) {
+int __chronolog_command_path(const char *path, char *out, size_t cap) {
   static const char *const dirs[] = {"/pkg/", "/bin/", "/usr/bin/", "/usr/local/bin/", "/sbin/", "/usr/sbin/"};
-  const char *name = NULL;
-  for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) {
+  const char *name = strchr(path, '/') ? NULL : path;
+  for (size_t i = 0; !name && i < sizeof dirs / sizeof *dirs; i++) {
     size_t n = strlen(dirs[i]);
-    if (!strncmp(path, dirs[i], n)) { name = path + n; break; }
+    if (!strncmp(path, dirs[i], n) && path[n] && !strchr(path + n, '/')) name = path + n;
   }
-  if (!name) name = strchr(path, '/') ? NULL : path;
-  size_t len = name ? strlen(name) : 0;
-  if (!name || !len || len > 64 || strchr(name, '/')) return ENOENT;
+  size_t len = strlen(name ? name : path);
+  if (!len) return ENOENT;
+  if (!name) {
+    /* A program file, such as ./hello or /mnt/shared/bin/tool. */
+    if (len >= cap) return ENAMETOOLONG;
+    memcpy(out, path, len + 1);
+    return 0;
+  }
+  if (len > 64) return ENOENT;
   memcpy(out, "/pkg/", 5);
   memcpy(out + 5, name, len + 1);
   return 0;

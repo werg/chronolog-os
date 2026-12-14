@@ -40,7 +40,8 @@ int __chronolog_signals_dispatch(void);
 /* The descriptor is the terminal and waits (no O_NONBLOCK): EAGAIN means "suspended, retry". */
 int __chronolog_waits_on_terminal(int fd);
 
-/* Map a command path to the package namespace: /pkg/x, and /bin/x, /usr/bin/x, ... to /pkg/x. */
-int __chronolog_command_path(const char *path, char out[70]);
+/* Map a command path to the package namespace: x, /pkg/x, and /bin/x, /usr/bin/x, ... to /pkg/x.
+ * Any other path with a slash names a program file and is copied as given (`cap` bytes at most). */
+int __chronolog_command_path(const char *path, char *out, size_t cap);
 
 #endif

@@ -56,7 +56,9 @@ Preview 1 `poll_oneoff` and `clock_time_get` come with the read hook.
   `docs/WASI_PROCESSES.md`.
 - Commands are packages: a spawned program is `/pkg/<name>`. `/bin/x`, `/usr/bin/x`,
   `/usr/local/bin/x`, `/sbin/x` and `/usr/sbin/x` map to `/pkg/x`; a bare name (`posix_spawnp`,
-  `execvp`) is looked up in `/pkg` whatever `PATH` says. Other paths are `ENOENT`.
+  `execvp`) is looked up in `/pkg` whatever `PATH` says. Any other path names a Wasm program file,
+  such as `./hello` after `cc hello.c -o hello`: a relative one starts from the child's directory
+  (after its `addchdir` actions), a missing file is `ENOENT` and a file that is not Wasm `ENOEXEC`.
 - `system` and `popen` run `/pkg/sh -c` (`_PATH_BSHELL`): install the `chronolog-shell` package
   as `sh`. Without it, `system` returns status 127 and `popen` streams read nothing and close with 127.
 - A terminal exists only in a proc-tree process spawned with `tty`. Batch processes have none:
