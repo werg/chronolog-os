@@ -82,7 +82,7 @@ The Desktop follows these links when a page opens or when its address changes:
 | `#/?t=<moment>` | The whole computer at that moment, read-only (see [Time travel](#time-travel)). |
 | `#/?w=<window>`, `#/?f=<path>` | That window, focused, or that file in Files. With `t=`, the window or file as it was at that moment. |
 
-The parts of a `#/?` link combine, for example `#/?t=<moment>&w=<window>&f=/home/ada/project/notes.txt`. **Copy link** on a moment, on a window at a moment, or on a file in Files makes one; **Invite** gives a window's link. A visitor without an account can open it on a page that anyone can read. When a part cannot be shown, the Desktop shows the rest and says why in a sentence: the window was closed, the file is not there now, that moment is not in this device's history yet, or this page cannot show it.
+The parts of a `#/?` link combine, for example `#/?t=<moment>&w=<window>&f=/home/ada/project/notes.txt`. **Copy link** makes one: on a moment, on a window at a moment, on a file in Files, and **Copy link to this window** in a shared window's ⋯ menu. A visitor without an account can open it on a page that anyone can read. When a part cannot be shown, the Desktop shows the rest and says why in a sentence: the window was closed, the file is not there now, that moment is not in this device's history yet, or this page cannot show it.
 
 A link keeps a confidential branch prefix such as `#~team/window/<id>`. After the Desktop follows a `#/window/` or `#/app/` link it removes it from the address bar, so a reload does not open the window again. A moment link stays in the address while the moment is shown, so a reload shows it again, and goes when you choose **Back to now**. `?demo=replay` with or without a `#fifteen=` path, `?demo=history` and `?demo=1` still work.
 
@@ -243,7 +243,13 @@ When two people edit at once, the later write merges by element id. New shapes, 
 
 The window shares one game. PGN tags merge one by one, and each move is keyed by its ply and its line. When two people move on the same position, one move joins the game. The other move stays in **Apps → Resume** on that person's device and can be opened as a fork. A change of players combines with a move. **Save PGN** downloads the game in standard notation.
 
-Stockfish 19 lite runs as single-threaded WebAssembly. It has a 16 MB hash and a fixed node count of 20,000, 100,000 or 400,000, and no time limit. The game records each engine move with the engine build, node count and hash size. Every other browser repeats the search from the recorded position. **SF ✓** marks a move that the same search reproduced. **SF ✗** marks a move whose search played a different move. The board uses cm-chessboard and chess.js. Stockfish is GPL-3. **Stockfish source** and **Network** in the window download its corresponding source and its embedded NNUE network.
+Stockfish 19 lite runs as single-threaded WebAssembly. It has a 16 MB hash and a fixed node count of 20,000, 100,000 or 400,000, and no time limit. The game records each engine move with the engine build, node count and hash size, and with what the search reported: its depth, its score and the start of its best line. A score is for the side that moved, in pawns or as mate in some moves; **≤** or **≥** marks a search that stopped with only a bound. After an engine move, the panel under the move list shows that score, the depth and the best line in standard notation. The bar beside the board shows the same score from White's side.
+
+A browser that did not run the search shows the move as signed, with the Desktop's badge: **Signed by Ada · not checked**. **Verify** runs the same search again in that browser. The search must find the same move with the same depth, score and line. The badge then reads **checked in your browser**, and the move list marks the move **SF ✓**. If the search finds something else, the badge reads **Overturned** and the move list marks it **SF ✗**. The game keeps the signed move; fork the window to continue from your own. Your own engine moves read **Ran in your browser**. A move recorded by another engine build cannot be checked here and stays signed. The Desktop's own audit replay of a step runs the same check.
+
+In a shared window, the move list names who made each move: hover a move to see **Played by** or **Stockfish, run by** a name. The names come from the window's signed history. The line above the moves lists who played **White** and **Black** and who else is in the window. It does not reserve a side: anyone who can write may move. Undo a move with the window's history; a fork from an earlier move keeps both lines. Others' window summaries show a small picture of the board.
+
+The board uses cm-chessboard and chess.js. Stockfish is GPL-3. **Stockfish source** and **Network** in the window download its corresponding source and its embedded NNUE network.
 
 ### NetHack
 
@@ -327,9 +333,17 @@ From a moment:
 
 - **Files then** lists the drive as it was. Choose a file to read its start. **Restore this file** or **Restore this folder** writes it back to the present in one operation. If something at that path changed since then, the Desktop asks: **Keep both** puts the earlier version beside the newer one as `name (restored 14.02).ext`, **Replace** writes over it. A restore never overwrites a change made after it was planned; it fails instead and you try again. Two people restoring the same moment write it once.
 - **Windows then** shows each window at that moment: its last saved point, a process's step and screen, or that it opened later.
-- **Compare with now** lists the files added, changed and gone since then, the windows opened, closed or moved on, and the processes that changed. Each row opens either side.
-- **Fork from here** opens a copy of the whole computer as it was at that moment, on this page and with its own link. Anyone who may write here can do it, without an account. Signed-in visitors can then choose **Make it a separate page**.
+- **Compare with now** lists the files, windows and processes that differ between then and now: those only then, those only now, and those on both sides but different. Each row opens on the sides that have it.
+- **Fork from here** makes a fork of the whole computer as it was at that moment (see below). Signed-in visitors can then choose **Make it a separate page**.
 - **Copy link** copies the moment's link (`#/?t=<moment>`).
+
+**Forks**, in the History bar, lists the forks of this computer made in this tab, and **Fork this computer now** makes one. A fork is a copy of the whole computer, its files, windows and processes, on a branch of the page's log. It is made at once, without an account, and changes nothing here. For each fork:
+
+- **Files** lists its drive. **Bring this file to now** or **Bring this folder to now** copies it into the present, with the same Keep both and Replace choices as Restore.
+- **Compare with main** lists what differs between the fork and the present, and **Compare** does the same with another fork. Each row opens on the sides that have it.
+- **Discard** closes it. Closing the page discards its forks too.
+
+A fork lives in the tab that made it, so its link (`#/?k=<fork>`) opens only there for now; elsewhere the Desktop says so.
 
 The page's Chronolog must read the past (`readViewAt`) for **Files then**, **Restore**, **Compare** and **Fork from here**. Until it does, the timeline still lists every moment and each window shows what it kept of it. **Files then** says "Files at this moment need a newer Chronolog".
 
