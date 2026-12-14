@@ -27,8 +27,12 @@
 //   -nostdlib -Wl,--no-entry -Wl,--unresolved-symbols=import-dynamic -Wl,--export=__wasm_call_ctors
 // after them. It takes libc, libc++ and the POSIX layer from the program that loads it (so -lc,
 // -lm, -lz, -lc++ and the like are dropped from its link), imports the exception tags from it,
-// and so uses the same exception flags as that program. GNU ld options that wasm-ld lacks
-// (-Wl,--as-needed, -Wl,-soname,..., which meson and setuptools add) and -pthread are dropped.
+// and so uses the same exception flags as that program. Symbols stay hidden unless marked, as in
+// the image's own builds (wasi-sdk's default; a visible data symbol would become a GOT import of the
+// module itself): a library whose functions other code finds with dlsym needs -fvisibility=default.
+// Checked against Chronolog's parseSideModule (C with setjmp, C++ with exceptions, -O0 and -O2).
+// GNU ld options that wasm-ld lacks (-Wl,--as-needed, -Wl,-soname,..., which meson and setuptools
+// add) and -pthread are dropped.
 //
 // ld runs wasm-ld (the llvm multi-call binary's `ld` is the ELF linker).
 #include <errno.h>
