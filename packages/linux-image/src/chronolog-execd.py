@@ -4,10 +4,12 @@
 Listens on `AF_VSOCK` (CID_ANY, port 2000) for `ping` and `exec` requests from the machine-host
 derivation. Linux runs only inside derivations: there are no PTYs, desktops, SSH agents or tunnels.
 
-Each `exec` may name a Chronolog account (`account: { user, uid, principal }`). `execd` maintains
-that single Chronolog user in `/etc/passwd` (in-process, zero shell forks), bind-mounts `/mnt/home`
-onto `/home` and starts `chronolog nscd` once per boot so lookups of other users go through the
-share and are recorded in the command's read set.
+Each `exec` names the Linux user it runs as (`account: { user, uid }`); one without an account is
+refused (`EXEC_NO_ACCOUNT`), so no command runs as root. `execd` maintains that single user in
+`/etc/passwd` (in-process, zero shell forks), bind-mounts `/mnt/home` onto `/home` and starts
+`chronolog nscd` once per boot so lookups of other users go through the share and are recorded in
+the command's read set. A passwd line carries no Chronolog principal (an empty GECOS field): every
+user can read it.
 """
 import base64
 import json
@@ -22,13 +24,16 @@ import threading
 VMADDR_CID_ANY = 0xFFFFFFFF
 VSOCK_CONTROL_PORT = 2000
 USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
-PRINCIPAL_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+# Chronolog users have uids in [FIRST_UID, LAST_UID]; the image's own users are below, nobody above.
+FIRST_UID = 1000
+LAST_UID = 65533
+ETC = "/etc"
 SHARED_GROUP = "chronolog"
 SHARED_GID = 1000
 USER_MAX_PROCS = 128
 
 _state_lock = threading.Lock()
-_active_account = None  # (user, uid, principal) currently written in /etc/passwd
+_active_account = None  # (user, uid) currently written in /etc/passwd
 _group_ready = False
 _home_mounted = False
 _nscd_started = False
@@ -39,12 +44,12 @@ def _ensure_group():
     if _group_ready:
         return
     try:
-        with open("/etc/group", "r") as f:
+        with open(f"{ETC}/group", "r") as f:
             content = f.read()
     except OSError:
         content = ""
     if not any(line.startswith(f"{SHARED_GROUP}:") for line in content.splitlines()):
-        with open("/etc/group", "a") as f:
+        with open(f"{ETC}/group", "a") as f:
             f.write(f"{SHARED_GROUP}:x:{SHARED_GID}:\n")
     _group_ready = True
 
@@ -80,38 +85,42 @@ def _ensure_home_and_nscd(user, uid):
             os.chown(home, uid, SHARED_GID)
 
 
+def _chronolog_line(parts, user, uid):
+    """A passwd line execd manages: a Chronolog uid (from any earlier run), or the user's name or uid."""
+    if parts[0] == user or parts[2] == str(uid):
+        return True
+    return parts[2].isdigit() and FIRST_UID <= int(parts[2]) <= LAST_UID
+
+
 def ensure_run_account(acct):
-    """Install `acct` ({ user, uid, principal }) as the sole Chronolog user in /etc/passwd."""
+    """Install `acct` ({ user, uid }) as the sole Chronolog user in /etc/passwd."""
     global _active_account
     user = acct.get("user")
     uid = acct.get("uid")
-    principal = acct.get("principal")
     if not isinstance(user, str) or not USER_RE.match(user) or user == "root":
         raise ValueError(f"BAD_USER:{user!r}")
-    if not isinstance(uid, int) or uid < 1000:
+    if not isinstance(uid, int) or isinstance(uid, bool) or not FIRST_UID <= uid <= LAST_UID:
         raise ValueError(f"BAD_UID:{uid!r}")
-    if not isinstance(principal, str) or not PRINCIPAL_RE.match(principal):
-        raise ValueError(f"BAD_PRINCIPAL:{principal!r}")
-    key = (user, uid, principal)
+    key = (user, uid)
     with _state_lock:
         _ensure_group()
         if _active_account != key:
             kept = []
-            with open("/etc/passwd", "r") as f:
+            with open(f"{ETC}/passwd", "r") as f:
                 for line in f:
                     parts = line.rstrip("\n").split(":")
-                    if len(parts) >= 5 and ("chronolog=" in parts[4] or parts[0] == user or parts[2] == str(uid)):
+                    if len(parts) >= 3 and _chronolog_line(parts, user, uid):
                         continue
                     kept.append(line)
-            kept.append(f"{user}:x:{uid}:{SHARED_GID}:,chronolog={principal}:/home/{user}:/bin/bash\n")
-            with open("/etc/passwd.new", "w") as f:
+            kept.append(f"{user}:x:{uid}:{SHARED_GID}::/home/{user}:/bin/bash\n")
+            with open(f"{ETC}/passwd.new", "w") as f:
                 f.writelines(kept)
-            os.replace("/etc/passwd.new", "/etc/passwd")
-            if os.path.exists("/etc/shadow"):
+            os.replace(f"{ETC}/passwd.new", f"{ETC}/passwd")
+            if os.path.exists(f"{ETC}/shadow"):
                 valid_names = {l.split(":", 1)[0] for l in kept}
                 shadow_lines = []
                 seen = False
-                with open("/etc/shadow", "r") as f:
+                with open(f"{ETC}/shadow", "r") as f:
                     for line in f:
                         name = line.split(":", 1)[0]
                         if name in valid_names:
@@ -120,24 +129,21 @@ def ensure_run_account(acct):
                                 seen = True
                 if not seen:
                     shadow_lines.append(f"{user}:!:0:0:99999:7:::\n")
-                with open("/etc/shadow.new", "w") as f:
+                with open(f"{ETC}/shadow.new", "w") as f:
                     f.writelines(shadow_lines)
-                os.replace("/etc/shadow.new", "/etc/shadow")
+                os.replace(f"{ETC}/shadow.new", f"{ETC}/shadow")
             _active_account = key
         _ensure_home_and_nscd(user, uid)
     return pwd.getpwnam(user)
 
 
-def user_launch(req, default_cwd="/mnt"):
+def user_launch(req):
     acct = req.get("account")
-    account = ensure_run_account(acct) if isinstance(acct, dict) else None
+    if not isinstance(acct, dict):
+        # Every command runs as a Chronolog user; there is no root path.
+        raise ValueError("EXEC_NO_ACCOUNT")
+    account = ensure_run_account(acct)
     env = os.environ.copy()
-    if account is None:
-        cwd = req.get("cwd") or default_cwd
-        if not os.path.isdir(cwd):
-            cwd = "/"
-        env.update(req.get("env") or {})
-        return {"cwd": cwd, "env": env}, None
     env.update({
         "HOME": account.pw_dir,
         "USER": account.pw_name,

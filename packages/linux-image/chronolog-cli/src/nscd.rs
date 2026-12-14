@@ -156,11 +156,11 @@ mod tests {
 
     #[test]
     fn a_passwd_answer_is_the_header_then_the_strings() {
-        let e = parse_line("alice2:x:1002:1000:,chronolog=acct:/home/alice2:/bin/bash\n").unwrap();
+        let e = parse_line("alice2:x:1002:1000::/home/alice2:/bin/bash\n").unwrap();
         let out = passwd_answer(Some(e));
         let ints: Vec<i32> = out[..36].chunks(4).map(|c| i32::from_ne_bytes(c.try_into().unwrap())).collect();
-        assert_eq!(ints, vec![2, 1, 7, 2, 1002, 1000, 16, 13, 10]);
-        assert_eq!(&out[36..], b"alice2\0x\0,chronolog=acct\0/home/alice2\0/bin/bash\0");
+        assert_eq!(ints, vec![2, 1, 7, 2, 1002, 1000, 1, 13, 10]);
+        assert_eq!(&out[36..], b"alice2\0x\0\0/home/alice2\0/bin/bash\0");
     }
 
     #[test]

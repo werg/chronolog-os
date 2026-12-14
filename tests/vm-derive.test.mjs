@@ -242,7 +242,8 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     // `ls` names alice: another user, looked up through `chronolog nscd`, so the run depends on her
     assert.equal(bobRun.result.stdout, 'alice2\n1002\ndrwxr-xr-x alice\ndenied\n1002\n', bobRun.result.stderr)
     assert.equal(bobRun.user, 'alice2', 'a taken name is never another\'s: bob suggested alice')
-    const laptopRun = await as(laptopId, 'id -un; id -u; cat /home/alice2/note; stat -c %U /home/alice2/note; grep -c chronolog= /etc/passwd', 'laptop')
+    const laptopRun = await as(laptopId, 'id -un; id -u; cat /home/alice2/note; stat -c %U /home/alice2/note; grep -c "^alice:x:1001:1000::/home/alice:" /etc/passwd', 'laptop')
+    // /etc/passwd holds the one user, with an empty GECOS field: no account id for other users to read
     assert.equal(laptopRun.result.stdout, 'alice\n1001\nmine\nalice2\n1\n', 'another device of the account is the same user, and the drive holds every home')
     await submitter.s.syncWithHost()
     assert.equal(await file(submitter.s, '/home/alice2/note'), 'mine\n')
