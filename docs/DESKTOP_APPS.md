@@ -96,6 +96,20 @@ Drafts are best effort. A frame can be lost or arrive late, and nothing is buffe
 
 The peer count includes this tab and the people and agents the page's presence reports. Idle tabs can drop out and closed tabs can linger until cleanup.
 
+### Who can do what, and moderation
+
+**Who can do what** in the People menu says what you are on this page and why: administrator, member (the owner let you in), signed-in guest, guest (anyone with the link, no account), visitor (can only watch) or banned. It lists what you can do, each with its reason: open windows (guests up to 4 of their own; a full room never closes someone else's window for a guest's), type in terminals and programs, change files, use watch-only windows, how many changes a minute a guest may make, and ask for root (members only). The page's log decides each of these on every device; the panel only reads the rules.
+
+Administrators also see the guests present and banned. A guest is named by its device key ("Calm Otter 3f", with a device fingerprint), never by the name it gives itself; that name is shown beside it as "calls itself …". For each guest:
+
+- **Kick** closes the guest's shared windows, frees the seats it held and stops its programs. The guest can come back.
+- **Ban…** stops that device from making changes on the page: every device refuses its later changes. The dialog can also undo what the guest did in the last 10 minutes, the last hour, or as far back as this device holds. Undone changes are withdrawn from the page's log for everyone. A change someone else made on top of them can then be refused too; the result says how many.
+- **Unban** lets the device make changes again.
+
+The administrator section also sets who can use the page (anyone with the link, signed-in visitors, or watch only), whether guests can type in terminals and programs (off: they watch them; members still use them), and how many changes a minute guests may make (normal: 30 per guest; strict: 10 per guest and 100 for all guests together). Each app window can be made watch-only for guests. Terminals follow the page setting.
+
+A guest is one browser. Someone who clears it comes back as a new guest with a new name, and the panel says so. For bans that stick, let only signed-in visitors use the page: a ban then also covers their account. Until Chronolog checks bans on live signals, a banned guest's cursor and presence still reach others; its changes do not.
+
 ### A second screen, live cursors and the tour
 
 Alone on the page, the Desktop invites you to open it on a phone, in another browser or in a private window, with the page's link and a QR code. Another tab of the same browser counts as you: it shares this browser's key, so it does not show up as a second person and live cursors do not pass between your own tabs. When someone joins, the Desktop says so ("Brave Fox 10 joined") and the invitation goes away. **People → Invite** and **People → Take the tour** are always there.
