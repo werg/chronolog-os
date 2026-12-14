@@ -64,8 +64,8 @@ int pipe2(int fds[2], int flags) {
   /* Pipe ends never wait: an empty read or a full write answers EAGAIN. */
   fds[0] = out[0];
   fds[1] = out[1];
-  __chronolog_cloexec_set(fds[0], 0);
-  __chronolog_cloexec_set(fds[1], 0);
+  __chronolog_cloexec_set(fds[0], (flags & O_CLOEXEC) != 0);
+  __chronolog_cloexec_set(fds[1], (flags & O_CLOEXEC) != 0);
   return 0;
 }
 
@@ -97,6 +97,7 @@ int dup2(int from, int to) {
 int dup3(int from, int to, int flags) {
   if (from == to || (flags & ~O_CLOEXEC)) return fail(EINVAL);
   if (dup2(from, to) < 0) return -1;
+  __chronolog_cloexec_set(to, (flags & O_CLOEXEC) != 0);
   return to;
 }
 
