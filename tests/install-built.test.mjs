@@ -105,6 +105,71 @@ test('install a module larger than a run records inline, which the drive keeps b
   assert.equal((await runOnOs(app, { name, cmd: 'nine' })).result?.exitCode, 9)
 })
 
+// Needs the Chronolog pin with demo-run-io 7afcbae0 (`+` in package names, posix_spawn of a drive
+// path) and chronolog-shell.wasm rebuilt from crates/chronolog-shell (scripts/build-wasm-tools.mjs).
+test('a command named c++ installs and runs, and the shell runs a program file by its path as POSIX shells do', async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const identity = createLogIdentity({ accountId: 'builder' })
+  const genesis = await createLog(host, { settlement: quickSettlement(host),
+    creator: identity, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
+  })
+  const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
+    derive: { policy: { mode: 'execute' }, attest: false } })
+  t.after(() => app.close())
+  await app.sync()
+  const imports = await seedStandardModules(app.cas)
+  assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
+  await app.sync()
+  const name = 'dev'
+  await createOs(app, { name, packages: {} })
+  // Copies up to 64 bytes of stdin to stdout and exits with its argument count.
+  const module = binaryen.parseText(`(module
+    (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "args_sizes_get" (func $sizes (param i32 i32) (result i32)))
+    (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+    (memory (export "memory") 1)
+    (func (export "_start")
+      (i32.store (i32.const 0) (i32.const 64)) (i32.store (i32.const 4) (i32.const 64))
+      (drop (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 8)))
+      (i32.store (i32.const 4) (i32.load (i32.const 8)))
+      (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 8)))
+      (drop (call $sizes (i32.const 16) (i32.const 20)))
+      (call $exit (i32.load (i32.const 16)))))`)
+  const bytes = module.emitBinary()
+  module.dispose()
+  const sh = async cmd => {
+    const run = await runOnOs(app, { name, cmd })
+    assert.ok(run.result, run.code)
+    return run.result
+  }
+  const staged = await runOnOs(app, { name, cmd: 'mkdir -p /mnt/bin /mnt/sub && base64 -d > /mnt/bin/tool', stdin: Buffer.from(bytes).toString('base64') })
+  assert.equal(staged.result?.exitCode, 0, staged.code ?? staged.result?.stderr)
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+
+  // `+` is a name character, `/` is not.
+  await assert.rejects(installOsPackageFromVfs(app, { name, pkgName: 'c/+', path: '/mnt/bin/tool', sha256 }), /ENV_MOUNT_INVALID/)
+  await installOsPackageFromVfs(app, { name, pkgName: 'c++', path: '/mnt/bin/tool', sha256 })
+  const plus = await sh('printf in | c++ a b')
+  assert.deepEqual([plus.stdout, plus.exitCode], ['in', 3])
+
+  // A command with a slash runs that file, resolved against the working directory, with its
+  // arguments, stdin and output; argv[0] is the word as typed.
+  for (const cmd of ['printf hi | /mnt/bin/tool a b', 'cd /mnt && printf hi | ./bin/tool a b', 'cd /mnt/sub && printf hi | ../bin/tool a b']) {
+    const ran = await sh(cmd)
+    assert.deepEqual([ran.stdout, ran.stderr, ran.exitCode], ['hi', '', 3], cmd)
+  }
+  // The nearest refusals: no such file (127), a file that is not Wasm and a directory (126).
+  const missing = await sh('/mnt/bin/none; echo "status=$?"')
+  assert.equal(missing.stdout, 'status=127\n')
+  assert.match(missing.stderr, /\/mnt\/bin\/none: No such file or directory/u)
+  const text = await sh('printf "#!/bin/sh\\n" > /mnt/bin/script && /mnt/bin/script; echo "status=$?"')
+  assert.equal(text.stdout, 'status=126\n')
+  assert.match(text.stderr, /\/mnt\/bin\/script: cannot execute: not a Wasm program/u)
+  const dir = await sh('cd /mnt && ./bin; echo "status=$?"')
+  assert.equal(dir.stdout, 'status=126\n')
+})
+
 test('a private environment cannot export its build into a public package DAG', async () => {
   const app = { sync: async () => {}, session: {
     domains: [{ domain: 'os', label: 'team' }], domainOfTopic: () => 'os',

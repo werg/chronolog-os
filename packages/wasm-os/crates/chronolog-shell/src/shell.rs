@@ -1036,6 +1036,37 @@ impl Shell {
             return git::run(args, &self.cwd, &self.env, stdin, stdout, stderr);
         }
 
+        // 2a. A path names a Wasm program file (`./hello` after `cc hello.c -o hello`,
+        // `/mnt/shared/bin/tool`): run that file, as POSIX shells do for a command with a slash.
+        // `/pkg/<name>` stays the package's command.
+        let package_path = cmd.strip_prefix("/pkg/").is_some_and(|n| !n.is_empty() && !n.contains('/'));
+        if cmd.contains('/') && !package_path {
+            let path = coreutils::resolve_path(&self.cwd, cmd);
+            let mut full_args = Vec::with_capacity(args.len() + 1);
+            full_args.push(cmd.to_string());
+            full_args.extend_from_slice(args);
+            let child_env = self.spawn_env();
+            return match sdk::spawn_path(&path, &full_args, &child_env, &self.cwd, stdin) {
+                Ok(res) => {
+                    stdout.extend_from_slice(&res.stdout);
+                    stderr.extend_from_slice(&res.stderr);
+                    res.exit_code
+                }
+                Err(code) if code == format!("errno:{}", sdk::ERRNO_NOENT) => {
+                    let _ = writeln!(stderr, "sh: {cmd}: No such file or directory");
+                    127
+                }
+                Err(code) if code == format!("errno:{}", sdk::ERRNO_NOEXEC) || code == format!("errno:{}", sdk::ERRNO_ACCES) => {
+                    let _ = writeln!(stderr, "sh: {cmd}: cannot execute: not a Wasm program");
+                    126
+                }
+                Err(code) => {
+                    let _ = writeln!(stderr, "sh: {cmd}: {code}");
+                    126
+                }
+            };
+        }
+
         // 2b. Explicitly installed `/pkg/<name>` (cached from `CHRONOLOG_PACKAGES` or `/pkg/...` path)
         // overrides lightweight built-in coreutils stubs (e.g. real `jaq` overrides built-in `jq`).
         let pkg_name = cmd.strip_prefix("/pkg/").unwrap_or(cmd);
