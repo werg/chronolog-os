@@ -2,16 +2,17 @@
 // Browser/Worker safe. A notebook kernel is an ordinary process in the
 // `procs` topic running chronolog_kernel.py on CPython. Running a cell is one
 // operation: deliver one request line to the kernel's stdin and step until the
-// kernel waits for the next line. The operation names the kernel state it ran
+// kernel waits for the next line (or, for a cell that fetches, for its owner's
+// HTTP receipt: the delivery's step then finishes the cell). The operation names the kernel state it ran
 // against, so concurrent runs are applied in accepted order and a stale run is
 // refused, never silently reordered. A fork is the process tree's O(1) fork of
 // that state; a rewind forks the retained state a document names.
 
-import { IPYTHON_LIBS, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
+import { PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 
 export const KERNEL_PROTOCOL = 'chronolog-kernel/1'
 export const KERNEL_MODULE = 'chronolog_kernel'
-export const KERNEL_ARGS = Object.freeze(['python3', '-u', '-m', KERNEL_MODULE])
+export const KERNEL_ARGS = Object.freeze([PYTHON_EXECUTABLE, '-u', '-m', KERNEL_MODULE])
 export const KERNEL_LIMITS = Object.freeze({ source: 32 * 1024, reply: 256 * 1024, startQuanta: 8 })
 // Fuel is the process tree's unit. A cell that needs more stops and is refused. A cell gets what a
 // line of the python job gets (PYTHON_FUEL), which also covers the kernel's start.
@@ -78,6 +79,9 @@ export const sameKernelState = (a, b) => !!a && !!b && a.pid === b.pid &&
   a.step === b.step && a.checkpointRoot === b.checkpointRoot && (a.incarnation ?? null) === (b.incarnation ?? null)
 
 const waitingForInput = proc => proc?.status === 'waiting' && ['stdin', 'input'].includes(proc.waitReason)
+/** A cell that fetches (`%pip install` from PyPI) waits for its owner's HTTP receipt mid-cell. */
+export const waitingForHttp = proc => proc?.status === 'waiting' && String(proc.waitReason ?? '').startsWith('http:')
+const HTTP_PENDING = Object.freeze({ pending: 'http' })
 
 /** Whether the kernel finished starting: it printed its ready frame and waits for a cell. */
 export function kernelReady(proc) {
@@ -159,7 +163,7 @@ export const kernelUpdates = {
       throw refusal('no_program', 'This Desktop has no CPython kernel program.')
     return [procUpdate(topic, 'spawn', {
       pid, descriptorRef, lifecycle: 'resident', entry: '_start', wasi: true,
-      args: [...KERNEL_ARGS], argv: [...KERNEL_ARGS], env: { ...pythonEnv(IPYTHON_LIBS), PYTHONUNBUFFERED: '1', ...env }, cwd,
+      args: [...KERNEL_ARGS], argv: [...KERNEL_ARGS], env: { ...pythonEnv(), PYTHONUNBUFFERED: '1', ...env }, cwd,
       // A raw terminal: an empty read waits for the next request instead of ending input, and
       // requests are neither echoed nor edited.
       tty: { cols: 80, rows: 24, raw: true },
@@ -249,15 +253,23 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
       expected: basis,
       signal,
       check(projected) {
-        previewed = kernelReply(projected?.[basis.pid], requestId, { cellFuel, cell })
+        const proc = projected?.[basis.pid]
+        previewed = waitingForHttp(proc) ? HTTP_PENDING : kernelReply(proc, requestId, { cellFuel, cell })
       },
     })
     // The committed state answers; a transport that returns its preview gives
     // the same state, since the run executes with the same operation inputs.
-    const after = procs?.[basis.pid] ?? await transport.get(basis.pid)
+    let after = procs?.[basis.pid] ?? await transport.get(basis.pid)
+    if (waitingForHttp(after)) {
+      // The cell is committed and waits for the owner's device to release its request; the
+      // delivery resumes it, and the reply is in the step that finishes the cell.
+      if (typeof transport.settled !== 'function') throw refusal('http', 'This cell waits for an HTTP response, and this notebook cannot wait for one.')
+      after = await transport.settled(basis.pid, { signal })
+      previewed = null
+    }
     let reply
     try { reply = kernelReply(after, requestId, { cellFuel, cell }) } catch (error) {
-      if (!previewed) throw error
+      if (!previewed || previewed === HTTP_PENDING) throw error
       reply = previewed
     }
     return {
@@ -277,7 +289,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
  * the run commits first; a refused cell then leaves the kernel past the state
  * the document names, and the next run is stale until the user restores it.
  */
-export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', attest = true, simulate = null } = {}) {
+export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', attest = true, simulate = null, drive = 'vfs' } = {}) {
   const query = pid => app.query(topic, { query: 'get', arguments: { pid } })
   return {
     get: query,
@@ -289,17 +301,37 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
         if (!preview?.outcomes?.every(item => item?.outcome === 'accepted'))
           throw refusal('refused', String(preview?.outcomes?.find(item => item?.outcome !== 'accepted')?.reason ?? 'The kernel operation was refused.'))
         check(preview.states?.[topic]?.procs ?? {})
+        // A cell's files (`%pip install`, open(..., 'w')) apply in the cell's own fact.
+        const tree = preview.states?.[topic]
+        if (tree?.driveOutput?.commands?.length) {
+          const target = tree.drive ?? drive
+          updates = [...updates, { topic: target, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } }]
+        }
       }
       if (signal?.aborted) throw interrupted()
       const op = await app.submit({ domain, attest, updates })
       const done = await op.materialized()
       if (done.outcome !== 'accepted') throw refusal('refused', String(done.rejectionCode ?? 'The kernel operation was refused.'))
       await app.sync?.()
-      const pids = new Set(updates.map(update => update.input.arguments.childPid ?? update.input.arguments.pid))
+      const pids = new Set(updates.filter(update => update.topic === topic).map(update => update.input.arguments.childPid ?? update.input.arguments.pid))
       const procs = {}
       for (const pid of pids) procs[pid] = await query(pid)
       if (!simulate) check(procs)
       return procs
+    },
+    /** The process once it no longer waits for an HTTP receipt (the owner's device delivers it). */
+    async settled(pid, { signal = null } = {}) {
+      for (;;) {
+        const changed = new Promise(resolve => {
+          const off = app.onChange(() => { off(); resolve() })
+          signal?.addEventListener('abort', () => { off(); resolve() }, { once: true })
+        })
+        await app.sync?.()
+        const proc = await query(pid)
+        if (!waitingForHttp(proc)) return proc
+        if (signal?.aborted) throw interrupted()
+        await changed
+      }
     },
   }
 }

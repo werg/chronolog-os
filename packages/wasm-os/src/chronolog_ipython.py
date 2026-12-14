@@ -16,7 +16,30 @@ def _shell_class():
     from IPython.core.interactiveshell import InteractiveShell
 
     class ChronologShell(InteractiveShell):
-        """The core shell, plus the exit request a terminal shell answers."""
+        """The core shell, plus the exit request a terminal shell answers, %pip in this process
+        (IPython's own starts `python -m pip`), and `!cmd` through subprocess (IPython's own
+        uses pexpect, which needs a pty and fork)."""
+
+        def init_magics(self):
+            super().init_magics()
+            from chronolog_pip import magic
+            self.register_magic_function(magic, 'line', 'pip')
+
+        def system(self, cmd):
+            """`!cmd`: run it with the shell, show its output, and set _exit_code."""
+            import subprocess
+            command = self.var_expand(cmd, depth=1)
+            if sys.stdout is sys.__stdout__ and sys.stdout.isatty():
+                # The terminal session: the command writes to the terminal itself.
+                sys.stdout.flush()
+                status = subprocess.run(command, shell=True).returncode
+            else:
+                # A cell whose output is captured (the notebook kernel): pass it through.
+                ran = subprocess.run(command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                sys.stdout.write(ran.stdout.decode('utf-8', 'replace'))
+                sys.stdout.flush()
+                status = ran.returncode
+            self.user_ns['_exit_code'] = status
 
         def ask_exit(self):
             self.exit_now = True

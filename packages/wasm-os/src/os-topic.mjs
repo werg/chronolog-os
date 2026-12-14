@@ -11,7 +11,7 @@
 //! - `removePackage { name }`
 //! - `applyEnv { packages, remove, expected, policy?, seeds?, migration? }`
 //! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, maxFuel? }`
-//! - `exec { command: { argv, cwd?, env?, name? }, pid, tty: { cols, rows }, permissions? }`
+//! - `exec { command: { argv, cwd?, env?, name? }, pid, tty: { cols, rows }, permissions?, writes? }`
 //!
 //! `exec` starts a terminal program as a foreground job: a resumable process in the OS's process
 //! tree (`config.procs`, default `procs`) attached to the caller's terminal. It runs the
@@ -63,7 +63,7 @@ const isMount = name => typeof name === 'string' && PKG_NAME_RE.test(name) &&
   name !== '.' && name !== '..' && !Object.prototype.hasOwnProperty.call(Object.prototype, name)
 const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v)
 const COMMAND_FIELDS = new Set(['cmd', 'argv', 'stdin', 'stdinBase64', 'cwd', 'env', 'name'])
-const EXEC_FIELDS = new Set(['command', 'pid', 'tty', 'permissions'])
+const EXEC_FIELDS = new Set(['command', 'pid', 'tty', 'permissions', 'writes'])
 const PID_RE = /^[A-Za-z0-9._-]{1,64}$/u
 const PERMISSION_KEYS = ['compute', 'deliver', 'signal', 'fork']
 const PERMISSION_RULES = new Set(['owner', 'writers', 'anyone'])
@@ -275,6 +275,12 @@ function execCommand(state, input, tx, ctx) {
       ![tty.cols, tty.rows].every(n => Number.isSafeInteger(n) && n > 0 && n <= 512)) return { ok: false, code: 'os:invalid_tty' }
   const permissions = jobPermissions(input.permissions)
   if (permissions === null) return { ok: false, code: 'os:invalid_permissions' }
+  // The topics the job may write (`chronolog.execute` to db, say), as for `run`. They become the
+  // process's `topicWrites` with the drive, so its files still apply.
+  const allowCustomWrites = Array.isArray(state.policy?.writes)
+  const writes = writesOf(input.writes, allowCustomWrites ? customWriteTopic : standardWriteTopic)
+  if (writes === null) return { ok: false, code: 'os:invalid_writes' }
+  if (allowCustomWrites && writes.some(t => !state.policy.writes.includes(t))) return { ok: false, code: 'os:write_denied' }
   // A root job would keep root's identity for every later keystroke: sudo runs one command.
   if (sudoExecution(tx, ctx.config?.sudo) !== null) return { ok: false, code: 'os:sudo_exec_unsupported' }
   const job = jobOf(state, ctx.config, command.argv[0])
@@ -304,6 +310,7 @@ function execCommand(state, input, tx, ctx) {
     permissions, runFirstQuantum: true,
     // Installed packages, mounted at /pkg over the image's, which the job's descriptor pins.
     packages: pkgRefs,
+    ...(writes.length > 0 ? { capabilities: { topicWrites: [...new Set([state.drive, ...writes])].sort() } } : {}),
   }
   return {
     ok: true,

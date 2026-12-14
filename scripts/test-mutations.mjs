@@ -370,11 +370,25 @@ const sites = [
     ["  if (python.exceptions === 'wasm-eh-v1' && exceptions !== 'wasm-eh-v1') return map", '  if (false) return map',
       'an interpreter that needs the exception profile is left out of an OS without it'],
   ]],
-  ['tests/python-device.test.mjs', 'the chronolog module opens the device once per call, writes one request and reads the whole reply', 'packages/wasm-os/src/cpython.mjs', [
-    ["    if isinstance(reply, dict) and list(reply) == ['error']:", '    if False:',
-      'a reply that is only {"error": code} raises ChronologError(code)'],
+  ['tests/python-device.test.mjs', 'the chronolog module opens the device once per call, writes one request and reads the whole answer', 'packages/wasm-os/src/cpython.mjs', [
+    ["        raise ChronologError(reply['error'])", "        return reply['error']",
+      'an answer {"error": code} raises ChronologError(code)'],
     ['            view = view[os.write(fd, view):]', '            os.write(fd, view); break',
-      'each call is one whole request on its own open device, written across short writes'],
+      'each call is one whole request and a newline on its own open device, written across short writes'],
+    ['reads again.\n                continue', 'reads again.\n                break',
+      'a read before the receipt (AGAIN) is read again'],
+    ["    if not newline or not isinstance(value, dict) or len(content) != value.get('length'):", '    if False:',
+      'a refused request and a short body raise ChronologError'],
+  ]],
+  ['tests/foreground-jobs.test.mjs', 'exec refuses a program with no job build, a fact that does not apply the spawn, a bad terminal and a forbidden write', 'packages/wasm-os/src/os-topic.mjs', [
+    ['    ...(writes.length > 0 ? { capabilities:', '    ...(false ? { capabilities:',
+      'the writes become the process topicWrites, with the drive'],
+  ]],
+  ['tests/notebook-kernel.test.mjs', 'a cell that waits for its owner\'s HTTP receipt is committed, and the delivery\'s step answers it', 'packages/wasm-os/src/notebook-kernel.mjs', [
+    ['    if (waitingForHttp(after)) {', '    if (false) {', 'the cell waits at its HTTP request, after it was committed'],
+  ]],
+  ['tests/notebook-kernel.test.mjs', 'the process tree transport applies the files a cell writes in the cell\'s own fact', 'packages/wasm-os/src/notebook-kernel.mjs', [
+    ['        if (tree?.driveOutput?.commands?.length) {', '        if (false) {', 'the drive the process tree names applies the staged files'],
   ]],
 ]
 
@@ -385,5 +399,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts'],
   sites,
-  expected: 151,
+  expected: 156,
 })

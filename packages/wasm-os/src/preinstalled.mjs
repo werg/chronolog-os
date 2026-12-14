@@ -49,14 +49,15 @@ export async function imagePackages(cas, { index, readFile, exceptions } = {}) {
 // The image's Python: one interpreter at /pkg/python3 (also run as `python` and `py`) and the pinned
 // pure libraries at /pkg/<name>/lib. `scripts/build-python-image.mjs` writes it to
 // packages/nix-autoport/artifacts/python3/ (the slot: bin/python3.wasm, lib/python3.13/, LICENSE)
-// and artifacts/python-libs/<name>/lib/, with this index (python.json) naming every file and its
+// and artifacts/python-libs/<name>/lib/, and the wheelhouse to artifacts/python-wheels/ (mounted
+// at /pkg/wheels, pip's offline source), with this index (python.json) naming every file and its
 // sha256. Any interpreter laid out the same way fills the slot.
 export const PYTHON_IMAGE_FORMAT = 'chronolog-os-python-image/v1'
 export const PYTHON_COMMANDS = Object.freeze(['python3', 'python', 'py'])
 
 /**
  * Store the image's Python in `cas` and return `{ mount: pkgRef }`: the interpreter under each of
- * PYTHON_COMMANDS, and each library under its name. `readFile(path)` reads below the artifacts
+ * PYTHON_COMMANDS, each library under its name, and the wheelhouse, if any, as `wheels`. `readFile(path)` reads below the artifacts
  * directory. An interpreter that needs the `wasm-eh-v1` profile is left out of an OS without it.
  */
 export async function pythonImagePackages(cas, { index, readFile, exceptions } = {}) {
@@ -80,6 +81,18 @@ export async function pythonImagePackages(cas, { index, readFile, exceptions } =
       files: { 'manifest.json': JSON.stringify({ format: 'chronolog-lib-tree/v1', name: lib.name, version: lib.version }) },
       tool: { libRoot: await libTree(lib), description: `Python library ${lib.name} ${lib.version} mounted at /pkg/${lib.name}/lib` },
     }, 'public')).ref
+  }
+  // The wheelhouse at /pkg/wheels, as DX12 builds it: wheels, their .metadata and the simple/
+  // pages. pip finds the wheels there before it asks PyPI (chronolog_pip).
+  if (index.wheelhouse !== undefined) {
+    const paths = typeof index.wheelhouse?.files === 'object' ? Object.keys(index.wheelhouse.files) : null
+    if (paths === null || !paths.includes('wheelhouse.json') ||
+        paths.some(path => path.split('/').some(part => part === '' || part === '.' || part === '..'))) {
+      throw new Error('PYTHON_IMAGE_INDEX_INVALID')
+    }
+    const wheels = {}
+    for (const path of paths.sort()) wheels[path] = await read(index.wheelhouse.dir, path)
+    map.wheels = (await putTreeDag(cas, wheels, 'public')).ref
   }
   const python = index.python
   if (python.exceptions === 'wasm-eh-v1' && exceptions !== 'wasm-eh-v1') return map

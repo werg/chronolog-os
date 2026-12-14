@@ -34,7 +34,7 @@ export const groups = {
   'chess-engine': tests('desktop-chess-engine'),
   // The image's C/C++ toolchain: needs clang.json (scripts/build-clang-image.mjs).
   clang: tests('clang'),
-  python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device'),
+  python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device', 'python-pip', 'python-ipython-system'),
   'core-python': tests('core-oci', 'core-python'),
   specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],
 }
