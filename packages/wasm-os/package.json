@@ -51,7 +51,8 @@
     "./http": "./src/http.mjs",
     "./drive-read": "./src/drive-read.mjs",
     "./cpython": "./src/cpython.mjs",
-    "./notebook-kernel": "./src/notebook-kernel.mjs"
+    "./notebook-kernel": "./src/notebook-kernel.mjs",
+    "./jobs": "./src/jobs.mjs"
   },
   "files": [
     "src/",

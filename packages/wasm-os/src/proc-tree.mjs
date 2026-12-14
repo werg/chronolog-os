@@ -64,9 +64,22 @@ function sha256Hex(bytes) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
+// Imports where a guest may wait for input. `polls: 'io'` suspends only after these.
+const WAIT_IMPORTS = new Map([
+  ['wasi_snapshot_preview1.fd_read', 'eagain'], ['wasi_snapshot_preview1.poll_oneoff', 'eagain'],
+  ['wasi_snapshot_preview1.sched_yield', 'always'], ['chronolog_proc.await_input', 'zero'],
+])
+const EAGAIN = 6
+
 /**
  * Compile an arbitrary Wasm / WASI (`wasm32-wasip1`) binary into a deterministic Asyncify
  * resumable continuation program (`chronolog-wasm-continuation-program/v1`) for `chronolog/proc-tree`.
+ *
+ * `polls: 'fuel'` lets the process stop at every fuel check, so it runs in bounded quanta.
+ * `polls: 'io'` stops it only where it waits for input: after a read, poll or `await_input`
+ * that would block, after which the call is made once more. A quantum then runs until the
+ * program waits or exits, and Asyncify instruments only the functions that can reach such a
+ * call, which keeps a large program's continuation small enough to ship.
  */
 export async function compileResumableWasm(source, {
   maxMemoryBytes = 16 * 1024 * 1024,
@@ -74,7 +87,9 @@ export async function compileResumableWasm(source, {
   maxCounterBytes = 32,
   allowWasi = true,
   optimize = 'auto',
+  polls = 'fuel',
 } = {}) {
+  if (polls !== 'fuel' && polls !== 'io') throw new Error('WASM_CONTINUATION_POLLS_INVALID')
   const { default: binaryen } = await import('binaryen')
   const raw = new Uint8Array(source)
   const numeric = (t) => {
@@ -93,6 +108,7 @@ export async function compileResumableWasm(source, {
     const info = binaryen.getExpressionInfo(expr)
     if (info.type !== binaryen.unreachable && info.type !== binaryen.none) numericTypes(info.type)
     const child = (name, v) => { if (v !== 0) set(name, expr, instrumentPolls(mod, v, fuelName, debit)) }
+    if (info.id === binaryen.CallId && debit.waits.has(info.target)) binaryen.Call.setTarget(expr, debit.waits.get(info.target))
     const children = (name, vals) => { vals.forEach((v, i) => set(name, expr, i, instrumentPolls(mod, v, fuelName, debit))) }
     switch (info.id) {
       case binaryen.BlockId: children('BlockSetChildAt', info.children); break
@@ -105,7 +121,7 @@ export async function compileResumableWasm(source, {
           const left = binaryen.getExpressionInfo(cond.left)
           const right = binaryen.getExpressionInfo(cond.right)
           const zero = right.id === binaryen.ConstId ? right.value : null
-          if (cond.op === binaryen.LtSInt64 && left.id === binaryen.GlobalGetId && left.name === fuelName &&
+          if (debit.fuelPolls && cond.op === binaryen.LtSInt64 && left.id === binaryen.GlobalGetId && left.name === fuelName &&
               zero !== null && typeof zero === 'object' && !Array.isArray(zero) && zero.low === 0 && zero.high === 0 &&
               binaryen.getExpressionInfo(info.ifTrue).id === binaryen.UnreachableId && info.ifFalse === 0) {
             debit.checks++
@@ -177,7 +193,30 @@ export async function compileResumableWasm(source, {
     mod.addMemoryExport('0', `${PREFIX}memory`)
     const fuelName = binaryen.getExportInfo(mod.getExport(WASM_FUEL_GLOBAL_EXPORT)).value
     mod.addFunctionImport(POLL_FN, IMPORT_MOD, IMPORT_NAME, binaryen.none, binaryen.none)
-    const debit = { max: 0, checks: 0, bulk: false }
+    const debit = { max: 0, checks: 0, bulk: false, fuelPolls: polls === 'fuel', waits: new Map() }
+    if (polls === 'io') {
+      // Route each waiting import through a wrapper: call it, and when it would block, stop at
+      // the poll (the host suspends the process there) and call it again once resumed.
+      for (const fn of fns) {
+        const info = binaryen.getFunctionInfo(fn)
+        const kind = WAIT_IMPORTS.get(`${info.module}.${info.base}`)
+        if (!kind || info.results !== binaryen.i32) continue
+        const params = binaryen.expandType(info.params)
+        const result = params.length
+        const call = () => mod.call(info.name, params.map((t, i) => mod.local.get(i, t)), binaryen.i32)
+        const poll = mod.call(POLL_FN, [], binaryen.none)
+        const stored = mod.local.set(result, call())
+        const blocked = kind === 'eagain' ? mod.i32.eq(mod.local.get(result, binaryen.i32), mod.i32.const(EAGAIN))
+          : kind === 'zero' ? mod.i32.eqz(mod.local.get(result, binaryen.i32)) : null
+        const body = mod.block(null, blocked === null
+          ? [stored, poll, mod.local.get(result, binaryen.i32)]
+          : [stored, mod.if(blocked, mod.block(null, [poll, mod.local.set(result, call())])), mod.local.get(result, binaryen.i32)],
+        binaryen.i32)
+        const name = `${PREFIX}wait_${debit.waits.size}`
+        mod.addFunction(name, info.params, binaryen.i32, [binaryen.i32], body)
+        debit.waits.set(info.name, name)
+      }
+    }
     for (const fn of fns) {
       const info = binaryen.getFunctionInfo(fn)
       if ((info.module !== '' && info.module !== null) || info.body === 0) continue
@@ -308,10 +347,14 @@ export async function bindProcTree(app, {
   maxFuel = 500_000,
   allowPublicWrite = false,
   capabilities,
+  // Descriptors already stored, such as an OS's job builds (`jobDescriptors(osConfig)`).
+  descriptors: extraDescriptors = [],
 } = {}) {
   const specs = Array.isArray(programs) && programs.length > 0
     ? programs
-    : [{ name: 'default', wasmBytes, compiledProgram, asyncify, allowWasi, maxMemoryBytes, maxFuel }]
+    : wasmBytes === null && compiledProgram === null && extraDescriptors.length > 0
+      ? []
+      : [{ name: 'default', wasmBytes, compiledProgram, asyncify, allowWasi, maxMemoryBytes, maxFuel }]
   const [std, resolvedSpecs, module] = await Promise.all([
     seedStandardModules(app.cas),
     Promise.all(specs.map(async spec => {
@@ -345,6 +388,7 @@ export async function bindProcTree(app, {
     if (name) byName[name] = { programRef, descriptorRef }
     if (firstProgramRef === null) { firstProgramRef = programRef; firstDescriptorRef = descriptorRef }
   }
+  for (const ref of extraDescriptors) if (!descriptors.includes(ref)) descriptors.push(ref)
   const bound = await app.session.bindTopic({
     domain,
     topic,

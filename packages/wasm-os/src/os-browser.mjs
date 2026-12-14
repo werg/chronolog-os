@@ -89,8 +89,11 @@ export function osTopicConfig(descriptor, {
   anonymousNames = 'generated',
   maxFuel = DEFAULT_MAX_FUEL,
   sudoTopic = null,
+  jobs = {},
+  procs = 'procs',
 } = {}) {
   if (sudoTopic !== null && (typeof sudoTopic !== 'string' || sudoTopic === '')) throw new Error('OS_SUDO_TOPIC_INVALID')
+  if (!jobs || typeof jobs !== 'object' || Array.isArray(jobs) || typeof procs !== 'string' || !procs) throw new Error('OS_JOBS_INVALID')
   const normalizedOwners = normalizeOwnersConfig(owners, 'OS_OWNERS_INVALID')
   const anonMode = normalizeAnonymousNamesConfig(anonymousNames, 'OS_ANONYMOUS_NAMES_INVALID')
   return {
@@ -100,6 +103,8 @@ export function osTopicConfig(descriptor, {
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
     ...(anonMode !== 'generated' ? { anonymousNames: anonMode } : {}),
     ...(sudoTopic !== null ? { sudo: sudoTopic } : {}),
+    ...(Object.keys(jobs).length > 0 ? { jobs } : {}),
+    ...(procs !== 'procs' ? { procs } : {}),
   }
 }
 

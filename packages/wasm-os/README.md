@@ -9,6 +9,7 @@ Standalone Chronolog-native Wasm OS reducer (`os/<name>` on `wasi-proc-v3`). Tur
 | `@chronolog/wasm-os` | Reducers, Node/browser host APIs, `chronolog` CLI, and `chronolog-shell.wasm` (about 1.4 MiB) |
 | `@chronolog/wasm-os-tools` | Optional `/pkg` starter tools (below) |
 | `@chronolog/wasm-os-apps` | Optional compiled continuation apps: life-sim (Game of Life) and pi (coding agent) |
+| `@chronolog/wasm-os-nixpkgs` | The preinstalled `/pkg` commands converted from nixpkgs, and the job builds of its terminal programs. `createOs` needs it unless you pass `packages` |
 
 Install only the companions you need. Existing `readStarterPackageBytes`,
 `installStarterPackages`, `readInteractiveAppProgram`, and `compileReplProgram`
@@ -130,6 +131,22 @@ Set either service topic to `null` to omit it. The CLI accepts
   proc fact and let it fold before the driver steps it. Files on the drive never
   enqueue messages or send signals; a driver `watches` entry wakes a process
   when a watched topic or drive prefix changes.
+- **Foreground jobs:** a terminal runs a terminal program (nano, sqlite3, bc)
+  as a resumable process on its tty. `execOnOs(app, { name, argv, pid, tty:
+  {cols, rows} })` submits `[os/<name> exec {command: {argv, cwd?, env?}, pid,
+  tty, permissions?}, procs applyFrom os/<name>]`. The OS topic picks the
+  program's job build (an installed package's `job`, else the binding's
+  `jobs`), the caller's account environment and the fuel budget, and stages the
+  spawn; the process tree applies it in the same fact or the exec is refused
+  (`os:exec_unapplied`). A program with no job build is refused
+  (`os:not_a_terminal_program`); run it with `run`. Every input then is one
+  `procs deliver {kind: 'stdin', step: true}` operation: the terminal's line
+  discipline echoes and edits in cooked mode, passes bytes in raw mode, and
+  turns ^C, ^\ and ^Z into signals. Each input gets the whole budget, so a
+  runaway input is refused and the process keeps its last checkpoint. A
+  `jobs` entry `{ descriptor, argv, maxFuel }` is a launcher: `argv` replaces
+  the command name. Bind `procs` with `jobDescriptors(config)` among its
+  `derive.descriptors`; query `os/<name> {query: 'jobs'}` for the commands.
 
 All staged actions use the signed operation's `applyFrom` part or roll back
 with the rest of the operation. Route new commands through these topics, not
@@ -143,6 +160,7 @@ ordinary VFS data. No preexisting log reducer or file is migrated in place.
 | `@chronolog/wasm-os` | Node host API |
 | `@chronolog/wasm-os/release-trust` | Browser-safe `verifyRelease`: trusted publishers and a quorum of signed rebuild attestations |
 | `@chronolog/wasm-os/preinstalled` | Browser-safe `imagePackages`: the preinstalled nixpkgs commands from served artifacts |
+| `@chronolog/wasm-os/jobs` | Browser-safe foreground jobs: `foregroundArgv`, `execOnOs`, `imageJobs`, `putJobProgram` |
 | `@chronolog/wasm-os/browser` | Browser / Workers-safe helpers (zero `node:*` imports) |
 | `@chronolog/wasm-os/packages` | Optional `/pkg/*` starter artifact resolution & `installStarterPackages` |
 | `@chronolog/wasm-os/env` | Declarative `chronolog.env.json` manifests, lockfiles, OCI/PyPI/npm importers |

@@ -11,6 +11,7 @@ const own = (map, key) => map && Object.hasOwn(map, key) ? map[key] : null
 const procOf = (state, pid) => typeof pid === 'string' ? own(state?.procs, pid) : null
 const liveProc = proc => proc && proc.status !== 'killed' && proc.status !== 'exited'
 const refuse = code => ({ ok: false, code: 'proc:' + code })
+const SPAWN_FIELDS = ['pid', 'descriptorRef', 'lifecycle', 'entry', 'wasi', 'argv', 'env', 'cwd', 'tty', 'halt', 'permissions', 'runFirstQuantum']
 
 function watchKey({ pid, subject, prefix }) {
   if ([pid, subject, prefix].some(value => typeof value !== 'string' || value.length === 0 || value.length > 512)) return null
@@ -145,7 +146,12 @@ export default componentProgram({
     if (tx.payload.action === 'watch') return watch(state, tx, ctx)
     if (tx.payload.action === 'claimVirtualHttp' || tx.payload.action === 'completeVirtualHttp') return virtualHttpAction(state, tx, ctx)
     if (tx.payload.action !== 'applyFrom') return reduceProc(state, tx, ctx)
-    return applyStagedTopic(state, tx, ctx, { source: tx.payload.topic, code: 'proc', apply(next, command, input) {
+    const source = tx.payload.topic
+    return applyStagedTopic(state, tx, ctx, { source, code: 'proc', apply(next, command, input) {
+      // An OS topic's exec: its reducer chose the job build, account environment and budget.
+      if (command === 'spawn' && typeof source === 'string' && source.startsWith('os/') && fieldsMatch(input, SPAWN_FIELDS)) {
+        return reduceProc(next, { ...tx, payload: { ...input, action: 'spawn' } }, ctx)
+      }
       if (command === 'deliver' && fieldsMatch(input, ['pid', 'data']) && typeof input.data === 'string') {
         return reduceProc(next, { ...tx, payload: { ...input, action: 'deliver', kind: 'message' } }, ctx)
       }
@@ -166,7 +172,7 @@ export default componentProgram({
       { name: 'watch', description: 'Commit a service watch cursor and enqueue its wake atomically', input: anyObj },
       { name: 'claimVirtualHttp', description: 'Claim one active virtual HTTP request before an external call', input: anyObj },
       { name: 'completeVirtualHttp', description: 'Resume one active virtual HTTP request with its claimed response', input: anyObj },
-      { name: 'applyFrom', description: 'Apply signed deliveries and signals',
+      { name: 'applyFrom', description: 'Apply signed deliveries and signals, and an OS exec\'s spawn',
         input: { type: 'object', properties: { topic: { type: 'string' } }, required: ['topic'], additionalProperties: false } }],
     queries: [...desc.queries,
       { name: 'watchCursor', description: 'Read one retained service watch cursor', input: anyObj },

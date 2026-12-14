@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: MIT
+// Browser-safe: foreground jobs. A terminal runs a terminal program (nano, sqlite3, a REPL) as a
+// resumable process attached to its tty. `os/<name> exec` picks the program's job build and the
+// caller's account environment, and stages the spawn; `<procs> applyFrom os/<name>` applies it in
+// the same fact. From then on the process is an ordinary proc-tree process: keystrokes are stdin
+// deliveries, the terminal size is `resize`, and it may be forked while it waits.
+import {
+  putWasiProcV3Descriptor,
+  putWasmContinuationProgram,
+  WASI_PROC_V3_DESCRIPTOR_FORMAT,
+  WASI_PROC_V3_PROFILE,
+} from '@chronolog/peer-session/kernel'
+import { osTopic } from './os-browser.mjs'
+
+export const JOBS_FORMAT = 'chronolog-os-jobs/v1'
+/** The ceiling of one job input: what `exec` budgets when neither the OS nor the job sets one. */
+export const JOB_MAX_FUEL = 8_000_000_000
+
+const PLAIN_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/u
+
+/**
+ * The argv of a command line that is a single program with plain arguments, or null when the
+ * line needs the shell (pipes, redirections, expansions, several commands). Single and double
+ * quotes group words; a double-quoted `$`, backquote or backslash needs the shell.
+ */
+export function foregroundArgv(line) {
+  if (typeof line !== 'string') return null
+  const argv = []
+  let i = 0
+  const text = line.trim()
+  while (i < text.length) {
+    while (text[i] === ' ' || text[i] === '\t') i++
+    if (i >= text.length) break
+    let word = ''
+    let quoted = false
+    while (i < text.length && text[i] !== ' ' && text[i] !== '\t') {
+      const c = text[i]
+      if (c === "'" || c === '"') {
+        const end = text.indexOf(c, i + 1)
+        if (end < 0) return null
+        const inner = text.slice(i + 1, end)
+        if (c === '"' && /[$`\\]/u.test(inner)) return null
+        word += inner
+        quoted = true
+        i = end + 1
+      } else if (PLAIN_WORD.test(c)) {
+        word += c
+        i++
+      } else {
+        return null
+      }
+    }
+    if (!quoted && argv.length === 0 && word.includes('=')) return null // an assignment prefix
+    argv.push(word)
+  }
+  return argv.length > 0 && /^[A-Za-z0-9._/-]{1,80}$/u.test(argv[0]) ? argv : null
+}
+
+/** Store a compiled job program and its `wasi-proc-v3` descriptor; returns the descriptor ref. */
+export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL } = {}) {
+  const programRef = await putWasmContinuationProgram(cas, program, 'public')
+  return putWasiProcV3Descriptor(cas, {
+    format: WASI_PROC_V3_DESCRIPTOR_FORMAT,
+    profile: WASI_PROC_V3_PROFILE,
+    program: programRef,
+    maxMemoryBytes: program.maxMemoryBytes,
+    maxFuel,
+  })
+}
+
+/**
+ * Store an index's job programs (`chronolog-os-jobs/v1`) and return `{ command: descriptorRef }`.
+ * `readFile(path)` returns the bytes of a file the index names.
+ */
+export async function imageJobs(cas, { index, readFile, maxFuel = JOB_MAX_FUEL }) {
+  if (index?.format !== JOBS_FORMAT || !index.programs || typeof index.programs !== 'object') throw new Error('JOBS_INDEX_INVALID')
+  const out = {}
+  const stored = new Map()
+  for (const [command, entry] of Object.entries(index.programs)) {
+    const file = entry.aliasOf ? index.programs[entry.aliasOf]?.file : entry.file
+    if (typeof file !== 'string') throw new Error(`JOBS_INDEX_INVALID:${command}`)
+    if (!stored.has(file)) {
+      const manifest = JSON.parse(new TextDecoder().decode(await readFile(file.replace(/\.wasm$/u, '.json'))))
+      const bytes = await readFile(file)
+      if (!(bytes instanceof Uint8Array)) throw new Error(`JOBS_FILE_MISSING:${file}`)
+      stored.set(file, await putJobProgram(cas, { ...manifest, bytes }, { maxFuel }))
+    }
+    out[command] = stored.get(file)
+  }
+  return out
+}
+
+/**
+ * Start `argv` as a foreground job of `os/<name>` on a terminal of `tty` ({ cols, rows }). Returns
+ * the process. `permissions` says who else may type into it, step it, signal it or fork it
+ * (`owner` by default; a shared terminal passes `writers`).
+ */
+export async function execOnOs(app, {
+  name, argv, pid, tty, cwd = null, env = null, permissions, procs = 'procs', domain = 'os',
+  operationId = `os.exec.${globalThis.crypto.randomUUID()}`, attest = true,
+}) {
+  const topic = osTopic(name)
+  const input = {
+    command: { argv: argv.map(String), ...(cwd !== null ? { cwd } : {}), ...(env !== null ? { env } : {}) },
+    pid, tty: { cols: tty.cols, rows: tty.rows }, ...(permissions ? { permissions } : {}),
+  }
+  const updates = [
+    { topic, command: 'exec', input },
+    { topic: procs, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } },
+  ]
+  if (typeof app.sync !== 'function') {
+    const preview = await app.submit({ operationId, updates })
+    if (!preview.accepted) throw new Error(`OS_EXEC_REFUSED:${preview.outcomes?.find(o => o.outcome !== 'accepted')?.reason ?? 'refused'}`)
+    return preview.states?.[procs]?.procs?.[pid] ?? app.query(procs, { query: 'get', arguments: { pid } })
+  }
+  const op = await app.submit({ domain, operationId, attest, updates })
+  const done = await op.materialized()
+  if (done.outcome !== 'accepted') throw new Error(`OS_EXEC_REFUSED:${done.rejectionCode ?? 'refused'}`)
+  await app.sync()
+  return app.query(procs, { query: 'get', arguments: { pid } })
+}
