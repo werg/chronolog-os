@@ -99,8 +99,8 @@ test('python3, python and py are the image CPython, whose chronolog module write
 }, async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host), creator: alice,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'db', 'os/dev'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'db', 'os/dev'] }] })
   const open = (derive) => LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0, derive })
   const app = await open({ policy: { mode: 'execute' }, attest: true })
   try {

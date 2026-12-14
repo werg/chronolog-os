@@ -80,11 +80,10 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const alice = createLogIdentity({ accountId: 'alice' })
   const bob = createLogIdentity({ accountId: 'bob' })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
+  const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: alice,
     domains: [{
       domain: 'os',
-      label: 'public',
       isDefaultDomain: true,
       topics: ['vfs', 'db', 'source', 'os/dev'],
     }],
@@ -441,8 +440,8 @@ test('a reopened session reuses the shell its store already holds and stores onl
   }
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const owner = createLogIdentity()
-  const genesis = await createLog(host, { settlement: quickSettlement(host), creator: owner,
-    domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', 'os/a', 'os/b', 'os/c'] }] })
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/a', 'os/b', 'os/c'] }] })
   const store = new CountingStore()
   const reopen = async () => {
     const app = await LogApplicationSession.open({ genesis, identity: owner, host, store, syncIntervalMs: 0, prefetch: false })

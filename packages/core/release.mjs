@@ -19,9 +19,9 @@ async function localRegistry() {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   // The in-process service anchors the trial registry as its notary.
   const genesis = await createLog(host, {
-    settlement: osSettlement(host.info()),
+    finality: osSettlement(host.info()),
     creator: identity,
-    domains: [{ domain: 'registry', label: 'public', isDefaultDomain: true, topics: ['packages'] }],
+    domains: [{ domain: 'registry', isDefaultDomain: true, topics: ['packages'] }],
   })
   const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   await app.sync()

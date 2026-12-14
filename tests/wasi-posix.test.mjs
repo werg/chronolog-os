@@ -11,7 +11,7 @@ import {
   ContentAddressedStore, MemoryBytesStore, casRef, executeWasiProcV3, putWasiProcV3Descriptor, putWasmContinuationProgram,
   seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
-import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
+import { compileWasmContinuation } from '../packages/wasm-os/src/continuation-compiler.mjs'
 import { deliverToProc, resizeProc, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 import { validateWasiAbi } from '../scripts/validate-wasi-abi.mjs'
@@ -97,8 +97,8 @@ async function terminalLog(t) {
   const alice = createLogIdentity({ accountId: 'alice-posix' })
   const store = new MemoryBytesStore()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
-    creator: alice, domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['procs'] }],
+  const genesis = await createLog(host, { finality: quickSettlement(host),
+    creator: alice, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['procs'] }],
   })
   const open = async () => {
     const app = await LogApplicationSession.open({

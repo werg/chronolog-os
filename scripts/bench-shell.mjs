@@ -16,9 +16,9 @@ const names = Object.keys(programs)
 const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
 const identity = createLogIdentity({ accountId: 'bench' })
 const genesis = await createLog(host, {
-  settlement: osSettlement(host.info()),
+  finality: osSettlement(host.info()),
   creator: identity,
-  domains: [{ domain: 'os', label: 'public', isDefaultDomain: true, topics: ['vfs', ...names.map(n => 'os/' + n)] }],
+  domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', ...names.map(n => 'os/' + n)] }],
 })
 const app = await LogApplicationSession.open({
   genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,

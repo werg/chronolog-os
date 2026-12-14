@@ -17,9 +17,9 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   const identity = createLogIdentity({ accountId: 'maintainer' })
   const domain = 'tools'
   const topic = 'releases'
-  const genesis = await createLog(host, { settlement: quickSettlement(host),
+  const genesis = await createLog(host, { finality: quickSettlement(host),
     creator: identity,
-    domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic] }],
+    domains: [{ domain, isDefaultDomain: true, topics: [topic] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   t.after(() => app.close())
@@ -67,7 +67,7 @@ test('a publish on owner-anchored settlement returns once final; a timed-out one
   const settlement = osSettlement(null, { slackMs: TEST_SLACK_MS, intervalMs: 0 })
   const genesis = await createLog(host, { settlement,
     creator: identity,
-    domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic] }],
+    domains: [{ domain, isDefaultDomain: true, topics: [topic] }],
   })
   assert.deepEqual(genesis.settlement.signers, { roles: ['owner', 'admin'] }, 'no service signs for this log')
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
@@ -120,8 +120,8 @@ test('an OS log hosted by an anchoring service is notarized by it; without a hos
   const writer = createLogIdentity({ accountId: 'writer' })
   const domain = 'tools'
   const topic = 'releases'
-  const genesis = await createLog(host, { settlement: osSettlement(host.info(), { slackMs: TEST_SLACK_MS, intervalMs: 0 }),
-    creator: owner, domains: [{ domain, label: 'public', isDefaultDomain: true, topics: [topic] }] })
+  const genesis = await createLog(host, { finality: osSettlement(host.info(), { slackMs: TEST_SLACK_MS, intervalMs: 0 }),
+    creator: owner, domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
   const ownerApp = await LogApplicationSession.open({ genesis, identity: owner, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   await ownerApp.sync()
   await createPackageRegistry(ownerApp, { domain, topic })
