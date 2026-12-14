@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { mountHistory } from './history.mjs'
 import { puzzleCheckpoint } from './puzzle-checkpoint.mjs'
 import { puzzleTrace } from './puzzle-trace.mjs'
-import { exposeWasmGlobals, wasmCheckpoint } from './puzzle-wasm.mjs'
+import { exposeWasmGlobals, wasmCheckpoint } from './emport/wasm.mjs'
 
 function replaceOnce(source, marker, replacement) {
   const at = source.indexOf(marker)

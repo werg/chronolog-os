@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Appended to the pinned, self-contained Emscripten module by the engine build.
+// Appended to the pinned, self-contained Emscripten module by the engine build,
+// after emport's emscriptenCapture and the doomWasm build constants.
 export const width = 320
 export const height = 200
 export const ticRate = 35
@@ -54,8 +55,13 @@ export async function createEngine({ wad, seat = 0, episode = 1, map = 1, skill 
   validInteger(skill, 1, 5, 'skill')
   if (wad instanceof ArrayBuffer) wad = new Uint8Array(wad)
   checkFreedoom(wad, map)
-  const runtime = await createDoomModule({ print() {}, printErr() {} })
-  runtime.FS.writeFile('/freedoom2.wad', wad)
+  const wadDigest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', wad)),
+    byte => byte.toString(16).padStart(2, '0')).join('')
+  // Each tic is one capture frame. The engine reads no clock, randomness or
+  // input device, so the capture only owns memory, globals and the WAD file.
+  const capture = emscriptenCapture({ ...doomWasm, frameMs: 1000 / ticRate, record: false })
+  const runtime = await capture.start(createDoomModule, { print() {}, printErr() {} })
+  capture.input('/freedoom2.wad', wad, wadDigest)
   if (!runtime._chronolog_start(episode, map, skill, seat)) throw new Error('The map is missing one of its cooperative starts')
   let tic = 0
   function player(seatNumber) {
@@ -69,7 +75,18 @@ export async function createEngine({ wad, seat = 0, episode = 1, map = 1, skill 
     tick({ inputs, render = true } = {}) {
       if (!Array.isArray(inputs) || inputs.length !== 2) throw new TypeError('Each tic needs two inputs')
       const first = command(inputs[0]), second = command(inputs[1])
-      tic = runtime._chronolog_tick(...first, ...second, render ? seat : -1)
+      tic = capture.frame([], () => runtime._chronolog_tick(...first, ...second, render ? seat : -1))
+      return tic
+    },
+    // The whole engine between tics: linear memory, globals and open WAD
+    // descriptor. The WAD itself is referenced by its SHA-256 digest.
+    save() { return capture.save({ tic }) },
+    // Restores a save from any seat with the same WAD. The frame shows the
+    // saved view until the next rendered tic.
+    restore(bytes) {
+      tic = capture.restore(bytes, app => {
+        if (!Number.isSafeInteger(app?.tic) || app.tic < 0) throw new Error('Invalid Freedoom checkpoint tic')
+      }).tic
       return tic
     },
     frame() {
