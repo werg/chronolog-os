@@ -23,6 +23,13 @@ export const LLVM_COMMANDS = Object.freeze(['llvm', 'wasm-ld', 'ar', 'ranlib', '
 // of cc started by make or pip gets them, within the OS descriptor's caps.
 export const CLANG_LIMITS = Object.freeze({ maxFuel: 20_000_000_000, maxMemoryBytes: 256 * 1024 * 1024 })
 
+// The packed toolchain (artifacts/clang/) is not committed: it is over 150 MB. It ships as one
+// reproducible archive (a tar.zst of artifacts/clang/), fetched and checked by
+// scripts/fetch-clang-image.mjs: the archive by its sha256, then every file against clang.json.
+// TODO(clang-image archive): pin `url` and `sha256` once the archive is published (the owner's
+// call). Until then both are null and the fetch script refuses without --archive and --sha256.
+export const CLANG_IMAGE_ARCHIVE = Object.freeze({ url: null, sha256: null })
+
 /**
  * Store the toolchain in `cas` and return `{ command: pkgRef }` for CC_COMMANDS and LLVM_COMMANDS.
  * `readFile(path)` returns the bytes of a path below the artifacts directory (`clang/bin/cc.wasm`).
