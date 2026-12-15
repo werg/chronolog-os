@@ -426,7 +426,7 @@ async function runQuantum(app, {
   beforePublish = null,
   afterPublish = null,
 } = {}) {
-  if (typeof app.sync === 'function') await app.sync()
+  await app.caughtUp()
   const { due, deadline } = await inspectSchedule(app, topic, nowMs)
   const stepped = []
   let nextDeadline = deadline
@@ -499,7 +499,7 @@ export function createProcTreeDriver(app, {
   for (const w of watches) { if (w?.topic) watchedTopics.add(w.topic) }
 
   async function processWatches(topicsFilter) {
-    if (typeof app.sync === 'function') await app.sync()
+    await app.caughtUp()
     // Watches wake on this device's provisional state. The wake is a normal write fenced by the
     // cursor it read, so a reorder that changes the observation is a refused wake and a rescan.
     const read = (target, input) => app.query(target, input)

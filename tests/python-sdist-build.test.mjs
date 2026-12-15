@@ -89,7 +89,7 @@ test('pip builds mmh3 from its sdist in the OS with the image\'s cc; the next Py
   // A trusting replica reads the same processes without building anything.
   const truster = await g.open({ policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } })
   t.after(() => truster.close())
-  await truster.sync()
+  await truster.caughtUp()
   for (const pid of ['pip-1', 'py-1', 'pip-2']) {
     const [mine, theirs] = [await g.proc(pid), await g.proc(pid, truster)]
     assert.equal(theirs.stateRoot, mine.stateRoot, pid)

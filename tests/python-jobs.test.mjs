@@ -6,12 +6,18 @@
 // program. All of it is the committed image's CPython
 // (python.json) and its committed job program: the OS's one Python.
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
+import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { pythonJobs } from '../scripts/build-job-programs.mjs'
 import { imagePythonPackages, openJobOs, plain, pythonJobMissing, pythonJobProgram } from './job-helpers.mjs'
+
+/** The banner names the CPython release the committed image was built from (its python.json). */
+const BANNER = new RegExp(`Python ${JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version.replaceAll('.', '\\.')}[\\s\\S]*>>> $`, 'u')
 
 const gate = { timeout: 900_000, skip: pythonJobMissing }
 // The REPL's budget per input. IPython starts with the real one.
@@ -51,7 +57,7 @@ test('the terminal shows CPython\'s banner and prompt (needs a process\'s stderr
   const g = await pythonOs(t)
   const started = await g.exec(['python'], 'py')
   assert.deepEqual([started.status, started.waitReason], ['waiting', 'stdin'], JSON.stringify(started).slice(-1500))
-  assert.match(plain(started.stdout), /Python 3\.13\.17[\s\S]*>>> $/u, 'what the Desktop\'s terminal shows')
+  assert.match(plain(started.stdout), BANNER, 'what the Desktop\'s terminal shows')
 })
 
 test('python is a CPython REPL whose state survives a fork at its prompt, and the branches diverge', gate, async t => {
@@ -59,7 +65,7 @@ test('python is a CPython REPL whose state survives a fork at its prompt, and th
   const started = await g.exec(['python'], 'py')
   assert.equal(started.status, 'waiting', JSON.stringify(started).slice(-1500))
   assert.equal(started.waitReason, 'stdin')
-  assert.match(plain(started.screen), /Python 3\.13\.17[\s\S]*>>> $/u)
+  assert.match(plain(started.screen), BANNER)
   await g.send('py', 'x = 6 * 7\r')
   const fork = await forkProc(g.app, { pid: 'py', childPid: 'py-fork' })
   assert.equal(fork.status, 'waiting')

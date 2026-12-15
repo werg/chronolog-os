@@ -40,6 +40,17 @@ node scripts/test-strict.mjs --group python
 node scripts/test-strict.mjs --group core-python
 ```
 
+The dynamic job test loads a C extension from the drive. Build it with the interpreter's headers before running the group.
+
+```sh
+export PYTHON_DYNAMIC_IMAGE=$(nix build --no-link --print-out-paths .#autoport.python.image.dynamic)
+export PYTHON_WHEELHOUSE=$(nix build --no-link --print-out-paths .#autoport.python.wheelhouse)
+export PYEXT=$(nix build --no-link --print-out-paths .#autoport.python.sideToolchain)
+export CPYTHON=$(nix build --no-link --print-out-paths .#autoport.python.cpython)
+tests/fixtures/python-extension/build.sh
+node scripts/test-strict.mjs --group python-dynamic
+```
+
 ### Reproducible failures
 
 ```sh

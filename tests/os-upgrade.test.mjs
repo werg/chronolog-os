@@ -54,7 +54,7 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
   const guest = await LogApplicationSession.open({ genesis: g.genesis, host: g.host, identity: createLogIdentity(),
     store: new MemoryBytesStore(), syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })
   t.after(() => guest.close())
-  await guest.sync()
+  await guest.caughtUp()
   const shipped = async cas => ({ echo: await putJobProgram(cas, a2), echo2: await putJobProgram(cas, b) })
   await assert.rejects(upgradeOs(guest, { name: 'dev', packages: {}, jobs: await shipped(guest.cas) }), /OS_UPGRADE_REFUSED:os\/dev:/u)
   await g.app.sync()
@@ -99,7 +99,7 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
     { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
     const replica = await g.open(derive)
     t.after(() => replica.close())
-    await replica.sync()
+    await replica.caughtUp()
     assert.deepEqual(await procs(replica), expected, JSON.stringify(derive))
     assert.equal(replica.session.authority.latest().registers.bindings.get('os/dev').programHash, after.programHash)
   }

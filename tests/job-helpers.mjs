@@ -15,7 +15,7 @@ import { quickSettlement } from './helpers.mjs'
 
 export const TTY = Object.freeze({ cols: 80, rows: 24 })
 /** Terminal output as plain words: escape sequences and carriage returns become spaces. */
-export const plain = text => String(text ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>]/gu, ' ').replace(/[ \r]+/gu, ' ')
+export const plain = text => String(text ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>M]/gu, ' ').replace(/[ \r]+/gu, ' ')
 
 /** The committed image's CPython (packages/nix-autoport/python.json): the one Python of the OS. */
 export const PYTHON_IMAGE_INDEX = join(PREINSTALLED_DIR, 'python.json')
@@ -38,9 +38,11 @@ export function pythonJobProgram() {
 
 /**
  * `jobs(cas)` returns the OS `jobs` map (command -> descriptor ref or launcher entry); the process
- * tree admits their descriptors.
+ * tree admits their descriptors. `os` is the rest of createOs's options: by default a bare image
+ * (`packages: {}`); `{}` binds the preinstalled image with its job builds, and `{ exceptions:
+ * 'wasm-eh-v1' }` that image's exceptions profile.
  */
-export async function openJobOs(t, jobs) {
+export async function openJobOs(t, jobs, { os: osOptions = { packages: {} } } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'alice' })
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
@@ -51,7 +53,7 @@ export async function openJobOs(t, jobs) {
   t.after(() => app.close())
   await app.sync()
   await bindOsTopic(app, 'vfs', { accountsTopic: 'os/dev' })
-  const os = await createOs(app, { name: 'dev', packages: {}, jobs: await jobs(app.cas) })
+  const os = await createOs(app, { name: 'dev', ...osOptions, jobs: await jobs(app.cas) })
   const config = app.session.authority.latest().registers.bindings.get('os/dev').config
   await bindProcTree(app, { descriptors: jobDescriptors(config) })
   const proc = (pid, session = app) => session.query('procs', { query: 'get', arguments: { pid } })

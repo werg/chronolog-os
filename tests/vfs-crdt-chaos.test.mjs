@@ -269,7 +269,7 @@ async function runChaos(seed, t) {
   const final = snapshots[0]
   const joiner = await LogApplicationSession.open({ genesis, identity: ids.alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   try {
-    await joiner.sync()
+    await joiner.caughtUp()
     const replay = await vfsSnapshot(joiner)
     assert.deepEqual(replay, final, `seed ${seed}: late joiner replay differs`)
   } finally {
@@ -377,7 +377,7 @@ test('vfs strict-cas: a write settled by its own submit response is not final un
   }
   const bob = await LogApplicationSession.open({ genesis, identity: bobId, host: link, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   try {
-    await bob.sync()
+    await bob.caughtUp()
     const claim = (app, text) => app.submit({ updates: [vfsUpdate('writeFile', { path: '/claim', text, concurrency: 'strict-cas', expectedOpId: null })] })
     bob.setOnline(false)
     const late = await claim(bob, 'bob')

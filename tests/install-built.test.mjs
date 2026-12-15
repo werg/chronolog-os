@@ -171,7 +171,7 @@ test('a command named c++ installs and runs, and the shell runs a program file b
 })
 
 test('a private environment cannot export its build into a public package DAG', async () => {
-  const app = { sync: async () => {}, session: {
+  const app = { caughtUp: async () => {}, session: {
     domains: [{ domain: 'os', privacy: { content: { group: 'team' } } }], domainOfTopic: () => 'os',
     queryFinal: () => assert.fail('private input read'),
   } }
@@ -233,7 +233,7 @@ test('install-built admits standardized exceptions only with an explicit OS prof
 
   const reopened = await open()
   t.after(() => reopened.close())
-  await reopened.sync()
+  await reopened.caughtUp()
   for (const session of [app, reopened]) {
     const result = await runOnOs(session, { name: 'eh', cmd: 'caught' })
     assert.equal(result.result?.exitCode, 0, result.code ?? result.result?.stderr)

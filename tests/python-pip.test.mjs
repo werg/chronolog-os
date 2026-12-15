@@ -233,7 +233,7 @@ test('pip install in a job fetches from PyPI through the owner\'s receipts; pip 
   // The receipts are in the log: a trusting replica reads the same process and files, fetching nothing.
   const truster = await trusting(g)
   t.after(() => truster.close())
-  await truster.sync()
+  await truster.caughtUp()
   for (const pid of ['pip-1', 'pip-2', 'py-1']) {
     const [mine, theirs] = [await g.proc(pid), await g.proc(pid, truster)]
     assert.equal(theirs.stateRoot, mine.stateRoot, pid)
@@ -265,7 +265,7 @@ test('%pip in a notebook kernel waits for the receipts, the next cell imports it
   assert.equal(text(copy.reply), "'HELLO FROM TINYHELLO'")
   const truster = await trusting(g)
   t.after(() => truster.close())
-  await truster.sync()
+  await truster.caughtUp()
   for (const pid of [imported.kernel.pid, copy.kernel.pid]) {
     const [mine, theirs] = [await g.proc(pid), await g.proc(pid, truster)]
     assert.equal(theirs.stateRoot, mine.stateRoot, pid)

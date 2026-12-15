@@ -35,7 +35,7 @@ export async function installOsPackageFromVfs(app, {
     throw new Error('OS_BUILD_PATH_INVALID')
   }
   if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(sha256)) throw new Error('OS_BUILD_DIGEST_REQUIRED')
-  await app.sync()
+  await app.caughtUp()
   const domain = app.session.domainOfTopic(topic)
   if (!app.session.domains.some(d => d.domain === domain && d.privacy?.content === 'public')) throw new Error('OS_BUILD_PRIVATE')
   const view = await app.readView()

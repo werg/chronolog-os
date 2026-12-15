@@ -48,7 +48,7 @@ async function resolve(app, manifest, topic, cas, mirror) {
   const source = {
     logId: app.logId, cas: sourceCas,
     async sync() {
-      await app.sync()
+      await app.caughtUp()
       view?.release()
       view = await snapshot()
     },

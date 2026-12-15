@@ -316,25 +316,36 @@ export async function bindOsTopic(app, topic, { accountsTopic, domain = 'os', im
  * `anyone` (anonymous guests too, which lets one person vote many times). For root runs, bind the
  * OS topic with `sudoTopic` set to the same sudo topic.
  */
-export async function bindOsServicesFromBytes(app, {
-  accountsTopic, domain = 'os', mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in', servicesSource, accountsSource, stagedTopicSource,
+export async function bindOsServicesFromBytes(app, options = {}) {
+  const { mail = 'mail', sudo = 'sudo' } = options
+  const bindings = await prepareOsServiceBindingsFromBytes(app, { ...options, pendingAccounts: false })
+  const results = await bindTopicsOf(app.session, bindings)
+  for (const [i, bound] of results.entries()) {
+    if (!bound.ok) throw new Error(`OS_SERVICE_BIND_REFUSED:${bindings[i].topic}:${bound.code ?? 'refused'}`)
+  }
+  await app.sync()
+  return { mail, sudo }
+}
+
+/**
+ * Prepare binding parameters for the OS's `alsoBind` callback. Set `pendingAccounts` when the
+ * same batch introduces the accounts topic in this domain.
+ */
+export async function prepareOsServiceBindingsFromBytes(app, {
+  accountsTopic, domain = 'os', mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in', pendingAccounts = false,
+  servicesSource, accountsSource, stagedTopicSource,
 } = {}) {
   checkSudoRules({ minQuorum, voters })
   const topics = [['mail', mail], ['sudo', sudo]].filter(([, topic]) => topic !== null)
+  const accountsDomain = app.session.domainOfTopic(accountsTopic)
   if (!topics.length || new Set(topics.map(([, topic]) => topic)).size !== topics.length ||
-      app.session.domainOfTopic(accountsTopic) !== domain || topics.some(([, topic]) =>
+      (accountsDomain !== domain && !(pendingAccounts && accountsDomain === undefined)) || topics.some(([, topic]) =>
         topic === accountsTopic || app.session.domainOfTopic(topic) !== domain || app.session.authority?.latest().registers.bindings.has(topic))) {
     throw new Error('OS_SERVICE_TOPICS_INVALID')
   }
   const { module, imports } = await putOsServices(app, { servicesSource, accountsSource, stagedTopicSource })
-  // Both in one authority fact
-  const results = await bindTopicsOf(app.session, topics.map(([exportName, topic]) =>
-    ({ domain, topic, module, exportName, imports, config: osServiceConfig(exportName, { accountsTopic, minQuorum, voters }) })))
-  for (const [i, bound] of results.entries()) {
-    if (!bound.ok) throw new Error(`OS_SERVICE_BIND_REFUSED:${topics[i][1]}:${bound.code ?? 'refused'}`)
-  }
-  await app.sync()
-  return { mail, sudo }
+  return topics.map(([exportName, topic]) =>
+    ({ domain, topic, module, exportName, imports, config: osServiceConfig(exportName, { accountsTopic, minQuorum, voters }) }))
 }
 
 /**
@@ -397,12 +408,12 @@ export async function bindInstalledOs(app, { topic, drive, domain, drivePolicy, 
   if (app.session.domainOfTopic(drive) === domain && !app.session.authority?.latest().registers.bindings.has(drive)) {
     binds.push({ code: 'OS_VFS_BIND_REFUSED', params: osVfsBinding(app, { accountsTopic: topic, drive, domain, policy: drivePolicy, imports }) })
   }
-  for (const params of alsoBind?.(config) ?? []) binds.push({ code: 'OS_ALSO_BIND_REFUSED', params })
+  for (const params of (await alsoBind?.(config)) ?? []) binds.push({ code: 'OS_ALSO_BIND_REFUSED', params })
   const results = await bindTopicsOf(app.session, binds.map(b => b.params))
   for (const [i, bound] of results.entries()) {
     if (!bound.ok) throw new Error(`${binds[i].code}:${binds[i].params.topic}:${bound.code ?? 'refused'}`)
   }
-  await app.sync()
+  await app.caughtUp()
   return { topic, descriptor, shellRef, state: await app.query(topic, null) }
 }
 
@@ -495,7 +506,7 @@ export async function claimOsAccount(app, { name, accountName, domain = 'os', dr
     ],
   })
   const settled = await op.materialized()
-  await app.sync()
+  await app.caughtUp()
   if (settled.outcome !== 'accepted') throw new Error(`OS_ACCOUNT_REFUSED:${settled.rejectionCode ?? 'refused'}`)
   return app.query(topic, null)
 }
@@ -620,14 +631,15 @@ async function runCommand(app, {
   if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
   let rejectionCode = 'os:not_settled'
   if (attest === 'deferred') {
-    // A deferred intent folds here once the service has it back; that fold, not finality, answers.
-    await app.sync()
-    const done = await op.materialized()
+    // The local fold can answer while catch-up continues publishing the execution claim.
+    // Surface delivery errors if they arrive before the result.
+    const result = op.materialized()
+    const done = await Promise.race([result, app.caughtUp().then(() => result)])
     if (done.outcome !== 'accepted') rejectionCode = done.rejectionCode ?? 'os:refused'
   } else {
     const done = await op.materialized()
     if (done.outcome !== 'accepted') rejectionCode = done.rejectionCode ?? 'os:refused'
-    await app.sync()
+    await app.caughtUp()
   }
   const found = await app.query(topic, { query: 'result', operationId: id })
   if (found !== null) return { operationId: id, result: found.result, ephemeral: false, modified: true }

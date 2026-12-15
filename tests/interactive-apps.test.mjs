@@ -184,7 +184,7 @@ async function openGuests(t, programs) {
       genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
       derive: { policy: trust ? { mode: 'trust', trustedSigners: new Set([identity.publicKeyHex]), threshold: 1 } : { mode: 'execute' } },
     })
-    try { await replica.sync(); return await read(replica) }
+    try { await replica.caughtUp(); return await read(replica) }
     finally { await replica.close() }
   }
   return {
@@ -253,10 +253,10 @@ test('pi edits UTF-8 input with raw keys, resizes, saves its session to /mnt and
 
 for (const { name, setup, query, mutate, original, changed, recovery, error, exit, prompt } of [
   { name: 'js', setup: 'let x = 41\n', query: 'x + 1\n', mutate: 'x = 99\n',
-    original: /42/u, changed: /100/u, recovery: 'throw new Error("repl error")\n', error: /repl error/u, exit: '.exit\n', prompt: /js> /u },
+    original: /42/u, changed: /100/u, recovery: 'throw new Error("repl error")\n', error: /js: Error: repl error/u, exit: '.exit\n', prompt: /js> /u },
   { name: 'sqlite3', setup: 'CREATE TABLE valueset(x);\nINSERT INTO valueset\nVALUES (41);\n',
     query: 'SELECT x + 1 FROM valueset;\n', mutate: 'UPDATE valueset SET x=99;\n',
-    original: /42/u, changed: /100/u, recovery: 'SELECT * FROM missing;\n', error: /no such table/u, exit: '.quit\n', prompt: /sqlite> /u },
+    original: /42/u, changed: /100/u, recovery: 'SELECT * FROM missing;\n', error: /sqlite3: no such table: missing/u, exit: '.quit\n', prompt: /sqlite> /u },
 ]) {
   test(`${name} interactive REPL preserves state, recovers from errors and forks`, { timeout: 240_000 }, async t => {
     const program = await compileReplProgram(name)
@@ -277,7 +277,10 @@ for (const { name, setup, query, mutate, original, changed, recovery, error, exi
     }
     const failed = await send(recovery)
     assert.equal(failed.status, 'waiting')
-    assert.match(failed.stderr, error)
+    assert.equal(failed.waitReason, 'stdin')
+    // Both guest descriptors write to the attached terminal, in write order.
+    assert.match(failed.stdoutDelta, new RegExp(`${error.source}\\r?\\n${prompt.source}$`, 'u'))
+    assert.equal(failed.stderr, '')
     await g.fork(name, 'repl-fork')
     await send(mutate, 'repl-fork')
     assert.match((await send(query, 'repl-fork')).stdoutDelta, changed)

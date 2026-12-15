@@ -243,7 +243,7 @@ export async function applyEnv(app, options = {}) {
         if (t === 'vfs' || !String(error?.message).startsWith('OS_TOPIC_BIND_REFUSED:')) throw error
       }
     }
-    if (boundAny && typeof app.sync === 'function') await app.sync()
+    if (boundAny) await app.caughtUp()
   }
   const { osName, changed, packages, remove, updates, task } = await diffEnv(app, options)
   const installed = keys(packages).map(name => ({ name, ref: packages[name].ref }))

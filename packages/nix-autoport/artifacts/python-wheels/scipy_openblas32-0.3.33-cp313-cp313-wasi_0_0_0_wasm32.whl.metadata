@@ -1,0 +1,4 @@
+Metadata-Version: 2.1
+Name: scipy-openblas32
+Version: 0.3.33
+Summary: OpenBLAS with LAPACK for numpy and scipy on wasm32-wasi, loaded globally

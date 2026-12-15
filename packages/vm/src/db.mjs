@@ -80,7 +80,7 @@ export async function sqlExec(app, { topic = DEFAULT_SQL_TOPIC, statements, sql,
   // Answer from this device's fold, like any optimistic write; finality is not waited for.
   const mat = await op.materialized()
   if (mat.outcome !== 'accepted') throw sqlErrorFrom(mat.rejectionCode ?? 'rejected')
-  await app.sync()
+  await app.caughtUp()
   const state = await app.query(topic, null)
   return { opId: mat.opId ?? op.id, dbRoot: state?.dbRoot ?? null }
 }

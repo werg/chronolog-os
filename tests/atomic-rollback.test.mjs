@@ -65,6 +65,11 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
     assert.match(failure.rejectionCode, /^sql:constraint_unique/)
     assert.deepEqual(await snapshot(app), before)
   }
+  const rejected = await runOnOs(app, { name: 'dev', writes: ['db'], operationId: 'reported-conflict', cmd: command(1),
+    ephemeral: 'never', attest: 'deferred' })
+  assert.match(rejected.code, /^sql:constraint_unique/)
+  assert.equal(rejected.result, null)
+  assert.deepEqual(await snapshot(app), before)
   const replay = await open(createLogIdentity())
   assert.deepEqual(await snapshot(replay), before)
 
@@ -89,6 +94,6 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
     assert.equal(result.rejectionCode, expected)
     assert.deepEqual(await snapshot(app), after)
   }
-  await replay.sync()
+  await replay.caughtUp()
   assert.deepEqual(await snapshot(replay), after)
 })

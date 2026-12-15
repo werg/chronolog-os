@@ -200,13 +200,21 @@ const sites = [
   ['tests/slow-derivation.test.mjs', 'a submit after a simulation longer than the window takes a fresh author time', 'packages/wasm-os/src/author-time.mjs', [
     ['return now - simulatedAtMs < slackMsOf(app, domain) / 2 ? simulatedAtMs : now', 'return simulatedAtMs', 'a stale simulation time must not be reused'],
   ]],
+  // A new device's sync returns before its checkpoint is installed: the OS reads after caughtUp.
+  ['tests/caught-up.test.mjs', 'a new device searches the registry only once its checkpoint is installed', 'packages/wasm-os/src/registry.mjs', [
+    ["await registryApp.caughtUp()\n  return registryApp.query", "await registryApp.sync()\n  return registryApp.query", 'a read must wait for the checkpoint install'],
+  ]],
   // Finality is an opt-in hook (registry claims); no OS operation may wait for it.
   ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles',
     'packages/wasm-os/src/converge.mjs', [
       ['const done = await op.materialized()', 'const done = await op.finalized()', 'an install must not wait for finality'],
     ]],
   ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles', osBrowser, [
-    ['not finality, answers.\n    await app.sync()\n    const done = await op.materialized()', 'not finality, answers.\n    await app.sync()\n    const done = await op.finalized()', 'a deferred command must not wait for finality'],
+    ['const result = op.materialized()', 'const result = op.finalized()', 'a deferred command must not wait for finality'],
+  ]],
+  [hardening, 'runOnOs by default runs a mutating command once, and a claims-only replica runs it zero times', osBrowser, [
+    ['Promise.race([result, app.caughtUp().then(() => result)])', 'app.caughtUp().then(() => result)',
+      'the deferred command reports its result before uploading its execution claim'],
   ]],
   ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles',
     'packages/vm/src/db.mjs', [
@@ -321,6 +329,9 @@ const sites = [
   [hardening, 'anonymous participants get friendly anon word-list names by default and cannot spoof mail or sudo', services, [
     ["if (args.topic !== ctx.config.accountsTopic) return fail(kind, 'source_denied')", '', 'mail applyFrom may only read its configured signed OS source'],
   ]],
+  [sudoTest, 'a fresh OS and its pending account services share one binding batch and preserve the service policy after reopen', osBrowser, [
+    ['(accountsDomain !== domain && !(pendingAccounts && accountsDomain === undefined))', 'false', 'Missing expected rejection'],
+  ]],
   [sudoTest, 'a sudo request passes by one vote per account before its deadline, and fails by as many no votes', services, [
     ["if (Object.hasOwn(request.ballots, voter.principal)) return fail('sudo', 'already_voted')", '', 'the requester already voted'],
     ["if (!(tx.authorTimestampMs < request.deadlineMs)) return fail('sudo', 'expired')", '', 'no vote at or after the deadline'],
@@ -426,7 +437,7 @@ const sites = [
   ]],
   ['tests/notebook-kernel.test.mjs', 'the process tree transport previews first and signs only an accepted run', notebook, [
     ['        check(preview.states?.[topic]?.procs ?? {})\n', '', 'nothing is signed after a refused preview'],
-    ['      if (signal?.aborted) throw interrupted()\n', '', 'an interrupted run is not signed'],
+    ['\n      if (signal?.aborted) throw interrupted()\n', '\n', 'an interrupted run is not signed'],
   ]],
   ['tests/notebook-polish.test.mjs', 'a large plot moves to the drive by its sha256 and comes back only as it was', notebookOutputs, [
     ['  if (bytes.length !== ref.bytes || await sha256Hex(bytes) !== ref.sha256) {', '  if (bytes.length !== ref.bytes) {',
@@ -487,7 +498,7 @@ const sites = [
     ["  for (const { source, build } of builds) assertCompileBudget(build,", "  for (const { source, build } of builds) if (source.includes('!')) assertCompileBudget(build,", 'the interpreter as a run compiles it'],
     ["      for (const path of Object.keys(modules).sort()) sources.push(", "      for (const path of []) sources.push(", 'every side module inside a wheel'],
     ["    for (const path of Object.keys(slot.files).sort()) if (path.endsWith('.so')) sources.push(", "    for (const path of Object.keys(slot.files).sort()) if (false) sources.push(", "the slot's side modules too"],
-    ['    return { source, lowering, sourceSha256, build: made.get(id) }', '    return { source, lowering, sourceSha256, build: bytes }', 'the interpreter as a run compiles it'],
+    ['    return { source, lowering, sourceSha256, maxMemoryBytes, build: made.get(id) }', '    return { source, lowering, sourceSha256, maxMemoryBytes, build: bytes }', 'the interpreter as a run compiles it'],
   ]],
   ['tests/friendly-errors.test.mjs', 'the innermost known code explains a nested failure, and the whole text stays in details', 'packages/wasm-os/src/friendly-errors.mjs', [
     ["  for (const key of ['rejectionCode', 'rejection', 'code', 'reason', 'error']) {", "  for (const key of ['rejectionCode', 'code', 'reason', 'error']) {", "a module refusal's recorded rejection"],
@@ -566,6 +577,19 @@ const sites = [
   ['tests/python-os-image.test.mjs', 'every Chronolog module the slot adds is bytes, and a slot with a file that is not bytes is refused', 'packages/wasm-os/src/cpython.mjs', [
     ["const bridge = readFileSync(new URL('./chronolog.py', import.meta.url))", "const bridge = String(readFileSync(new URL('./chronolog.py', import.meta.url)))", 'python3.13/chronolog.py'],
   ]],
+  ['tests/python-os-image.test.mjs', 'the index names each one-shot build next to its source\'s digest, and the interpreter package pins it lazily', 'packages/wasm-os/src/preinstalled.mjs', [
+    ['      ...(builds && { builds }),\n', '', 'the interpreter package pins its builds'],
+    ["    if (await cas.get(program.root, 'public') === null) {", '    {', 'a store that holds the build does not read it again'],
+    ["      if ((await putBlobDag(cas, bytes, 'public')).hash !== program.root) throw new Error(`PYTHON_IMAGE_BUILD_MISMATCH:${key}`)", "      await putBlobDag(cas, bytes, 'public')",
+      'a build file that is not the named build is refused'],
+    ['  if (builds.maxMemoryBytes !== maxMemoryBytes) return null\n', '', 'builds for another memory are not pinned'],
+  ]],
+  ['tests/python-os-image.test.mjs', 'the index names each one-shot build next to its source\'s digest, and the interpreter package pins it lazily', 'scripts/build-python-image.mjs', [
+    ["    slot.linking === 'dynamic' ? 'main' : slot.exceptions === 'wasm-eh-v1' ? 'static' : 'none']]", "    'static']]", 'the build is lowered as a run lowers it'],
+  ]],
+  ['tests/python-os-image.test.mjs', 'the package ships the Python image whole: packing needs every file python.json lists, the builds\' included, with its sha256', 'scripts/check-wasm-os-package.mjs', [
+    ['  const parts = [index.python, ...(index.libraries ?? []), index.wheelhouse, index.builds]', '  const parts = [index.python, ...(index.libraries ?? []), index.wheelhouse]', 'the builds are packed too'],
+  ]],
   ['tests/python-os-image.test.mjs', 'a wheel is read whatever its size beyond what is inflated: the ceiling counts the selected entries, and a header that disagrees is refused', 'packages/wasm-os/src/env.mjs', [
     ['    if (!select(name)) continue\n', '', 'the ceiling counts the selected entries'],
     ["    if (originalSize > budget) throw new Error(`ZIP_TOO_LARGE:${name}`)\n", '', 'more than the ceiling is refused as ZIP_TOO_LARGE'],
@@ -581,7 +605,7 @@ const sites = [
     ["!built.cpython.version.startsWith(manifest.python + '.')", 'false', 'a source build of another CPython is refused'],
     ["    version: built.cpython.version,", '    version: manifest.python,', 'the version is the CPython release built'],
   ]],
-  ['tests/python-device.test.mjs', 'the chronolog module opens the device once per call, writes one request and reads the whole answer', 'packages/wasm-os/src/cpython.mjs', [
+  ['tests/python-device.test.mjs', 'the chronolog module opens the device once per call, writes one request and reads the whole answer', 'packages/wasm-os/src/chronolog.py', [
     ["        raise ChronologError(reply['error'])", "        return reply['error']",
       'an answer {"error": code} raises ChronologError(code)'],
     ['            view = view[os.write(fd, view):]', '            os.write(fd, view); break',
@@ -713,10 +737,10 @@ const sites = [
 
 await verifyMutations({
   inputs: ['experiments/linux-reentry', 'packages/wasm-os/src', 'scripts/build-job-programs.mjs', 'scripts/build-python-image.mjs',
-    'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
+    'packages/wasm-apps/artifacts', 'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 252,
+  expected: 284,
 })

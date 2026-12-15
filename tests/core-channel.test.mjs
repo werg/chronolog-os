@@ -72,7 +72,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   const empty = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
   const replica = {
     ...core, cas: empty(), mirror: client,
-    app: { session: app.session, logId: app.logId, cas: empty(), sync: () => app.sync() },
+    app: { session: app.session, logId: app.logId, cas: empty(), caughtUp: () => app.caughtUp() },
   }
   await assert.rejects(resolveCoreLock(locks.web, {
     ...replica, cas: empty(), mirror: { fetchNode: async hash => ({ hash, bytes: new Uint8Array([0]) }) },

@@ -88,7 +88,7 @@ test('vm/<name> + chronolog/source: git commit, push, and clone run inside a der
     assert.equal(resolved.sha, pushedSha)
 
     // A trusting replica catches up with ZERO local execution and agrees on `source`!
-    await truster.sync()
+    await truster.caughtUp()
     assert.deepEqual(await truster.query('source', { kind: 'resolve', ref: 'main' }), { sha: pushedSha })
 
     // 2. Pushing without declaring `writes: ['source']` is refused cleanly inside the guest

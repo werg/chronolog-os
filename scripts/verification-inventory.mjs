@@ -21,11 +21,11 @@ export const groups = {
       'native-replay', 'native-snapshot-admission', 'nix-autoport', 'nix-autoport-install', 'optimistic-os', 'os-hardening', 'proc-schedule', 'slow-derivation', 'reproducible-wasi', 'sql-db', 'sudo-consensus',
       'python-libs', 'python-image', 'wasi-posix', 'wcc-posix',
       'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
-      'zk-processes', 'conflict-markers',
+      'zk-processes', 'conflict-markers', 'caught-up',
       'zk-shell',
       'zk-verifier',
       'shell-large-files', 'execd', 'vm-boot-image', 'jets-default', 'notebook-kernel', 'notebook-polish', 'notebook-a11y', 'chess-text', 'desktop-bridge-labels', 'foreground-jobs', 'job-build-isolation', 'python-os-image', 'manifest-limits', 'runaway-interrupt', 'os-upgrade', 'os-image-root', 'lazy-replicas', 'fork-diff', 'machine-timeline', 'machine-timeline-at',
-      'dlopen-jobs', 'exception-jobs', 'provenance', 'friendly-errors', 'stable-codes', 'cc-hints', 'pip-source-builds', 'pip-wheel-links', 'build-compile-budget', 'python-wheelhouse', 'libffi-wasi', 'build-claims', 'clang-image-fetch', 'posix-cloexec', 'operation-plan',
+      'dlopen-jobs', 'exception-jobs', 'eh-terminal-programs', 'provenance', 'friendly-errors', 'stable-codes', 'cc-hints', 'pip-source-builds', 'pip-wheel-links', 'build-compile-budget', 'python-wheelhouse', 'libffi-wasi', 'build-claims', 'clang-image-fetch', 'posix-cloexec', 'operation-plan',
     ),
   ],
   chaos: tests('vfs-crdt-chaos'),
@@ -44,7 +44,7 @@ export const groups = {
   // pip builds a C extension from its sdist in the OS: needs python.json built from the dynamic
   // interpreter and its wheelhouse, and clang.json (.github/workflows/reproducible-wasi.yml).
   'python-build': tests('python-sdist-build'),
-  python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device', 'python-pip', 'python-ipython-system', 'python-start-hydration'),
+  python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device', 'python-pip', 'python-ipython-system', 'python-start-hydration', 'python-pinned-builds'),
   'core-python': tests('core-oci', 'core-python'),
   specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],
 }

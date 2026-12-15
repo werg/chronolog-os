@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { casRef, putBlobDag, putWasiImage } from '@chronolog/peer-session/kernel'
+import { casRef, decodePackageNode, putBlobDag, putWasiImage, readWasiImage } from '@chronolog/peer-session/kernel'
 import { imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.mjs'
 import { clangImagePackages } from './clang-image.mjs'
 import { imageJobs } from './jobs.mjs'
@@ -37,6 +37,7 @@ import {
   osTopicConfig,
   osTopicState,
   osVfsPolicy,
+  prepareOsServiceBindingsFromBytes,
   runOnOs,
   upgradeOsServicesFromBytes,
   bindInstalledOs,
@@ -68,6 +69,7 @@ export {
   osTopicConfig,
   osTopicState,
   osVfsPolicy,
+  prepareOsServiceBindingsFromBytes,
   runOnOs,
   upgradeOsServicesFromBytes,
 }
@@ -198,7 +200,10 @@ const osSources = () => ({ osTopicSource: readFileSync(OS_TOPIC_PATH, 'utf8'), a
  * image, the shell, the OS descriptor with the default limits and the job builds. Returns the
  * root's fields and its `ref`. One root names the whole image: a host keeps one copy of it for all
  * its pages, and `createOs({ image: ref })` binds an OS from it on a device without the image.
- * `dir` is the image's directory (PREINSTALLED_DIR).
+ * `builds` lists the roots of the builds its packages pin (`tool.builds`: the Python image's
+ * one-shot builds): lazy references outside the root's closure, which a host must hold too (as
+ * whole roots of their own) for devices to fetch them. `dir` is the image's directory
+ * (PREINSTALLED_DIR).
  */
 export function osImageRoot(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
   return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'root-eh' : 'root'}:${dir}`, async () => {
@@ -206,8 +211,20 @@ export function osImageRoot(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
     const host = await installOsHostFromBytes(cas, { shellWasmBytes: new Uint8Array(readFileSync(SHELL_WASM_PATH)), ...osSources(),
       image, exceptions })
     const root = { image, shell: host.shell, descriptor: host.descriptor, jobs, exceptions: exceptions ?? null }
-    return { ...root, ref: await putOsImageRoot(cas, root) }
+    return { ...root, ref: await putOsImageRoot(cas, root), builds: await pinnedBuildRoots(cas, image) }
   })
+}
+
+/** The roots of the builds the packages of `image` (a `putWasiImage` ref) pin, sorted. */
+async function pinnedBuildRoots(cas, image) {
+  const roots = new Set()
+  for (const ref of new Set(Object.values(await readWasiImage(cas, image, 'public')))) {
+    const node = await cas.get(ref.slice('cas:sha256-'.length), 'public')
+    let pkg = null
+    try { pkg = node === null ? null : decodePackageNode(node.bytes) } catch { pkg = null }
+    for (const build of Object.values(pkg?.tool?.builds ?? {})) roots.add(build.slice('cas:sha256-'.length))
+  }
+  return [...roots].sort()
 }
 
 /**
@@ -251,6 +268,7 @@ export async function installOsHost(cas, { packages, shellWasmBytes = null, exce
  *
  * `alsoBind(config)` names topics (`bindTopic` parameters) to bind in the same authority fact as
  * the OS, given its binding's config: a process tree whose descriptors are `jobDescriptors(config)`.
+ * The callback may return a promise for the parameters.
  */
 export async function createOs(app, {
   name,
@@ -425,6 +443,15 @@ export function upgradeOsServices(app, { name = 'dev', accountsTopic = osTopic(n
 /** Bind the signed mail ledger and sudo vote using the installed reducer sources. */
 export function bindOsServices(app, { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
   return bindOsServicesFromBytes(app, { ...options, accountsTopic,
+    servicesSource: readFileSync(new URL('./os-services-topic.mjs', import.meta.url), 'utf8'),
+    accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
+    stagedTopicSource: readFileSync(new URL('./staged-topic.mjs', import.meta.url), 'utf8'),
+  })
+}
+
+/** Prepare mail and sudo bindings to provide through `createOs({ alsoBind })`. */
+export function prepareOsServiceBindings(app, { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
+  return prepareOsServiceBindingsFromBytes(app, { ...options, accountsTopic,
     servicesSource: readFileSync(new URL('./os-services-topic.mjs', import.meta.url), 'utf8'),
     accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
     stagedTopicSource: readFileSync(new URL('./staged-topic.mjs', import.meta.url), 'utf8'),

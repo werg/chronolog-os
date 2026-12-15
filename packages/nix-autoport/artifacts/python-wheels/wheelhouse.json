@@ -1,0 +1,273 @@
+{
+ "bytes": 61512058,
+ "compiler": "3.13.18",
+ "format": "chronolog-wheelhouse/v1",
+ "platform": "wasi_0_0_0_wasm32",
+ "python": "3.13",
+ "wheels": [
+  {
+   "bytecode": 17,
+   "bytes": 250404,
+   "file": "contourpy-1.3.3-cp313-cp313-wasi_0_0_0_wasm32.whl",
+   "metadataSha256": "c43cef86baef09cff9c77975e578fa8cca0c9454df40dc176938b499a63de54a",
+   "name": "contourpy",
+   "requires": [
+    "numpy>=1.25"
+   ],
+   "requiresPython": ">=3.11",
+   "sha256": "22aeefc20256a123eaa5bf17af76065c962329b5d99c406fc96f44275b1cd3db",
+   "tags": [
+    "cp313-cp313-wasi_0_0_0_wasm32"
+   ],
+   "version": "1.3.3"
+  },
+  {
+   "bytecode": 1,
+   "bytes": 17946,
+   "file": "cycler-0.12.1-py3-none-any.whl",
+   "metadataSha256": "1777443d3b926b9051cf511ff6fabd52d9468374e442c455282b5c83c53a12c6",
+   "name": "cycler",
+   "requires": [],
+   "requiresPython": ">=3.8",
+   "sha256": "9ff3bc0cf93c782024d938846180b11604fa66e913bcf2386be7adf07439e77c",
+   "tags": [
+    "py3-none-any"
+   ],
+   "version": "0.12.1"
+  },
+  {
+   "bytecode": 337,
+   "bytes": 3343798,
+   "file": "fonttools-4.63.0-py3-none-any.whl",
+   "metadataSha256": "878374d811bfa83c045c55eabbcaa09e646f426fd4777b5e7f716e4e2198fbc1",
+   "name": "fonttools",
+   "requires": [],
+   "requiresPython": ">=3.10",
+   "sha256": "960f1bef157ac578931f60ea0d859ec1f7645ae35fdcddfd243a07cfbaab54fc",
+   "tags": [
+    "py3-none-any"
+   ],
+   "version": "4.63.0"
+  },
+  {
+   "bytecode": 2,
+   "bytes": 45445,
+   "file": "kiwisolver-1.5.0-cp313-cp313-wasi_0_0_0_wasm32.whl",
+   "metadataSha256": "bb843307a98b7bd2a7055f831cbfa2fe7c864716dea9d04c7a5c03e51f648b79",
+   "name": "kiwisolver",
+   "requires": [],
+   "requiresPython": ">=3.10",
+   "sha256": "6a6a83ef62c5124487e45c8736668492f84f18f6f26252e7f37a1061e66416dc",
+   "tags": [
+    "cp313-cp313-wasi_0_0_0_wasm32"
+   ],
+   "version": "1.5.0"
+  },
+  {
+   "bytecode": 180,
+   "bytes": 11397377,
+   "file": "matplotlib-3.11.2-cp313-cp313-wasi_0_0_0_wasm32.whl",
+   "metadataSha256": "ff762e3dfe40aecf214974ab1d57f52cb11b4c9c09a9dfd33832bd66bae4ecc6",
+   "name": "matplotlib",
+   "requires": [
+    "contourpy>=1.0.1",
+    "cycler>=0.10",
+    "fonttools>=4.28.2",
+    "kiwisolver>=1.3.1",
+    "numpy>=1.25",
+    "packaging>=20.0",
+    "pillow>=9",
+    "pyparsing>=3",
+    "python-dateutil>=2.7"
+   ],
+   "requiresPython": ">=3.11",
+   "sha256": "36589b43a37f28fb47bd3d3f2474f18f1074716121342c1c38fb84657de8cb15",
+   "tags": [
+    "cp313-cp313-wasi_0_0_0_wasm32"
+   ],
+   "version": "3.11.2"
+  },
+  {
+   "bytecode": 174,
+   "bytes": 6316868,
+   "file": "numpy-2.5.4-cp313-cp313-wasi_0_0_0_wasm32.whl",
+   "metadataSha256": "11e96926c51f4239a04e8148553a0d75d0dd842a4844ff3b5e71d35c10c22f0c",
+   "name": "numpy",
+   "requires": [
+    "scipy-openblas32"
+   ],
+   "requiresPython": ">=3.12",
+   "sha256": "4a1e5b622cd83a023cbf40ed8f19d9eeb5b479a88576b22f5970bcf80ab8c936",
+   "tags": [
+    "cp313-cp313-wasi_0_0_0_wasm32"
+   ],
+   "version": "2.5.4"
+  },
+  {
+   "bytecode": 22,
+   "bytes": 340521,
+   "file": "packaging-26.3-py3-none-any.whl",
+   "metadataSha256": "70fdb89fc4d4a9a043bf7372b8972bcc883fddff34ab55e9cf80d73875384763",
+   "name": "packaging",
+   "requires": [],
+   "requiresPython": ">=3.9",
+   "sha256": "92dbfbf808b40e1ce6799d890d421bdee0d3427abeaba05c96b962fe67a1d613",
+   "tags": [
+    "py3-none-any"
+   ],
+   "version": "26.3"
+  },
+  {
+   "bytecode": 299,
+   "bytes": 11483351,
+   "file": "pandas-3.0.4-cp313-cp313-wasi_0_0_0_wasm32.whl",
+   "metadataSha256": "7aff2721b12b4360efaca7a4be4eaa25bc22019cea8abfd7dff9c74dd080149b",
+   "name": "pandas",
+   "requires": [
+    "numpy>=1.26.0; python_version < \"3.14\"",
+    "python-dateutil>=2.8.2"
+   ],
+   "requiresPython": ">=3.11",
+   "sha256": "5d7df8ac2a1f13d79f975fb8aa1b262dad45cd3f458982a933f7558e9ddd473f",
+   "tags": [
+    "cp313-cp313-wasi_0_0_0_wasm32"
+   ],
+   "version": "3.0.4"
+  },
+  {
+   "bytecode": 97,
+   "bytes": 1147311,
+   "file": "pillow-13.0.0-cp313-cp313-wasi_0_0_0_wasm32.whl",
+   "metadataSha256": "dba7fdfe24e302f46bae562f55d66cc367c0618abae9894a1ebec93dc8f0e511",
+   "name": "pillow",
+   "requires": [],
+   "requiresPython": ">=3.11",
+   "sha256": "c4ae5f446c74b742c9ce84b420c1975f4d23ad2f261b01f0bcb9c8305829033f",
+   "tags": [
+    "cp313-cp313-wasi_0_0_0_wasm32"
+   ],
+   "version": "13.0.0"
+  },
+  {
+   "bytecode": 17,
+   "bytes": 340786,
+   "file": "pyparsing-3.3.2-py3-none-any.whl",
+   "metadataSha256": "3311a8b949d70f71a2b9788a9327f11d9d5a6a8012d6c046ca254ad2de877f45",
+   "name": "pyparsing",
+   "requires": [],
+   "requiresPython": ">=3.9",
+   "sha256": "509fb886887b25cb765fc11a9241523afa34342e25c3ea90d2727a28c586ed99",
+   "tags": [
+    "py3-none-any"
+   ],
+   "version": "3.3.2"
+  },
+  {
+   "bytecode": 18,
+   "bytes": 365784,
+   "file": "python_dateutil-2.9.0.post0-py2.py3-none-any.whl",
+   "metadataSha256": "a461c53a71beba01525f93b8d839e132364fc52d635eb265ab4a9b61565f2b5c",
+   "name": "python-dateutil",
+   "requires": [
+    "six>=1.5"
+   ],
+   "requiresPython": "!=3.0.*,!=3.1.*,!=3.2.*,>=2.7",
+   "sha256": "67e362d764e710e9ae99d39ea524f6b2c835a3e39c0b4973ce0339922b51a7ef",
+   "tags": [
+    "py2-none-any",
+    "py3-none-any"
+   ],
+   "version": "2.9.0.post0"
+  },
+  {
+   "bytecode": 603,
+   "bytes": 21567586,
+   "file": "scipy-1.18.1-cp313-cp313-wasi_0_0_0_wasm32.whl",
+   "metadataSha256": "aabe264af1b9d0ff86c2b5f1b904fe58e2a8a2a09aae733a993d94d50709bf64",
+   "name": "scipy",
+   "requires": [
+    "scipy-openblas32",
+    "numpy<2.8,>=2.0.0"
+   ],
+   "requiresPython": ">=3.12",
+   "sha256": "47b90245b3d48f1bf41db7a592e88a1e9d17bb332926a56bf78cadd55c8753ab",
+   "tags": [
+    "cp313-cp313-wasi_0_0_0_wasm32"
+   ],
+   "version": "1.18.1"
+  },
+  {
+   "bytecode": 1,
+   "bytes": 2178675,
+   "file": "scipy_openblas32-0.3.33-cp313-cp313-wasi_0_0_0_wasm32.whl",
+   "metadataSha256": "33b26e8428d06142eea4d07a8344ed13544d8b1d56264f823af1e8ed9773fb9a",
+   "name": "scipy-openblas32",
+   "requires": [],
+   "sha256": "a9fabbf4c5b59b987227610056852f35e98771a61688f45bdda25e5da20e84e7",
+   "tags": [
+    "cp313-cp313-wasi_0_0_0_wasm32"
+   ],
+   "version": "0.3.33"
+  },
+  {
+   "bytecode": 217,
+   "bytes": 2239839,
+   "file": "setuptools-83.0.0-py3-none-any.whl",
+   "metadataSha256": "26e45e90de763c6938d93d1df2ecd6782a0f1514d41cbd22ebef4e0ab6475771",
+   "name": "setuptools",
+   "requires": [],
+   "requiresPython": ">=3.10",
+   "sha256": "4879c1162bd2d58109bf8ba549f7f95f14659a9c0fdef05ef0a8b8eb883362a1",
+   "tags": [
+    "py3-none-any"
+   ],
+   "version": "83.0.0"
+  },
+  {
+   "bytecode": 1,
+   "bytes": 29282,
+   "file": "six-1.17.0-py2.py3-none-any.whl",
+   "metadataSha256": "ac67d2c2d38c83f38e4928241fc1d4ffd7a139b8a87dcdfefa43178af4f2c0f5",
+   "name": "six",
+   "requires": [],
+   "requiresPython": ">=2.7, !=3.0.*, !=3.1.*, !=3.2.*",
+   "sha256": "6e0584584e84a9ee0fb68e7f6a803935fedae269075a91e997bf799681e4136f",
+   "tags": [
+    "py2-none-any",
+    "py3-none-any"
+   ],
+   "version": "1.17.0"
+  },
+  {
+   "bytecode": 22,
+   "bytes": 355654,
+   "file": "tzdata-2026.5-py2.py3-none-any.whl",
+   "metadataSha256": "e0780e8b6dc8882ce87e871a9d4589d59cb05a0c2d64f58b1ba62cde1ee91f6a",
+   "name": "tzdata",
+   "requires": [],
+   "requiresPython": ">=2",
+   "sha256": "9e471a485990279ed6048fbc394f27c13fa9cbccc834f4117feac3dbc7f1fe7a",
+   "tags": [
+    "py2-none-any",
+    "py3-none-any"
+   ],
+   "version": "2026.5"
+  },
+  {
+   "bytecode": 15,
+   "bytes": 91431,
+   "file": "wheel-0.47.0-py3-none-any.whl",
+   "metadataSha256": "d6e8cbbfa21513ed46be4027e61784b131b12c5cafacbde6913ce5ad01767643",
+   "name": "wheel",
+   "requires": [
+    "packaging>=24.0"
+   ],
+   "requiresPython": ">=3.9",
+   "sha256": "bc54822490215ea6685002808d19944ec4ea879d05a52d9223fa545fe8511f9a",
+   "tags": [
+    "py3-none-any"
+   ],
+   "version": "0.47.0"
+  }
+ ]
+}

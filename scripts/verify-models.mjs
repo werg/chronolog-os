@@ -44,7 +44,8 @@ const models = {
     ],
   },
   SignedOsServices: {
-    states: 160,
+    // Three voter policies and four author kinds, including signed-in guests.
+    states: 462,
     mutations: [
       ['SameSignedFact', 'phase = "staged" /\\ source = "sameFact"', 'phase = "staged"'],
       ['WritersNotAnyone', '(action # "signalWriters" \\/ ~IsGuest(author))', 'TRUE'],

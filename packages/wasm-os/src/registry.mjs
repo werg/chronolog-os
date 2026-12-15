@@ -115,7 +115,7 @@ export async function publishRegistryPackage(app, {
     content: drvRef !== null ? [pkgHash, parseCasRef(drvRef)] : [pkgHash],
   })
   await pendingClaim(app, op, { topic, name, version, onPending })
-  await app.sync()
+  await app.caughtUp()
   const done = await settled(op, settleTimeoutMs, `REGISTRY_PUBLISH_NOT_SETTLED:${name}@${version}`)
   if (done.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${done.rejectionCode ?? 'refused'}`)
   const resolved = await localRelease(app, { topic, name, version })
@@ -201,7 +201,7 @@ export async function publishLockedStarter(app, { lock, name, topic = 'packages'
   const { ref, version, description } = rebuilt.packages[name]
   if (ref !== item.ref || version !== item.version) throw new Error('REGISTRY_STARTER_MISMATCH:' + name)
   const domain = app.session.domainOfTopic(topic)
-  await app.sync()
+  await app.caughtUp()
   // An existing release, settled or still provisional (an earlier run's own publish), is checked
   // rather than claimed twice; a new claim shows as pending at once and waits for settlement
   const existing = await localRelease(app, { topic, name, version })
@@ -217,7 +217,7 @@ export async function publishLockedStarter(app, { lock, name, topic = 'packages'
 
 /** Full-text search a `chronolog/registry` channel via SQLite FTS5. */
 export async function searchRegistry(registryApp, { topic = 'packages', query = '', limit = 25 } = {}) {
-  if (typeof registryApp.sync === 'function') await registryApp.sync()
+  await registryApp.caughtUp()
   return registryApp.query(topic, { query: 'search', arguments: { q: query, limit } })
 }
 
@@ -236,7 +236,7 @@ export async function installFromRegistry(targetApp, {
   verifyPublisher = null,
   trust = null,
 } = {}) {
-  if (typeof registryApp.sync === 'function') await registryApp.sync()
+  await registryApp.caughtUp()
   const entry = await registryApp.query(registryTopic, {
     query: 'resolve',
     arguments: {
@@ -302,7 +302,7 @@ export async function attestBuild(registryApp, { identity, outputRef, drvRef, ru
  * a passed vote lets the requester run it once as root (see os-topic.mjs).
  */
 export async function rootInstallRequest(targetApp, { registryApp, registryTopic = 'packages', pkgName, version = null, targetPkgName = null }) {
-  if (typeof registryApp.sync === 'function') await registryApp.sync()
+  await registryApp.caughtUp()
   const entry = await registryApp.query(registryTopic, { query: 'resolve', arguments: { name: pkgName, ...(version !== null ? { version } : {}) } })
   if (!entry) throw new Error(`REGISTRY_PACKAGE_NOT_FOUND:${pkgName}`)
   if (releaseRevoked(entry)) throw new Error(`REGISTRY_PACKAGE_REVOKED:${pkgName}@${entry.version}`)

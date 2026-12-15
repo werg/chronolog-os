@@ -75,7 +75,14 @@ else:
     _mswindows = True
 
 # some platforms do not support subprocesses
-_can_fork_exec = sys.platform not in {"emscripten", "wasi", "ios", "tvos", "watchos"}
+_can_fork_exec = sys.platform not in {"emscripten", "ios", "tvos", "watchos"}
+
+# On WASI, _posixsubprocess starts children with posix_spawn(), and the
+# runtime (Chronolog's wasi-proc-v3) runs a child to completion inside the
+# spawn. A child with a stdin pipe therefore starts when its input is
+# complete: when stdin is closed, or at wait(). Until then pid is None and
+# poll() returns None. Its input waits in the pipe, which holds 4 MiB.
+_CHILD_RUNS_IN_SPAWN = sys.platform == "wasi"
 
 if _mswindows:
     import _winapi
@@ -754,6 +761,32 @@ def _use_posix_spawn():
 # guarantee the given libc/syscall API will be used.
 _USE_POSIX_SPAWN = _use_posix_spawn()
 _USE_VFORK = True
+
+
+if _CHILD_RUNS_IN_SPAWN:
+    class _ChildInputIO(io.FileIO):
+        """The stdin pipe of a child that starts when the pipe is closed."""
+
+        def __init__(self, fd, popen):
+            super().__init__(fd, 'wb')
+            self._popen = popen
+
+        def close(self):
+            if self.closed:
+                return
+            try:
+                super().close()
+            finally:
+                popen, self._popen = self._popen, None
+                if popen is not None:
+                    popen._start_deferred()
+
+    # Default actions that do not end a process (no job control).
+    _SIGNALS_IGNORED_BY_DEFAULT = frozenset(
+        getattr(signal, name) for name in (
+            'SIGCHLD', 'SIGURG', 'SIGWINCH', 'SIGCONT',
+            'SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU')
+        if hasattr(signal, name))
 _HAVE_POSIX_SPAWN_CLOSEFROM = hasattr(os, 'POSIX_SPAWN_CLOSEFROM')
 
 
@@ -814,6 +847,9 @@ class Popen:
         stdin, stdout, stderr, pid, returncode
     """
     _child_created = False  # Set here since __del__ checks it
+    # _execute_child() arguments of a child waiting for its stdin to close,
+    # then False once it starts (_CHILD_RUNS_IN_SPAWN).
+    _deferred = None
 
     def __init__(self, args, bufsize=-1, executable=None,
                  stdin=None, stdout=None, stderr=None,
@@ -1020,7 +1056,17 @@ class Popen:
                 errread = msvcrt.open_osfhandle(errread.Detach(), 0)
 
         try:
-            if p2cwrite != -1:
+            if p2cwrite != -1 and _CHILD_RUNS_IN_SPAWN:
+                self.stdin = _ChildInputIO(p2cwrite, self)
+                if bufsize != 0:
+                    self.stdin = io.BufferedWriter(
+                        self.stdin,
+                        bufsize if bufsize > 1 else io.DEFAULT_BUFFER_SIZE)
+                if self.text_mode:
+                    self.stdin = io.TextIOWrapper(self.stdin, write_through=True,
+                            line_buffering=line_buffering,
+                            encoding=encoding, errors=errors)
+            elif p2cwrite != -1:
                 self.stdin = io.open(p2cwrite, 'wb', bufsize)
                 if self.text_mode:
                     self.stdin = io.TextIOWrapper(self.stdin, write_through=True,
@@ -1857,6 +1903,18 @@ class Popen:
             if executable is None:
                 executable = args[0]
 
+            if _CHILD_RUNS_IN_SPAWN and p2cwrite != -1 and self._deferred is None:
+                self._deferred = (args, executable, preexec_fn, close_fds,
+                                  pass_fds, cwd, env,
+                                  startupinfo, creationflags, shell,
+                                  p2cread, p2cwrite,
+                                  c2pread, c2pwrite,
+                                  errread, errwrite,
+                                  restore_signals,
+                                  gid, gids, uid, umask,
+                                  start_new_session, process_group)
+                return
+
             sys.audit("subprocess.Popen", executable, args, cwd, env)
 
             if (_USE_POSIX_SPAWN
@@ -1923,7 +1981,8 @@ class Popen:
                             args, executable_list,
                             close_fds, tuple(sorted(map(int, fds_to_keep))),
                             cwd, env_list,
-                            p2cread, p2cwrite, c2pread, c2pwrite,
+                            p2cread, -1 if self._deferred is False else p2cwrite,
+                            c2pread, c2pwrite,
                             errread, errwrite,
                             errpipe_read, errpipe_write,
                             restore_signals, start_new_session,
@@ -2012,6 +2071,8 @@ class Popen:
             outside of the local scope (nor can any methods it calls).
 
             """
+            if self._deferred:
+                return None  # Still waiting for its input.
             if self.returncode is None:
                 if not self._waitpid_lock.acquire(False):
                     # Something else is busy calling waitpid.  Don't allow two
@@ -2051,8 +2112,26 @@ class Popen:
             return (pid, sts)
 
 
+        def _start_deferred(self):
+            """Start a child that was waiting for its stdin to close."""
+            deferred, self._deferred = self._deferred, False
+            if not deferred:
+                return
+            try:
+                self._execute_child(*deferred)
+            except:
+                if not self._closed_child_pipe_fds:
+                    self._close_pipe_fds(*deferred[10:16])
+                raise
+
         def _wait(self, timeout):
             """Internal implementation of wait() on POSIX."""
+            if self._deferred:
+                # Its input is complete once nothing else can be written.
+                try:
+                    self.stdin.close()
+                finally:
+                    self._start_deferred()
             if self.returncode is not None:
                 return self.returncode
 
@@ -2234,6 +2313,14 @@ class Popen:
             # using Popen methods: returncode is still None is this case.
             # Calling Popen.poll() will set returncode to a default value,
             # since waitpid() fails with ProcessLookupError.
+            if self._deferred:
+                # The child has not started: it is waiting for its input.
+                if sig in _SIGNALS_IGNORED_BY_DEFAULT:
+                    return
+                deferred, self._deferred = self._deferred, False
+                self._close_pipe_fds(*deferred[10:16])
+                self.returncode = -sig
+                return
             self.poll()
             if self.returncode is not None:
                 # Skip signalling a process that we know has already died.
