@@ -8,7 +8,10 @@
 // - scipy factors with LU, solves a linear program with HiGHS (one worker) and takes an FFT;
 // - matplotlib draws a line plot with Agg and writes a PNG, which Pillow reads back;
 // - pip installs numpy and pandas from /pkg/wheels into a venv (the user site, PYTHONUSERBASE),
-//   and the same process imports them from there.
+//   and the same process imports them from there;
+// - pip installs six from /pkg/wheels into the shared venv on the drive: a one-shot run cannot link
+//   the image's unpacked wheel there (only a process can), so pip writes the files, and they are
+//   the run's drive writes.
 // The wheels for the first four are unpacked here into a site-packages mounted at /pkg/sci/lib;
 // pip unpacks them itself in the last. A second, warm run of the numpy process gives the same
 // output, stdout, drive writes and usage as the first.
@@ -24,7 +27,7 @@ import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { librariesPth, PYTHON_LIBRARIES_PTH } from '../packages/wasm-os/src/cpython.mjs'
-import { PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
+import { PYTHON_EXECUTABLE, PYTHON_FUEL, PYTHON_USER_BASE, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
 import { imageSlot, readWheelhouse } from '../scripts/build-python-image.mjs'
@@ -238,4 +241,21 @@ print('pyc', len(glob.glob(${JSON.stringify(VENV_SITE)} + '/**/*.pyc', recursive
   assert.ok(out.stdout.includes(`openblas ${VENV_SITE}/scipy_openblas32/_openblas.cpython-313-wasm32-wasi.so\n`), ran(out, 'pip'))
   assert.match(out.stdout, /^sums \{'a': 4, 'b': 2\}$/mu)
   assert.match(out.stdout, /^dot 2016\.0$/mu)
+})
+
+test('nearest refusal for linking: a one-shot run cannot link an image wheel onto the drive, so pip writes it there', { timeout }, async () => {
+  const site = `${PYTHON_USER_BASE}/lib/python3.13/site-packages`
+  const out = await python(`import os, chronolog_pip as pip
+print('mounted', os.path.isdir('/pkg/wheel-files/six-1.17.0-py2.py3-none-any.whl'))
+print('install', pip.main(['install', 'six']))
+import six
+print('six', six.__file__)
+`, {}, { maxFuel: PIP_FUEL })
+  assert.equal(out.exitCode, 0, ran(out, 'pip'))
+  assert.match(out.stdout, /^mounted True$/mu, 'the image has the wheel unpacked, so pip asks to link it')
+  assert.match(out.stdout, /^Successfully installed six-1\.17\.0$/mu, ran(out, 'pip'))
+  assert.doesNotMatch(out.stdout, /Linking/u, 'a one-shot run cannot link: pip wrote the files')
+  assert.match(out.stdout, /^install 0$/mu)
+  assert.ok(out.stdout.includes(`six ${site}/six.py\n`), ran(out, 'pip'))
+  assert.match(JSON.stringify(out.commands ?? []), /\/\.venv\/lib\/python3\.13\/site-packages/u, 'the files are the run\'s drive writes')
 })
