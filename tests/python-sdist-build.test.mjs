@@ -17,6 +17,7 @@
 // - the Chronolog pin with demo-flagship eb5a0549 and abe05d85 (jobs of an interpreter with
 //   exceptions, dlopen in resident processes) and the job builder ported to it.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -75,9 +76,13 @@ test('pip builds mmh3 from its sdist in the OS with the image\'s cc; the next Py
   const [, wheelSha] = BUILT.exec(built.stdout) ?? assert.fail(built.stdout)
   assert.match(built.stdout, /^Successfully installed mmh3-5\.3\.2\r?$/mu)
   const so = await g.app.query('vfs', { query: 'readRange', arguments: { path: `${SITE.replace(/^\/mnt/u, '')}/${SO}`, encoding: 'base64' } })
-  assert.ok(so?.base64, 'the side module is in the user site on the shared drive')
-
-  const imported = await g.run(['python', '-c', "import mmh3; print(mmh3.hash(b'foo'), mmh3.hash('foo', 42), mmh3.__file__)"], 'py-1')
+  assert.ok(so?.size > 8, 'the side module is in the user site on the shared drive')
+  // Reference-backed files carry no inline base64. Read the actual bytes in a fresh guest.
+  const imported = await g.run(['python', '-c', [
+    'import mmh3',
+    'assert open(mmh3.__file__, "rb").read(8).hex() == "0061736d01000000"',
+    "print(mmh3.hash(b'foo'), mmh3.hash('foo', 42), mmh3.__file__)",
+  ].join('\n')], 'py-1')
   assert.equal(imported.exitCode, 0, imported.stdout + imported.stderr)
   assert.match(imported.stdout, new RegExp(`^-156908512 -1322301282 ${SITE.replace(/\./gu, '\\.')}/${SO.replace(/\./gu, '\\.')}\\r?$`, 'mu'), 'mmh3\'s documented values')
 
@@ -99,11 +104,22 @@ test('pip builds mmh3 from its sdist in the OS with the image\'s cc; the next Py
 
 test('nearest refusal: a project whose C does not compile fails with Clang\'s diagnostic and cc\'s hint, and installs nothing', { timeout: 1_800_000 }, async t => {
   const g = await buildOs(t)
-  await g.writeFile('/broken/pyproject.toml', '[build-system]\nrequires = ["setuptools>=74.1"]\nbuild-backend = "setuptools.build_meta"\n\n' +
-    '[project]\nname = "broken"\nversion = "1.0"\n\n[tool.setuptools]\next-modules = [{name = "broken", sources = ["broken.c"]}]\n')
-  await g.writeFile('/broken/broken.c', '#include <Python.h>\nstatic struct PyModuleDef m = {PyModuleDef_HEAD_INIT, "broken"};\n' +
-    'PyMODINIT_FUNC PyInit_broken(void) { greet(); return PyModule_Create(&m); }\n')
-  const failed = await g.run(['pip', 'install', '--no-index', '--find-links', '/pkg/wheels', '/mnt/broken'], 'pip-broken')
+  const project = '[build-system]\nrequires = ["setuptools>=74.1"]\nbuild-backend = "setuptools.build_meta"\n\n' +
+    '[project]\nname = "broken"\nversion = "1.0"\n\n[tool.setuptools]\next-modules = [{name = "broken", sources = ["broken.c"]}]\n'
+  const source = '#include <Python.h>\nstatic struct PyModuleDef m = {PyModuleDef_HEAD_INIT, "broken"};\n' +
+    'PyMODINIT_FUNC PyInit_broken(void) { greet(); return PyModule_Create(&m); }\n'
+  // Exercise the same sdist path as mmh3. Building a directory in place would
+  // require changing timestamps on the shared drive, which it refuses.
+  const archive = execFileSync('python3', ['-c', `
+import io, sys, zipfile
+out = io.BytesIO()
+with zipfile.ZipFile(out, 'w') as archive:
+    for name, text in zip(('pyproject.toml', 'broken.c'), sys.argv[1:]):
+        archive.writestr(zipfile.ZipInfo('broken-1.0/' + name), text)
+sys.stdout.buffer.write(out.getvalue())
+`, project, source])
+  await g.put('/src/broken-1.0.zip', archive)
+  const failed = await g.run(['pip', 'install', '--no-index', '--find-links', '/pkg/wheels', '/mnt/src/broken-1.0.zip'], 'pip-broken')
   assert.equal(failed.exitCode, 1)
   const output = failed.stdout + failed.stderr
   assert.match(output, /broken\.c:3:\d+: error: call to undeclared function 'greet'/u, 'Clang\'s diagnostic, as pip shows the backend\'s output')
