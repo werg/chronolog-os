@@ -92,6 +92,8 @@ pub fn persistent_cache_hits() -> napi::Result<u32> {
 enum ImportNs {
     Wasi,
     ChronologProc,
+    /// The OS host's POSIX extensions (posix_spawn, waitpid, pipe, ...): the rebuilt shell imports them.
+    WasiExt,
 }
 
 impl ImportNs {
@@ -99,6 +101,7 @@ impl ImportNs {
         match self {
             Self::Wasi => "wasi_snapshot_preview1",
             Self::ChronologProc => "chronolog_proc",
+            Self::WasiExt => "wasi_ext",
         }
     }
 }
@@ -230,6 +233,7 @@ fn compile_for_engine(
         let ns = match import.module() {
             "wasi_snapshot_preview1" => ImportNs::Wasi,
             "chronolog_proc" => ImportNs::ChronologProc,
+            "wasi_ext" => ImportNs::WasiExt,
             _ => return Err(Error::msg("unknown import module")),
         };
         let name = import.name().to_owned();
@@ -513,11 +517,13 @@ fn resolve_handlers(
     };
     let wasi_ns = get_ns(ImportNs::Wasi.as_str());
     let proc_ns = get_ns(ImportNs::ChronologProc.as_str());
+    let ext_ns = get_ns(ImportNs::WasiExt.as_str());
     let mut handlers = Vec::with_capacity(specs.len());
     for (ns, name) in specs {
         let ns_obj = match ns {
             ImportNs::Wasi => &wasi_ns,
             ImportNs::ChronologProc => &proc_ns,
+            ImportNs::WasiExt => &ext_ns,
         };
         let handler = match ns_obj {
             Some(obj) if obj.has_own_property(name).unwrap_or(false) => obj
