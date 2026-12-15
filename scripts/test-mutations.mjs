@@ -483,9 +483,11 @@ const sites = [
   ['tests/build-compile-budget.test.mjs', 'a job program build refuses a command over the compile budget and names it', 'scripts/build-job-programs.mjs', [
     ['  if (cost !== null) {\n    throw new Error(`${code}', '  if (false) {\n    throw new Error(`${code}', 'the build refuses a function over the compile budget'],
   ]],
-  ['tests/build-compile-budget.test.mjs', 'the Python image refuses an interpreter, a slot module or a wheel module over the budget', 'scripts/build-python-image.mjs', [
-    ["      if (path.endsWith('.so')) assertCompileBudget(data,", "      if (false) assertCompileBudget(data,", 'every side module inside a wheel'],
-    ["    if (path.endsWith('.wasm') || path.endsWith('.so')) assertCompileBudget(bytes,", "    if (path.endsWith('.wasm')) assertCompileBudget(bytes,", "the slot's side modules too"],
+  ['tests/build-compile-budget.test.mjs', 'the Python image refuses an interpreter, a slot module or a wheel module whose build is over the budget', 'scripts/build-python-image.mjs', [
+    ["  for (const { source, build } of builds) assertCompileBudget(build,", "  for (const { source, build } of builds) if (source.includes('!')) assertCompileBudget(build,", 'the interpreter as a run compiles it'],
+    ["      for (const path of Object.keys(modules).sort()) sources.push(", "      for (const path of []) sources.push(", 'every side module inside a wheel'],
+    ["    for (const path of Object.keys(slot.files).sort()) if (path.endsWith('.so')) sources.push(", "    for (const path of Object.keys(slot.files).sort()) if (false) sources.push(", "the slot's side modules too"],
+    ['    return { source, lowering, sourceSha256, build: made.get(id) }', '    return { source, lowering, sourceSha256, build: bytes }', 'the interpreter as a run compiles it'],
   ]],
   ['tests/friendly-errors.test.mjs', 'the innermost known code explains a nested failure, and the whole text stays in details', 'packages/wasm-os/src/friendly-errors.mjs', [
     ["  for (const key of ['rejectionCode', 'rejection', 'code', 'reason', 'error']) {", "  for (const key of ['rejectionCode', 'code', 'reason', 'error']) {", "a module refusal's recorded rejection"],
@@ -716,5 +718,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 250,
+  expected: 252,
 })

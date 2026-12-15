@@ -23,11 +23,12 @@
 // module must be within Chronolog's compile budget (PYTHON_IMAGE_TOO_COMPLEX otherwise). Bytecode is compiled by the builder's python3.13 (named in the
 // index), with hash-based .pyc files, so a rebuild gives the same bytes.
 import { createHash } from 'node:crypto'
+import { wasiProcV3Build } from '@chronolog/materializer'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { exportNamedFunction, librariesPth, PYTHON_DRIVERS, PYTHON_LIBRARIES_PTH, stripCustomSections } from '../packages/wasm-os/src/cpython.mjs'
-import { PYTHON_IMAGE_LIBS } from '../packages/wasm-os/src/jobs.mjs'
+import { PYTHON_IMAGE_LIBS, PYTHON_LIMITS } from '../packages/wasm-os/src/jobs.mjs'
 import { PYTHON_IMAGE_FORMAT } from '../packages/wasm-os/src/preinstalled.mjs'
 import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
 import { assertCompileBudget } from './build-job-programs.mjs'
@@ -138,28 +139,55 @@ export function readWheelhouse(dir) {
 }
 
 /**
- * Refuse an image whose interpreter or any extension module (in the slot or in a wheel) has a
- * function over Chronolog's compile budget: every run that loads it would be refused
- * (`wasi:module_too_complex`), so the build fails first and names the file.
+ * The interpreter and each extension module a run of it can load (a dynamic interpreter's side
+ * modules, in the slot and in the wheels; a static one loads none), each with its lowering
+ * (`main`, `static`, `side`, or `none` for an interpreter without exceptions) and the one-shot
+ * build a run with `maxMemoryBytes` compiles of it: `source` is `<dir>/<path>`, or
+ * `<wheel dir>/<wheel>!<path in it>`. A module that appears twice (by digest and lowering) is built
+ * once.
  */
-export function auditCompileBudget(slot, house) {
-  for (const [path, bytes] of Object.entries(slot.files)) {
-    if (path.endsWith('.wasm') || path.endsWith('.so')) assertCompileBudget(bytes, 'PYTHON_IMAGE_TOO_COMPLEX', path)
-  }
-  for (const [file, bytes] of Object.entries(house?.files ?? {})) {
-    if (!file.endsWith('.whl')) continue
-    // Only the extension modules are inflated: a wheel's Python and data need not fit in memory too.
-    for (const [path, data] of Object.entries(extractZipEntries(bytes, { select: path => path.endsWith('.so') }))) {
-      assertCompileBudget(data, 'PYTHON_IMAGE_TOO_COMPLEX', `${file}/${path}`)
+export function pythonModuleBuilds(slot, house, { maxMemoryBytes = PYTHON_LIMITS.maxMemoryBytes } = {}) {
+  const sources = [[`${PYTHON_DIR}/bin/python3.wasm`, slot.files['bin/python3.wasm'],
+    slot.linking === 'dynamic' ? 'main' : slot.exceptions === 'wasm-eh-v1' ? 'static' : 'none']]
+  if (slot.linking === 'dynamic') {
+    for (const path of Object.keys(slot.files).sort()) if (path.endsWith('.so')) sources.push([`${PYTHON_DIR}/${path}`, slot.files[path], 'side'])
+    for (const file of Object.keys(house?.files ?? {}).sort()) {
+      if (!file.endsWith('.whl')) continue
+      // Only the extension modules are inflated: a wheel's Python and data need not fit in memory too.
+      const modules = extractZipEntries(house.files[file], { select: path => path.endsWith('.so') })
+      for (const path of Object.keys(modules).sort()) sources.push([`${WHEELS_DIR}/${file}!${path}`, modules[path], 'side'])
     }
   }
+  const made = new Map()
+  return sources.map(([source, bytes, lowering]) => {
+    const sourceSha256 = sha256(bytes)
+    const id = `${lowering}:${sourceSha256}`
+    if (!made.has(id)) {
+      try {
+        made.set(id, wasiProcV3Build(bytes, { maxMemoryBytes, lowering }))
+      } catch (error) {
+        throw new Error(`PYTHON_IMAGE_MODULE_REJECTED:${source}:${error.message}`, { cause: error })
+      }
+    }
+    return { source, lowering, sourceSha256, build: made.get(id) }
+  })
+}
+
+/**
+ * Refuse an image whose interpreter or any extension module a run can load has a function over
+ * Chronolog's compile budget in what a run compiles (its one-shot build: lowered and metered, which
+ * may have twice the blocks of the module): every run that loads it would be refused
+ * (`wasi:module_too_complex`), so the build fails first and names the module.
+ */
+export function auditCompileBudget(builds) {
+  for (const { source, build } of builds) assertCompileBudget(build, 'PYTHON_IMAGE_TOO_COMPLEX', source)
 }
 
 export async function buildPythonImage({ from, libraryNames = PYTHON_IMAGE_LIBS, wheelhouse = null } = {}) {
   const slot = imageSlot(from)
   wheelhouse ??= existsSync(join(from, 'wheels')) ? join(from, 'wheels') : null
   const house = wheelhouse ? readWheelhouse(wheelhouse) : null
-  auditCompileBudget(slot, house)
+  auditCompileBudget(pythonModuleBuilds(slot, house))
   const libs = await libraries(libraryNames)
   // site puts every library on the path, so each import and pip see it, from one place.
   slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(libraryNames)
