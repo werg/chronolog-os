@@ -45,6 +45,9 @@ test('a runaway job is sliced by fuel, and Ctrl-C at its terminal ends it at the
   const proc = await g.exec(['loop'], 'loop', { permissions })
   assert.equal(proc.status, 'yielded', `a job step ends before its whole fuel: ${JSON.stringify(proc).slice(0, 400)}`)
   assert.ok(Date.now() - started < 10_000, 'the first slice returns promptly')
+  // The device that shows it runs its next slice, fenced to the continuation the first one left.
+  const next = await g.step('loop')
+  assert.deepEqual([next.status, next.step], ['yielded', proc.step + 1], 'a woken job runs one more slice')
   const stopped = await g.send('loop', '\x03')
   assert.deepEqual([stopped.status, stopped.exitCode], ['exited', 130], 'Ctrl-C (SIGINT) terminates a program without a handler')
 })
