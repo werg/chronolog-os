@@ -196,7 +196,7 @@ test('a completed prefix has one settled receipt across retries, lost replies an
     assert.equal(await ledger.readState(), 1)
     await app.close()
     current = await open()
-    await current.sync()
+    await current.caughtUp()
     const resumed = sink(current)
     assert.deepEqual((await current.deliverEffects({ sink: resumed })).records.map(r => r.status), ['completed'])
     assert.deepEqual((await current.deliverEffects({ sink: resumed })).records, [])
@@ -221,7 +221,7 @@ test('a checkpoint reader rebuilds only the requested prefix and its receipt sta
           return result
         },
       } } })
-    await peer.sync()
+    await peer.caughtUp()
     assert.equal(peer.session.checkpointBaseOf(domain)?.height, checkpoint.height)
     assert.deepEqual([...peer.session.interruptedFolds], [])
     assert.deepEqual(await peer.query(topic, null), output)

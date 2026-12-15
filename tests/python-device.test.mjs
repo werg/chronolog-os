@@ -134,7 +134,7 @@ except chronolog.ChronologError as e:
     // The write is the command's fact: a trusting replica reads the same rows without running Python.
     const truster = await open({ policy: { mode: 'trust', trustedSigners: new Set([alice.publicKeyHex]), threshold: 1 } })
     try {
-      await truster.sync()
+      await truster.caughtUp()
       const rows = await truster.query('db', { query: 'sql', arguments: { sql: 'SELECT id, title FROM tasks ORDER BY id', params: [] } })
       assert.deepEqual(rows.rows, [[1, 'ship'], [2, 'retire rustpython']])
     } finally {

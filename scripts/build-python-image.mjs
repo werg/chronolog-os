@@ -6,6 +6,7 @@
 //   node scripts/build-python-image.mjs --from <dir>     an interpreter image (.#autoport.python.image.dynamic)
 //   ... --wheelhouse <dir>                               DX12's wheelhouse (.#autoport.python.wheelhouse; default <from>/wheels)
 //   ... --check                                          rebuild and compare with the committed files
+//   ... --no-builds                                      leave out the one-shot builds (below)
 //
 // The slot, artifacts/python3/, holds bin/python3.wasm, lib/python3.13/, include/python3.13/ and
 // LICENSE, copied from an interpreter image (nix-autoport python/default.nix `mkImage`): CPython
@@ -21,14 +22,20 @@
 // holds the image's wasm32-wasi builds and their pure dependencies as wheel files, which pip
 // installs offline and before asking PyPI (chronolog_pip). The interpreter and every extension
 // module must be within Chronolog's compile budget (PYTHON_IMAGE_TOO_COMPLEX otherwise). Bytecode is compiled by the builder's python3.13 (named in the
-// index), with hash-based .pyc files, so a rebuild gives the same bytes.
+// index), with hash-based .pyc files, so a rebuild gives the same bytes. The one-shot builds of
+// the interpreter and of every extension module (artifacts/python-builds/<key>.wasm: each lowered
+// and metered as a run does it, `wasiProcV3Build`, for the memory a Python run has) are named in
+// the index next to the digest of their source (`builds.programs`), so the interpreter package pins
+// them (`tool.builds`) and a first start or `import numpy` on any device takes them instead of
+// lowering; a device that verifies builds rebuilds them and compares.
 import { createHash } from 'node:crypto'
-import { wasiProcV3Build } from '@chronolog/materializer'
+import { WASI_PROC_V3_BUILDER, wasiProcV3Build, wasiProcV3BuildKey } from '@chronolog/materializer'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { exportNamedFunction, librariesPth, PYTHON_DRIVERS, PYTHON_LIBRARIES_PTH, stripCustomSections } from '../packages/wasm-os/src/cpython.mjs'
 import { PYTHON_IMAGE_LIBS, PYTHON_LIMITS } from '../packages/wasm-os/src/jobs.mjs'
+import { computeBlobDagHash } from '@chronolog/records'
 import { PYTHON_IMAGE_FORMAT } from '../packages/wasm-os/src/preinstalled.mjs'
 import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
 import { assertCompileBudget } from './build-job-programs.mjs'
@@ -38,6 +45,7 @@ const root = resolve(import.meta.dirname, '../packages/nix-autoport')
 export const PYTHON_DIR = 'python3'
 export const LIBRARIES_DIR = 'python-libs'
 export const WHEELS_DIR = 'python-wheels'
+export const BUILDS_DIR = 'python-builds'
 const INTERPRETER_IMAGE_FORMAT = 'chronolog-python-image/v1'
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -169,7 +177,7 @@ export function pythonModuleBuilds(slot, house, { maxMemoryBytes = PYTHON_LIMITS
         throw new Error(`PYTHON_IMAGE_MODULE_REJECTED:${source}:${error.message}`, { cause: error })
       }
     }
-    return { source, lowering, sourceSha256, build: made.get(id) }
+    return { source, lowering, sourceSha256, maxMemoryBytes, build: made.get(id) }
   })
 }
 
@@ -183,14 +191,34 @@ export function auditCompileBudget(builds) {
   for (const { source, build } of builds) assertCompileBudget(build, 'PYTHON_IMAGE_TOO_COMPLEX', source)
 }
 
-export async function buildPythonImage({ from, libraryNames = PYTHON_IMAGE_LIBS, wheelhouse = null } = {}) {
+/**
+ * The one-shot builds to ship (from `pythonModuleBuilds`), by build key: the build's file and, in
+ * `programs`, its lowering, its source, the source's sha256 and the build's blob root.
+ */
+export function pythonBuilds(modules) {
+  const { maxMemoryBytes } = modules[0]
+  const programs = {}
+  const files = {}
+  for (const { source, lowering, sourceSha256, build } of modules) {
+    const key = wasiProcV3BuildKey(sourceSha256, { maxMemoryBytes, lowering })
+    if (Object.hasOwn(programs, key)) continue
+    files[`${key}.wasm`] = build
+    programs[key] = { lowering, source, sourceSha256, root: computeBlobDagHash(build) }
+  }
+  return { maxMemoryBytes, builder: WASI_PROC_V3_BUILDER, programs: sorted(programs), files }
+}
+
+export async function buildPythonImage({ from, libraryNames = PYTHON_IMAGE_LIBS, wheelhouse = null, builds = false } = {}) {
   const slot = imageSlot(from)
   wheelhouse ??= existsSync(join(from, 'wheels')) ? join(from, 'wheels') : null
   const house = wheelhouse ? readWheelhouse(wheelhouse) : null
-  auditCompileBudget(pythonModuleBuilds(slot, house))
+  // What a run compiles, made once: audited, and shipped when `builds`
+  const modules = pythonModuleBuilds(slot, house)
+  auditCompileBudget(modules)
   const libs = await libraries(libraryNames)
   // site puts every library on the path, so each import and pip see it, from one place.
   slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(libraryNames)
+  const made = builds ? pythonBuilds(modules) : null
   const files = new Map()
   const listed = (dir, entries) => Object.fromEntries(Object.entries(sorted(entries)).map(([path, bytes]) => {
     files.set(`${dir}/${path}`, bytes)
@@ -205,24 +233,28 @@ export async function buildPythonImage({ from, libraryNames = PYTHON_IMAGE_LIBS,
       return { name: lib.name, version: lib.version, dir, wheel: lib.wheel, compiler: lib.compiler, files: listed(dir, lib.files) }
     }),
     ...(house ? { wheelhouse: { dir: WHEELS_DIR, source: house.source, files: listed(WHEELS_DIR, house.files) } } : {}),
+    ...(made ? { builds: { dir: BUILDS_DIR, maxMemoryBytes: made.maxMemoryBytes, builder: made.builder, programs: made.programs,
+      files: listed(BUILDS_DIR, made.files) } } : {}),
   }
   return { index, files }
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { from: { type: 'string' }, wheelhouse: { type: 'string' }, check: { type: 'boolean', default: false } } })
+  const { values } = parseArgs({ options: { from: { type: 'string' }, wheelhouse: { type: 'string' }, check: { type: 'boolean', default: false },
+    'no-builds': { type: 'boolean', default: false } } })
   if (!values.from) throw new Error('PYTHON_IMAGE_SOURCE_MISSING: pass --from <image> (nix build .#autoport.python.image.dynamic)')
   const started = Date.now()
   const { index, files } = await buildPythonImage({ from: resolve(values.from),
-    wheelhouse: values.wheelhouse ? resolve(values.wheelhouse) : null })
+    wheelhouse: values.wheelhouse ? resolve(values.wheelhouse) : null, builds: !values['no-builds'] })
   const bytes = [...files.values()].reduce((n, b) => n + b.length, 0)
   console.log(`python ${index.python.version} (${index.python.source.kind}, ${index.python.linking}) and ${index.libraries.length} libraries: ` +
-    `${files.size} files, ${(bytes / 2 ** 20).toFixed(1)} MiB in ${Date.now() - started} ms`)
+    `${files.size} files, ${(bytes / 2 ** 20).toFixed(1)} MiB in ${Date.now() - started} ms` +
+    (index.builds ? `, with ${Object.keys(index.builds.programs).length} one-shot builds` : ''))
   const artifacts = join(root, 'artifacts')
   const text = JSON.stringify(index, null, 1) + '\n'
   if (values.check) {
     if (readFileSync(join(root, 'python.json'), 'utf8') !== text) throw new Error('PYTHON_IMAGE_INDEX_DRIFT')
-    const committed = [PYTHON_DIR, LIBRARIES_DIR, WHEELS_DIR].filter(dir => existsSync(join(artifacts, dir)))
+    const committed = [PYTHON_DIR, LIBRARIES_DIR, WHEELS_DIR, BUILDS_DIR].filter(dir => existsSync(join(artifacts, dir)))
       .flatMap(dir => walk(join(artifacts, dir))).map(path => relative(artifacts, path))
     const extra = committed.filter(path => !files.has(path))
     if (extra.length) throw new Error(`PYTHON_IMAGE_EXTRA_FILE:${extra[0]}`)
@@ -232,7 +264,7 @@ async function main() {
     console.log('python image matches')
     return
   }
-  for (const dir of [PYTHON_DIR, LIBRARIES_DIR, WHEELS_DIR]) rmSync(join(artifacts, dir), { recursive: true, force: true })
+  for (const dir of [PYTHON_DIR, LIBRARIES_DIR, WHEELS_DIR, BUILDS_DIR]) rmSync(join(artifacts, dir), { recursive: true, force: true })
   for (const [path, data] of files) {
     mkdirSync(dirname(join(artifacts, path)), { recursive: true })
     writeFileSync(join(artifacts, path), data)

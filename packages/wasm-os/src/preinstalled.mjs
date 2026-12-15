@@ -143,6 +143,8 @@ export async function pythonInterpreterPackage(cas, { index, readFile, name = 'p
   const lib = {}
   for (const path of Object.keys(python.files).sort()) if (path.startsWith('lib/')) lib[path.slice(4)] = await read(path)
   const entry = 'bin/python3.wasm'
+  const limits = python.limits ?? PYTHON_LIMITS
+  const builds = await pythonImageBuilds(cas, { index, readFile, maxMemoryBytes: limits.maxMemoryBytes })
   return (await putPackageDag(cas, {
     name, version, runtime: 'wasi-proc-v3',
     files: { [entry]: await read(entry), ...(python.files.LICENSE && { LICENSE: await read('LICENSE') }),
@@ -156,9 +158,36 @@ export async function pythonInterpreterPackage(cas, { index, readFile, name = 'p
       description: `CPython ${python.version} (${python.source?.kind ?? 'image'})`,
       env: pythonEnv(),
       // Its children (pip's compiler, subprocess) run within its fuel budget, and keep their own.
-      limits: toolLimits(python.limits ?? PYTHON_LIMITS),
+      limits: toolLimits(limits),
+      // The one-shot builds of the interpreter and the extension modules, which the pin vouches
+      // for: lazy references, fetched by a device only when a run takes one.
+      ...(builds && { builds }),
     },
   }, 'public')).ref
+}
+
+/**
+ * The index's one-shot builds (`builds`), stored in `cas`, by build key: none unless they were made
+ * for `maxMemoryBytes`, the memory a Python run has (a run's build key names it). A build this
+ * store holds already is not read again; one whose file is not the build the index names is
+ * refused (PYTHON_IMAGE_BUILD_MISMATCH).
+ */
+async function pythonImageBuilds(cas, { index, readFile, maxMemoryBytes }) {
+  const builds = index.builds
+  if (builds === undefined) return null
+  if (typeof builds?.programs !== 'object' || typeof builds.dir !== 'string') throw new Error('PYTHON_IMAGE_INDEX_INVALID')
+  if (builds.maxMemoryBytes !== maxMemoryBytes) return null
+  const pinned = {}
+  for (const [key, program] of Object.entries(builds.programs)) {
+    if (!/^[0-9a-f]{64}$/u.test(key) || !/^[0-9a-f]{64}$/u.test(program?.root ?? '')) throw new Error('PYTHON_IMAGE_INDEX_INVALID')
+    if (await cas.get(program.root, 'public') === null) {
+      const bytes = await readFile(`${builds.dir}/${key}.wasm`)
+      if (!(bytes instanceof Uint8Array)) throw new Error(`PYTHON_IMAGE_FILE_MISSING:${builds.dir}/${key}.wasm`)
+      if ((await putBlobDag(cas, bytes, 'public')).hash !== program.root) throw new Error(`PYTHON_IMAGE_BUILD_MISMATCH:${key}`)
+    }
+    pinned[key] = casRef(program.root)
+  }
+  return pinned
 }
 
 /**

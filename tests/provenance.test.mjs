@@ -118,7 +118,7 @@ test('a file written by a command resolves to that command, its author and time,
   const reader = createLogIdentity()
   const visitor = await trusting(reader, store)
   for (const replica of [visitor, bob]) {
-    await replica.sync()
+    await replica.caughtUp()
     assert.deepEqual(await pathProvenance(asks(replica), '/shared/notes.txt', OS), now)
     assert.deepEqual(await fileHistory(asks(replica), '/shared/notes.txt', OS), history)
     assert.deepEqual((await replica.query('os/dev', { query: 'result', operationId: 'append-notes' })).result.reads, bobRead, 'every replica keeps the same reads')

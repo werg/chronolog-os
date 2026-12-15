@@ -113,7 +113,7 @@ test('a C++ job throws and catches across terminal waits, forks mid-unwind, and 
     { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
     const replica = await g.open(derive)
     try {
-      await replica.sync()
+      await replica.caughtUp()
       for (const [pid, done] of [['cxx', exited], ['cxx-fork', fine]]) {
         const again = await g.proc(pid, replica)
         assert.equal(again.exitCode, 0, pid)

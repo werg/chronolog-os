@@ -285,7 +285,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
 
     // 7. Zero-exec trusting replica catches up on EVERYTHING without ever downloading chronolog-shell.wasm!
     const tTrust = Date.now()
-    await truster.sync()
+    await truster.caughtUp()
     const trustMs = Date.now() - tTrust
     console.log(`# trusting replica cold sync (all facts, zero Wasm exec): ${trustMs} ms`)
     assert.equal((await truster.query('source', { kind: 'resolve', ref: 'main' })).sha, sha2)
@@ -417,7 +417,7 @@ echo "$XARGS_OUT"
     assert.equal((await q1.operation.materialized()).outcome, 'accepted')
     assert.equal((await q2.operation.materialized()).outcome, 'accepted')
     // Trusting replica converges with ZERO local Wasm execution!
-    await truster.sync()
+    await truster.caughtUp()
     assert.equal((await truster.query('vfs', { query: 'readRange', arguments: { path: '/notes/fast1.txt', encoding: 'utf8' } }))?.text, 'fast-path-1')
     assert.equal((await truster.query('vfs', { query: 'readRange', arguments: { path: '/notes/fast2.txt', encoding: 'utf8' } }))?.text, 'fast-path-2')
   } finally {

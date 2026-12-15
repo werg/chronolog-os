@@ -84,7 +84,7 @@ test('a CPython job imports a C extension written after it started, waits inside
     { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
     const replica = await g.open(derive)
     try {
-      await replica.sync()
+      await replica.caughtUp()
       for (const [pid, done] of [['py', parent], ['py-fork', child]]) {
         const again = await g.proc(pid, replica)
         assert.equal(again.exitCode, done.exitCode, pid)

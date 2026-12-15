@@ -23,6 +23,7 @@ test('a live driver arms only the earliest deadline and skips HTTP waits', async
   let notify
   const steps = []
   const driver = createProcTreeDriver({
+    async caughtUp() {},
     onChange(fn) {
       assert.equal(notify, undefined)
       notify = fn
@@ -71,6 +72,7 @@ test('a materialization racing an idle query is rechecked exactly once', async t
   let notify
   const pending = Promise.withResolvers()
   const driver = createProcTreeDriver({
+    async caughtUp() {},
     onChange(fn) { notify = fn },
     query: () => pending.promise,
   })
@@ -88,7 +90,7 @@ test('a materialization racing an idle query is rechecked exactly once', async t
 
 test('a started driver without deadlines keeps no timer', async t => {
   const advance = clock(t)
-  const app = { query: () => ({ procs: {} }) }
+  const app = { async caughtUp() {}, query: () => ({ procs: {} }) }
   const driver = createProcTreeDriver(app)
   driver.start()
   await advance(0)
@@ -104,6 +106,7 @@ test('a reopened watch cursor retains a missed change and a lost reply enqueues 
   const seen = []
   const proc = { pid: 'indexer', incarnation: 'process-a', stateRoot: 'before', status: 'waiting' }
   const app = {
+    async caughtUp() {},
     async query(topic, input) {
       if (topic === 'vfs') return { version }
       if (input.query === 'watchCursor') return cursor
@@ -139,6 +142,7 @@ test('a watch wakes on provisional state, without a final read', async () => {
   const proc = { pid: 'indexer', incarnation: 'process-a', stateRoot: 'before', status: 'waiting' }
   const wakes = []
   const app = {
+    async caughtUp() {},
     async sync() {},
     session: {
       domainOfTopic: () => 'os',
@@ -168,6 +172,7 @@ test('a step whose pipe wakes run out of chained quanta leaves the rest yielded,
   }
   const steps = []
   const driver = createProcTreeDriver({
+    async caughtUp() {},
     onChange() { return () => {} },
     async query(topic, { query, arguments: { pid } }) { return query === 'list' ? { procs } : procs[pid] },
     async submit({ updates: [{ input }] }) {

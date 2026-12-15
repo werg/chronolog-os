@@ -29,7 +29,7 @@ test('the image\'s Python puts the libraries its environment names on its path, 
   assert.equal(libdirs, '/pkg/demo/lib')
   const code = [
     'import sys, json, chronolog, demo',
-    'assert sys.version_info[:3] == (3, 13, 17)',
+    `assert sys.version_info[:3] == (${PYTHON_VERSION.split('.').join(', ')})`,
     'chronolog.write_file("/tmp/data", json.dumps(dict(total=demo.answer)))',
     'print(chronolog.read_file("/tmp/data").decode())',
     'print(sys.path[-1], "/pkg/tool/lib" in sys.path)',
@@ -154,7 +154,7 @@ test('an IPython session keeps state across cells, recovers from an error and st
   const { output } = await run(['python3', '-m', 'chronolog_ipython'], input)
   assert.equal(output.exitCode, 0, JSON.stringify(output).slice(-2000))
   const out = output.stdout
-  assert.match(out, /^Python 3\.13\.17\nIPython 9\.19\.1 on Chronolog OS/u)
+  assert.ok(out.startsWith(`Python ${PYTHON_VERSION}\nIPython 9.19.1 on Chronolog OS`), out.slice(0, 200))
   assert.match(out, /In \[2\]: Out\[2\]: 42\n/u, 'the second cell sees the first cell\'s variable')
   assert.match(out, /\.\.\.: 0\n42\n/u, 'a block runs once its blank line completes it')
   assert.match(out, /Signature: len\(obj, \/\)/u)

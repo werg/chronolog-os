@@ -1,6 +1,13 @@
 {
   "format": "chronolog-os-jobs/v1",
   "programs": {
+    "awk": {
+      "file": "jobs/gawk-awk.continuation.wasm",
+      "source": "ce609a0cd8cd4f5d477607f2d29f1393b694b19247b9f70a16c109d7cfd17039",
+      "requires": [
+        "awk"
+      ]
+    },
     "bc": {
       "file": "jobs/bc-bc.continuation.wasm",
       "source": "664e35a53babc55e87f4c1160c0ac32fbb4770a596eb7e1815f938e746869485"
@@ -8,6 +15,20 @@
     "bison": {
       "file": "jobs/bison-bison.continuation.wasm",
       "source": "178efd79d0bdc35e064c0c0d0d02e9a731f18510b7ad07afe9b04d461ed03c4d"
+    },
+    "ed": {
+      "file": "jobs/ed-ed.continuation.wasm",
+      "source": "cdb7f47d0d92f8fef77e38043ebe78df78e7fdfba3bd1862a96a72047d155198",
+      "requires": [
+        "ed"
+      ]
+    },
+    "gawk": {
+      "file": "jobs/gawk-awk.continuation.wasm",
+      "source": "ce609a0cd8cd4f5d477607f2d29f1393b694b19247b9f70a16c109d7cfd17039",
+      "requires": [
+        "gawk"
+      ]
     },
     "ipython": {
       "aliasOf": "python3",
@@ -44,6 +65,13 @@
         "PYTEST_ADDOPTS": "-p no:faulthandler -p no:cacheprovider --capture=sys"
       },
       "maxFuel": 32000000000
+    },
+    "less": {
+      "file": "jobs/less-less.continuation.wasm",
+      "source": "e4323f0134ba7f3f499e705a795799527436911acd6ceb8189eed26c5ed3aef7",
+      "requires": [
+        "less"
+      ]
     },
     "mpg123": {
       "file": "jobs/mpg123-mpg123.continuation.wasm",
@@ -127,7 +155,7 @@
     },
     "python3": {
       "file": "jobs/cpython-python3.continuation.wasm",
-      "source": "738301021c2b846c11a5c55d07ae0645bef5c7d6e07f1d709e1ac6895cc5480a",
+      "source": "71696580af8988e7616958f4d956700ebbb65d10b0a9d8f28a04499f4783bab2",
       "argv": [
         "/pkg/python3/bin/python3.wasm"
       ],

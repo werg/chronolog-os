@@ -184,6 +184,7 @@ export async function execOnOs(app, {
   const op = await app.submit({ domain, operationId, attest, updates })
   const done = await op.materialized()
   if (done.outcome !== 'accepted') throw new Error(`OS_EXEC_REFUSED:${done.rejectionCode ?? 'refused'}`)
-  await app.sync()
+  // caughtUp: a new device's sync returns before its checkpoint is installed
+  await app.caughtUp()
   return app.query(procs, { query: 'get', arguments: { pid } })
 }

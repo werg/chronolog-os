@@ -2,12 +2,12 @@
 // Zero-knowledge process proofs (docs/ZK_PROCESSES.md). The fixture bundles hold receipts proved by
 // Chronolog's prover: `pipeline` on the reference image (drive read, pipe, /pkg child, waitpid,
 // drive write), `notes` on a jet (drive read and write), and `filter --count` on a jet by
-// `chronolog zk prove --jet` here; these tests only verify.
+// `chronolog zk prove --jet` here from fixtures/zk/filter-count.stdin.txt; these tests only verify.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE } from '@chronolog/materializer'
+import { executeWasiProcV3, runWasiProcessForProof, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE } from '@chronolog/materializer'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
@@ -22,7 +22,7 @@ const jet = JSON.parse(fixture('notes.jet.bundle.json'))
 const filter = JSON.parse(fixture('filter-count.jet.bundle.json'))
 // Blob DAG root of packages/wasm-apps/artifacts/chronolog-filter.wasm.
 const FILTER_REF = 'cas:sha256-2bd6bf1b45bf5e92e79893379f9a46e6b020c1f4b38636fdee72049c4c2954f3'
-const JET_IMAGE = '66d4ab37c859f2be6ec5ecdd6047e76300a4075962c4553083d3b031cbb2a0ce'
+const JET_IMAGE = '0e3eb838a600efced447f41119e20a00d161cdd64dc2f33d8984e8c0318fbd6a'
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 /** A copy of a bundle with one blob's bytes changed (and re-keyed, so only the content is wrong). */
 function withBlob(bundle, ref, edit) {
@@ -92,6 +92,26 @@ test('a proof made by chronolog zk prove binds the starter package and its outpu
   assert.equal(output.exitCode, 0)
   assert.deepEqual(filter.certificate.executables.map(e => e.module), [FILTER_REF])
   await assert.rejects(verifyProcessProof(filter, { trustedJetImage: filter.certificate.proof.image, expect: { module: jet.certificate.executables[0].module } }), /ZK_PROOF_MODULE_MISMATCH/u)
+})
+
+test('the filter proof was made from the committed stdin, so it can be proved again', async () => {
+  // `chronolog zk prove --jet --stdin tests/fixtures/zk/filter-count.stdin.txt -- filter --count`
+  const journal = Buffer.from(filter.blobs[filter.certificate.proof.journalRef], 'base64').toString('utf8')
+  const run = async stdin => {
+    const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+    const program = casRef((await putBlobDag(cas, readStarterPackageBytes('filter'), 'public')).hash)
+    return runWasiProcessForProof({
+      cas, partition: 'public', context: {},
+      descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel: 1_000_000_000, maxMemoryBytes: 16 * 1024 * 1024 },
+      inputs: { args: ['filter', '--count'], env: {}, cwd: '/mnt', stdinBase64: stdin.toString('base64'), timeMs: 0, intentId: '0'.repeat(64) },
+    })
+  }
+  const stdin = readFileSync(new URL('fixtures/zk/filter-count.stdin.txt', import.meta.url))
+  assert.equal((await run(stdin)).journal, journal)
+  // Another stdin with the same counts is another statement.
+  const other = await run(Buffer.from(stdin.toString('utf8').replace('alpha', 'omega')))
+  assert.equal(other.output.stdout, '{"bytes":36,"lines":3,"words":6}\n')
+  assert.notEqual(JSON.parse(other.journal).input, JSON.parse(journal).input)
 })
 
 test('the zk command verifies inside a process within the default fuel through chronolog_proc.zk_verify', async () => {

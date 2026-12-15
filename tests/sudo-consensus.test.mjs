@@ -13,7 +13,7 @@ import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
 import { bindOsServices, bindOsServicesFromBytes, claimOsAccount, createOs, isOsRunModifying, jobDescriptors, runOnOs, upgradeOsServices } from '../packages/wasm-os/src/os.mjs'
 import { putProcTreeProgram } from '../packages/wasm-os/src/proc-tree.mjs'
-import { bindTopicsOf } from '../packages/wasm-os/src/os-browser.mjs'
+import { bindInstalledOs, bindTopicsOf } from '../packages/wasm-os/src/os-browser.mjs'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS } from '../packages/wasm-os/src/accounts.mjs'
 import { openGuestWrites, quickSettlement } from './helpers.mjs'
 
@@ -233,6 +233,48 @@ test('createOs binds the OS, its drive and what alsoBind names in one bindTopics
   assert.deepEqual(calls, [2, 'one'])
 })
 
+test('a fresh OS and its pending account services share one binding batch and preserve the service policy after reopen', async t => {
+  const { prepareOsServiceBindings } = await import('../packages/wasm-os/src/os.mjs')
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const identity = createLogIdentity()
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['mail', 'sudo'] }] })
+  const open = async () => {
+    const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false })
+    t.after(() => app.close())
+    return app
+  }
+  const admin = await open()
+  await assert.rejects(() => bindOsServices(admin), /OS_SERVICE_TOPICS_INVALID/)
+  const module = casRef(await admin.cas.put(new TextEncoder().encode(
+    'export default { reduce(state) { return { ok: true, state }; }, query(state) { return state; } }'
+  ), [], 'public'))
+  const options = { minQuorum: 2, voters: 'members', pendingAccounts: true }
+  const batches = []
+  const bindTopics = admin.session.bindTopics?.bind(admin.session)
+  admin.session.bindTopics = async list => {
+    batches.push(list.map(binding => binding.topic))
+    if (bindTopics) return bindTopics(list)
+    const results = []
+    for (const binding of list) results.push(await admin.session.bindTopic(binding))
+    return results
+  }
+  await bindInstalledOs(admin, { topic: 'os/dev', drive: 'vfs', domain: 'os', module, imports: {}, config: {},
+    alsoBind: () => prepareOsServiceBindings(admin, options) })
+  assert.deepEqual(batches, [['os/dev', 'mail', 'sudo']])
+  await assert.rejects(() => prepareOsServiceBindings(admin, options), /OS_SERVICE_TOPICS_INVALID/)
+  const read = app => [...app.session.authority.latest().registers.bindings].filter(([topic]) => ['mail', 'sudo'].includes(topic))
+    .map(([topic, { config }]) => [topic, { ...config }])
+  const expected = [
+    ['mail', { accountsTopic: 'os/dev' }], ['sudo', { accountsTopic: 'os/dev', minQuorum: 2, voters: 'members' }],
+  ]
+  assert.deepEqual(read(admin), expected)
+  await admin.close()
+  const reopened = await open()
+  await reopened.caughtUp()
+  assert.deepEqual(read(reopened), expected)
+})
+
 async function settle(app, updates, operationId = `op.${globalThis.crypto.randomUUID()}`) {
   const done = await (await app.submit({ domain: 'os', operationId, updates, attest: true })).materialized()
   await app.sync()
@@ -315,7 +357,7 @@ test('where anyone may write, an anonymous guest cannot ask for root on any repl
   assert.equal(await ask(anon, 'anon-root'), 'sudo:voter_not_allowed', 'an anonymous guest cannot ask for root on the log')
   assert.equal(await ask(bob, 'member-root'), 'accepted')
   for (const replica of [admin, anon, await room.trusting(), await room.stranger()]) {
-    await replica.sync()
+    await replica.caughtUp()
     const requests = await replica.query('sudo', { query: 'recent', arguments: {} })
     assert.deepEqual(requests.map(r => [r.argv[0], r.requestedBy.identity]), [['member-root', 'member']])
   }
@@ -338,7 +380,7 @@ test('a log bound before the voter rule gets it from upgradeOsServices, keeping 
   await runOnOs(anon, { name: 'dev', cmd: 'whoami' })
   const ask = (app, cmd) => settle(app, [update('sudo', 'request', { argv: [cmd], cwd: '/mnt', quorum: 1 })])
   const asked = async replica => {
-    await replica.sync()
+    await replica.caughtUp()
     return (await replica.query('sudo', { query: 'recent', arguments: {} })).map(r => [r.argv[0], r.requestedBy.identity, r.status]).sort()
   }
   // The hole: an anonymous guest's request and ballot count

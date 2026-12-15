@@ -229,7 +229,7 @@ test('a release is trusted only from a trusted publisher with a quorum of signed
   const forged = attestBuild({ ...publisher, submit: async request => {
     request.updates[0].input.arguments.attestation.signer = bob.publicKeyHex
     return publisher.submit(request)
-  }, sync: () => publisher.sync() }, { identity: alice, outputRef: ref, drvRef, runtime: 'linux-rv64-static' })
+  }, caughtUp: () => publisher.caughtUp() }, { identity: alice, outputRef: ref, drvRef, runtime: 'linux-rv64-static' })
   await assert.rejects(forged, /REGISTRY_ATTEST_REFUSED:attestation_signature_failed/u, 'the registry verifies each attestation signature')
   await assert.rejects(installFromRegistry(publisher, { registryApp: publisher, osName: 'dev', pkgName: 'hello', trust }),
     /REGISTRY_RELEASE_UNTRUSTED:rebuild-quorum/u, 'install refuses a release short of the rebuild quorum')

@@ -111,7 +111,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   const other = await g.open({ policy: { mode: 'execute' }, attest: true })
   let open = true
   t.after(() => open && other.close())
-  await other.sync()
+  await other.caughtUp()
   assert.equal((await other.query('procs', { query: 'get', arguments: { pid: imported.kernel.pid } })).stateRoot,
     (await g.proc(imported.kernel.pid)).stateRoot)
   const second = await kernel(other, 'nb-2').execute({ cell: 'c3', source })
@@ -123,7 +123,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   await other.close()
   const reopened = await g.open({ policy: { mode: 'execute' }, attest: true })
   t.after(() => reopened.close())
-  await reopened.sync()
+  await reopened.caughtUp()
   const third = await kernel(reopened, 'nb-3').execute({ cell: 'c4', source })
   assert.equal(third.reply.status, 'ok', text(third.reply))
   assert.equal(text(third.reply), `${SITE}/numpy/__init__.py True\n2016.0`)

@@ -156,7 +156,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
     genesis, identity, host: via, store, syncIntervalMs: 0, builtins: osBuiltins(), derive })
   const sessions = []
   t.after(() => Promise.all(sessions.map(s => s.close().catch(() => {}))))
-  const opened = async (...args) => { const s = await open(...args); sessions.push(s); await s.sync(); return s }
+  const opened = async (...args) => { const s = await open(...args); sessions.push(s); await s.caughtUp(); return s }
 
   // Peer A: an OS whose terminal job and notebook kernel are the stub kernel.
   const a = await opened(alice)

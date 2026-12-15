@@ -77,7 +77,7 @@ async function setup(t, { settlement = null } = {}) {
     return proc
   }
   const get = async (pid, who = app) => {
-    await who.sync()
+    await who.caughtUp()
     return who.query('procs', { query: 'get', arguments: { pid } })
   }
   return { app, other, open, spawn, get }

@@ -41,7 +41,7 @@
   "maxFuelDebit": 67108863,
   "maxCounterBytes": 32,
   "profile": {
-    "compiler": "chronolog-wasm-continuation-compiler/v1+binaryen-123",
+    "compiler": "chronolog-wasm-continuation-compiler/v2+binaryen-123",
     "polls": "io+fuel",
     "optimize": "fast"
   }

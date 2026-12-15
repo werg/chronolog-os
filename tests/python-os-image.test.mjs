@@ -13,13 +13,15 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { join } from 'node:path'
-import { ContentAddressedStore, MemoryBytesStore, decodePackageNode, decodeTreeNode, parseCasRef, readBlobDag } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore, computeBlobDagHash, decodePackageNode, decodeTreeNode, parseCasRef, readBlobDag } from '@chronolog/records'
+import { wasiProcV3Build, wasiProcV3BuildKey } from '@chronolog/materializer'
 import { PREINSTALLED_DIR, preinstalledJobs, preinstalledPackages } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_COMMANDS, PYTHON_IMAGE_FORMAT, pythonImagePackages, WHEEL_FILES, wheelFilesTree } from '../packages/wasm-os/src/preinstalled.mjs'
-import { PYTHON_EXECUTABLE, PYTHON_IMAGE_LIBS, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
+import { PYTHON_EXECUTABLE, PYTHON_IMAGE_LIBS, PYTHON_LIMITS, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 import { buildPythonImage, imageSlot, readWheelhouse } from '../scripts/build-python-image.mjs'
 import { librariesPth, PYTHON_DRIVERS } from '../packages/wasm-os/src/cpython.mjs'
 import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
+import { checkPythonImage } from '../scripts/check-wasm-os-package.mjs'
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -192,6 +194,63 @@ function zip(entries) {
   end.writeUInt32LE(size, 12); end.writeUInt32LE(offset, 16)
   return new Uint8Array(Buffer.concat([...local, ...central, end]))
 }
+
+test('the index names each one-shot build next to its source\'s digest, and the interpreter package pins it lazily', async t => {
+  const { index, files } = await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [], builds: true })
+  const source = new Uint8Array(files.get('python3/bin/python3.wasm'))
+  const maxMemoryBytes = PYTHON_LIMITS.maxMemoryBytes
+  const key = wasiProcV3BuildKey(sha256(source), { maxMemoryBytes, lowering: 'none' })
+  const build = wasiProcV3Build(source, { maxMemoryBytes, lowering: 'none' })
+  const root = computeBlobDagHash(build)
+  // A build is what a run makes of the source, named by its key, next to the source's digest
+  assert.equal(index.builds.maxMemoryBytes, maxMemoryBytes)
+  assert.deepEqual(index.builds.programs, { [key]: { lowering: 'none', source: 'python3/bin/python3.wasm', sourceSha256: sha256(source), root } },
+    'the build is lowered as a run lowers it')
+  assert.deepEqual(new Uint8Array(files.get(`python-builds/${key}.wasm`)), build)
+  assert.equal(index.builds.files[`${key}.wasm`], sha256(build))
+  // The interpreter package pins it, and does not link it: no closure or prefetch of it carries it
+  const cas = newCas()
+  const read = []
+  const readFile = async path => { read.push(path); return reader(files)(path) }
+  const ref = (await pythonImagePackages(cas, { index, readFile })).python3
+  const node = await cas.get(parseCasRef(ref))
+  assert.deepEqual(decodePackageNode(node.bytes).tool.builds, { [key]: `cas:sha256-${root}` }, 'the interpreter package pins its builds')
+  assert.ok(!(await cas.reachable([parseCasRef(ref)])).has(root))
+  assert.ok(read.includes(`python-builds/${key}.wasm`))
+  // A store that holds the build does not read it again
+  read.length = 0
+  assert.equal((await pythonImagePackages(cas, { index, readFile })).python3, ref)
+  assert.ok(!read.some(path => path.startsWith('python-builds/')), 'a store that holds the build does not read it again')
+  // A build file that is not the build the index names is refused
+  const changed = new Map(files)
+  changed.set(`python-builds/${key}.wasm`, Buffer.concat([Buffer.from(build), Buffer.of(0)]))
+  await assert.rejects(pythonImagePackages(newCas(), { index, readFile: reader(changed) }), /PYTHON_IMAGE_BUILD_MISMATCH/u,
+    'a build file that is not the named build is refused')
+  // Builds made for another memory than a Python run has are not pinned: no run would take them
+  const elsewhere = newCas()
+  const other = await pythonImagePackages(elsewhere, { index: { ...index, builds: { ...index.builds, maxMemoryBytes: maxMemoryBytes / 2 } }, readFile: reader(files) })
+  const tool = (await pkgNode(elsewhere, other.python3)).tool
+  assert.equal(tool.bin.python3, 'bin/python3.wasm')
+  assert.equal(tool.builds, undefined, 'builds for another memory are not pinned')
+})
+
+test('the package ships the Python image whole: packing needs every file python.json lists, the builds\' included, with its sha256', async t => {
+  const { index, files } = await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [], builds: true })
+  const image = mkdtempSync(join(tmpdir(), 'python-package-'))
+  t.after(() => rmSync(image, { recursive: true, force: true }))
+  checkPythonImage(image) // no python.json: nothing to ship
+  writeFileSync(join(image, 'python.json'), JSON.stringify(index))
+  for (const [path, bytes] of files) {
+    mkdirSync(join(image, 'artifacts', path, '..'), { recursive: true })
+    writeFileSync(join(image, 'artifacts', path), bytes)
+  }
+  checkPythonImage(image)
+  const [build] = [...files.keys()].filter(path => path.startsWith('python-builds/'))
+  writeFileSync(join(image, 'artifacts', build), 'tampered')
+  assert.throws(() => checkPythonImage(image), new RegExp(`Python image file drift: ${build}`, 'u'), 'the builds are packed too')
+  rmSync(join(image, 'artifacts', build))
+  assert.throws(() => checkPythonImage(image), /which artifacts\/ lacks: run scripts\/build-python-image\.mjs before packing/u)
+})
 
 test('a wheel is read whatever its size beyond what is inflated: the ceiling counts the selected entries, and a header that disagrees is refused', () => {
   const wheel = zip([['pkg/_ext.so', 'x'.repeat(10)], ['pkg/data.py', 'y'.repeat(100), true]])

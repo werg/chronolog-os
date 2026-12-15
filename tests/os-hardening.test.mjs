@@ -11,7 +11,7 @@ import { applyEnv, lockEnv } from '../packages/wasm-os/src/env.mjs'
 import { bindProcTree, createProcTreeDriver, deliverToProc, readInteractiveAppProgram, signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createHash } from 'node:crypto'
 import { canvasFixtureProgram } from './canvas-fixture.mjs'
-import { openGuestWrites, quickSettlement } from './helpers.mjs'
+import { openGuestWrites, promptly, quickSettlement } from './helpers.mjs'
 
 async function openSession(t, { topics = ['os/dev', 'vfs', 'db', 'source', 'procs'] } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -20,21 +20,22 @@ async function openSession(t, { topics = ['os/dev', 'vfs', 'db', 'source', 'proc
     creator,
     domains: [{ domain: 'os', isDefaultDomain: true, topics }],
   })
+  const store = new MemoryBytesStore()
   const app = await LogApplicationSession.open({
     genesis,
     host,
     identity: creator,
-    store: new MemoryBytesStore(),
+    store,
     syncIntervalMs: 0,
     derive: { policy: { mode: 'execute' } },
   })
   t.after(() => app.close())
   await app.sync()
-  return { app, host, genesis, creator }
+  return { app, host, genesis, creator, store }
 }
 
-async function openPeer(t, { host, genesis }, identity = createLogIdentity(), derive = { policy: { mode: 'execute' } }) {
-  const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
+async function openPeer(t, { host, genesis }, identity = createLogIdentity(), derive = { policy: { mode: 'execute' } }, store = new MemoryBytesStore()) {
+  const app = await LogApplicationSession.open({ genesis, host, identity, store,
     syncIntervalMs: 0, prefetch: false, derive })
   t.after(() => app.close())
   await app.sync()
@@ -100,13 +101,27 @@ test('runOnOs auto simulates and submits a mutating command with one Wasm execut
 
 test('runOnOs by default runs a mutating command once, and a claims-only replica runs it zero times', async t => {
   const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] })
-  const { app, creator } = fixture
+  const { app, creator, host } = fixture
   const created = await createOs(app, { name: 'dev' })
   await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
   const executions = countShellExecutions(t)
   // The default path: ephemeral 'auto' simulates, finds a drive write, and queues a deferred intent
   // at the simulation's author time, whose fold reuses the simulated run (submitAuthorTime)
-  const result = await runOnOs(app, { name: 'dev', operationId: 'default-write', cmd: 'echo default > /mnt/default' })
+  await app.sync()
+  const upload = host.putContent.bind(host)
+  const release = Promise.withResolvers()
+  host.putContent = async (...args) => {
+    await release.promise
+    return upload(...args)
+  }
+  const run = runOnOs(app, { name: 'dev', operationId: 'default-write', cmd: 'echo default > /mnt/default' })
+  let result
+  try {
+    result = await promptly(run, 'the deferred command reports its result before uploading its execution claim', 15_000)
+  } finally {
+    release.resolve()
+    host.putContent = upload
+  }
   assert.equal(result.modified, true)
   assert.equal(result.result?.exitCode, 0, result.result?.stderr ?? result.code)
   assert.equal(executions(), 1, 'the default path runs a mutating command once')
@@ -118,10 +133,20 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
   const reader = await openPeer(t, fixture, createLogIdentity(),
     { policy: { mode: 'claims-only', trustedSigners: new Set([Buffer.from(creator.publicKey).toString('hex')]), threshold: 1 } })
   await reader.session.fetchContent([created.descriptor.slice('cas:sha256-'.length)], undefined, { links: false })
-  await reader.sync()
+  await reader.caughtUp()
   assert.equal(reader.session.interruptedFolds.size, 0, JSON.stringify([...reader.session.interruptedFolds.values()].map(e => e.message)))
   assert.equal((await readFile(reader, '/default'))?.text, 'default\n')
+  const query = { query: 'result', operationId: 'default-write' }
+  assert.deepEqual((await reader.query('os/dev', query))?.result, result.result)
   assert.equal(executions(), 1, 'a claims-only replica runs nothing')
+
+  const cold = await openPeer(t, fixture, creator)
+  assert.deepEqual((await cold.query('os/dev', query))?.result, result.result)
+  await app.close()
+  const reopened = await openPeer(t, fixture, creator, undefined, fixture.store)
+  const retry = await runOnOs(reopened, { name: 'dev', operationId: 'default-write', cmd: 'echo default > /mnt/default', ephemeral: 'never' })
+  assert.deepEqual(retry, result)
+  assert.equal((await readFile(reopened, '/default'))?.text, 'default\n')
 })
 
 test('selective user reads preserve an unchanged derivation and invalidate a lookup when that user joins', async t => {
@@ -526,7 +551,7 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
     derive: { policy: { mode: 'execute' }, attest: true },
   })
   t.after(() => anonApp.close())
-  await anonApp.sync()
+  await anonApp.caughtUp()
 
   // A guest that holds write but not decide runs a command,
   // but cannot decide its derivation for a claims-only trustedSigners:'*' reader.
@@ -550,7 +575,7 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   })
   t.after(() => reader.close())
   await reader.session.fetchContent([created.descriptor.slice('cas:sha256-'.length)], undefined, { links: false })
-  await reader.sync()
+  await reader.caughtUp()
   assert.match(reader.session.interruptedFolds.get('os')?.message ?? '', /DERIVATION_AWAITING_ATTESTATION/)
 
   // Owner (role: owner >= writer) executes & publishes the attestation -> reader settles cleanly!
@@ -573,7 +598,8 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   assert.ok(second.result, `second anon run failed: ${second.code}`)
   assert.equal(second.result.exitCode, 0, second.result.stderr)
 
-  // Reader converges purely from the anonymous guest's claim without owner attestation!
+  // Drain the author's execution claim, then converge without an owner attestation.
+  await anonApp.sync()
   await reader.sync()
   assert.equal(reader.session.interruptedFolds.size, 0, reader.session.interruptedFolds.get('os')?.message)
   assert.equal((await reader.query('vfs', { query: 'readRange', arguments: { path: '/hello.txt', encoding: 'utf8' } }))?.text, 'second\n')

@@ -117,6 +117,9 @@ jobs:
         run: |
           export PYTHON_DYNAMIC_IMAGE=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.image.dynamic)
           export PYTHON_WHEELHOUSE=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.wheelhouse)
+          PYEXT=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.sideToolchain)
+          CPYTHON=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.cpython)
+          PYEXT="$PYEXT" CPYTHON="$CPYTHON" tests/fixtures/python-extension/build.sh
           node scripts/test-strict.mjs --group python-dynamic
       - name: Build a C extension from its sdist with pip in the OS (the dynamic interpreter, its wheelhouse and the image's Clang)
         run: |

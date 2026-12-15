@@ -370,7 +370,7 @@ export async function claimMachineAccount(app, { name, user, domain = 'os' }) {
   const topic = machineTopic(name)
   const written = await app.session.authorCommand({ domain, topic, command: 'account', input: { name: user } })
   if (written.provisionalOutcome?.status !== 'accepted') throw new Error(`VM_ACCOUNT_REFUSED:${written.provisionalOutcome?.reason ?? 'refused'}`)
-  await app.sync()
+  await app.caughtUp()
   return Object.values((await app.query(topic, null)).accounts).find(a => a.user === user)
 }
 
@@ -458,7 +458,7 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
     const op = await app.submit({ domain, operationId: id, authorTimeMs: submitAtMs, attest: 'deferred', updates })
     if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
     // A deferred intent folds here once the service has it back; that fold, not finality, answers.
-    await app.sync()
+    await app.caughtUp()
     const done = await op.materialized()
     const found = await machineResult(app, { name, operationId: id })
     if (found !== null) return { operationId: id, result: found.result, ephemeral: false, modified: true }
@@ -471,7 +471,7 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
     more: [drive, ...writes].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
   })
   if (!wait) return { operationId: id, factId: written.factId, queued: true, ephemeral: false, modified: true }
-  await app.sync()
+  await app.caughtUp()
   const found = await machineResult(app, { name, operationId: id })
   if (found !== null) return { operationId: id, result: found.result, ephemeral: false, modified: true }
   return { operationId: id, result: null, code: written.provisionalOutcome?.reason ?? 'vm:not_settled', ephemeral: false, modified: false }

@@ -61,7 +61,7 @@ test('nano runs as a foreground job: it edits, saves and exits, and a new replic
     { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
     const replica = await g.open(derive)
     try {
-      await replica.sync()
+      await replica.caughtUp()
       assert.equal((await g.file('/note.txt', replica)).text, 'hello from nano\n')
       const restored = await g.proc('nano-1', replica)
       assert.equal(restored.exitCode, 0)
@@ -204,7 +204,7 @@ test('Ctrl-C interrupts a waiting job through its own raise; a program without o
     { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
     const replica = await g.open(derive)
     try {
-      await replica.sync()
+      await replica.caughtUp()
       const restored = await g.proc('catch', replica)
       assert.equal(restored.stdout, usr1.stdout)
       assert.equal(restored.stateRoot, usr1.stateRoot)

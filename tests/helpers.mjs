@@ -66,7 +66,8 @@ export async function createOsTestSession({ host: existingHost, identity: existi
     syncIntervalMs: 0,
     builtins: osBuiltins(),
   })
-  await app.sync()
+  // A device joining an existing page reads only once its checkpoint is installed
+  await app.caughtUp()
   if (!existingGenesis) {
     for (const topic of ['vfs', 'db']) await bindOsTopic(app, topic, { accountsTopic: 'os/dev', sync: false })
     await app.sync()

@@ -82,6 +82,30 @@ export function checkClangImage(dir = imageRoot) {
   }
 }
 
+/**
+ * The package ships the Python image whole: with python.json (committed), every file it lists (the
+ * interpreter's, each library's, the wheelhouse's and the one-shot builds', which the interpreter
+ * package pins by ref) must be in artifacts/<dir>/ with its sha256 (scripts/build-python-image.mjs
+ * writes these shipping files), so no pinned ref names a file the package lacks.
+ */
+export function checkPythonImage(dir = imageRoot) {
+  const indexPath = join(dir, 'python.json')
+  if (!existsSync(indexPath)) return
+  const index = JSON.parse(readFileSync(indexPath, 'utf8'))
+  const parts = [index.python, ...(index.libraries ?? []), index.wheelhouse, index.builds].filter(part => part !== undefined)
+  for (const part of parts) {
+    const out = join(dir, 'artifacts', part.dir)
+    for (const [path, digest] of Object.entries(part.files)) {
+      const file = join(out, path)
+      assert.ok(existsSync(file), `python.json lists ${part.dir}/${path}, which artifacts/ lacks: run scripts/build-python-image.mjs before packing`)
+      assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'), digest, `Python image file drift: ${part.dir}/${path}`)
+    }
+  }
+  if (index.builds !== undefined) {
+    for (const key of Object.keys(index.builds.programs)) assert.ok(Object.hasOwn(index.builds.files, `${key}.wasm`), `python.json names build ${key} without its file`)
+  }
+}
+
 function imageFiles() {
   JSON.parse(readFileSync(join(imageRoot, 'python.json'), 'utf8'))
   // The C/C++ toolchain's index once scripts/build-clang-image.mjs has packed it.
@@ -171,5 +195,6 @@ function checkPackages() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   checkArtifactSources()
   checkClangImage()
+  checkPythonImage()
   if (!process.argv.includes('--artifacts-only')) checkPackages()
 }
