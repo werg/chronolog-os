@@ -67,7 +67,7 @@ test('the fixtures sit either side of the budget', () => {
 
 test('a job program build refuses a command over the compile budget and names it', () => {
   assert.throws(() => assertCompileBudget(over, 'JOBS_PROGRAM_TOO_COMPLEX', 'artifacts/x/bin/x'),
-    new RegExp(`^Error: JOBS_PROGRAM_TOO_COMPLEX:artifacts/x/bin/x:function_0:locals_${LOCALS}:blocks_\\d+ .*-O2 or wasm-opt --coalesce-locals`, 'u'))
+    new RegExp(`^Error: JOBS_PROGRAM_TOO_COMPLEX:artifacts/x/bin/x:function_0:locals_${LOCALS}:blocks_\\d+ .*-O2 or wasm-opt --coalesce-locals`, 'u'), 'the build refuses a function over the compile budget')
   assert.doesNotThrow(() => assertCompileBudget(under, 'JOBS_PROGRAM_TOO_COMPLEX', 'artifacts/x/bin/x'))
 })
 

@@ -33,6 +33,8 @@ guard = contextlib.nullcontext()
 if mode == 'guarded':
     import pip
     chronolog_pip.patch('pip', pip)
+    if not set(chronolog_pip.EAGER_IMPORTS).issubset(pip._EAGER_IMPORTS):
+        raise AssertionError('pip must preload the wheel link imports')
     from pip._internal.commands import install as install_command
     install_command._eagerly_import_modules((*install_command._INTERNAL_EAGER_IMPORTS, *pip._EAGER_IMPORTS))
     guard = install_command._prevent_further_imports()
@@ -180,7 +182,7 @@ function installWithCli(env = {}) {
 test('pip keeps the bytecode a wheel ships and compiles none', () => {
   const run = installWithCli()
   assert.equal(run.status, 0)
-  assert.equal(run.compile, '0')
+  assert.equal(run.compile, '0', 'pip compiles nothing')
   assert.deepEqual(run.pyc, { 'demo/__pycache__/__init__.cpython-313.pyc': 'shipped bytecode' })
 })
 

@@ -56,10 +56,10 @@ const sites = [
       ["(!stat.pageRoot && typeof stat.ref !== 'string')", '!stat.pageRoot', 'a module stored by reference must install'],
     ]],
   ['tests/notebook-kernel.test.mjs', 'a cell over budget or ending the process commits nothing; the kernel keeps its checkpoint', 'packages/wasm-os/src/notebook-kernel.mjs', [
-    ["(proc?.status === 'yielded' && !spentQuantum(proc))", "proc?.status === 'yielded'", 'a kernel that used the cell\'s whole budget is refused, not waited for'],
+    ["(proc?.status === 'yielded' && !spentQuantum(proc))", "proc?.status === 'yielded'", 'a cell that does not finish is refused and commits nothing'],
   ]],
   ['tests/runaway-interrupt.test.mjs', 'a runaway job is sliced by fuel, and Ctrl-C at its terminal ends it at the next boundary', 'packages/wasm-os/src/os-topic.mjs', [
-    ['quantumFuel: Math.min(maxFuel, JOB_SLICE_FUEL)', 'quantumFuel: maxFuel', 'a job runs in slices, not its whole budget at once'],
+    ['quantumFuel: Math.min(maxFuel, JOB_SLICE_FUEL)', 'quantumFuel: maxFuel', 'a job step ends before its whole fuel'],
   ]],
   ['tests/runaway-interrupt.test.mjs', 'a runaway job is sliced by fuel, and Ctrl-C at its terminal ends it at the next boundary', 'scripts/build-job-programs.mjs', [
     ["allowWasi: true, polls: 'io+fuel',", "allowWasi: true, polls: 'io',", 'a job program also stops after its quantum of fuel'],
@@ -69,7 +69,7 @@ const sites = [
   ]],
   ['tests/install-built.test.mjs', 'install-built admits standardized exceptions only with an explicit OS profile and private tags',
     'packages/wasm-os/src/install-built.mjs', [
-      ['exceptions === WASI_PROC_V3_EXCEPTIONS_V1 ? lowerWasmExceptions(bytes) : bytes', 'lowerWasmExceptions(bytes)', 'only the exceptions profile lowers a module before the check'],
+      ['exceptions === WASI_PROC_V3_EXCEPTIONS_V1 ? lowerWasmExceptions(bytes) : bytes', 'lowerWasmExceptions(bytes)', 'default profile rejects exceptions'],
     ]],
   ['tests/shell-large-files.test.mjs', 'shell commands write and read 300 KB and 5 MB files, the same on every replica', 'packages/wasm-os/src/drive-read.mjs', [
     ["  if (!res || res.pageRoot || typeof res.ref !== 'string' || !REF.test(res.ref)) return res\n",
@@ -104,10 +104,10 @@ const sites = [
       ['computeCasHash(page.bytes) !== hash', 'false', 'corrupted page must not execute'],
       ['source?.wasmHash !== wasmHash', 'false', 'snapshot must agree with the compiled wasm hash'],
     ]],
-  [autoportTest, 'validation admits a Preview 1 command and rejects SIMD, threads, legacy exceptions and scripts', autoport + 'convert.mjs', [
+  [autoportTest, 'validation admits a Preview 1 command and either exception form under its profile, and rejects SIMD, threads and scripts', autoport + 'convert.mjs', [
     ["kind === 'script' ? 'BIN_SCRIPT'", "false ? 'BIN_SCRIPT'", 'a script in bin/ is reported as a script'],
     ['else if (entry.sha256 !== sha256(bytes))', 'else if (false)', 'a changed binary no longer matches its recorded digest'],
-    ["if (usesExceptions !== (entry.exceptions === 'wasm-eh-v1'))", 'if (false)', 'the profile a module needs must be recorded'],
+    ["if (usesExceptions !== (entry.exceptions === 'wasm-eh-v1'))", 'if (false)', 'legacy try/catch needs the profile recorded too'],
     ['if (info.machine !== 243)', 'if (false)', 'an x86-64 ELF is refused'],
     ['if (!info.static)', 'if (false)', 'a dynamically linked ELF is refused'],
   ]],
@@ -484,7 +484,7 @@ const sites = [
     ['    if (os.path.dirname(path) != WHEELHOUSE or', '    if (True or', "one link of the wheel's files"],
   ]],
   ['tests/pip-wheel-links.test.mjs', "pip imports what the link needs before it installs: inside pip's import guard the wheel is still linked", 'packages/wasm-os/src/chronolog_pip.py', [
-    ['        module._EAGER_IMPORTS.update(EAGER_IMPORTS)\n', '', 'chronolog imported before pip refuses imports'],
+    ['        module._EAGER_IMPORTS.update(EAGER_IMPORTS)\n', '', 'pip must preload the wheel link imports'],
   ]],
   ['tests/exception-jobs.test.mjs', "a terminal program built with wasm-eh-v1 gets a job that requires its own command, and a name is its first package's", 'scripts/build-job-programs.mjs', [
     ["...(command.exceptions === 'wasm-eh-v1' ? { requires: [command.name] } : {}) })", '})',
@@ -555,7 +555,7 @@ const sites = [
   ['tests/foreground-jobs.test.mjs', 'sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C discards a typed line', osTopic, [
     ['    packages: pkgRefs,\n', '    packages: {},\n', 'exec mounts the packages installed in the OS'],
   ]],
-  ['tests/foreground-jobs.test.mjs', 'exec refuses a program with no job build, a fact that does not apply the spawn, and a bad terminal', osTopic, [
+  ['tests/foreground-jobs.test.mjs', 'exec refuses a program with no job build, a fact that does not apply the spawn, a bad terminal and a forbidden write', osTopic, [
     ["  if (job === null) return { ok: false, code: 'os:not_a_terminal_program' }", "  if (false) return { ok: false, code: 'os:not_a_terminal_program' }",
       'a program without a job build is refused'],
     ["      u.input?.arguments?.topic === self)) return { ok: false, code: 'os:exec_unapplied' }", "      u.input?.arguments?.topic === self) && false) return { ok: false, code: 'os:exec_unapplied' }",

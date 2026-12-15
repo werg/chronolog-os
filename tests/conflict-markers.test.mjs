@@ -10,9 +10,9 @@ import { conflictMarkers, trackedConflictMarkers } from '../scripts/check-confli
 const HUNK = 'const a = 1\n<<<<<<< HEAD\nconst b = 2\n=======\nconst b = 3\n>>>>>>> 1234abc (other)\nconst c = 4\n'
 
 test('a conflict hunk is refused in code and in Markdown, and a bare separator outside Markdown', () => {
+  assert.deepEqual(conflictMarkers('packages/a/src/x.mjs', 'a\r\n=======\r\nb\r\n'), [{ path: 'packages/a/src/x.mjs', line: 2, text: '=======' }], 'a bare separator outside Markdown is a conflict')
+  assert.deepEqual(conflictMarkers('docs/X.md', HUNK).map(m => m.line), [2, 6], 'a closing marker is a conflict')
   assert.deepEqual(conflictMarkers('scripts/x.mjs', HUNK).map(m => m.line), [2, 4, 6])
-  assert.deepEqual(conflictMarkers('docs/X.md', HUNK).map(m => m.line), [2, 6])
-  assert.deepEqual(conflictMarkers('packages/a/src/x.mjs', 'a\r\n=======\r\nb\r\n'), [{ path: 'packages/a/src/x.mjs', line: 2, text: '=======' }])
 })
 
 test('a Markdown heading underlined with =======, lookalikes, vendored trees and built artifacts pass', () => {

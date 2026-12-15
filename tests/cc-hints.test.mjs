@@ -87,7 +87,7 @@ test('nearest refusals: a success with a warning, and an error with no known cau
   // A hint on a success would be noise: the same undeclared-function text as a warning (C89).
   const c89 = cc(['-std=c89', '-c', 'hello.c'], { fake: { FAKE_COMPILE: "hello.c:2:3: warning: implicit declaration of function 'printf'\\n" } })
   assert.equal(c89.status, 0)
-  assert.deepEqual(hints(c89.stderr), [])
+  assert.deepEqual(hints(c89.stderr), [], 'cc hints only after a failed build')
 })
 
 test('colour: CLICOLOR_FORCE turns it on for Clang and wasm-ld, NO_COLOR and the caller\'s own flag win, and hints match through it', () => {
