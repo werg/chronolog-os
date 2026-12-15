@@ -269,18 +269,6 @@ function osVfsBinding(app, { accountsTopic, drive, domain, policy, imports }) {
   return { domain, topic: drive, module: imports['chronolog/vfs'], imports, builtins, config: { policy: osVfsPolicy(accountsTopic, policy) } }
 }
 
-/**
- * Bind `binds` (`bindTopic`'s parameters each) together: what they name published in one round and
- * the new bindings in one authority fact (`LogSession.bindTopics`), a bound topic rebound on its
- * own. A Chronolog without `bindTopics` binds them one by one. Results in order.
- */
-export async function bindTopicsOf(session, binds) {
-  if (binds.length > 1 && typeof session.bindTopics === 'function') return session.bindTopics(binds)
-  const results = []
-  for (const params of binds) results.push(await session.bindTopic(params))
-  return results
-}
-
 /** The standard module of an OS topic: the drive, a SQL database (`db`, `db/<name>`) or a Git source repo. */
 function osTopicModule(topic) {
   if (topic === 'vfs') return 'chronolog/vfs'
@@ -319,7 +307,7 @@ export async function bindOsTopic(app, topic, { accountsTopic, domain = 'os', im
 export async function bindOsServicesFromBytes(app, options = {}) {
   const { mail = 'mail', sudo = 'sudo' } = options
   const bindings = await prepareOsServiceBindingsFromBytes(app, { ...options, pendingAccounts: false })
-  const results = await bindTopicsOf(app.session, bindings)
+  const results = await app.session.bindTopics(bindings)
   for (const [i, bound] of results.entries()) {
     if (!bound.ok) throw new Error(`OS_SERVICE_BIND_REFUSED:${bindings[i].topic}:${bound.code ?? 'refused'}`)
   }
@@ -417,7 +405,7 @@ export async function bindInstalledOs(app, { topic, drive, domain, drivePolicy, 
     binds.push({ code: 'OS_VFS_BIND_REFUSED', params: osVfsBinding(app, { accountsTopic: topic, drive, domain, policy: drivePolicy, imports }) })
   }
   for (const params of extra) binds.push({ code: 'OS_ALSO_BIND_REFUSED', params })
-  const results = await bindTopicsOf(app.session, binds.map(b => b.params))
+  const results = await app.session.bindTopics(binds.map(b => b.params))
   for (const [i, bound] of results.entries()) {
     if (!bound.ok) throw new Error(`${binds[i].code}:${binds[i].params.topic}:${bound.code ?? 'refused'}`)
   }
