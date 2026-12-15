@@ -65,3 +65,12 @@ test('two builders must supply identical complete WASI command sets', t => {
   assert.deepEqual(lines.map(line => line.slice(66)), expectedFiles)
   assert.throws(verify, /EEXIST/)
 })
+
+test('the comparison job stages exactly the independently built starter commands and fetches Clang before checking the image', () => {
+  const job = readFileSync(resolve(import.meta.dirname, '../.github/workflows/reproducible-wasi.yml'), 'utf8').split('\n  verify:\n')[1]
+  const beforeCheck = job.split('node scripts/check-wasm-os-package.mjs --artifacts-only')[0]
+  assert.match(beforeCheck, /node scripts\/fetch-clang-image\.mjs/)
+  assert.match(beforeCheck, /cp verified\/chronolog-shell\.wasm packages\/wasm-os\/artifacts\//)
+  const tools = beforeCheck.match(/cp verified\/\{([\w,-]+)\}\.wasm packages\/wasm-os-tools\/artifacts\//)
+  assert.deepEqual(tools?.[1].split(',').sort(), [...starter.filter(name => name !== 'chronolog-shell'), 'wcc'].sort())
+})

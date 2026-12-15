@@ -33,11 +33,18 @@ export async function preparePython(dir, { fetchFn = fetch } = {}) {
     await writeFile(file, bytes)
   }
   execFileSync('python3.13', ['-I', '-S', join(import.meta.dirname, 'prepare-python.py'), dir, dir])
+  await prepareInterpreter(dir)
+}
+
+export async function prepareInterpreter(dir) {
   const index = JSON.parse(await readFile(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
   const slot = join(PREINSTALLED_DIR, 'artifacts', index.python.dir)
   await writeFile(join(dir, 'cpython.wasm'), await readFile(join(slot, 'bin/python3.wasm')))
-  const library = Object.keys(index.python.files).filter(path => path.startsWith('lib/') || path === 'LICENSE').sort()
-  execFileSync('python3.13', ['-I', '-S', '-c', OCI_LIBRARY, slot, join(dir, 'cpython.lib.zip')], { input: library.join('\n') })
+  // The dynamic image has no top-level LICENSE. Package the license from the
+  // same pinned CPython source tarball and require it for every new version.
+  const license = join(import.meta.dirname, 'licenses', 'CPython-' + index.python.version + '.txt')
+  const library = ['LICENSE', ...Object.keys(index.python.files).filter(path => path.startsWith('lib/')).sort()]
+  execFileSync('python3.13', ['-I', '-S', '-c', OCI_LIBRARY, slot, join(dir, 'cpython.lib.zip'), license], { input: library.join('\n') })
 }
 
 // The interpreter's library as one zip, its paths below lib/ (python3.13/...) and LICENSE, with
@@ -48,7 +55,7 @@ slot, out = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(out, 'w') as dest:
     for path in sys.stdin.read().split('\n'):
         info = zipfile.ZipInfo(path[4:] if path.startswith('lib/') else path)
-        with open(slot + '/' + path, 'rb') as source:
+        with open(sys.argv[3] if path == 'LICENSE' else slot + '/' + path, 'rb') as source:
             dest.writestr(info, source.read(), compress_type=zipfile.ZIP_DEFLATED)
 `
 
