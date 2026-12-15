@@ -16,7 +16,7 @@ The OS has one Python: CPython 3.13 for wasm32-wasip1, built by `packages/nix-au
 
 pip uses it with `no-index = true` and `find-links = /pkg/wheels`, or `index-url = file:///pkg/wheels/simple`. Every requirement of every wheel is in the wheelhouse; the build fails on one that is not.
 
-The OS also mounts each wheel unpacked, at `/pkg/wheel-files/<wheel>/<path in the wheel>`. The tree is made when the image's packages are stored (`wheelFilesTree` in `packages/wasm-os/src/preinstalled.mjs`). It leaves out each wheel's `RECORD`, and leaves out any wheel with a `.data` directory or that it cannot read. When pip installs a wheel from `/pkg/wheels` into a drive directory, `chronolog_pip` links that wheel's files there with one `/dev/chronolog` `link` call (`chronolog.link`). pip then writes only what it makes itself: `RECORD`, `INSTALLER`, `REQUESTED`, entry-point scripts and any file it marks executable. The drive names the image's blobs, so the install stages one `writeTree`, and no peer unpacks the wheel again. pip prints `Linking <wheel> from the image (<n> files)` for each. Where the link is refused, as in a one-shot run, pip writes every file. Storing the tree costs one blob per unpacked file when an OS with a wheelhouse is created: about 6,000 files and 175 MB for the current wheelhouse, about 16 s in Node.
+pip installs a wheel from the wheelhouse by reference. See [pip installs by reference](#pip-installs-by-reference).
 
 | Wheel | Tag | Notes |
 |---|---|---|
@@ -79,10 +79,32 @@ matplotlib's `_tkagg` is the one extension in the wheelhouse that calls `dlopen`
 
 The other design was wrappers in the interpreter: exported functions such as `__chronolog_dlopen` that call the host, with each extension's calls renamed to them. It was rejected because it needs a renamed link for every extension and a second way into the loader, and it would make the interpreter's exports part of the dl contract.
 
+## pip installs by reference
+
+The OS mounts each wheel of the wheelhouse unpacked as well, at `/pkg/wheel-files/<wheel>/<path in the wheel>`. The tree is made when the image's packages are stored (`wheelFilesTree` in `packages/wasm-os/src/preinstalled.mjs`). It leaves out each wheel's `RECORD`, which pip writes. It also leaves out any wheel with a `.data` directory (files for places other than site-packages) and any wheel it cannot read (zip64, a compression other than stored or deflated, a path outside the wheel).
+
+When pip installs a wheel, `chronolog_pip` links its files instead of writing them if all of these hold:
+
+- the wheel is in `/pkg/wheels`, and `/pkg/wheel-files/<wheel>` exists;
+- the target is a drive directory (`/mnt/...`; by default the shared venv's site-packages), and the purelib and platlib directories are the same;
+- the `/dev/chronolog` `link` call is accepted.
+
+The link is one call (`chronolog.link`). pip then writes only what it makes itself: `RECORD`, `INSTALLER`, `REQUESTED`, entry-point scripts, and any file it must mark executable. It prints `Linking <wheel> from the image (<n> files)` for each linked wheel.
+
+The drive entries name the image's blobs, so the step stages one `writeTree`. A peer that runs the step again neither inflates nor writes the wheel, and every peer reads the files as it reads the image.
+
+When the link is refused, pip writes every file as anywhere else. That happens in a one-shot run, which cannot link, and in a Chronolog without the call.
+
+Requirements and costs:
+
+- **Writing pip's records.** pip writes its records with a temporary file and `os.replace` in the dist-info directory, so a resident process needs `path_rename` as well as its `/tmp`. Upgrades and uninstalls also need `path_remove_directory`.
+- **Storing the tree.** It costs one blob per unpacked file when an OS with a wheelhouse is created: about 5,800 files and 175 MB for the current wheelhouse, about 16 s in Node. The OS stores it once, and the drive's entries name its blobs from then on.
+
 ## Checks
 
 - `tests/python-image.test.mjs` (no Nix, no compiler): side-module audit and refusals, global wheels, the dl calls, the interpreter's exports and imports, wheel names.
 - `tests/python-os-image.test.mjs` and `tests/pip-wheel-links.test.mjs` (no Nix): the unpacked wheel tree, and pip linking an image wheel (host Python, a stand-in link) or writing it when the link is refused.
+- `tests/python-wheels-runtime.test.mjs` (group python-dynamic): pip in a one-shot run installs numpy and pandas from the wheelhouse into a venv, and six into the shared venv. The one-shot run cannot link six, so pip writes its files, and they are the run's drive writes.
 - `tests/python-pip-drive.test.mjs` (group python-dynamic): `%pip install numpy` in a notebook kernel links numpy and OpenBLAS onto the drive, and the next cell, a second peer and a fresh peer import it.
 - `nix build .#autoport.python.wheelhouse`: builds every wheel, audits each, checks every import against the interpreter and the global wheels, and checks every requirement.
 - `packages/nix-autoport/python/smoke.mjs`: runs a built static image under the OS runtime and compares exact output twice. A smoke case that installs from the wheelhouse into a venv needs the host's dl calls in the runtime.
