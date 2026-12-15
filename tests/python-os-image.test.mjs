@@ -19,6 +19,7 @@ import { PYTHON_COMMANDS, PYTHON_IMAGE_FORMAT, pythonImagePackages, WHEEL_FILES,
 import { PYTHON_EXECUTABLE, PYTHON_IMAGE_LIBS, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 import { buildPythonImage, readWheelhouse } from '../scripts/build-python-image.mjs'
 import { librariesPth } from '../packages/wasm-os/src/cpython.mjs'
+import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -176,6 +177,17 @@ function zip(entries) {
   end.writeUInt32LE(size, 12); end.writeUInt32LE(offset, 16)
   return new Uint8Array(Buffer.concat([...local, ...central, end]))
 }
+
+test('a wheel is read whatever its size beyond what is inflated: the ceiling counts the selected entries, and a header that disagrees is refused', () => {
+  const wheel = zip([['pkg/_ext.so', 'x'.repeat(10)], ['pkg/data.py', 'y'.repeat(100), true]])
+  assert.throws(() => extractZipEntries(wheel, { maxBytes: 50 }), /^Error: ZIP_TOO_LARGE:pkg\/data\.py$/u)
+  assert.deepEqual(Object.keys(extractZipEntries(wheel, { maxBytes: 50, select: path => path.endsWith('.so') })), ['pkg/_ext.so'])
+  assert.deepEqual(Object.keys(extractZipEntries(wheel)).sort(), ['pkg/_ext.so', 'pkg/data.py'])
+  // A local header naming another file than the central directory does
+  const bytes = Buffer.from(wheel)
+  bytes[30] = 'q'.charCodeAt(0)
+  assert.throws(() => extractZipEntries(bytes), /^Error: ZIP_INVALID_ENTRY$/u)
+})
 
 test('a dynamic interpreter is mounted in every OS; a static one with exception handling only where wasm-eh-v1 is', async t => {
   const wasm = await interpreter({ exported: true })
