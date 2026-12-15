@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="https://chronolog-os-demo-f4fg.tendriller.site/"><strong>Open the shared Desktop ↗</strong></a>
+  <a href="docs/DESKTOP_APPS.md"><strong>Use the Desktop</strong></a>
   &nbsp;&bull;&nbsp;
-  <a href="https://chronolog-os-demo-f4fg.tendriller.site/?demo=replay#fifteen=9.13.11"><strong>Replay three moves ↗</strong></a>
+  <a href="docs/AGENTIC_SANDBOX_GUIDE.md"><strong>Configure a sandbox</strong></a>
   &nbsp;&bull;&nbsp;
   <a href="docs/GUIDE.md"><strong>Guide &rarr;</strong></a>
   &nbsp;&bull;&nbsp;
@@ -33,11 +33,13 @@ On the shared Desktop you can:
 - Fork a running program while it waits for input, and keep both futures.
 - Play chess against Stockfish and re-run any engine move in your own browser to check it, or draw on a Game of Life board together.
 
-## Try it in under a minute
+## Try a Desktop
 
-1. [Replay a game of Fifteen](https://chronolog-os-demo-f4fg.tendriller.site/?demo=replay#fifteen=9.13.11). Look at the end of the URL. **`9.13.11` is the game so far.** Your browser runs the three moves against the bundled starting board.
+Use a current Desktop page you can access. To create one from a registered Tendriller workspace, follow the [Desktop setup guide](https://github.com/werg/tendriller/blob/main/docs/WASM_OS_INTEGRATION.md). The previous public demo was retired during the storage reset.
+
+1. Append `?demo=replay#fifteen=9.13.11` to the Desktop root URL in a browser with access. Look at the end of the URL. **`9.13.11` is the game so far.** Your browser runs the three moves against the bundled starting board.
 2. If the timeline is hidden, open **History**. Select **Slide 9 left**, then **Fork** in the window's title bar. Try a different move. Choose **Latest** in the original window to compare the two boards.
-3. [Enter the shared Desktop](https://chronolog-os-demo-f4fg.tendriller.site/). Sign in and invite someone to the same URL. Open a shared app together, or start **Freedoom**, take a seat and choose **Invite friends** to play co-op in real time. The **Private Sandbox** gives you a place to experiment without changing the room.
+3. Return to the Desktop root. Sign in and invite another member through the page’s sharing controls. Open a shared app together, or start **Freedoom**, take a seat and choose **Invite friends** to play co-op in real time. The **Private Sandbox** gives you a place to experiment without changing the room.
 
 The puzzle gives you a small, inspectable example of a larger question. **What information would another computer need to continue from here?**
 
@@ -101,7 +103,7 @@ node scripts/validate-wasi-abi.mjs --verify "$(readlink -f result)"
 cat result/drv.json result/pkg.json
 ```
 
-Compare `drvHash` and `outputSha256` in `drv.json` with the [example on the demo page](https://chronolog-os-demo-f4fg.tendriller.site/#chronolog-crdt). A second builder can compare bytes for the same recipe. The manifest also tells you what the program needs from its host. The [port catalog and trust policies](docs/NIX_DERIVATION_ARCHITECTURE.md) explain how to add a command and decide whose builds to accept.
+Ask a second builder to run the same pinned recipe. Compare `drvHash` and `outputSha256` in both copies of `drv.json`. The manifest also tells you what the program needs from its host. The [port catalog and trust policies](docs/NIX_DERIVATION_ARCHITECTURE.md) explain how to add a command and decide whose builds to accept.
 
 ### Inside the shared computer
 
@@ -147,8 +149,16 @@ and `npm run test:portable` to exercise the checked-in commands.
 
 ## Packages from nixpkgs
 
-An OS created from this checkout starts with 82 commands converted automatically from nixpkgs, 93 with the `wasm-eh-v1` profile, from 44 packages (hello, tree, cmark, md4c, scdoc, bzip2, lz4, brotli, zstd, gzip, lzop, ncompress, cabextract, dos2unix, which, xxd, figlet, getopt, duktape, jq, mawk, byacc, re2c, flac, optipng, pngcrush, xxHash, cksfv, basez, gawk, gnused, diffutils, ed, less, bc, xz, lua5_4, sqlite, nano, gnum4, bison, gifsicle, mpg123, lua5_1),
-pinned as `/pkg/<name>`. They ship as `@chronolog/wasm-os-nixpkgs` (about 32 MiB unpacked), which every OS, including the Desktop's, loads into its content store. A terminal runs the ones that use the terminal (nano, sqlite3, bc) as foreground jobs: `scripts/build-job-programs.mjs` builds their resumable programs into the same package. The converter in [`packages/nix-autoport`](packages/nix-autoport) checks
+The [curated base](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs)
+has a 32 MiB budget. Available commands depend on the execution profile.
+The full `@chronolog/wasm-os-nixpkgs` distribution also carries the image's
+CPython and job programs. For example, `scripts/build-job-programs.mjs`
+builds resumable terminal programs for nano, sqlite3 and bc. Check the
+[shipping packages](packages/wasm-os/README.md) and the [environment lock](docs/AGENTIC_SANDBOX_GUIDE.md)
+when choosing tools. Installing a wheel on the drive, updating a compiler
+package and rebinding the OS image change different parts of the environment.
+
+The converter in [`packages/nix-autoport`](packages/nix-autoport) checks
 whether an attribute can become a WASI command or a static RISC-V machine command, builds it
 unmodified with one overlay, validates and smoke-runs the result, and publishes it to a signed
 registry log that pages install from. In a sample of 10 packages, 6 build, validate and run as plain WASI;

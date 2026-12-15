@@ -53,7 +53,7 @@ Run from Tendriller with Node 24 and Chromium. Each command ran three times. The
 
 ```sh
 node scripts/bench/desktop-startup.mjs ../agent/pages/chronolog-os-demo/dist
-node scripts/bench/desktop-startup.mjs https://chronolog-os-demo-f4fg.tendriller.site/
+node scripts/bench/desktop-startup.mjs "${DESKTOP_URL:?Set DESKTOP_URL to a current Desktop page}"
 ```
 
 | Milestone in milliseconds | Budget | Fixture runs | Live runs |
@@ -83,7 +83,7 @@ The public host still runs the earlier protocol. Edge cache and offline runtime 
 
 ## Private execution and first use · December 12, 2026
 
-A fresh Chromium guest opened the [Desktop demo](https://chronolog-os-demo-f4fg.tendriller.site/), selected the private Python shell, and evaluated `6 * 7 + 1`. Both versions returned 43. A second script printed `value 42` and exited to the shell. These observations are separate runs on a variable connection.
+A fresh Chromium guest opened the now-retired Desktop demo, selected the private Python shell, and evaluated `6 * 7 + 1`. Both versions returned 43. A second script printed `value 42` and exited to the shell. These observations are separate runs on a variable connection.
 
 | Measurement | Publication 59 | Publication 60 |
 | --- | ---: | ---: |
@@ -94,7 +94,7 @@ A fresh Chromium guest opened the [Desktop demo](https://chronolog-os-demo-f4fg.
 | Second script | 0.5 s | 0.5 s |
 | Time to prompt including page load | 7.4 s | 32.9 s |
 
-The request count measures the change most directly. The second run spent about 15 seconds waiting for the initial publication assets. Neither timing is a service guarantee. NetHack and Vector documents were fetched in the first run and absent in the second. Run `node scripts/bench/desktop.mjs https://chronolog-os-demo-f4fg.tendriller.site/` in Tendriller for a fresh guest probe with two isolated expressions.
+The request count measures the change most directly. The second run spent about 15 seconds waiting for the initial publication assets. Neither timing is a service guarantee. NetHack and Vector documents were fetched in the first run and absent in the second. Run `node scripts/bench/desktop.mjs "$DESKTOP_URL"` in Tendriller for a fresh guest probe with two isolated expressions.
 
 Chronolog batches sibling nodes already identified by a public index. A scratchpad fills only its own overlay. The regression compares cold and warm outcomes on 28 leaves, checks the sum of 378, checks that the parent remains cold, and simulates a failed batch. It requires two batches of 24 and four nodes for a successful scan. An unavailable neighbour must not prevent a required read. No OS transitions, fuel rules, receipt formats or shipping pins changed.
 
