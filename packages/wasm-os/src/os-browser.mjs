@@ -405,10 +405,18 @@ async function putOsServices(app, { servicesSource, accountsSource, stagedTopicS
  */
 export async function bindInstalledOs(app, { topic, drive, domain, drivePolicy, descriptor, module, imports, shellRef, config, alsoBind = null }) {
   const binds = [{ code: 'OS_BIND_REFUSED', params: { domain, topic, module, imports, config, initialState: osTopicState({ drive }) } }]
-  if (app.session.domainOfTopic(drive) === domain && !app.session.authority?.latest().registers.bindings.has(drive)) {
+  // A page can supply its own drive program and policy in the same fact.
+  // Never synthesize a second binding or silently discard a requested policy.
+  const extra = (await alsoBind?.(config)) ?? []
+  const drives = extra.filter(params => params.topic === drive)
+  if (drives.length) {
+    if (drivePolicy !== undefined || drives.length > 1) throw new Error('OS_VFS_POLICY_CONFLICT')
+    if (drives[0].domain !== domain || app.session.domainOfTopic(drive) !== domain) throw new Error('OS_VFS_DOMAIN_MISMATCH')
+    if (app.session.authority?.latest().registers.bindings.has(drive)) throw new Error('OS_VFS_ALREADY_BOUND')
+  } else if (app.session.domainOfTopic(drive) === domain && !app.session.authority?.latest().registers.bindings.has(drive)) {
     binds.push({ code: 'OS_VFS_BIND_REFUSED', params: osVfsBinding(app, { accountsTopic: topic, drive, domain, policy: drivePolicy, imports }) })
   }
-  for (const params of (await alsoBind?.(config)) ?? []) binds.push({ code: 'OS_ALSO_BIND_REFUSED', params })
+  for (const params of extra) binds.push({ code: 'OS_ALSO_BIND_REFUSED', params })
   const results = await bindTopicsOf(app.session, binds.map(b => b.params))
   for (const [i, bound] of results.entries()) {
     if (!bound.ok) throw new Error(`${binds[i].code}:${binds[i].params.topic}:${bound.code ?? 'refused'}`)

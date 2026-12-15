@@ -329,6 +329,11 @@ const sites = [
   [hardening, 'anonymous participants get friendly anon word-list names by default and cannot spoof mail or sudo', services, [
     ["if (args.topic !== ctx.config.accountsTopic) return fail(kind, 'source_denied')", '', 'mail applyFrom may only read its configured signed OS source'],
   ]],
+  [sudoTest, 'a page may bind its configured drive with the OS exactly once, without silently replacing a drive policy', osBrowser, [
+    ['drivePolicy !== undefined || drives.length > 1', 'drives.length > 1', 'Missing expected rejection'],
+    ['drives[0].domain !== domain || ', '', 'Missing expected rejection'],
+    ["if (app.session.authority?.latest().registers.bindings.has(drive)) throw new Error('OS_VFS_ALREADY_BOUND')", '', 'Missing expected rejection'],
+  ]],
   [sudoTest, 'a fresh OS and its pending account services share one binding batch and preserve the service policy after reopen', osBrowser, [
     ['(accountsDomain !== domain && !(pendingAccounts && accountsDomain === undefined))', 'false', 'Missing expected rejection'],
   ]],
@@ -745,5 +750,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 285,
+  expected: 288,
 })
