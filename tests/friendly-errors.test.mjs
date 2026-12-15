@@ -114,7 +114,7 @@ test('the innermost known code explains a nested failure, and the whole text sta
   assert.match(tooComplex.next, /-O2, or wasm-opt --coalesce-locals/u)
   const thrown = Object.assign(new Error('WASM_MODULE_REJECTED:compile_cost: function 3014 has 39246 locals and 18509 blocks'),
     { code: 'WASM_MODULE_REJECTED', rejection: 'wasi:module_too_complex:function_3014:locals_39246:blocks_18509' })
-  assert.equal(explainFailure(thrown).code, 'wasi:module_too_complex')
+  assert.equal(explainFailure(thrown).code, 'wasi:module_too_complex', "a module refusal's recorded rejection")
   // Nearest rejected: another module refusal keeps the generic words.
   assert.equal(explainFailure(Object.assign(new Error('WASM_MODULE_REJECTED:import'), { code: 'WASM_MODULE_REJECTED' })).code, 'WASM_MODULE_REJECTED')
 })

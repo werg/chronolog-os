@@ -21,6 +21,11 @@ const node = (...args) => execFileSync(process.execPath, args, {
 try {
   const paths = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' })
   for (const path of paths.split('\0').filter(Boolean)) cpSync(join(root, path), join(work, path))
+  // The conflict marker check uses the Git index. Index just the copied inputs,
+  // before the comparison build creates any dependencies or generated files.
+  execFileSync('git', ['init', '-q'], { cwd: work })
+  execFileSync('git', ['--literal-pathspecs', 'add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'],
+    { cwd: work, input: paths })
   node('scripts/chronolog-pin.mjs', '--from-local', repo, '--rev', sha)
   node('scripts/chronolog-pin.mjs', '--check')
   const pin = JSON.parse(readFileSync(join(work, 'vendor/chronolog/PIN.json')))

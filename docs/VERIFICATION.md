@@ -4,7 +4,7 @@ For the same admitted inputs and clock, compare the result, state and RAM roots,
 
 ## Start in a clean checkout
 
-Use Node 24, npm and Git. The default command checks the inventory and workflow routes, validates all nine vendored packages, checks the Wasm app and distributable package, explores the models, runs the portable tests and VFS chaos suite, and executes the portable source mutations.
+Use Node 24, npm and Git. The default command checks the inventory and workflow routes, validates all eight vendored packages, checks the Wasm app and distributable package, explores the models, runs the portable tests and VFS chaos suite, and executes the portable source mutations.
 
 ```sh
 npm ci --ignore-scripts

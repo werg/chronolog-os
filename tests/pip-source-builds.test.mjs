@@ -41,7 +41,8 @@ elif missing == 'processes':
     sys.modules['_posixsubprocess'] = None
 elif missing == 'compiler':
     pip.COMPILER = '/nowhere/cc'
-pip.patch('pip', None)
+from types import SimpleNamespace
+pip.patch('pip', SimpleNamespace(_EAGER_IMPORTS=set()))
 pip._skipped['srconly'] = [('sdist', 'srconly-1.0.tar.gz')]
 keys = ['PIP_ONLY_BINARY', 'PIP_PREFER_BINARY', 'CC', 'CXX', 'LDSHARED', 'LDCXXSHARED', 'AR', 'CFLAGS', 'SOURCE_DATE_EPOCH']
 print(json.dumps({'reason': pip.source_builds(), 'env': {k: os.environ.get(k) for k in keys}, 'refusal': pip.refusal('srconly')}))
@@ -75,7 +76,7 @@ test('nearest refusals: without any one piece, pip installs wheels only and says
     const run = probe(missing)
     assert.equal(run.reason, reason, missing)
     assert.deepEqual(run.env, { PIP_ONLY_BINARY: ':all:', PIP_PREFER_BINARY: null, CC: null, CXX: null, LDSHARED: null,
-      LDCXXSHARED: null, AR: null, CFLAGS: null, SOURCE_DATE_EPOCH: null }, missing)
+      LDCXXSHARED: null, AR: null, CFLAGS: null, SOURCE_DATE_EPOCH: null }, `pip builds sdists only when the OS has every piece a build needs (missing ${missing})`)
     assert.equal(run.refusal, `srconly has only a source distribution. Building it ${reason}, so only wheels install here.`)
   }
 })

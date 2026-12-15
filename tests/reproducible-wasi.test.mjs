@@ -56,7 +56,7 @@ test('two builders must supply identical complete WASI command sets', t => {
   const shellImports = WebAssembly.Module.imports(new WebAssembly.Module(readFileSync(resolve(a, 'chronolog-shell.wasm'))))
   assert.ok(shellImports.some(i => i.module === 'wasi_ext' && i.name === 'posix_spawn'), 'the shell spawns through wasi_ext')
   for (const dir of [a, b]) writeFileSync(resolve(dir, 'ruff.wasm'), commandImporting('wasi_ext', 'mmap'))
-  assert.throws(verify, /Unexpected command ABI in ruff\.wasm/)
+  assert.throws(verify, /Unexpected command ABI in ruff\.wasm/, 'a command imports only the wasi_ext calls the OS binds')
   assert.equal(existsSync(output), false)
   copyFileSync(resolve(artifacts, 'fd.wasm'), resolve(a, 'ruff.wasm'))
   copyFileSync(resolve(a, 'ruff.wasm'), changed)

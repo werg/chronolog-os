@@ -40,9 +40,14 @@ test('a runaway program compiled to stop at fuel checks runs in quanta, and SIGK
 })
 
 test('a runaway job is sliced by fuel, and Ctrl-C at its terminal ends it at the next boundary', { timeout: 120_000 }, async t => {
-  const g = await openJobOs(t, async cas => ({ loop: await putJobProgram(cas, await buildJobProgram(LOOP)) }))
+  const program = await buildJobProgram(LOOP)
+  assert.equal(program.profile.polls, 'io+fuel', 'a job program also stops after its quantum of fuel')
+  const g = await openJobOs(t, async cas => ({ loop: await putJobProgram(cas, program) }))
   const started = Date.now()
-  const proc = await g.exec(['loop'], 'loop', { permissions })
+  let proc
+  await assert.doesNotReject(async () => {
+    proc = await g.exec(['loop'], 'loop', { permissions })
+  }, 'a job step ends before its whole fuel')
   assert.equal(proc.status, 'yielded', `a job step ends before its whole fuel: ${JSON.stringify(proc).slice(0, 400)}`)
   assert.ok(Date.now() - started < 10_000, 'the first slice returns promptly')
   // The device that shows it runs its next slice, fenced to the continuation the first one left.

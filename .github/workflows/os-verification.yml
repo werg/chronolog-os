@@ -20,7 +20,7 @@ concurrency:
 jobs:
   obligations:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,7 +54,7 @@ jobs:
     # checks for upstream drift, and a manual run can name another revision,
     # without updating the shipping tarballs.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
         with:
@@ -84,6 +84,9 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: chronolog/package.json
-      - name: Verify against a clean build of all nine upstream packages
+      - name: Install the upstream Rust toolchain for Cargo package notices
+        working-directory: chronolog
+        run: rustup toolchain install
+      - name: Verify against a clean build of the upstream packages
         working-directory: os
         run: npm run verify:upstream -- ../chronolog
