@@ -21,7 +21,7 @@ export const groups = {
       'native-replay', 'native-snapshot-admission', 'nix-autoport', 'nix-autoport-install', 'optimistic-os', 'os-hardening', 'proc-schedule', 'slow-derivation', 'reproducible-wasi', 'sql-db', 'sudo-consensus',
       'python-libs', 'python-image', 'wasi-posix', 'wcc-posix',
       'unlocks', 'verification', 'wasi-porter-abi', 'wasm-os', 'wasm-os-package', 'wizer-snapshot',
-      'zk-processes',
+      'zk-processes', 'conflict-markers',
       'zk-shell',
       'zk-verifier',
       'shell-large-files', 'execd', 'vm-boot-image', 'jets-default', 'notebook-kernel', 'notebook-polish', 'notebook-a11y', 'chess-text', 'desktop-bridge-labels', 'foreground-jobs', 'job-build-isolation', 'python-os-image', 'manifest-limits', 'runaway-interrupt', 'os-upgrade', 'os-image-root', 'lazy-replicas', 'fork-diff', 'machine-timeline', 'machine-timeline-at',
@@ -127,6 +127,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     .map(path => parse(readFileSync(resolve(root, path), 'utf8')))
   checkWorkflows(workflows)
   checkUpstreamRevisions(workflows, JSON.parse(readFileSync(resolve(root, 'vendor/chronolog/PIN.json'), 'utf8')).source)
+  const { trackedConflictMarkers } = await import('./check-conflict-markers.mjs')
+  const markers = trackedConflictMarkers(root)
+  assert.deepEqual(markers.map(m => m.path + ':' + m.line), [], 'merge conflict markers in tracked files')
   for (const [name, entries] of Object.entries(groups)) {
     for (const path of entries) assert.ok(readFileSync(resolve(root, path), 'utf8').trim(), 'empty test ' + path)
     console.log(name, entries.length, 'files')
