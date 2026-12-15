@@ -38,7 +38,13 @@ const trustChunk = (() => {
 })()
 const lazyTest = ['tests/lazy-replicas.test.mjs',
   'a replica with no window open folds notebook runs, a terminal command and a job without running or fetching them, and runs a cell only when it acts']
+const conflictTest = 'tests/conflict-markers.test.mjs'
+const conflictMarkers = 'scripts/check-conflict-markers.mjs'
 const sites = [
+  [conflictTest, 'a conflict hunk is refused in code and in Markdown, and a bare separator outside Markdown', conflictMarkers, [
+    ["    if (markdown && line === '=======') return\n", "    if (line === '=======') return\n", 'a bare separator outside Markdown is a conflict'],
+    ['const MARKER = /^(?:<<<<<<< |=======$|>>>>>>> )/u', 'const MARKER = /^(?:<<<<<<< |=======$)/u', 'a closing marker is a conflict'],
+  ]],
   ['tests/install-built.test.mjs', 'install exactly the reviewed /mnt bytes as a public WASI package in one fact',
     'packages/wasm-os/src/install-built.mjs', [
       // The guard's module test has no mutation: the instrumenter refuses every module
@@ -701,8 +707,8 @@ await verifyMutations({
   inputs: ['experiments/linux-reentry', 'packages/wasm-os/src', 'scripts/build-job-programs.mjs', 'scripts/build-python-image.mjs',
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
-    'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
+    'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 246,
+  expected: 248,
 })

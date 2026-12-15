@@ -67,6 +67,6 @@ The comparison copies tracked OS files into a temporary directory, builds upstre
 
 ## Changing the gates
 
-Register each new JS test file once in [the test inventory](../scripts/verification-inventory.mjs) and provide the group's artifacts in CI. Run `npm run verify:inventory` to catch unclassified files and missing PR commands. For a Rust crate with new tests, add its target to [the Rust runner](../scripts/test-rust.mjs). The inventory checks workflow declarations. Confirm actual execution in GitHub Actions, especially when editing conditional jobs or path filters.
+Register each new JS test file once in [the test inventory](../scripts/verification-inventory.mjs) and provide the group's artifacts in CI. Run `npm run verify:inventory` to catch unclassified files, missing PR commands and merge conflict markers left in tracked text files ([the check](../scripts/check-conflict-markers.mjs) skips binaries, vendored trees and nix-autoport's built artifacts, and lets a Markdown `=======` underline pass). For a Rust crate with new tests, add its target to [the Rust runner](../scripts/test-rust.mjs). The inventory checks workflow declarations. Confirm actual execution in GitHub Actions, especially when editing conditional jobs or path filters.
 
 Report the commit, guest or compiler revision, group totals, failing seeds and pending checks in the [PR template](../.github/pull_request_template.md). Source-built Linux and reproducible packaging require their own evidence even after the default tests pass.
