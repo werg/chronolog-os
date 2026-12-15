@@ -203,7 +203,7 @@ diff --git a/llvm/lib/Support/CrashRecoveryContext.cpp b/llvm/lib/Support/CrashR
 +//
 +// WASI traps are always fatal, and recovery is not possible. Do nothing.
 +
-+static void installExceptionOrSignalHandlers() {}
++static void installExceptionOrSignalHandlers(bool) {}
 +static void uninstallExceptionOrSignalHandlers() {}
 +
 +#else // !_WIN32 && !__wasi__
@@ -336,7 +336,7 @@ diff --git a/llvm/lib/Support/raw_socket_stream.cpp b/llvm/lib/Support/raw_socke
 diff --git a/llvm/lib/Support/Signals.cpp b/llvm/lib/Support/Signals.cpp
 --- a/llvm/lib/Support/Signals.cpp
 +++ b/llvm/lib/Support/Signals.cpp
-@@ -357,9 +357,19 @@
+@@ -357,9 +357,20 @@
  }
  
  // Include the platform-specific parts of this class.
@@ -344,7 +344,8 @@ diff --git a/llvm/lib/Support/Signals.cpp b/llvm/lib/Support/Signals.cpp
 +#if defined(__wasi__)
 +// WASI does not have signals.
 +void llvm::sys::AddSignalHandler(sys::SignalHandlerCallback FnPtr,
-+                                 void *Cookie) {}
++                                 void *Cookie, bool) {}
++void llvm::sys::PrintStackTraceOnErrorSignal(StringRef, bool) {}
 +void llvm::sys::RunInterruptHandlers() {}
 +void sys::CleanupOnSignal(uintptr_t Context) {}
 +bool llvm::sys::RemoveFileOnSignal(StringRef Filename, std::string *ErrMsg) {
@@ -617,8 +618,8 @@ diff --git a/llvm/lib/Support/Unix/Process.inc b/llvm/lib/Support/Unix/Process.i
  
  std::error_code Process::SafelyCloseFileDescriptor(int FD) {
 +#if defined(__wasi__)
-+  ::close(FD);
-+  return errnoAsErrorCode();
++  if (::close(FD) < 0) return errnoAsErrorCode();
++  return std::error_code();
 +#else
    // Create a signal set filled with *all* signals.
    sigset_t FullSet, SavedSet;
@@ -785,3 +786,28 @@ diff --git a/llvm/lib/Support/Unix/Watchdog.inc b/llvm/lib/Support/Unix/Watchdog
    alarm(0);
  #endif
  }
+diff --git a/clang/tools/driver/driver.cpp b/clang/tools/driver/driver.cpp
+--- a/clang/tools/driver/driver.cpp
++++ b/clang/tools/driver/driver.cpp
+@@ -56,5 +56,5 @@
+ #include <set>
+ #include <system_error>
+-#if LLVM_ON_UNIX
++#if LLVM_ON_UNIX && !defined(__wasi__)
+ #include <signal.h>
+ #endif
+@@ -477,4 +477,4 @@
+-#if LLVM_ON_UNIX
++#if LLVM_ON_UNIX && !defined(__wasi__)
+   // On Unix, signals are represented by return codes of 128 plus the signal
+   // number. If the return code indicates it was from a signal handler, raise
+   // the signal so that the exit code includes the signal number, as required
+diff --git a/llvm/lib/Support/Unix/Path.inc b/llvm/lib/Support/Unix/Path.inc
+--- a/llvm/lib/Support/Unix/Path.inc
++++ b/llvm/lib/Support/Unix/Path.inc
+@@ -966,4 +966,4 @@
+-#if defined(__MVS__) || defined(_AIX)
++#if defined(__MVS__) || defined(_AIX) || defined(__wasi__)
+   // If we don't have madvise, or it isn't beneficial, treat this as a no-op.
+ #elif defined(POSIX_MADV_RANDOM)
+   ::posix_madvise(Mapping, Size, POSIX_MADV_RANDOM);

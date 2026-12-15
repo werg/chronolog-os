@@ -441,6 +441,14 @@ static int compiler(int argc, char **argv, int cxx) {
   push(&a, concat("-resource-dir=", concat(lib, "/resource")));
   push(&a, "-isystem");
   push(&a, concat(lib, "/posix/include"));
+  // The WASI driver cannot discover libc++'s version directory by
+  // enumerating the mounted sysroot. Match wasi-sdk 34's multilib layout.
+  if (cxx && !has(argc, argv, "-nostdinc") && !has(argc, argv, "-nostdinc++") &&
+      !has(argc, argv, "-nostdlibinc")) {
+    push(&a, "-isystem");
+    push(&a, concat(lib, eh ? "/sysroot/include/wasm32-wasip1/eh/c++/v1"
+                           : "/sysroot/include/wasm32-wasip1/noeh/c++/v1"));
+  }
   push(&a, "-D_WASI_EMULATED_PROCESS_CLOCKS");
   push(&a, "-D_WASI_EMULATED_MMAN");
   push(&a, "-mexception-handling");
@@ -470,6 +478,11 @@ static int compiler(int argc, char **argv, int cxx) {
     push(&a, "-Wl,--experimental-pic");
   } else if (!relocatable && !nostdlib) {
     if (!stack) push(&a, STACK);
+    if (!has(argc, argv, "-mexec-model=reactor") && !has(argc, argv, "-nostartfiles") &&
+        !has(argc, argv, "-Wl,--no-entry")) {
+      push(&a, "-Wl,--undefined=__main_argc_argv");
+      push(&a, "-lrequire-main");
+    }
     push(&a, "-lchronolog-posix");
     push(&a, "-lsetjmp");
     if (eh) push(&a, "-lunwind");

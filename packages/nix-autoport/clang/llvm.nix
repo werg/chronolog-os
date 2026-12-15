@@ -24,9 +24,10 @@ let
   # The projects the build reads, without tests and docs, patched for WASI.
   src = native.runCommand "llvm-project-wasi-src-${builtins.substring 0 12 rev}" { } ''
     mkdir -p $out
-    for d in llvm clang lld cmake third-party libunwind; do cp -r ${upstream}/$d $out/; done
+    for d in llvm clang lld cmake third-party libunwind libc libcxx; do cp -r ${upstream}/$d $out/; done
     chmod -R u+w $out
-    for p in llvm clang lld; do rm -rf $out/$p/test $out/$p/unittests $out/$p/docs; done
+    for p in llvm clang lld libc libcxx; do rm -rf $out/$p/test $out/$p/unittests; done
+    rm -rf $out/{llvm,clang,libc,libcxx}/docs
     cd $out && patch -p1 < ${./llvm-wasi.patch}
   '';
   tools = [ "AR" "CXXFILT" "NM" "OBJCOPY" "OBJDUMP" "READOBJ" "SIZE" ];
@@ -101,7 +102,7 @@ in native.stdenv.mkDerivation {
   '';
   installPhase = ''
     runHook preInstall
-    install -Dm444 $NIX_BUILD_TOP/wasm/bin/llvm.wasm $out/bin/llvm.wasm
+    install -Dm444 $NIX_BUILD_TOP/wasm/bin/llvm $out/bin/llvm.wasm
     for p in llvm clang lld; do install -Dm444 $p/LICENSE.TXT $out/share/licenses/$p/LICENSE.TXT; done
     # Only Preview 1 imports: the OS runs it as any other command.
     ${native.nodejs_24}/bin/node -e '
