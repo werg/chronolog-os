@@ -7,7 +7,7 @@
 
 import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
-import { casRef, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { casRef, decodePackageNode, parseCasRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { pythonPackages, putPythonLibrary, putWheelFiles } from './python-libs.mjs'
 import { assertMount } from './converge.mjs'
 export { diffEnv, applyEnv, mergeLocks } from './converge.mjs'
@@ -277,6 +277,26 @@ export async function importLibraryTreeToCas(cas, {
 }
 
 /**
+ * The value of `CHRONOLOG_PYTHON_LIBDIRS` for a package map (`{ <mount>: { ref } }` or
+ * `{ <mount>: ref }`): the `/pkg/<mount>/lib` of each library package (a library tree and no
+ * commands: a python-lib, a PyPI wheel, a Core library), in mount order, joined with `:`; '' when
+ * there is none. The image's Python appends exactly these to its path (sitecustomize), so it never
+ * looks through /pkg. Each package's node must be in `cas` (ENV_PACKAGE_UNAVAILABLE).
+ */
+export async function pythonLibraryDirs(cas, packages) {
+  const dirs = []
+  for (const [mount, item] of Object.entries(packages ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    const ref = typeof item === 'string' ? item : item?.ref
+    if (typeof ref !== 'string') continue
+    const node = await cas.get(parseCasRef(ref), 'public')
+    if (!node) throw new Error('ENV_PACKAGE_UNAVAILABLE:' + mount)
+    const tool = decodePackageNode(node.bytes).tool
+    if (tool?.libRoot && !(tool.bin && Object.keys(tool.bin).length)) dirs.push('/pkg/' + mount + '/lib')
+  }
+  return dirs.join(':')
+}
+
+/**
  * Resolve a declarative `chronolog.env.json` manifest into a deterministic `chronolog.lock.json`.
  * Supports specs:
  * - `starter:<name>` -> built-in `@chronolog/wasm-os` core package
@@ -284,7 +304,9 @@ export async function importLibraryTreeToCas(cas, {
  * - `cas:sha256-...` -> pinned CAS package ref directly
  * - `image:python3` -> the image's Python (python.json), the same /pkg/python3 an OS runs
  * - `python-lib:<version>` / `pypi:<name>==<version>` -> a Python library at /pkg/<mount>/lib, which
- *   the image's Python puts on its path; `precompile` adds its bytecode (needs python3.13 on the host)
+ *   the lock names in `policy.env.CHRONOLOG_PYTHON_LIBDIRS` (as it does any library package, a Core
+ *   one too) for the image's Python to put on its path; `precompile` adds its bytecode (needs
+ *   python3.13 on the host)
  */
 export async function lockEnv(manifest, {
   cas,
@@ -347,8 +369,8 @@ export async function lockEnv(manifest, {
   const lockedPackages = {}
   const starters = new Map()
   for (const [mountName, spec] of Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
-    // A Python library at /pkg/<mount>/lib: the image's Python puts every mounted library on its
-    // path (sitecustomize), so a lock names no PYTHONPATH.
+    // A Python library at /pkg/<mount>/lib: the lock names it in CHRONOLOG_PYTHON_LIBDIRS, which
+    // the image's Python appends to its path (sitecustomize); no PYTHONPATH.
     if (spec.startsWith('python-lib:')) {
       lockedPackages[mountName] = await putPythonLibrary(cas, mountName, spec, fetchFn, precompile)
       continue
@@ -417,6 +439,9 @@ export async function lockEnv(manifest, {
   const policy = { ...manifest.policy }
   if (manifest.executionBackend !== undefined) policy.env = { ...policy.env, CHRONOLOG_EXECUTION_BACKEND: execution }
   if (Object.keys(modules).length) policy.env = { ...policy.env, CHRONOLOG_JS_MODULES: JSON.stringify(modules) }
+  // Every run and job of the OS gets the lock's env (os-topic commandEnv): the libraries it mounts
+  const libdirs = await pythonLibraryDirs(cas, lockedPackages)
+  if (libdirs) policy.env = { ...policy.env, CHRONOLOG_PYTHON_LIBDIRS: libdirs }
   return {
     format: ENV_LOCK_FORMAT,
     runtime: manifest.runtime ?? 'wasm-os',

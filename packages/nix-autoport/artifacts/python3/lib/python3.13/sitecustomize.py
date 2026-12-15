@@ -22,17 +22,13 @@ if not hasattr(os, 'umask'):
 
 
 def _mounted_libraries():
-    """Every mounted library (/pkg/<name>/lib of a package without commands: a python-lib, a
-    PyPI wheel or a Core library) goes on the path after the standard library, the user site and
-    the image's own libraries, so a run sees the libraries its environment mounts and what pip
-    installed wins over them."""
-    try:
-        names = sorted(os.listdir('/pkg'))
-    except OSError:
-        return
-    for name in names:
-        path = '/pkg/' + name + '/lib'
-        if path not in sys.path and os.path.isdir(path) and not os.path.isdir('/pkg/' + name + '/bin'):
+    """The libraries the environment mounts (CHRONOLOG_PYTHON_LIBDIRS, which its lock names: the
+    /pkg/<name>/lib of each package without commands, such as a python-lib, a PyPI wheel or a Core
+    library) go on the path after the standard library, the user site and the image's own
+    libraries, so what pip installed wins over them. Nothing under /pkg is looked at: touching a
+    package fetches it, and an image has about a hundred."""
+    for path in os.environ.get('CHRONOLOG_PYTHON_LIBDIRS', '').split(':'):
+        if path and path not in sys.path:
             sys.path.append(path)
 
 

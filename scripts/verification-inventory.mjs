@@ -44,7 +44,7 @@ export const groups = {
   // pip builds a C extension from its sdist in the OS: needs python.json built from the dynamic
   // interpreter and its wheelhouse, and clang.json (.github/workflows/reproducible-wasi.yml).
   'python-build': tests('python-sdist-build'),
-  python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device', 'python-pip', 'python-ipython-system'),
+  python: tests('cpython', 'notebook-kernel-cpython', 'python-jobs', 'python-device', 'python-pip', 'python-ipython-system', 'python-start-hydration'),
   'core-python': tests('core-oci', 'core-python'),
   specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],
 }

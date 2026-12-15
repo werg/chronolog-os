@@ -564,10 +564,8 @@ const sites = [
     ['        factId: tx.factId,\n        principal,\n        user,\n', '        factId: tx.opId,\n        principal,\n        user,\n',
       'a run names the fact that ran it'],
   ]],
-  // The committed image's copy is what a run loads (scripts/build-python-image.mjs copies it from
-  // packages/wasm-os/src/sitecustomize.py).
-  ['tests/cpython.test.mjs', "the image's Python puts every mounted library on its path", 'packages/nix-autoport/artifacts/python3/lib/python3.13/sitecustomize.py', [
-    [" and not os.path.isdir('/pkg/' + name + '/bin')", '', 'Expected values to be strictly equal'],
+  ['tests/cpython.test.mjs', "the image's Python puts the libraries its environment names on its path", 'packages/wasm-os/src/env.mjs', [
+    ["if (tool?.libRoot && !(tool.bin && Object.keys(tool.bin).length)) dirs.push", 'if (tool?.libRoot) dirs.push', 'Expected values to be strictly equal'],
   ]],
   ['tests/cpython.test.mjs', "an environment locks the image's Python", 'packages/wasm-os/src/env.mjs', [
     ["if (spec !== 'image:python3' || !['python3', 'python', 'py'].includes(mountName))", "if (spec !== 'image:python3')", 'Missing expected rejection'],

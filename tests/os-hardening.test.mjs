@@ -4,7 +4,7 @@ import test from 'node:test'
 import { extractClaimAssertions, signClaimFact } from '@chronolog/derivations'
 import { DerivationClaimIndex, DerivationTable, QuickJsSandbox, seedStandardModules } from '@chronolog/materializer'
 import { admitPrincipal, createLog, DEFAULT_PROGRAM_BUILTINS, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
-import { compileWasmContinuation, putPackageDag } from '@chronolog/peer-session/kernel'
+import { compileWasmContinuation, getDefaultJetRegistry, putPackageDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
 import { bindOsServices, bindOsVfs, claimOsAccount, createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { applyEnv, lockEnv } from '../packages/wasm-os/src/env.mjs'
@@ -48,8 +48,13 @@ async function submitUpdates(app, updates) {
 const writeFile = (path, text) => update('vfs', 'writeFile', { path, text })
 const readFile = (app, path) => app.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })
 
+/** WASI programs run, on the portable engine (an instance) or on a native jet (its own count). */
 function countShellExecutions(t) {
   const Instance = WebAssembly.Instance
+  const jetRuns = () => (getDefaultJetRegistry()?.list() ?? [])
+    .filter(jet => jet.profileId === 'wasi-proc-v3' && typeof jet.stats === 'function')
+    .reduce((sum, jet) => sum + jet.stats().instances, 0)
+  const jetBefore = jetRuns()
   let executions = 0
   WebAssembly.Instance = new Proxy(Instance, {
     construct(target, args) {
@@ -58,7 +63,7 @@ function countShellExecutions(t) {
     },
   })
   t.after(() => { WebAssembly.Instance = Instance })
-  return () => executions
+  return () => executions + jetRuns() - jetBefore
 }
 
 async function commandClaims(app, operationId) {
