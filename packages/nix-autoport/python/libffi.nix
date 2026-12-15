@@ -41,7 +41,7 @@ let
   };
   tests = native.runCommand "chronolog-libffi-wasi-tests" { } ''
     mkdir -p $out
-    ${cc} -I${library}/include ${./libffi/ffi-test.c} -L${library}/lib -lffi -o $out/ffi-test.wasm
+    ${cc} --no-wasm-opt -I${library}/include ${./libffi/ffi-test.c} -L${library}/lib -lffi -o $out/ffi-test.wasm
     (cd $out && sha256sum ffi-test.wasm > SHA256SUMS)
   '';
 in { inherit library tests; }
