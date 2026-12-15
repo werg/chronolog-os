@@ -552,6 +552,10 @@ const sites = [
     ["  if (!WebAssembly.Module.exports(new WebAssembly.Module(out)).some(e => e.name === 'raise' && e.kind === 'function')) {", '  if (false) {',
       'an interpreter Ctrl-C cannot reach is refused'],
   ]],
+  ['tests/python-os-image.test.mjs', 'a wheel is read whatever its size beyond what is inflated: the ceiling counts the selected entries, and a header that disagrees is refused', 'packages/wasm-os/src/env.mjs', [
+    ['    if (!select(name)) continue\n', '', 'the ceiling counts the selected entries'],
+    ["    if (originalSize > budget) throw new Error(`ZIP_TOO_LARGE:${name}`)\n", '', 'more than the ceiling is refused as ZIP_TOO_LARGE'],
+  ]],
   ['tests/python-os-image.test.mjs', 'a dynamic interpreter is mounted in every OS; a static one with exception handling only where wasm-eh-v1 is', 'packages/wasm-os/src/preinstalled.mjs', [
     ["  if (index.python.exceptions === 'wasm-eh-v1' && index.python.linking !== 'dynamic' && exceptions !== 'wasm-eh-v1') return map",
       "  if (index.python.exceptions === 'wasm-eh-v1' && exceptions !== 'wasm-eh-v1') return map", 'a dynamic interpreter runs in the base OS'],

@@ -135,8 +135,9 @@ export function auditCompileBudget(slot, house) {
   }
   for (const [file, bytes] of Object.entries(house?.files ?? {})) {
     if (!file.endsWith('.whl')) continue
-    for (const [path, data] of Object.entries(extractZipEntries(bytes))) {
-      if (path.endsWith('.so')) assertCompileBudget(data, 'PYTHON_IMAGE_TOO_COMPLEX', `${file}/${path}`)
+    // Only the extension modules are inflated: a wheel's Python and data need not fit in memory too.
+    for (const [path, data] of Object.entries(extractZipEntries(bytes, { select: path => path.endsWith('.so') }))) {
+      assertCompileBudget(data, 'PYTHON_IMAGE_TOO_COMPLEX', `${file}/${path}`)
     }
   }
 }

@@ -102,7 +102,16 @@ export function executionPolicy(value = 'auto') {
   return value
 }
 
-export function extractZipEntries(zipBytes) {
+/** `extractZipEntries`' default ceiling on what it inflates. */
+export const ZIP_MAX_BYTES = 256 * 1024 * 1024
+
+/**
+ * The files of a zip archive, by path. `select(path)`: inflate only the entries it accepts.
+ * `maxBytes`: the most the selected entries may hold uncompressed, together (default 256 MiB: a
+ * scientific wheel such as SciPy's holds over 80 MiB); more is `ZIP_TOO_LARGE`. An entry whose
+ * local header disagrees with the central directory is `ZIP_INVALID_ENTRY`.
+ */
+export function extractZipEntries(zipBytes, { select = () => true, maxBytes = ZIP_MAX_BYTES } = {}) {
   const buf = zipBytes instanceof Uint8Array ? Buffer.from(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength) : Buffer.from(zipBytes)
   // Locate End of Central Directory (EOCD, signature 0x06054b50)
   let eocd = -1
@@ -116,7 +125,7 @@ export function extractZipEntries(zipBytes) {
   const cdCount = buf.readUInt16LE(eocd + 10)
   const cdOffset = buf.readUInt32LE(eocd + 16)
   const files = Object.create(null)
-  let budget = 64 * 1024 * 1024
+  let budget = maxBytes
   let pos = cdOffset
   for (let i = 0; i < cdCount; i++) {
     if (buf.readUInt32LE(pos) !== 0x02014b50) throw new Error('ZIP_CD_SIGNATURE_INVALID')
@@ -138,8 +147,9 @@ export function extractZipEntries(zipBytes) {
     const lNameLen = buf.readUInt16LE(localOff + 26)
     const lExtraLen = buf.readUInt16LE(localOff + 28)
     const dataStart = localOff + 30 + lNameLen + lExtraLen
-    if (originalSize > budget || dataStart + compSize > cdOffset ||
-        buf.subarray(localOff + 30, localOff + 30 + lNameLen).toString('utf8') !== name) throw new Error('ZIP_INVALID_ENTRY')
+    if (dataStart + compSize > cdOffset || buf.subarray(localOff + 30, localOff + 30 + lNameLen).toString('utf8') !== name) throw new Error('ZIP_INVALID_ENTRY')
+    if (!select(name)) continue
+    if (originalSize > budget) throw new Error(`ZIP_TOO_LARGE:${name}`)
     budget -= originalSize
     const raw = buf.subarray(dataStart, dataStart + compSize)
     if (method === 0) files[name] = raw
