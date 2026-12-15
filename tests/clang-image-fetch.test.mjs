@@ -80,7 +80,7 @@ test('a synthetic toolchain archive unpacks, checked by its sha256 and file by f
   assert.deepEqual(new Uint8Array(readFileSync(join(out, LONG))), FILES[LONG])
 })
 
-test('the CLI takes a local archive with its sha256; without a pin or --sha256 it refuses', () => {
+test('the CLI takes a local archive with its sha256; an override without --sha256 must match the pinned archive', () => {
   const archive = join(dir, 'clang-image.tar.zst'), index = join(dir, 'clang.json'), out = join(dir, 'cli-out')
   writeFileSync(archive, ARCHIVE)
   writeFileSync(index, JSON.stringify(INDEX))
@@ -89,11 +89,11 @@ test('the CLI takes a local archive with its sha256; without a pin or --sha256 i
   assert.equal(ok.status, 0, ok.stderr)
   assert.match(ok.stdout, /clang 23\.1\.0: 3 files/u)
   assert.deepEqual(new Uint8Array(readFileSync(join(out, 'bin/llvm.wasm'))), FILES['bin/llvm.wasm'])
-  // TODO(clang-image archive): the pin is unset until the archive is published.
-  assert.deepEqual(CLANG_IMAGE_ARCHIVE, { url: null, sha256: null })
-  const unpinned = run('--archive', archive)
-  assert.notEqual(unpinned.status, 0)
-  assert.match(unpinned.stderr, /CLANG_IMAGE_ARCHIVE_UNPINNED/u)
+  assert.match(CLANG_IMAGE_ARCHIVE.url, /^https:\/\/github\.com\/werg\/chronolog-os\/releases\/download\//u)
+  assert.match(CLANG_IMAGE_ARCHIVE.sha256, /^[0-9a-f]{64}$/u)
+  const mismatch = run('--archive', archive)
+  assert.notEqual(mismatch.status, 0)
+  assert.match(mismatch.stderr, /CLANG_IMAGE_ARCHIVE_DIGEST_MISMATCH/u)
 })
 
 test('nearest refusals: a wrong archive sha256, one file that differs, an extra or a missing file, a link; the output is left as it was', () => {
