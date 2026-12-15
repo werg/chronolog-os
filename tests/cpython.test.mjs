@@ -7,7 +7,7 @@ import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
 import { createOs, preinstalledPython, runOnOs } from '../packages/wasm-os/src/os.mjs'
-import { ENV_PRESETS, importLibraryTreeToCas, lockEnv, applyEnv } from '../packages/wasm-os/src/env.mjs'
+import { ENV_PRESETS, importLibraryTreeToCas, lockEnv, applyEnv, pythonLibraryDirs } from '../packages/wasm-os/src/env.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/wasi-package.mjs'
 import { executeWasiProcV3, seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { cpythonWasm } from '../packages/wasm-os/src/cpython.mjs'
@@ -19,11 +19,15 @@ test('the image builder checks the release\'s pinned digest before opening the Z
   assert.throws(() => cpythonWasm(Uint8Array.of(80, 75)), /DIGEST_MISMATCH/)
 })
 
-test('the image\'s Python puts every mounted library on its path, last, and leaves a command package\'s lib off it', async () => {
+test('the image\'s Python puts the libraries its environment names on its path, last, and a command package\'s lib is never named', async () => {
   const cas = newCas()
   const { packages: image } = await preinstalledPython(cas)
   const demo = await importLibraryTreeToCas(cas, { name: 'demo', files: { 'demo.py': 'answer = sum(range(100))\n' } })
   const tool = await putWasiToolPackage(cas, { name: 'tool', wasmBytes: Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0), libFiles: { 'shadow.py': 'x = 1\n' } })
+  const packages = { python3: image.python3, demo: demo.ref, tool: tool.ref }
+  // What a lock names (lockEnv): the library, not the package with a command
+  const libdirs = await pythonLibraryDirs(cas, packages)
+  assert.equal(libdirs, '/pkg/demo/lib')
   const code = [
     'import sys, json, chronolog, demo',
     'assert sys.version_info[:3] == (3, 13, 17)',
@@ -31,19 +35,22 @@ test('the image\'s Python puts every mounted library on its path, last, and leav
     'print(chronolog.read_file("/tmp/data").decode())',
     'print(sys.path[-1], "/pkg/tool/lib" in sys.path)',
   ].join('\n')
-  const run = () => executeWasiProcV3({
-    cas, partition: 'public', context: {}, inputs: { args: ['python3', '-c', code] },
+  const run = env => executeWasiProcV3({
+    cas, partition: 'public', context: {}, inputs: { args: ['python3', '-c', code], env },
     descriptor: {
       format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: image.python3,
-      packages: { python3: image.python3, demo: demo.ref, tool: tool.ref },
+      packages,
       maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 1_000_000_000,
     },
   })
-  const result = await run()
+  const result = await run({ CHRONOLOG_PYTHON_LIBDIRS: libdirs })
   assert.equal(result.output.exitCode, 0, JSON.stringify(result.output))
   assert.equal(result.output.stdout, '{"total": 4950}\n/pkg/demo/lib False\n')
   assert.deepEqual(result.output.commands, [])
-  assert.deepEqual(await run(), result)
+  assert.deepEqual(await run({ CHRONOLOG_PYTHON_LIBDIRS: libdirs }), result)
+  // A mounted library the environment does not name is not on the path: Python never looks
+  const unnamed = await run({})
+  assert.match(unnamed.output.stderr, /ModuleNotFoundError: No module named 'demo'/u)
 })
 
 /** A log with an OS `dev` and its drive. */

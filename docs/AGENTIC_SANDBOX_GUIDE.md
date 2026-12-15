@@ -221,9 +221,11 @@ pinned library distributions, including pytest, PyYAML, Jinja2, SymPy and
 IPython. The loader verifies each digest before unpacking. It selects pure
 Python files from the PyYAML and MarkupSafe sources and uses the standard
 library to measure C long width for SymPy on WASI. It never runs a package's
-setup script. Each library is mounted at `/pkg/<name>/lib`, and the image's
-Python puts every mounted library on its path, after what pip installed, so
-`import yaml` and `pytest` work with no pip at run time. pytest runs with
+setup script. Each library is mounted at `/pkg/<name>/lib`. The lock names
+these directories in `CHRONOLOG_PYTHON_LIBDIRS`, and the image's Python puts
+them on its path, after what pip installed, so `import yaml` and `pytest` work
+with no pip at run time. Python never looks through `/pkg` to find them,
+because touching a package fetches it. pytest runs with
 WASI's settings: no faulthandler, no cache directory on the drive and
 sys-level capture; plugins load only with `-p`. `python3 -m chronolog_ipython`
 starts an IPython session, and `chronolog_ipython.execute(code)` runs one
