@@ -8,7 +8,8 @@ numpy, scipy and every other caller use:
 
 - A subroutine returns nothing. OpenBLAS's own LAPACK routines (interface/lapack: getrf, potrf, ...)
   and xerbla return `int`, as do the f2c conventions some of its C translation of LAPACK
-  (lapack-netlib/SRC, C_LAPACK=1) keeps (`/* Subroutine */ int`, `extern int name_(...)`). They
+  (every f2c file of lapack-netlib, C_LAPACK=1: SRC, INSTALL and the TESTING/MATGEN matrix
+  generators the library also links) keeps (`/* Subroutine */ int`, `extern int name_(...)`). They
   become `void`, with their prototypes in common_interface.h.
 - xerbla takes the length of its name (gfortran's hidden CHARACTER length): five translations call it
   without one.
@@ -28,12 +29,19 @@ INTERFACE_ROUTINES = ('getrf', 'getrs', 'gesv', 'getf2', 'laswp', 'lauu2', 'lauu
 PRECISIONS = 'sdqcxz'
 
 
+F2C_MARKER = 'typedef blasint integer;'
+
+
+def read(path):
+    with open(path, encoding='utf-8', errors='surrogateescape') as f:
+        return f.read()
+
+
 def edit(path, change):
-    with open(path) as f:
-        old = f.read()
+    old = read(path)
     new = change(old)
     if new != old:
-        with open(path, 'w') as f:
+        with open(path, 'w', encoding='utf-8', errors='surrogateescape') as f:
             f.write(new)
         return 1
     return 0
@@ -100,7 +108,8 @@ def main():
     counts['interface/lapack'] = sum(edit(p, interface_routine) for p in sorted(glob.glob('interface/lapack/*.c')))
     counts['common_interface.h'] = edit('common_interface.h', common_interface)
     counts['xerbla'] = edit('driver/others/xerbla.c', xerbla_definition)
-    sources = sorted(glob.glob('lapack-netlib/SRC/*.c') + glob.glob('lapack-netlib/SRC/DEPRECATED/*.c') + glob.glob('lapack-netlib/INSTALL/*.c'))
+    # Every f2c translation, wherever it sits: each starts with f2c's typedefs.
+    sources = sorted(p for p in glob.glob('lapack-netlib/**/*.c', recursive=True) if F2C_MARKER in read(p))
     counts['translations'] = sum(edit(p, translation) for p in sources)
     counts['xerbla_array'] = edit('lapack-netlib/SRC/xerbla_array.c', xerbla_array)
     counts['chla_transtype'] = edit('lapack-netlib/SRC/chla_transtype.c', chla_transtype)
