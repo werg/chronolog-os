@@ -40,7 +40,7 @@ test('an image root names the packages\' image, the shell, the OS descriptor and
   }
 
   // The files npm packs (the image tarball) give the same root as the checkout
-  const packed = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: PREINSTALLED_DIR, encoding: 'utf8' }))[0].files.map(f => f.path)
+  const packed = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: PREINSTALLED_DIR, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }))[0].files.map(f => f.path)
   const copy = mkdtempSync(join(tmpdir(), 'os-image-root-'))
   t.after(() => rmSync(copy, { recursive: true, force: true }))
   for (const path of packed) {
