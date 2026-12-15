@@ -469,6 +469,11 @@ const sites = [
   ['tests/pip-wheel-links.test.mjs', "pip imports what the link needs before it installs: inside pip's import guard the wheel is still linked", 'packages/wasm-os/src/chronolog_pip.py', [
     ['        module._EAGER_IMPORTS.update(EAGER_IMPORTS)\n', '', 'chronolog imported before pip refuses imports'],
   ]],
+  ['tests/exception-jobs.test.mjs', "a terminal program built with wasm-eh-v1 gets a job that requires its own command, and a name is its first package's", 'scripts/build-job-programs.mjs', [
+    ["...(command.exceptions === 'wasm-eh-v1' ? { requires: [command.name] } : {}) })", '})',
+      'an exception-handling terminal program is a job only where its command is mounted'],
+    ['      if (seen.has(command.name)) continue\n', '', "a name is its first package's"],
+  ]],
   ['tests/build-compile-budget.test.mjs', 'a job program build refuses a command over the compile budget and names it', 'scripts/build-job-programs.mjs', [
     ['  if (cost !== null) {\n    throw new Error(`${code}', '  if (false) {\n    throw new Error(`${code}', 'the build refuses a function over the compile budget'],
   ]],

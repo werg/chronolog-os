@@ -5,10 +5,12 @@
 //   node scripts/build-job-programs.mjs [--check]
 // A terminal program is one that asks for its terminal: it imports `wasi_ext.tty_get` or
 // `tty_set` (nano, sqlite3, mpg123, ...). Interpreters whose prompt reads lines are added by name
-// (TERMINAL_INTERPRETERS). Programs built with `wasm-eh-v1` (less, lua, gawk, ed) are left out for
-// now. CPython's job program is built from the interpreter the image ships, which is a dynamic
-// main with exception handling: compileWasmContinuation lowers its exceptions, and a job builds the
-// side modules it loads (wheels' extension modules) the same way. Each job program is the command's own binary
+// (TERMINAL_INTERPRETERS). compileWasmContinuation lowers exception handling, so programs built
+// with `wasm-eh-v1` (less, lua, gawk, ed) get job programs too; each requires its command, which
+// only an OS with that profile mounts. CPython's job program is built from the interpreter the
+// image ships, a dynamic main with exception handling: a job builds the side modules it loads
+// (wheels' extension modules) the same way. A name two packages provide is the first one's, as
+// in the image (imagePackages). Each job program is the command's own binary
 // with Asyncify polls where it waits for input and after each quantum's fuel (`polls: 'io+fuel'`), so a
 // runaway job runs in slices and Ctrl-C ends it at the next one. CPython's interpreter loop reaches
 // its input reads through function pointers, so nearly all of it is instrumented (7 MiB -> 24 MiB
@@ -154,27 +156,43 @@ function pythonInterpreter() {
   return shipped
 }
 
+/**
+ * The image's commands (preinstalled.json) that get job programs, in order: each terminal program,
+ * with its package, binary and bytes (`readBinary(attr, binary)`). A name two packages provide is
+ * the first one's, as in the image. A command built with `wasm-eh-v1` requires itself, so its job
+ * is offered only in an OS that mounts it.
+ */
+export function terminalCommands(image, readBinary) {
+  const seen = new Set()
+  const out = []
+  for (const pkg of image.packages) {
+    for (const command of pkg.commands) {
+      if (seen.has(command.name)) continue
+      seen.add(command.name)
+      const binary = command.aliasOf ?? command.name
+      const bytes = readBinary(pkg.attr, binary)
+      if (!isTerminalProgram(bytes, binary) && !isTerminalProgram(bytes, command.name)) continue
+      out.push({ name: command.name, attr: pkg.attr, binary, bytes, ...(command.exceptions === 'wasm-eh-v1' ? { requires: [command.name] } : {}) })
+    }
+  }
+  return out
+}
+
 async function main() {
   const check = process.argv.includes('--check')
   const image = JSON.parse(readFileSync(join(root, 'preinstalled.json'), 'utf8'))
   const programs = {}
   const files = new Map()
-  for (const pkg of image.packages) {
-    for (const command of pkg.commands) {
-      if (command.exceptions === 'wasm-eh-v1') continue
-      const binary = command.aliasOf ?? command.name
-      const path = join(root, 'artifacts', pkg.attr, 'bin', binary)
-      const bytes = readFileSync(path)
-      if (!isTerminalProgram(bytes, binary) && !isTerminalProgram(bytes, command.name)) continue
-      const file = `jobs/${pkg.attr}-${binary}.continuation.wasm`
-      if (!files.has(file)) {
-        const started = Date.now()
-        const { wasm, manifest } = buildJobProgramIsolated(path)
-        files.set(file, { wasm, manifest })
-        console.log(`${command.name}: ${(bytes.length / 2 ** 20).toFixed(2)} MiB -> ${(wasm.length / 2 ** 20).toFixed(2)} MiB in ${Date.now() - started} ms`)
-      }
-      programs[command.name] = { file, source: createHash('sha256').update(bytes).digest('hex') }
+  const binaryPath = (attr, binary) => join(root, 'artifacts', attr, 'bin', binary)
+  for (const { name, attr, binary, bytes, requires } of terminalCommands(image, (attr, binary) => readFileSync(binaryPath(attr, binary)))) {
+    const file = `jobs/${attr}-${binary}.continuation.wasm`
+    if (!files.has(file)) {
+      const started = Date.now()
+      const { wasm, manifest } = buildJobProgramIsolated(binaryPath(attr, binary))
+      files.set(file, { wasm, manifest })
+      console.log(`${name}: ${(bytes.length / 2 ** 20).toFixed(2)} MiB -> ${(wasm.length / 2 ** 20).toFixed(2)} MiB in ${Date.now() - started} ms`)
     }
+    programs[name] = { file, source: createHash('sha256').update(bytes).digest('hex'), ...(requires ? { requires } : {}) }
   }
   {
     const path = pythonInterpreter()

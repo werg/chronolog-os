@@ -16,7 +16,7 @@ import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { forkProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
-import { buildJobProgram } from '../scripts/build-job-programs.mjs'
+import { buildJobProgram, terminalCommands } from '../scripts/build-job-programs.mjs'
 import { openJobOs, plain } from './job-helpers.mjs'
 
 const source = new Uint8Array(readFileSync(new URL('./fixtures/cxx-exceptions/main.wasm', import.meta.url)))
@@ -47,6 +47,33 @@ test('the fixture uses Wasm exceptions, and the job program has none left', asyn
   assert.equal(compiled.profile?.polls, 'io+fuel', JSON.stringify(compiled.profile))
   // The same source compiles to the same program.
   assert.equal((await buildJobProgram(source)).moduleHash, compiled.moduleHash)
+})
+
+test('a terminal program built with wasm-eh-v1 gets a job that requires its own command, and a name is its first package\'s', async () => {
+  const { default: binaryen } = await import('binaryen')
+  const wasm = tty => {
+    const module = binaryen.parseText(`(module ${tty ? '(import "wasi_ext" "tty_get" (func (param i32) (result i32)))' : ''}
+      (memory (export "memory") 1) (func (export "_start")))`)
+    try { return module.emitBinary() } finally { module.dispose() }
+  }
+  const binaries = { 'less/less': wasm(true), 'nano/nano': wasm(true), 'lua5_4/lua': wasm(false), 'lua5_1/lua': wasm(true), 'gawk/gawk': wasm(true) }
+  const image = { packages: [
+    { attr: 'less', commands: [{ name: 'less', exceptions: 'wasm-eh-v1' }] },
+    { attr: 'nano', commands: [{ name: 'nano' }, { name: 'rnano', aliasOf: 'nano' }] },
+    { attr: 'lua5_4', commands: [{ name: 'lua', exceptions: 'wasm-eh-v1' }] },
+    { attr: 'lua5_1', commands: [{ name: 'lua', exceptions: 'wasm-eh-v1' }] },
+    { attr: 'gawk', commands: [{ name: 'awk', aliasOf: 'gawk', exceptions: 'wasm-eh-v1' }] },
+  ] }
+  const jobs = terminalCommands(image, (attr, binary) => binaries[`${attr}/${binary}`])
+  assert.deepEqual(jobs.map(({ name, attr, binary, requires }) => ({ name, attr, binary, requires })), [
+    { name: 'less', attr: 'less', binary: 'less', requires: ['less'] },
+    { name: 'nano', attr: 'nano', binary: 'nano', requires: undefined },
+    { name: 'rnano', attr: 'nano', binary: 'nano', requires: undefined },
+    { name: 'awk', attr: 'gawk', binary: 'gawk', requires: ['awk'] },
+  ], 'an exception-handling terminal program is a job only where its command is mounted')
+  // Nearest other command: `lua` is the first package's (lua5_4, no terminal), as the image mounts
+  // it, so the second's terminal build gets no job under that name.
+  assert.equal(jobs.some(job => job.name === 'lua'), false, 'a name is its first package\'s')
 })
 
 test('a C++ job throws and catches across terminal waits, forks mid-unwind, and replays', { timeout: 240_000 }, async t => {
