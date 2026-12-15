@@ -91,7 +91,18 @@ test('a device without the image creates an OS from the root alone, uploading no
     const seen = traffic()
     const page = await createOsTestSession({ host: watched(host, seen) })
     t.after(() => page.app.close())
+    // Reject a recursive root request before it materializes the entire image.
+    // The traffic checks below also verify what the service actually delivered.
+    const session = page.app.session
+    const fetchContent = session.fetchContent
+    session.fetchContent = function (hashes, partition, options) {
+      if (hashes.includes(hashOf(root.ref))) {
+        assert.equal(options?.links, false, 'of the image the device read only the root node')
+      }
+      return fetchContent.call(this, hashes, partition, options)
+    }
     const created = await createOs(page.app, { name: 'dev', image: root.ref })
+    session.fetchContent = fetchContent
     assert.equal(created.descriptor, root.descriptor, `${name}: the default limits give the root's own descriptor`)
     const bound = page.app.session.authority.latest().registers.bindings.get('os/dev')
     assert.equal(bound.config.osImage, root.ref, `${name}: the binding names the image root`)
