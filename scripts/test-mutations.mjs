@@ -466,6 +466,9 @@ const sites = [
     ['            self.written = True\n            return\n', '            self.written = True\n', 'pip left the linked files as the link put them'],
     ['    if (os.path.dirname(path) != WHEELHOUSE or', '    if (True or', "one link of the wheel's files"],
   ]],
+  ['tests/pip-wheel-links.test.mjs', "pip imports what the link needs before it installs: inside pip's import guard the wheel is still linked", 'packages/wasm-os/src/chronolog_pip.py', [
+    ['        module._EAGER_IMPORTS.update(EAGER_IMPORTS)\n', '', 'chronolog imported before pip refuses imports'],
+  ]],
   ['tests/python-os-image.test.mjs', 'the wheelhouse is also mounted unpacked, for pip to link: each wheel whole but its RECORD, or not at all', 'packages/wasm-os/src/preinstalled.mjs', [
     ["      if (/^[^/]+\\.dist-info\\/RECORD$/u.test(member.name)) continue\n", '', 'each wheel whole but its RECORD'],
     [".some(m => m.name.split('/')[0].endsWith('.data'))", '.some(() => false)', 'each wheel whole but its RECORD'],
