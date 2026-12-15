@@ -473,6 +473,12 @@ const sites = [
     ["    if (above(cwd, path) && input?.[0] === 'dir') continue\n", "    if (false) continue\n", 'the folders above the working directory are where it is'],
     ["  if (path === cwd || path === dir) return '.'\n", "", 'the folders above the working directory are where it is'],
   ]],
+  ['tests/clang-image-fetch.test.mjs', 'nearest refusals: a wrong archive sha256, one file that differs, an extra or a missing file, a link; the output is left as it was', 'scripts/fetch-clang-image.mjs', [
+    ["  if (sha256(archive) !== expected) fail('CLANG_IMAGE_ARCHIVE_DIGEST_MISMATCH')\n", '', 'refused as CLANG_IMAGE_ARCHIVE_DIGEST_MISMATCH'],
+    ['    if (sha256(entry.data) !== index.files[path]) fail(`CLANG_IMAGE_FILE_DRIFT:${path}`)\n', '', 'refused as CLANG_IMAGE_FILE_DRIFT'],
+    ['    if (!Object.hasOwn(index.files, path) || files.has(path)) fail(`CLANG_IMAGE_EXTRA_FILE:${path}`)\n', '', 'refused as CLANG_IMAGE_EXTRA_FILE'],
+    ['  for (const path of Object.keys(index.files)) if (!files.has(path)) fail(`CLANG_IMAGE_FILE_MISSING:${path}`)\n', '', 'refused as CLANG_IMAGE_FILE_MISSING'],
+  ]],
   ['tests/posix-cloexec.test.mjs', 'pipe2(O_CLOEXEC) marks both ends and posix_spawn keeps them out of the child; pipe2(0) and F_SETFD 0 let them in', 'packages/wasi-posix/src/process.c', [
     ['  __chronolog_cloexec_set(fds[1], (flags & O_CLOEXEC) != 0);\n', '  __chronolog_cloexec_set(fds[1], 0);\n', 'pipe2(O_CLOEXEC) marks both ends close-on-exec'],
   ]],
@@ -635,7 +641,7 @@ await verifyMutations({
     'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 236,
+  expected: 240,
 })
