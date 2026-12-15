@@ -202,9 +202,9 @@ async function pipOs(t) {
       const proc = await g.proc(pid)
       if (done(proc)) return proc
       // A job runs in slices (os-topic.mjs JOB_SLICE_FUEL, 1 G fuel each): a yielded one gets its
-      // next slice, as the device that shows it does; one that waits gets its requests released.
-      if (proc?.status === 'yielded' || proc?.status === 'ready') await g.step(pid)
-      else await release()
+      // next slice, and one sleeping until a deadline is woken at it, as the device that shows it
+      // does; one that waits for a receipt gets its requests released.
+      if (await g.step(pid) === null) await release()
     }
     const { status, waitReason, exitCode, fuelUsed, step, stderr } = await g.proc(pid) ?? {}
     assert.fail(`${pid} did not finish: ${JSON.stringify({ status, waitReason, exitCode, fuelUsed, step, stderr: stderr?.slice(-400) })}`)
