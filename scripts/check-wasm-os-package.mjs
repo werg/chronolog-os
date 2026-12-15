@@ -125,7 +125,7 @@ function checkPackages() {
   try {
     const packs = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', cwd,
       ...Object.keys(packageArtifacts).map(name => `./packages/${name}`), './packages/nix-autoport',
-    ], { cwd: root, encoding: 'utf8' }))
+    ], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }))
     assert.equal(packs.length, 4)
     const image = packs.pop()
     assert.equal(image.name, '@chronolog/wasm-os-nixpkgs')
