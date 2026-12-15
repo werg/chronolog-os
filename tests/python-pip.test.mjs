@@ -222,7 +222,8 @@ test('pip install in a job fetches from PyPI through the owner\'s receipts; pip 
   assert.match(installed.stdout, /Successfully installed tinyhello-1\.0/u)
   assert.deepEqual(g.fetchFn.calls, [INDEX_URL, WHEEL_URL], 'the index page, then the wheel; each fetched once, by the owner')
   const site = SITE.replace(/^\/mnt/u, '')
-  assert.match(await g.file(`${site}/tinyhello/__init__.py`), /hello from tinyhello/u, 'the wheel is unpacked on the shared drive')
+  const source = await g.file(`${site}/tinyhello/__init__.py`)
+  assert.equal(source.text, 'def hello():\n    return "hello from tinyhello"\n', 'the wheel is unpacked on the shared drive')
 
   await g.exec(['pip', 'list'], 'pip-2', { operationId: 'exec.pip-2' })
   const listed = await g.until('pip-2', proc => proc?.status === 'exited')
@@ -239,7 +240,7 @@ test('pip install in a job fetches from PyPI through the owner\'s receipts; pip 
     assert.equal(theirs.stateRoot, mine.stateRoot, pid)
     assert.equal(theirs.stdout, mine.stdout, pid)
   }
-  assert.equal(await g.file(`${site}/tinyhello/__init__.py`, truster), await g.file(`${site}/tinyhello/__init__.py`))
+  assert.deepEqual(await g.file(`${site}/tinyhello/__init__.py`, truster), source)
   assert.equal(g.fetchFn.calls.length, 2)
 })
 
