@@ -47,7 +47,8 @@ export const CONTINUATION_WASI = new Set(['args_get', 'args_sizes_get', 'clock_r
   'environ_sizes_get', 'fd_close', 'fd_datasync', 'fd_fdstat_get', 'fd_fdstat_set_flags', 'fd_filestat_get',
   'fd_filestat_set_times', 'fd_pread', 'fd_prestat_dir_name', 'fd_prestat_get', 'fd_read', 'fd_readdir', 'fd_seek',
   'fd_sync', 'fd_tell', 'fd_write', 'path_create_directory', 'path_filestat_get', 'path_filestat_set_times', 'path_open',
-  'path_readlink', 'path_unlink_file', 'poll_oneoff', 'proc_exit', 'random_get', 'sched_yield'])
+  'path_readlink', 'path_remove_directory', 'path_rename', 'path_unlink_file', 'poll_oneoff', 'proc_exit', 'random_get',
+  'sched_yield'])
 const ENOSYS = 52
 
 async function withoutMissingImports(bytes) {
