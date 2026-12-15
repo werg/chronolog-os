@@ -97,7 +97,8 @@ test('the CLI takes a local archive with its sha256; without a pin or --sha256 i
 })
 
 test('nearest refusals: a wrong archive sha256, one file that differs, an extra or a missing file, a link; the output is left as it was', () => {
-  const refuses = (archive, code, sha = sha256(archive)) => assert.throws(() => unpackClangImage(archive, { index: INDEX, sha256: sha }), { message: code })
+  const refuses = (archive, code, sha = sha256(archive)) => assert.throws(() => unpackClangImage(archive, { index: INDEX, sha256: sha }), { message: code },
+    `refused as ${code}`)
   refuses(ARCHIVE, 'CLANG_IMAGE_ARCHIVE_DIGEST_MISMATCH', 'f'.repeat(64))
   refuses(ARCHIVE, 'CLANG_IMAGE_ARCHIVE_UNPINNED', null)
   const pack = files => new Uint8Array(zstdCompressSync(tar(entries(files))))
