@@ -732,6 +732,116 @@
       "boots": {
         "equal": 0
       }
+    },
+    "prepare-os-image": {
+      "wallMs": {
+        "max": 83227
+      },
+      "counters": {
+        "finalityWaits": {
+          "equal": 0
+        },
+        "perf": {
+          "sha256Sync.bytes": {
+            "max": 1398306
+          },
+          "cbor.decode.bytes": {
+            "max": 1466497
+          }
+        },
+        "store": {
+          "putBytes": {
+            "max": 242498943
+          }
+        },
+        "hostStore": {
+          "putBytes": {
+            "max": 0
+          }
+        }
+      }
+    },
+    "create-os-shared": {
+      "wallMs": {
+        "max": 391
+      },
+      "counters": {
+        "finalityWaits": {
+          "equal": 0
+        },
+        "perf": {
+          "mldsa65.sign": {
+            "max": 7
+          },
+          "mldsa65.verify": {
+            "max": 7
+          },
+          "sha256Sync.bytes": {
+            "max": 677825
+          },
+          "cbor.decode.bytes": {
+            "max": 1189377
+          }
+        },
+        "store": {
+          "putBytes": {
+            "max": 204943
+          }
+        },
+        "hostStore": {
+          "putBytes": {
+            "max": 250259
+          }
+        }
+      }
+    },
+    "first-prompt-shared": {
+      "wallMs": {
+        "max": 1115
+      },
+      "sinceDeviceStartMs": {
+        "max": 1954
+      },
+      "usage": {
+        "wasmOps": {
+          "max": 49801
+        }
+      },
+      "counters": {
+        "finalityWaits": {
+          "equal": 0
+        },
+        "perf": {
+          "mldsa65.sign": {
+            "max": 4
+          },
+          "mldsa65.verify": {
+            "max": 3
+          },
+          "sha256Sync.bytes": {
+            "max": 13237894
+          },
+          "cbor.decode.bytes": {
+            "max": 8868281
+          },
+          "vm.reduce": {
+            "max": 5
+          },
+          "vm.image.restore": {
+            "max": 8
+          }
+        },
+        "store": {
+          "putBytes": {
+            "max": 2086858
+          }
+        },
+        "hostStore": {
+          "putBytes": {
+            "max": 8780
+          }
+        }
+      }
     }
   }
 }

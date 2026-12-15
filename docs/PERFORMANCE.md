@@ -16,6 +16,9 @@ Each group runs in a new process. Pin it to one core on a hybrid CPU, for exampl
 
 | Result | What runs |
 | --- | --- |
+| `prepare-os-image` | Assemble the host image in an empty store and walk its graph to index the nodes the host holds. |
+| `create-os-shared` | Bind that image by reference from a device with an empty store. The host is in memory. |
+| `first-prompt-shared` | Execute the first echo on that device. `sinceDeviceStartMs` includes log creation, opening the session, binding the drive and OS, and executing the command. Image preparation is measured separately. |
 | `create-os-cold` | `createOs` in a new process, after a log and its drive exist. The image carries the preinstalled nixpkgs commands, as every OS does. `phases` adds imports, log open and the drive binding. |
 | `first-prompt` | The first `echo` after `createOs`. `sinceProcessStartMs` counts from process start. |
 | `create-os-warm` | A second `createOs` on the same store. |
