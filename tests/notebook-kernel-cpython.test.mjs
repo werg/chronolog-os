@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MIT
-// The notebook kernel driver on the pinned CPython 3.13 WASI build, with all
+// The notebook kernel driver on the image's CPython 3.13 (the committed python.json), with all
 // requests on stdin at once. The JS side reads every reply with the same
 // parser the Desktop uses. Forks and stale runs: tests/notebook-kernel.test.mjs.
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
-import { putCPythonWasiPackage, CPYTHON_WASI } from '../packages/wasm-os/src/cpython.mjs'
+import { CPYTHON_WASI } from '../packages/wasm-os/src/cpython.mjs'
 import { KERNEL_ARGS, encodeKernelRequest, kernelReply, parseKernelFrames } from '../packages/wasm-os/src/notebook-kernel.mjs'
-
-const file = process.env.CPYTHON_WASI_ZIP
-const precompile = process.env.CPYTHON_PRECOMPILE === '1'
+import { imagePythonPackages, pythonImageMissing } from './job-helpers.mjs'
 
 const cells = [
   ['setup', 'import csv, io, random\nrows = list(csv.DictReader(io.StringIO("city,temp\\nOslo,4\\nRome,19\\n")))\nlen(rows)'],
@@ -34,25 +31,24 @@ const cells = [
   ['silent', '42;'],
 ]
 
-async function runKernel(cas, python, stdin, intentId = 'a'.repeat(64), env = {}) {
+async function runKernel(cas, python3, stdin, intentId = 'a'.repeat(64), env = {}) {
   const { output } = await executeWasiProcV3({
     cas, partition: 'public', context: {},
     inputs: { args: [...KERNEL_ARGS], stdin, intentId, timeMs: 1_765_720_000_000, env },
     descriptor: {
-      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: python.ref,
-      packages: { python3: python.ref }, maxMemoryBytes: 64 * 1024 * 1024,
-      maxFuel: precompile ? 1_500_000_000 : 4_000_000_000,
+      format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: python3,
+      packages: { python3 }, maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 1_500_000_000,
     },
   })
   return output
 }
 
-test('the kernel driver runs cells on CPython WASI and answers with nbformat outputs', {
-  timeout: 240000,
-  skip: file ? false : 'Set CPYTHON_WASI_ZIP to the pinned CPython WASI release archive',
+test('the kernel driver runs cells on the image\'s CPython and answers with nbformat outputs', {
+  timeout: 240000, skip: pythonImageMissing,
 }, async () => {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 128 * 1024 * 1024 })
-  const python = await putCPythonWasiPackage(cas, { archive: await readFile(file), precompile })
+  // Only /pkg/python3: the image's libraries (IPython among them) are not mounted.
+  const python = (await imagePythonPackages(cas)).python3
   const stdin = cells.map(([cell, source], i) => encodeKernelRequest({ id: 'r' + i, cell, source })).join('') + 'not json\n'
   const output = await runKernel(cas, python, stdin)
   assert.equal(output.exitCode, 0, JSON.stringify(output).slice(-2000))
@@ -94,28 +90,11 @@ test('the kernel driver runs cells on CPython WASI and answers with nbformat out
   assert.notDeepEqual(kernelReply({ status: 'waiting', waitReason: 'stdin', stdoutDelta: other.stdout }, 'r7').outputs, random.outputs)
 })
 
-// IPython 9 and its pure dependencies, as tests/cpython.test.mjs pins them.
-const IPYTHON_LIBS = ['asttokens', 'decorator', 'executing', 'ipython', 'ipython-pygments-lexers',
-  'matplotlib-inline', 'prompt-toolkit', 'pure-eval', 'pygments', 'stack-data', 'traitlets', 'wcwidth']
-
-test('with IPython mounted the kernel runs cells in an InteractiveShell', {
-  timeout: 240000,
-  skip: process.env.CHRONOLOG_PYTHON_LIBS !== '1' && 'set CHRONOLOG_PYTHON_LIBS=1, CHRONOLOG_WHEEL_CACHE and install Python 3.13',
+test('with the image\'s libraries mounted the kernel runs cells in an InteractiveShell', {
+  timeout: 240000, skip: pythonImageMissing,
 }, async () => {
-  const { ENV_MANIFEST_FORMAT, lockEnv } = await import('../packages/wasm-os/src/env.mjs')
-  const { pythonPackages } = await import('../packages/wasm-os/src/python-libs.mjs')
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 })
-  const fetchFn = async url => {
-    if (url === CPYTHON_WASI.url && file) return new Response(await readFile(file))
-    if (process.env.CHRONOLOG_WHEEL_CACHE)
-      return new Response(await readFile(process.env.CHRONOLOG_WHEEL_CACHE + '/' + new URL(url).pathname.split('/').at(-1)))
-    return fetch(url)
-  }
-  const lock = await lockEnv({ format: ENV_MANIFEST_FORMAT, runtime: 'wasm-os', packages: {
-    python3: 'cpython:' + CPYTHON_WASI.version,
-    ...Object.fromEntries(IPYTHON_LIBS.map(name => [name, pythonPackages[name]])),
-  } }, { cas, fetchFn, cpython: { precompile: true } })
-  const packages = Object.fromEntries(Object.entries(lock.packages).map(([name, pkg]) => [name, pkg.ref]))
+  const packages = await imagePythonPackages(cas)
   const requests = [
     ['a', 'x = 6*7\nx'],
     ['b', 'from IPython.display import HTML, display\ndisplay(HTML("<b>hi</b>"))\nprint("out")\nx + 1'],
