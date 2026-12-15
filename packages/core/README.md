@@ -54,9 +54,16 @@ from a guest or a project manifest.
 | Preset | Selected packages |
 | --- | --- |
 | web | QuickJS, jq, rg, fd, tendril-build with oxc and ast aliases, Biome |
-| python | CPython with a python3 alias, 21 pinned libraries including IPython, Ruff, tree-sitter, jq, ast |
+| python | The OS image's CPython (`cpython`, mounted as python3), 21 pinned libraries including IPython, Ruff, tree-sitter, jq, ast |
 | systems | Clang driver, LLVM and SDK, wasm-tools, tree-sitter, jq, ast |
 | data | DuckDB 1.4.4 (`.#duckdb`, `wasm-eh-v1`), SQLite, Typst, resvg, Graphviz dot, jq |
+
+The `cpython` release is the package of the image's `/pkg/python3` under
+Core's name (`packages/core/python.mjs`): the same interpreter, library
+and environment an OS runs. Its version names that package
+(`3.13.17-image.<12 hex>`), so a refreshed image is a new release. The
+image's Python puts every mounted library (`/pkg/<name>/lib`) on its path,
+so the preset's libraries import with no pip at run time.
 
 For larger workloads, allocate memory and fuel explicitly when creating
 the OS. The [Python test](../../tests/core-python.test.mjs) records the
@@ -105,7 +112,7 @@ publishing, turn off the workflow's `publish` input.
 - Enable `CHRONOLOG_OCI_ENABLED=true` for the `chronolog-oci` environment.
   The job uploads Wasm and any corresponding library archive under
   `ghcr.io/werg/chronolog-pkg/<command>` and checks the remote layer
-  digests. The CPython image includes its standard library and license.
+  digests. The CPython image is the OS image's interpreter, its library and license.
   The ten extra Python packages are separate Core mounts.
 - Enable `CHRONOLOG_CORE_ENABLED=true` for the `chronolog-core` environment
   on a protected self-hosted Linux runner labeled `chronolog-core`.

@@ -8,8 +8,7 @@ import { createLog, createLogIdentity, LogApplicationSession, LogService } from 
 import { MemoryBytesStore } from '@chronolog/records'
 import { osBuiltins } from '../packages/vm/src/db.mjs'
 import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
-import { createOs, jobDescriptors, PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
-import { pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
+import { createOs, jobDescriptors, PREINSTALLED_DIR, preinstalledPython } from '../packages/wasm-os/src/os.mjs'
 import { execOnOs } from '../packages/wasm-os/src/jobs.mjs'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { quickSettlement } from './helpers.mjs'
@@ -28,9 +27,8 @@ export const pythonJobMissing = pythonImageMissing || (!existsSync(PYTHON_JOB_PR
   'build the job programs: node scripts/build-job-programs.mjs')
 
 /** /pkg/python3, py, python and the image's libraries (IPython's and pip), from the committed image. */
-export function imagePythonPackages(cas) {
-  return pythonImagePackages(cas, { index: JSON.parse(readFileSync(PYTHON_IMAGE_INDEX, 'utf8')),
-    readFile: async path => new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', path))) })
+export async function imagePythonPackages(cas) {
+  return (await preinstalledPython(cas)).packages
 }
 
 /** The committed CPython job program, as putJobProgram takes it. */

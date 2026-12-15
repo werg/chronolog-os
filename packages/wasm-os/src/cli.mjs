@@ -14,7 +14,7 @@ import { readStarterPackageBytes } from './packages.mjs'
 
 const help = `chronolog env init [--preset web|python|data|systems|full|minimal] [--channel core]
   [--execution-policy auto|wasm-only|linux-rv64|linux-arm64]
-chronolog env lock [--session host.mjs] [--cpython-zip python.zip [--precompile]]
+chronolog env lock [--session host.mjs] [--precompile]
 chronolog env diff|apply --session host.mjs [--os dev] [--prune]
 chronolog pkg import <oci://...|pypi:name==version|npm:name@range> --name mount [--session host.mjs]
 chronolog pkg publish --name starterMount --channel core --session host.mjs
@@ -80,7 +80,7 @@ export async function runCli(args, { openSession } = {}) {
     args, allowPositionals: true,
     options: {
       preset: { type: 'string', default: 'web' }, os: { type: 'string', default: 'dev' },
-      'cpython-zip': { type: 'string' }, precompile: { type: 'boolean' },
+      precompile: { type: 'boolean' },
       channel: { type: 'string' }, session: { type: 'string' }, name: { type: 'string' }, prune: { type: 'boolean' },
       'execution-policy': { type: 'string' },
       manifest: { type: 'string' }, target: { type: 'string' },
@@ -160,9 +160,6 @@ export async function runCli(args, { openSession } = {}) {
     store = await NativeBytesStore.open(resolve(values.store))
     const cas = new ContentAddressedStore({ store })
     const manifest = importing ? { format: 'chronolog-env/v1', packages: { [values.name]: spec } } : await json(values.manifest)
-    const cpython = values['cpython-zip'] ? {
-      archive: await readFile(values['cpython-zip']), precompile: values.precompile === true,
-    } : { precompile: values.precompile === true }
     const { corePreset, requireCore, ...local } = manifest
     const configured = owner?.core
     if (!importing && configured?.requiredPreset !== undefined && corePreset !== configured.requiredPreset) {
@@ -177,7 +174,7 @@ export async function runCli(args, { openSession } = {}) {
     const lock = core ? await resolveCoreLock(configured.locks?.[corePreset], {
       ...configured, preset: corePreset, cas,
     }) : await lockEnv(local, {
-      cas, cpython, fetchFn: owner?.fetchFn, channels: owner?.channels, verifyPublishers: owner?.verifyPublishers, ociMirrors: owner?.ociMirrors,
+      cas, precompile: values.precompile === true, fetchFn: owner?.fetchFn, channels: owner?.channels, verifyPublishers: owner?.verifyPublishers, ociMirrors: owner?.ociMirrors,
     })
     if (importing) return lock.packages[values.name]
     const tmp = values.lock + '.' + globalThis.crypto.randomUUID()

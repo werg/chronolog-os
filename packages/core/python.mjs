@@ -1,45 +1,60 @@
 // SPDX-License-Identifier: MIT
+// Core's Python is the image's (python.json): the `cpython` release is the package of /pkg/python3
+// under Core's name (preinstalledPythonRelease), and its OCI layers are that interpreter and its
+// library. Core's libraries are pinned pure trees at /pkg/<name>/lib, which the image's Python puts
+// on its path. Only release builders fetch archives. Every archive is pinned, including the two
+// source-only fallbacks, and no upstream packaging hook is executed.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { buildCPythonOciLayers, CPYTHON_WASI, putCPythonWasiPackage } from '../wasm-os/src/cpython.mjs'
 import { extractZipEntries, importLibraryTreeToCas } from '../wasm-os/src/env.mjs'
 import { download } from '../wasm-os/src/imports.mjs'
+import { PREINSTALLED_DIR, preinstalledPythonRelease } from '../wasm-os/src/os.mjs'
 import sources from './python-sources.json' with { type: 'json' }
 
 export const pythonLibraries = Object.freeze(Object.keys(sources).sort())
 
-// Only release builders fetch archives. Every archive is pinned, including the
-// two source-only fallbacks, and no upstream packaging hook is executed.
+/**
+ * Fetch and check the pinned library archives into `dir`, build their trees (prepare-python.py),
+ * and write the OCI layers of the image's interpreter: cpython.wasm (bin/python3.wasm) and
+ * cpython.lib.zip (its library below lib/, and LICENSE).
+ */
 export async function preparePython(dir, { fetchFn = fetch } = {}) {
   await mkdir(dir, { recursive: true })
-  for (const pin of [CPYTHON_WASI, ...Object.values(sources)]) {
+  for (const pin of Object.values(sources)) {
     const file = join(dir, pin.url.split('/').at(-1))
     let bytes
     try { bytes = await readFile(file) } catch (err) {
       if (err.code !== 'ENOENT') throw err
-      bytes = await download(pin.url, (url, opts) => fetchFn(url, {
-        ...opts, redirect: pin === CPYTHON_WASI ? 'follow' : 'error', signal: AbortSignal.timeout(120000),
-      }))
+      bytes = await download(pin.url, (url, opts) => fetchFn(url, { ...opts, redirect: 'error', signal: AbortSignal.timeout(120000) }))
     }
     if (createHash('sha256').update(bytes).digest('hex') !== pin.sha256) throw new Error('CORE_DIGEST_MISMATCH:' + file)
     await writeFile(file, bytes)
-    if (pin === CPYTHON_WASI) {
-      const { wasm, library } = buildCPythonOciLayers(bytes)
-      await writeFile(join(dir, 'cpython.wasm'), wasm)
-      await writeFile(join(dir, 'cpython.lib.zip'), library)
-    }
   }
   execFileSync('python3.13', ['-I', '-S', join(import.meta.dirname, 'prepare-python.py'), dir, dir])
+  const index = JSON.parse(await readFile(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
+  const slot = join(PREINSTALLED_DIR, 'artifacts', index.python.dir)
+  await writeFile(join(dir, 'cpython.wasm'), await readFile(join(slot, 'bin/python3.wasm')))
+  const library = Object.keys(index.python.files).filter(path => path.startsWith('lib/') || path === 'LICENSE').sort()
+  execFileSync('python3.13', ['-I', '-S', '-c', OCI_LIBRARY, slot, join(dir, 'cpython.lib.zip')], { input: library.join('\n') })
 }
 
+// The interpreter's library as one zip, its paths below lib/ (python3.13/...) and LICENSE, with
+// fixed timestamps so the layer's digest names its contents.
+const OCI_LIBRARY = String.raw`
+import sys, zipfile
+slot, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, 'w') as dest:
+    for path in sys.stdin.read().split('\n'):
+        info = zipfile.ZipInfo(path[4:] if path.startswith('lib/') else path)
+        with open(slot + '/' + path, 'rb') as source:
+            dest.writestr(info, source.read(), compress_type=zipfile.ZIP_DEFLATED)
+`
+
+/** Core's Python releases: the image's interpreter as `cpython`, and each pinned library. */
 export async function buildPython(cas, dir) {
-  const archive = await readFile(join(dir, CPYTHON_WASI.url.split('/').at(-1)))
-  const python = await putCPythonWasiPackage(cas, {
-    archive, libraries: pythonLibraries, precompile: true, name: 'cpython',
-  })
-  const packages = { cpython: { ref: python.ref, version: CPYTHON_WASI.version } }
+  const packages = { cpython: await preinstalledPythonRelease(cas, { name: 'cpython' }) }
   for (const name of pythonLibraries) {
     const files = extractZipEntries(await readFile(join(dir, name + '.lib.zip')))
     const { version } = sources[name]

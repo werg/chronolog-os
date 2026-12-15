@@ -48,7 +48,7 @@ export const ENV_PRESETS = Object.freeze({
     format: ENV_MANIFEST_FORMAT,
     runtime: 'wasm-os',
     packages: {
-      python3: 'cpython:3.13.17',
+      python3: 'image:python3',
       ...pythonPackages,
       'tree-sitter': 'starter:tree-sitter',
       jq: 'starter:jq',
@@ -236,12 +236,11 @@ export async function importOciWasmToCas(cas, {
   if (libs[0]?.mediaType === stdlib) {
     assertMount(pkgName)
     if (!libFiles['python3.13/encodings/__init__.py'] || !libFiles.LICENSE) throw new Error('OCI_STDLIB_INVALID')
-    // Only fixed runtime settings are inferred. No environment variables
-    // or commands are accepted from the remote registry configuration.
-    env = {
-      PYTHONHOME: '/pkg/' + pkgName, PYTHONPATH: '/pkg/' + pkgName + '/lib/python3.13',
-      PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', PYTHONUTF8: '1', PYTHONNOUSERSITE: '1',
-    }
+    // Only fixed runtime settings are inferred: the image's Python environment (the layers are the
+    // image's interpreter and library, packages/core/python.mjs) at this mount. No environment
+    // variables or commands are accepted from the remote registry configuration.
+    const { pythonEnv } = await import('./jobs.mjs')
+    env = { ...pythonEnv(), PYTHONHOME: '/pkg/' + pkgName, PYTHONPATH: '/pkg/' + pkgName + '/lib/python3.13' }
   }
   const pkgVer = version ?? tag ?? (pinned ? pinned.slice(7) : 'latest')
   const stored = await putWasiToolPackage(cas, {
@@ -283,12 +282,15 @@ export async function importLibraryTreeToCas(cas, {
  * - `starter:<name>` -> built-in `@chronolog/wasm-os` core package
  * - `<channel>:<pkgName>[@<version>]` -> signed `chronolog/registry` channel log in `channels`
  * - `cas:sha256-...` -> pinned CAS package ref directly
+ * - `image:python3` -> the image's Python (python.json), the same /pkg/python3 an OS runs
+ * - `python-lib:<version>` / `pypi:<name>==<version>` -> a Python library at /pkg/<mount>/lib, which
+ *   the image's Python puts on its path; `precompile` adds its bytecode (needs python3.13 on the host)
  */
 export async function lockEnv(manifest, {
   cas,
   channels = {},
   verifyPublishers = {},
-  cpython = null,
+  precompile = false,
   ociMirrors,
   fetchFn = globalThis.fetch,
 } = {}) {
@@ -341,29 +343,22 @@ export async function lockEnv(manifest, {
     if (explicit.has(name)) continue
     specs[libraryMount(name)] = 'npm:' + name + '@' + item.version
   }
-  const python = []
   const modules = Object.create(null)
   const lockedPackages = {}
   const starters = new Map()
   for (const [mountName, spec] of Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    // A Python library at /pkg/<mount>/lib: the image's Python puts every mounted library on its
+    // path (sitecustomize), so a lock names no PYTHONPATH.
     if (spec.startsWith('python-lib:')) {
-      lockedPackages[mountName] = await putPythonLibrary(cas, mountName, spec, fetchFn, cpython?.precompile)
-      python.push('/pkg/' + mountName + '/lib')
+      lockedPackages[mountName] = await putPythonLibrary(cas, mountName, spec, fetchFn, precompile)
       continue
     }
-    if (spec.startsWith('cpython:')) {
-      const { CPYTHON_WASI, putCPythonWasiPackage } = await import('./cpython.mjs')
-      if (mountName !== 'python3' || spec !== 'cpython:' + CPYTHON_WASI.version) throw new Error('ENV_CPYTHON_SPEC_INVALID')
-      const { download } = await import('./imports.mjs')
-      const archive = cpython?.archive ?? await download(CPYTHON_WASI.url, (url, options) =>
-        fetchFn(url, { ...options, redirect: 'follow' }))
-      const pkg = await putCPythonWasiPackage(cas, {
-        ...cpython, archive, libraries: Object.keys(specs).filter(key => /^(?:pypi|python-lib):/u.test(specs[key])).sort(),
-      })
-      lockedPackages[mountName] = {
-        ref: pkg.ref, source: spec, version: CPYTHON_WASI.version, sha256: CPYTHON_WASI.sha256,
-        url: CPYTHON_WASI.url, compiler: pkg.compiler,
-      }
+    // The image's Python (python.json), the one the OS runs: the same /pkg/python3 package.
+    if (spec.startsWith('image:')) {
+      if (spec !== 'image:python3' || !['python3', 'python', 'py'].includes(mountName)) throw new Error('ENV_IMAGE_SPEC_INVALID:' + spec)
+      const { preinstalledPython } = await import('./os.mjs')
+      const { index, packages: image } = await preinstalledPython(cas)
+      lockedPackages[mountName] = { ref: image.python3, source: spec, version: index.python.version }
       continue
     }
     if (spec.startsWith('cas:sha256-')) {
@@ -408,7 +403,6 @@ export async function lockEnv(manifest, {
       const pkg = await importPyPiWheelToCas(cas, wheel)
       lockedPackages[mountName] = { ref: pkg.ref, source: spec, url: wheel.url, sha256: pkg.sha256, version: wheel.version,
         ...(pkg.wasmExtensions && { wasmExtensions: pkg.wasmExtensions }) }
-      python.push('/pkg/' + mountName + '/lib')
     } else if (spec.startsWith('npm:')) {
       const name = spec.slice(4, spec.lastIndexOf('@'))
       const item = graph.get(name)
@@ -423,7 +417,6 @@ export async function lockEnv(manifest, {
   const policy = { ...manifest.policy }
   if (manifest.executionBackend !== undefined) policy.env = { ...policy.env, CHRONOLOG_EXECUTION_BACKEND: execution }
   if (Object.keys(modules).length) policy.env = { ...policy.env, CHRONOLOG_JS_MODULES: JSON.stringify(modules) }
-  if (python.length) policy.env = { ...policy.env, PYTHONPATH: [...python, policy.env?.PYTHONPATH].filter(Boolean).join(':') }
   return {
     format: ENV_LOCK_FORMAT,
     runtime: manifest.runtime ?? 'wasm-os',
