@@ -139,7 +139,7 @@ test('an approved request resumes the owner\'s process with a receipt every repl
 })
 
 test('a delivery completes on a log that never settles; a refused delivery is sent again without a second fetch', { timeout: 180000 }, async t => {
-  const { app, spawn, get } = await setup(t, { finality: neverAnchors() })
+  const { app, spawn, get } = await setup(t, { settlement: neverAnchors() })
   await spawn(app, 'reader', 'get')
   const fetchFn = fetchStub(() => new Response('ok', { headers: { 'content-type': 'text/plain' } }))
   const journal = memoryHttpJournal()
