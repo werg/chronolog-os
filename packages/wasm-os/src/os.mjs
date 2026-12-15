@@ -248,6 +248,9 @@ export async function installOsHost(cas, { packages, shellWasmBytes = null, exce
  * `image` (an OS image root ref, `osImageRoot`) creates the OS from that root alone: the device
  * reads the root node from the log's host or a peer and needs neither the image package nor its
  * bytes (`createOsFromImage`). It excludes `packages` and `shellWasmBytes`.
+ *
+ * `alsoBind(config)` names topics (`bindTopic` parameters) to bind in the same authority fact as
+ * the OS, given its binding's config: a process tree whose descriptors are `jobDescriptors(config)`.
  */
 export async function createOs(app, {
   name,
@@ -265,11 +268,12 @@ export async function createOs(app, {
   sudoTopic = null,
   jobs = {},
   procs = 'procs',
+  alsoBind = null,
 } = {}) {
   if (image !== null) {
     if (packages !== undefined || shellWasmBytes !== null) throw new Error('OS_IMAGE_OPTIONS_CONFLICT')
     return createOsFromImage(app, { name, image, ...osSources(), domain, drive, owners, claimedAccounts, anonymousNames, drivePolicy,
-      exceptions, maxFuel, maxMemoryBytes, sudoTopic, jobs, procs,
+      exceptions, maxFuel, maxMemoryBytes, sudoTopic, jobs, procs, alsoBind,
       imageDigest: osImageDigest({ image, exceptions, maxFuel, maxMemoryBytes, jobs }) })
   }
   const topic = osTopic(name)
@@ -277,7 +281,7 @@ export async function createOs(app, {
   const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
   const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
   const digest = osImageDigest({ packages, shellWasmBytes, exceptions, maxFuel, maxMemoryBytes, jobs })
-  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
+  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy, alsoBind,
     config: { ...config, ...(host.osImage !== undefined ? { osImage: host.osImage } : {}), image: digest } })
 }
 
