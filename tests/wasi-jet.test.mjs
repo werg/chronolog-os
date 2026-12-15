@@ -154,10 +154,14 @@ test('a session opened after the Node host API loads runs the shell on the nativ
   const code = `
     import { readFileSync } from 'node:fs'
     import { createOs, runOnOs, SHELL_WASM_PATH } from './packages/wasm-os/src/os.mjs'
-    import { bindOsTopic } from './packages/wasm-os/src/os-browser.mjs'
+    import { bindOsTopic, SHELL_LIMITS } from './packages/wasm-os/src/os-browser.mjs'
+    import { putWasiToolPackage } from './packages/wasm-os/src/wasi-package.mjs'
     import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
     import * as k from '@chronolog/peer-session/kernel'
-    const { hash } = await k.putBlobDag(new k.ContentAddressedStore({ store: new k.MemoryBytesStore() }), readFileSync(SHELL_WASM_PATH), 'public')
+    const cas = new k.ContentAddressedStore({ store: new k.MemoryBytesStore() })
+    const wasm = await k.putBlobDag(cas, readFileSync(SHELL_WASM_PATH), 'public')
+    // An OS's descriptor names the shell's package (the shell with its limits) as its program
+    const { hash } = await putWasiToolPackage(cas, { name: 'sh', wasmRef: 'cas:sha256-' + wasm.hash, limits: SHELL_LIMITS })
     const shellJet = () => k.getDefaultJetRegistry()?.list().find(jet => jet.programHash === hash) ?? null
     const host = new LogService({ identity: createLogIdentity(), store: new k.MemoryBytesStore() })
     const identity = createLogIdentity({ accountId: 'alice' })

@@ -91,11 +91,26 @@ function parseEnvJetModules(envValue) {
   return envValue.split(',').map(s => s.trim()).filter(Boolean)
 }
 
+/**
+ * The root of the shell's package (`installOsHostFromBytes`: the shell with its limits), which an
+ * OS's descriptor names as its program and a session looks its jet up by; the package's one node,
+ * stored in a throwaway store.
+ */
+async function shellPackageRoot(wasmHash) {
+  const [{ ContentAddressedStore, MemoryBytesStore }, { SHELL_LIMITS }, { putWasiToolPackage }] = await Promise.all([
+    import('@chronolog/peer-session/kernel'), import('./os-browser.mjs'), import('./wasi-package.mjs')])
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  return (await putWasiToolPackage(cas, { name: 'sh', wasmRef: 'cas:sha256-' + wasmHash, limits: SHELL_LIMITS })).hash
+}
+
 async function wasiProgramRoots(shell = true, tools = true) {
   const hashes = new Set(parseEnvJetModules(process.env.CHRONOLOG_WASI_PROGRAMS))
   if (shell !== false) {
     const hash = await programRoot(SHELL_WASM_PATH)
-    if (hash) hashes.add(hash)
+    if (hash) {
+      hashes.add(hash)
+      hashes.add(await shellPackageRoot(hash))
+    }
   }
   if (tools !== false) {
     const { STARTER_PACKAGES } = await import('./starter-packages.mjs')
