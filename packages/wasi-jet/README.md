@@ -27,8 +27,10 @@ independent verifier.
 
 Each call instantiates fresh guest memory. A process-local FIFO retains up to
 16 compiled modules by the SHA-256 of their instrumented bytes. The adapter
-uses Chronolog's fuel and depth globals and the existing synchronous WASI and
-chronolog_proc imports, including the original JS errors used for CAS faults.
+uses Chronolog's fuel and depth globals and the existing synchronous WASI,
+chronolog_proc and wasi_ext imports (the shell's posix_spawn, waitpid and pipe),
+including the original JS errors used for CAS faults. A module importing any
+other module falls back to the portable engine.
 It handles Preview 1 integer imports. Unsupported shapes fall back to the
 portable engine. Asyncify continuations stay on the canonical path.
 
