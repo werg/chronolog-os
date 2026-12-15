@@ -11,7 +11,9 @@ import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
-import { bindOsServices, bindOsServicesFromBytes, claimOsAccount, createOs, isOsRunModifying, runOnOs, upgradeOsServices } from '../packages/wasm-os/src/os.mjs'
+import { bindOsServices, bindOsServicesFromBytes, claimOsAccount, createOs, isOsRunModifying, jobDescriptors, runOnOs, upgradeOsServices } from '../packages/wasm-os/src/os.mjs'
+import { putProcTreeProgram } from '../packages/wasm-os/src/proc-tree.mjs'
+import { bindTopicsOf } from '../packages/wasm-os/src/os-browser.mjs'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS } from '../packages/wasm-os/src/accounts.mjs'
 import { openGuestWrites, quickSettlement } from './helpers.mjs'
 
@@ -193,6 +195,43 @@ async function openRoom(t, { bindServices = admin => bindOsServices(admin, { nam
   return { admin, ...peers, open: () => open(creator), stranger: () => open(createLogIdentity()),
     trusting: () => open(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([keys.bob]), threshold: 1 }) }
 }
+
+test('createOs binds the OS, its drive and what alsoBind names in one bindTopics call, and bindOsServices both services in another; one by one without bindTopics', async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const creator = createLogIdentity()
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'mail', 'sudo', 'procs'] }] })
+  const admin = await LogApplicationSession.open({ genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false })
+  t.after(() => admin.close())
+  // The Chronolog this repository pins binds one by one; one with `bindTopics` gets every binding at once
+  const batches = []
+  admin.session.bindTopics = async list => {
+    batches.push(list.map(b => b.topic))
+    const results = []
+    for (const params of list) results.push(await admin.session.bindTopic(params))
+    return results
+  }
+  const module = await putProcTreeProgram(admin.cas)
+  let seen = null
+  await createOs(admin, { name: 'dev', sudoTopic: 'sudo', alsoBind: config => {
+    seen = config
+    return [{ domain: 'os', topic: 'procs', module, imports: {}, config: { derive: { descriptors: jobDescriptors(config) } } }]
+  } })
+  await bindOsServices(admin, { name: 'dev' })
+  assert.deepEqual(batches, [['os/dev', 'vfs', 'procs'], ['mail', 'sudo']])
+  const bindings = admin.session.authority.latest().registers.bindings
+  assert.deepEqual([...bindings.keys()].sort(), ['mail', 'os/dev', 'procs', 'sudo', 'vfs'])
+  assert.deepEqual(bindings.get('procs').config.derive.descriptors, jobDescriptors(bindings.get('os/dev').config))
+  assert.deepEqual(jobDescriptors(seen), jobDescriptors(bindings.get('os/dev').config))
+  assert.ok(jobDescriptors(seen).length > 0)
+
+  // A refused binding names its topic; one binding goes to bindTopic alone
+  const calls = []
+  const stub = { bindTopics: async list => { calls.push(list.length); return list.map(b => ({ ok: b.topic !== 'no' })) }, bindTopic: async () => { calls.push('one'); return { ok: true } } }
+  assert.deepEqual(await bindTopicsOf(stub, [{ topic: 'a' }, { topic: 'no' }]), [{ ok: true }, { ok: false }])
+  assert.deepEqual(await bindTopicsOf(stub, [{ topic: 'a' }]), [{ ok: true }])
+  assert.deepEqual(calls, [2, 'one'])
+})
 
 async function settle(app, updates, operationId = `op.${globalThis.crypto.randomUUID()}`) {
   const done = await (await app.submit({ domain: 'os', operationId, updates, attest: true })).materialized()

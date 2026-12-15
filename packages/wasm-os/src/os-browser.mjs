@@ -251,18 +251,34 @@ export function osVfsPolicy(accountsTopic, { homePrefix = '/home', adminPaths = 
 
 /** Bind a drive with native path policy. Use only for a new drive, not to migrate a live binding. */
 export async function bindOsVfs(app, { accountsTopic, drive = 'vfs', domain = 'os', policy, imports, sync = true } = {}) {
+  imports ??= await seedStandardModules(app.cas)
+  const bound = await app.session.bindTopic(osVfsBinding(app, { accountsTopic, drive, domain, policy, imports }))
+  if (!bound.ok) throw new Error(`OS_VFS_BIND_REFUSED:${drive}:${bound.code ?? 'refused'}`)
+  if (sync) await app.sync()
+  return drive
+}
+
+/** The `bindTopic` parameters of an OS drive (`bindOsVfs`), checked as it checks them. */
+function osVfsBinding(app, { accountsTopic, drive, domain, policy, imports }) {
   if (app.session.authority?.latest().registers.bindings.has(drive)) throw new Error(`OS_VFS_ALREADY_BOUND:${drive}`)
   if (app.session.domainOfTopic(drive) !== domain || app.session.domainOfTopic(accountsTopic) !== domain) {
     throw new Error('OS_VFS_DOMAIN_MISMATCH')
   }
-  imports ??= await seedStandardModules(app.cas)
   const builtins = Object.fromEntries(['chronolog:crypto', 'chronolog:pages', 'chronolog:prolly', 'chronolog:blob']
     .map(name => [name, DEFAULT_PROGRAM_BUILTINS[name]]))
-  const bound = await app.session.bindTopic({ domain, topic: drive, module: imports['chronolog/vfs'], imports, builtins,
-    config: { policy: osVfsPolicy(accountsTopic, policy) } })
-  if (!bound.ok) throw new Error(`OS_VFS_BIND_REFUSED:${drive}:${bound.code ?? 'refused'}`)
-  if (sync) await app.sync()
-  return drive
+  return { domain, topic: drive, module: imports['chronolog/vfs'], imports, builtins, config: { policy: osVfsPolicy(accountsTopic, policy) } }
+}
+
+/**
+ * Bind `binds` (`bindTopic`'s parameters each) together: what they name published in one round and
+ * the new bindings in one authority fact (`LogSession.bindTopics`), a bound topic rebound on its
+ * own. A Chronolog without `bindTopics` binds them one by one. Results in order.
+ */
+export async function bindTopicsOf(session, binds) {
+  if (binds.length > 1 && typeof session.bindTopics === 'function') return session.bindTopics(binds)
+  const results = []
+  for (const params of binds) results.push(await session.bindTopic(params))
+  return results
 }
 
 /** The standard module of an OS topic: the drive, a SQL database (`db`, `db/<name>`) or a Git source repo. */
@@ -311,10 +327,11 @@ export async function bindOsServicesFromBytes(app, {
     throw new Error('OS_SERVICE_TOPICS_INVALID')
   }
   const { module, imports } = await putOsServices(app, { servicesSource, accountsSource, stagedTopicSource })
-  for (const [exportName, topic] of topics) {
-    const config = osServiceConfig(exportName, { accountsTopic, minQuorum, voters })
-    const bound = await app.session.bindTopic({ domain, topic, module, exportName, imports, config })
-    if (!bound.ok) throw new Error(`OS_SERVICE_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
+  // Both in one authority fact
+  const results = await bindTopicsOf(app.session, topics.map(([exportName, topic]) =>
+    ({ domain, topic, module, exportName, imports, config: osServiceConfig(exportName, { accountsTopic, minQuorum, voters }) })))
+  for (const [i, bound] of results.entries()) {
+    if (!bound.ok) throw new Error(`OS_SERVICE_BIND_REFUSED:${topics[i][1]}:${bound.code ?? 'refused'}`)
   }
   await app.sync()
   return { mail, sudo }
@@ -370,11 +387,20 @@ async function putOsServices(app, { servicesSource, accountsSource, stagedTopicS
   return { module, imports }
 }
 
-export async function bindInstalledOs(app, { topic, drive, domain, drivePolicy, descriptor, module, imports, shellRef, config }) {
-  const bound = await app.session.bindTopic({ domain, topic, module, imports, config, initialState: osTopicState({ drive }) })
-  if (!bound.ok) throw new Error(`OS_BIND_REFUSED:${topic}:${bound.code ?? 'refused'}`)
+/**
+ * Bind an installed OS topic, its drive when the drive is in its domain and not bound yet, and the
+ * topics `alsoBind(config)` names (`bindTopic` parameters, given the OS binding's config: its job
+ * descriptors for a process tree), in one authority fact.
+ */
+export async function bindInstalledOs(app, { topic, drive, domain, drivePolicy, descriptor, module, imports, shellRef, config, alsoBind = null }) {
+  const binds = [{ code: 'OS_BIND_REFUSED', params: { domain, topic, module, imports, config, initialState: osTopicState({ drive }) } }]
   if (app.session.domainOfTopic(drive) === domain && !app.session.authority?.latest().registers.bindings.has(drive)) {
-    await bindOsVfs(app, { accountsTopic: topic, drive, domain, policy: drivePolicy, imports, sync: false })
+    binds.push({ code: 'OS_VFS_BIND_REFUSED', params: osVfsBinding(app, { accountsTopic: topic, drive, domain, policy: drivePolicy, imports }) })
+  }
+  for (const params of alsoBind?.(config) ?? []) binds.push({ code: 'OS_ALSO_BIND_REFUSED', params })
+  const results = await bindTopicsOf(app.session, binds.map(b => b.params))
+  for (const [i, bound] of results.entries()) {
+    if (!bound.ok) throw new Error(`${binds[i].code}:${binds[i].params.topic}:${bound.code ?? 'refused'}`)
   }
   await app.sync()
   return { topic, descriptor, shellRef, state: await app.query(topic, null) }
@@ -431,13 +457,14 @@ export async function createOsFromImage(app, {
   jobs = {},
   procs = 'procs',
   imageDigest = null,
+  alsoBind = null,
 } = {}) {
   const topic = osTopic(name)
   const host = await installOsHostFromImage(app.cas, { image, fetchNode: fetchNodeAlone(app), osTopicSource, accountsSource,
     exceptions, maxFuel, maxMemoryBytes })
   const allJobs = Object.fromEntries(Object.entries({ ...host.jobs, ...jobs }).filter(([, job]) => job !== null))
   const config = osTopicConfig(host.descriptor, { owners, claimedAccounts, anonymousNames, maxFuel, sudoTopic, jobs: allJobs, procs })
-  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy,
+  return bindInstalledOs(app, { ...host, topic, drive, domain, drivePolicy, alsoBind,
     config: { ...config, osImage: image, ...(imageDigest !== null ? { image: imageDigest } : {}) } })
 }
 
