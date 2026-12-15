@@ -19,13 +19,16 @@
 # and sigaction are found, and patches/cpython-processes.patch builds _posixsubprocess (on
 # posix_spawn), fcntl and termios. sysconfig keeps both flags, so extension modules see the same
 # headers.
-{ native, sdk, zlib, posix, python ? native.python313 }:
+#
+# _ctypes is a static stdlib module over libffi.nix (calls only: on WASI a Python callback is
+# refused with NotImplementedError, patches/cpython-ctypes.patch).
+{ native, sdk, zlib, posix, libffi, python ? native.python313 }:
 let
   dropLib = [ "test" "idlelib" "tkinter" "turtledemo" "ensurepip" "turtle.py" "__phello__" "venv/scripts/nt" ];
 in native.stdenv.mkDerivation {
   pname = "chronolog-cpython-wasi";
   inherit (python) version src;
-  patches = [ ./patches/cpython-processes.patch ];
+  patches = [ ./patches/cpython-processes.patch ./patches/cpython-ctypes.patch ];
   dontFixup = true;
   enableParallelBuilding = true;
   configurePhase = ''
@@ -42,7 +45,8 @@ in native.stdenv.mkDerivation {
       AR="${sdk}/bin/llvm-ar" RANLIB="${sdk}/bin/llvm-ranlib" READELF=true \
       CFLAGS="-O2 -g0 -ffile-prefix-map=$PWD=/src" \
       CPPFLAGS="-isystem ${posix}/include" LIBS="-L${posix}/lib -lchronolog-posix" \
-      ZLIB_CFLAGS="-I${zlib}/include" ZLIB_LIBS="-L${zlib}/lib -lz"
+      ZLIB_CFLAGS="-I${zlib}/include" ZLIB_LIBS="-L${zlib}/lib -lz" \
+      LIBFFI_CFLAGS="-I${libffi}/include" LIBFFI_LIBS="-L${libffi}/lib -lffi"
     runHook postConfigure
   '';
   buildPhase = ''

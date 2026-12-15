@@ -4,6 +4,8 @@
 # image, with extension modules linked in as built-in modules, stays as a test vehicle.
 #
 #   python.cpython          CPython 3.13 from nixpkgs' source, no extension modules (cpython.nix)
+#   python.libffi           libffi's call API for wasm32-wasip1, for _ctypes (libffi.nix);
+#   python.libffiTests      its checks, tests/fixtures/ffi-test
 #   python.ext.<attr>       `python-extension`: python313Packages.<attr> built by its own backend into
 #                           extension objects and a pure-Python tree (ext.nix, collect.mjs)
 #   python.image.<name>     `python-image`: the interpreter linked with a set of extensions, and its
@@ -28,7 +30,8 @@ let
   lib = native.lib;
   sdk = import ./wasi-sdk.nix { pkgs = native; };
   tools = import ./toolchain.nix { inherit native sdk; };
-  cpython = import ./cpython.nix { inherit native sdk; inherit (tools) zlib posix; };
+  libffi = import ./libffi.nix { inherit native sdk; };
+  cpython = import ./cpython.nix { inherit native sdk; inherit (tools) zlib posix; libffi = libffi.library; };
   # The build-platform interpreter that runs PEP 517 backends; the same 3.13 as the target, so
   # Cython and bytecode match it. numpy is the same release as wheel.numpy, for what builds import
   # or cimport at build time (f2py, code generators, .pxd files); headers come from the wheel.
@@ -98,6 +101,8 @@ in {
   inherit sdk cpython buildPython mkImage wheelhouse;
   inherit (tools) toolchain sideToolchain zlib posix;
   openblas = openblas.library;
+  libffi = libffi.library;
+  libffiTests = libffi.tests;
   ext = exts;
   wheel = wheels;
   image = images;

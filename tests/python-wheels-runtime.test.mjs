@@ -6,6 +6,8 @@
 //   before that, an extension that calls LAPACK fails to load, naming a missing symbol;
 // - pandas groups and sums a DataFrame;
 // - scipy factors with LU, solves a linear program with HiGHS (one worker) and takes an FFT;
+// - ctypes calls C through the port's libffi (cast, memmove, data_as, struct results, variadic
+//   snprintf), refuses a Python callback, and scipy and pandas import it;
 // - matplotlib draws a line plot with Agg and writes a PNG, which Pillow reads back;
 // - pip installs numpy and pandas from /pkg/wheels into a venv (the user site, PYTHONUSERBASE),
 //   and the same process imports them from there;
@@ -190,6 +192,55 @@ print('fft', bool(np.allclose(scipy.fft.fft([1., 2., 3., 4.]), [10, -2 + 2j, -2,
   assert.match(out.stdout, /^lu True True True$/mu)
   assert.match(out.stdout, /^linprog 0 \[0\.0, 4\.0\] -8\.0$/mu)
   assert.match(out.stdout, /^fft True$/mu)
+})
+
+// _ctypes over the port's libffi (packages/nix-autoport/python/libffi: calls only). scipy and pandas
+// import ctypes; numpy's .ctypes hands out pointers. libc is the interpreter's own (dlopen(NULL)).
+// A variadic function needs argtypes for its fixed part, as on macOS arm64: wasm checks each call's
+// signature. Struct arguments by value are checked in C (tests/libffi-wasi.test.mjs).
+test('ctypes calls C: cast, memmove, data_as, struct results through sret, variadic snprintf; a Python callback is refused', { timeout }, async () => {
+  const out = await python(`import sys
+sys.path.insert(0, ${JSON.stringify(SCI)})
+import ctypes, numpy as np
+buf = ctypes.create_string_buffer(b'abcdef')
+ctypes.memmove(buf, b'XY', 2)
+print('memmove', buf.value.decode())
+print('cast', ctypes.cast(ctypes.cast(buf, ctypes.c_void_p), ctypes.c_char_p).value.decode())
+a = np.arange(4.0)
+ptr = a.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
+print('data_as', ptr[0] + ptr[3], a.ctypes.data == ctypes.addressof(ptr.contents))
+libc = ctypes.CDLL(None)
+class div_t(ctypes.Structure):
+    _fields_ = [('quot', ctypes.c_int), ('rem', ctypes.c_int)]
+class lldiv_t(ctypes.Structure):
+    _fields_ = [('quot', ctypes.c_longlong), ('rem', ctypes.c_longlong)]
+libc.div.restype, libc.div.argtypes = div_t, [ctypes.c_int, ctypes.c_int]
+libc.lldiv.restype, libc.lldiv.argtypes = lldiv_t, [ctypes.c_longlong, ctypes.c_longlong]
+d, ld = libc.div(17, 5), libc.lldiv(-(1 << 40) - 3, 1 << 20)
+print('div', d.quot, d.rem, ld.quot, ld.rem)
+libc.ldexp.restype, libc.ldexp.argtypes = ctypes.c_double, [ctypes.c_double, ctypes.c_int]
+print('ldexp', libc.ldexp(0.75, 4))
+libc.snprintf.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p]
+out = ctypes.create_string_buffer(32)
+n = libc.snprintf(out, 32, b'%d %s %.2f %lld', 42, b'x', ctypes.c_double(3.5), ctypes.c_longlong(-7))
+print('snprintf', n, out.value.decode())
+try:
+    ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int)(lambda x: x)
+    print('callback made')
+except NotImplementedError as e:
+    print('callback refused:', e)
+import pandas, scipy, scipy.integrate, scipy.stats
+print('imports', pandas.__version__, scipy.__version__)
+`)
+  assert.equal(out.exitCode, 0, ran(out, 'ctypes'))
+  assert.match(out.stdout, /^memmove XYcdef$/mu)
+  assert.match(out.stdout, /^cast XYcdef$/mu)
+  assert.match(out.stdout, /^data_as 3\.0 True$/mu)
+  assert.match(out.stdout, /^div 3 2 -1048576 -3$/mu)
+  assert.match(out.stdout, /^ldexp 12\.0$/mu)
+  assert.match(out.stdout, /^snprintf 12 42 x 3\.50 -7$/mu)
+  assert.match(out.stdout, /^callback refused: ctypes callbacks are not available on WASI: C code cannot call a Python function here$/mu)
+  assert.match(out.stdout, /^imports 3\.0\.4 1\.18\.1$/mu)
 })
 
 test('matplotlib draws a line plot with Agg into a PNG that Pillow reads back', { timeout }, async () => {
