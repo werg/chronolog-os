@@ -330,3 +330,25 @@ test('the CPython driver speaks the same protocol and ships in the CPython packa
   const { PYTHON_DRIVERS } = await import('../packages/wasm-os/src/cpython.mjs')
   assert.equal(String(PYTHON_DRIVERS['python3.13/chronolog_kernel.py']), driver, 'every /pkg/python3 ships the driver')
 })
+
+test('a pending cell waits for delivery without polling and releases its listener on completion or abort', async () => {
+  const listeners = new Set()
+  let proc = { status: 'waiting', waitReason: 'http:r', step: 1 }
+  const transport = procTreeKernelTransport({
+    onChange(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+    async query() { return proc },
+    async sync() { assert.fail('a wait must not drive another sync') },
+  })
+  const controller = new AbortController()
+  const pending = transport.settled('k', { signal: controller.signal })
+  controller.abort()
+  await assert.rejects(pending, /interrupt/iu)
+  assert.equal(listeners.size, 0, 'abort releases the pending subscription')
+  const completed = transport.settled('k')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(listeners.size, 1)
+  proc = { status: 'waiting', waitReason: 'stdin', step: 2 }
+  for (const listener of [...listeners]) listener()
+  assert.equal(await completed, proc)
+  assert.equal(listeners.size, 0)
+})

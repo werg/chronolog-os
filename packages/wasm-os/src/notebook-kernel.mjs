@@ -442,16 +442,23 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
     async settled(pid, { signal = null, onStep = null, fromStep = null } = {}) {
       let seen = fromStep
       for (;;) {
-        const changed = new Promise(resolve => {
-          const off = app.onChange(() => { off(); resolve() })
-          signal?.addEventListener('abort', () => { off(); resolve() }, { once: true })
-        })
-        await app.sync?.()
-        const proc = await query(pid)
-        if (proc?.step !== seen) { seen = proc?.step; onStep?.(proc) }
-        if (!kernelPending(proc)) return proc
-        if (signal?.aborted) throw interrupted()
-        await changed
+        // Subscribe before reading so a receipt arriving during the query
+        // wakes us. Syncing here can issue its own change notification and
+        // starve the gateway that is about to deliver the receipt.
+        let wake
+        const changed = new Promise(resolve => { wake = resolve })
+        const off = app.onChange(wake)
+        signal?.addEventListener('abort', wake, { once: true })
+        try {
+          const proc = await query(pid)
+          if (proc?.step !== seen) { seen = proc?.step; onStep?.(proc) }
+          if (!kernelPending(proc)) return proc
+          if (signal?.aborted) throw interrupted()
+          await changed
+        } finally {
+          off()
+          signal?.removeEventListener('abort', wake)
+        }
       }
     },
   }

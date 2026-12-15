@@ -209,7 +209,7 @@ async function pipOs(t) {
     const { status, waitReason, exitCode, fuelUsed, step, stderr } = await g.proc(pid) ?? {}
     assert.fail(`${pid} did not finish: ${JSON.stringify({ status, waitReason, exitCode, fuelUsed, step, stderr: stderr?.slice(-400) })}`)
   }
-  return { ...g, fetchFn, release, until }
+  return { ...g, fetchFn, gateway, until }
 }
 const trusting = g => g.open({ policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } })
 
@@ -253,8 +253,9 @@ test('%pip in a notebook kernel waits for the receipts, the next cell imports it
   const text = reply => reply.outputs.map(out => out.text ?? out.data?.['text/plain'] ?? out.evalue).join('')
   const notebook = kernel('nb-1')
   // The owner's device releases requests beside the cell, which waits for its receipts.
-  const releasing = setInterval(() => { void g.release() }, 100)
-  t.after(() => clearInterval(releasing))
+  // Use the same change-driven gateway as the page. A polling sync can
+  // continually queue another sync while the kernel drains its current one.
+  g.gateway.start()
   const pip = await notebook.execute({ cell: 'c1', source: '%pip install tinyhello' })
   assert.equal(pip.reply.status, 'ok', text(pip.reply))
   assert.match(text(pip.reply), /Successfully installed tinyhello-1\.0/u)
