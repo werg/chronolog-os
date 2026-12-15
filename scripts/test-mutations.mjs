@@ -558,6 +558,12 @@ const sites = [
     ["  if (!WebAssembly.Module.exports(new WebAssembly.Module(out)).some(e => e.name === 'raise' && e.kind === 'function')) {", '  if (false) {',
       'an interpreter Ctrl-C cannot reach is refused'],
   ]],
+  ['tests/python-os-image.test.mjs', 'every Chronolog module the slot adds is bytes, and a slot with a file that is not bytes is refused', 'scripts/build-python-image.mjs', [
+    ['  assertSlotBytes(files)\n', '', 'a slot file that is not bytes is refused'],
+  ]],
+  ['tests/python-os-image.test.mjs', 'every Chronolog module the slot adds is bytes, and a slot with a file that is not bytes is refused', 'packages/wasm-os/src/cpython.mjs', [
+    ["const bridge = readFileSync(new URL('./chronolog.py', import.meta.url))", "const bridge = String(readFileSync(new URL('./chronolog.py', import.meta.url)))", 'python3.13/chronolog.py'],
+  ]],
   ['tests/python-os-image.test.mjs', 'a wheel is read whatever its size beyond what is inflated: the ceiling counts the selected entries, and a header that disagrees is refused', 'packages/wasm-os/src/env.mjs', [
     ['    if (!select(name)) continue\n', '', 'the ceiling counts the selected entries'],
     ["    if (originalSize > budget) throw new Error(`ZIP_TOO_LARGE:${name}`)\n", '', 'more than the ceiling is refused as ZIP_TOO_LARGE'],
@@ -710,5 +716,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 248,
+  expected: 250,
 })

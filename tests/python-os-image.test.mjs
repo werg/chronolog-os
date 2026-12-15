@@ -17,8 +17,8 @@ import { ContentAddressedStore, MemoryBytesStore, decodePackageNode, decodeTreeN
 import { PREINSTALLED_DIR, preinstalledJobs, preinstalledPackages } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_COMMANDS, PYTHON_IMAGE_FORMAT, pythonImagePackages, WHEEL_FILES, wheelFilesTree } from '../packages/wasm-os/src/preinstalled.mjs'
 import { PYTHON_EXECUTABLE, PYTHON_IMAGE_LIBS, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
-import { buildPythonImage, readWheelhouse } from '../scripts/build-python-image.mjs'
-import { librariesPth } from '../packages/wasm-os/src/cpython.mjs'
+import { buildPythonImage, imageSlot, readWheelhouse } from '../scripts/build-python-image.mjs'
+import { librariesPth, PYTHON_DRIVERS } from '../packages/wasm-os/src/cpython.mjs'
 import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -92,6 +92,21 @@ test('an interpreter image fills the slot as it is, with the Chronolog modules a
   await assert.rejects(buildPythonImage({ from: imageDir(t, await interpreter({ exported: true }),
     { source: { ...PROVENANCE, cpython: { ...PROVENANCE.cpython, version: '3.12.9' } } }), libraryNames: [] }),
   /PYTHON_IMAGE_NO_PROVENANCE/u, 'a source build of another CPython is refused')
+})
+
+test('every Chronolog module the slot adds is bytes, and a slot with a file that is not bytes is refused', async t => {
+  // A string would be written to disk whole but packed empty by a reader that copies it into a
+  // Uint8Array: the chronolog module shipped with no names (python-wheels-runtime's pip link)
+  for (const [path, bytes] of Object.entries(PYTHON_DRIVERS)) {
+    assert.ok(bytes instanceof Uint8Array && bytes.length > 0, path)
+    assert.equal(new Uint8Array(bytes).length, bytes.length, path)
+  }
+  assert.match(String(PYTHON_DRIVERS['python3.13/chronolog.py']), /^def link\(source, target\):$/mu, 'the chronolog module links')
+  assert.match(String(PYTHON_DRIVERS['python3.13/chronolog.py']), /^class ChronologError\(RuntimeError\):$/mu)
+  const dir = imageDir(t, await interpreter({ exported: true }))
+  assert.equal(imageSlot(dir).files['lib/python3.13/chronolog.py'].length, PYTHON_DRIVERS['python3.13/chronolog.py'].length)
+  assert.throws(() => imageSlot(dir, { drivers: { ...PYTHON_DRIVERS, 'python3.13/chronolog.py': 'def link(source, target): pass\n' } }),
+    /PYTHON_IMAGE_FILE_NOT_BYTES:lib\/python3\.13\/chronolog\.py/u, 'a slot file that is not bytes is refused')
 })
 
 test('the index mounts one interpreter as python3, python and py and each library at its name', async t => {

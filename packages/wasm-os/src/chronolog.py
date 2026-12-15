@@ -1,0 +1,125 @@
+"""Chronolog from Python: files, SQL, log queries and HTTP.
+
+sql, execute, query, http and link go through /dev/chronolog, which any program can use: open it
+read-write, write one JSON request {"call", "topic", "request"} and a newline, and read the
+answer to the end: {"value": ...} or {"error": code} and a newline (for http, the line and
+then the response bytes). Each call opens the device anew. The calls are charged and
+permitted as the chronolog_proc imports are.
+"""
+import os
+
+DEVICE = '/dev/chronolog'
+
+
+class ChronologError(RuntimeError):
+    """A refused call; args[0] is its code (for example db:invalid_topic or http:denied)."""
+
+
+def _exchange(payload):
+    """Write one request to a newly opened device and read its whole answer."""
+    import json
+    data = json.dumps(payload, separators=(',', ':')).encode('utf-8') + b'\n'
+    fd = os.open(DEVICE, os.O_RDWR)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        parts = []
+        while True:
+            try:
+                part = os.read(fd, 1 << 20)
+            except BlockingIOError:
+                # An http answer before its receipt: the process waits here and reads again.
+                continue
+            if not part:
+                break
+            parts.append(part)
+    finally:
+        os.close(fd)
+    return b''.join(parts)
+
+
+def _value(line):
+    import json
+    reply = json.loads(line)
+    if not isinstance(reply, dict) or ('error' in reply) == ('value' in reply):
+        raise ChronologError('chronolog:invalid_answer')
+    if 'error' in reply:
+        raise ChronologError(reply['error'])
+    return reply['value']
+
+
+def call(name, topic, request=None):
+    """One call, as its import makes it: the answer's value, or ChronologError(code)."""
+    return _value(_exchange({'call': name, 'topic': topic, 'request': request}))
+
+
+class Response:
+    """An HTTP response from the receipt the owner's device recorded."""
+
+    def __init__(self, status, headers, content):
+        self.status, self.headers, self.content = status, headers, content
+
+    def __repr__(self):
+        return f'<chronolog.Response {self.status} {len(self.content)} bytes>'
+
+
+def http(url, method='GET', body=None):
+    """Fetch through the owner's HTTP egress: the owner approves the origin once, and the
+    receipt makes every replica read the same bytes. Only https, at most 8 MiB. A process
+    waits for the receipt; a one-shot run cannot (chronolog:unavailable). Raises
+    ChronologError('http:<code>') when the request was denied or failed."""
+    request = {'method': method, 'url': url}
+    if body is not None:
+        request['body'] = body
+    raw = _exchange({'call': 'http', 'request': request})
+    head, newline, content = raw.partition(b'\n')
+    value = _value(head)
+    if not newline or not isinstance(value, dict) or len(content) != value.get('length'):
+        raise ChronologError('http:truncated')
+    return Response(value['status'], value.get('headers') or {}, content)
+
+
+def link(source, target):
+    """Make every file below the package directory source (/pkg/<package>/<dir>) a file below
+    the drive directory target (/mnt/<dir>) without copying it: the drive names each file's
+    blob, and the step stages them as one command. A later write of the same path wins. Only a
+    process can (chronolog:unavailable in a one-shot run). Returns the number of files."""
+    return call('link', None, {'from': source, 'to': target})['files']
+
+
+def sql(query, params=(), topic='db'):
+    """Read: the result of one SQL query, {"columns": [...], "rows": [[...], ...]}."""
+    return call('sql_query', topic, {'sql': query, 'params': list(params)})
+
+
+def execute(query, params=(), topic='db'):
+    """Write: stage one SQL statement; it applies with the command's fact."""
+    call('sql_exec', topic, {'statements': [{'sql': query, 'params': list(params)}]})
+    return True
+
+
+def query(topic, request=None):
+    """A query of any topic, as the topic answers it."""
+    return call('log_query', topic, request)
+
+
+def read_file(path):
+    with open(path, 'rb') as source:
+        return source.read()
+
+
+def write_file(path, data):
+    if isinstance(data, str):
+        data = data.encode('utf-8')
+    with open(path, 'wb') as target:
+        return target.write(data)
+
+
+def sha256(data):
+    import hashlib
+    return hashlib.sha256(data.encode('utf-8') if isinstance(data, str) else data).hexdigest()
+
+
+listdir = os.listdir
+exists = os.path.exists
