@@ -16,6 +16,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { decodeTreeNode, parseCasRef } from '@chronolog/records'
 import { STANDARD_MODULE_SOURCES } from '@chronolog/materializer'
 import { librariesPth, PYTHON_LIBRARIES_PTH } from '../packages/wasm-os/src/cpython.mjs'
 import { PYTHON_FUEL, PYTHON_LIMITS, PYTHON_USER_BASE, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
@@ -71,8 +72,10 @@ const text = reply => reply.outputs.map(out => out.text ?? out.data?.['text/plai
 
 test('%pip install numpy puts the wheels in the shared venv on the drive; the next cell, a second peer and a fresh peer import it', { timeout }, async t => {
   // Applying the linked files to the drive is metered separately from Python.
+  let wheelFiles
   const g = await openJobOs(t, async cas => {
     const { packages, wasm } = await imagePackages(cas)
+    wheelFiles = decodeTreeNode((await cas.get(parseCasRef(packages['wheel-files']), 'public')).bytes).entries
     // numpy and OpenBLAS need more than a job's usual 64 MiB: the memory a one-shot Python gets.
     const program = await buildJobProgram(wasm, { stackMemoryBytes: PYTHON_JOB_STACK_BYTES, maxMemoryBytes: PYTHON_LIMITS.maxMemoryBytes })
     const descriptor = await putJobProgram(cas, program, { packages, maxFuel: CELL_FUEL })
@@ -108,12 +111,21 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   assert.equal(imported.reply.status, 'ok', text(imported.reply))
   assert.equal(text(imported.reply), `${SITE}/numpy/__init__.py True\n2016.0`)
 
-  // The files are on the drive, each step's as one writeTree, and no bytecode.
+  // The files are on the drive, each step's as one writeTree, including the bytecode shipped in the wheel.
   const site = SITE.replace(/^\/mnt/u, '')
   const names = async (app, path) => (await app.query('vfs', { query: 'readdir', arguments: { path } })).map(entry => entry.path.split('/').at(-1))
   assert.ok((await names(g.app, `${site}/numpy/linalg`)).includes('_umath_linalg.cpython-313-wasm32-wasi.so'))
   assert.ok((await names(g.app, `${site}/scipy_openblas32`)).includes('_openblas.cpython-313-wasm32-wasi.so'))
-  assert.ok(!(await names(g.app, `${site}/numpy`)).includes('__pycache__'), 'pip compiles no bytecode')
+  // A freshly compiled file would have its own pages instead of the wheel's blob reference.
+  const cache = 'numpy/__pycache__'
+  const shipped = Object.entries(wheelFiles).filter(([path]) => /^numpy-[^/]+\.whl\/numpy\/__pycache__\/[^/]+\.pyc$/u.test(path))
+  assert.equal(shipped.length, 14)
+  assert.deepEqual((await names(g.app, `${site}/${cache}`)).sort(), shipped.map(([path]) => path.split('/').at(-1)).sort())
+  for (const [member, ref] of shipped) {
+    const path = `${site}/${member.slice(member.indexOf('/') + 1)}`
+    const file = await g.app.query('vfs', { query: 'readRange', arguments: { path } })
+    assert.equal(file.ref, ref, `pip links the original bytecode at ${path}`)
+  }
 
   // A second peer that executes every step itself, and a kernel of its own there.
   const other = await g.open({ policy: { mode: 'execute' }, attest: true })

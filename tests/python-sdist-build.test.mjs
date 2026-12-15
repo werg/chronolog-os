@@ -58,7 +58,7 @@ async function buildOs(t) {
   /** Run argv as a job to its end; returns the process. */
   const run = async (argv, pid) => {
     await g.exec(argv, pid, { operationId: `exec.${pid}` })
-    const proc = await g.proc(pid)
+    const proc = await g.settle(pid)
     assert.equal(proc?.status, 'exited', JSON.stringify(proc)?.slice(-2000))
     t.diagnostic(`${pid}: ${JSON.stringify(proc.usage ?? null)}`)
     return proc
