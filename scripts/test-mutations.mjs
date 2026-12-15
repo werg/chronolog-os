@@ -469,6 +469,16 @@ const sites = [
   ['tests/pip-wheel-links.test.mjs', "pip imports what the link needs before it installs: inside pip's import guard the wheel is still linked", 'packages/wasm-os/src/chronolog_pip.py', [
     ['        module._EAGER_IMPORTS.update(EAGER_IMPORTS)\n', '', 'chronolog imported before pip refuses imports'],
   ]],
+  ['tests/build-compile-budget.test.mjs', 'a job program build refuses a command over the compile budget and names it', 'scripts/build-job-programs.mjs', [
+    ['  if (cost !== null) {\n    throw new Error(`${code}', '  if (false) {\n    throw new Error(`${code}', 'the build refuses a function over the compile budget'],
+  ]],
+  ['tests/build-compile-budget.test.mjs', 'the Python image refuses an interpreter, a slot module or a wheel module over the budget', 'scripts/build-python-image.mjs', [
+    ["      if (path.endsWith('.so')) assertCompileBudget(data,", "      if (false) assertCompileBudget(data,", 'every side module inside a wheel'],
+    ["    if (path.endsWith('.wasm') || path.endsWith('.so')) assertCompileBudget(bytes,", "    if (path.endsWith('.wasm')) assertCompileBudget(bytes,", "the slot's side modules too"],
+  ]],
+  ['tests/friendly-errors.test.mjs', 'the innermost known code explains a nested failure, and the whole text stays in details', 'packages/wasm-os/src/friendly-errors.mjs', [
+    ["  for (const key of ['rejectionCode', 'rejection', 'code', 'reason', 'error']) {", "  for (const key of ['rejectionCode', 'code', 'reason', 'error']) {", "a module refusal's recorded rejection"],
+  ]],
   ['tests/python-os-image.test.mjs', 'the wheelhouse is also mounted unpacked, for pip to link: each wheel whole but its RECORD, or not at all', 'packages/wasm-os/src/preinstalled.mjs', [
     ["      if (/^[^/]+\\.dist-info\\/RECORD$/u.test(member.name)) continue\n", '', 'each wheel whole but its RECORD'],
     [".some(m => m.name.split('/')[0].endsWith('.data'))", '.some(() => false)', 'each wheel whole but its RECORD'],

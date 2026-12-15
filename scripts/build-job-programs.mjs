@@ -14,13 +14,15 @@
 // packages/nix-autoport/jobs/<file>.continuation.{wasm,json} and packages/nix-autoport/jobs.json.
 // `--check` rebuilds in memory and fails on any difference from the committed files. Each program
 // is built in a child process of its own (`buildJobProgramIsolated`): binaryen's heap never shrinks,
-// so one instance building every program left CPython a large, fragmented heap to fail in.
+// so one instance building every program left CPython a large, fragmented heap to fail in. A
+// command or job program with a function over Chronolog's compile budget fails the build
+// (JOBS_PROGRAM_TOO_COMPLEX), since every run would refuse it as wasi:module_too_complex.
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
+import { compileWasmContinuation, WASM_COMPILE_BUDGET, wasmCompileCost } from '@chronolog/peer-session/kernel'
 import { IPYTHON_LIBS, JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 
 const root = resolve(import.meta.dirname, '../packages/nix-autoport')
@@ -71,6 +73,20 @@ async function withoutMissingImports(bytes) {
 }
 
 /**
+ * Refuse, at build time, a module Chronolog would refuse to compile (`wasi:module_too_complex`):
+ * one function whose locals times blocks pass WASM_COMPILE_BUDGET. Asyncify adds locals and
+ * blocks to each function it instruments, so both a command and its job program are checked: a
+ * build never ships what every run would refuse. `code` names the build; the error says where.
+ */
+export function assertCompileBudget(bytes, code, label) {
+  const cost = wasmCompileCost(bytes)
+  if (cost !== null) {
+    throw new Error(`${code}:${label}:function_${cost.functionIndex}:locals_${cost.locals}:blocks_${cost.blocks} ` +
+      `(${cost.locals * cost.blocks} pairs over the compile budget of ${WASM_COMPILE_BUDGET}; rebuild with -O2 or wasm-opt --coalesce-locals)`)
+  }
+}
+
+/**
  * The job program of one command binary: Chronolog's resumable compiler, stopping where the
  * program waits and at the first fuel check after its quantum's fuel (`polls: 'io+fuel'`), so a
  * program that never waits still runs in bounded slices and takes signals between them, with its
@@ -102,7 +118,10 @@ export function buildJobProgramIsolated(path, { stackMemoryBytes = JOB_STACK_BYT
 
 /** The child of `buildJobProgramIsolated`: builds one program and writes `<out>.wasm` and `<out>.json`. */
 async function buildOne([path, stack, out]) {
-  const { bytes, ...manifest } = await buildJobProgram(new Uint8Array(readFileSync(path)), { stackMemoryBytes: Number(stack) })
+  const source = new Uint8Array(readFileSync(path))
+  assertCompileBudget(source, 'JOBS_PROGRAM_TOO_COMPLEX', path)
+  const { bytes, ...manifest } = await buildJobProgram(source, { stackMemoryBytes: Number(stack) })
+  assertCompileBudget(bytes, 'JOBS_PROGRAM_TOO_COMPLEX', `${path} (job program)`)
   writeFileSync(out + '.wasm', bytes)
   writeFileSync(out + '.json', JSON.stringify(manifest))
 }

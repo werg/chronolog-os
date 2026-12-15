@@ -75,6 +75,8 @@ export const ERROR_MESSAGES = Object.freeze({
   'proc:spawn_limit': t('limit-size', 'This program started too many processes.', 'Stop some jobs and try again.'),
   'proc:inbox_full': t('limit-size', 'This program has too much input waiting.', 'Wait for it to catch up, or press Ctrl-C to stop it.'),
   'chronolog:too_many_writes': t('limit-size', 'This command tried to change too many things at once.', 'Split the work into smaller steps.'),
+  // writeTree's file list (a blob the OS's pip link writes) did not parse: a bug, not the visitor's input.
+  'vfs:invalid_tree': internal('The files could not be written because their list was not valid.'),
   'vfs:file_too_large': t('limit-size', 'This file is larger than the drive allows.', 'Use a smaller file, or split it.'),
   'http:too_large': t('limit-size', 'The download is larger than a program may fetch (8 MB).', 'Fetch a smaller file.'),
   'http:truncated': t('limit-size', 'The download was cut off at its size limit.', 'Fetch a smaller file.'),
@@ -135,6 +137,9 @@ export const ERROR_MESSAGES = Object.freeze({
   WASM_CONTINUATION_POLLS_INVALID: internal('The OS asked for a way of pausing this program that does not exist, so it was not started.'),
   WASM_MODULE_REJECTED: denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   'wasi:module_rejected': denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
+  // Chronolog's compile budget: one function's locals times its blocks would take the engine too long to compile.
+  'wasi:module_too_complex': denied('This program is too complex to compile safely here (a function in it has too many local variables and blocks), so it was not started.',
+    'Rebuild it with optimizations (-O2, or wasm-opt --coalesce-locals), or use an up-to-date build.'),
   'vm:module_rejected': denied('This program uses something the OS cannot run safely, so it was not started.', 'Use another program.'),
   PYPI_NATIVE_EXTENSION: denied('This Python package has compiled code built for another system, not for this OS.', BUILD_HERE),
   PYPI_NOT_PURE: denied('This Python package is not pure Python, so it cannot be added this way.', BUILD_HERE),
@@ -396,8 +401,9 @@ function reasonText(failure) {
   if (typeof failure === 'string') return failure
   if (typeof failure !== 'object') return String(failure)
   // An operation outcome, a refusal (`{ code }`), a run result (`{ reason }`) or an Error with a
-  // code. An Error's message is read only for codes: its text never reaches the title.
-  for (const key of ['rejectionCode', 'code', 'reason', 'error']) {
+  // code. An Error's message is read only for codes: its text never reaches the title. A module
+  // refusal's recorded `rejection` (wasi:module_too_complex:...) says more than its class's code.
+  for (const key of ['rejectionCode', 'rejection', 'code', 'reason', 'error']) {
     if (typeof failure[key] === 'string' && failureCodes(failure[key]).length) return failure[key]
   }
   if (typeof failure.message === 'string') return failure.message

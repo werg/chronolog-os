@@ -23,7 +23,7 @@ const NOT_CODES = new Set([
   'CHRONOLOG_ACCOUNTS', 'CHRONOLOG_IDENTITY', 'CHRONOLOG_JET_MODULES', 'CHRONOLOG_OS_TOPIC', 'CHRONOLOG_PACKAGES',
   'CHRONOLOG_PRINCIPAL', 'CHRONOLOG_WASI_PROVER', 'CHRONOLOG_JS_MODULES', 'CHRONOLOG_KERNEL_IPYTHON',
   'PIP_DISABLE_PIP_VERSION_CHECK', 'PIP_NO_CACHE_DIR', 'PIP_NO_COMPILE', 'PIP_ONLY_BINARY', 'PIP_PROGRESS_BAR', 'SUDO_UID', 'SUDO_USER', 'NO_COLOR', 'PIP_FIND_LINKS',
-  'PIP_PREFER_BINARY', 'SOURCE_DATE_EPOCH', 'CHRONOLOG_JETS', 'CHRONOLOG_WASI_JET', 'STARTER_PACKAGES',
+  'PIP_PREFER_BINARY', 'CHRONOLOG_PYTHON_LIBDIRS', 'SOURCE_DATE_EPOCH', 'CHRONOLOG_JETS', 'CHRONOLOG_WASI_JET', 'STARTER_PACKAGES',
   // Chronolog's restart signals: a run that meets one is run again from the start, never refused
   'HOST_READ_PENDING', 'PENDING_WASM_COMPILE',
   'DEFAULT_SETTLEMENT', 'OWNER_SETTLEMENT', 'RESULTS_KEPT', 'WASM_CONTINUATION_SIGNAL_EXPORT', 'ERR_MODULE_NOT_FOUND',
@@ -106,6 +106,17 @@ test('the innermost known code explains a nested failure, and the whole text sta
   // A program the continuation compiler cannot transform is refused in words, whatever the expression.
   assert.equal(explainFailure(new Error('WASM_CONTINUATION_UNSUPPORTED:expression_7')).code, 'WASM_CONTINUATION_UNSUPPORTED')
   assert.equal(explainFailure(new Error('WASM_CONTINUATION_UNSUPPORTED:expression_7')).kind, 'denied')
+  // Chronolog's compile budget, as a recorded refusal and as the error a build or a host throws:
+  // its own words, not the generic module refusal.
+  const tooComplex = explainFailure({ outcome: 'rejected', rejectionCode: 'os:wasi:module_too_complex:function_3014:locals_39246:blocks_18509' })
+  assert.equal(tooComplex.code, 'os:wasi:module_too_complex')
+  assert.match(tooComplex.title, /too complex to compile safely/u)
+  assert.match(tooComplex.next, /-O2, or wasm-opt --coalesce-locals/u)
+  const thrown = Object.assign(new Error('WASM_MODULE_REJECTED:compile_cost: function 3014 has 39246 locals and 18509 blocks'),
+    { code: 'WASM_MODULE_REJECTED', rejection: 'wasi:module_too_complex:function_3014:locals_39246:blocks_18509' })
+  assert.equal(explainFailure(thrown).code, 'wasi:module_too_complex')
+  // Nearest rejected: another module refusal keeps the generic words.
+  assert.equal(explainFailure(Object.assign(new Error('WASM_MODULE_REJECTED:import'), { code: 'WASM_MODULE_REJECTED' })).code, 'WASM_MODULE_REJECTED')
 })
 
 test('engine text never becomes the explanation: the same failure reads the same in every engine', () => {
