@@ -462,6 +462,14 @@ const sites = [
   ['tests/pip-source-builds.test.mjs', 'nearest refusals: without any one piece, pip installs wheels only and says which piece is missing', 'packages/wasm-os/src/chronolog_pip.py', [
     ['        if source_builds() is None:\n', '        if True:\n', 'pip builds sdists only when the OS has every piece a build needs'],
   ]],
+  ['tests/pip-wheel-links.test.mjs', 'a wheel from the wheelhouse is linked from the image: pip writes only its own records and the executable file', 'packages/wasm-os/src/chronolog_pip.py', [
+    ['            self.written = True\n            return\n', '            self.written = True\n', 'pip left the linked files as the link put them'],
+    ['    if (os.path.dirname(path) != WHEELHOUSE or', '    if (True or', "one link of the wheel's files"],
+  ]],
+  ['tests/python-os-image.test.mjs', 'the wheelhouse is also mounted unpacked, for pip to link: each wheel whole but its RECORD, or not at all', 'packages/wasm-os/src/preinstalled.mjs', [
+    ["      if (/^[^/]+\\.dist-info\\/RECORD$/u.test(member.name)) continue\n", '', 'each wheel whole but its RECORD'],
+    [".some(m => m.name.split('/')[0].endsWith('.data'))", '.some(() => false)', 'each wheel whole but its RECORD'],
+  ]],
   ['tests/cc-hints.test.mjs', 'nearest refusals: a success with a warning, and an error with no known cause, get no hint', autoport + 'clang/driver.c', [
     ['    if (rc != 0) hints(diagnostics);\n', '    hints(diagnostics);\n', 'cc hints only after a failed build'],
   ]],
@@ -643,5 +651,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 240,
+  expected: 244,
 })

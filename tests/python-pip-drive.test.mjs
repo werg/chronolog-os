@@ -2,14 +2,16 @@
 // %pip install numpy in a notebook kernel of the dynamic interpreter: pip unpacks numpy and
 // scipy-openblas32 from the image's wheelhouse (/pkg/wheels, offline) into the shared venv on the
 // drive (/mnt/shared/.venv), and the next cell imports numpy, which loads OpenBLAS with dlopen.
-// pip writes about a thousand files; each step stages those it wrote as one drive writeTree whose
-// file list names their blobs, so the step's output stays far below its 64 KiB bound. A second peer
+// pip links each wheel's files (about a thousand) from the image's unpacked copy, so the step
+// stages one drive writeTree whose file list names the image's blobs, far below the step's 64 KiB
+// output bound, and pip writes only its own records. A second peer
 // that executes the steps itself imports numpy in a kernel of its own, and so does a peer that
 // opens the log afresh with an empty store. Nearest refusal: before the install, the import fails.
 //
 // Needs PYTHON_DYNAMIC_IMAGE and PYTHON_WHEELHOUSE (nix build .#autoport.python.image.dynamic and
-// .#autoport.python.wheelhouse), the committed Python libraries (pip, IPython), and the Chronolog pin
-// whose runs stage many files as one writeTree (06fdd5f2).
+// .#autoport.python.wheelhouse), the committed Python libraries (pip, IPython), the Chronolog pin
+// with the /dev/chronolog link call and one writeTree for many files (06fdd5f2), and a /tmp in
+// resident processes (DX24w), which IPython and pip need.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -90,6 +92,9 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   assert.equal(pip.reply.status, 'ok', text(pip.reply))
   assert.match(text(pip.reply), /Successfully installed [^\n]*\bnumpy-2\.5\.4\b/u)
   assert.match(text(pip.reply), /Successfully installed [^\n]*\bscipy[-_]openblas32-0\.3\.33\b/u)
+  // Linked from the image's unpacked wheels, not written: the drive names the image's blobs.
+  assert.match(text(pip.reply), /Linking numpy-2\.5\.4-[^ ]+\.whl from the image \(\d{3,} files\)/u)
+  assert.match(text(pip.reply), /Linking scipy_openblas32-0\.3\.33-[^ ]+\.whl from the image \(\d+ files\)/u)
   const source = 'import numpy, sys\nprint(numpy.__file__, "scipy_openblas32._openblas" in sys.modules)\nfloat(numpy.ones(64) @ numpy.arange(64.0))'
   const imported = await notebook.execute({ named: pip.kernel, cell: 'c2', source })
   assert.equal(imported.reply.status, 'ok', text(imported.reply))
