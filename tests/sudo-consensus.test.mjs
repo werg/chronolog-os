@@ -385,17 +385,19 @@ test('a denied or expired request never runs as root, and shell votes are signed
 
   // A request cannot be backdated: its window has closed, so the session refuses the write as
   // `late` and no replica ever folds it (the reducer's own deadline rule is checked at exact
-  // times above). It is dated past its vote period, or at the log's creation if the log is
-  // younger than that (a fact dated before the genesis is refused outright). Commands never wait
+  // times above). It is dated past its vote period, or just after the OS bound the topics it
+  // commands if the log is younger than that (a command dated before its topic's binding is
+  // refused by every fold, `TOPIC_UNBOUND_AT_TIME`, which is not what this checks). Commands never wait
   // for finality, so the test waits here, once, until bob's device has seen an anchor past that
   // window; a device that has not yet would fold the write provisionally and then show the same
   // `late` refusal.
   await bob.whenFinal('os', { signal: AbortSignal.timeout(60_000) })
   const now = admin.session.nowMs()
+  const boundAt = Math.max(...['os/dev', 'sudo'].map(topic => bob.session.authority.boundSince(bob.session.domainOfTopic(topic)).get(topic) ?? bob.genesis.createdAtMs))
   // Signed inline, so bob's own session judges it while authoring. (A deferred intent dated two
   // minutes back would first be refused by the service: bob was not a member yet.)
   const backdated = await runOnOs(bob, { name: 'dev', writes: ['sudo'], env: { CHRONOLOG_PRESENT: '3' }, cmd: 'sudo whoami',
-    authorTimeMs: Math.max(now - SUDO_VOTE_MS - 1000, bob.genesis.createdAtMs + 1), attest: true })
+    authorTimeMs: Math.max(now - SUDO_VOTE_MS - 1000, boundAt + 1), attest: true })
   assert.equal(backdated.code, 'late', 'a request authored before a closed window is refused')
   await admin.sync()
   assert.equal((await admin.query('sudo', { query: 'recent', arguments: {} })).some(r => r.argv.join(' ') === 'whoami'), false)
