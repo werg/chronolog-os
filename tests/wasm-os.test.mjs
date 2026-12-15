@@ -23,13 +23,14 @@ import { seedStandardModules } from '@chronolog/materializer'
 import {
   SHELL_WASM_PATH,
   createOs,
+  osImageRoot,
   describeOs,
   installOsPackage,
   runOnOs,
 } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages, readStarterPackageBytes } from '../packages/wasm-os/src/packages.mjs'
 import { createAutoJetRegistry, enableAutoJets } from '../packages/wasm-os/src/jets.mjs'
-import { computeBlobDagHash, computeCasHash, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
+import { ContentAddressedStore, computeBlobDagHash, computeCasHash, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
 import { quickSettlement } from './helpers.mjs'
 
 /** Tiny WASI preview1 filter tool: reads stdin, uppercases ASCII letters, writes to stdout. */
@@ -73,11 +74,22 @@ function buildShoutWasm() {
   return bytes
 }
 
+// Provision the host once, as a deployment does. The 60 s gate below
+// starts with a cold device and includes fetching everything it uses.
+let sharedContent, image
+test.before(async () => {
+  const store = new MemoryBytesStore()
+  const cas = new ContentAddressedStore({ store })
+  image = (await osImageRoot(cas)).ref
+  const held = await cas.reachable([image.slice('cas:sha256-'.length)])
+  sharedContent = { store, holdsWhole: async hash => held.has(hash) }
+}, { timeout: 300_000 })
+
 test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg spawn, branch preview, and zero-exec trust', {
   skip: !existsSync(SHELL_WASM_PATH) && 'run npm run build:wasm-os first',
   timeout: 60_000,
 }, async () => {
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), sharedContent })
   const alice = createLogIdentity({ accountId: 'alice' })
   const bob = createLogIdentity({ accountId: 'bob' })
   const genesis = await createLog(host, { finality: quickSettlement(host),
@@ -115,10 +127,11 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
 
     // 1. Instant zero-boot OS creation + unified chronolog-tool/v1 contract
     const tCreate = Date.now()
-    const created = await createOs(submitter, { name: 'dev' })
+    await createOs(submitter, { name: 'dev', image })
     const createMs = Date.now() - tCreate
     console.log(`# createOs (zero boot!): ${createMs} ms`)
-    const shellHash = created.shellRef.slice('cas:sha256-'.length)
+    const shellHash = computeBlobDagHash(new Uint8Array(readFileSync(SHELL_WASM_PATH)))
+    assert.ok(await sharedContent.holdsWhole(shellHash), 'host image contains the shell under test')
 
     const desc = await describeOs(submitter, { name: 'dev' })
     assert.equal(desc.format, 'chronolog-tool/v1')

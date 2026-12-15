@@ -160,7 +160,7 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
     assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std })).ok, true)
     await app.sync()
 
-    await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs' })
+    await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: {} })
     const daemonWasm = wasmFromWat(RESIDENT_DAEMON_WAT)
     await bindProcTree(app, { topic: 'procs', domain: 'os', wasmBytes: daemonWasm, maxMemoryBytes: 256 * 1024, maxFuel: 100_000 })
 
@@ -373,7 +373,7 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
     const std = await seedStandardModules(app.cas)
     assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
     await app.sync()
-    await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs' })
+    await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: {} })
     return app
   }
 
