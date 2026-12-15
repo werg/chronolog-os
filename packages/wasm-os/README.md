@@ -49,10 +49,12 @@ filename as a subpath, for example `@chronolog/wasm-os-tools/js.wasm`.
 - **Python**: not a starter tool. The image ships CPython 3.13, built from source (`packages/nix-autoport/python`, [Python wheels](../../docs/PYTHON_WHEELS.md#the-interpreter)), at `/pkg/python3` (`python3`, `python`, `py`) with the IPython libraries and pip; its `chronolog` module reaches SQL, log queries and the owner's HTTP egress through `/dev/chronolog`.
 - **pip**: the real pip (`pip`, `pip3`, `python -m pip`, `%pip` in IPython and notebooks) installs into the shared drive's user site, `/mnt/shared/.venv` (`PYTHONUSERBASE`), which every run, job and kernel imports from. It installs wheels only: first from the image's wheelhouse at `/pkg/wheels` (offline, wasm32-wasi builds tagged `cp313-cp313-wasi_0_0_0_wasm32`), then pure-Python wheels from PyPI, fetched through the owner's HTTP approval and replayed from the receipts (8 MiB per response). Binary wheels for other platforms and source-only projects are refused with a message naming what the image has. A fetch needs a job (the terminal's `pip`, a notebook cell); a one-shot `python -m pip` installs from the wheelhouse only.
 
-The host needs the matching Area 1 `@chronolog/peer-session` runtime. In this
+The host needs the matching `@chronolog/peer-session` runtime. In this
 checkout, `npm ci --ignore-scripts` installs the exact clean revision in `vendor/chronolog/PIN.json`.
 Install `binaryen@123.0.0` when compiling a new Asyncify program. Loading the
 precompiled TTY and Canvas2D examples needs no compiler.
+
+For an existing log, [inspect and update the binding](../../docs/AGENTIC_SANDBOX_GUIDE.md#update-an-existing-image) before starting a new job. On a direct session, use `await app.caughtUp()` before treating an empty first read as an empty drive. Changes to the image, the environment lock and the page UI are separate operations.
 
 ## Quick Start
 
@@ -60,15 +62,18 @@ precompiled TTY and Canvas2D examples needs no compiler.
 import { createOs, runOnOs } from '@chronolog/wasm-os'
 import { installStarterPackages } from '@chronolog/wasm-os/packages'
 
+// A new log with the os domain and a bound vfs drive, on a device with bind authority.
+await app.caughtUp()
 await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs' })
 await installStarterPackages(app, { name: 'dev', packages: ['js', 'jq', 'rg', 'fd'] })
 
-// Read-only commands automatically run ephemerally (~12 ms, 0 log writes);
+// In auto mode read-only commands run ephemerally without a log write, and
 // modifying commands commit atomically with /mnt (chronolog/vfs).
 const res = await runOnOs(app, {
   name: 'dev',
   cmd: 'printf "hello world\\n" > /mnt/hi.txt && rg world /mnt/hi.txt',
 })
+if (!res.result) throw new Error(res.code ?? 'OS result unavailable')
 console.log(res.result.stdout)
 ```
 

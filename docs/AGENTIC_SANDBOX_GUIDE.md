@@ -6,6 +6,62 @@ explicitly bound topics for SQL, Git and resident processes. The examples
 below use Node 24 from the root of this repository. The checked-in commands
 work without a Linux image.
 
+## Choose the operation
+
+| Goal | Start here |
+| --- | --- |
+| Use an existing Desktop | Open its current page URL. Choose **Private** for a local experiment and **Shared** for a room-visible terminal. See [Desktop apps](DESKTOP_APPS.md). |
+| Create a Tendriller Desktop | In a registered workspace use `tendril page new my-desktop --template desktop --access read`. This publishes a publicly readable page with restricted writing. Use it only with permission to share the content. See the [integration guide](https://github.com/werg/tendriller/blob/main/docs/WASM_OS_INTEGRATION.md) for access options. |
+| Run a command on a direct Chronolog application session | Open the intended log, check the device's membership and bindings, then use `runOnOs`. |
+| Change packages, seeds or SQL | Review the environment lock and diff below. |
+| Change the shell, interpreter or job builds | Review the [image update](#update-an-existing-image) separately. |
+
+A private Desktop window is local to its browser. A private page has an
+encrypted log. Shared shell and Python derivations on an encrypted domain
+return `DERIVE_PRIVATE_DOMAIN_UNSUPPORTED` because results and checkpoints
+would be unencrypted. Keep private inputs off public domains.
+
+On a fresh or reopened online device, call `await app.caughtUp()` before
+using a read to decide whether to create a binding or initialize a drive.
+`app.sync()` can finish while checkpoints are loading. An unreadable domain
+still needs membership and keys. For an ordinary interactive write, inspect
+the local outcome and show the result. Reserve finality for actions that
+depend on settlement. For a command that might write, assign and retain an `operationId` before
+calling `runOnOs`. If the reply is lost, check the recorded result and
+reuse that ID for the same intent. A successful ephemeral probe leaves
+no log receipt.
+
+## Update an existing image
+
+Use the matching [OS package and image](../packages/wasm-os/README.md).
+Get the image root from the reviewed build for the target host. The root
+is a CAS reference, distinct from the download checksum and the environment
+lock. Verify the host can supply the image before changing a shared binding.
+Use a device with bind authority. Record the current root and check for custom
+jobs and limits first.
+
+```js
+import { upgradeOs, runOnOs } from '@chronolog/wasm-os'
+
+// app is a direct LogApplicationSession. imageRef is the reviewed CAS root.
+await app.caughtUp()
+const change = await upgradeOs(app, { name: 'dev', image: imageRef })
+console.log(change.upgraded, change.topic)
+const { result, code } = await runOnOs(app, { name: 'dev', cmd: 'python3 --version' })
+if (!result) throw new Error(code ?? 'OS result unavailable')
+console.log(result.stdout)
+```
+
+This example uses the standard image settings. Preserve any custom jobs
+and limits in the options. Supply either the image root or local package
+and shell inputs. An unbound OS returns `OS_NOT_BOUND`. The update
+preserves the OS state. It can also extend the bound process tree in a
+second write. Existing processes retain their descriptors. After interruption,
+check both bindings and retry with the same options to complete any missing
+grants. A matching installation returns `upgraded: false`. Verify a **new**
+job and a drive read after reopening. Rebuilding the page UI alone leaves
+these bindings unchanged.
+
 ## Create a manifest and lock it locally
 
 ```sh
@@ -75,10 +131,14 @@ with an existing `app` is shown below.
 import { ENV_PRESETS, lockEnv, diffEnv, applyEnv } from './packages/wasm-os/src/env.mjs'
 import { runOnOs } from './packages/wasm-os/src/os.mjs'
 
+await app.caughtUp()
 const lock = await lockEnv(ENV_PRESETS.web, { cas: app.cas })
-const plan = await diffEnv(app, { lock })
-if (plan.changed) await applyEnv(app, { lock })
-const { result } = await runOnOs(app, { name: 'dev', cmd: 'js -e "console.log(1 + 2)"' })
+// Save this ID with the intended change and reuse it for an uncertain retry.
+const operationId = crypto.randomUUID()
+const plan = await diffEnv(app, { lock, operationId })
+if (plan.changed) await applyEnv(app, { lock, operationId })
+const { result, code } = await runOnOs(app, { name: 'dev', cmd: 'js -e "console.log(1 + 2)"' })
+if (!result) throw new Error(code ?? 'OS result unavailable')
 console.log(result.stdout)
 ```
 
@@ -253,7 +313,7 @@ to PyPI or `CHRONOLOG_WHEEL_CACHE` set to a directory of the pinned archives.
 The tests run pytest in the guest, apply a lock twice, and read back a CSV
 report committed to the drive.
 
-Every OS image already ships CPython 3.13 at `/pkg/python3`, run as
+The full nixpkgs image ships dynamically linked CPython 3.13 at `/pkg/python3`, run as
 `python3`, `python` or `py`, with the IPython libraries. In a terminal,
 `python` and `ipython` run as foreground jobs. Its `chronolog` module reads
 and writes files, and reaches SQL and log queries through the
@@ -262,6 +322,16 @@ and writes files, and reaches SQL and log queries through the
 `chronolog.execute(query, params)` stages a write to `db` (declare it with
 `writes: ['db']`), and `chronolog.query(topic, request)` queries any topic.
 A refused call raises `chronolog.ChronologError` with its code.
+
+For a first check in the terminal, run `python3 -c 'print(6 * 7)'` and
+expect `42`. Use `python` or `ipython` for a live prompt with persistent
+variables. Separate `python3 -c` invocations start new interpreters.
+For scientific packages, check the [WASI wheel list](PYTHON_WHEELS.md)
+and import the required library inside the guest. Host Python packages
+are separate. On a compiler image, try [the C and C++ examples](DESKTOP_APPS.md#compile-in-the-browser).
+If an older page lacks a tool, inspect its bound image and job descriptors
+before changing its environment. A process fork starts from a checkpoint.
+Its memory diverges on write. Do not rely on shared Wasm memory or threads.
 
 ## Stage a branch preview
 
@@ -272,7 +342,7 @@ The command calls `tendril-build`, verifies each output and stages a
 the origin when `CHRONOLOG_PAGE_URL` is set. This is a prospective URL.
 The host calls `readPreviewTree(app, { branch: 'draft' })` from
 `@chronolog/wasm-os/preview` to verify the files as folded locally and obtain a tree
-root. Tendriller's `page_os_preview` handles review and publication. The
+root. Tendriller's local MCP tool `page_os_preview` handles review and publication. The
 route goes live after the page host accepts the publication. The guest
 cannot select the main branch.
 

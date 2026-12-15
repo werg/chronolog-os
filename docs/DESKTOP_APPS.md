@@ -4,7 +4,7 @@ Every app on the Desktop opens in a window that is either private or shared. A p
 
 ## Open a window
 
-[Open the public Desktop](https://chronolog-os-demo-f4fg.tendriller.site/) and open the Apps drawer. **New windows** in the taskbar chooses where the next window opens: **Private** or **Shared**. Anyone who may write here starts on **Shared**, including a visitor without an account on a page that lets anyone write; choose **Private** to keep a window to yourself. Read-only visitors can watch shared windows and use private ones. A visitor without an account shows a name made from its device key, such as "Calm Otter 3f", the same on every visit. Reopening the page restores the workspace's shared windows.
+Use the page URL of a [current Desktop](../README.md#try-a-desktop) and open the Apps drawer. **New windows** in the taskbar chooses where the next window opens: **Private** or **Shared**. Anyone who may write here starts on **Shared**, including a visitor without an account on a page that lets anyone write; choose **Private** to keep a window to yourself. Read-only visitors can watch shared windows and use private ones. A visitor without an account shows a name made from its device key, such as "Calm Otter 3f", the same on every visit. Reopening the page restores the workspace's shared windows.
 
 | Window | Where it executes |
 | --- | --- |
