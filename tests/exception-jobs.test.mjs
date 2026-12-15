@@ -65,15 +65,15 @@ test('a terminal program built with wasm-eh-v1 gets a job that requires its own 
     { attr: 'gawk', commands: [{ name: 'awk', aliasOf: 'gawk', exceptions: 'wasm-eh-v1' }] },
   ] }
   const jobs = terminalCommands(image, (attr, binary) => binaries[`${attr}/${binary}`])
+  // Nearest other command: `lua` is the first package's (lua5_4, no terminal), as the image mounts
+  // it, so the second's terminal build gets no job under that name.
+  assert.equal(jobs.some(job => job.name === 'lua'), false, 'a name is its first package\'s')
   assert.deepEqual(jobs.map(({ name, attr, binary, requires }) => ({ name, attr, binary, requires })), [
     { name: 'less', attr: 'less', binary: 'less', requires: ['less'] },
     { name: 'nano', attr: 'nano', binary: 'nano', requires: undefined },
     { name: 'rnano', attr: 'nano', binary: 'nano', requires: undefined },
     { name: 'awk', attr: 'gawk', binary: 'gawk', requires: ['awk'] },
   ], 'an exception-handling terminal program is a job only where its command is mounted')
-  // Nearest other command: `lua` is the first package's (lua5_4, no terminal), as the image mounts
-  // it, so the second's terminal build gets no job under that name.
-  assert.equal(jobs.some(job => job.name === 'lua'), false, 'a name is its first package\'s')
 })
 
 test('a C++ job throws and catches across terminal waits, forks mid-unwind, and replays', { timeout: 240_000 }, async t => {
