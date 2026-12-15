@@ -2,11 +2,14 @@
 // A log with an OS `os/dev`, its drive and a process tree, for foreground job tests.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { osBuiltins } from '../packages/vm/src/db.mjs'
 import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
-import { createOs, jobDescriptors } from '../packages/wasm-os/src/os.mjs'
+import { createOs, jobDescriptors, PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
+import { pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
 import { execOnOs } from '../packages/wasm-os/src/jobs.mjs'
 import { bindProcTree } from '../packages/wasm-os/src/proc-tree.mjs'
 import { quickSettlement } from './helpers.mjs'
@@ -14,6 +17,26 @@ import { quickSettlement } from './helpers.mjs'
 export const TTY = Object.freeze({ cols: 80, rows: 24 })
 /** Terminal output as plain words: escape sequences and carriage returns become spaces. */
 export const plain = text => String(text ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>]/gu, ' ').replace(/[ \r]+/gu, ' ')
+
+/** The committed image's CPython (packages/nix-autoport/python.json): the one Python of the OS. */
+export const PYTHON_IMAGE_INDEX = join(PREINSTALLED_DIR, 'python.json')
+/** The committed CPython job program (scripts/build-job-programs.mjs). */
+export const PYTHON_JOB_PROGRAM = join(PREINSTALLED_DIR, 'jobs/cpython-python3.continuation')
+export const pythonImageMissing = !existsSync(PYTHON_IMAGE_INDEX) &&
+  'build the Python image: node scripts/build-python-image.mjs (CPYTHON_WASI_ZIP)'
+export const pythonJobMissing = pythonImageMissing || (!existsSync(PYTHON_JOB_PROGRAM + '.wasm') &&
+  'build the job programs: node scripts/build-job-programs.mjs')
+
+/** /pkg/python3, py, python and the image's libraries (IPython's and pip), from the committed image. */
+export function imagePythonPackages(cas) {
+  return pythonImagePackages(cas, { index: JSON.parse(readFileSync(PYTHON_IMAGE_INDEX, 'utf8')),
+    readFile: async path => new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', path))) })
+}
+
+/** The committed CPython job program, as putJobProgram takes it. */
+export function pythonJobProgram() {
+  return { ...JSON.parse(readFileSync(PYTHON_JOB_PROGRAM + '.json', 'utf8')), bytes: new Uint8Array(readFileSync(PYTHON_JOB_PROGRAM + '.wasm')) }
+}
 
 /**
  * `jobs(cas)` returns the OS `jobs` map (command -> descriptor ref or launcher entry); the process
@@ -51,6 +74,19 @@ export async function openJobOs(t, jobs) {
     const operationId = 'wake.' + createHash('sha256').update(JSON.stringify([pid, fence, cur.stateRoot ?? null])).digest('hex')
     return submitStep(pid, [{ topic: 'procs', command: 'step', input: { command: 'step', arguments: { pid, fence } } }], operationId)
   }
+  /**
+   * Run a job's slices until it waits or exits (at most `slices`), as the device that shows it
+   * does. `stdoutDelta` is what all of them wrote, from `first` (an input's or exec's state) on.
+   */
+  const settle = async (pid, first = null, { slices = 64 } = {}) => {
+    let cur = first ?? await proc(pid)
+    let delta = cur?.stdoutDelta ?? ''
+    for (let i = 0; i < slices && (cur?.status === 'yielded' || cur?.status === 'ready'); i++) {
+      cur = await step(pid)
+      delta += cur?.stdoutDelta ?? ''
+    }
+    return cur && { ...cur, stdoutDelta: delta }
+  }
   const submitStep = async (pid, updates, operationId) => {
     const preview = await app.simulate({ updates, operationId })
     assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
@@ -72,5 +108,5 @@ export async function openJobOs(t, jobs) {
     assert.equal(done.outcome, 'accepted', done.rejectionCode)
     await app.sync()
   }
-  return { app, os, host, genesis, identity, open, proc, send, step, preview, exec, file, writeFile }
+  return { app, os, host, genesis, identity, open, proc, send, step, settle, preview, exec, file, writeFile }
 }
