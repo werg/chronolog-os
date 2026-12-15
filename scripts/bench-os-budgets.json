@@ -102,7 +102,7 @@
     },
     "create-os-warm": {
       "wallMs": {
-        "max": 594
+        "max": 469
       },
       "counters": {
         "finalityWaits": {
@@ -839,6 +839,40 @@
         "hostStore": {
           "putBytes": {
             "max": 8780
+          }
+        }
+      }
+    },
+    "create-os-shell": {
+      "wallMs": {
+        "max": 5424
+      },
+      "counters": {
+        "finalityWaits": {
+          "equal": 0
+        },
+        "perf": {
+          "mldsa65.sign": {
+            "max": 7
+          },
+          "mldsa65.verify": {
+            "max": 7
+          },
+          "sha256Sync.bytes": {
+            "max": 4051436
+          },
+          "cbor.decode.bytes": {
+            "max": 3969687
+          }
+        },
+        "store": {
+          "putBytes": {
+            "max": 805961
+          }
+        },
+        "hostStore": {
+          "putBytes": {
+            "max": 849162
           }
         }
       }

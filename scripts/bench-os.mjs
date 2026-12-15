@@ -4,7 +4,7 @@
 // RISC-V hot loops per engine and, with --vm, a Linux boot to its ready line per engine and a
 // machine made twice (booted, then from the booted image).
 //
-//   node scripts/bench-os.mjs [--scenarios os,os-shared,riscv-loop] [--engines wasm,interp,jit] [--vm] [--jets]
+//   node scripts/bench-os.mjs [--scenarios os,os-shell,os-shared,riscv-loop] [--engines wasm,interp,jit] [--vm] [--jets]
 //        [--loops sv39,machine,machine-exit,bare] [--rounds 9] [--output bench.json] [--check default|file] [--update-budgets default|file]
 //        [--profile-dir dir]
 //
@@ -51,7 +51,7 @@ async function bounded(promise, what, ms = OP_TIMEOUT_MS) {
 // OS scenarios (one process: cold creation first, then the warm paths)
 // ---------------------------------------------------------------------------------------------
 
-export async function osGroup({ rounds, shared = false }) {
+export async function osGroup({ rounds, shared = false, shellOnly = false }) {
   const tImport = performance.now()
   const [{ LogApplicationSession, LogService, createLog, createLogIdentity, notaryPolicy, perfCounters, resetPerfCounters },
     { MemoryBytesStore, ContentAddressedStore }, { bindOsTopic }, os, pkgs, procTree] = await Promise.all([
@@ -148,7 +148,7 @@ export async function osGroup({ rounds, shared = false }) {
     store = new CountingStore()
   }
   const host = new LogService({ identity: createLogIdentity(), store: hostStore, sharedContent })
-  const scenario = shared ? 'create-os-shared' : 'create-os-cold'
+  const scenario = shellOnly ? 'create-os-shell' : shared ? 'create-os-shared' : 'create-os-cold'
   await begin(scenario)
   const t0 = performance.now()
   const genesis = await createLog(host, {
@@ -163,12 +163,16 @@ export async function osGroup({ rounds, shared = false }) {
   // The drive, bound as every OS binds it: native path policy against the accounts of os/dev
   assert.equal(await bindOsTopic(app, 'vfs', { accountsTopic: 'os/dev' }), true)
   const tVfs = performance.now()
-  await bounded(os.createOs(app, { name: 'dev', image }), 'createOs')
+  await bounded(os.createOs(app, shellOnly ? { name: 'dev', packages: null } : { name: 'dev', image }), 'createOs')
   const tCreate = performance.now()
   results[scenario] = {
     wallMs: round2(tCreate - tVfs),
     phases: { importMs: round2(importMs), logOpenMs: round2(tLog - t0), vfsBindMs: round2(tVfs - tLog), createOsMs: round2(tCreate - tVfs) },
     counters: await counters(),
+  }
+  if (shellOnly) {
+    await app.close()
+    return results
   }
   const prompt = shared ? 'first-prompt-shared' : 'first-prompt'
   await begin(prompt)
@@ -700,7 +704,7 @@ export function makeBudgets(results) {
 
 async function main() {
   const { values } = parseArgs({ options: {
-    scenarios: { type: 'string', default: 'os,os-shared,riscv-loop' },
+    scenarios: { type: 'string', default: 'os,os-shell,os-shared,riscv-loop' },
     engines: { type: 'string', default: 'wasm,interp,jit' },
     loops: { type: 'string', default: Object.keys(HOT_LOOPS).join(',') },
     vm: { type: 'boolean', default: false },
@@ -714,7 +718,7 @@ async function main() {
     help: { type: 'boolean' },
   } })
   if (values.help) {
-    console.log('node scripts/bench-os.mjs [--scenarios os,os-shared,riscv-loop] [--engines wasm,interp,jit] [--vm] [--jets] [--loops sv39,machine,machine-exit,bare] [--rounds 9] [--cycles N] [--output f.json] [--check default|file] [--update-budgets default|file] [--profile-dir dir]')
+    console.log('node scripts/bench-os.mjs [--scenarios os,os-shell,os-shared,riscv-loop] [--engines wasm,interp,jit] [--vm] [--jets] [--loops sv39,machine,machine-exit,bare] [--rounds 9] [--cycles N] [--output f.json] [--check default|file] [--update-budgets default|file] [--profile-dir dir]')
     return
   }
   const groups = values.scenarios.split(',').filter(Boolean)
@@ -727,7 +731,7 @@ async function main() {
   const env = environment()
   const results = {}
   for (const group of groups) {
-    if (group === 'os' || group === 'os-shared') {
+    if (['os', 'os-shell', 'os-shared'].includes(group)) {
       // Canonical Wasm unless --jets: the counters are then the same wherever the native jets are built
       const jets = values.jets ? {} : { CHRONOLOG_JETS: '0' }
       Object.assign(results, runChild(group, ['--rounds', values.rounds], { ...jets, ...(values['profile-dir'] ? { BENCH_PROFILE_DIR: resolve(values['profile-dir']) } : {}) }).result)
@@ -797,7 +801,7 @@ async function childMain() {
     cycles: { type: 'string', default: String(HOT_LOOP_CYCLES) }, loop: { type: 'string', default: 'sv39' },
   } })
   let result
-  if (values.child === 'os' || values.child === 'os-shared') result = await osGroup({ rounds: Number(values.rounds), shared: values.child === 'os-shared' })
+  if (['os', 'os-shell', 'os-shared'].includes(values.child)) result = await osGroup({ rounds: Number(values.rounds), shared: values.child === 'os-shared', shellOnly: values.child === 'os-shell' })
   else if (values.child === 'riscv-loop') result = await riscvLoopGroup({ engine: values.engine, cycles: Number(values.cycles), variant: values.loop })
   else if (values.child === 'vm-boot') result = await vmBootGroup({ engine: values.engine })
   else if (values.child === 'vm-create') result = await vmCreateGroup()
