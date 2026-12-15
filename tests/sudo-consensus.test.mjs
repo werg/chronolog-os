@@ -178,7 +178,7 @@ async function openRoom(t, { bindServices = admin => bindOsServices(admin, { nam
     return app
   }
   const admin = await open(creator)
-  await createOs(admin, { name: 'dev', sudoTopic: 'sudo' })
+  await createOs(admin, { name: 'dev', sudoTopic: 'sudo', packages: {} })
   await bindServices(admin)
   await claimOsAccount(admin, { name: 'dev', accountName: 'ann' })
   const peers = {}
@@ -388,7 +388,7 @@ test('a log bound before the voter rule gets it from upgradeOsServices, keeping 
   assert.deepEqual(await asked(admin), [['before-fix', 'anonymous', 'voting']])
 
   await bob.sync()
-  await assert.rejects(upgradeOsServices(bob, rules), /OS_SERVICE_UPGRADE_REFUSED:sudo/, 'a writer cannot rebind the sudo vote')
+  await assert.rejects(upgradeOsServices(bob, { ...rules, minQuorum: 3 }), /OS_SERVICE_UPGRADE_REFUSED:sudo/, 'a writer cannot rebind the sudo vote')
   assert.deepEqual(await upgradeOsServices(admin, rules), { upgraded: ['sudo'] }, 'an old sudo program is bound again')
   assert.deepEqual(await upgradeOsServices(admin, rules), { upgraded: [] }, 'a current binding is bound again by nobody')
   assert.deepEqual(await upgradeOsServices(admin, { ...rules, minQuorum: 3 }), { upgraded: ['sudo'] }, 'a changed rule alone binds again')
