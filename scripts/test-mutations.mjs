@@ -435,6 +435,9 @@ const sites = [
   ['tests/notebook-kernel.test.mjs', 'a forked notebook forks its kernel: two notebooks, two diverging kernels', notebook, [
     ['  if (named.window !== window) {', '  if (false) {', 'a forked notebook forks its kernel'],
   ]],
+  ['tests/notebook-kernel.test.mjs', 'a pending cell waits for delivery without polling and releases its listener on completion or abort', notebook, [
+    ['          off()', '          if (!signal?.aborted) off()', 'abort releases the pending subscription'],
+  ]],
   ['tests/notebook-kernel.test.mjs', 'the process tree transport previews first and signs only an accepted run', notebook, [
     ['        check(preview.states?.[topic]?.procs ?? {})\n', '', 'nothing is signed after a refused preview'],
     ['\n      if (signal?.aborted) throw interrupted()\n', '\n', 'an interrupted run is not signed'],
@@ -742,5 +745,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 284,
+  expected: 285,
 })
