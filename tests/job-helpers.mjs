@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // A log with an OS `os/dev`, its drive and a process tree, for foreground job tests.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { osBuiltins } from '../packages/vm/src/db.mjs'
@@ -35,8 +36,22 @@ export async function openJobOs(t, jobs) {
   const proc = (pid, session = app) => session.query('procs', { query: 'get', arguments: { pid } })
   const deliver = (pid, data) => [{ topic: 'procs', command: 'deliver', input: { command: 'deliver', arguments: { pid, kind: 'stdin', data, step: true } } }]
   // Each input is one signed operation; it applies the drive writes its step stages.
-  const send = async (pid, data, { operationId = `key.${globalThis.crypto.randomUUID()}` } = {}) => {
-    const updates = deliver(pid, data)
+  const send = (pid, data, { operationId = `key.${globalThis.crypto.randomUUID()}` } = {}) =>
+    submitStep(pid, deliver(pid, data), operationId)
+  /**
+   * Run the next slice of a yielded job (os-topic JOB_SLICE_FUEL), fenced to the continuation it
+   * resumes, as the Desktop's process scheduler wakes it. The id names that continuation, so a retry
+   * is the same operation. Returns null when the process has no slice due.
+   */
+  const step = async pid => {
+    const cur = await proc(pid)
+    const c = cur?.pendingContinuation
+    if (!c?.stepId || (cur.status !== 'yielded' && cur.status !== 'ready')) return null
+    const fence = { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId }
+    const operationId = 'wake.' + createHash('sha256').update(JSON.stringify([pid, fence, cur.stateRoot ?? null])).digest('hex')
+    return submitStep(pid, [{ topic: 'procs', command: 'step', input: { command: 'step', arguments: { pid, fence } } }], operationId)
+  }
+  const submitStep = async (pid, updates, operationId) => {
     const preview = await app.simulate({ updates, operationId })
     assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
     if (preview.states?.procs?.driveOutput?.commands?.length) {
@@ -57,5 +72,5 @@ export async function openJobOs(t, jobs) {
     assert.equal(done.outcome, 'accepted', done.rejectionCode)
     await app.sync()
   }
-  return { app, os, host, genesis, identity, open, proc, send, preview, exec, file, writeFile }
+  return { app, os, host, genesis, identity, open, proc, send, step, preview, exec, file, writeFile }
 }

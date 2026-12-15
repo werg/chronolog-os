@@ -221,14 +221,18 @@ async function pipOs(t) {
     await gateway.idle()
     await g.app.sync()
   }
-  /** Release requests until the process `pid` satisfies `done`. */
+  /** Release requests and run slices until the process `pid` satisfies `done`. */
   const until = async (pid, done) => {
-    for (let round = 0; round < 32; round++) {
+    for (let round = 0; round < Math.ceil(PYTHON_FUEL / 1_000_000_000) + 32; round++) {
       const proc = await g.proc(pid)
       if (done(proc)) return proc
-      await release()
+      // A job runs in slices (os-topic.mjs JOB_SLICE_FUEL, 1 G fuel each): a yielded one gets its
+      // next slice, as the device that shows it does; one that waits gets its requests released.
+      if (proc?.status === 'yielded' || proc?.status === 'ready') await g.step(pid)
+      else await release()
     }
-    assert.fail(`${pid} did not finish: ${JSON.stringify(await g.proc(pid))?.slice(0, 400)}`)
+    const { status, waitReason, exitCode, fuelUsed, step, stderr } = await g.proc(pid) ?? {}
+    assert.fail(`${pid} did not finish: ${JSON.stringify({ status, waitReason, exitCode, fuelUsed, step, stderr: stderr?.slice(-400) })}`)
   }
   return { ...g, fetchFn, release, until }
 }
@@ -276,7 +280,7 @@ test('%pip in a notebook kernel waits for the receipts, the next cell imports it
   const releasing = setInterval(() => { void g.release() }, 100)
   t.after(() => clearInterval(releasing))
   const pip = await notebook.execute({ cell: 'c1', source: '%pip install tinyhello' })
-  assert.equal(pip.reply.status, 'ok')
+  assert.equal(pip.reply.status, 'ok', text(pip.reply))
   assert.match(text(pip.reply), /Successfully installed tinyhello-1\.0/u)
   const imported = await notebook.execute({ named: pip.kernel, cell: 'c2', source: 'import tinyhello\ntinyhello.hello()' })
   assert.equal(text(imported.reply), "'hello from tinyhello'")
