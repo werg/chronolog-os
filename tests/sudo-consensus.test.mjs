@@ -13,7 +13,7 @@ import { casRef, putBlobDag } from '@chronolog/peer-session/kernel'
 import { MemoryBytesStore } from '@chronolog/records'
 import { bindOsServices, bindOsServicesFromBytes, claimOsAccount, createOs, isOsRunModifying, jobDescriptors, runOnOs, upgradeOsServices } from '../packages/wasm-os/src/os.mjs'
 import { putProcTreeProgram } from '../packages/wasm-os/src/proc-tree.mjs'
-import { bindInstalledOs, bindTopicsOf } from '../packages/wasm-os/src/os-browser.mjs'
+import { bindInstalledOs } from '../packages/wasm-os/src/os-browser.mjs'
 import { sudoView, SUDO_EXECUTE_MS, SUDO_VOTE_MS } from '../packages/wasm-os/src/accounts.mjs'
 import { openGuestWrites, quickSettlement } from './helpers.mjs'
 
@@ -196,20 +196,18 @@ async function openRoom(t, { bindServices = admin => bindOsServices(admin, { nam
     trusting: () => open(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([keys.bob]), threshold: 1 }) }
 }
 
-test('createOs binds the OS, its drive and what alsoBind names in one bindTopics call, and bindOsServices both services in another; one by one without bindTopics', async t => {
+test('createOs binds the OS, its drive and what alsoBind names in one bindTopics call, and bindOsServices both services in another', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator,
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'mail', 'sudo', 'procs'] }] })
   const admin = await LogApplicationSession.open({ genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false })
   t.after(() => admin.close())
-  // The Chronolog this repository pins binds one by one; one with `bindTopics` gets every binding at once
   const batches = []
+  const bindTopics = admin.session.bindTopics.bind(admin.session)
   admin.session.bindTopics = async list => {
     batches.push(list.map(b => b.topic))
-    const results = []
-    for (const params of list) results.push(await admin.session.bindTopic(params))
-    return results
+    return bindTopics(list)
   }
   const module = await putProcTreeProgram(admin.cas)
   let seen = null
@@ -224,13 +222,20 @@ test('createOs binds the OS, its drive and what alsoBind names in one bindTopics
   assert.deepEqual(bindings.get('procs').config.derive.descriptors, jobDescriptors(bindings.get('os/dev').config))
   assert.deepEqual(jobDescriptors(seen), jobDescriptors(bindings.get('os/dev').config))
   assert.ok(jobDescriptors(seen).length > 0)
+})
 
-  // A refused binding names its topic; one binding goes to bindTopic alone
+test('the batch API reports the refused OS topic even for a single binding', async () => {
   const calls = []
-  const stub = { bindTopics: async list => { calls.push(list.length); return list.map(b => ({ ok: b.topic !== 'no' })) }, bindTopic: async () => { calls.push('one'); return { ok: true } } }
-  assert.deepEqual(await bindTopicsOf(stub, [{ topic: 'a' }, { topic: 'no' }]), [{ ok: true }, { ok: false }])
-  assert.deepEqual(await bindTopicsOf(stub, [{ topic: 'a' }]), [{ ok: true }])
-  assert.deepEqual(calls, [2, 'one'])
+  const app = { session: {
+    domainOfTopic: () => null,
+    bindTopics: async list => {
+      calls.push(list.map(b => b.topic))
+      return list.map(() => ({ ok: false, code: 'denied' }))
+    },
+  } }
+  await assert.rejects(bindInstalledOs(app, { topic: 'os/dev', drive: 'vfs', domain: 'os' }),
+    /OS_BIND_REFUSED:os\/dev:denied/)
+  assert.deepEqual(calls, [['os/dev']])
 })
 
 test('a fresh OS and its pending account services share one binding batch and preserve the service policy after reopen', async t => {
@@ -251,13 +256,10 @@ test('a fresh OS and its pending account services share one binding batch and pr
   ), [], 'public'))
   const options = { minQuorum: 2, voters: 'members', pendingAccounts: true }
   const batches = []
-  const bindTopics = admin.session.bindTopics?.bind(admin.session)
+  const bindTopics = admin.session.bindTopics.bind(admin.session)
   admin.session.bindTopics = async list => {
     batches.push(list.map(binding => binding.topic))
-    if (bindTopics) return bindTopics(list)
-    const results = []
-    for (const binding of list) results.push(await admin.session.bindTopic(binding))
-    return results
+    return bindTopics(list)
   }
   await bindInstalledOs(admin, { topic: 'os/dev', drive: 'vfs', domain: 'os', module, imports: {}, config: {},
     alsoBind: () => prepareOsServiceBindings(admin, options) })
