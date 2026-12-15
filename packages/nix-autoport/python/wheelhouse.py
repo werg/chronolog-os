@@ -8,14 +8,26 @@ Writes DIR/<wheel files>, DIR/<wheel>.metadata, DIR/simple/index.html,
 DIR/simple/<project>/index.html and DIR/wheelhouse.json. A wheel must install on the guest (its
 tags are among the guest's: cp313, wasi_0_0_0_wasm32) and every requirement it declares for the
 guest must be met by another wheel here, so a resolve needs nothing else. Output bytes depend only
-on the input wheels.
+on the input wheels and the builder's Python.
+
+Each wheel gets the bytecode pip would otherwise compile at install time (pip on the guest compiles
+nothing, PIP_COMPILE=0 in chronolog_pip, and the image's mounts are read-only, so without it every
+import compiled from source): hash-based, unchecked .pyc files for its .py files outside tests, compiled by the builder's
+python3.13 the way the image's standard library is (nix-autoport python/image.mjs), added to the wheel
+and its RECORD. A wheel that already ships a .pyc for a file keeps it. The wheel is rewritten with
+fixed member times, so the same inputs give the same bytes.
 """
 import argparse
+import base64
+import csv
 import hashlib
 import html
+import importlib.util
+import io
 import json
+import marshal
 import os
-import shutil
+import struct
 import sys
 import zipfile
 from email.parser import Parser
@@ -66,6 +78,88 @@ def requirements(meta_bytes):
     return meta, out
 
 
+# The .py files a wheel installs into site-packages: its own top level, or below .data/purelib or
+# .data/platlib (pip moves those into site-packages); not its .dist-info, scripts, headers or data.
+INSTALLED = ("", ".data/purelib/", ".data/platlib/")
+# importlib's flags word for a hash-based .pyc that is used without reading its source (PEP 552),
+# as the image's standard library is compiled.
+UNCHECKED_HASH = 1
+FIXED_TIME = (1980, 1, 1, 0, 0, 0)
+
+
+def site_path(member, dist):
+    """The member's path below site-packages, or None for one that installs elsewhere."""
+    data = dist + ".data/"
+    if member.startswith(data):
+        for prefix in INSTALLED[1:]:
+            if member.startswith(dist + prefix):
+                return member[len(dist + prefix):]
+        return None
+    if member.startswith(dist + ".dist-info/"):
+        return None
+    return member
+
+
+def is_test(rel):
+    parts = rel.split("/")
+    return "tests" in parts[:-1] or parts[-1].startswith("test_")
+
+
+def record_hash(data):
+    return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+
+
+def with_bytecode(path, dest):
+    """Write the wheel at `path` to `dest` with .pyc files for its installed .py files; their count."""
+    if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 13):
+        raise SystemExit(f"WHEELHOUSE_COMPILER: bytecode for the guest needs CPython 3.13, not {sys.version.split()[0]}")
+    name, version, _build, _tags = parse_wheel_filename(os.path.basename(path))
+    with zipfile.ZipFile(path) as z:
+        infos = [i for i in z.infolist() if not i.is_dir()]
+        members = {i.filename: z.read(i) for i in infos}
+    dists = {m.split("/", 1)[0][:-len(".dist-info")] for m in members if m.split("/", 1)[0].endswith(".dist-info")}
+    if len(dists) != 1:
+        raise SystemExit(f"WHEELHOUSE_DIST_INFO:{os.path.basename(path)}")
+    dist = dists.pop()
+    record_name = f"{dist}.dist-info/RECORD"
+    if record_name not in members:
+        raise SystemExit(f"WHEELHOUSE_NO_RECORD:{os.path.basename(path)}")
+    added = []
+    for member in sorted(members):
+        rel = site_path(member, dist)
+        if rel is None or not rel.endswith(".py") or is_test(rel):
+            continue
+        pyc_rel = importlib.util.cache_from_source(rel)
+        pyc = member[:len(member) - len(rel)] + pyc_rel
+        if pyc in members:
+            continue
+        source = members[member]
+        try:
+            code = compile(source, rel, "exec", dont_inherit=True)
+        except (SyntaxError, ValueError) as e:
+            raise SystemExit(f"WHEELHOUSE_COMPILE:{os.path.basename(path)}:{member}: {e}")
+        header = importlib.util.MAGIC_NUMBER + struct.pack("<I", UNCHECKED_HASH) + importlib.util.source_hash(source)
+        added.append((pyc, header + marshal.dumps(code)))
+    rows = [row for row in csv.reader(io.StringIO(members[record_name].decode("utf-8"))) if row and row[0] != record_name]
+    rows += [[pyc, record_hash(data), str(len(data))] for pyc, data in added]
+    record = io.StringIO()
+    csv.writer(record, lineterminator="\n").writerows(rows + [[record_name, "", ""]])
+    with zipfile.ZipFile(dest, "w") as out:
+        def put(member, data, mode):
+            info = zipfile.ZipInfo(member, FIXED_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = (mode & 0xFFFF) << 16
+            out.writestr(info, data)
+        for info in infos:
+            if info.filename != record_name:
+                put(info.filename, members[info.filename], (info.external_attr >> 16) or 0o100644)
+        for pyc, data in added:
+            put(pyc, data, 0o100644)
+        put(record_name, record.getvalue().encode("utf-8"), 0o100644)
+    return len(added)
+
+
 def build(inputs, out):
     files = []
     for item in inputs:
@@ -98,13 +192,14 @@ def build(inputs, out):
     for name in sorted(wheels):
         w = wheels[name]
         file = os.path.basename(w["path"])
-        shutil.copyfile(w["path"], os.path.join(out, file))
+        written = os.path.join(out, file)
+        compiled = with_bytecode(w["path"], written)
         with open(os.path.join(out, file + ".metadata"), "wb") as f:
             f.write(w["metaBytes"])
-        digest, meta_digest = sha256(w["path"]), hashlib.sha256(w["metaBytes"]).hexdigest()
+        digest, meta_digest = sha256(written), hashlib.sha256(w["metaBytes"]).hexdigest()
         requires_python = w["meta"].get("Requires-Python")
         entry = {"name": str(name), "version": str(w["version"]), "file": file, "sha256": digest,
-                 "bytes": os.path.getsize(w["path"]), "tags": w["tags"],
+                 "bytes": os.path.getsize(written), "tags": w["tags"], "bytecode": compiled,
                  "requires": [str(r) for r in w["requires"]], "metadataSha256": meta_digest}
         if requires_python:
             entry["requiresPython"] = requires_python
@@ -118,7 +213,7 @@ def build(inputs, out):
             f.write(f"<!DOCTYPE html>\n<html><body>\n<a href=\"../../{file}#sha256={digest}\"{attrs}>{file}</a>\n</body></html>\n")
     with open(os.path.join(out, "simple", "index.html"), "w") as f:
         f.write("<!DOCTYPE html>\n<html><body>\n" + "".join(f'<a href="{n}/">{n}</a>\n' for n in sorted(wheels)) + "</body></html>\n")
-    doc = {"format": FORMAT, "python": "3.13", "platform": PLATFORM, "wheels": manifest,
+    doc = {"format": FORMAT, "python": "3.13", "platform": PLATFORM, "compiler": sys.version.split()[0], "wheels": manifest,
            "bytes": sum(w["bytes"] for w in manifest)}
     with open(os.path.join(out, "wheelhouse.json"), "w") as f:
         f.write(json.dumps(doc, indent=1, sort_keys=True) + "\n")

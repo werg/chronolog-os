@@ -134,3 +134,59 @@ test('nearest refusals: a refused link, or a wheel from elsewhere, and pip write
   assert.deepEqual(elsewhere.calls, [], 'a wheel that is not the image\'s is not linked')
   assert.deepEqual([elsewhere.installed, elsewhere.same], [INSTALLED, true])
 })
+
+// pip's command line with chronolog_pip's settings installs a wheel that ships its bytecode (as the
+// wheelhouse's do, nix-autoport python/wheelhouse.py): the wheel's .pyc stay as they are and pip
+// compiles nothing. pip reads an environment value as the value of the option's destination, so
+// `PIP_NO_COMPILE=1` (a store_false option) turned compiling on: every install parsed every source.
+const CLI = `
+import json, os, sys, zipfile
+root, pip_lib, target = sys.argv[1], sys.argv[2], sys.argv[3]
+sys.path[:0] = [root, pip_lib]
+import chronolog_pip
+chronolog_pip.WHEELHOUSE = os.path.join(root, 'no-wheelhouse')
+import pip
+chronolog_pip.patch('pip', pip)
+wheel = os.path.join(root, 'demo-1.0-py3-none-any.whl')
+files = {'demo/__init__.py': b'VALUE = 1\\n', 'demo/__pycache__/__init__.cpython-313.pyc': b'shipped bytecode',
+         'demo-1.0.dist-info/METADATA': b'Metadata-Version: 2.1\\nName: demo\\nVersion: 1.0\\n',
+         'demo-1.0.dist-info/WHEEL': b'Wheel-Version: 1.0\\nGenerator: test\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n'}
+with zipfile.ZipFile(wheel, 'w') as z:
+    for path, data in files.items():
+        z.writestr(zipfile.ZipInfo(path, (1980, 1, 1, 0, 0, 0)), data)
+    z.writestr('demo-1.0.dist-info/RECORD', ''.join(f'{p},,\\n' for p in files) + 'demo-1.0.dist-info/RECORD,,\\n')
+from pip._internal.cli.main import main
+status = main(['install', '-q', '--no-index', '--no-deps', '--target', target, wheel])
+pyc = {}
+for dirpath, _, names in os.walk(target):
+    for n in names:
+        if n.endswith('.pyc'):
+            path = os.path.join(dirpath, n)
+            pyc[os.path.relpath(path, target)] = open(path, 'rb').read().decode('latin-1')
+print(json.dumps({'status': status, 'compile': os.environ.get('PIP_COMPILE'), 'pyc': pyc}))
+`
+
+function installWithCli(env = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'pip-compile-'))
+  dirs.push(root)
+  writeFileSync(join(root, 'chronolog_pip.py'), SOURCE)
+  // Only what the run needs: none of the host's own PIP_* settings.
+  const child = spawnSync('python3', ['-I', '-B', '-c', CLI, root, PIP_LIB, join(root, 'target')],
+    { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root, ...env } })
+  assert.equal(child.status, 0, child.stderr)
+  return JSON.parse(child.stdout.trim().split('\n').at(-1))
+}
+
+test('pip keeps the bytecode a wheel ships and compiles none', () => {
+  const run = installWithCli()
+  assert.equal(run.status, 0)
+  assert.equal(run.compile, '0')
+  assert.deepEqual(run.pyc, { 'demo/__pycache__/__init__.cpython-313.pyc': 'shipped bytecode' })
+})
+
+test('nearest other setting: a user who asks pip to compile (PIP_COMPILE=1) gets bytecode pip compiled', () => {
+  const run = installWithCli({ PIP_COMPILE: '1' })
+  assert.equal(run.status, 0)
+  assert.equal(run.compile, '1', 'the user\'s own setting wins over the default')
+  assert.notDeepEqual(run.pyc, { 'demo/__pycache__/__init__.cpython-313.pyc': 'shipped bytecode' })
+})

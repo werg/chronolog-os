@@ -479,6 +479,18 @@ const sites = [
   ['tests/friendly-errors.test.mjs', 'the innermost known code explains a nested failure, and the whole text stays in details', 'packages/wasm-os/src/friendly-errors.mjs', [
     ["  for (const key of ['rejectionCode', 'rejection', 'code', 'reason', 'error']) {", "  for (const key of ['rejectionCode', 'code', 'reason', 'error']) {", "a module refusal's recorded rejection"],
   ]],
+  ['tests/pip-wheel-links.test.mjs', 'pip keeps the bytecode a wheel ships and compiles none', 'packages/wasm-os/src/chronolog_pip.py', [
+    ["    'PIP_COMPILE': '0',\n", "    'PIP_NO_COMPILE': '1',\n", 'pip compiles nothing'],
+  ]],
+  ['tests/python-wheelhouse.test.mjs', 'each installed source file of a wheel gets hash-based bytecode in the wheel and its RECORD; the same inputs give the same bytes', autoport + 'python/wheelhouse.py', [
+    ['        if rel is None or not rel.endswith(".py") or is_test(rel):\n', '        if rel is None or not rel.endswith(".py"):\n', 'sources outside tests'],
+    ['        if pyc in members:\n            continue\n', '', 'a shipped .pyc is kept'],
+    ['struct.pack("<I", UNCHECKED_HASH)', 'struct.pack("<I", 0)', 'hash-based, unchecked'],
+    ['    rows += [[pyc, record_hash(data), str(len(data))] for pyc, data in added]\n', '', 'RECORD lists'],
+  ]],
+  ['tests/python-wheelhouse.test.mjs', 'nearest refusals: a source that does not compile, and a builder that is not CPython 3.13', autoport + 'python/wheelhouse.py', [
+    ['    if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 13):\n', '    if False:\n', 'WHEELHOUSE_COMPILER'],
+  ]],
   ['tests/python-os-image.test.mjs', 'the wheelhouse is also mounted unpacked, for pip to link: each wheel whole but its RECORD, or not at all', 'packages/wasm-os/src/preinstalled.mjs', [
     ["      if (/^[^/]+\\.dist-info\\/RECORD$/u.test(member.name)) continue\n", '', 'each wheel whole but its RECORD'],
     [".some(m => m.name.split('/')[0].endsWith('.data'))", '.some(() => false)', 'each wheel whole but its RECORD'],
