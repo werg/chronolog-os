@@ -63,20 +63,28 @@ async function imagePackages(cas) {
     return new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', path)))
   }
   const map = await pythonImagePackages(cas, { index, readFile, exceptions: 'wasm-eh-v1' })
-  assert.ok(map.python3 && map.pip && map.wheels, Object.keys(map).join(','))
+  assert.ok(map.python3 && map.pip && map.wheels && map['wheel-files'], Object.keys(map).join(','))
   return { packages: map, wasm: new Uint8Array(slot.files['bin/python3.wasm']) }
 }
 
 const text = reply => reply.outputs.map(out => out.text ?? out.data?.['text/plain'] ?? `${out.ename}: ${out.evalue}`).join('')
 
 test('%pip install numpy puts the wheels in the shared venv on the drive; the next cell, a second peer and a fresh peer import it', { timeout }, async t => {
+  // Applying the linked files to the drive is metered separately from Python.
   const g = await openJobOs(t, async cas => {
     const { packages, wasm } = await imagePackages(cas)
     // numpy and OpenBLAS need more than a job's usual 64 MiB: the memory a one-shot Python gets.
     const program = await buildJobProgram(wasm, { stackMemoryBytes: PYTHON_JOB_STACK_BYTES, maxMemoryBytes: PYTHON_LIMITS.maxMemoryBytes })
     const descriptor = await putJobProgram(cas, program, { packages, maxFuel: CELL_FUEL })
     return { python: { descriptor, maxFuel: CELL_FUEL } }
-  })
+  }, { factFuel: 16_000_000 })
+  // The Desktop starts with a shared directory. Without a drive root a
+  // process has only its private overlay and cannot link files into a drive.
+  const seeded = await (await g.app.submit({ domain: 'os', updates: [{
+    topic: 'vfs', command: 'mkdir', input: { command: 'mkdir', arguments: { path: '/shared' } },
+  }] })).materialized()
+  assert.equal(seeded.outcome, 'accepted')
+  await g.app.sync()
   const descriptorRef = g.app.session.authority.latest().registers.bindings.get('os/dev').config.jobs.python.descriptor
   const kernel = (app, window) => createKernelSession({
     transport: procTreeKernelTransport(app, { simulate: input => app.simulate(input) }), window, descriptorRef, cellFuel: CELL_FUEL,
