@@ -56,7 +56,9 @@ in
       p = pathlib.Path("numpy/linalg/umath_linalg.cpp")
       s, n = re.subn(r'extern "C" fortran_int\n(FNAME\(\w+\))', r'extern "C" void\n\1', p.read_text())
       s, k = re.subn(r'static fortran_int copy\(([^{]*)\{ return (FNAME\(\w+\)\(n, sx, incx,\s*sy, incy\);)', r'static void copy(\1{ \2', s)
-      assert n == 48 and k == 4, ("umath_linalg's LAPACK declarations moved", n, k)
+      # Its getrf wrappers returned the routine's result: they return the info argument instead.
+      s, g = re.subn(r'\n return LAPACK\(([sdcz]getrf)\)\(m, n, a, lda, ipiv, info\);\n', r'\n LAPACK(\1)(m, n, a, lda, ipiv, info);\n return *info;\n', s)
+      assert n == 48 and k == 4 and g == 4, ("umath_linalg's LAPACK declarations moved", n, k, g)
       p.write_text(s)
       p = pathlib.Path("numpy/linalg/lapack_litemodule.c")
       s, n = re.subn(r'extern fortran_int (FNAME\((?:dgelsd|zgelsd|dgeqrf|zgeqrf|dorgqr|zungqr)\))', r'extern void \1', p.read_text())
