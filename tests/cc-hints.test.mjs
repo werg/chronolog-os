@@ -104,3 +104,11 @@ test('colour: CLICOLOR_FORCE turns it on for Clang and wasm-ld, NO_COLOR and the
     assert.equal(hints(plain.stderr).length, 1, 'an uncoloured hint')
   }
 })
+
+test('C++ searches the matching wasi-sdk headers unless the caller disables them', () => {
+  const plan = (...args) => cc(['--driver-mode=g++', ...args, 'main.cpp']).calls[0]
+  assert.match(plan(), /-isystem \/pkg\/clang\/lib\/sysroot\/include\/wasm32-wasip1\/eh\/c\+\+\/v1 /u)
+  assert.match(plan('-fno-exceptions'), /\/noeh\/c\+\+\/v1 /u)
+  for (const flag of ['-nostdinc', '-nostdinc++', '-nostdlibinc']) assert.doesNotMatch(plan(flag), /\/c\+\+\/v1 /u)
+  assert.doesNotMatch(cc(['main.c']).calls[0], /\/c\+\+\/v1 /u)
+})

@@ -16,8 +16,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
-import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
-import { createOs, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { ContentAddressedStore, MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
+import { createOs, osImageRoot, PREINSTALLED_DIR, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { installOsPackageFromVfs } from '../packages/wasm-os/src/install-built.mjs'
 import { CLANG_LIMITS } from '../packages/wasm-os/src/clang-image.mjs'
 import { sideModuleInfo } from '../packages/nix-autoport/python/wheel.mjs'
@@ -32,8 +32,19 @@ assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PR
 // limits (`tool.limits`), which Chronolog applies to every run of cc and the llvm tools.
 assert.deepEqual(JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'clang.json'), 'utf8')).limits, CLANG_LIMITS)
 
+// Publish the full toolchain once. Every test starts with its own log
+// and an empty device store, loading the packages the command reads.
+let image, sharedContent
+test.before(async () => {
+  const store = new MemoryBytesStore()
+  const cas = new ContentAddressedStore({ store })
+  image = (await osImageRoot(cas, { exceptions: 'wasm-eh-v1' })).ref
+  const held = await cas.reachable([image.slice('cas:sha256-'.length)])
+  sharedContent = { store, holdsWhole: async hash => held.has(hash) }
+}, { timeout: 300_000 })
+
 async function openOs(t) {
-  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), sharedContent })
   const identity = createLogIdentity({ accountId: 'builder' })
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
@@ -51,7 +62,7 @@ async function openOs(t) {
   const imports = await seedStandardModules(app.cas)
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
   await app.sync()
-  await createOs(app, { name: 'dev', exceptions: 'wasm-eh-v1' })
+  await createOs(app, { name: 'dev', image, exceptions: 'wasm-eh-v1' })
   const sh = async (cmd, { stdin = null, files = {} } = {}) => {
     const put = Object.entries(files).map(([path, text]) => `printf '%s' '${Buffer.from(text).toString('base64')}' | base64 -d > ${path}`)
     const run = await runOnOs(app, { name: 'dev', cmd: [...put, cmd].join(' && '), ...(stdin !== null ? { stdin } : {}) })
@@ -75,7 +86,7 @@ test('cc compiles and links C in the OS; the program installs as a command, runs
   assert.equal(again.stdout.trim().split(/\s+/u)[0], sha256)
 
   // The linked file runs by its path, before anyone installs it.
-  const direct = await sh('cd /mnt && cc hello.c -o hello && ./hello x')
+  const direct = await sh('cd /mnt && ./hello x')
   assert.deepEqual([direct.stdout, direct.exitCode], ['hello from ./hello, 2 args\n', 3])
 
   await installOsPackageFromVfs(app, { name: 'dev', pkgName: 'hello-c', path: '/mnt/hello', sha256 })
@@ -137,7 +148,7 @@ test('C++ with exceptions compiles in the OS and runs as a command of an OS with
   assert.equal(ran.stdout, 'out of range\ncaught thrown\n')
   assert.equal(ran.exitCode, 0)
   // clang++, g++ and cc --driver-mode=g++ are the same C++ compiler: the same bytes.
-  const same = await sh('cd /mnt && clang++ -O2 ex.cpp -o ex1 && g++ -O2 ex.cpp -o ex2 && cc --driver-mode=g++ -O2 ex.cpp -o ex3 && sha256sum ex1 ex2 ex3')
+  const same = await sh('cd /mnt && clang++ -O2 ex.cpp -o ex && sha256sum ex && g++ -O2 ex.cpp -o ex && sha256sum ex && cc --driver-mode=g++ -O2 ex.cpp -o ex && sha256sum ex')
   assert.equal(same.exitCode, 0, same.stderr)
   assert.deepEqual(same.stdout.trim().split('\n').map(line => line.split(/\s+/u)[0]), Array(3).fill(built.stdout.trim().split(/\s+/u)[0]))
   // -fno-exceptions refuses a throw at compile time.
@@ -148,8 +159,8 @@ test('C++ with exceptions compiles in the OS and runs as a command of an OS with
 
 test('cc -shared makes a side module the wheel audit accepts', { timeout: 300_000 }, async t => {
   const { sh } = await openOs(t)
-  const ext = '#include <stdio.h>\n#include <math.h>\nvolatile double k = 2;\n' +
-    '__attribute__((visibility("default"))) void *PyInit_ext(void) { printf("%f\\n", pow(k, 0.5)); return 0; }\n' +
+  const ext = '#include <stdio.h>\n#include <math.h>\nvolatile double k = 2, exponent = 0.5;\n' +
+    '__attribute__((visibility("default"))) void *PyInit_ext(void) { printf("%f\\n", pow(k, exponent)); return 0; }\n' +
     '__attribute__((constructor)) static void loaded(void) { puts("loaded"); }\n'
   // The flags setuptools and meson add: -lm, -pthread and GNU ld options wasm-ld lacks are dropped.
   const built = await sh('cd /mnt && cc -shared -O2 ext.c -o ext.so -lm -pthread -Wl,--as-needed -Wl,-soname,ext.so && base64 ext.so',

@@ -48,6 +48,8 @@ let
     chmod -R u+w $out/sysroot
     # LTO bitcode copies of the libraries; the OS's builds do not use LTO.
     find $out/sysroot -name llvm-lto -prune -exec rm -rf {} +
+    ${sdk}/bin/clang -O2 -c ${./require-main.c} -o require-main.o
+    ${sdk}/bin/llvm-ar rcs $out/sysroot/lib/wasm32-wasip1/librequire-main.a require-main.o
     cp ${posix}/lib/libchronolog-posix.a $out/sysroot/lib/wasm32-wasip1/
     cp -r ${resource}/include $out/resource/include
     cp ${resource}/lib/wasm32-unknown-wasip1/libclang_rt.builtins.a $out/resource/lib/wasm32-unknown-wasip1/
