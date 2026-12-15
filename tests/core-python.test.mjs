@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { buildPython } from '../packages/core/python.mjs'
+import { pythonLibraryDirs } from '../packages/wasm-os/src/env.mjs'
 import { installOsHost } from '../packages/wasm-os/src/os.mjs'
 
 test('larger jobs opt in per binding, without changing cached defaults', async () => {
@@ -27,13 +28,18 @@ test('Core CPython renders YAML, runs pytest and factors an integer without nati
     format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.cpython,
     packages, maxMemoryBytes: 128 * 1024 * 1024, maxFuel: 8_000_000_000,
   }
+  // The environment a preset's lock gives every run: its libraries' /pkg/<name>/lib, which the
+  // image's Python appends to its path (it no longer looks for them)
+  const env = { CHRONOLOG_PYTHON_LIBDIRS: await pythonLibraryDirs(cas, packages) }
+  assert.ok(env.CHRONOLOG_PYTHON_LIBDIRS.split(':').includes('/pkg/pyyaml/lib'), env.CHRONOLOG_PYTHON_LIBDIRS)
+  assert.ok(!env.CHRONOLOG_PYTHON_LIBDIRS.includes('/pkg/cpython/') && !env.CHRONOLOG_PYTHON_LIBDIRS.includes('/pkg/python3/'))
   for (const [code, expected] of [
     ["import yaml, jinja2; print(jinja2.Template('{{ n }}').render(yaml.safe_load('n: 7')))", /^7\n$/u],
     ["import pytest; open('/tmp/test_demo.py','w').write('def test_sum(): assert sum([3,4]) == 7'); raise SystemExit(pytest.main(['-q', '/tmp/test_demo.py']))", /1 passed/u],
     ['import sympy; print(sympy.factorint(77))', /7: 1, 11: 1/u],
   ]) {
     const { output } = await executeWasiProcV3({
-      descriptor, cas, inputs: { args: ['python3', '-c', code] }, partition: 'public', context: {},
+      descriptor, cas, inputs: { args: ['python3', '-c', code], env }, partition: 'public', context: {},
     })
     assert.equal(output.exitCode, 0, output.stderr)
     assert.match(output.stdout, expected)
