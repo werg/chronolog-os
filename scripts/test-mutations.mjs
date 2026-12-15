@@ -311,7 +311,7 @@ const sites = [
       'the default path runs a mutating command once'],
   ]],
   [hardening, 'selective user reads preserve an unchanged derivation and invalidate a lookup when that user joins', osTopic, [
-    ['delete env.CHRONOLOG_ACCOUNTS', 'env.CHRONOLOG_ACCOUNTS = JSON.stringify(accounts)', 'unrelated account addition must preserve the derivation key'],
+    ['delete env.CHRONOLOG_ACCOUNTS', 'env.CHRONOLOG_ACCOUNTS = JSON.stringify(state.accounts)', 'unrelated account addition must preserve the derivation key'],
     ['...(!pureMode ? { accounts } : {})', '...{}', 'shell must resolve the account by both UID and name'],
   ]],
   [hardening, 'native OS VFS policy checks direct and staged home/system writes', osBrowser, [

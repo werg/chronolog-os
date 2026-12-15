@@ -77,7 +77,7 @@ async function commandClaims(app, operationId) {
 
 test('runOnOs auto simulates and submits a mutating command with one Wasm execution', async t => {
   const { app } = await openSession(t, { topics: ['os/dev', 'vfs'] })
-  await createOs(app, { name: 'dev' })
+  await createOs(app, { packages: {}, name: 'dev' })
   await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
   const executions = countShellExecutions(t)
   // Inline attestation: the claim rides in the command's own fact. An explicit author time is kept
@@ -102,7 +102,7 @@ test('runOnOs auto simulates and submits a mutating command with one Wasm execut
 test('runOnOs by default runs a mutating command once, and a claims-only replica runs it zero times', async t => {
   const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] })
   const { app, creator, host } = fixture
-  const created = await createOs(app, { name: 'dev' })
+  const created = await createOs(app, { packages: {}, name: 'dev' })
   await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
   const executions = countShellExecutions(t)
   // The default path: ephemeral 'auto' simulates, finds a drive write, and queues a deferred intent
@@ -152,7 +152,7 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
 test('selective user reads preserve an unchanged derivation and invalidate a lookup when that user joins', async t => {
   const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] })
   const { app, creator, genesis } = fixture
-  const { descriptor, topic } = await createOs(app, { name: 'dev', anonymousNames: 'allow' })
+  const { descriptor, topic } = await createOs(app, { packages: {}, name: 'dev', anonymousNames: 'allow' })
   await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
   await openGuestWrites(app)
   await app.sync()
@@ -215,7 +215,7 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
 test('native OS VFS policy checks direct and staged home/system writes', async t => {
   const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] })
   const { app } = fixture
-  const os = await createOs(app, { name: 'dev', anonymousNames: 'allow', drivePolicy: { maxFileBytes: 16 } })
+  const os = await createOs(app, { packages: {}, name: 'dev', anonymousNames: 'allow', drivePolicy: { maxFileBytes: 16 } })
   const policy = app.session.authority.latest().registers.bindings.get('vfs')
   assert.equal(policy.builtins['chronolog:blob'], 'blob@2')
   await assert.rejects(bindOsVfs(app, { accountsTopic: os.topic }), /OS_VFS_ALREADY_BOUND/)
@@ -320,7 +320,7 @@ test('caller env cannot spoof USER, UID, HOME, policy.env or CHRONOLOG_PACKAGES'
 
 test('multi-program bindProcTree and reactive driver wake a sleeping daemon on a signed delivery', async t => {
   const { app } = await openSession(t, { topics: ['os/dev', 'vfs', 'procs'] })
-  await createOs(app, { name: 'dev' })
+  await createOs(app, { packages: {}, name: 'dev' })
   const programs = [
     { name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 },
     { name: 'pi', compiledProgram: readInteractiveAppProgram('pi'), maxFuel: 2_000_000 },
@@ -350,7 +350,7 @@ test('multi-program bindProcTree and reactive driver wake a sleeping daemon on a
 test('signed proc actions enforce writer and owner rules and ignore forged VFS bus entries', async t => {
   const fixture = await openSession(t, { topics: ['os/dev', 'vfs', 'procs'] })
   const { app, host, genesis, creator } = fixture
-  await createOs(app, { name: 'dev' })
+  await createOs(app, { packages: {}, name: 'dev' })
   const bound = await bindProcTree(app, { allowPublicWrite: true, programs: [
     { name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 },
   ] })
@@ -443,9 +443,9 @@ test('applyFrom accepts live signed output but refuses a replay of an earlier st
 test('anonymous participants get friendly anon word-list names by default and cannot spoof mail or sudo', async t => {
   const fixture = await openSession(t, { topics: ['os/guarded', 'os/demo', 'vfs', 'mail', 'sudo/guarded'] })
   const { app, creator } = fixture
-  await createOs(app, { name: 'guarded' })
+  await createOs(app, { packages: {}, name: 'guarded' })
   const drive = app.session.authority.latest().registers.bindings.get('vfs')
-  await createOs(app, { name: 'demo', anonymousNames: 'allow' })
+  await createOs(app, { packages: {}, name: 'demo', anonymousNames: 'allow' })
   assert.equal(app.session.authority.latest().registers.bindings.get('vfs').programHash, drive.programHash, 'shared drive binding is unchanged')
   // This test is about spoofing, so it lets anonymous guests ask for root at all; by default they
   // cannot (sudo-consensus.test.mjs)
@@ -536,7 +536,7 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   const std = await seedStandardModules(app.cas)
   assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { allowPublicWrite: true } })).ok, true)
   await app.sync()
-  const created = await createOs(app, { name: 'demo', anonymousNames: 'allow' })
+  const created = await createOs(app, { packages: {}, name: 'demo', anonymousNames: 'allow' })
   // Guests decide derivations only by a grant of a role with `decide` to @anyone or @signed-in
   assert.equal(app.grants().some(g => (g.subject === '@anyone' || g.subject === '@signed-in') && g.role === 'decider'), false)
   await openGuestWrites(app)
