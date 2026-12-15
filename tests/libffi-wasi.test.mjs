@@ -73,7 +73,8 @@ test('built from the sources with the pinned wasi-sdk, the program passes every 
     for (const name of ['ffi', 'dispatch']) compile([`-ffile-prefix-map=${src}=/src`, '-I.', '-c', `${name}.c`, '-o', `${name}.o`])
     execFileSync(join(sdk, 'bin/llvm-ar'), ['rcsD', join(lib, 'libffi.a'), 'ffi.o', 'dispatch.o'], { cwd: src })
     copyFileSync(join(src, 'ffi.h'), join(include, 'ffi.h'))
-    compile([`-I${include}`, join(source, 'ffi-test.c'), `-L${lib}`, '-lffi', '-o', join(work, 'ffi-test.wasm')])
+    // npm adds wasm-opt to PATH. Clang otherwise runs it only when present.
+    compile(['--no-wasm-opt', `-I${include}`, join(source, 'ffi-test.c'), `-L${lib}`, '-lffi', '-o', join(work, 'ffi-test.wasm')])
     const built = new Uint8Array(readFileSync(join(work, 'ffi-test.wasm')))
     assert.equal((await run(built)).stdout, PASSED, 'the sources pass every check')
     assert.equal(sha256(built), sums['ffi-test.wasm'], 'rebuilt from the sources, the program has the committed bytes')
