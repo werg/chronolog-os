@@ -22,7 +22,7 @@ Each group runs in a new process. Pin it to one core on a hybrid CPU, for exampl
 | `shell-echo`, `shell-ls`, `shell-pipeline` | Read-only commands. They are answered from a simulation and do not write to the log. |
 | `shell-write` | A command that changes the drive: signed, folded and synced. |
 | `install` | `installOsPackage` of `jq`, then its first run (`firstRunMs`). |
-| `window-open`, `window-keystroke` | The Desktop's process topic, as `bindProcTree` binds it: spawn a TUI process with its first quantum, then keystrokes into the first window while all windows stay open. |
+| `window-open`, `window-keystroke` | The Desktop's process topic, as `bindProcTree` binds it: spawn the shipped `pi` TUI with its first quantum, then send `/model alpha` to the first window while all windows stay open. |
 | `riscv-loop-<engine>` | An 11-instruction S-mode loop under Sv39 for 50 M cycles, with a store and a load per iteration. |
 | `riscv-loop-machine-<engine>` | The same loop in M-mode. The JIT does not compile M-mode loads or stores, so this loop is interpreted on every engine. |
 | `riscv-loop-machine-exit-<engine>` | An M-mode ALU loop that stores and loads in a cold block every 256 iterations. The JIT compiles the loop, and the cold block runs in the interpreter. |

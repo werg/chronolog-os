@@ -3,6 +3,7 @@
 // without a budget, a JIT that retires no instructions is reported as broken rather than fast, and
 // the RISC-V hot loops are the programs their comments describe.
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { HOT_LOOPS, checkBudgets, hotLoopProgram, makeBudgets, parseJitStats } from '../scripts/bench-os.mjs'
 
@@ -131,4 +132,12 @@ test('the M-mode and bare loops share the prologue but stay in M-mode or leave p
     ['bare', true, 'riscv-loop-bare-jit'],
   ])
   assert.throws(() => hotLoopProgram('user'), /unknown hot loop user/u)
+})
+
+test('the checked-in budgets cover the Desktop window and forbid waiting for finality', () => {
+  const { scenarios } = JSON.parse(readFileSync(new URL('../scripts/bench-os-budgets.json', import.meta.url), 'utf8'))
+  for (const name of ['window-open', 'window-keystroke']) {
+    assert.deepEqual(scenarios[name].counters.finalityWaits, { equal: 0 })
+    assert.ok(scenarios[name].wallMs.max > 0)
+  }
 })
