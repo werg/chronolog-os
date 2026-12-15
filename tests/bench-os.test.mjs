@@ -150,3 +150,15 @@ test('fresh-device startup on a shared image has a separate time and byte budget
   assert.ok(startup.wallMs.max <= 5424)
   assert.ok(startup.counters.hostStore.putBytes.max < 933532)
 })
+
+test('the shell-only cold start retains its pre-image time ceiling', () => {
+  const { scenarios } = JSON.parse(readFileSync(new URL('../scripts/bench-os-budgets.json', import.meta.url), 'utf8'))
+  const shell = scenarios['create-os-shell']
+  assert.ok(shell, 'missing isolated shell budget')
+  assert.ok(shell.wallMs.max <= 5424)
+  assert.ok(scenarios['create-os-warm'].wallMs.max <= 469)
+  assert.equal(shell.counters.finalityWaits.equal, 0)
+  assert.ok(shell.counters.store.putBytes.max < scenarios['create-os-cold'].counters.store.putBytes.max)
+  const over = { 'create-os-shell': { wallMs: 5425 } }
+  assert.ok(checkBudgets({ scenarios }, over).some(reason => reason.startsWith('create-os-shell.wallMs:')))
+})
