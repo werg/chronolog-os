@@ -63,7 +63,19 @@ function shippedWasm(wasm) {
 }
 
 /** The slot from an interpreter image directory (bin/python3.wasm, lib/python3.13/, python-image.json, and include/python3.13/ when it has one). */
-export function imageSlot(dir) {
+/**
+ * Refuse a slot file that is not bytes (`PYTHON_IMAGE_FILE_NOT_BYTES:<path>`): a string is written
+ * to disk whole, but a reader that copies it into a Uint8Array gets nothing, so the module would
+ * ship empty.
+ */
+export function assertSlotBytes(files) {
+  for (const [path, bytes] of Object.entries(files)) {
+    if (!(bytes instanceof Uint8Array)) throw new Error(`PYTHON_IMAGE_FILE_NOT_BYTES:${path}`)
+  }
+  return files
+}
+
+export function imageSlot(dir, { drivers = PYTHON_DRIVERS } = {}) {
   const manifest = JSON.parse(readFileSync(join(dir, 'python-image.json'), 'utf8'))
   if (manifest.format !== INTERPRETER_IMAGE_FORMAT || manifest.prefix !== '/pkg/python3') throw new Error('PYTHON_IMAGE_MANIFEST_INVALID')
   const built = manifest.source
@@ -75,7 +87,8 @@ export function imageSlot(dir) {
   // The dynamic image's C headers, for extension builds in the OS (/pkg/python3/include).
   if (existsSync(join(dir, 'include'))) for (const path of walk(join(dir, 'include'))) files[relative(dir, path)] = readFileSync(path)
   if (existsSync(join(dir, 'LICENSE'))) files.LICENSE = readFileSync(join(dir, 'LICENSE'))
-  Object.assign(files, under('lib/', PYTHON_DRIVERS))
+  Object.assign(files, under('lib/', drivers))
+  assertSlotBytes(files)
   return {
     version: built.cpython.version, exceptions: manifest.exceptions ?? null, linking: manifest.linking?.mode ?? 'static',
     source: { ...built, image: manifest.name, wasmSha256: manifest.wasm?.sha256 ?? null,
