@@ -141,3 +141,12 @@ test('the checked-in budgets cover the Desktop window and forbid waiting for fin
     assert.ok(scenarios[name].wallMs.max > 0)
   }
 })
+
+test('fresh-device startup on a shared image has a separate time and byte budget', () => {
+  const { scenarios } = JSON.parse(readFileSync(new URL('../scripts/bench-os-budgets.json', import.meta.url), 'utf8'))
+  assert.ok(scenarios['prepare-os-image'].counters.store.putBytes.max > 0)
+  const startup = scenarios['create-os-shared']
+  assert.equal(startup.counters.finalityWaits.equal, 0)
+  assert.ok(startup.wallMs.max <= 5424)
+  assert.ok(startup.counters.hostStore.putBytes.max < 933532)
+})
