@@ -491,6 +491,12 @@ const sites = [
   ['tests/python-wheelhouse.test.mjs', 'nearest refusals: a source that does not compile, and a builder that is not CPython 3.13', autoport + 'python/wheelhouse.py', [
     ['    if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 13):\n', '    if False:\n', 'WHEELHOUSE_COMPILER'],
   ]],
+  ['tests/libffi-wasi.test.mjs', 'built from the sources with the pinned wasi-sdk, the program passes every check and has the committed bytes', autoport + 'python/libffi/ffi.c', [
+    ['  if (thunk_for(signature) == NULL) return FFI_BAD_TYPEDEF;\n', '', 'the sources pass every check'],
+    ['out->kind = VA_DOUBLE; out->size = 8; out->align = 8; return 1;', 'out->kind = VA_BYTES; out->size = 4; out->align = 4; return 1;', 'the sources pass every check'],
+    ['      memcpy(copy, avalue[i], t->size);\n      params[n++].i32 = (int32_t)(intptr_t)copy;', '      (void)copy; params[n++].i32 = (int32_t)(intptr_t)avalue[i];', 'the sources pass every check'],
+    ['    if (found == NULL || found->size != t->size) return NULL;', '    if (found == NULL) return NULL;', 'the sources pass every check'],
+  ]],
   ['tests/python-os-image.test.mjs', 'the wheelhouse is also mounted unpacked, for pip to link: each wheel whole but its RECORD, or not at all', 'packages/wasm-os/src/preinstalled.mjs', [
     ["      if (/^[^/]+\\.dist-info\\/RECORD$/u.test(member.name)) continue\n", '', 'each wheel whole but its RECORD'],
     [".some(m => m.name.split('/')[0].endsWith('.data'))", '.some(() => false)', 'each wheel whole but its RECORD'],

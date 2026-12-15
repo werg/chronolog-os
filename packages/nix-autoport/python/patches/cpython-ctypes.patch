@@ -1,0 +1,21 @@
+ctypes callbacks on WASI (libffi/ffi.h in packages/nix-autoport/python: calls only).
+
+callbacks.c: _ctypes_alloc_callback refuses with NotImplementedError on WASI, where libffi
+  has no closures, instead of reporting ffi_closure_alloc's NULL as MemoryError.
+
+--- a/Modules/_ctypes/callbacks.c
++++ b/Modules/_ctypes/callbacks.c
+@@ -401,6 +401,13 @@
+     Py_ssize_t nargs, i;
+     ffi_abi cc;
+ 
++#ifdef __wasi__
++    /* WebAssembly makes no code at run time, so libffi there has no closures: C cannot call a
++       Python function. Say so here, before ffi_closure_alloc's NULL reads as running out of memory. */
++    PyErr_SetString(PyExc_NotImplementedError,
++                    "ctypes callbacks are not available on WASI: C code cannot call a Python function here");
++    return NULL;
++#endif
+     assert(PyTuple_Check(converters));
+     nargs = PyTuple_GET_SIZE(converters);
+     p = CThunkObject_new(st, nargs);

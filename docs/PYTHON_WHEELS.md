@@ -35,9 +35,33 @@ The tag is what pip on the guest accepts: wasi-libc's `uname()` gives `wasi`, `0
 
 ## The interpreter
 
-`autoport.python.image.dynamic` is an ordinary wasm executable that exports everything: all of libpython, libc, libsetjmp, the C++ runtime with exceptions, compiler-rt, zlib and libchronolog-posix, except the libc members libchronolog-posix replaces. A side module can only call what the interpreter contains, so the interpreter contains whole libraries, not only what CPython itself uses. `python3.exports` lists the names. `dlopen`, `dlsym`, `dlclose` and `dlerror` are left undefined and become imports of the host's calls; `-ldl` is not linked, because wasi-libc's `libdl.a` has stubs that would replace them. CPython imports three of the four: it never calls `dlclose`.
+`autoport.python.image.dynamic` is an ordinary wasm executable that exports everything: all of libpython, libc, libsetjmp, the C++ runtime with exceptions, compiler-rt, zlib and libchronolog-posix, except the libc members libchronolog-posix replaces. A side module can only call what the interpreter contains, so the interpreter contains whole libraries, not only what CPython itself uses. `python3.exports` lists the names. `dlopen`, `dlsym`, `dlclose` and `dlerror` are left undefined and become imports of the host's calls; `-ldl` is not linked, because wasi-libc's `libdl.a` has stubs that would replace them. CPython imports all four (`_ctypes` calls `dlclose`).
 
 The interpreter has an exception tag section, so it runs with the `wasm-eh-v1` profile.
+
+## ctypes
+
+`_ctypes` is a static module of the interpreter, over a libffi port of our own (`packages/nix-autoport/python/libffi`). WebAssembly checks the signature of every call through a function pointer, so `ffi_call` lowers the call to the signature clang gives the same C function and calls it through a thunk of exactly that signature. There is one thunk per supported signature:
+
+- up to 4 parameters of any wasm type;
+- up to 6 of i32 and f64;
+- up to 16 of i32;
+- a struct result's pointer followed by up to 4 of any type.
+
+`ffi_prep_cif` refuses any other signature, so ctypes raises an error rather than the call trapping. Structs follow clang's wasm32 C ABI:
+
+- a struct of one element of its own size is passed as that element;
+- an empty struct is left out;
+- any other struct is passed by pointer to a copy, and returned through a pointer the caller passes first.
+
+`long double` is two i64. Variable arguments go in a buffer.
+
+These follow from the same signature check:
+
+- **Variadic functions need `argtypes` for their fixed part**, as on macOS arm64. Without them, ctypes calls a variadic function with a fixed signature, and the call traps.
+- **There are no callbacks.** A Python function cannot be made into a C function pointer, because WebAssembly makes no code at run time. `CFUNCTYPE(...)(python_function)` raises `NotImplementedError`. Types such as `CFUNCTYPE(c_void_p)`, and function pointers taken from C (`memmove`, `cast`, `CDLL(None).snprintf`), work.
+
+`CDLL(None)` is the interpreter itself, and the host's `dlsym` finds libc's functions in it. A static image has no host dl calls, so `import ctypes` fails there.
 
 ## How a wheel is built
 
@@ -107,6 +131,7 @@ Requirements and costs:
 
 - `tests/python-image.test.mjs` (no Nix, no compiler): side-module audit and refusals, global wheels, the dl calls, the interpreter's exports and imports, wheel names.
 - `tests/python-os-image.test.mjs` and `tests/pip-wheel-links.test.mjs` (no Nix): the unpacked wheel tree, and pip linking an image wheel (host Python, a stand-in link) or writing it when the link is refused.
+- `tests/libffi-wasi.test.mjs` (the pinned wasi-sdk, no CPython): the libffi port's C checks, as a process; rebuilt from the sources, they pass and give the committed bytes.
 - `tests/python-wheelhouse.test.mjs` (no Nix; the host's python3.13): the bytecode each wheel gets, its `RECORD` lines, the same bytes on a second build, and refusals of a source that does not compile and of another Python.
 - `tests/python-wheels-runtime.test.mjs` (group python-dynamic): pip in a one-shot run installs numpy and pandas from the wheelhouse into a venv, and six into the shared venv. The one-shot run cannot link six, so pip writes its files, and they are the run's drive writes.
 - `tests/python-pip-drive.test.mjs` (group python-dynamic): `%pip install numpy` in a notebook kernel links numpy and OpenBLAS onto the drive, and the next cell, a second peer and a fresh peer import it.
