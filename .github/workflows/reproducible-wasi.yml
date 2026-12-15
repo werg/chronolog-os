@@ -191,9 +191,10 @@ jobs:
         run: |
           mkdir -p packages/specialty/artifacts
           cp verified/{resvg,ruff,dot,biome,typst}.wasm packages/specialty/artifacts/
-          for file in packages/wasm-os/artifacts/*.wasm packages/wasm-os-tools/artifacts/*.wasm; do
-            cp "verified/${file##*/}" "$file"
-          done
+          # The zk command and sequence verifier come from separate builds.
+          cp verified/chronolog-shell.wasm packages/wasm-os/artifacts/
+          cp verified/{jq,wasm-tools,rg,fd,tendril-build,sqlite3,tree-sitter,js,wcc}.wasm packages/wasm-os-tools/artifacts/
+          node scripts/fetch-clang-image.mjs
           node scripts/check-wasm-os-package.mjs --artifacts-only
           cp verified/{cc.wasm,cc.lib.zip,llvm.wasm,llvm.lib.zip,dot.lib.zip,wcc.wasm} packages/specialty/artifacts/
           unzip -q verified/wcc.lib.zip -d packages/specialty/artifacts/wcc-lib

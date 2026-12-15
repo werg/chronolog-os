@@ -47,3 +47,13 @@ test('a mirrored CPython command runs with its digest-pinned stdlib and no host 
   assert.equal(output.exitCode, 0, output.stderr)
   assert.deepEqual(JSON.parse(output.stdout), ['one', 'two'])
 })
+
+test('the Core interpreter layer carries the license from the pinned CPython 3.13.18 source', {
+  skip: !process.env.CORE_PYTHON_DIR && 'Prepare Core Python artifacts first',
+}, async () => {
+  const { extractZipEntries } = await import('../packages/wasm-os/src/env.mjs')
+  const archive = await readFile(join(process.env.CORE_PYTHON_DIR, 'cpython.lib.zip'))
+  const { LICENSE } = extractZipEntries(archive)
+  assert.ok(LICENSE, 'missing CPython license')
+  assert.equal(createHash('sha256').update(LICENSE).digest('hex'), '78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb')
+})
