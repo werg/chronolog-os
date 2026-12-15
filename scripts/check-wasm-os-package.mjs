@@ -90,7 +90,7 @@ function imageFiles() {
     .filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name).slice(imageRoot.length + 1))]
   const jobs = JSON.parse(readFileSync(join(imageRoot, 'jobs.json'), 'utf8'))
   files.push('jobs.json')
-  for (const file of new Set(Object.values(jobs.programs).map(entry => entry.file))) files.push(file, file.replace(/\.wasm$/u, '.json'))
+  for (const file of new Set(Object.values(jobs.programs).filter(entry => entry.aliasOf === undefined).map(entry => entry.file))) files.push(file, file.replace(/\.wasm$/u, '.json'))
   return files.sort()
 }
 
