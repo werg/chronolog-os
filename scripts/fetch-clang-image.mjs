@@ -5,8 +5,8 @@
 //                                      [--index <clang.json>] [--out <dir>]
 // The archive is a tar (zstd- or gzip-compressed, or plain) of artifacts/clang/ as
 // scripts/build-clang-image.mjs writes it, made reproducibly:
-//   tar --format=posix --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-//     -C packages/nix-autoport/artifacts -cf - clang | zstd -19 -T0 > clang-image-<llvm>-<rev>.tar.zst
+//   tar --format=posix --pax-option=delete=atime,delete=ctime --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+//     -C packages/nix-autoport/artifacts -cf - clang | zstd -12 -T1 > clang-image-<llvm>-<rev>.tar.zst
 // Its sha256 must be --sha256, else the pin (CLANG_IMAGE_ARCHIVE in packages/wasm-os/src/clang-image.mjs).
 // Then every file must be one clang.json lists, with its sha256, and every file clang.json lists
 // must be there; anything else refuses the whole archive and leaves the output as it was.
@@ -149,7 +149,6 @@ async function main() {
   } })
   const source = values.archive ?? CLANG_IMAGE_ARCHIVE.url
   const expected = values.sha256 ?? CLANG_IMAGE_ARCHIVE.sha256
-  // TODO(clang-image archive): fails until the archive is published and pinned in clang-image.mjs.
   if (typeof source !== 'string' || !source || typeof expected !== 'string') {
     fail('CLANG_IMAGE_ARCHIVE_UNPINNED: no published archive is pinned yet (CLANG_IMAGE_ARCHIVE in packages/wasm-os/src/clang-image.mjs); ' +
       'pass --archive <path or URL> --sha256 <hex>, or build it: scripts/build-clang-image.mjs')

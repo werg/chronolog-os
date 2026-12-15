@@ -26,9 +26,10 @@ export const CLANG_LIMITS = Object.freeze({ maxFuel: 20_000_000_000, maxMemoryBy
 // The packed toolchain (artifacts/clang/) is not committed: it is over 150 MB. It ships as one
 // reproducible archive (a tar.zst of artifacts/clang/), fetched and checked by
 // scripts/fetch-clang-image.mjs: the archive by its sha256, then every file against clang.json.
-// TODO(clang-image archive): pin `url` and `sha256` once the archive is published (the owner's
-// call). Until then both are null and the fetch script refuses without --archive and --sha256.
-export const CLANG_IMAGE_ARCHIVE = Object.freeze({ url: null, sha256: null })
+export const CLANG_IMAGE_ARCHIVE = Object.freeze({
+  url: 'https://github.com/werg/chronolog-os/releases/download/clang-wasi-23.1.0-c93dbe036565/clang-image-23.1.0-895aa2c896ad.tar.zst',
+  sha256: 'c93dbe036565224b9874667c63eca4fec321c0807f606ece45e112d8a562cf21',
+})
 
 /**
  * Store the toolchain in `cas` and return `{ command: pkgRef }` for CC_COMMANDS and LLVM_COMMANDS.
