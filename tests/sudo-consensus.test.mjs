@@ -448,3 +448,25 @@ test('a denied or expired request never runs as root, and shell votes are signed
   assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs } })).status, 'expired')
   assert.equal((await admin.query('sudo', { query: 'get', arguments: { id: live.id, nowMs: live.deadlineMs - 1 } })).status, 'voting')
 })
+
+test('a page may bind its configured drive with the OS exactly once, without silently replacing a drive policy', async () => {
+  const calls = []
+  const app = {
+    session: { domainOfTopic: () => 'os', bindTopics: async list => {
+      calls.push(list)
+      return list.map(() => ({ ok: true }))
+    } },
+    caughtUp: async () => {}, query: async () => ({}),
+  }
+  const drive = { topic: 'vfs', domain: 'os', module: 'page-vfs', config: { policy: { owner: 'page' } } }
+  const options = { topic: 'os/dev', drive: 'vfs', domain: 'os', imports: {}, alsoBind: () => [drive] }
+  await bindInstalledOs(app, options)
+  assert.deepEqual(calls[0].map(p => p.topic), ['os/dev', 'vfs'], 'one binding per topic')
+  assert.deepEqual(calls[0][1], drive)
+  await assert.rejects(bindInstalledOs(app, { ...options, drivePolicy: {} }), /OS_VFS_POLICY_CONFLICT/)
+  await assert.rejects(bindInstalledOs(app, { ...options, alsoBind: () => [{ ...drive, domain: 'other' }] }), /OS_VFS_DOMAIN_MISMATCH/)
+  await assert.rejects(bindInstalledOs(app, { ...options, alsoBind: () => [drive, drive] }), /OS_VFS_POLICY_CONFLICT/)
+  app.session.authority = { latest: () => ({ registers: { bindings: new Map([['vfs', drive]]) } }) }
+  await assert.rejects(bindInstalledOs(app, options), /OS_VFS_ALREADY_BOUND/)
+  assert.equal(calls.length, 1)
+})
