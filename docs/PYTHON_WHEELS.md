@@ -11,8 +11,11 @@ The OS has one Python: CPython 3.13 for wasm32-wasip1, built by `packages/nix-au
 /pkg/wheels/<wheel>.whl.metadata              core metadata (PEP 658)
 /pkg/wheels/simple/index.html                 the project index (PEP 503)
 /pkg/wheels/simple/<project>/index.html       one link per project, with its sha256 and metadata hash
-/pkg/wheels/wheelhouse.json                   chronolog-wheelhouse/v1: each wheel's file, sha256, bytes, tags, requirements
+/pkg/wheels/wheelhouse.json                   chronolog-wheelhouse/v1: each wheel's file, sha256, bytes, tags, requirements,
+                                              its count of .pyc files, and the Python that compiled them
 ```
+
+Each wheel ships its bytecode. The wheelhouse build compiles every `.py` file the wheel installs into site-packages, except tests, with the builder's python3.13. It uses hash-based, unchecked `.pyc` files, like the image's standard library, and adds them to the wheel and its `RECORD` with fixed member times, so a rebuild gives the same bytes. A file that does not compile fails the build. pip on the guest compiles nothing (`PIP_COMPILE=0` in `chronolog_pip`): it copies or links the shipped `.pyc`. Before this, every import from the image compiled its sources, since its mounts are read-only, and every pip install compiled each file it installed. The earlier setting, `PIP_NO_COMPILE=1`, did the opposite of what it says: pip reads an environment value as the value of the option's destination, so it turned compiling on.
 
 pip uses it with `no-index = true` and `find-links = /pkg/wheels`, or `index-url = file:///pkg/wheels/simple`. Every requirement of every wheel is in the wheelhouse; the build fails on one that is not.
 
@@ -104,6 +107,7 @@ Requirements and costs:
 
 - `tests/python-image.test.mjs` (no Nix, no compiler): side-module audit and refusals, global wheels, the dl calls, the interpreter's exports and imports, wheel names.
 - `tests/python-os-image.test.mjs` and `tests/pip-wheel-links.test.mjs` (no Nix): the unpacked wheel tree, and pip linking an image wheel (host Python, a stand-in link) or writing it when the link is refused.
+- `tests/python-wheelhouse.test.mjs` (no Nix; the host's python3.13): the bytecode each wheel gets, its `RECORD` lines, the same bytes on a second build, and refusals of a source that does not compile and of another Python.
 - `tests/python-wheels-runtime.test.mjs` (group python-dynamic): pip in a one-shot run installs numpy and pandas from the wheelhouse into a venv, and six into the shared venv. The one-shot run cannot link six, so pip writes its files, and they are the run's drive writes.
 - `tests/python-pip-drive.test.mjs` (group python-dynamic): `%pip install numpy` in a notebook kernel links numpy and OpenBLAS onto the drive, and the next cell, a second peer and a fresh peer import it.
 - `nix build .#autoport.python.wheelhouse`: builds every wheel, audits each, checks every import against the interpreter and the global wheels, and checks every requirement.

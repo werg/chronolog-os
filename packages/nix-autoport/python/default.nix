@@ -13,7 +13,7 @@
 #   python.wheelhouse       every wheel pip installs offline on the guest: the platform wheels and
 #                           the pure wheels they need (nixpkgs' dist outputs), a flat --find-links
 #                           directory with a PEP 503 simple/ index and wheelhouse.json
-#                           (wheelhouse.py); each platform wheel's imports are checked against
+#                           (wheelhouse.py, which adds each wheel's bytecode); each platform wheel's imports are checked against
 #                           what image.dynamic exports (wheel.mjs check)
 #   python.image.dynamic    the interpreter side modules load into: exports libpython, libc, the
 #                           C++ runtime and libchronolog-posix whole; python3.exports lists them

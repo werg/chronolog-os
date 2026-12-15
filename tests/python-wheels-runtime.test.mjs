@@ -234,7 +234,19 @@ print('pyc', len(glob.glob(${JSON.stringify(VENV_SITE)} + '/**/*.pyc', recursive
 `, { PYTHONUSERBASE: VENV }, { maxFuel: PIP_FUEL })
   t.diagnostic(`pip install numpy pandas and import: ${out.usage?.wasmOps} ops of ${PIP_FUEL}`)
   assert.equal(out.exitCode, 0, ran(out, 'pip'))
-  assert.match(out.stdout, /^pyc 0$/mu, 'pip compiles no bytecode')
+  // pip compiles nothing: the .pyc in the venv are the ones the installed wheels ship.
+  const house = readWheelhouse(wheelhouseDir)
+  const installed = /^Successfully installed (.*)$/mu.exec(out.stdout)?.[1].split(' ') ?? []
+  const shipped = installed.map(dist => {
+    // pip names a distribution `name-version`; its wheel file, `name_with_underscores-version-...`.
+    const [, name, version] = /^(.*)-([^-]+)$/u.exec(dist)
+    const prefix = `${name.toLowerCase().replace(/[-_.]+/gu, '_')}-${version}-`
+    const file = Object.keys(house.files).find(f => f.endsWith('.whl') && f.toLowerCase().startsWith(prefix))
+    assert.ok(file, `the wheel of ${dist}`)
+    return Object.keys(unzip(house.files[file])).filter(path => path.endsWith('.pyc')).length
+  }).reduce((a, b) => a + b, 0)
+  assert.ok(shipped > 0, 'the wheels ship bytecode')
+  assert.match(out.stdout, new RegExp(`^pyc ${shipped}$`, 'mu'), 'pip compiles no bytecode: the venv has the wheels\' .pyc and no others')
   assert.match(out.stdout, /^Successfully installed [^\n]*\bnumpy-2\.5\.4\b[^\n]*\bpandas-3\.0\.4\b[^\n]*\bscipy[-_]openblas32-0\.3\.33\b/mu, ran(out, 'pip'))
   assert.match(out.stdout, /^install 0$/mu)
   assert.ok(out.stdout.includes(`numpy ${VENV_SITE}/numpy/__init__.py`), ran(out, 'pip'))
