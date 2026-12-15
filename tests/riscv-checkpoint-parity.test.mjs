@@ -6,6 +6,7 @@ import { JetRegistry, MACHINE_PAGE_SIZE, QuickJsSandbox } from '@chronolog/mater
 import { ContentAddressedStore, MemoryBytesStore, MerklePageFile } from '@chronolog/records'
 import { REACTOR_WASM_PATH } from '../packages/riscv-core/ts/reactor.mjs'
 import { registerRiscvMachineJet, RISCV_JET_NODE_PATH } from '../packages/riscv-core/ts/riscv-jet.mjs'
+import { firstSnapshotDifference, snapshotBytes, snapshotFields, sourceSnapshotMagic } from './riscv-snapshot-fields.mjs'
 
 // This reducer runs without firmware. Both engines must go through the actual
 // machine bridge, including checkpoint serialization, page faults and metering.
@@ -108,13 +109,26 @@ test('RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same
     return r
   }
 
+  // Two runs that must agree: both snapshots in this checkout's format (a reactor or jet built
+  // before a src/snapshot.rs change writes the old one), then field by field, naming the first
+  // field that differs, then the whole result with its usage.
+  async function same(actual, expected, label, store = cas) {
+    const a = await snapshotBytes(store, actual.value.state.snapshot), b = await snapshotBytes(store, expected.value.state.snapshot)
+    for (const bytes of [a, b]) {
+      assert.equal(snapshotFields(bytes)[0][1], sourceSnapshotMagic(),
+        `${label}: a snapshot in another format than src/snapshot.rs writes: rebuild the reactor and the jet (npm run build:riscv-jet)`)
+    }
+    assert.equal(firstSnapshotDifference(a, b), null, `${label}: the first snapshot field that differs`)
+    assert.deepEqual(actual, expected, label)
+  }
+
   const total = 6 + 3 * 16_384 + 2 // exceeds the Cranelift compilation threshold
   const warm = await run(canonical, total)
   const end = warm.value.state
   assert.equal(end.stop.cycles, total)
   const bytes = file(cas, hashOf(end.ramRoot)).readRange(2 * pageSize, 8)
   assert.equal(Buffer.from(bytes).readBigUInt64LE(), 16_384n * 41n + 1n)
-  assert.deepEqual(await run(native, total), warm, 'warm jet checkpoint and usage')
+  await same(await run(native, total), warm, 'warm jet checkpoint and usage')
   // Once the loop is hot, compiled code must retire most of its 49,152 instructions.
   assert.ok(jitted > 3n * 8192n, 'the Cranelift JIT retired the hot loop (' + jitted + ' instructions)')
 
@@ -127,7 +141,7 @@ test('RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same
     }
     await Promise.all([ramRoot, emulator, module].map(preload))
     assert.equal(cold.getSync(missing, 'public'), null)
-    assert.deepEqual(await run(engine, total, null, cold), warm, 'cold resume checkpoint and usage')
+    await same(await run(engine, total, null, cold), warm, 'cold resume checkpoint and usage', cold)
     assert.ok(cold.getSync(missing, 'public'))
   }
   assert.ok(resumes > 0, 'the native resume ABI ran')
@@ -136,10 +150,29 @@ test('RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same
   for (const cut of [3, 4, 5, 32_768, total - 1]) {
     const prefix = await run(canonical, cut)
     const accelerated = await run(native, cut)
-    assert.deepEqual(accelerated, prefix)
+    await same(accelerated, prefix, 'jet and Wasm at cut ' + cut)
     const fromNative = await run(canonical, total - cut, accelerated.value.state)
     const fromWasm = await run(native, total - cut, prefix.value.state)
-    assert.deepEqual(fromWasm, fromNative)
+    await same(fromWasm, fromNative, 'resumed across engines from cut ' + cut)
     assert.deepEqual(fromWasm.value.state, end, 'uninterrupted and restored checkpoints agree at cut ' + cut)
   }
+})
+
+test('a snapshot comparison names the first field that differs: a register, or the format of a stale build', () => {
+  const magic = sourceSnapshotMagic()
+  // A snapshot as src/snapshot.rs lays it out: format, profile, ramSize, pc, mode, x0-x31, ... then devices.
+  const snapshot = ({ format = magic, x5 = 0n, devices = new Uint8Array(16) } = {}) => {
+    const head = new Uint8Array(8 + 1 + 8 + 8 + 1 + 64 * 8 + 4 + 24 * 8 + 20 * 8 + 9 + 5 + 1 + 20 + 32 * 4 + 6 * 4)
+    head.set(new TextEncoder().encode(format), 0)
+    new DataView(head.buffer).setBigUint64(8 + 1 + 8 + 8 + 1 + 5 * 8, x5, true)
+    return new Uint8Array([...head, ...devices])
+  }
+  assert.equal(firstSnapshotDifference(snapshot(), snapshot()), null)
+  assert.deepEqual(firstSnapshotDifference(snapshot({ x5: 0x2a0001n }), snapshot()), { field: 'x5', a: '0x2a0001', b: '0x0' })
+  // The 2026-12-15 failure: a reactor built before the 9P mailbox left the format (CRVSNP05, with
+  // 29 more bytes of mailbox fields before vmgenid) against a jet built after (CRVSNP06).
+  const stale = snapshot({ format: 'CRVSNP05', devices: new Uint8Array(16 + 29) })
+  assert.deepEqual(firstSnapshotDifference(stale, snapshot()), { field: 'format', a: 'CRVSNP05', b: magic })
+  assert.deepEqual(firstSnapshotDifference(snapshot({ devices: new Uint8Array(45) }), snapshot()).field, 'devices (uart, virtio, vmgenid)')
+  assert.equal(magic, 'CRVSNP06', 'the format src/snapshot.rs writes')
 })
