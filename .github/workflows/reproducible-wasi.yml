@@ -181,6 +181,7 @@ jobs:
           name: python-verified-${{ github.sha }}
           path: python
           if-no-files-found: error
+      - run: npm ci --ignore-scripts
       - name: Require a byte-identical and complete command set
         run: |
           node scripts/test-strict.mjs tests/reproducible-wasi.test.mjs
@@ -188,7 +189,6 @@ jobs:
       - uses: ./.github/actions/portable-tools
       - name: Exercise the verified builds in the log
         run: |
-          npm ci --ignore-scripts
           mkdir -p packages/specialty/artifacts
           cp verified/{resvg,ruff,dot,biome,typst}.wasm packages/specialty/artifacts/
           for file in packages/wasm-os/artifacts/*.wasm packages/wasm-os-tools/artifacts/*.wasm; do
