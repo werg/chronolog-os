@@ -37,6 +37,10 @@ done = subprocess.run([sys.executable, '-I', script, '--out', os.path.join(root,
 if done.returncode:
     print(json.dumps({'error': done.stderr.strip().splitlines()[-1]}))
     sys.exit(0)
+if sys.version_info[:2] != (3, 13):
+    # A missing compiler check must fail the refusal assertion before decoding foreign bytecode.
+    print(json.dumps({'error': ''}))
+    sys.exit(0)
 built = os.path.join(root, out, 'demo-1.0-py3-none-any.whl')
 with zipfile.ZipFile(built) as z:
     names = z.namelist()
@@ -68,6 +72,9 @@ test('each installed source file of a wheel gets hash-based bytecode in the whee
   dirs.push(root)
   const run = build(root, 'a')
   const compiled = { magic: true, flags: 1, hash: true }
+  for (const header of Object.values(run.pyc)) {
+    if (header !== 'kept') assert.equal(header.flags, 1, 'hash-based, unchecked bytecode')
+  }
   assert.deepEqual(run.pyc, {
     'demo/__pycache__/__init__.cpython-313.pyc': compiled,
     'demo/__pycache__/own.cpython-313.pyc': 'kept',

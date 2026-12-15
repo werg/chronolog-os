@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { verifyMutations } from './mutation-runner.mjs'
@@ -657,10 +658,10 @@ const sites = [
     ['        factId: tx.factId,\n        principal,\n        user,\n', '        factId: tx.opId,\n        principal,\n        user,\n',
       'a run names the fact that ran it'],
   ]],
-  ['tests/cpython.test.mjs', "the image's Python puts the libraries its environment names on its path", 'packages/wasm-os/src/env.mjs', [
+  ['tests/cpython.test.mjs', "the image's Python puts the libraries its environment names on its path, last, and a command package's lib is never named", 'packages/wasm-os/src/env.mjs', [
     ["if (tool?.libRoot && !(tool.bin && Object.keys(tool.bin).length)) dirs.push", 'if (tool?.libRoot) dirs.push', 'Expected values to be strictly equal'],
   ]],
-  ['tests/cpython.test.mjs', "an environment locks the image's Python", 'packages/wasm-os/src/env.mjs', [
+  ['tests/cpython.test.mjs', "an environment locks the image's Python, and its command reads CSV and commits JSON to the signed drive", 'packages/wasm-os/src/env.mjs', [
     ["if (spec !== 'image:python3' || !['python3', 'python', 'py'].includes(mountName))", "if (spec !== 'image:python3')", 'Missing expected rejection'],
   ]],
   ['tests/provenance.test.mjs', 'a file written by a command resolves to that command, its author and time, on every replica', 'packages/wasm-os/src/provenance.mjs', [
@@ -743,12 +744,17 @@ const sites = [
   ]],
 ]
 
+// Resolve the pinned SDK before the libffi test runs inside a copy without the flake.
+process.env.WASI_SDK ??= execFileSync('nix', ['eval', '--raw', '.#autoport.python.sdk.outPath'], {
+  cwd: resolve(import.meta.dirname, '..'), encoding: 'utf8',
+}).trim()
+
 await verifyMutations({
   inputs: [notebookPreview, 'experiments/linux-reentry', 'packages/wasm-os/src', 'scripts/build-job-programs.mjs', 'scripts/build-python-image.mjs',
     'packages/wasm-apps/artifacts', 'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
   expected: 288,
 })

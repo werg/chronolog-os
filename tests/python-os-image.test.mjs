@@ -254,8 +254,12 @@ test('the package ships the Python image whole: packing needs every file python.
 
 test('a wheel is read whatever its size beyond what is inflated: the ceiling counts the selected entries, and a header that disagrees is refused', () => {
   const wheel = zip([['pkg/_ext.so', 'x'.repeat(10)], ['pkg/data.py', 'y'.repeat(100), true]])
-  assert.throws(() => extractZipEntries(wheel, { maxBytes: 50 }), /^Error: ZIP_TOO_LARGE:pkg\/data\.py$/u)
-  assert.deepEqual(Object.keys(extractZipEntries(wheel, { maxBytes: 50, select: path => path.endsWith('.so') })), ['pkg/_ext.so'])
+  assert.throws(() => extractZipEntries(wheel, { maxBytes: 50 }), /^Error: ZIP_TOO_LARGE:pkg\/data\.py$/u, 'more than the ceiling is refused as ZIP_TOO_LARGE')
+  let selected
+  assert.doesNotThrow(() => {
+    selected = extractZipEntries(wheel, { maxBytes: 50, select: path => path.endsWith('.so') })
+  }, 'the ceiling counts the selected entries')
+  assert.deepEqual(Object.keys(selected), ['pkg/_ext.so'])
   assert.deepEqual(Object.keys(extractZipEntries(wheel)).sort(), ['pkg/_ext.so', 'pkg/data.py'])
   // A local header naming another file than the central directory does
   const bytes = Buffer.from(wheel)

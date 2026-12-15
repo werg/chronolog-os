@@ -78,8 +78,9 @@ test('an OS bound with an old image is upgraded in place: old processes keep run
   const bind = g.app.session.bindTopic.bind(g.app.session)
   let binds = 0
   g.app.session.bindTopic = params => { binds++; return bind(params) }
-  assert.equal((await upgradeOs(g.app, { name: 'dev', packages: {}, jobs })).upgraded, false)
+  const repeated = await upgradeOs(g.app, { name: 'dev', packages: {}, jobs })
   assert.equal(binds, 0, 'an OS already on the image is not bound again')
+  assert.equal(repeated.upgraded, false)
   g.app.session.bindTopic = bind
 
   // The process started before the upgrade keeps its own build; new spawns use the new jobs.
