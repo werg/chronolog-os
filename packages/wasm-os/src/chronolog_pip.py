@@ -11,6 +11,11 @@ things:
 - The image's own wheels come first: a project with wheels in the wheelhouse (/pkg/wheels, a
   flat directory of wasm32-wasi and pure wheels) installs from there, offline, and PyPI is not
   asked about it. Every other project comes from PyPI.
+- A wheel from the wheelhouse is linked, not written: the image also has each of its wheels
+  unpacked (/pkg/wheel-files/<wheel>/), and pip links those files into site-packages
+  (chronolog.link) and writes only what it makes itself (RECORD, INSTALLER, REQUESTED, scripts).
+  The drive names the image's blobs, so no peer unpacks the wheel again and the step stages one
+  command. Where linking is refused (a one-shot run) pip writes every file, as anywhere.
 - Only wheels this Python can load install: pure-Python (py3-none-any) and wasm32-wasi builds
   (cp313-cp313-wasi_0_0_0_wasm32), from the wheelhouse or PyPI. A project with only other
   platforms' wheels fails with a message that says so.
@@ -35,6 +40,8 @@ import sys
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 WHEELHOUSE = '/pkg/wheels'
+WHEEL_FILES = '/pkg/wheel-files'
+DRIVE = '/mnt/'
 # pip's configuration, as environment defaults a user's own PIP_* settings override.
 DEFAULTS = {
     'PIP_ONLY_BINARY': ':all:',            # no source builds, unless source_builds() says they work
@@ -94,6 +101,8 @@ def patch(name, module):
         _patch_collector(module)
     elif name == 'pip._internal.index.package_finder':
         _patch_finder(module)
+    elif name == 'pip._internal.operations.install.wheel':
+        _patch_wheel(module)
 
 
 def source_builds():
@@ -146,6 +155,58 @@ def _patch_install(module):
         return decide_user_install(use_user_site, prefix_path, target_dir, root_path, isolated_mode)
 
     module.decide_user_install = chronolog_decide_user_install
+
+
+def _patch_wheel(module):
+    install_wheel = module.install_wheel
+    save = module.ZipBackedFile.save
+    linked = {}  # wheel path -> (site-packages, the wheel's paths the drive has from the link)
+
+    def chronolog_install_wheel(name, wheel_path, scheme, *args, **kwargs):
+        tree = _link_wheel(wheel_path, scheme)
+        if tree is None:
+            return install_wheel(name, wheel_path, scheme, *args, **kwargs)
+        module.logger.info('Linking %s from the image (%d files)', os.path.basename(wheel_path), len(tree[1]))
+        linked[wheel_path] = tree
+        try:
+            return install_wheel(name, wheel_path, scheme, *args, **kwargs)
+        finally:
+            del linked[wheel_path]
+
+    def chronolog_save(self):
+        tree = linked.get(self._zip_file.filename)
+        if (tree is not None and self.src_record_path in tree[1]
+                and os.path.normpath(self.dest_path) == os.path.join(tree[0], os.path.normpath(self.src_record_path))
+                and not module.zip_item_is_executable(self._getinfo())):
+            # The link put this file here, with the wheel's bytes; pip records it as installed.
+            self.written = True
+            return
+        save(self)
+
+    module.install_wheel = chronolog_install_wheel
+    module.ZipBackedFile.save = chronolog_save
+
+
+def _link_wheel(wheel_path, scheme):
+    """Link the files of an image's wheel into site-packages: (site-packages, the wheel paths
+    linked), or None when pip must write them (another wheel, scheme or drive, or a refusal)."""
+    path = os.path.abspath(wheel_path)
+    source = WHEEL_FILES + '/' + os.path.basename(path)
+    target = os.path.normpath(scheme.purelib)
+    if (os.path.dirname(path) != WHEELHOUSE or os.path.normpath(scheme.platlib) != target
+            or not target.startswith(DRIVE) or not os.path.isdir(source)):
+        return None
+    import chronolog
+    try:
+        chronolog.link(source, target)
+    except (chronolog.ChronologError, OSError):
+        # A one-shot run, a Chronolog without the call, or a place this process may not write.
+        return None
+    paths = set()
+    for root, _dirs, names in os.walk(source):
+        for name in names:
+            paths.add(os.path.relpath(os.path.join(root, name), source).replace(os.sep, '/'))
+    return target, paths
 
 
 def _patch_collector(module):

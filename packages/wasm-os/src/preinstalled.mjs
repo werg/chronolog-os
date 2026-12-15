@@ -4,7 +4,7 @@
 // writes them to packages/nix-autoport/artifacts/<attr>/ with an index (preinstalled.json). Every
 // new OS pins them as `/pkg/<command>` unless its creator passes its own `packages` map. Node reads
 // the files from the repository (os.mjs); a page serves the same files and passes its own reader.
-import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { casRef, encodeTreeNode, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { PYTHON_LIMITS, pythonEnv } from './jobs.mjs'
 import { putWasiToolPackage, toolLimits, wasmImportNames } from './wasi-package.mjs'
 
@@ -73,11 +73,14 @@ export async function imagePackages(cas, { index, readFile, exceptions } = {}) {
 // at /pkg/wheels, pip's offline source), with this index (python.json) naming every file and its
 // sha256. Any interpreter laid out the same way fills the slot.
 export const PYTHON_IMAGE_FORMAT = 'chronolog-os-python-image/v1'
+/** The mount of the wheelhouse's wheels unpacked: /pkg/wheel-files/<wheel file>/<path in the wheel>. */
+export const WHEEL_FILES = 'wheel-files'
 export const PYTHON_COMMANDS = Object.freeze(['python3', 'python', 'py'])
 
 /**
  * Store the image's Python in `cas` and return `{ mount: pkgRef }`: the interpreter under each of
- * PYTHON_COMMANDS, each library under its name, and the wheelhouse, if any, as `wheels`. `readFile(path)` reads below the artifacts
+ * PYTHON_COMMANDS, each library under its name, and the wheelhouse, if any, as `wheels` with its
+ * wheels unpacked as `wheel-files` (see `wheelFilesTree`). `readFile(path)` reads below the artifacts
  * directory. An interpreter that needs the `wasm-eh-v1` profile is left out of an OS without it.
  */
 export async function pythonImagePackages(cas, { index, readFile, exceptions } = {}) {
@@ -113,6 +116,8 @@ export async function pythonImagePackages(cas, { index, readFile, exceptions } =
     const wheels = {}
     for (const path of paths.sort()) wheels[path] = await read(index.wheelhouse.dir, path)
     map.wheels = (await putTreeDag(cas, wheels, 'public')).ref
+    const unpacked = await wheelFilesTree(cas, wheels)
+    if (unpacked !== null) map[WHEEL_FILES] = unpacked
   }
   const python = index.python
   if (python.exceptions === 'wasm-eh-v1' && exceptions !== 'wasm-eh-v1') return map
@@ -135,4 +140,83 @@ export async function pythonImagePackages(cas, { index, readFile, exceptions } =
   }, 'public')).ref
   for (const name of PYTHON_COMMANDS) map[name] = ref
   return map
+}
+
+/**
+ * The wheelhouse's wheels unpacked, as one tree: `<wheel file>/<path in the wheel>`. pip links a
+ * wheel's files from /pkg/wheel-files/<wheel file> onto the drive (chronolog_pip, the `link` call of
+ * /dev/chronolog) instead of writing them, so the drive names the image's blobs: every peer reads
+ * them as it reads the image, and an install stages one command. The files of a wheel's RECORD are
+ * pip's to write, so it is left out. A wheel with a .data directory (files for other places than
+ * site-packages), or one this reader does not take (zip64, a method other than stored or deflated,
+ * a path outside the wheel), is left out whole: pip writes its files. Each blob is stored as it is
+ * unpacked, so at most one file is held. Null when no wheel is in it.
+ */
+export async function wheelFilesTree(cas, wheels) {
+  const entries = {}
+  for (const [file, bytes] of Object.entries(wheels).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (file.includes('/') || !file.endsWith('.whl')) continue
+    const members = zipMembers(bytes)
+    if (members === null || members.some(m => m.name.split('/')[0].endsWith('.data'))) continue
+    const refs = []
+    let whole = true
+    for (const member of members) {
+      if (/^[^/]+\.dist-info\/RECORD$/u.test(member.name)) continue
+      const data = await zipMemberBytes(bytes, member)
+      if (data === null) { whole = false; break }
+      refs.push([`${file}/${member.name}`, casRef((await putBlobDag(cas, data, 'public')).hash)])
+    }
+    if (whole) for (const [path, ref] of refs) entries[path] = ref
+  }
+  if (Object.keys(entries).length === 0) return null
+  const encoded = encodeTreeNode({ format: 'chronolog-tree/v1', entries })
+  return casRef(await cas.put(encoded.bytes, encoded.links, 'public'))
+}
+
+/** The files of a zip archive from its central directory, or null when it is not one this reads. */
+function zipMembers(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let end = -1
+  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff); at--) {
+    if (view.getUint32(at, true) === 0x06054b50) { end = at; break }
+  }
+  if (end < 0) return null
+  const count = view.getUint16(end + 10, true)
+  let at = view.getUint32(end + 16, true)
+  if (count === 0xffff || at === 0xffffffff) return null
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  const members = []
+  for (let i = 0; i < count; i++) {
+    if (at + 46 > end || view.getUint32(at, true) !== 0x02014b50) return null
+    const method = view.getUint16(at + 10, true)
+    const compressed = view.getUint32(at + 20, true), size = view.getUint32(at + 24, true)
+    const nameLength = view.getUint16(at + 28, true), extra = view.getUint16(at + 30, true), comment = view.getUint16(at + 32, true)
+    const offset = view.getUint32(at + 42, true)
+    let name
+    try { name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength)) } catch { return null }
+    at += 46 + nameLength + extra + comment
+    if (name.endsWith('/')) continue
+    if ((method !== 0 && method !== 8) || compressed === 0xffffffff || size === 0xffffffff || offset === 0xffffffff) return null
+    if (name.startsWith('/') || name.split('/').some(part => part === '' || part === '.' || part === '..')) return null
+    members.push({ name, method, compressed, size, offset })
+  }
+  return members
+}
+
+/** A member's bytes, or null when they do not fit its sizes. */
+async function zipMemberBytes(bytes, { method, compressed, size, offset }) {
+  if (offset + 30 > bytes.length) return null
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (view.getUint32(offset, true) !== 0x04034b50) return null
+  const start = offset + 30 + view.getUint16(offset + 26, true) + view.getUint16(offset + 28, true)
+  if (start + compressed > bytes.length) return null
+  const raw = bytes.subarray(start, start + compressed)
+  if (method === 0) return compressed === size ? raw.slice() : null
+  try {
+    const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+    const out = new Uint8Array(await new Response(stream).arrayBuffer())
+    return out.length === size ? out : null
+  } catch {
+    return null
+  }
 }

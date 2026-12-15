@@ -8,10 +8,11 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { crc32, deflateRawSync } from 'node:zlib'
 import { join } from 'node:path'
-import { ContentAddressedStore, MemoryBytesStore, decodePackageNode, decodeTreeNode, parseCasRef } from '@chronolog/records'
+import { ContentAddressedStore, MemoryBytesStore, decodePackageNode, decodeTreeNode, parseCasRef, readBlobDag } from '@chronolog/records'
 import { PREINSTALLED_DIR, preinstalledJobs, preinstalledPackages } from '../packages/wasm-os/src/os.mjs'
-import { PYTHON_COMMANDS, PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
+import { PYTHON_COMMANDS, PYTHON_IMAGE_FORMAT, pythonImagePackages, WHEEL_FILES, wheelFilesTree } from '../packages/wasm-os/src/preinstalled.mjs'
 import { PYTHON_EXECUTABLE, PYTHON_IMAGE_LIBS, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
 import { buildPythonImage, readWheelhouse } from '../scripts/build-python-image.mjs'
 import { librariesPth } from '../packages/wasm-os/src/cpython.mjs'
@@ -135,6 +136,60 @@ test('the index mounts one interpreter as python3, python and py and each librar
   await assert.rejects(pythonImagePackages(newCas(), { index: { ...index, format: 'other' }, readFile: reader(files) }), /PYTHON_IMAGE_INDEX_INVALID/u)
   files.delete('python3/lib/python3.13/os.py')
   await assert.rejects(pythonImagePackages(newCas(), { index, readFile: reader(files) }), /PYTHON_IMAGE_FILE_MISSING:python3\/lib\/python3\.13\/os\.py/u)
+})
+
+/** A zip of `entries` ([name, bytes, deflate?]), as a wheel builder writes one. */
+function zip(entries) {
+  const local = [], central = []
+  let offset = 0
+  for (const [name, text, deflate] of entries) {
+    const data = Buffer.from(text), packed = deflate ? deflateRawSync(data) : data, path = Buffer.from(name)
+    const head = Buffer.alloc(30)
+    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(deflate ? 8 : 0, 8)
+    head.writeUInt32LE(crc32(data), 14); head.writeUInt32LE(packed.length, 18); head.writeUInt32LE(data.length, 22); head.writeUInt16LE(path.length, 26)
+    const entry = Buffer.alloc(46)
+    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(20, 4); entry.writeUInt16LE(20, 6); entry.writeUInt16LE(deflate ? 8 : 0, 10)
+    entry.writeUInt32LE(crc32(data), 16); entry.writeUInt32LE(packed.length, 20); entry.writeUInt32LE(data.length, 24); entry.writeUInt16LE(path.length, 28)
+    entry.writeUInt32LE(offset, 42)
+    local.push(head, path, packed)
+    central.push(entry, path)
+    offset += 30 + path.length + packed.length
+  }
+  const size = central.reduce((n, b) => n + b.length, 0)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(size, 12); end.writeUInt32LE(offset, 16)
+  return new Uint8Array(Buffer.concat([...local, ...central, end]))
+}
+
+test('the wheelhouse is also mounted unpacked, for pip to link: each wheel whole but its RECORD, or not at all', async () => {
+  const source = 'def hello():\n    return "hello"\n'.repeat(40)
+  const wheels = {
+    'demo-1.0-py3-none-any.whl': zip([['demo/', ''], ['demo/__init__.py', source, true], ['demo/data.bin', '\x00\x01'],
+      ['demo-1.0.dist-info/METADATA', 'Name: demo\nVersion: 1.0\n', true], ['demo-1.0.dist-info/RECORD', 'demo/__init__.py,,\n']]),
+    // Files for other places than site-packages: pip writes them itself.
+    'scripted-1.0-py3-none-any.whl': zip([['scripted/__init__.py', ''], ['scripted-1.0.data/scripts/run', '#!python\n']]),
+    'broken-1.0-py3-none-any.whl': new TextEncoder().encode('not a zip'),
+    'demo-1.0-py3-none-any.whl.metadata': 'Name: demo\n',
+  }
+  const cas = newCas()
+  const ref = await wheelFilesTree(cas, wheels)
+  const { entries } = decodeTreeNode((await cas.get(parseCasRef(ref))).bytes)
+  assert.deepEqual(Object.keys(entries).sort(), ['demo-1.0-py3-none-any.whl/demo-1.0.dist-info/METADATA',
+    'demo-1.0-py3-none-any.whl/demo/__init__.py', 'demo-1.0-py3-none-any.whl/demo/data.bin'],
+  'each wheel whole but its RECORD; one with a .data directory, or that does not read, not at all')
+  const read = async path => new TextDecoder().decode(await readBlobDag(cas, parseCasRef(entries[path]), 'public'))
+  assert.equal(await read('demo-1.0-py3-none-any.whl/demo/__init__.py'), source, 'a deflated file, inflated')
+  assert.equal(await read('demo-1.0-py3-none-any.whl/demo/data.bin'), '\x00\x01', 'a stored file, as it is')
+  assert.equal(await wheelFilesTree(newCas(), wheels), ref, 'the same wheels give the same tree')
+  assert.equal(await wheelFilesTree(newCas(), { 'broken-1.0-py3-none-any.whl': wheels['broken-1.0-py3-none-any.whl'] }), null)
+  // A member whose bytes do not inflate to the size the archive states leaves its wheel out.
+  const misstated = zip([['cut/__init__.py', source, true]])
+  const view = new DataView(misstated.buffer)
+  const central = view.getUint32(misstated.length - 22 + 16, true)
+  view.setUint32(central + 24, source.length + 1, true)
+  assert.equal(await wheelFilesTree(newCas(), { 'cut-1.0-py3-none-any.whl': misstated }), null)
+  assert.equal(WHEEL_FILES, 'wheel-files')
 })
 
 const committed = join(PREINSTALLED_DIR, 'python.json')

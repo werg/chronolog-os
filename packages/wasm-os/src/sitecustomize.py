@@ -25,7 +25,8 @@ class _PipHook:
     """When pip loads, chronolog_pip configures and adapts it (HTTP through /dev/chronolog)."""
     names = frozenset(('pip', 'pip._internal.cli.index_command', 'pip._internal.commands.install',
                        'pip._internal.index.collector', 'pip._internal.index.package_finder',
-                       'pip._internal.models.search_scope', 'pip._internal.network.session'))
+                       'pip._internal.models.search_scope', 'pip._internal.network.session',
+                       'pip._internal.operations.install.wheel'))
 
     @classmethod
     def find_spec(cls, name, path=None, target=None):
