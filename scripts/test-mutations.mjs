@@ -564,6 +564,14 @@ const sites = [
     ['        factId: tx.factId,\n        principal,\n        user,\n', '        factId: tx.opId,\n        principal,\n        user,\n',
       'a run names the fact that ran it'],
   ]],
+  // The committed image's copy is what a run loads (scripts/build-python-image.mjs copies it from
+  // packages/wasm-os/src/sitecustomize.py).
+  ['tests/cpython.test.mjs', "the image's Python puts every mounted library on its path", 'packages/nix-autoport/artifacts/python3/lib/python3.13/sitecustomize.py', [
+    [" and not os.path.isdir('/pkg/' + name + '/bin')", '', 'Expected values to be strictly equal'],
+  ]],
+  ['tests/cpython.test.mjs', "an environment locks the image's Python", 'packages/wasm-os/src/env.mjs', [
+    ["if (spec !== 'image:python3' || !['python3', 'python', 'py'].includes(mountName))", "if (spec !== 'image:python3')", 'Missing expected rejection'],
+  ]],
   ['tests/provenance.test.mjs', 'a file written by a command resolves to that command, its author and time, on every replica', 'packages/wasm-os/src/provenance.mjs', [
     ["    factId: typeof row.factId === 'string' ? row.factId : null,", "    factId: typeof row.opId === 'string' ? row.opId : null,",
       'Expected values to be strictly deep-equal'],
@@ -651,5 +659,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 244,
+  expected: 246,
 })

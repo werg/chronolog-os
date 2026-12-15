@@ -5,9 +5,7 @@
 // what it installed, and IPython's %pip runs in process. Wheels for other platforms are refused with
 // a message that says why, and so are source-only projects on an image that cannot build them.
 //
-// The first two tests run the image's CPython once (no device). They use the committed image when
-// it ships pip, else build it from CPYTHON_WASI_ZIP (with CHRONOLOG_PYTHON_LIBS=1 and, offline,
-// CHRONOLOG_WHEEL_CACHE). The last two NEED THE DX14d CHRONOLOG PIN (the /dev/chronolog `http` call)
+// The first two tests run the committed image's CPython once (no device). The last two NEED THE DX14d CHRONOLOG PIN (the /dev/chronolog `http` call)
 // and the built CPython job program: a job and a notebook kernel fetch from a stand-in PyPI whose
 // responses become the owner's receipts, and a trusting replica reads the same results.
 import test from 'node:test'
@@ -19,13 +17,11 @@ import { crc32 } from 'node:zlib'
 import { ContentAddressedStore, MemoryBytesStore, putTreeDag } from '@chronolog/records'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
-import { pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
 import { PYTHON_FUEL, PYTHON_USER_BASE, pythonEnv, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
-import { buildPythonImage } from '../scripts/build-python-image.mjs'
 import { pythonJobs } from '../scripts/build-job-programs.mjs'
-import { openJobOs } from './job-helpers.mjs'
+import { imagePythonPackages, openJobOs, pythonImageMissing } from './job-helpers.mjs'
 
 // --- Fixture wheels: stored zip files with a RECORD, as a build backend writes them. ---
 function zip(entries) {
@@ -64,30 +60,9 @@ function wheel(name, version, tag) {
 const WASI_TAG = 'cp313-cp313-wasi_0_0_0_wasm32'
 const [tinyName, tinyWheel] = wheel('tinyhello', '1.0', 'py3-none-any')
 
-// --- The image's Python: the committed image when it ships pip, else built from the release. ---
-const committedIndex = join(PREINSTALLED_DIR, 'python.json')
-const committed = existsSync(committedIndex) && JSON.parse(readFileSync(committedIndex, 'utf8')).libraries?.some(lib => lib.name === 'pip')
-const buildable = process.env.CPYTHON_WASI_ZIP && process.env.CHRONOLOG_PYTHON_LIBS === '1'
-const gate = {
-  timeout: 900_000,
-  skip: !committed && !buildable && 'build the Python image with pip (node scripts/build-python-image.mjs), or set CPYTHON_WASI_ZIP and CHRONOLOG_PYTHON_LIBS=1',
-}
-let image = null
-function pythonImage() {
-  image ??= (async () => {
-    if (committed) {
-      const index = JSON.parse(readFileSync(committedIndex, 'utf8'))
-      return { index, readFile: async path => new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', path))) }
-    }
-    const { index, files } = await buildPythonImage({ archive: readFileSync(process.env.CPYTHON_WASI_ZIP) })
-    return { index, readFile: async path => files.has(path) ? new Uint8Array(Buffer.from(files.get(path))) : null }
-  })()
-  return image
-}
-async function imagePackages(cas) {
-  const { index, readFile } = await pythonImage()
-  return pythonImagePackages(cas, { index, readFile })
-}
+// --- The image's Python: the committed image (python.json), which ships pip. ---
+const gate = { timeout: 900_000, skip: pythonImageMissing }
+const imagePackages = cas => imagePythonPackages(cas)
 
 /** One run of the image's python3 with `packages` mounted; the drive writes are its commands. */
 async function python(cas, packages, source) {

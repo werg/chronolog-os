@@ -27,7 +27,7 @@ Wasm operations as `executeWasiProcV3` reports them.
 | `python.wasm` in the release ZIP | 29.3 MB, 20 MB of it DWARF; code 4.26 MB, data 3.0 MB, 9,923 functions, 42 WASI imports |
 | Stripped `cpython.wasm` we ship | 7.3 MB; exports only `memory` and `_start` |
 | Standard library with bytecode | `cpython.lib.zip`, 7.0 MB |
-| How it runs | `/pkg/python3` package; one-shot `wasi-proc-v3` command; `chronolog env lock` with `cpython:3.13.17` or the Core `python` preset |
+| How it runs | `/pkg/python3` package; one-shot `wasi-proc-v3` command; `chronolog env lock` with `image:python3` or the Core `python` preset |
 | Startup | `python3 -c pass`: 170 million operations, 0.6 s in Node |
 
 Built-in C modules include `_asyncio`, `_decimal`, `_json`, `_pickle`,

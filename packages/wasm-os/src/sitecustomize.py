@@ -21,6 +21,23 @@ if not hasattr(os, 'umask'):
     os.umask = _umask
 
 
+def _mounted_libraries():
+    """Every mounted library (/pkg/<name>/lib of a package without commands: a python-lib, a
+    PyPI wheel or a Core library) goes on the path after the standard library, the user site and
+    the image's own libraries, so a run sees the libraries its environment mounts and what pip
+    installed wins over them."""
+    try:
+        names = sorted(os.listdir('/pkg'))
+    except OSError:
+        return
+    for name in names:
+        path = '/pkg/' + name + '/lib'
+        if path not in sys.path and os.path.isdir(path) and not os.path.isdir('/pkg/' + name + '/bin'):
+            sys.path.append(path)
+
+
+_mounted_libraries()
+
 class _PipHook:
     """When pip loads, chronolog_pip configures and adapts it (HTTP through /dev/chronolog)."""
     names = frozenset(('pip', 'pip._internal.cli.index_command', 'pip._internal.commands.install',

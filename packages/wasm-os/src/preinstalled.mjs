@@ -119,27 +119,44 @@ export async function pythonImagePackages(cas, { index, readFile, exceptions } =
     const unpacked = await wheelFilesTree(cas, wheels)
     if (unpacked !== null) map[WHEEL_FILES] = unpacked
   }
-  const python = index.python
-  if (python.exceptions === 'wasm-eh-v1' && exceptions !== 'wasm-eh-v1') return map
+  if (index.python.exceptions === 'wasm-eh-v1' && exceptions !== 'wasm-eh-v1') return map
+  const ref = await pythonInterpreterPackage(cas, { index, readFile })
+  for (const name of PYTHON_COMMANDS) map[name] = ref
+  return map
+}
+
+/**
+ * The image's interpreter as one package (the ref of /pkg/python3): bin/python3.wasm, its library
+ * at /pkg/<name>/lib and pythonEnv(). Core publishes the same files under its own `name` and
+ * `version` (packages/core/python.mjs), so there is one Python whichever way it is installed.
+ */
+export async function pythonInterpreterPackage(cas, { index, readFile, name = 'python3', version = index?.python?.version } = {}) {
+  const python = index?.python
+  if (index?.format !== PYTHON_IMAGE_FORMAT || typeof python?.files !== 'object') throw new Error('PYTHON_IMAGE_INDEX_INVALID')
+  const read = async path => {
+    const bytes = await readFile(`${python.dir}/${path}`)
+    if (!(bytes instanceof Uint8Array)) throw new Error(`PYTHON_IMAGE_FILE_MISSING:${python.dir}/${path}`)
+    return bytes
+  }
+  const lib = {}
+  for (const path of Object.keys(python.files).sort()) if (path.startsWith('lib/')) lib[path.slice(4)] = await read(path)
   const entry = 'bin/python3.wasm'
-  const ref = (await putPackageDag(cas, {
-    name: 'python3', version: python.version, runtime: 'wasi-proc-v3',
-    files: { [entry]: await read(python.dir, entry), ...(python.files.LICENSE && { LICENSE: await read(python.dir, 'LICENSE') }),
+  return (await putPackageDag(cas, {
+    name, version, runtime: 'wasi-proc-v3',
+    files: { [entry]: await read(entry), ...(python.files.LICENSE && { LICENSE: await read('LICENSE') }),
       // C headers (a dynamic image's), at /pkg/python3/include where sysconfig looks for them.
       ...Object.fromEntries(await Promise.all(Object.keys(python.files).filter(path => path.startsWith('include/')).sort()
-        .map(async path => [path, await read(python.dir, path)]))) },
+        .map(async path => [path, await read(path)]))) },
     wasm: { entry, abi: 'wasi-proc-v3' },
     tool: {
-      bin: Object.fromEntries(PYTHON_COMMANDS.map(name => [name, entry])),
-      libRoot: await libTree(python),
+      bin: Object.fromEntries(PYTHON_COMMANDS.map(command => [command, entry])),
+      libRoot: (await putTreeDag(cas, lib, 'public')).ref,
       description: `CPython ${python.version} (${python.source?.kind ?? 'image'})`,
       env: pythonEnv(),
       // Its children (pip's compiler, subprocess) run within its fuel budget, and keep their own.
       limits: toolLimits(python.limits ?? PYTHON_LIMITS),
     },
   }, 'public')).ref
-  for (const name of PYTHON_COMMANDS) map[name] = ref
-  return map
 }
 
 /**

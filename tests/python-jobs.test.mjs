@@ -153,11 +153,12 @@ test('a runaway input runs in slices until Ctrl-C raises KeyboardInterrupt at th
   assert.match(plain((await g.send('py', 'x + 1\r')).screen), /\b2\b/u, 'the session keeps its state')
 })
 
-test('ipython runs cells on the terminal, input() waits inside a cell, and %timeit ends (needs /tmp in resident processes, DX24w)', gate, async t => {
+test('ipython runs cells on the terminal, input() waits inside a cell, and %timeit ends, with no warning', gate, async t => {
   const g = await pythonOs(t)
   const started = await g.exec(['ipython'], 'ipy')
   assert.equal(started.status, 'waiting', JSON.stringify(started).slice(-1500))
   assert.match(plain(started.screen), /IPython 9\.19\.1 on Chronolog OS[\s\S]*In \[1\]: $/u)
+  assert.doesNotMatch(started.screen, /Warning|warning/u, 'IPython starts without a warning')
   await g.send('ipy', 'x = 6 * 7\r')
   assert.match(plain((await g.send('ipy', 'x\r')).screen), /Out\[2\]: 42/u)
   const asked = await g.send('ipy', 'name = input("who? ")\r')

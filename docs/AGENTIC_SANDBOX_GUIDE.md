@@ -215,17 +215,21 @@ npm run chronolog -- env init --preset python
 npm run chronolog -- env lock --precompile
 ```
 
-In a fresh directory, this resolves the pinned CPython 3.13.17 WASI
-archive and 21 library distributions, including pytest, PyYAML, Jinja2,
-SymPy and IPython. The loader verifies each digest before unpacking. It selects
-pure Python files from the PyYAML and MarkupSafe sources and uses the
-standard library to measure C long width for SymPy on WASI. It never runs
-a package's setup script. `python3 -m chronolog_ipython` starts an
-IPython session, and `chronolog_ipython.execute(code)` runs one cell and
-returns its outputs as MIME bundles. IPython needs about 4 billion fuel to
-start. To supply a cached interpreter, add
-`--cpython-zip ./python.zip`. For just the standard library use
-`"python3": "cpython:3.13.17"` under `packages`.
+In a fresh directory, this locks the OS image's CPython 3.13.17
+(`"python3": "image:python3"`, the same `/pkg/python3` every OS runs) and 21
+pinned library distributions, including pytest, PyYAML, Jinja2, SymPy and
+IPython. The loader verifies each digest before unpacking. It selects pure
+Python files from the PyYAML and MarkupSafe sources and uses the standard
+library to measure C long width for SymPy on WASI. It never runs a package's
+setup script. Each library is mounted at `/pkg/<name>/lib`, and the image's
+Python puts every mounted library on its path, after what pip installed, so
+`import yaml` and `pytest` work with no pip at run time. pytest runs with
+WASI's settings: no faulthandler, no cache directory on the drive and
+sys-level capture; plugins load only with `-p`. `python3 -m chronolog_ipython`
+starts an IPython session, and `chronolog_ipython.execute(code)` runs one
+cell and returns its outputs as MIME bundles. IPython needs about 4 billion
+fuel to start. For just the standard library use `"python3": "image:python3"`
+alone under `packages`.
 
 The optional `--precompile` needs CPython 3.13 on the build host. An OS
 gives a run up to 40 billion fuel and 1 GiB of memory by default. Each
@@ -237,8 +241,12 @@ lower the OS's caps when creating a dedicated OS with
 may further lower them. Review resource limits per workload.
 
 ```sh
-CPYTHON_WASI_ZIP=./python.zip CHRONOLOG_PYTHON_LIBS=1 CPYTHON_PRECOMPILE=1 node --test tests/cpython.test.mjs
+node --test tests/cpython.test.mjs
 ```
+
+It needs the image (the `@chronolog/wasm-os-nixpkgs` package or a checkout's
+`packages/nix-autoport`), CPython 3.13 on the host and either network access
+to PyPI or `CHRONOLOG_WHEEL_CACHE` set to a directory of the pinned archives.
 
 The tests run pytest in the guest, apply a lock twice, and read back a CSV
 report committed to the drive.

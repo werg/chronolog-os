@@ -15,7 +15,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { casRef, putBlobDag, putWasiImage } from '@chronolog/peer-session/kernel'
-import { imagePackages, pythonImagePackages } from './preinstalled.mjs'
+import { imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.mjs'
 import { clangImagePackages } from './clang-image.mjs'
 import { imageJobs } from './jobs.mjs'
 import {
@@ -141,6 +141,33 @@ export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR }
       ...commands,
     }
   })
+}
+
+/**
+ * The image's Python alone (python.json), for a run or an environment without the rest of the
+ * image: `{ index, readFile, packages }`, `packages` as pythonImagePackages gives them (/pkg/python3
+ * is the same ref as in an OS). PYTHON_IMAGE_MISSING without python.json.
+ */
+export function preinstalledPython(cas, { dir = PREINSTALLED_DIR } = {}) {
+  return cached(cas, `python:${dir}`, async () => {
+    const indexPath = resolve(dir, 'python.json')
+    if (!existsSync(indexPath)) throw new Error('PYTHON_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or build it (scripts/build-python-image.mjs)')
+    const index = JSON.parse(readFileSync(indexPath, 'utf8'))
+    if (index.format !== PYTHON_IMAGE_FORMAT) throw new Error('PYTHON_IMAGE_INDEX_INVALID')
+    const readFile = async path => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
+    return { index, readFile, packages: await pythonImagePackages(cas, { index, readFile, exceptions: index.python?.exceptions ?? undefined }) }
+  })
+}
+
+/**
+ * The image's interpreter as `name` (Core's `cpython` release): the package of /pkg/python3 under
+ * its own name. Its version names that package (`3.13.17-image.<12 hex of its ref>`), so a new
+ * image, environment or limit is a new release and never conflicts with an earlier one.
+ */
+export async function preinstalledPythonRelease(cas, { name = 'cpython', dir = PREINSTALLED_DIR } = {}) {
+  const { index, readFile, packages } = await preinstalledPython(cas, { dir })
+  const version = `${index.python.version}-image.${packages.python3.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)}`
+  return { ref: await pythonInterpreterPackage(cas, { index, readFile, name, version }), version }
 }
 
 /** The image's packages as one node (Chronolog's `putWasiImage`): what its descriptors name. */

@@ -42,13 +42,21 @@ export const PYTHON_USER_BASE = '/mnt/shared/.venv'
 /**
  * The environment of a CPython process. /pkg/python3 is its home; site puts the image's libraries
  * on its path (a `.pth`) and, once pip has installed something, the user site on the shared drive
- * ahead of them. (pip's own settings are chronolog_pip's DEFAULTS.) A one-shot run gets the same
- * from the python3 package; a process gets it from whoever spawns it.
+ * ahead of them; sitecustomize adds every other mounted library (/pkg/<name>/lib). (pip's own
+ * settings are chronolog_pip's DEFAULTS.) A one-shot run gets the same from the python3 package; a
+ * process gets it from whoever spawns it.
+ * - PYTHON_BASIC_REPL: the plain REPL, since WASI has no termios for the new one (which would
+ *   warn at every start and fall back to it anyway).
+ * - IPYTHONDIR: IPython's profile in the process's own /tmp, not in a home on the shared drive
+ *   (which would warn at every start where it is not writable, and share every user's profile).
+ * - PYTEST_*: pytest as WASI runs it, wherever it comes from (a library mount or pip): no
+ *   faulthandler, no cache directory on the drive, sys-level capture, and plugins only by `-p`.
  */
 export function pythonEnv() {
   return {
     PYTHONHOME: '/pkg/python3', PYTHONPATH: '/pkg/python3/lib/python3.13', PYTHONUSERBASE: PYTHON_USER_BASE,
-    PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', PYTHONUTF8: '1',
+    PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', PYTHONUTF8: '1', PYTHON_BASIC_REPL: '1', IPYTHONDIR: '/tmp/ipython',
+    PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1', PYTEST_ADDOPTS: '-p no:faulthandler -p no:cacheprovider --capture=sys',
   }
 }
 

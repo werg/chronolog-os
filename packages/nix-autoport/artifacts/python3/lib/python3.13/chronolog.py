@@ -1,6 +1,6 @@
 """Chronolog from Python: files, SQL, log queries and HTTP.
 
-sql, execute, query and http go through /dev/chronolog, which any program can use: open it
+sql, execute, query, http and link go through /dev/chronolog, which any program can use: open it
 read-write, write one JSON request {"call", "topic", "request"} and a newline, and read the
 answer to the end: {"value": ...} or {"error": code} and a newline (for http, the line and
 then the response bytes). Each call opens the device anew. The calls are charged and
@@ -78,6 +78,14 @@ def http(url, method='GET', body=None):
     if not newline or not isinstance(value, dict) or len(content) != value.get('length'):
         raise ChronologError('http:truncated')
     return Response(value['status'], value.get('headers') or {}, content)
+
+
+def link(source, target):
+    """Make every file below the package directory source (/pkg/<package>/<dir>) a file below
+    the drive directory target (/mnt/<dir>) without copying it: the drive names each file's
+    blob, and the step stages them as one command. A later write of the same path wins. Only a
+    process can (chronolog:unavailable in a one-shot run). Returns the number of files."""
+    return call('link', None, {'from': source, 'to': target})['files']
 
 
 def sql(query, params=(), topic='db'):

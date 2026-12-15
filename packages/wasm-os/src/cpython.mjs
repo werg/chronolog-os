@@ -3,7 +3,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { extractZipEntries } from './env.mjs'
 
 export const CPYTHON_WASI = Object.freeze({
@@ -110,14 +109,7 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as source:
     with zipfile.ZipFile(out, 'w') as dest:
         def write(name, data):
             dest.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
-        if len(sys.argv) > 1:
-            write('LICENSE', source.read('LICENSE'))
-            write('python3.13/chronolog.py', sys.argv[1])
-            for name in sorted(source.namelist()):
-                if name.startswith('lib/') and not name.endswith('/'):
-                    write(name[4:], source.read(name))
-        else:
-            write('compiler', sys.version.split()[0])
+        write('compiler', sys.version.split()[0])
         for path in sorted(source.namelist()):
             if not path.startswith('lib/python3.13/') or not path.endswith('.py'):
                 continue
@@ -128,12 +120,11 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as source:
     sys.stdout.buffer.write(out.getvalue())
 `
 
-function compileStdlib(archive, oci = false) {
-  const child = spawnSync('python3.13', ['-I', '-S', '-B', '-c', precompileScript, ...(oci ? [bridge] : [])], {
+function compileStdlib(archive) {
+  const child = spawnSync('python3.13', ['-I', '-S', '-B', '-c', precompileScript], {
     input: archive, maxBuffer: 32 * 1024 * 1024, timeout: 120_000,
   })
   if (child.status !== 0) throw new Error('CPYTHON_PRECOMPILE_FAILED: ' + (child.error?.message ?? child.stderr.toString()))
-  if (oci) return child.stdout
   const files = extractZipEntries(child.stdout)
   const compiler = files.compiler.toString('utf8')
   delete files.compiler
@@ -332,49 +323,4 @@ export function cpythonLib(archive, { precompile = false } = {}) {
   if (compiled) Object.assign(lib, compiled.files)
   Object.assign(lib, PYTHON_DRIVERS, { 'python3.13/zlib.py': zlibFallback })
   return { lib, compiler: compiled?.compiler ?? null, license: files.LICENSE }
-}
-
-/** The OCI mirror serves the same stripped command with a standalone library and license. */
-export function buildCPythonOciLayers(archive) {
-  const files = openCPythonArchive(archive)
-  return { wasm: stripCustomSections(files['python.wasm']), library: compileStdlib(archive, true) }
-}
-
-/**
- * Turn a pinned CPython WASI release ZIP into an immutable /pkg/python3 package.
- * Mount the returned ref as python3. Libraries are names of additional /pkg mounts.
- * Set precompile explicitly on builders with python3.13 to cache pure stdlib bytecode.
- */
-export async function putCPythonWasiPackage(cas, { archive, libraries = [], precompile = false, name = 'python3' } = {}) {
-  if (!['python3', 'cpython'].includes(name)) throw new Error('CPYTHON_MOUNT_INVALID')
-  const files = openCPythonArchive(archive)
-  if (!Array.isArray(libraries) || libraries.some(name => typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u.test(name))) {
-    throw new Error('CPYTHON_LIBRARY_NAME')
-  }
-  const wasm = cpythonWasm(archive)
-  const { lib, compiler } = cpythonLib(archive, { precompile })
-  if (libraries.length > 0) lib[PYTHON_LIBRARIES_PTH] = librariesPth(libraries)
-  const tree = await putTreeDag(cas, lib, 'public')
-  const entry = 'bin/python3.wasm'
-  const runtime = 'wasi-proc-v3'
-  const pkg = await putPackageDag(cas, {
-    name, version: CPYTHON_WASI.version, runtime,
-    files: {
-      [entry]: wasm, LICENSE: files.LICENSE,
-      'source.json': JSON.stringify({ ...CPYTHON_WASI, compiler }),
-    },
-    wasm: { entry, abi: runtime },
-    tool: {
-      bin: { python3: entry, py: entry, [name]: entry },
-      libRoot: tree.ref,
-      description: 'CPython 3.13 WASI with immutable standard library and Chronolog file helpers',
-      env: {
-        ...(libraries.includes('pytest') ? { PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1', PYTEST_ADDOPTS: '-p no:faulthandler -p no:cacheprovider --capture=sys' } : {}),
-        PYTHONHOME: '/pkg/python3',
-        PYTHONPATH: ['/pkg/python3/lib/python3.13', ...new Set(libraries.map(name => '/pkg/' + name + '/lib'))].join(':'),
-        PYTHONDONTWRITEBYTECODE: '1', PYTHONHASHSEED: '0', PYTHONUTF8: '1', PYTHONNOUSERSITE: '1',
-      },
-    },
-  }, 'public')
-  return { ...pkg, libRoot: tree.ref, wasmBytes: wasm.byteLength, compiler }
 }
