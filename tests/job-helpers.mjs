@@ -42,11 +42,11 @@ export function pythonJobProgram() {
  * (`packages: {}`); `{}` binds the preinstalled image with its job builds, and `{ exceptions:
  * 'wasm-eh-v1' }` that image's exceptions profile.
  */
-export async function openJobOs(t, jobs, { os: osOptions = { packages: {} } } = {}) {
+export async function openJobOs(t, jobs, { os: osOptions = { packages: {} }, factFuel } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'alice' })
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
-    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs'] }] })
+    domains: [{ domain: 'os', ...(factFuel === undefined ? {} : { factFuel }), isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs'] }] })
   const open = derive => LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(),
     syncIntervalMs: 0, builtins: osBuiltins(), derive })
   const app = await open({ policy: { mode: 'execute' }, attest: true })
