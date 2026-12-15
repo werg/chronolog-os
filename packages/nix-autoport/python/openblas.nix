@@ -35,9 +35,21 @@ let
     nativeBuildInputs = [ native.perl ];
     dontConfigure = true;
     dontFixup = true;
+    # `libs` and `netlib` each add their objects to the one archive. As two goals of one make, run
+    # with OpenBLAS's -j (MAKE_NB_JOBS), they ran at once, and an archive update could lose the
+    # other's members: one build lost lapack/trti2's kernels, another lapack/lauum's. So they run
+    # one after the other, and the build fails if any object a lapack/ directory built is missing.
     buildPhase = ''
       runHook preBuild
-      make ${lib.escapeShellArgs makeFlags} MAKE_NB_JOBS=''${NIX_BUILD_CORES:-1} libs netlib
+      make ${lib.escapeShellArgs makeFlags} MAKE_NB_JOBS=''${NIX_BUILD_CORES:-1} libs
+      make ${lib.escapeShellArgs makeFlags} MAKE_NB_JOBS=''${NIX_BUILD_CORES:-1} netlib
+      archive=$(echo libopenblas_*-r${version}.a)
+      members=$(${sdk}/bin/llvm-ar t "$archive")
+      missing=""
+      for object in lapack/*/*.o; do
+        grep -qxF "$(basename "$object")" <<<"$members" || missing="$missing $object"
+      done
+      if [ -n "$missing" ]; then echo "objects missing from $archive:$missing" >&2; exit 1; fi
       runHook postBuild
     '';
     installPhase = ''
