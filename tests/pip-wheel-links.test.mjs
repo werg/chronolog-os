@@ -17,16 +17,25 @@ const SOURCE = readFileSync(new URL('../packages/wasm-os/src/chronolog_pip.py', 
 const PIP_LIB = new URL('../packages/nix-autoport/artifacts/python-libs/pip/lib', import.meta.url).pathname
 
 // A wheelhouse with one wheel and its files unpacked beside it, a stand-in chronolog module, and
-// pip's own install_wheel, patched as sitecustomize patches it. Prints what happened as JSON.
+// pip's own install_wheel, patched as sitecustomize patches it. Prints what happened as JSON. In
+// mode 'guarded' it installs as \`pip install\` does: pip imports what it lists first, then refuses
+// every import until the install ends, so nothing (not even this probe) imports chronolog before.
 const PROBE = `
 import json, os, sys, zipfile
 root, pip_lib, mode = sys.argv[1], sys.argv[2], sys.argv[3]
 sys.path[:0] = [root, pip_lib]
-import chronolog
 import chronolog_pip
 chronolog_pip.WHEELHOUSE = os.path.join(root, 'pkg', 'wheels')
 chronolog_pip.WHEEL_FILES = os.path.join(root, 'pkg', 'wheel-files')
 chronolog_pip.DRIVE = os.path.join(root, 'mnt') + os.sep
+import contextlib
+guard = contextlib.nullcontext()
+if mode == 'guarded':
+    import pip
+    chronolog_pip.patch('pip', pip)
+    from pip._internal.commands import install as install_command
+    install_command._eagerly_import_modules((*install_command._INTERNAL_EAGER_IMPORTS, *pip._EAGER_IMPORTS))
+    guard = install_command._prevent_further_imports()
 name = 'demo-1.0-py3-none-any.whl'
 files = {'demo/__init__.py': 'def hello():\\n    return "hello"\\n', 'demo/tool.sh': '#!/bin/sh\\n',
          'demo-1.0.dist-info/METADATA': 'Metadata-Version: 2.1\\nName: demo\\nVersion: 1.0\\n',
@@ -48,10 +57,10 @@ for path, text in files.items():
         f.write(text)
 
 calls, linked = [], []
-def link(source, target):
+def link(source, target):  # chronolog.link, as the stand-in module calls it
     calls.append([os.path.relpath(source, root), os.path.relpath(target, root)])
     if mode == 'refused':
-        raise chronolog.ChronologError('chronolog:unavailable')
+        raise sys.modules['chronolog'].ChronologError('chronolog:unavailable')
     count = 0
     for top, _dirs, names in os.walk(source):
         for n in names:
@@ -64,14 +73,18 @@ def link(source, target):
             linked.append(os.path.relpath(src, source))
             count += 1
     return count
-chronolog.link = link
 
 import pip._internal.operations.install.wheel as wheel_module
 chronolog_pip.patch('pip._internal.operations.install.wheel', wheel_module)
 from pip._internal.models.scheme import Scheme
 site = os.path.join(root, 'mnt', 'shared', 'site')
 scheme = Scheme(platlib=site, purelib=site, headers=os.path.join(root, 'h'), scripts=os.path.join(root, 'bin'), data=os.path.join(root, 'd'))
-wheel_module.install_wheel('demo', wheel, scheme, 'demo', pycompile=False, requested=True)
+if mode == 'guarded':
+    # pip's resolver reads the wheel's metadata before it installs
+    from pip._internal.metadata import FilesystemWheel, get_wheel_distribution
+    get_wheel_distribution(FilesystemWheel(wheel), 'demo')
+with guard:
+    wheel_module.install_wheel('demo', wheel, scheme, 'demo', pycompile=False, requested=True)
 installed = sorted(os.path.relpath(os.path.join(t, n), site) for t, _d, ns in os.walk(site) for n in ns)
 rewritten = sorted(p for p in linked if os.stat(os.path.join(site, p)).st_mtime != 0)
 with open(os.path.join(site, 'demo-1.0.dist-info', 'RECORD')) as f:
@@ -86,7 +99,8 @@ function probe(mode) {
   const root = mkdtempSync(join(tmpdir(), 'pip-links-'))
   dirs.push(root)
   writeFileSync(join(root, 'chronolog_pip.py'), SOURCE)
-  writeFileSync(join(root, 'chronolog.py'), 'class ChronologError(RuntimeError):\n    pass\n')
+  writeFileSync(join(root, 'chronolog.py'), 'import sys\n\n\nclass ChronologError(RuntimeError):\n    pass\n\n\n'
+    + 'def link(source, target):\n    return sys.modules["__main__"].link(source, target)\n')
   const child = spawnSync('python3', ['-I', '-B', '-c', PROBE, root, PIP_LIB, mode], { encoding: 'utf8' })
   assert.equal(child.status, 0, child.stderr)
   return JSON.parse(child.stdout.trim().split('\n').at(-1))
@@ -103,6 +117,13 @@ test('a wheel from the wheelhouse is linked from the image: pip writes only its 
   assert.equal(run.executable, true)
   assert.equal(run.same, true)
   assert.deepEqual(run.record, INSTALLED, 'RECORD names every installed file, linked or written')
+})
+
+test('pip imports what the link needs before it installs: inside pip\'s import guard the wheel is still linked', () => {
+  const run = probe('guarded')
+  assert.deepEqual(run.calls, [['pkg/wheel-files/demo-1.0-py3-none-any.whl', 'mnt/shared/site']], 'one link of the wheel\'s files')
+  assert.deepEqual(run.installed, INSTALLED)
+  assert.deepEqual(run.rewritten, ['demo/tool.sh'])
 })
 
 test('nearest refusals: a refused link, or a wheel from elsewhere, and pip writes every file', () => {

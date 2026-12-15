@@ -58,6 +58,8 @@ BUILD_ENV = {
     'CFLAGS': '-g0', 'SOURCE_DATE_EPOCH': '315532800',
 }
 COMPILER = '/pkg/cc'
+# What this module imports while pip installs, which pip imports before it starts.
+EAGER_IMPORTS = ('chronolog', 'json')
 _skipped = {}
 _wheelhouse = None
 _source_builds = False
@@ -79,6 +81,9 @@ def patch(name, module):
     if name == 'pip':
         # pip computes its cache directory at import; a process may have no HOME.
         os.environ.setdefault('HOME', '/tmp')
+        # pip refuses any import once it starts installing (for its command line, until the
+        # process exits): the link (chronolog, which reads its answers with json) is imported first.
+        module._EAGER_IMPORTS.update(EAGER_IMPORTS)
         defaults = dict(DEFAULTS)
         if source_builds() is None:
             del defaults['PIP_ONLY_BINARY']
