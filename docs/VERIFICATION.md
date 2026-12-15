@@ -4,12 +4,15 @@ For the same admitted inputs and clock, compare the result, state and RAM roots,
 
 ## Start in a clean checkout
 
-Use Node 24, npm and Git. The default command checks the inventory and workflow routes, validates all eight vendored packages, checks the Wasm app and distributable package, explores the models, runs the portable tests and VFS chaos suite, and executes the portable source mutations.
+Use Node 24, npm and Git. The wheelhouse tests need CPython 3.13 and either 3.12 or 3.14, both with `packaging`. For the libffi byte comparison set `WASI_SDK` to the SDK from `nix build --no-link --print-out-paths .#autoport.python.sdk`. The default command checks the inventory and workflow routes, validates all eight vendored packages, checks the Wasm app and distributable package, explores the models, runs the portable tests and VFS chaos suite, and executes the portable source mutations.
 
 ```sh
 npm ci --ignore-scripts
+if [ -f packages/nix-autoport/clang.json ]; then node scripts/fetch-clang-image.mjs; fi
 npm test
 ```
+
+When the release includes a compiler index, the package check requires every file it names. The fetch checks the archive digest and each indexed file. To verify a local build independently, use `node scripts/build-clang-image.mjs --from "$CLANG_TREE" --check` with the result of `nix build --no-link --print-out-paths .#autoport.clang.tree`.
 
 `npm run verify` is the same gate. For a focused rerun use `node scripts/test-strict.mjs tests/native-replay.test.mjs` or pass `--group` and one name from the table. The runner rejects failures, skips, todos and files without a passing test, so a group whose artifacts this machine lacks fails rather than passing on skips.
 

@@ -185,6 +185,7 @@ jobs:
         run: |
           node scripts/test-strict.mjs tests/reproducible-wasi.test.mjs
           node scripts/verify-wasi-builds.mjs first second verified
+      - uses: ./.github/actions/portable-tools
       - name: Exercise the verified builds in the log
         run: |
           npm ci --ignore-scripts

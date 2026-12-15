@@ -27,6 +27,7 @@ jobs:
         run: if [ -f packages/nix-autoport/clang.json ]; then node scripts/fetch-clang-image.mjs; fi
       - run: node scripts/check-wasm-os-package.mjs
       - run: npm run check:wasm-apps
+      - uses: ./.github/actions/portable-tools
       - run: node scripts/test-strict.mjs --group portable
       - name: Re-run engine moves with the pinned Stockfish build the Desktop Chess app ships
         env:
@@ -36,9 +37,6 @@ jobs:
           node scripts/test-strict.mjs --group chess-engine
       - name: Compile, link and run C and C++ in the OS with the image's Clang (packages/nix-autoport/clang.json)
         run: node scripts/test-strict.mjs --group clang
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
       - name: Run the image's CPython through the shell and signed VFS
         run: node scripts/test-strict.mjs --group python
 
