@@ -58,7 +58,7 @@ test('with everything a build needs, pip builds sdists with the OS\'s compiler, 
   assert.equal(ready.reason, null)
   assert.deepEqual(ready.env, {
     PIP_ONLY_BINARY: null, PIP_PREFER_BINARY: '1', CC: 'cc', CXX: 'c++', LDSHARED: 'cc -shared', LDCXXSHARED: 'c++ -shared',
-    AR: 'ar', CFLAGS: '-g0', SOURCE_DATE_EPOCH: '315532800',
+    AR: 'ar', CFLAGS: '-g0 -fPIC', SOURCE_DATE_EPOCH: '315532800',
   })
   const own = probe('', { CC: 'clang', CFLAGS: '-O1', PIP_ONLY_BINARY: ':all:' })
   assert.deepEqual([own.env.CC, own.env.CFLAGS, own.env.LDSHARED, own.env.PIP_ONLY_BINARY], ['clang', '-O1', 'cc -shared', ':all:'])
