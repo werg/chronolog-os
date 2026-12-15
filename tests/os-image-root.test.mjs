@@ -3,7 +3,7 @@
 // packages (Chronolog's `putWasiImage`), the shell, the OS descriptor and the job builds, and the
 // descriptors name the image instead of pinning its packages. A host keeps one copy; a device
 // without the image creates an OS from the root alone, uploads none of it, and a run fetches only
-// the command's nodes.
+// package manifests and the command's content.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
@@ -103,7 +103,8 @@ test('a device without the image creates an OS from the root alone, uploading no
     pages.push({ ...page, seen })
   }
 
-  // A run of /pkg/hello fetches the image node, the shell and hello: no other package
+  // The runtime batches package manifests in one read. Only the shell and
+  // hello may bring in their content. No other package tree is traversed.
   const { app, seen } = pages[0]
   seen.got.length = 0
   seen.gotBytes = 0
@@ -112,9 +113,17 @@ test('a device without the image creates an OS from the root alone, uploading no
   assert.equal(hello.result.stdout, 'Hello, world!\n')
   const packages = await readWasiImage(hostCas, root.image)
   const helloNodes = await hostCas.reachable([hashOf(packages.hello)])
-  const allowed = new Set([hashOf(root.image), hashOf(root.descriptor), ...await hostCas.reachable([hashOf(root.shell)]), ...helloNodes])
+  const manifests = new Set(Object.values(packages).map(hashOf))
+  for (const hash of manifests) {
+    // The unpacked wheel index is a flat tree of file references. Count
+    // it separately so it cannot hide growth in unrelated packages.
+    const wheelIndex = hash === hashOf(packages['wheel-files'])
+    const node = await hostCas.get(hash, 'public')
+    assert.ok(node.links.length > 0 && node.bytes.length <= (wheelIndex ? 1_250_000 : 65_536), 'only bounded linked manifests may be prefetched')
+  }
+  const allowed = new Set([...manifests, hashOf(root.image), hashOf(root.descriptor), ...await hostCas.reachable([hashOf(root.shell)]), ...helloNodes])
   const fetched = new Set(seen.got.filter(hash => imageNodes.has(hash)))
-  assert.deepEqual([...fetched].filter(hash => !allowed.has(hash)), [], 'no node of another package')
+  assert.deepEqual([...fetched].filter(hash => !allowed.has(hash)), [], 'no content below another package manifest')
   for (const hash of helloNodes) assert.ok(fetched.has(hash), `hello's node ${hash} was fetched`)
   t.diagnostic(`/pkg/hello fetched ${fetched.size} image nodes, ${seen.gotBytes} bytes`)
 

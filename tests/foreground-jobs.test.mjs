@@ -3,6 +3,7 @@
 // terminal. nano edits and saves a file, sqlite3 keeps its state across inputs and forks while it
 // waits, and the line discipline's Ctrl-C discards a typed line.
 import test from 'node:test'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,8 +14,16 @@ import { buildJobProgram, isTerminalProgram } from '../scripts/build-job-program
 import { openJobOs as openOs, plain, TTY } from './job-helpers.mjs'
 
 const binary = (attr, name) => new Uint8Array(readFileSync(join(PREINSTALLED_DIR, 'artifacts', attr, 'bin', name)))
-const programs = {}
-const program = async (attr, name) => (programs[name] ??= await buildJobProgram(binary(attr, name)))
+// Exercise the actual shipped jobs. The independent job rebuild checks the
+// compiler, which otherwise takes minutes for SQLite in each mutation copy.
+const program = (attr, name) => {
+  const { file, source } = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'jobs.json'), 'utf8')).programs[name]
+  assert.equal(createHash('sha256').update(binary(attr, name)).digest('hex'), source)
+  const manifest = JSON.parse(readFileSync(join(PREINSTALLED_DIR, file.replace(/\.wasm$/u, '.json')), 'utf8'))
+  const bytes = new Uint8Array(readFileSync(join(PREINSTALLED_DIR, file)))
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), manifest.moduleHash)
+  return { ...manifest, bytes }
+}
 // Each job descriptor pins `packages`, the image's /pkg mounts.
 const openJobOs = (t, jobPrograms, packages = async () => ({})) => openOs(t, async cas => {
   const jobs = {}
@@ -36,7 +45,7 @@ test('terminal programs are found by their terminal imports', () => {
 })
 
 test('nano runs as a foreground job: it edits, saves and exits, and a new replica sees the file and the exit', { timeout: 240_000 }, async t => {
-  const g = await openJobOs(t, { nano: await program('nano', 'nano') })
+  const g = await openJobOs(t, { nano: program('nano', 'nano') })
   const started = await g.exec(['nano', 'note.txt'], 'nano-1')
   assert.equal(started.status, 'waiting')
   assert.equal(started.waitReason, 'stdin')
@@ -74,7 +83,7 @@ test('nano runs as a foreground job: it edits, saves and exits, and a new replic
 })
 
 test('exec refuses a program with no job build, a fact that does not apply the spawn, a bad terminal and a forbidden write', { timeout: 120_000 }, async t => {
-  const g = await openJobOs(t, { nano: await program('nano', 'nano') })
+  const g = await openJobOs(t, { nano: program('nano', 'nano') })
   const before = await g.app.query('os/dev', null)
   await assert.rejects(g.exec(['ls'], 'ls-1'), /OS_EXEC_REFUSED:os:not_a_terminal_program/u, 'a program without a job build is refused')
   await assert.rejects(g.exec(['nano'], 'bad', { tty: { cols: 0, rows: 24 } }), /OS_EXEC_REFUSED:os:invalid_tty/u)
@@ -106,7 +115,7 @@ test('exec refuses a program with no job build, a fact that does not apply the s
 
 test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C discards a typed line', { timeout: 240_000 }, async t => {
   // The job's descriptor mounts the image's hello; tree is installed afterwards, and exec mounts it.
-  const g = await openJobOs(t, { sqlite3: await program('sqlite', 'sqlite3') }, async cas => ({ hello: (await preinstalledPackages(cas)).hello }))
+  const g = await openJobOs(t, { sqlite3: program('sqlite', 'sqlite3') }, async cas => ({ hello: (await preinstalledPackages(cas)).hello }))
   const tree = (await preinstalledPackages(g.app.cas)).tree
   const installed = await (await g.app.submit({ domain: 'os', attest: true, updates: [{ topic: 'os/dev', command: 'installPackage', input: { name: 'tree', ref: tree } }] })).materialized()
   assert.equal(installed.outcome, 'accepted', installed.rejectionCode)
