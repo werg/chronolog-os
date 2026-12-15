@@ -19,7 +19,8 @@
 // libraries (artifacts/python-libs/<name>/lib) come from the wheels python-libs.json pins, from
 // CHRONOLOG_WHEEL_CACHE when set. The wheelhouse (artifacts/python-wheels/, mounted at /pkg/wheels)
 // holds the image's wasm32-wasi builds and their pure dependencies as wheel files, which pip
-// installs offline and before asking PyPI (chronolog_pip). Bytecode is compiled by the builder's python3.13 (named in the
+// installs offline and before asking PyPI (chronolog_pip). The interpreter and every extension
+// module must be within Chronolog's compile budget (PYTHON_IMAGE_TOO_COMPLEX otherwise). Bytecode is compiled by the builder's python3.13 (named in the
 // index), with hash-based .pyc files, so a rebuild gives the same bytes.
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -28,6 +29,8 @@ import { parseArgs } from 'node:util'
 import { CPYTHON_WASI, cpythonLib, cpythonWasm, exportNamedFunction, librariesPth, PYTHON_DRIVERS, PYTHON_LIBRARIES_PTH, stripCustomSections } from '../packages/wasm-os/src/cpython.mjs'
 import { PYTHON_IMAGE_LIBS } from '../packages/wasm-os/src/jobs.mjs'
 import { PYTHON_IMAGE_FORMAT } from '../packages/wasm-os/src/preinstalled.mjs'
+import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
+import { assertCompileBudget } from './build-job-programs.mjs'
 import { pythonLibraryFiles, pythonPackages } from '../packages/wasm-os/src/python-libs.mjs'
 
 const root = resolve(import.meta.dirname, '../packages/nix-autoport')
@@ -127,10 +130,28 @@ export function readWheelhouse(dir) {
   return { source: { format: pins.format, platform: pins.platform, sha256: sha256(files['wheelhouse.json']) }, files }
 }
 
+/**
+ * Refuse an image whose interpreter or any extension module (in the slot or in a wheel) has a
+ * function over Chronolog's compile budget: every run that loads it would be refused
+ * (`wasi:module_too_complex`), so the build fails first and names the file.
+ */
+export function auditCompileBudget(slot, house) {
+  for (const [path, bytes] of Object.entries(slot.files)) {
+    if (path.endsWith('.wasm') || path.endsWith('.so')) assertCompileBudget(bytes, 'PYTHON_IMAGE_TOO_COMPLEX', path)
+  }
+  for (const [file, bytes] of Object.entries(house?.files ?? {})) {
+    if (!file.endsWith('.whl')) continue
+    for (const [path, data] of Object.entries(extractZipEntries(bytes))) {
+      if (path.endsWith('.so')) assertCompileBudget(data, 'PYTHON_IMAGE_TOO_COMPLEX', `${file}/${path}`)
+    }
+  }
+}
+
 export async function buildPythonImage({ from = null, archive = null, libraryNames = PYTHON_IMAGE_LIBS, wheelhouse = null } = {}) {
   const slot = from ? imageSlot(from) : releaseSlot(archive)
   wheelhouse ??= from && existsSync(join(from, 'wheels')) ? join(from, 'wheels') : null
   const house = wheelhouse ? readWheelhouse(wheelhouse) : null
+  auditCompileBudget(slot, house)
   const libs = await libraries(libraryNames)
   // site puts every library on the path, so each import and pip see it, from one place.
   slot.files['lib/' + PYTHON_LIBRARIES_PTH] = librariesPth(libraryNames)
