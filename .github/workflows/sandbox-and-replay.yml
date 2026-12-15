@@ -142,6 +142,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: node scripts/fetch-clang-image.mjs
       - name: Build the Wasm reactor and the Cranelift native addon
         run: |
           rustup target add wasm32-unknown-unknown

@@ -243,17 +243,17 @@ export async function osGroup({ rounds }) {
   // a TUI process spawned with its first quantum; then keystrokes into the first window while
   // all of them stay open (every process lives in the one `procs` topic state)
   {
-    const tuiProg = procTree.readInteractiveAppProgram('tui-repl')
+    const tuiProg = procTree.readInteractiveAppProgram('pi')
     const { descriptorRef: desc } = await procTree.bindProcTree(app, {
-      programs: [{ name: 'tui', compiledProgram: tuiProg, maxMemoryBytes: 4 << 20, maxFuel: 5_000_000 }],
+      programs: [{ name: 'pi', compiledProgram: tuiProg, maxMemoryBytes: tuiProg.maxMemoryBytes, maxFuel: 30_000_000 }],
     })
     const spawn = pid => procTree.spawnProc(app, {
-      pid, descriptorRef: desc, tty: { cols: 80, rows: 24, raw: true },
-      halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 500_000 },
+      pid, descriptorRef: desc, argv: ['pi', '/mnt/shared'], tty: { cols: 80, rows: 24, raw: true },
+      halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 30_000_000, quantumFuel: 20_000_000 },
       permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
     })
     const first = await bounded(spawn('win-0'), 'spawnProc')
-    assert.match(first.stdout, /Chronolog Interactive TUI \(80x24\)/u)
+    assert.match(first.stdout, /80x24/u)
     const opens = []
     await begin('window-open')
     for (let r = 1; r <= rounds; r++) {
@@ -261,16 +261,17 @@ export async function osGroup({ rounds }) {
       const p = await bounded(spawn('win-' + r), 'spawnProc')
       opens.push(performance.now() - t)
       assert.equal(p.status, 'waiting')
-      assert.match(p.stdout, /Chronolog Interactive TUI \(80x24\)/u)
+      assert.match(p.stdout, /80x24/u)
     }
     results['window-open'] = { wallMs: round2(median(opens)), samples: opens.length, counters: perRound(await counters(), rounds) }
     const keys = []
     await begin('window-keystroke')
     for (let r = 0; r < rounds; r++) {
       const t = performance.now()
-      const k = await bounded(procTree.deliverToProc(app, { pid: 'win-0', kind: 'stdin', data: 'calc 6 * 7\n', step: true }), 'deliverToProc')
+      const k = await bounded(procTree.deliverToProc(app, { pid: 'win-0', kind: 'stdin', data: '/model alpha\r', step: true }), 'deliverToProc')
       keys.push(performance.now() - t)
-      assert.match(k.stdoutDelta, /= 42/u)
+      assert.equal(k.status, 'waiting')
+      assert.match(k.stdoutDelta.replace(/\x1b\[[?\d;]*[A-Za-z]/gu, ''), /Switched model to alpha/u)
     }
     const procs = await app.query('procs', null)
     results['window-keystroke'] = {
