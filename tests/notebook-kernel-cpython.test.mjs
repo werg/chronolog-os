@@ -6,9 +6,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
-import { CPYTHON_WASI } from '../packages/wasm-os/src/cpython.mjs'
 import { KERNEL_ARGS, encodeKernelRequest, kernelReply, parseKernelFrames } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { imagePythonPackages, pythonImageMissing } from './job-helpers.mjs'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
+
+/** The CPython release the committed image was built from (its python.json). */
+const imagePythonVersion = () => JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version
 
 const cells = [
   ['setup', 'import csv, io, random\nrows = list(csv.DictReader(io.StringIO("city,temp\\nOslo,4\\nRome,19\\n")))\nlen(rows)'],
@@ -53,7 +58,7 @@ test('the kernel driver runs cells on the image\'s CPython and answers with nbfo
   const output = await runKernel(cas, python, stdin)
   assert.equal(output.exitCode, 0, JSON.stringify(output).slice(-2000))
   const frames = parseKernelFrames(output.stdout)
-  assert.deepEqual(frames[0], { type: 'ready', implementation: 'python', python: CPYTHON_WASI.version, execution_count: 0 },
+  assert.deepEqual(frames[0], { type: 'ready', implementation: 'python', python: imagePythonVersion(), execution_count: 0 },
     'without IPython mounted, the standard library runs the cells')
   // Each reply, read as the Desktop reads a kernel that waits for its next line.
   const reply = i => kernelReply({ status: 'waiting', waitReason: 'stdin', stdoutDelta: output.stdout }, 'r' + i)

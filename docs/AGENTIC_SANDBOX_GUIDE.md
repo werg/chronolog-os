@@ -215,7 +215,7 @@ npm run chronolog -- env init --preset python
 npm run chronolog -- env lock --precompile
 ```
 
-In a fresh directory, this locks the OS image's CPython 3.13.17
+In a fresh directory, this locks the OS image's CPython 3.13.18
 (`"python3": "image:python3"`, the same `/pkg/python3` every OS runs) and 21
 pinned library distributions, including pytest, PyYAML, Jinja2, SymPy and
 IPython. The loader verifies each digest before unpacking. It selects pure

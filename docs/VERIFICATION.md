@@ -36,8 +36,6 @@ Use an empty directory outside the checkout. The preparation script verifies the
 export CORE_PYTHON_DIR="$(mktemp -d)"
 node packages/core/python.mjs "$CORE_PYTHON_DIR"
 export CHRONOLOG_WHEEL_CACHE="$CORE_PYTHON_DIR"
-# The image's source, for the test that rebuilds the image reproducibly (python-jobs).
-export CPYTHON_WASI_ZIP=/path/to/python-3.13.17-wasi_sdk-24.zip
 node scripts/test-strict.mjs --group python
 node scripts/test-strict.mjs --group core-python
 ```

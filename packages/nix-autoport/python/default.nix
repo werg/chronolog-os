@@ -86,6 +86,21 @@ let
     numpy = mkImage { name = "numpy"; exts = [ exts.numpy ]; };
     dynamic = mkImage { name = "dynamic"; exts = [ ]; dynamic = true; };
   };
+  # Where an image comes from, recorded in its python-image.json and the OS's python.json: CPython
+  # built from its pinned source with our patches, and the builds it links, by store path.
+  provenance = native.writeText "chronolog-python-provenance.json" (builtins.toJSON {
+    kind = "cpython-source-build";
+    cpython = {
+      version = cpython.version;
+      source = { urls = cpython.src.urls; hash = cpython.src.outputHash; };
+      patches = map baseNameOf cpython.patches;
+      build = "${cpython}";
+    };
+    sdk = { version = sdk.version; build = "${sdk}"; };
+    libffi = "${libffi.library}";
+    posix = "${tools.posix}";
+    zlib = "${tools.zlib}";
+  });
   mkImage = { name, exts, entry ? null, ldflags ? [ ], optimize ? false, dynamic ? false }:
     native.runCommand "chronolog-python-image-${name}" {
       nativeBuildInputs = [ buildPython native.nodejs_24 ] ++ lib.optional optimize native.binaryen;
@@ -95,7 +110,7 @@ let
         --name ${lib.escapeShellArg name} ${lib.concatMapStringsSep " " (e: "--ext ${e}") exts} \
         ${lib.optionalString (entry != null) "--entry ${entry}"} \
         ${lib.concatMapStringsSep " " (f: "--ldflag ${lib.escapeShellArg f}") ldflags} \
-        ${lib.optionalString optimize "--optimize"} ${lib.optionalString dynamic "--dynamic"}
+        ${lib.optionalString optimize "--optimize"} ${lib.optionalString dynamic "--dynamic"} --provenance ${provenance}
     '';
 in {
   inherit sdk cpython buildPython mkImage wheelhouse;

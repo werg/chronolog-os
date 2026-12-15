@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // The image's Python slot: an interpreter image (DX12's `mkImage` layout) fills it as it is, with
-// the Chronolog modules added and libc `raise` exported for Ctrl-C; the index mounts one
-// interpreter as python3, python and py, and each library at /pkg/<name>/lib. The committed image,
+// the Chronolog modules added and libc `raise` exported for Ctrl-C, and the index records the
+// CPython source build it came from and its linking (an image that names no source is refused);
+// the index mounts one interpreter as python3, python and py, and each library at /pkg/<name>/lib.
+// A dynamic interpreter is mounted in every OS, a static one with exception handling only in an
+// OS with the wasm-eh-v1 profile. The committed image,
 // once built, matches its index and appears among the preinstalled packages with its jobs.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -37,7 +40,14 @@ async function interpreter({ names = false, exported = false } = {}) {
   }
 }
 
-function imageDir(t, wasm, { exceptions = null } = {}) {
+/** What default.nix's mkImage writes as the image's `source`. */
+const PROVENANCE = Object.freeze({ kind: 'cpython-source-build',
+  cpython: { version: '3.13.18', source: { urls: ['https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz'], hash: 'sha256-AAAA' },
+    patches: ['cpython-processes.patch', 'cpython-ctypes.patch'], build: '/nix/store/aaaa-chronolog-cpython-wasi-3.13.18' },
+  sdk: { version: '34.0', build: '/nix/store/bbbb-wasi-sdk-34.0' }, libffi: '/nix/store/cccc-chronolog-libffi-wasi-0.1.0',
+  posix: '/nix/store/dddd-chronolog-posix-wasi-sdk-0.1.0', zlib: '/nix/store/eeee-chronolog-zlib-wasi-1.3.2' })
+
+function imageDir(t, wasm, { exceptions = null, linking = { mode: 'static' }, source = PROVENANCE } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'python-image-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   mkdirSync(join(dir, 'bin'))
@@ -46,7 +56,8 @@ function imageDir(t, wasm, { exceptions = null } = {}) {
   writeFileSync(join(dir, 'lib/python3.13/os.py'), 'sep = "/"\n')
   writeFileSync(join(dir, 'lib/python3.13/site-packages/numpy/__init__.py'), '__version__ = "2.3.0"\n')
   writeFileSync(join(dir, 'python-image.json'), JSON.stringify({ format: 'chronolog-python-image/v1', name: 'numpy', python: '3.13',
-    prefix: '/pkg/python3', exceptions, wasm: { sha256: sha256(wasm) }, packages: [{ pname: 'numpy', version: '2.3.0' }] }))
+    prefix: '/pkg/python3', exceptions, linking, ...(source !== null && { source }), wasm: { sha256: sha256(wasm) },
+    packages: [{ pname: 'numpy', version: '2.3.0' }] }))
   return dir
 }
 
@@ -55,7 +66,10 @@ const reader = files => async path => files.has(path) ? new Uint8Array(Buffer.fr
 test('an interpreter image fills the slot as it is, with the Chronolog modules added and raise exported', async t => {
   const { index, files } = await buildPythonImage({ from: imageDir(t, await interpreter({ names: true })), libraryNames: [] })
   assert.equal(index.format, PYTHON_IMAGE_FORMAT)
-  assert.deepEqual(index.python.source, { kind: 'python-image', name: 'numpy', wasmSha256: index.python.source.wasmSha256, packages: ['numpy@2.3.0'] })
+  assert.deepEqual(index.python.source, { ...PROVENANCE, image: 'numpy', wasmSha256: index.python.source.wasmSha256, packages: ['numpy@2.3.0'] },
+    'the index names the CPython source build the image came from')
+  assert.equal(index.python.version, '3.13.18', 'the version is the CPython release built')
+  assert.equal(index.python.linking, 'static')
   assert.deepEqual(Object.keys(index.python.files), ['bin/python3.wasm', 'lib/python3.13/chronolog.py', 'lib/python3.13/chronolog_ipython.py',
     'lib/python3.13/chronolog_kernel.py', 'lib/python3.13/chronolog_pip.py', 'lib/python3.13/mmap.py', 'lib/python3.13/os.py',
     'lib/python3.13/site-packages/chronolog-image.pth', 'lib/python3.13/site-packages/numpy/__init__.py', 'lib/python3.13/sitecustomize.py'])
@@ -71,6 +85,12 @@ test('an interpreter image fills the slot as it is, with the Chronolog modules a
   assert.ok((await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [] })).files.has('python3/bin/python3.wasm'))
   await assert.rejects(buildPythonImage({ from: imageDir(t, await interpreter()), libraryNames: [] }), /PYTHON_IMAGE_NO_RAISE/u,
     'an interpreter Ctrl-C cannot reach is refused')
+  // An image that does not say which CPython source it was built from is refused.
+  await assert.rejects(buildPythonImage({ from: imageDir(t, await interpreter({ exported: true }), { source: null }), libraryNames: [] }),
+    /PYTHON_IMAGE_NO_PROVENANCE/u, 'an image with no source build is refused')
+  await assert.rejects(buildPythonImage({ from: imageDir(t, await interpreter({ exported: true }),
+    { source: { ...PROVENANCE, cpython: { ...PROVENANCE.cpython, version: '3.12.9' } } }), libraryNames: [] }),
+  /PYTHON_IMAGE_NO_PROVENANCE/u, 'a source build of another CPython is refused')
 })
 
 test('the index mounts one interpreter as python3, python and py and each library at its name', async t => {
@@ -128,11 +148,6 @@ test('the index mounts one interpreter as python3, python and py and each librar
   assert.throws(() => readWheelhouse(dir), /PYTHON_IMAGE_WHEELHOUSE_EXTRA:stray\.txt/u, 'nothing unpinned is copied')
   assert.deepEqual(await pythonImagePackages(newCas(), { index, readFile: reader(files) }), map, 'the same index gives the same packages')
 
-  // An interpreter that needs the exception profile is left out of an OS without it.
-  const eh = { ...index, python: { ...index.python, exceptions: 'wasm-eh-v1' } }
-  assert.deepEqual(Object.keys(await pythonImagePackages(newCas(), { index: eh, readFile: reader(files) })), ['demo'],
-    'an interpreter that needs the exception profile is left out of an OS without it')
-  assert.equal((await pythonImagePackages(newCas(), { index: eh, readFile: reader(files), exceptions: 'wasm-eh-v1' })).python3, map.python3)
   await assert.rejects(pythonImagePackages(newCas(), { index: { ...index, format: 'other' }, readFile: reader(files) }), /PYTHON_IMAGE_INDEX_INVALID/u)
   files.delete('python3/lib/python3.13/os.py')
   await assert.rejects(pythonImagePackages(newCas(), { index, readFile: reader(files) }), /PYTHON_IMAGE_FILE_MISSING:python3\/lib\/python3\.13\/os\.py/u)
@@ -161,6 +176,23 @@ function zip(entries) {
   end.writeUInt32LE(size, 12); end.writeUInt32LE(offset, 16)
   return new Uint8Array(Buffer.concat([...local, ...central, end]))
 }
+
+test('a dynamic interpreter is mounted in every OS; a static one with exception handling only where wasm-eh-v1 is', async t => {
+  const wasm = await interpreter({ exported: true })
+  const mounted = async (linking, exceptions) => {
+    const { index, files } = await buildPythonImage({ from: imageDir(t, wasm, { exceptions: 'wasm-eh-v1', linking: { mode: linking } }), libraryNames: [] })
+    assert.equal(index.python.linking, linking)
+    assert.equal(index.python.exceptions, 'wasm-eh-v1')
+    const map = await pythonImagePackages(newCas(), { index, readFile: reader(files), exceptions })
+    return PYTHON_COMMANDS.filter(name => map[name] !== undefined)
+  }
+  // Chronolog lowers the exceptions of a dynamic main program (and of the side modules it loads).
+  assert.deepEqual(await mounted('dynamic', undefined), PYTHON_COMMANDS, 'a dynamic interpreter runs in the base OS')
+  assert.deepEqual(await mounted('dynamic', 'wasm-eh-v1'), PYTHON_COMMANDS)
+  // Nearest other image: statically linked with exception handling, which needs the profile.
+  assert.deepEqual(await mounted('static', undefined), [], 'a static interpreter with exception handling is left out of the base OS')
+  assert.deepEqual(await mounted('static', 'wasm-eh-v1'), PYTHON_COMMANDS)
+})
 
 test('the wheelhouse is also mounted unpacked, for pip to link: each wheel whole but its RECORD, or not at all', async () => {
   const source = 'def hello():\n    return "hello"\n'.repeat(40)
@@ -194,7 +226,7 @@ test('the wheelhouse is also mounted unpacked, for pip to link: each wheel whole
 
 const committed = join(PREINSTALLED_DIR, 'python.json')
 test('the committed Python image matches its index, and the OS preinstalls it with its jobs', {
-  timeout: 300_000, skip: !existsSync(committed) && 'build it: node scripts/build-python-image.mjs (CPYTHON_WASI_ZIP)',
+  timeout: 300_000, skip: !existsSync(committed) && 'build it: node scripts/build-python-image.mjs --from <.#autoport.python.image.dynamic>',
 }, async () => {
   const index = JSON.parse(readFileSync(committed, 'utf8'))
   for (const { dir, files } of [index.python, ...index.libraries]) {

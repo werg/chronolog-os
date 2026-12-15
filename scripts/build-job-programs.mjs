@@ -5,8 +5,10 @@
 //   node scripts/build-job-programs.mjs [--check]
 // A terminal program is one that asks for its terminal: it imports `wasi_ext.tty_get` or
 // `tty_set` (nano, sqlite3, mpg123, ...). Interpreters whose prompt reads lines are added by name
-// (TERMINAL_INTERPRETERS). Programs built with `wasm-eh-v1` (less, lua, gawk, ed) are left out:
-// proc-tree refuses exception-handling modules. Each job program is the command's own binary
+// (TERMINAL_INTERPRETERS). Programs built with `wasm-eh-v1` (less, lua, gawk, ed) are left out for
+// now. CPython's job program is built from the interpreter the image ships, which is a dynamic
+// main with exception handling: compileWasmContinuation lowers its exceptions, and a job builds the
+// side modules it loads (wheels' extension modules) the same way. Each job program is the command's own binary
 // with Asyncify polls where it waits for input and after each quantum's fuel (`polls: 'io+fuel'`), so a
 // runaway job runs in slices and Ctrl-C ends it at the next one. CPython's interpreter loop reaches
 // its input reads through function pointers, so nearly all of it is instrumented (7 MiB -> 24 MiB
@@ -149,8 +151,6 @@ export function pythonJobs(file, source) {
 function pythonInterpreter() {
   const shipped = join(root, 'artifacts', 'python3', 'bin', 'python3.wasm')
   if (!existsSync(shipped)) throw new Error('JOBS_PYTHON_IMAGE_MISSING: run scripts/build-python-image.mjs first')
-  // A job cannot run an exception-handling module (see above); such an interpreter runs one-shot only.
-  if (JSON.parse(readFileSync(join(root, 'python.json'), 'utf8')).python.exceptions) throw new Error('JOBS_PYTHON_EXCEPTIONS')
   return shipped
 }
 
