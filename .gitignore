@@ -28,3 +28,8 @@ packages/wasi-jet/target/
 docs/data/*.rows.jsonl
 packages/wasi-posix/build/
 !packages/nix-autoport/artifacts/**/*.tgz
+# The OS's packed C/C++ toolchain (over 150 MB): clang.json is committed, its files are fetched
+# (scripts/fetch-clang-image.mjs) or built (scripts/build-clang-image.mjs), never committed.
+packages/nix-autoport/artifacts/clang/
+packages/nix-autoport/artifacts/clang.fetch-*/
+clang-image-*.tar.zst

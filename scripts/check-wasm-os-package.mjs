@@ -2,6 +2,7 @@
 // Check the distributable before release in a consumer outside the monorepo.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -61,6 +62,26 @@ function checkArtifactSources() {
 // The preinstalled image: every converted package's files, the Python image (python.json lists
 // its files under artifacts/), and the job builds jobs.json lists.
 const imageRoot = join(root, 'packages/nix-autoport')
+/**
+ * The package ships the C/C++ toolchain whole or not at all: with clang.json (committed), every
+ * file it lists must be in artifacts/<dir>/ with its sha256 (scripts/fetch-clang-image.mjs puts
+ * them there; they are not committed) and nothing else, so a Desktop built from the package has
+ * the compilers its image digest names.
+ */
+export function checkClangImage(dir = imageRoot) {
+  const indexPath = join(dir, 'clang.json')
+  if (!existsSync(indexPath)) return
+  const index = JSON.parse(readFileSync(indexPath, 'utf8'))
+  const out = join(dir, 'artifacts', index.dir)
+  assert.ok(existsSync(out), `clang.json without its toolchain: run scripts/fetch-clang-image.mjs before packing (${out})`)
+  const present = readdirSync(out, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
+    .map(entry => join(entry.parentPath, entry.name).slice(out.length + 1)).sort()
+  assert.deepEqual(present, Object.keys(index.files).sort(), 'the toolchain in artifacts/ is not the one clang.json lists: fetch it again')
+  for (const [path, digest] of Object.entries(index.files)) {
+    assert.equal(createHash('sha256').update(readFileSync(join(out, path))).digest('hex'), digest, `toolchain file drift: ${path}`)
+  }
+}
+
 function imageFiles() {
   JSON.parse(readFileSync(join(imageRoot, 'python.json'), 'utf8'))
   // The C/C++ toolchain's index once scripts/build-clang-image.mjs has packed it.
@@ -149,5 +170,6 @@ function checkPackages() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   checkArtifactSources()
+  checkClangImage()
   if (!process.argv.includes('--artifacts-only')) checkPackages()
 }

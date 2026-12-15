@@ -24,7 +24,8 @@ import { sideModuleInfo } from '../packages/nix-autoport/python/wheel.mjs'
 import { quickSettlement } from './helpers.mjs'
 import { runPromptJob } from './dlopen-helpers.mjs'
 
-assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')), 'the image has no clang.json: run scripts/build-clang-image.mjs')
+assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'clang', 'bin', 'llvm.wasm')),
+  'the image has no Clang: run scripts/fetch-clang-image.mjs (or build it: scripts/build-clang-image.mjs)')
 
 // Clang needs more than an ordinary command: about 40 MiB of memory for a C++ compile, and
 // 0.4 G (C hello) to 6 G (C++ with iostream) fuel. The image's manifest gives its packages these

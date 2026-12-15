@@ -108,6 +108,19 @@ const cached = (cas, key, load) => {
   return perCas.get(key)
 }
 /**
+ * The image's C/C++ toolchain index (clang.json) when the toolchain is installed beside it, else
+ * null. clang.json is committed, its files are not (scripts/fetch-clang-image.mjs puts them in
+ * artifacts/<dir>/): without them the image has no compilers, and its digest says so. A toolchain
+ * directory that is there but incomplete is an error (clangImagePackages).
+ */
+function installedClangIndex(dir) {
+  const path = resolve(dir, 'clang.json')
+  if (!existsSync(path)) return null
+  const index = JSON.parse(readFileSync(path, 'utf8'))
+  return typeof index?.dir === 'string' && existsSync(resolve(dir, 'artifacts', index.dir)) ? index : null
+}
+
+/**
  * The preinstalled nixpkgs commands (preinstalled.json of `@chronolog/wasm-os-nixpkgs`), the
  * image's Python (python.json) and its C/C++ toolchain (clang.json), stored in `cas`, as
  * `{ command: pkgRef }`. An OS without its image is an error: install the companion package, pass
@@ -121,9 +134,9 @@ export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR }
     const readFile = async path => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
     const commands = await imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions, readFile })
     const pythonPath = resolve(dir, 'python.json')
-    const clangPath = resolve(dir, 'clang.json')
+    const clang = installedClangIndex(dir)
     return {
-      ...existsSync(clangPath) ? await clangImagePackages(cas, { index: JSON.parse(readFileSync(clangPath, 'utf8')), readFile }) : {},
+      ...clang ? await clangImagePackages(cas, { index: clang, readFile }) : {},
       ...existsSync(pythonPath) ? await pythonImagePackages(cas, { index: JSON.parse(readFileSync(pythonPath, 'utf8')), exceptions, readFile }) : {},
       ...commands,
     }
@@ -267,7 +280,7 @@ function imageIndexes() {
   const jobs = read('jobs.json')
   const builds = Object.values(jobs?.programs ?? {}).map(entry => entry?.file).filter(file => typeof file === 'string')
   return {
-    preinstalled: read('preinstalled.json'), python: read('python.json'), clang: read('clang.json'), jobs,
+    preinstalled: read('preinstalled.json'), python: read('python.json'), clang: installedClangIndex(PREINSTALLED_DIR), jobs,
     builds: Object.fromEntries([...new Set(builds)].sort().map(file => [file, read(file.replace(/\.wasm$/u, '.json'))])),
   }
 }

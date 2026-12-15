@@ -29,7 +29,8 @@ import { openJobOs } from './job-helpers.mjs'
 const index = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
 assert.ok(index.python.files['include/python3.13/Python.h'], 'the image\'s Python has no C headers: build it from the dynamic interpreter')
 assert.ok(Object.keys(index.wheelhouse?.files ?? {}).some(path => /^setuptools-.*-py3-none-any\.whl$/u.test(path)), 'the wheelhouse has no setuptools')
-assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')), 'the image has no clang.json: run scripts/build-clang-image.mjs')
+assert.ok(existsSync(join(PREINSTALLED_DIR, 'clang.json')) && existsSync(join(PREINSTALLED_DIR, 'artifacts', 'clang', 'bin', 'llvm.wasm')),
+  'the image has no Clang: run scripts/fetch-clang-image.mjs (or build it: scripts/build-clang-image.mjs)')
 
 const SDIST = new Uint8Array(readFileSync(new URL('./fixtures/python-sdist/mmh3-5.3.2.tar.gz', import.meta.url)))
 assert.equal(createHash('sha256').update(SDIST).digest('hex'), '4a47b083ad7d7ae99a8bf0119ca9d5b8aa8d8b0e43d10e477ab90f7a3b0ea382', 'PyPI\'s mmh3 5.3.2 sdist')

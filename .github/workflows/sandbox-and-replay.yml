@@ -20,6 +20,11 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run chronolog:check
+      # The image's C/C++ toolchain is not committed: fetch the archive clang.json names, checked by
+      # its sha256 and file by file (fails until CLANG_IMAGE_ARCHIVE is pinned). With no clang.json
+      # the image has no toolchain to fetch, and the clang group below fails on its absence.
+      - name: Fetch the image's Clang (scripts/fetch-clang-image.mjs)
+        run: if [ -f packages/nix-autoport/clang.json ]; then node scripts/fetch-clang-image.mjs; fi
       - run: node scripts/check-wasm-os-package.mjs
       - run: npm run check:wasm-apps
       - run: node scripts/test-strict.mjs --group portable

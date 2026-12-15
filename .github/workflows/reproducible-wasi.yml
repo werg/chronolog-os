@@ -40,6 +40,7 @@ on:
       - 'packages/wasm-os/Cargo.*'
       - 'packages/wasm-os/*.nix'
       - 'scripts/build-*.mjs'
+      - 'scripts/fetch-clang-image.mjs'
       - 'scripts/build-cc.py'
       - 'scripts/package_notices.py'
       - 'tests/specialty*.test.mjs'
@@ -121,7 +122,7 @@ jobs:
           python_image=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.image.dynamic)
           wheelhouse=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.wheelhouse)
           node scripts/build-python-image.mjs --from "$python_image" --wheelhouse "$wheelhouse"
-          node scripts/build-clang-image.mjs
+          node scripts/fetch-clang-image.mjs
           node scripts/test-strict.mjs --group python-build
       - name: Prepare pinned Python libraries and interpreter
         run: |
