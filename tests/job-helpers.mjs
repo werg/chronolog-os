@@ -60,17 +60,22 @@ export async function openJobOs(t, jobs) {
   const send = (pid, data, { operationId = `key.${globalThis.crypto.randomUUID()}` } = {}) =>
     submitStep(pid, deliver(pid, data), operationId)
   /**
-   * Run the next slice of a yielded job (os-topic JOB_SLICE_FUEL), fenced to the continuation it
-   * resumes, as the Desktop's process scheduler wakes it. The id names that continuation, so a retry
-   * is the same operation. Returns null when the process has no slice due.
+   * Run the next slice of a yielded job (os-topic JOB_SLICE_FUEL), or wake a job sleeping until a
+   * deadline once it is due, fenced to the continuation it resumes, as the Desktop's process
+   * scheduler (proc-tree runQuantum) does. The id names that continuation, so a retry is the same
+   * operation. Returns null when the process has nothing due: it waits for input or a receipt.
    */
   const step = async pid => {
     const cur = await proc(pid)
     const c = cur?.pendingContinuation
-    if (!c?.stepId || (cur.status !== 'yielded' && cur.status !== 'ready')) return null
+    if (!c?.stepId) return null
+    const sleeping = cur.status === 'waiting' && !cur.httpRequest && Number.isSafeInteger(cur.nextDeadlineMs)
+    if (cur.status !== 'yielded' && cur.status !== 'ready' && !sleeping) return null
+    if (sleeping) await new Promise(resolve => setTimeout(resolve, Math.max(0, cur.nextDeadlineMs - Date.now())))
     const fence = { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId }
-    const operationId = 'wake.' + createHash('sha256').update(JSON.stringify([pid, fence, cur.stateRoot ?? null])).digest('hex')
-    return submitStep(pid, [{ topic: 'procs', command: 'step', input: { command: 'step', arguments: { pid, fence } } }], operationId)
+    const deadline = sleeping ? { deadlineMs: cur.nextDeadlineMs } : {}
+    const operationId = 'wake.' + createHash('sha256').update(JSON.stringify([pid, fence, cur.stateRoot ?? null, deadline])).digest('hex')
+    return submitStep(pid, [{ topic: 'procs', command: 'step', input: { command: 'step', arguments: { pid, fence, ...deadline } } }], operationId)
   }
   /**
    * Run a job's slices until it waits or exits (at most `slices`), as the device that shows it
