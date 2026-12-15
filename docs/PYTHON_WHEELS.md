@@ -37,7 +37,9 @@ The tag is what pip on the guest accepts: wasi-libc's `uname()` gives `wasi`, `0
 
 `autoport.python.image.dynamic` is an ordinary wasm executable that exports everything: all of libpython, libc, libsetjmp, the C++ runtime with exceptions, compiler-rt, zlib and libchronolog-posix, except the libc members libchronolog-posix replaces. A side module can only call what the interpreter contains, so the interpreter contains whole libraries, not only what CPython itself uses. `python3.exports` lists the names. `dlopen`, `dlsym`, `dlclose` and `dlerror` are left undefined and become imports of the host's calls; `-ldl` is not linked, because wasi-libc's `libdl.a` has stubs that would replace them. CPython imports all four (`_ctypes` calls `dlclose`).
 
-The interpreter has an exception tag section, so it runs with the `wasm-eh-v1` profile.
+The interpreter is built from CPython's source release, pinned by hash in `cpython.nix`, with our patches (`patches/`), wasi-sdk, zlib, our libffi port and libchronolog-posix. No upstream binary is used. The image's `python-image.json` records this build as `source`: the CPython version, the source URL and hash, the patches, and the store path of each build it links. `scripts/build-python-image.mjs --from <image>` copies the image to the OS's `/pkg/python3`. It records the same `source`, with the interpreter's digest, in `python.json`, and it refuses an image whose `python-image.json` has no `source`. `python.json` also records the interpreter's `linking` (`dynamic`).
+
+The interpreter has an exception tag section. Chronolog lowers the exception handling of a dynamic main program and of every side module it loads, so the interpreter runs in every OS, with or without the `wasm-eh-v1` profile. A statically linked interpreter with exception handling would be mounted only in an OS with that profile. The terminal's `python`, `ipython` and `pip` jobs use a job program built from the same interpreter (`scripts/build-job-programs.mjs`). A job builds the side modules it loads in the same way.
 
 ## ctypes
 
@@ -130,6 +132,7 @@ Requirements and costs:
 ## Checks
 
 - `tests/python-image.test.mjs` (no Nix, no compiler): side-module audit and refusals, global wheels, the dl calls, the interpreter's exports and imports, wheel names.
+- `tests/python-os-image.test.mjs` (no Nix): the source build recorded in `python.json` and an image without one refused, and a dynamic interpreter mounted in every OS while a static one with exception handling is mounted only with `wasm-eh-v1`.
 - `tests/python-os-image.test.mjs` and `tests/pip-wheel-links.test.mjs` (no Nix): the unpacked wheel tree, and pip linking an image wheel (host Python, a stand-in link) or writing it when the link is refused.
 - `tests/libffi-wasi.test.mjs` (the pinned wasi-sdk, no CPython): the libffi port's C checks, as a process; rebuilt from the sources, they pass and give the committed bytes.
 - `tests/python-wheelhouse.test.mjs` (no Nix; the host's python3.13): the bytecode each wheel gets, its `RECORD` lines, the same bytes on a second build, and refusals of a source that does not compile and of another Python.

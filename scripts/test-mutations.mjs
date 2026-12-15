@@ -547,9 +547,16 @@ const sites = [
     ["  if (!WebAssembly.Module.exports(new WebAssembly.Module(out)).some(e => e.name === 'raise' && e.kind === 'function')) {", '  if (false) {',
       'an interpreter Ctrl-C cannot reach is refused'],
   ]],
-  ['tests/python-os-image.test.mjs', 'the index mounts one interpreter as python3, python and py and each library at its name', 'packages/wasm-os/src/preinstalled.mjs', [
-    ["  if (python.exceptions === 'wasm-eh-v1' && exceptions !== 'wasm-eh-v1') return map", '  if (false) return map',
-      'an interpreter that needs the exception profile is left out of an OS without it'],
+  ['tests/python-os-image.test.mjs', 'a dynamic interpreter is mounted in every OS; a static one with exception handling only where wasm-eh-v1 is', 'packages/wasm-os/src/preinstalled.mjs', [
+    ["  if (index.python.exceptions === 'wasm-eh-v1' && index.python.linking !== 'dynamic' && exceptions !== 'wasm-eh-v1') return map",
+      "  if (index.python.exceptions === 'wasm-eh-v1' && exceptions !== 'wasm-eh-v1') return map", 'a dynamic interpreter runs in the base OS'],
+    ["  if (index.python.exceptions === 'wasm-eh-v1' && index.python.linking !== 'dynamic' && exceptions !== 'wasm-eh-v1') return map",
+      '  if (false) return map', 'a static interpreter with exception handling is left out of the base OS'],
+  ]],
+  ['tests/python-os-image.test.mjs', 'an interpreter image fills the slot as it is, with the Chronolog modules added and raise exported', 'scripts/build-python-image.mjs', [
+    ["  if (built?.kind !== 'cpython-source-build' || ", '  if (false && ', 'an image with no source build is refused'],
+    ["!built.cpython.version.startsWith(manifest.python + '.')", 'false', 'a source build of another CPython is refused'],
+    ["    version: built.cpython.version,", '    version: manifest.python,', 'the version is the CPython release built'],
   ]],
   ['tests/python-device.test.mjs', 'the chronolog module opens the device once per call, writes one request and reads the whole answer', 'packages/wasm-os/src/cpython.mjs', [
     ["        raise ChronologError(reply['error'])", "        return reply['error']",

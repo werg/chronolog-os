@@ -3,18 +3,18 @@
 // The image's Python: /pkg/python3 and the pinned IPython libraries and pip, written to
 // packages/nix-autoport/artifacts/ with their index, python.json (pythonImagePackages reads it).
 //
-//   node scripts/build-python-image.mjs                  the pinned CPython WASI release
-//   node scripts/build-python-image.mjs --from <dir>     an interpreter image (nix-autoport python/image.mjs)
+//   node scripts/build-python-image.mjs --from <dir>     an interpreter image (.#autoport.python.image.dynamic)
 //   ... --wheelhouse <dir>                               DX12's wheelhouse (.#autoport.python.wheelhouse; default <from>/wheels)
 //   ... --check                                          rebuild and compare with the committed files
 //
-// The slot, artifacts/python3/, holds bin/python3.wasm, lib/python3.13/ and LICENSE. The release
-// fills it from CPYTHON_WASI_ZIP (its pinned digest is checked). An image from `mkImage` has the
-// same layout and fills it with no other change: the interpreter, its standard library and
-// site-packages (numpy, ...) are copied as they are. Either way the Chronolog modules
-// (chronolog, chronolog_ipython, chronolog_kernel, chronolog_pip, sitecustomize and mmap; and
-// zlib for the release, which leaves it out) are added to lib/python3.13, a .pth in its
-// site-packages lists the library mounts, libc
+// The slot, artifacts/python3/, holds bin/python3.wasm, lib/python3.13/, include/python3.13/ and
+// LICENSE, copied from an interpreter image (nix-autoport python/default.nix `mkImage`): CPython
+// built from its pinned source with our patches. The image's python-image.json names that source
+// and the builds it links (`source`), and the index records it, with the interpreter's linking
+// (`dynamic`: wheels' extension modules load into it, and it calls dlopen for ctypes). An image
+// that names no source is refused. The Chronolog modules (chronolog, chronolog_ipython,
+// chronolog_kernel, chronolog_pip, sitecustomize and mmap) are added to lib/python3.13, a .pth in
+// its site-packages lists the library mounts, libc
 // `raise` is exported (a job delivers Ctrl-C through it) and custom sections are stripped. The
 // libraries (artifacts/python-libs/<name>/lib) come from the wheels python-libs.json pins, from
 // CHRONOLOG_WHEEL_CACHE when set. The wheelhouse (artifacts/python-wheels/, mounted at /pkg/wheels)
@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { CPYTHON_WASI, cpythonLib, cpythonWasm, exportNamedFunction, librariesPth, PYTHON_DRIVERS, PYTHON_LIBRARIES_PTH, stripCustomSections } from '../packages/wasm-os/src/cpython.mjs'
+import { exportNamedFunction, librariesPth, PYTHON_DRIVERS, PYTHON_LIBRARIES_PTH, stripCustomSections } from '../packages/wasm-os/src/cpython.mjs'
 import { PYTHON_IMAGE_LIBS } from '../packages/wasm-os/src/jobs.mjs'
 import { PYTHON_IMAGE_FORMAT } from '../packages/wasm-os/src/preinstalled.mjs'
 import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
@@ -62,20 +62,14 @@ function shippedWasm(wasm) {
   return out
 }
 
-/** The slot from the pinned CPython WASI release. */
-export function releaseSlot(archive) {
-  const { lib, compiler, license } = cpythonLib(archive, { precompile: true })
-  return {
-    version: CPYTHON_WASI.version, exceptions: null,
-    source: { kind: 'cpython-wasi-release', version: CPYTHON_WASI.version, url: CPYTHON_WASI.url, sha256: CPYTHON_WASI.sha256, compiler },
-    files: { 'bin/python3.wasm': cpythonWasm(archive), LICENSE: license, ...under('lib/', lib) },
-  }
-}
-
 /** The slot from an interpreter image directory (bin/python3.wasm, lib/python3.13/, python-image.json, and include/python3.13/ when it has one). */
 export function imageSlot(dir) {
   const manifest = JSON.parse(readFileSync(join(dir, 'python-image.json'), 'utf8'))
   if (manifest.format !== INTERPRETER_IMAGE_FORMAT || manifest.prefix !== '/pkg/python3') throw new Error('PYTHON_IMAGE_MANIFEST_INVALID')
+  const built = manifest.source
+  if (built?.kind !== 'cpython-source-build' || typeof built.cpython?.version !== 'string' || !built.cpython.version.startsWith(manifest.python + '.')) {
+    throw new Error('PYTHON_IMAGE_NO_PROVENANCE: python-image.json names no CPython source build; build the image with .#autoport.python.image.<name>')
+  }
   const files = { 'bin/python3.wasm': shippedWasm(readFileSync(join(dir, 'bin/python3.wasm'))) }
   for (const path of walk(join(dir, 'lib'))) files[relative(dir, path)] = readFileSync(path)
   // The dynamic image's C headers, for extension builds in the OS (/pkg/python3/include).
@@ -83,8 +77,8 @@ export function imageSlot(dir) {
   if (existsSync(join(dir, 'LICENSE'))) files.LICENSE = readFileSync(join(dir, 'LICENSE'))
   Object.assign(files, under('lib/', PYTHON_DRIVERS))
   return {
-    version: manifest.python, exceptions: manifest.exceptions ?? null,
-    source: { kind: 'python-image', name: manifest.name, wasmSha256: manifest.wasm?.sha256 ?? null,
+    version: built.cpython.version, exceptions: manifest.exceptions ?? null, linking: manifest.linking?.mode ?? 'static',
+    source: { ...built, image: manifest.name, wasmSha256: manifest.wasm?.sha256 ?? null,
       packages: (manifest.packages ?? []).map(p => `${p.pname}@${p.version}`) },
     files,
   }
@@ -147,9 +141,9 @@ export function auditCompileBudget(slot, house) {
   }
 }
 
-export async function buildPythonImage({ from = null, archive = null, libraryNames = PYTHON_IMAGE_LIBS, wheelhouse = null } = {}) {
-  const slot = from ? imageSlot(from) : releaseSlot(archive)
-  wheelhouse ??= from && existsSync(join(from, 'wheels')) ? join(from, 'wheels') : null
+export async function buildPythonImage({ from, libraryNames = PYTHON_IMAGE_LIBS, wheelhouse = null } = {}) {
+  const slot = imageSlot(from)
+  wheelhouse ??= existsSync(join(from, 'wheels')) ? join(from, 'wheels') : null
   const house = wheelhouse ? readWheelhouse(wheelhouse) : null
   auditCompileBudget(slot, house)
   const libs = await libraries(libraryNames)
@@ -162,7 +156,8 @@ export async function buildPythonImage({ from = null, archive = null, libraryNam
   }))
   const index = {
     format: PYTHON_IMAGE_FORMAT,
-    python: { dir: PYTHON_DIR, version: slot.version, exceptions: slot.exceptions, source: slot.source, files: listed(PYTHON_DIR, slot.files) },
+    python: { dir: PYTHON_DIR, version: slot.version, exceptions: slot.exceptions, linking: slot.linking, source: slot.source,
+      files: listed(PYTHON_DIR, slot.files) },
     libraries: libs.map(lib => {
       const dir = `${LIBRARIES_DIR}/${lib.name}`
       return { name: lib.name, version: lib.version, dir, wheel: lib.wheel, compiler: lib.compiler, files: listed(dir, lib.files) }
@@ -174,16 +169,12 @@ export async function buildPythonImage({ from = null, archive = null, libraryNam
 
 async function main() {
   const { values } = parseArgs({ options: { from: { type: 'string' }, wheelhouse: { type: 'string' }, check: { type: 'boolean', default: false } } })
-  let archive = null
-  if (!values.from) {
-    if (!process.env.CPYTHON_WASI_ZIP) throw new Error('PYTHON_IMAGE_SOURCE_MISSING: set CPYTHON_WASI_ZIP to the pinned CPython WASI release archive, or pass --from <image>')
-    archive = readFileSync(process.env.CPYTHON_WASI_ZIP)
-  }
+  if (!values.from) throw new Error('PYTHON_IMAGE_SOURCE_MISSING: pass --from <image> (nix build .#autoport.python.image.dynamic)')
   const started = Date.now()
-  const { index, files } = await buildPythonImage({ from: values.from ? resolve(values.from) : null, archive,
+  const { index, files } = await buildPythonImage({ from: resolve(values.from),
     wheelhouse: values.wheelhouse ? resolve(values.wheelhouse) : null })
   const bytes = [...files.values()].reduce((n, b) => n + b.length, 0)
-  console.log(`python ${index.python.version} (${index.python.source.kind}) and ${index.libraries.length} libraries: ` +
+  console.log(`python ${index.python.version} (${index.python.source.kind}, ${index.python.linking}) and ${index.libraries.length} libraries: ` +
     `${files.size} files, ${(bytes / 2 ** 20).toFixed(1)} MiB in ${Date.now() - started} ms`)
   const artifacts = join(root, 'artifacts')
   const text = JSON.stringify(index, null, 1) + '\n'

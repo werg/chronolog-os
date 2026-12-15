@@ -7,19 +7,12 @@
 // (python.json) and its committed job program: the OS's one Python.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { CPYTHON_WASI } from '../packages/wasm-os/src/cpython.mjs'
 import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { pythonJobs } from '../scripts/build-job-programs.mjs'
-import { buildPythonImage } from '../scripts/build-python-image.mjs'
-import { pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
-import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
-import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
 import { imagePythonPackages, openJobOs, plain, pythonJobMissing, pythonJobProgram } from './job-helpers.mjs'
 
-const archivePath = process.env.CPYTHON_WASI_ZIP
 const gate = { timeout: 900_000, skip: pythonJobMissing }
 // The REPL's budget per input. IPython starts with the real one.
 const REPL_FUEL = 1_500_000_000
@@ -53,27 +46,6 @@ async function pythonOs(t, { fuel = REPL_FUEL } = {}) {
     sendOnly: g.send,
   }
 }
-
-test('the pinned release fills the image slot reproducibly, and python3 runs from it with the Chronolog modules', {
-  timeout: 900_000, skip: !archivePath && 'set CPYTHON_WASI_ZIP to the pinned CPython WASI release (the image\'s source), and install Python 3.13',
-}, async () => {
-  const archive = await readFile(archivePath)
-  const { index, files } = await buildPythonImage({ archive, libraryNames: [] })
-  assert.deepEqual((await buildPythonImage({ archive, libraryNames: [] })).index, index, 'a rebuild gives the same files')
-  assert.equal(index.python.source.kind, 'cpython-wasi-release')
-  assert.equal(index.python.source.sha256, CPYTHON_WASI.sha256)
-  assert.ok(index.python.files['lib/python3.13/__pycache__/os.cpython-313.pyc'], 'the standard library is precompiled')
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 128 * 1024 * 1024 })
-  const packages = await pythonImagePackages(cas, { index, readFile: async path => files.has(path) ? new Uint8Array(Buffer.from(files.get(path))) : null })
-  const result = await executeWasiProcV3({
-    cas, partition: 'public', context: {},
-    inputs: { args: ['py', '-c', 'import sys, chronolog, chronolog_kernel, chronolog_ipython; print(sys.prefix, sys.version_info[:3], sys.flags.utf8_mode, chronolog.sha256("hi")[:8])'] },
-    descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.py, packages,
-      maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 1_000_000_000 },
-  })
-  assert.equal(result.output.exitCode, 0, JSON.stringify(result.output))
-  assert.equal(result.output.stdout, '/pkg/python3 (3, 13, 17) 1 8f434346\n')
-})
 
 test('the terminal shows CPython\'s banner and prompt (needs a process\'s stderr on its terminal, DX24w)', gate, async t => {
   const g = await pythonOs(t)

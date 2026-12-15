@@ -81,7 +81,9 @@ export const PYTHON_COMMANDS = Object.freeze(['python3', 'python', 'py'])
  * Store the image's Python in `cas` and return `{ mount: pkgRef }`: the interpreter under each of
  * PYTHON_COMMANDS, each library under its name, and the wheelhouse, if any, as `wheels` with its
  * wheels unpacked as `wheel-files` (see `wheelFilesTree`). `readFile(path)` reads below the artifacts
- * directory. An interpreter that needs the `wasm-eh-v1` profile is left out of an OS without it.
+ * directory. A dynamic interpreter (`linking: 'dynamic'`) runs in every OS: Chronolog lowers the
+ * exception handling of a dynamic main program, and of its side modules, itself. A statically linked
+ * one that needs the `wasm-eh-v1` profile is left out of an OS without it.
  */
 export async function pythonImagePackages(cas, { index, readFile, exceptions } = {}) {
   if (index?.format !== PYTHON_IMAGE_FORMAT || typeof index.python?.files !== 'object' || !Array.isArray(index.libraries)) {
@@ -119,7 +121,7 @@ export async function pythonImagePackages(cas, { index, readFile, exceptions } =
     const unpacked = await wheelFilesTree(cas, wheels)
     if (unpacked !== null) map[WHEEL_FILES] = unpacked
   }
-  if (index.python.exceptions === 'wasm-eh-v1' && exceptions !== 'wasm-eh-v1') return map
+  if (index.python.exceptions === 'wasm-eh-v1' && index.python.linking !== 'dynamic' && exceptions !== 'wasm-eh-v1') return map
   const ref = await pythonInterpreterPackage(cas, { index, readFile })
   for (const name of PYTHON_COMMANDS) map[name] = ref
   return map

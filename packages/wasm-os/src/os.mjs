@@ -161,7 +161,7 @@ export function preinstalledPython(cas, { dir = PREINSTALLED_DIR } = {}) {
 
 /**
  * The image's interpreter as `name` (Core's `cpython` release): the package of /pkg/python3 under
- * its own name. Its version names that package (`3.13.17-image.<12 hex of its ref>`), so a new
+ * its own name. Its version names that package (`3.13.18-image.<12 hex of its ref>`), so a new
  * image, environment or limit is a new release and never conflicts with an earlier one.
  */
 export async function preinstalledPythonRelease(cas, { name = 'cpython', dir = PREINSTALLED_DIR } = {}) {

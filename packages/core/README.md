@@ -61,7 +61,7 @@ from a guest or a project manifest.
 The `cpython` release is the package of the image's `/pkg/python3` under
 Core's name (`packages/core/python.mjs`): the same interpreter, library
 and environment an OS runs. Its version names that package
-(`3.13.17-image.<12 hex>`), so a refreshed image is a new release. The
+(`3.13.18-image.<12 hex>`), so a refreshed image is a new release. The
 preset's lock names its libraries (`/pkg/<name>/lib`) in
 `CHRONOLOG_PYTHON_LIBDIRS`, and the image's Python puts them on its path, so
 they import with no pip at run time.

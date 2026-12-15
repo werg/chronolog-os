@@ -1,18 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Host-side builder. No network, toolchain or native imports enter the guest.
-import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { extractZipEntries } from './env.mjs'
 
-export const CPYTHON_WASI = Object.freeze({
-  version: '3.13.17',
-  url: 'https://github.com/brettcannon/cpython-wasi-build/releases/download/v3.13.17/python-3.13.17-wasi_sdk-24.zip',
-  sha256: 'ceec2512d4bf2d2377a4791603e9879329c9b6aa0e7514a19ef827cdefe3b274',
-})
-
-// The SDK build includes over 20 MiB of DWARF. Strip custom sections at packaging
-// time, before hashing or chunking. The regular WASI instrumenter drops them too.
+// Strip custom sections (names, DWARF) at packaging time, before hashing or chunking. The
+// regular WASI instrumenter drops them too.
 export function stripCustomSections(wasm) {
   const parts = [wasm.subarray(0, 8)]
   for (let pos = 8; pos < wasm.length;) {
@@ -96,39 +87,6 @@ export function exportNamedFunction(wasm, name, exportName = name) {
   const result = Buffer.concat([wasm.subarray(0, exports.start), Buffer.from([7, ...uleb(body.length)]), body, wasm.subarray(exports.end)])
   if (!WebAssembly.validate(result)) throw new Error('CPYTHON_WASM_INVALID')
   return result
-}
-
-// The build interpreter only compiles the pinned upstream library. Hash-based
-// bytecode and fixed guest paths exclude the builder's timestamps and paths.
-const precompileScript = String.raw`
-import importlib.util as util, io, marshal, struct, sys, zipfile
-if sys.implementation.name != 'cpython' or sys.version_info[:2] != (3, 13):
-    raise RuntimeError("expected CPython 3.13")
-with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as source:
-    out = io.BytesIO()
-    with zipfile.ZipFile(out, 'w') as dest:
-        def write(name, data):
-            dest.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
-        write('compiler', sys.version.split()[0])
-        for path in sorted(source.namelist()):
-            if not path.startswith('lib/python3.13/') or not path.endswith('.py'):
-                continue
-            data = source.read(path)
-            code = compile(data, '/pkg/python3/' + path, 'exec', dont_inherit=True)
-            header = util.MAGIC_NUMBER + struct.pack('<I', 1) + util.source_hash(data)
-            write(util.cache_from_source(path[4:]), header + marshal.dumps(code))
-    sys.stdout.buffer.write(out.getvalue())
-`
-
-function compileStdlib(archive) {
-  const child = spawnSync('python3.13', ['-I', '-S', '-B', '-c', precompileScript], {
-    input: archive, maxBuffer: 32 * 1024 * 1024, timeout: 120_000,
-  })
-  if (child.status !== 0) throw new Error('CPYTHON_PRECOMPILE_FAILED: ' + (child.error?.message ?? child.stderr.toString()))
-  const files = extractZipEntries(child.stdout)
-  const compiler = files.compiler.toString('utf8')
-  delete files.compiler
-  return { compiler, files }
 }
 
 const bridge = `"""Chronolog from Python: files, SQL, log queries and HTTP.
@@ -264,25 +222,6 @@ const ipythonDriver = readFileSync(new URL('./chronolog_ipython.py', import.meta
 // The notebook kernel (`python3 -m chronolog_kernel`, notebook-kernel.mjs) uses
 // IPython when it is mounted and the standard library otherwise.
 const kernelDriver = readFileSync(new URL('./chronolog_kernel.py', import.meta.url))
-// The release is built without zlib, which pip needs for wheels and compressed responses. An
-// interpreter image that builds zlib in (nix-autoport/python/cpython.nix) needs no fallback.
-const zlibFallback = readFileSync(new URL('./python-zlib.py', import.meta.url))
-
-function openCPythonArchive(archive) {
-  if (!(archive instanceof Uint8Array) || createHash('sha256').update(archive).digest('hex') !== CPYTHON_WASI.sha256) {
-    throw new Error('CPYTHON_ARCHIVE_DIGEST_MISMATCH')
-  }
-  return extractZipEntries(archive)
-}
-
-/**
- * The interpreter of the pinned release as /pkg/python3 ships it, and a job build's source: libc
- * `raise` exported (for Ctrl-C), then custom sections stripped.
- */
-export function cpythonWasm(archive) {
-  return stripCustomSections(exportNamedFunction(openCPythonArchive(archive)['python.wasm'], 'raise'))
-}
-
 const source = name => readFileSync(new URL(name, import.meta.url))
 
 /**
@@ -307,20 +246,4 @@ export const PYTHON_LIBRARIES_PTH = 'python3.13/site-packages/chronolog-image.pt
 export function librariesPth(names) {
   return Buffer.from(['# The image\'s Python libraries, each mounted at /pkg/<name>/lib.',
     ...[...new Set(names)].sort().map(name => `/pkg/${name}/lib`), ''].join('\n'))
-}
-
-/**
- * The library of the pinned release as /pkg/python3/lib holds it: the standard library, with
- * `precompile` its bytecode (from the builder's python3.13, named in `compiler`), the drivers,
- * and a pure-Python zlib in place of the one the release leaves out.
- */
-export function cpythonLib(archive, { precompile = false } = {}) {
-  const files = openCPythonArchive(archive)
-  const lib = Object.fromEntries(Object.entries(files)
-    .filter(([path]) => path.startsWith('lib/'))
-    .map(([path, bytes]) => [path.slice(4), bytes]))
-  const compiled = precompile ? compileStdlib(archive) : null
-  if (compiled) Object.assign(lib, compiled.files)
-  Object.assign(lib, PYTHON_DRIVERS, { 'python3.13/zlib.py': zlibFallback })
-  return { lib, compiler: compiled?.compiler ?? null, license: files.LICENSE }
 }

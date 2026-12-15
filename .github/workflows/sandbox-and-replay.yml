@@ -39,13 +39,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Run the image's CPython through the shell and signed VFS, and rebuild the image from its pinned release
-        env:
-          CPYTHON_WASI_ZIP: ${{ runner.temp }}/python-wasi.zip
-        run: |
-          url=$(node --input-type=module -e "import { CPYTHON_WASI } from './packages/wasm-os/src/cpython.mjs'; console.log(CPYTHON_WASI.url)")
-          curl --fail --location --retry 3 --max-time 120 "$url" -o "$CPYTHON_WASI_ZIP"
-          node scripts/test-strict.mjs --group python
+      - name: Run the image's CPython through the shell and signed VFS
+        run: node scripts/test-strict.mjs --group python
 
   riscv-replay:
     # A small guest exercises the real native and Wasm backends before Linux boots.

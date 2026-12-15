@@ -6,7 +6,8 @@
 //                              listed in the inittab under its dotted name
 //   lib/python3.13/            the standard library and site-packages/, each .py with hash-based
 //                              bytecode compiled for its guest path under /pkg/python3
-//   python-image.json          chronolog-python-image/v1: modules, packages, sizes, exception profile
+//   python-image.json          chronolog-python-image/v1: modules, packages, sizes, exception profile, and
+//                              with --provenance FILE its `source` (CPython's source and the builds it links)
 //
 // The link line is CPython's own (from its sysconfigdata), with config.c regenerated and the
 // extension objects and the C++ runtime added. `--entry` replaces python.o (main) with another
@@ -159,7 +160,7 @@ export function exportNames(nmLines, replacementArchive) {
   return { names: [...names].sort(), dropped: [...dropped].sort() }
 }
 
-export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, ldflags = [], optimize = false, dynamic = false }) {
+export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, ldflags = [], optimize = false, dynamic = false, provenance = null }) {
   mkdirSync(work, { recursive: true })
   if (dynamic && exts.length) throw new Error('IMAGE_DYNAMIC_EXTS: a dynamic interpreter loads extensions from wheels')
   const pyexts = exts.map(dir => ({ dir, ...JSON.parse(readFileSync(join(dir, 'pyext.json'), 'utf8')) }))
@@ -267,6 +268,8 @@ export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, 
   for (const f of walk(lib)) if (!f.dir) { files++; bytes += statSync(join(lib, f.rel)).size }
   const manifest = {
     format: IMAGE_FORMAT, name, python: v.VERSION, prefix: GUEST_PREFIX, exceptions,
+    // Where it comes from: the nix recipe's pins (default.nix mkImage), as given.
+    ...(provenance !== null ? { source: JSON.parse(readFileSync(provenance, 'utf8')) } : {}),
     linking: dynamic ? { mode: 'dynamic', exports: exportCount, droppedMembers: exported.dropped } : { mode: 'static' },
     wasm: { bytes: wasmBytes.length, sha256: sha256(wasmBytes), optimized: optimize, entry: entry ? 'custom' : 'python.o' },
     lib: { files, bytes },
@@ -284,7 +287,7 @@ if (import.meta.main) {
   const { values } = parseArgs({ options: { cpython: { type: 'string' }, sdk: { type: 'string' }, ext: { type: 'string', multiple: true, default: [] },
     out: { type: 'string' }, work: { type: 'string' }, name: { type: 'string' }, entry: { type: 'string' },
     ldflag: { type: 'string', multiple: true, default: [] }, optimize: { type: 'boolean', default: false },
-    dynamic: { type: 'boolean', default: false } } })
+    dynamic: { type: 'boolean', default: false }, provenance: { type: 'string' } } })
   const m = buildImage({ ...values, exts: values.ext, ldflags: values.ldflag })
   process.stdout.write(`python image ${m.name}: ${m.modules.length} extension modules, python3.wasm ${(m.wasm.bytes / 2 ** 20).toFixed(1)} MiB, ` +
     `lib ${m.lib.files} files ${(m.lib.bytes / 2 ** 20).toFixed(1)} MiB, exceptions ${m.exceptions ?? 'none'}, ${m.compileErrors.length} compile errors\n`)

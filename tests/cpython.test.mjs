@@ -1,23 +1,22 @@
 // SPDX-License-Identifier: MIT
-// The image's CPython (python.json) is the OS's one Python: the release archive is only its
-// source (scripts/build-python-image.mjs), an environment locks it as `image:python3`, and every
+// The image's CPython (python.json) is the OS's one Python, built from source (scripts/build-python-image.mjs
+// copies it from the nix image): an environment locks it as `image:python3`, and every
 // mounted library (/pkg/<name>/lib) is on its path. IPython runs one-shot from the same image.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
-import { createOs, preinstalledPython, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { createOs, PREINSTALLED_DIR, preinstalledPython, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { ENV_PRESETS, importLibraryTreeToCas, lockEnv, applyEnv, pythonLibraryDirs } from '../packages/wasm-os/src/env.mjs'
 import { putWasiToolPackage } from '../packages/wasm-os/src/wasi-package.mjs'
 import { executeWasiProcV3, seedStandardModules, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
-import { cpythonWasm } from '../packages/wasm-os/src/cpython.mjs'
 import { quickSettlement } from './helpers.mjs'
 
-const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 })
+const PYTHON_VERSION = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version
 
-test('the image builder checks the release\'s pinned digest before opening the ZIP or invoking a compiler', () => {
-  assert.throws(() => cpythonWasm(Uint8Array.of(80, 75)), /DIGEST_MISMATCH/)
-})
+const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 })
 
 test('the image\'s Python puts the libraries its environment names on its path, last, and a command package\'s lib is never named', async () => {
   const cas = newCas()
@@ -92,11 +91,11 @@ test('an environment locks the image\'s Python, and its command reads CSV and co
       ].join('\n'),
     },
   }, { cas: app.cas })
-  assert.deepEqual(lock.packages.python3, { ref: (await preinstalledPython(app.cas)).packages.python3, source: 'image:python3', version: '3.13.17' },
+  assert.deepEqual(lock.packages.python3, { ref: (await preinstalledPython(app.cas)).packages.python3, source: 'image:python3', version: PYTHON_VERSION },
     'the same /pkg/python3 an OS runs')
   assert.equal(lock.policy?.env?.PYTHONPATH, undefined, 'a lock names no PYTHONPATH')
   await assert.rejects(lockEnv({ format: 'chronolog-env/v1', packages: { node: 'image:python3' } }, { cas: app.cas }), /ENV_IMAGE_SPEC_INVALID/)
-  await assert.rejects(lockEnv({ format: 'chronolog-env/v1', packages: { python3: 'cpython:3.13.17' } }, { cas: app.cas }))
+  await assert.rejects(lockEnv({ format: 'chronolog-env/v1', packages: { python3: `cpython:${PYTHON_VERSION}` } }, { cas: app.cas }))
   assert.equal((await applyEnv(app, { lock })).changed, true)
   const report = await runOnOs(app, { name: 'dev', cmd: 'python3 /mnt/report.py' })
   assert.equal(report.result?.exitCode, 0, report.result?.stderr ?? report.code)

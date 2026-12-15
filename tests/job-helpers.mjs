@@ -22,7 +22,7 @@ export const PYTHON_IMAGE_INDEX = join(PREINSTALLED_DIR, 'python.json')
 /** The committed CPython job program (scripts/build-job-programs.mjs). */
 export const PYTHON_JOB_PROGRAM = join(PREINSTALLED_DIR, 'jobs/cpython-python3.continuation')
 export const pythonImageMissing = !existsSync(PYTHON_IMAGE_INDEX) &&
-  'build the Python image: node scripts/build-python-image.mjs (CPYTHON_WASI_ZIP)'
+  'build the Python image: node scripts/build-python-image.mjs --from <.#autoport.python.image.dynamic>'
 export const pythonJobMissing = pythonImageMissing || (!existsSync(PYTHON_JOB_PROGRAM + '.wasm') &&
   'build the job programs: node scripts/build-job-programs.mjs')
 
