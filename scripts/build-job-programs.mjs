@@ -73,11 +73,12 @@ async function withoutMissingImports(bytes) {
  * The job program of one command binary: Chronolog's resumable compiler, stopping where the
  * program waits and at the first fuel check after its quantum's fuel (`polls: 'io+fuel'`), so a
  * program that never waits still runs in bounded slices and takes signals between them, with its
- * default cleanup, which keeps frames small.
+ * default cleanup, which keeps frames small. Its memory is at most `maxMemoryBytes` (64 MiB; an
+ * interpreter that loads numpy needs more).
  */
-export async function buildJobProgram(bytes, { stackMemoryBytes = JOB_STACK_BYTES } = {}) {
+export async function buildJobProgram(bytes, { stackMemoryBytes = JOB_STACK_BYTES, maxMemoryBytes = JOB_MEMORY_BYTES } = {}) {
   return compileWasmContinuation(await withoutMissingImports(bytes), {
-    maxMemoryBytes: JOB_MEMORY_BYTES, stackMemoryBytes, allowWasi: true, polls: 'io+fuel',
+    maxMemoryBytes, stackMemoryBytes, allowWasi: true, polls: 'io+fuel',
   })
 }
 
