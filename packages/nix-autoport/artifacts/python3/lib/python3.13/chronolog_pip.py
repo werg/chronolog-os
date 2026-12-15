@@ -54,10 +54,10 @@ DEFAULTS = {
 }
 # What a source build sees, as defaults a user's own settings override: the OS's compiler for
 # setuptools (sysconfig names the build machine's), no debug info in the side modules (sysconfig's
-# CFLAGS have -g), and fixed times in the wheel, so the same sdist builds the same wheel.
+# CFLAGS have -g), position-independent objects for wasm-ld -shared, and fixed wheel timestamps.
 BUILD_ENV = {
     'CC': 'cc', 'CXX': 'c++', 'LDSHARED': 'cc -shared', 'LDCXXSHARED': 'c++ -shared', 'AR': 'ar',
-    'CFLAGS': '-g0', 'SOURCE_DATE_EPOCH': '315532800',
+    'CFLAGS': '-g0 -fPIC', 'SOURCE_DATE_EPOCH': '315532800',
 }
 COMPILER = '/pkg/cc'
 # What this module imports while pip installs, which pip imports before it starts.

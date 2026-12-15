@@ -603,7 +603,7 @@
    "lib/python3.13/chronolog.py": "e0535e7fcadf5e4386b5c3c808125d1ddc6d91956fb6f4322c450944c8460c0a",
    "lib/python3.13/chronolog_ipython.py": "4d541b8fb7c5f9bc561708e6ba25a44d41c4a58bf84899da205f900ddb92c4a6",
    "lib/python3.13/chronolog_kernel.py": "fec518e64ff5bbcc6e90a1bc5db3b5198565338d95f24c7dc34285ba772024bf",
-   "lib/python3.13/chronolog_pip.py": "4b41ecb0100ceee5c0575a056bb85d6c26d9cdafb130e094813cb77694ff5f14",
+   "lib/python3.13/chronolog_pip.py": "6b14cfdb8193c4987477c62f7e4da1b8a21c222fbc23b8c2dc066c31b1db1215",
    "lib/python3.13/cmd.py": "f591b34e16dc6616da89eb79b650e940d6e8b377a898d353ee26cdfcb4d9a033",
    "lib/python3.13/code.py": "f68cb3730f2ae7d8bfda0121c0af196707d7e5f33876ca0712f7194dfea0af30",
    "lib/python3.13/codecs.py": "2f278497548b8313580b247a1097a0a304e5087a355ebb11a92ec685fa9e63ff",
