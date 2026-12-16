@@ -60,7 +60,7 @@ function fnv32Hex(text) {
 }
 
 /** Canonical profile string determining whether two launches can safely share one booted template. */
-export function templateProfileKey({ program = 'proc', descriptorRef = '', argv = [], env = {}, cwd = '/mnt', tty = DEFAULT_TEMPLATE_TTY } = {}) {
+export function templateProfileKey({ program = 'proc', descriptorRef = '', argv = [], env = {}, cwd = '/mnt', tty = DEFAULT_TEMPLATE_TTY, packages, maxFuel, quantumFuel } = {}) {
   const sortedEnv = Object.entries(record(env) ? env : {})
     .filter(([, v]) => v !== undefined && v !== null)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -70,6 +70,10 @@ export function templateProfileKey({ program = 'proc', descriptorRef = '', argv 
     descriptorRef: String(descriptorRef),
     argv: Array.isArray(argv) ? argv.map(String) : [],
     env: sortedEnv,
+    ...(record(packages) && Object.keys(packages).length > 0 && {
+      packages: Object.keys(packages).sort().map(key => [key, packages[key]]),
+    }),
+    ...(Number.isSafeInteger(maxFuel) && { maxFuel, quantumFuel: quantumFuel ?? maxFuel }),
     cwd: String(cwd ?? '/mnt'),
     raw: Boolean(tty?.raw),
   })
@@ -308,6 +312,10 @@ export function createProcessTemplatePool({
     signal = null,
   } = {}) {
     if (!PID_RE.test(childPid ?? '')) throw templateError('invalid_pid', 'Invalid child process id.')
+    // A resize can change dimensions, never the line discipline. Use the
+    // effective terminal mode for both the lookup and a possible cold boot.
+    tty = { ...DEFAULT_TEMPLATE_TTY, ...spec.tty, ...tty }
+    spec = { ...spec, tty }
     const useTpl = shouldUseTemplate(spec.program ?? spec.argv?.[0] ?? '', { policy })
     if (useTpl) {
       const tplPid = spec.templatePid ?? templatePidFor(spec)
@@ -328,7 +336,8 @@ export function createProcessTemplatePool({
           fromStep: tpl.step,
           fromCheckpointRoot: tpl.checkpointRoot,
           childPid,
-          permissions,
+          // Match proc-tree spawn defaults even for partial overrides.
+          permissions: { compute: 'writers', deliver: 'owner', signal: 'owner', fork: 'owner', ...permissions },
           tty,
         })
         const procs = await transport.apply(updates, { check: () => {}, signal })

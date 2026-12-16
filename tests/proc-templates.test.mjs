@@ -162,6 +162,16 @@ test('Tier 1 Process Template Pool boots once, write-protects templates, forks a
   assert.notEqual(first.reseed, second.reseed, 'sibling forks get distinct deterministic RNG seeds')
   assert.equal(tx.ops.length, 3, 'only 1 atomic fork fact on cache hit')
 
+  const defaults = await pool.forkOrSpawn({ ...specA, tty: { cols: 109, rows: 35 } }, { childPid: 'term-default' })
+  assert.deepEqual(defaults.proc.permissions, {compute:'writers', deliver:'owner', signal:'owner', fork:'owner'},
+    'default fork must restore cold process permissions')
+  assert.equal(defaults.proc.tty.cols, 109, 'warm child must retain requested dimensions')
+  assert.notEqual(templatePidFor(specA), templatePidFor({...specA, packages:{dep:descB}}), 'package changes must invalidate templates')
+  assert.notEqual(templatePidFor(specA), templatePidFor({...specA, maxFuel:5000}), 'fuel changes must invalidate templates')
+  const raw = await pool.forkOrSpawn(specA, {childPid:'term-raw', tty:{raw:true}, autoSeed:false})
+  assert.equal(raw.forkedFromTemplate, false, 'raw input must not reuse a cooked template')
+  assert.equal(raw.proc.tty.raw, true)
+
   // Guard: a poisoned template (lastInput != null) is strictly rejected by isCleanTemplateProcess
   const poisoned = { ...tx.procs.get(first.templatePid), lastInput: 'op-user-stdin' }
   assert.equal(isCleanTemplateProcess(poisoned, { descriptorRef: descA }), false, 'template that received user input must be rejected')
