@@ -71,11 +71,19 @@ jobs:
         with:
           name: wasi-verified-${{ github.sha }}
           path: verified
-      - name: Use independently reproduced commands in the npm tarball
+      - name: Verify Chronolog assets and use independently reproduced OS commands
         run: |
           (cd verified && sha256sum --check SHA256SUMS)
           for file in packages/wasm-os/artifacts/*.wasm packages/wasm-os-tools/artifacts/*.wasm; do
-            cp "verified/${file##*/}" "$file"
+            # These two prebuilt assets come from Chronolog. The tools archive
+            # contains its own verifier. Runtime verification uses peer-session.
+            case "${file##*/}" in
+              zk.wasm) source=2672781bf956b941c8b7d9a355995e0fb788a06c/packages/materializer/assets/wasi-process-zk.wasm ;;
+              sequence-verifier.wasm) source=d044cea554c6f3d8f0bf45b2d0e6e60186aabe4a/packages/materializer/assets/sequence-verifier.wasm ;;
+              *) cp "verified/${file##*/}" "$file"; continue ;;
+            esac
+            curl --fail --silent --show-error --retry 3 "https://raw.githubusercontent.com/werg/chronolog/$source" -o upstream.wasm
+            cmp upstream.wasm "$file"
           done
       - run: npm run chronolog:check
       - run: npm run check:wasm-apps
