@@ -16,6 +16,14 @@ When the release includes a compiler index, the package check requires every fil
 
 `npm run verify` is the same gate. For a focused rerun use `node scripts/test-strict.mjs tests/native-replay.test.mjs` or pass `--group` and one name from the table. The runner rejects failures, skips, todos and files without a passing test, so a group whose artifacts this machine lacks fails rather than passing on skips.
 
+## Reusing WASI builds
+
+A main push runs the WASI matrix once through the OS release plan. Changes to build inputs trigger verification. Publishing still requires a version change or an explicit publish dispatch. Pull requests run the comparison workflow directly.
+
+Each Ubuntu runner has separate entries for the six command groups, Python image, wheelhouse and C extension. The [build helper](../.github/actions/wasi-output/output.sh) keys each entry by runner, helper and Nix derivation. The extension also includes its source, build script, compiler and Python headers. A missing entry rebuilds only that group. A wrong key or damaged output fails the check. Remove the affected Actions cache entry before retrying.
+
+Every run compares the two command sets, exercises the Python image and checks the current source against the outputs. A cache hit reuses compilation only. For two fresh builds, run **Reproducible WASI commands** manually. This bypasses cache reads and writes. The first run after changing the helper also rebuilds both sets.
+
 ## Which checks cover a change?
 
 | Area | Required evidence |

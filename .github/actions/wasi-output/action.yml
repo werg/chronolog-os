@@ -1,0 +1,28 @@
+name: Build one runner's WASI output
+description: Reuse only an exact Nix input match on the same runner family
+inputs:
+  package:
+    description: Flake package or Python extension fixture
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      env:
+        PACKAGE: ${{ inputs.package }}
+      run: |
+        key=$(bash "$GITHUB_ACTION_PATH/output.sh" key "$PACKAGE")
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+    - id: cache
+      if: github.event_name != 'workflow_dispatch'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ runner.temp }}/wasi/${{ inputs.package }}
+        key: ${{ steps.plan.outputs.key }}
+    - shell: bash
+      env:
+        PACKAGE: ${{ inputs.package }}
+        KEY: ${{ steps.plan.outputs.key }}
+        HIT: ${{ steps.cache.outputs.cache-hit }}
+      run: bash "$GITHUB_ACTION_PATH/output.sh" prepare "$PACKAGE"
