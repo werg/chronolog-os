@@ -45,6 +45,8 @@ test('the OS release workflow qualifies the complete four-package set before dis
   assert.equal(workflow.match(/vars.RELEASE_CHANNELS/gu)?.length, 2)
   assert.doesNotMatch(workflow, /RELEASE_EXECUTOR/u)
   assert.match(workflow, /promote-os os.json/u)
+  assert.match(workflow, /checkInstalled\(process.argv\[1\]\)/u)
+  assert.match(workflow, /cmp "\$archive" "\$consumer\/download.tgz"/u)
   assert.match(workflow, /publish-npm:\n    needs: \[release-plan, build-and-verify, stage-os\]/u)
   assert.match(workflow, /promote-os:\n    needs: \[stage-os, verify-registry, publish-archives\]/u)
 })

@@ -224,9 +224,6 @@ jobs:
     needs: [release-plan, build-and-verify, stage-os]
     if: (needs.release-plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.repository == 'werg/chronolog-os'
     runs-on: ubuntu-24.04
-    outputs:
-      version: ${{ steps.publish.outputs.version }}
-      integrity: ${{ steps.publish.outputs.integrity }}
     permissions:
       contents: read
       id-token: write
@@ -243,7 +240,6 @@ jobs:
           EXPECTED: ${{ needs.stage-os.outputs.archives }}
         run: test "$(sha256sum dist/*.tgz | sha256sum | cut -d' ' -f1)" = "$EXPECTED"
       - name: Publish tested archive using GitHub OIDC Trusted Publishing
-        id: publish
         shell: bash
         run: |
           set -euo pipefail
@@ -283,10 +279,6 @@ jobs:
                 exit 1
                 ;;
             esac
-            if [[ "$name" == '@chronolog/wasm-os' ]]; then
-              echo "version=$version" >> "$GITHUB_OUTPUT"
-              echo "integrity=$integrity" >> "$GITHUB_OUTPUT"
-            fi
           done
 
   verify-registry:
@@ -294,9 +286,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    env:
-      WASM_OS_VERSION: ${{ needs.publish-npm.outputs.version }}
-      EXPECTED_INTEGRITY: ${{ needs.publish-npm.outputs.integrity }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -306,50 +295,34 @@ jobs:
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist
-      - name: Install @chronolog/wasm-os from public npm and run smoke check
+      - run: npm ci --ignore-scripts
+      - name: Install public packages with the signed image and run the packed consumer checks
         run: |
           set -euo pipefail
-          spec="@chronolog/wasm-os@${WASM_OS_VERSION}"
-          seen=""
-          for delay in 1 2 4 8 16 32; do
-            if seen=$(npm view "$spec" dist.integrity --prefer-online --registry=https://registry.npmjs.org); then
-              break
-            fi
-            sleep "$delay"
+          consumer=$(mktemp -d)
+          specs=()
+          deadline=$((SECONDS + 900))
+          for archive in dist/chronolog-wasm-os-{[0-9],tools-,apps-}*.tgz; do
+            manifest=$(tar -xOzf "$archive" package/package.json)
+            name=$(jq -er .name <<<"$manifest")
+            version=$(jq -er .version <<<"$manifest")
+            spec="$name@$version"
+            # npm can expose the version several minutes before the tarball.
+            until meta=$(npm view "$spec" dist --json --prefer-online --fetch-retries=0 --registry=https://registry.npmjs.org) &&
+              curl -fsS --max-time 30 "$(jq -er .tarball <<<"$meta")" -o "$consumer/download.tgz"; do
+              if (( SECONDS >= deadline )); then echo "::error::$spec unavailable"; exit 1; fi
+              sleep 10
+            done
+            cmp "$archive" "$consumer/download.tgz"
+            expected="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
+            test "$(jq -er .integrity <<<"$meta")" = "$expected"
+            specs+=("$spec")
           done
-          test -n "$seen"
-          test "$seen" = "$EXPECTED_INTEGRITY"
-
-          for id in tools apps; do
-            archive=(dist/chronolog-wasm-os-"$id"-*.tgz)
-            version=$(tar -xOzf "${archive[0]}" package/package.json | jq -er .version)
-            expected="sha512-$(openssl dgst -sha512 -binary "${archive[0]}" | openssl base64 -A)"
-            package="@chronolog/wasm-os-$id@$version"
-            test "$(npm view "$package" dist.integrity --prefer-online --registry=https://registry.npmjs.org)" = "$expected"
-            companions+=("$package")
-          done
-          peer_tgz=$(echo "$PWD"/vendor/chronolog/chronolog-peer-session-*.tgz)
-          mkdir -p "${RUNNER_TEMP}/consumer"
-          cd "${RUNNER_TEMP}/consumer"
-          npm init -y
-          npm install --registry=https://registry.npmjs.org "$spec" "$peer_tgz" \
-            "${companions[@]}"
-          node --input-type=module -e '
-            import assert from "node:assert/strict"
-            import { existsSync } from "node:fs"
-            import { SHELL_WASM_PATH, osTopic } from "@chronolog/wasm-os"
-            import { readStarterPackageBytes, STARTER_PACKAGES } from "@chronolog/wasm-os/packages"
-            import { INTERACTIVE_APPS, readInteractiveAppProgram } from "@chronolog/wasm-os/proc-tree"
-            assert.equal(osTopic("dev"), "os/dev")
-            assert.ok(existsSync(SHELL_WASM_PATH))
-            for (const name of ["js", "jq", "rg", "fd", "tendril-build", "sqlite3", "tree-sitter", "wasm-tools", "python3"]) {
-              assert.ok(STARTER_PACKAGES[name], `missing spec ${name}`)
-              const bytes = readStarterPackageBytes(name)
-              assert.ok(bytes && WebAssembly.validate(bytes), `invalid wasm for ${name}`)
-            }
-            for (const name of Object.keys(INTERACTIVE_APPS)) assert.ok(WebAssembly.validate(readInteractiveAppProgram(name).bytes), name);
-            console.log("Consumer smoke check passed for @chronolog/wasm-os@" + process.env.WASM_OS_VERSION)
-          '
+          test "${#specs[@]}" -eq 3
+          echo '{"name":"consumer","private":true}' > "$consumer/package.json"
+          npm install --prefix "$consumer" --ignore-scripts --registry=https://registry.npmjs.org \
+            "${specs[@]}" "$PWD"/vendor/chronolog/chronolog-peer-session-*.tgz "$PWD"/dist/chronolog-wasm-os-nixpkgs-*.tgz
+          node --input-type=module -e 'import { checkInstalled } from "./scripts/check-wasm-os-package.mjs"; checkInstalled(process.argv[1])' "$consumer"
 
   publish-oci:
     needs: [release-plan, build-and-verify, promote-os]
