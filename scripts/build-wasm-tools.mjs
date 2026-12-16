@@ -3,7 +3,7 @@
 // node scripts/build-wasm-tools.mjs [--check] [chronolog-shell|jq|wasm-tools|rg|fd|tendril-build ...]
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 
@@ -38,14 +38,25 @@ const sourceDirs = process.env.CHRONOLOG_CARGO_VENDOR
 const remaps = [...sourceDirs.map(dir => `--remap-path-prefix=${dir}=/cargo/src`), `--remap-path-prefix=${cwd}=/workspace`]
 const env = { ...process.env, CARGO_ENCODED_RUSTFLAGS: remaps.join('\x1f'), SOURCE_DATE_EPOCH: '1' }
 execFileSync('cargo', ['build', '--release', ...flags], { cwd, env, stdio: 'inherit' })
-const { default: binaryen } = await import('binaryen')
-const SAFE_FEATURES = binaryen.Features.MVP
-  | binaryen.Features.MutableGlobals
-  | binaryen.Features.SignExt
-  | binaryen.Features.BulkMemory
-  | binaryen.Features.BulkMemoryOpt
-  | binaryen.Features.NontrappingFPToInt
-function shrinkWasm(raw) {
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+
+// The pinned Binaryen JS entry embeds its Wasm. Hash it and the entire recipe
+// once without initializing the optimizer. Cargo still resolves and builds
+// every requested crate, so the raw bytes capture all compiler inputs.
+function recipeId() {
+  const entry = new URL(import.meta.resolve('binaryen'))
+  return sha256([process.version, process.platform, process.arch, sha256(readFileSync(import.meta.filename)),
+    sha256(readFileSync(entry)), sha256(readFileSync(new URL('package.json', entry)))].join('\n'))
+}
+
+async function shrinkWasm(raw) {
+  const { default: binaryen } = await import('binaryen')
+  const SAFE_FEATURES = binaryen.Features.MVP
+    | binaryen.Features.MutableGlobals
+    | binaryen.Features.SignExt
+    | binaryen.Features.BulkMemory
+    | binaryen.Features.BulkMemoryOpt
+    | binaryen.Features.NontrappingFPToInt
   const mod = binaryen.readBinary(raw)
   try {
     binaryen.setOptimizeLevel(2)
@@ -62,6 +73,7 @@ function shrinkWasm(raw) {
   }
 }
 const targetDir = process.env.CARGO_TARGET_DIR ? resolve(cwd, process.env.CARGO_TARGET_DIR) : resolve(cwd, 'target')
+const recipe = check ? null : recipeId()
 for (const name of names) {
   const file = name + '.wasm'
   const path = resolve(targetDir, target, 'release', file)
@@ -69,13 +81,24 @@ for (const name of names) {
   if (!check) mkdirSync(artifacts, { recursive: true })
   const dest = resolve(artifacts, file)
   const raw = readFileSync(path)
-  const bytes = shrinkWasm(raw)
+  // The installed artifact is the cached value. A missing, truncated or
+  // stale record cannot match unless all inputs and the output match.
+  const stamp = path + '.binaryen.sha256'
+  const key = check ? null : [recipe, file, sha256(raw)].join(' ')
+  const installed = !check && existsSync(stamp) && existsSync(dest) ? readFileSync(dest) : null
+  const installedDigest = installed && sha256(installed)
+  const reuse = installed && readFileSync(stamp, 'utf8') === sha256(key + installedDigest)
+  const bytes = reuse ? installed : await shrinkWasm(raw)
   if (!WebAssembly.validate(bytes)) throw new Error('Invalid module ' + file)
+  const digest = reuse ? installedDigest : sha256(bytes)
   if (check) {
     if (!existsSync(dest) || !bytes.equals(readFileSync(dest))) throw new Error('Artifact mismatch ' + file)
   } else {
-    writeFileSync(dest, bytes)
-    chmodSync(dest, 0o755)
+    if (!reuse) {
+      writeFileSync(dest, bytes)
+      writeFileSync(stamp, sha256(key + digest))
+    }
+    if (!reuse || (statSync(dest).mode & 0o777) !== 0o755) chmodSync(dest, 0o755)
   }
-  console.log(createHash('sha256').update(bytes).digest('hex') + '  ' + file)
+  console.log(digest + '  ' + file)
 }
