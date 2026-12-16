@@ -1,6 +1,6 @@
 {
   "name": "@chronolog/wasm-os",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "type": "module",
   "license": "MIT",
   "description": "Chronolog-native Wasm OS reducers, host and browser helpers, and a deterministic Rust shell for wasi-proc-v3",
