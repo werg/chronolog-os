@@ -111,6 +111,9 @@ jobs:
     if: github.repository == 'werg/chronolog-os' && github.ref == 'refs/heads/main' && (needs.release-plan.outputs.publish == 'true' || inputs.publish)
     runs-on: ubuntu-24.04
     environment: release
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       digest: ${{ steps.catalog.outputs.digest }}
       tag: ${{ steps.catalog.outputs.tag }}
@@ -119,7 +122,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: werg/tendriller
-          ref: 4b2356acdea40bb9df949d576d7120393879a239
+          ref: be6107db5c1b91b2784d5f722e8254e85b1c70d3
           persist-credentials: false
       - uses: ./.github/actions/node-modules
         with:
@@ -137,10 +140,8 @@ jobs:
           echo "archives=$(sha256sum dist/*.tgz | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Stage the approved source and its exact archive set
         env:
-          OS_RELEASE_CHANNEL_LOG_ID: ${{ vars.OS_RELEASE_CHANNEL_LOG_ID }}
-          OS_RELEASE_CHANNEL_URL: ${{ vars.OS_RELEASE_CHANNEL_URL }}
-          OS_RELEASE_EXECUTOR: ${{ secrets.OS_RELEASE_EXECUTOR }}
-        run: node scripts/owner-release.mjs stage-os os.json
+          RELEASE_CHANNELS: ${{ vars.RELEASE_CHANNELS }}
+        run: node scripts/hosted-release.mjs stage-os os.json
       - uses: actions/upload-artifact@v4
         with:
           name: os-catalog-${{ steps.catalog.outputs.digest }}
@@ -189,11 +190,14 @@ jobs:
     needs: [stage-os, verify-registry, publish-archives]
     runs-on: ubuntu-24.04
     environment: release
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
           repository: werg/tendriller
-          ref: 4b2356acdea40bb9df949d576d7120393879a239
+          ref: be6107db5c1b91b2784d5f722e8254e85b1c70d3
           persist-credentials: false
       - uses: ./.github/actions/node-modules
         with:
@@ -204,11 +208,9 @@ jobs:
           name: os-catalog-${{ needs.stage-os.outputs.digest }}
       - name: Promote the verified catalog without rebuilding
         env:
-          OS_RELEASE_CHANNEL_LOG_ID: ${{ vars.OS_RELEASE_CHANNEL_LOG_ID }}
-          OS_RELEASE_CHANNEL_URL: ${{ vars.OS_RELEASE_CHANNEL_URL }}
-          OS_RELEASE_EXECUTOR: ${{ secrets.OS_RELEASE_EXECUTOR }}
+          RELEASE_CHANNELS: ${{ vars.RELEASE_CHANNELS }}
           STAGED_OS_SHA256: ${{ needs.stage-os.outputs.digest }}
-        run: node scripts/owner-release.mjs promote-os os.json
+        run: node scripts/hosted-release.mjs promote-os os.json
 
   publish-npm:
     needs: [release-plan, build-and-verify, stage-os]
