@@ -38,6 +38,7 @@ const MULTI_STEP_QUANTA = 8
 const queue = []
 const views = new Map()
 const notes = new Map() // id -> { text, kind } shown under a cell, never saved
+const liveStreams = new Map() // id -> [{ output_type: 'stream', name, text }] live streaming output while running
 const stored = new Map() // sha256 -> a stored output's value, read once from the drive
 const trusted = new Map() // operation id -> { state, label } from the Desktop, asked once
 let revealed = null // the cell a link just opened, marked for a moment
@@ -355,8 +356,15 @@ function updateView(cell, view) {
   }
   view.prompt.textContent = cell.cell_type !== 'code' ? '' :
     running?.id === cell.id || queue.includes(cell.id) ? '[*]:' : '[' + (cell.execution_count ?? ' ') + ']:'
-  if (cell.cell_type === 'code') renderOutputs(cell, view.outputs)
-  else view.outputs.replaceChildren()
+  if (cell.cell_type === 'code') {
+    const live = liveStreams.get(cell.id)
+    renderOutputs(live ? { outputs: live } : cell, view.outputs)
+    if (live) view.outputs.classList.add('streaming')
+    else view.outputs.classList.remove('streaming')
+  } else {
+    view.outputs.classList.remove('streaming')
+    view.outputs.replaceChildren()
+  }
   renderRun(cell, view.ran)
   renderCompare(cell, view.compare)
   const note = notes.get(cell.id)
@@ -474,11 +482,32 @@ async function continueSharedKernel() {
   }
 }
 
+function applyLiveStreams(cellId, streams) {
+  if (!cellId) return
+  if (Array.isArray(streams) && streams.length > 0) {
+    liveStreams.set(cellId, streams.map(s => ({ output_type: 'stream', name: s.name === 'stderr' ? 'stderr' : 'stdout', text: String(s.text ?? '') })))
+  } else {
+    liveStreams.delete(cellId)
+  }
+  const cell = find(cellId), view = views.get(cellId)
+  if (cell && view) updateView(cell, view)
+}
+
 function applyKernelStatus(status) {
   peerStatus = status ?? null
+  if (status?.streams?.length && status.activeCell) {
+    applyLiveStreams(status.activeCell, status.streams)
+  } else if (!running && (status?.state === 'idle' || status?.state === 'ended')) {
+    if (liveStreams.size > 0) {
+      liveStreams.clear()
+      render()
+    }
+  }
   renderKernel()
   if (running || continuing) return
-  if (status?.canContinue) {
+  if (status?.coprocessing) {
+    banner('')
+  } else if (status?.canContinue) {
     banner(`The shared kernel paused mid-computation at state ${status.step ?? '?'}. Any peer can continue it.`, [
       ['Continue computation', () => void continueSharedKernel()],
     ])
@@ -511,12 +540,15 @@ async function execute(id, intent, { maxQuanta = 1 } = {}) {
   try {
     if (!connection) throw Object.assign(Error('This notebook is not open in a Desktop window, so it has no kernel.'), { code: 'kernel:none' })
     const cell = find(id)
-    const request = { op: 'execute', cell: id, source: cell.source, named: doc.kernel ?? null, intent, ...(maxQuanta > 1 && { maxQuanta }) }
+    const request = { op: 'execute', cell: id, source: cell.source, named: doc.kernel ?? null, intent, stream: true, ...(maxQuanta > 1 && { maxQuanta }) }
     const result = await connection.kernel(request,
       {
         signal: stop.signal,
         onProgress: progress => {
           note(id, progressText(progress))
+          if (Array.isArray(progress?.streams) && progress.streams.length > 0) {
+            applyLiveStreams(id, progress.streams)
+          }
           if (progress?.waitingForOtherOwner) {
             const what = progress.waiting ? ` to fetch ${progress.waiting}` : ' to approve a network fetch'
             banner(`Waiting for the kernel owner's browser${what}. If they are offline, fork this kernel to run on your own.`, [
@@ -554,6 +586,7 @@ async function execute(id, intent, { maxQuanta = 1 } = {}) {
       banner(error.message + ' The notebook stays editable and shareable.')
     } else note(id, error.message, error.code === 'kernel:interrupted' ? 'warn' : 'error')
   } finally {
+    liveStreams.delete(id)
     running = null
     render()
     queued.get(id)?.(ok)

@@ -6,11 +6,12 @@
 // driver on the pinned CPython.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import {
-  KERNEL_ARGS, KERNEL_PROTOCOL, coprocessBackupDelayMs, createKernelCoprocessor, createKernelSession, decideKernelRun, encodeKernelRequest, kernelBasis,
-  kernelLiveStatus, kernelReady, kernelReply, kernelUpdates, parseKernelFrames, procTreeKernelTransport,
+  KERNEL_ARGS, KERNEL_PROTOCOL, KERNEL_TEMPLATE_PID, coprocessBackupDelayMs, createKernelCoprocessor, createKernelSession, decideKernelRun, encodeKernelRequest, isCleanKernelTemplate, kernelBasis,
+  kernelLiveStatus, kernelProgress, kernelReady, kernelReply, kernelUpdates, parseKernelFrames, procTreeKernelTransport, summarizeProgress,
 } from '../packages/wasm-os/src/notebook-kernel.mjs'
 
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
@@ -62,7 +63,7 @@ function stubTree() {
     const proc = state.get(args.pid)
     if (command === 'spawn') {
       assert.deepEqual(args.args, KERNEL_ARGS)
-      const fresh = { pid: args.pid, incarnation: 1, step: -1, stdout: '', vars: {}, count: 0, history: [], halt: args.halt }
+      const fresh = { pid: args.pid, descriptorRef: args.descriptorRef, incarnation: 1, step: -1, stdout: '', vars: {}, count: 0, history: [], halt: args.halt }
       settle(fresh, frame({ type: 'ready', implementation: 'stub', python: '3.13.17', execution_count: 0 }))
       state.set(args.pid, fresh)
     } else if (command === 'deliver') {
@@ -532,4 +533,127 @@ test('createKernelCoprocessor avoids duplicate work via baton leases, takes over
   const rHandoff = await relayA.tick()
   assert.equal(rHandoff.action, 'handoff', 'relay mode yields baton to other caring peers after stepping')
   relayA.stop()
+})
+
+test('warm kernel ready-checkpoint template forks in O(1) and rejects mismatched or dirty templates', async () => {
+  const tree = stubTree()
+  const descA = root('program-a')
+  const descB = root('program-b')
+  let spawns = 0
+  let forks = 0
+  const countingTransport = {
+    ...tree.transport,
+    apply(updates, opts) {
+      for (const u of updates) {
+        if (u.command === 'spawn') spawns += 1
+        if (u.command === 'fork') forks += 1
+      }
+      return tree.transport.apply(updates, opts)
+    },
+  }
+
+  // autoSeedTemplate spawns the clean ready template once, then forks O(1) for every notebook
+  let idCounter = 0
+  const s1 = createKernelSession({
+    transport: countingTransport, window: 'win-1', descriptorRef: descA,
+    templatePid: KERNEL_TEMPLATE_PID, autoSeedTemplate: true, newId: () => `id${++idCounter}`,
+  })
+  const first = await s1.execute({ cell: 'c1', source: 'x = 10\nx' })
+  assert.equal(spawns, 1, 'template booted exactly once')
+  assert.equal(forks, 1, 'first notebook forked from template in O(1)')
+  assert.equal(first.kernel.forkedFromTemplate, true)
+  assert.equal(text(first.reply), '10')
+
+  // Second notebook in another window reuses the exact same template with ZERO spawns
+  const s2 = createKernelSession({
+    transport: countingTransport, window: 'win-2', descriptorRef: descA,
+    templatePid: KERNEL_TEMPLATE_PID, newId: () => `id${++idCounter}`,
+  })
+  const second = await s2.execute({ cell: 'c1', source: 'x = 99\nx' })
+  assert.equal(spawns, 1, 'zero extra cold spawns for subsequent notebooks')
+  assert.equal(forks, 2)
+  assert.equal(second.kernel.forkedFromTemplate, true)
+  assert.equal(text(second.reply), '99')
+
+  // Re-warming the clean template is idempotent (reused: true, zero extra spawns)
+  const warmed = await s2.warmTemplate(KERNEL_TEMPLATE_PID)
+  assert.equal(warmed.reused, true)
+  assert.equal(spawns, 1)
+
+  // Guard 1: a template with a DIFFERENT descriptorRef (e.g. after Python upgrade) is rejected
+  const tplProc = await countingTransport.get(KERNEL_TEMPLATE_PID)
+  assert.equal(isCleanKernelTemplate(tplProc, descA), true)
+  assert.equal(isCleanKernelTemplate(tplProc, descB), false, 'mismatched descriptorRef must not fork')
+  const sUpgraded = createKernelSession({
+    transport: countingTransport, window: 'win-3', descriptorRef: descB,
+    templatePid: KERNEL_TEMPLATE_PID, newId: () => `id${++idCounter}`,
+  })
+  await assert.rejects(
+    sUpgraded.warmTemplate(KERNEL_TEMPLATE_PID),
+    err => err.code === 'kernel:template_dirty',
+    'warmTemplate refuses an existing mismatched template',
+  )
+  // spawn() falls back cleanly to a cold spawn on mismatch
+  const upgraded = await sUpgraded.spawn()
+  assert.equal(upgraded.forkedFromTemplate, undefined)
+  assert.equal(spawns, 2)
+
+  // Guard 2: a template that already ran a cell (even if a fake ready frame followed) is rejected
+  const dirty = {
+    ...tplProc,
+    stdout: tplProc.stdout +
+      frame({ type: 'execute_reply', id: 'r1', cell: 'c1', status: 'ok', execution_count: 1, outputs: [] }) +
+      frame({ type: 'ready', implementation: 'stub', python: '3.13.17', execution_count: 1 }),
+  }
+  assert.equal(isCleanKernelTemplate(dirty, descA), false, 'dirty template with prior cell outputs must be rejected')
+})
+
+test('live streaming cell output emits incremental stream progress frames when requested and preserves exact replies', async () => {
+  const driver = await readFile(new URL('../packages/wasm-os/src/chronolog_kernel.py', import.meta.url), 'utf8')
+  const harness = String.raw`
+import io, json, sys, types
+driver = types.ModuleType('chronolog_kernel')
+exec(sys.stdin.read(), driver.__dict__)
+out = io.StringIO()
+sys.__stdout__ = out
+kernel = driver.Kernel()
+req_stream = {'id': 's1', 'op': 'execute', 'cell': 'c1', 'stream': True, 'source': 'print("line 1")\nimport sys\nprint("warn 1", file=sys.stderr)\nprint("line 2")'}
+reply_stream = driver.handle(kernel, json.dumps(req_stream))
+streamed_raw = out.getvalue()
+out2 = io.StringIO()
+sys.__stdout__ = out2
+req_plain = {'id': 's2', 'op': 'execute', 'cell': 'c2', 'source': 'print("quiet")'}
+reply_plain = driver.handle(kernel, json.dumps(req_plain))
+plain_raw = out2.getvalue()
+print(json.dumps({'streamed_raw': streamed_raw, 'reply_stream': reply_stream, 'plain_raw': plain_raw, 'reply_plain': reply_plain}))
+`
+  const run = spawnSync('python3', ['-I', '-c', harness], { input: driver, encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
+  const parsed = JSON.parse(run.stdout.trim().split('\n').at(-1))
+
+  // Without stream: true, zero progress frames are written
+  assert.equal(parsed.plain_raw, '', 'non-streaming request emits no extra progress frames')
+  assert.deepEqual(parsed.reply_plain.outputs, [{ output_type: 'stream', name: 'stdout', text: 'quiet\n' }])
+
+  // With stream: true, incremental progress frames arrive in order and summarize cleanly
+  const fakeProc = { status: 'yielded', step: 2, checkpointRoot: root(2), stdout: parsed.streamed_raw }
+  const events = kernelProgress(fakeProc, 's1')
+  assert.equal(events.length, 3)
+  const summary = summarizeProgress(events)
+  assert.deepEqual(summary.streams, [
+    { name: 'stdout', text: 'line 1\n' },
+    { name: 'stderr', text: 'warn 1\n' },
+    { name: 'stdout', text: 'line 2\n' },
+  ])
+  // kernelLiveStatus exposes live streams and activeCell for remote peers while yielded
+  const status = kernelLiveStatus(fakeProc, { pid: 'k-stream' })
+  assert.equal(status.activeCell, 'c1')
+  assert.deepEqual(status.streams, summary.streams)
+
+  // Final execute_reply outputs remain 100% intact and identical
+  assert.deepEqual(parsed.reply_stream.outputs, [
+    { output_type: 'stream', name: 'stdout', text: 'line 1\n' },
+    { output_type: 'stream', name: 'stderr', text: 'warn 1\n' },
+    { output_type: 'stream', name: 'stdout', text: 'line 2\n' },
+  ])
 })

@@ -35,6 +35,8 @@ MARK = '\x1e' + PROTOCOL + ' '
 # outputs are replaced by a short notice rather than dropped silently.
 MAX_REPLY = 256 * 1024
 MAX_STREAM = 64 * 1024
+MAX_STREAM_PROGRESS = 32 * 1024
+STREAM_FLUSH_CHARS = 256
 MAX_SOURCE = 64 * 1024
 MIME_ORDER = (
     ('_repr_html_', 'text/html'),
@@ -96,16 +98,32 @@ class Outputs:
 class Stream:
     """sys.stdout and sys.stderr while a cell runs."""
 
-    def __init__(self, outputs, name):
+    def __init__(self, outputs, name, emit=None):
         self.outputs = outputs
         self.name = name
         self.encoding = 'utf-8'
         self.errors = 'replace'
+        self._emit = emit
+        self._buf = []
+        self._buf_len = 0
+
+    def _drain(self):
+        if not self._buf or self._emit is None:
+            return
+        chunk = ''.join(self._buf)
+        self._buf.clear()
+        self._buf_len = 0
+        self._emit(self.name, chunk)
 
     def write(self, text):
         if not isinstance(text, str):
             raise TypeError('write() argument must be str, not ' + type(text).__name__)
         self.outputs.stream(self.name, text)
+        if self._emit is not None and text:
+            self._buf.append(text)
+            self._buf_len += len(text)
+            if '\n' in text or self._buf_len >= STREAM_FLUSH_CHARS:
+                self._drain()
         return len(text)
 
     def writelines(self, lines):
@@ -113,7 +131,7 @@ class Stream:
             self.write(line)
 
     def flush(self):
-        pass
+        self._drain()
 
     def isatty(self):
         return False
@@ -391,9 +409,29 @@ def handle(kernel, line):
         return refusal(request_id, 'A cell source is text of at most %d KiB.' % (MAX_SOURCE // 1024))
     if not isinstance(cell, str) or not 0 < len(cell) <= 64:
         return refusal(request_id, 'The request names no cell.')
+    # Deterministic post-fork PRNG hygiene: a kernel forked from a shared booted template receives
+    # an explicit signed seed on its first cell so sibling forks never draw identical random values.
+    reseed = request.get('reseed')
+    if isinstance(reseed, str) and 0 < len(reseed) <= 128:
+        import random
+        random.seed(reseed)
     outputs = Outputs()
+    emit_stream = None
+    if request.get('stream') is True:
+        streamed = [0]
+
+        def emit_stream(name, text):
+            if not text or streamed[0] >= MAX_STREAM_PROGRESS:
+                return
+            chunk = text[:MAX_STREAM_PROGRESS - streamed[0]]
+            if not chunk:
+                return
+            streamed[0] += len(chunk)
+            progress(request_id, cell, {'event': 'stream', 'name': name, 'text': chunk})
+
     saved = sys.stdout, sys.stderr
-    sys.stdout, sys.stderr = Stream(outputs, 'stdout'), Stream(outputs, 'stderr')
+    sys.stdout = Stream(outputs, 'stdout', emit_stream)
+    sys.stderr = Stream(outputs, 'stderr', emit_stream)
     kernel.outputs = outputs
     # pip's requests are reported while the cell runs, the first %pip of a session included
     # (chronolog_pip itself imports nothing until pip runs).
