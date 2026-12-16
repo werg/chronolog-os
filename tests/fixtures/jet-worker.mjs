@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT
+//! A worker thread for `jet-workers.test.mjs`: runs one program of `jet-worker-programs.mjs`.
+import { parentPort, workerData } from 'node:worker_threads'
+import * as programs from './jet-worker-programs.mjs'
+
+try {
+  if (workerData.task === 'buildFromEntry') {
+    // What a reducer pool worker does with a jet's `worker` entry: import, register, list
+    const { JetRegistry } = await import('@chronolog/peer-session/kernel')
+    const { module, export: name = 'registerJets', args = [] } = workerData.entry
+    const registry = new JetRegistry()
+    await (await import(module))[name](registry, ...args)
+    parentPort.postMessage({ done: registry.list().map(j => ({ jetId: j.jetId, programHash: j.programHash, profileId: j.profileId, workerSafe: j.worker?.workerSafe })) })
+  } else if (workerData.task === 'holdWasiSlots') {
+    const held = await programs.holdWasiSlots({ sab: workerData.sab, hold: workerData.hold, onHeld: level => parentPort.postMessage({ held: level }) })
+    parentPort.postMessage({ done: held })
+  } else {
+    parentPort.postMessage({ done: await programs[workerData.task](workerData.options) })
+  }
+} catch (error) {
+  parentPort.postMessage({ error: String(error?.stack ?? error) })
+}

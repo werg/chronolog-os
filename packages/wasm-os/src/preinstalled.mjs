@@ -25,6 +25,44 @@ export function commandLimits(bytes) {
   return spawns ? { maxMemoryBytes: COMMAND_MEMORY_BYTES } : { maxMemoryBytes: COMMAND_MEMORY_BYTES, maxFuel: LEAF_COMMAND_FUEL }
 }
 
+const PAGE_CONCURRENCY = 24
+
+async function mapBounded(items, limit, fn) {
+  const out = new Array(items.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++
+      out[i] = await fn(items[i], i)
+    }
+  }))
+  return out
+}
+
+/**
+ * Stage CAS writes inside a single `beginBatch()`/`flushBatch()` transaction when `cas` supports
+ * batching, avoiding per-blob persistence round trips while keeping identical CAS hashes.
+ */
+async function withCasBatch(cas, fn) {
+  if (typeof cas?.beginBatch !== 'function' || typeof cas?.flushBatch !== 'function') return fn(cas)
+  const batch = cas.beginBatch()
+  const staged = new Proxy(cas, {
+    get(target, prop) {
+      if (prop === 'put') return (bytes, links = [], partition = 'public', opts = {}) => target.put(bytes, links, partition, { ...opts, staged: true })
+      const value = Reflect.get(target, prop, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+  try {
+    const result = await fn(staged)
+    await cas.flushBatch(batch)
+    return result
+  } catch (error) {
+    cas.rollbackBatch?.(batch)
+    throw error
+  }
+}
+
 /**
  * Store the indexed commands in `cas` and return `{ command: pkgRef }`. `readFile(path)` returns the
  * bytes of `<attr>/<path>` below the artifacts directory. Commands needing the `wasm-eh-v1`
@@ -34,36 +72,37 @@ export function commandLimits(bytes) {
 export async function imagePackages(cas, { index, readFile, exceptions } = {}) {
   if (index?.format !== PREINSTALLED_FORMAT || !Array.isArray(index.packages)) throw new Error('PREINSTALLED_INDEX_INVALID')
   const eh = exceptions === 'wasm-eh-v1'
-  const map = {}
-  for (const pkg of index.packages) {
-    const read = async path => {
-      const bytes = await readFile(`${pkg.attr}/${path}`)
-      if (!(bytes instanceof Uint8Array)) throw new Error(`PREINSTALLED_FILE_MISSING:${pkg.attr}/${path}`)
-      return bytes
-    }
-    let libRoot = null
-    if (pkg.data?.length) {
-      const files = {}
-      for (const path of pkg.data) files[path] = await read(path)
-      libRoot = (await putTreeDag(cas, files, 'public')).ref
-    }
-    const blobs = new Map()
-    for (const command of pkg.commands) {
-      if (Object.hasOwn(map, command.name) || (command.exceptions === 'wasm-eh-v1' && !eh)) continue
-      const file = command.aliasOf ?? command.name
-      if (!blobs.has(file)) {
-        const bytes = await read(`bin/${file}`)
-        blobs.set(file, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), limits: commandLimits(bytes) })
+  return withCasBatch(cas, async store => {
+    const map = {}
+    for (const pkg of index.packages) {
+      const read = async path => {
+        const bytes = await readFile(`${pkg.attr}/${path}`)
+        if (!(bytes instanceof Uint8Array)) throw new Error(`PREINSTALLED_FILE_MISSING:${pkg.attr}/${path}`)
+        return bytes
       }
-      const { ref, limits } = blobs.get(file)
-      map[command.name] = (await putWasiToolPackage(cas, {
-        name: command.name, version: pkg.version, wasmRef: ref, binName: command.name, libRoot,
-        description: `${pkg.pname} ${pkg.version} (nixpkgs ${pkg.attr})`,
-        limits: command.limits !== undefined ? toolLimits(command.limits) : limits,
-      })).ref
+      let libRoot = null
+      if (pkg.data?.length) {
+        const loaded = await mapBounded(pkg.data, PAGE_CONCURRENCY, async path => [path, await read(path)])
+        libRoot = (await putTreeDag(store, Object.fromEntries(loaded), 'public')).ref
+      }
+      const blobs = new Map()
+      for (const command of pkg.commands) {
+        if (Object.hasOwn(map, command.name) || (command.exceptions === 'wasm-eh-v1' && !eh)) continue
+        const file = command.aliasOf ?? command.name
+        if (!blobs.has(file)) {
+          const bytes = await read(`bin/${file}`)
+          blobs.set(file, { ref: casRef((await putBlobDag(store, bytes, 'public')).hash), limits: commandLimits(bytes) })
+        }
+        const { ref, limits } = blobs.get(file)
+        map[command.name] = (await putWasiToolPackage(store, {
+          name: command.name, version: pkg.version, wasmRef: ref, binName: command.name, libRoot,
+          description: `${pkg.pname} ${pkg.version} (nixpkgs ${pkg.attr})`,
+          limits: command.limits !== undefined ? toolLimits(command.limits) : limits,
+        })).ref
+      }
     }
-  }
-  return map
+    return map
+  })
 }
 
 // The image's Python: one interpreter at /pkg/python3 (also run as `python` and `py`) and the pinned
@@ -85,7 +124,7 @@ export const PYTHON_COMMANDS = Object.freeze(['python3', 'python', 'py'])
  * exception handling of a dynamic main program, and of its side modules, itself. A statically linked
  * one that needs the `wasm-eh-v1` profile is left out of an OS without it.
  */
-export async function pythonImagePackages(cas, { index, readFile, exceptions } = {}) {
+export async function pythonImagePackages(cas, { index, readFile, exceptions, inflateRaw = null } = {}) {
   if (index?.format !== PYTHON_IMAGE_FORMAT || typeof index.python?.files !== 'object' || !Array.isArray(index.libraries)) {
     throw new Error('PYTHON_IMAGE_INDEX_INVALID')
   }
@@ -94,37 +133,40 @@ export async function pythonImagePackages(cas, { index, readFile, exceptions } =
     if (!(bytes instanceof Uint8Array)) throw new Error(`PYTHON_IMAGE_FILE_MISSING:${dir}/${path}`)
     return bytes
   }
-  const libTree = async ({ dir, files }) => {
-    const tree = {}
-    for (const path of Object.keys(files).sort()) if (path.startsWith('lib/')) tree[path.slice(4)] = await read(dir, path)
-    return (await putTreeDag(cas, tree, 'public')).ref
-  }
-  const map = {}
-  for (const lib of index.libraries) {
-    map[lib.name] = (await putPackageDag(cas, {
-      name: lib.name, version: lib.version, runtime: 'wasi-proc-v3',
-      files: { 'manifest.json': JSON.stringify({ format: 'chronolog-lib-tree/v1', name: lib.name, version: lib.version }) },
-      tool: { libRoot: await libTree(lib), description: `Python library ${lib.name} ${lib.version} mounted at /pkg/${lib.name}/lib` },
-    }, 'public')).ref
-  }
-  // The wheelhouse at /pkg/wheels, as DX12 builds it: wheels, their .metadata and the simple/
-  // pages. pip finds the wheels there before it asks PyPI (chronolog_pip).
-  if (index.wheelhouse !== undefined) {
-    const paths = typeof index.wheelhouse?.files === 'object' ? Object.keys(index.wheelhouse.files) : null
-    if (paths === null || !paths.includes('wheelhouse.json') ||
-        paths.some(path => path.split('/').some(part => part === '' || part === '.' || part === '..'))) {
-      throw new Error('PYTHON_IMAGE_INDEX_INVALID')
+  return withCasBatch(cas, async store => {
+    const libTree = async ({ dir, files }) => {
+      const paths = Object.keys(files).filter(path => path.startsWith('lib/')).sort()
+      const loaded = await mapBounded(paths, PAGE_CONCURRENCY, async path => [path.slice(4), await read(dir, path)])
+      return (await putTreeDag(store, Object.fromEntries(loaded), 'public')).ref
     }
-    const wheels = {}
-    for (const path of paths.sort()) wheels[path] = await read(index.wheelhouse.dir, path)
-    map.wheels = (await putTreeDag(cas, wheels, 'public')).ref
-    const unpacked = await wheelFilesTree(cas, wheels)
-    if (unpacked !== null) map[WHEEL_FILES] = unpacked
-  }
-  if (index.python.exceptions === 'wasm-eh-v1' && index.python.linking !== 'dynamic' && exceptions !== 'wasm-eh-v1') return map
-  const ref = await pythonInterpreterPackage(cas, { index, readFile })
-  for (const name of PYTHON_COMMANDS) map[name] = ref
-  return map
+    const map = {}
+    for (const lib of index.libraries) {
+      map[lib.name] = (await putPackageDag(store, {
+        name: lib.name, version: lib.version, runtime: 'wasi-proc-v3',
+        files: { 'manifest.json': JSON.stringify({ format: 'chronolog-lib-tree/v1', name: lib.name, version: lib.version }) },
+        tool: { libRoot: await libTree(lib), description: `Python library ${lib.name} ${lib.version} mounted at /pkg/${lib.name}/lib` },
+      }, 'public')).ref
+    }
+    // The wheelhouse at /pkg/wheels, as DX12 builds it: wheels, their .metadata and the simple/
+    // pages. pip finds the wheels there before it asks PyPI (chronolog_pip).
+    if (index.wheelhouse !== undefined) {
+      const paths = typeof index.wheelhouse?.files === 'object' ? Object.keys(index.wheelhouse.files) : null
+      if (paths === null || !paths.includes('wheelhouse.json') ||
+          paths.some(path => path.split('/').some(part => part === '' || part === '.' || part === '..'))) {
+        throw new Error('PYTHON_IMAGE_INDEX_INVALID')
+      }
+      const sorted = paths.sort()
+      const loaded = await mapBounded(sorted, PAGE_CONCURRENCY, async path => [path, await read(index.wheelhouse.dir, path)])
+      const wheels = Object.fromEntries(loaded)
+      map.wheels = (await putTreeDag(store, wheels, 'public')).ref
+      const unpacked = await wheelFilesTree(store, wheels, { inflateRaw })
+      if (unpacked !== null) map[WHEEL_FILES] = unpacked
+    }
+    if (index.python.exceptions === 'wasm-eh-v1' && index.python.linking !== 'dynamic' && exceptions !== 'wasm-eh-v1') return map
+    const ref = await pythonInterpreterPackage(store, { index, readFile })
+    for (const name of PYTHON_COMMANDS) map[name] = ref
+    return map
+  })
 }
 
 /**
@@ -140,8 +182,8 @@ export async function pythonInterpreterPackage(cas, { index, readFile, name = 'p
     if (!(bytes instanceof Uint8Array)) throw new Error(`PYTHON_IMAGE_FILE_MISSING:${python.dir}/${path}`)
     return bytes
   }
-  const lib = {}
-  for (const path of Object.keys(python.files).sort()) if (path.startsWith('lib/')) lib[path.slice(4)] = await read(path)
+  const libPaths = Object.keys(python.files).filter(path => path.startsWith('lib/')).sort()
+  const lib = Object.fromEntries(await mapBounded(libPaths, PAGE_CONCURRENCY, async path => [path.slice(4), await read(path)]))
   const entry = 'bin/python3.wasm'
   const limits = python.limits ?? PYTHON_LIMITS
   const builds = await pythonImageBuilds(cas, { index, readFile, maxMemoryBytes: limits.maxMemoryBytes })
@@ -200,19 +242,33 @@ async function pythonImageBuilds(cas, { index, readFile, maxMemoryBytes }) {
  * a path outside the wheel), is left out whole: pip writes its files. Each blob is stored as it is
  * unpacked, so at most one file is held. Null when no wheel is in it.
  */
-export async function wheelFilesTree(cas, wheels) {
+export async function wheelFilesTree(cas, wheels, { inflateRaw = null } = {}) {
   const entries = {}
   for (const [file, bytes] of Object.entries(wheels).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (file.includes('/') || !file.endsWith('.whl')) continue
     const members = zipMembers(bytes)
     if (members === null || members.some(m => m.name.split('/')[0].endsWith('.data'))) continue
-    const refs = []
-    let whole = true
+    const kept = []
     for (const member of members) {
       if (/^[^/]+\.dist-info\/RECORD$/u.test(member.name)) continue
-      const data = await zipMemberBytes(bytes, member)
-      if (data === null) { whole = false; break }
-      refs.push([`${file}/${member.name}`, casRef((await putBlobDag(cas, data, 'public')).hash)])
+      kept.push(member)
+    }
+    const refs = new Array(kept.length)
+    let whole = true
+    if (typeof inflateRaw === 'function') {
+      for (let i = 0; i < kept.length; i++) {
+        const member = kept[i]
+        const data = await zipMemberBytes(bytes, member, inflateRaw)
+        if (data === null) { whole = false; break }
+        refs[i] = [`${file}/${member.name}`, casRef((await putBlobDag(cas, data, 'public')).hash)]
+      }
+    } else {
+      await mapBounded(kept, PAGE_CONCURRENCY, async (member, i) => {
+        if (!whole) return
+        const data = await zipMemberBytes(bytes, member, null)
+        if (data === null) { whole = false; return }
+        refs[i] = [`${file}/${member.name}`, casRef((await putBlobDag(cas, data, 'public')).hash)]
+      })
     }
     if (whole) for (const [path, ref] of refs) entries[path] = ref
   }
@@ -252,7 +308,7 @@ function zipMembers(bytes) {
 }
 
 /** A member's bytes, or null when they do not fit its sizes. */
-async function zipMemberBytes(bytes, { method, compressed, size, offset }) {
+async function zipMemberBytes(bytes, { method, compressed, size, offset }, inflateRaw = null) {
   if (offset + 30 > bytes.length) return null
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (view.getUint32(offset, true) !== 0x04034b50) return null
@@ -261,6 +317,11 @@ async function zipMemberBytes(bytes, { method, compressed, size, offset }) {
   const raw = bytes.subarray(start, start + compressed)
   if (method === 0) return compressed === size ? raw.slice() : null
   try {
+    if (typeof inflateRaw === 'function') {
+      const out = inflateRaw(raw, size)
+      const u8 = out instanceof Uint8Array ? new Uint8Array(out.buffer, out.byteOffset, out.byteLength) : new Uint8Array(out)
+      return u8.length === size ? u8 : null
+    }
     const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
     const out = new Uint8Array(await new Response(stream).arrayBuffer())
     return out.length === size ? out : null

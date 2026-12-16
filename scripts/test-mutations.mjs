@@ -119,7 +119,8 @@ const sites = [
     ['if (posix) { if (!w.needs.some(', 'if (false) { if (!w.needs.some(',
       'a linked POSIX layer turns terminals and processes into needs'],
     ['if (hits.threads.count) w.blockers', 'if (false) w.blockers', 'threads block WASI'],
-    ['if (wasi.go) w.blockers', 'if (false) w.blockers', 'Go modules are not cross-compiled to wasip1'],
+    ['if (wasi.go && !goWasip1) w.blockers', 'if (false) w.blockers', 'Go modules are not cross-compiled to wasip1'],
+    ['if (wasi.go && !goWasip1) w.blockers', 'if (wasi.go) w.blockers', 'pure-Go modules convert directly to wasip1 when enabled'],
     ['if (scan.files === 0 && !wasi.rust && !wasi.go)', 'if (false)', 'cowsay is a Perl program'],
   ]],
   ['tests/nix-autoport-install.test.mjs', 'a release is trusted only from a trusted publisher with a quorum of signed matching rebuilds',
@@ -745,6 +746,39 @@ const sites = [
     ["  for (const name of Object.keys(results)) if (!Object.hasOwn(budgets.scenarios, name)) failures.push(`${name}: no budget`)\n", '',
       'a result without a budget fails the check'],
   ]],
+  ['tests/sandbox-sdk.test.mjs', 'openSandbox provides zero-turn inspect, safe fs read/write/edit/search, and nearest rejections', 'packages/wasm-os/src/sandbox.mjs', [
+    ["if (seg === '..') throw", 'if (false) throw', 'SANDBOX_INVALID_PATH'],
+    ['if (before.indexOf(oldText, first + oldText.length) >= 0)', 'if (false)', 'SANDBOX_EDIT_AMBIGUOUS'],
+    ["...(expectedVersion !== undefined ? { expectedVersion, onConflict: 'reject' } : {}),", '', 'stale expectedVersion must be refused'],
+  ]],
+  ['tests/sandbox-sdk.test.mjs', 'ENV_PRESETS.coding, progress hooks, and abbreviated npm packument negotiation', 'packages/wasm-os/src/imports.mjs', [
+    ["Accept: 'application/vnd.npm.install-v1+json, application/json;q=0.9'", "Accept: 'application/json'", 'requests abbreviated npm packument'],
+  ]],
+  ['tests/sandbox-sdk.test.mjs', 'createSandbox integrates with the default OS and sandbox.kernel supports multi-peer continuation', 'packages/wasm-os/src/os.mjs', [
+    ["if (!manifest) {\n      throw Object.assign(new Error(`Unknown sandbox preset: ${String(preset)}`), { code: 'SANDBOX_UNKNOWN_PRESET' })",
+      "if (false) {\n      throw Object.assign(new Error(`Unknown sandbox preset: ${String(preset)}`), { code: 'SANDBOX_UNKNOWN_PRESET' })",
+      'SANDBOX_UNKNOWN_PRESET'],
+  ]],
+  ['tests/notebook-kernel.test.mjs', 'a multi-quantum cell yields checkpointed steps that another peer cooperatively continues to completion', notebook, [
+    ["    if (!Number.isSafeInteger(maxQuanta) || maxQuanta < 1) throw refusal('invalid_budget', 'maxQuanta must be a positive integer.')\n    const line = encodeKernelRequest",
+      "    if (false) throw refusal('invalid_budget', 'maxQuanta must be a positive integer.')\n    const line = encodeKernelRequest",
+      'maxQuanta must be a positive integer'],
+  ]],
+  ['tests/notebook-kernel.test.mjs', 'kernelLiveStatus detects yielded cooperative kernels and cross-owner HTTP waits without execution', notebook, [
+    ['const waitingForOtherOwner = Boolean(isHttp && typeof deviceKey === \'string\' && deviceKey && ownerKey && ownerKey !== deviceKey)',
+      'const waitingForOtherOwner = false',
+      'peer-b sees that peer-a owns the pending HTTP fetch'],
+  ]],
+  ['tests/sandbox-sdk.test.mjs', 'sandbox.fs.applyPatch, sandbox.fs.symbols, and sandbox.propose support atomic patching and reviewable proposals', 'packages/wasm-os/src/sandbox.mjs', [
+    ["if (origLines[cursor] !== hl.text) {\n          throw sandboxError('SANDBOX_PATCH_FAILED', `Patch deletion mismatch",
+      "if (false) {\n          throw sandboxError('SANDBOX_PATCH_FAILED', `Patch deletion mismatch",
+      'SANDBOX_PATCH_FAILED'],
+  ]],
+  ['tests/notebook-kernel.test.mjs', 'createKernelCoprocessor avoids duplicate work via baton leases, takes over on lease expiry, and supports relay mode & attach', notebook, [
+    ['if (remoteLease && remoteLease.step === proc.step && t < remoteLease.leaseUntil) {',
+      'if (false) {',
+      'Peer B defers while Peer A holds a live step lease'],
+  ]],
 ]
 
 // Resolve the pinned SDK before the libffi test runs inside a copy without the flake.
@@ -759,5 +793,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 289,
+  expected: 299,
 })

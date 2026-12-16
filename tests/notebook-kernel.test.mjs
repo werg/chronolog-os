@@ -9,8 +9,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import {
-  KERNEL_ARGS, KERNEL_PROTOCOL, createKernelSession, decideKernelRun, encodeKernelRequest, kernelBasis,
-  kernelReady, kernelReply, kernelUpdates, parseKernelFrames, procTreeKernelTransport,
+  KERNEL_ARGS, KERNEL_PROTOCOL, coprocessBackupDelayMs, createKernelCoprocessor, createKernelSession, decideKernelRun, encodeKernelRequest, kernelBasis,
+  kernelLiveStatus, kernelReady, kernelReply, kernelUpdates, parseKernelFrames, procTreeKernelTransport,
 } from '../packages/wasm-os/src/notebook-kernel.mjs'
 
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
@@ -77,6 +77,21 @@ function stubTree() {
         state.set(next.pid, next)
         return
       }
+      // `work:<quanta>:<source>` runs across multiple fuel quanta: each quantum yields a checkpoint
+      // until `remaining === 0`, so any peer with `compute` permission can step it to completion.
+      const work = request.source.match(/^work:(\d+):([\s\S]+)$/u)
+      if (work && Number(work[1]) > 1) {
+        const remaining = Number(work[1]) - 1
+        next.step += 1
+        next.status = 'yielded'
+        next.waitReason = 'quantum'
+        next.stdoutDelta = ''
+        next.fuelUsed = String(next.halt.quantumFuel)
+        next.pendingWork = { request: { ...request, source: work[2] }, remaining }
+        next.checkpointRoot = root([next.pid, next.step, next.vars, next.count, remaining])
+        state.set(next.pid, next)
+        return
+      }
       next.count += 1
       const ran = runCell(next.vars, next.count, request.source)
       settle(next, frame({ type: 'execute_reply', id: request.id, cell: request.cell, execution_count: next.count, ...ran }))
@@ -84,6 +99,26 @@ function stubTree() {
     } else if (command === 'step') {
       if (proc.status === 'waiting') return
       const next = snapshot(proc)
+      if (next.pendingWork) {
+        const { request, remaining } = next.pendingWork
+        if (remaining > 1) {
+          next.step += 1
+          next.status = 'yielded'
+          next.waitReason = 'quantum'
+          next.stdoutDelta = ''
+          next.fuelUsed = String(next.halt.quantumFuel)
+          next.pendingWork = { request, remaining: remaining - 1 }
+          next.checkpointRoot = root([next.pid, next.step, next.vars, next.count, remaining - 1])
+          state.set(next.pid, next)
+          return
+        }
+        delete next.pendingWork
+        next.count += 1
+        const ran = runCell(next.vars, next.count, request.source)
+        settle(next, frame({ type: 'execute_reply', id: request.id, cell: request.cell, execution_count: next.count, ...ran }))
+        state.set(next.pid, next)
+        return
+      }
       settle(next, '')
       state.set(next.pid, next)
     } else if (command === 'fork') {
@@ -351,4 +386,150 @@ test('a pending cell waits for delivery without polling and releases its listene
   for (const listener of [...listeners]) listener()
   assert.equal(await completed, proc)
   assert.equal(listeners.size, 0)
+})
+
+test('a multi-quantum cell yields checkpointed steps that another peer cooperatively continues to completion', async () => {
+  const tree = stubTree()
+  const peerA = session(tree, 'win-shared')
+  const peerB = session(tree, 'win-shared')
+
+  // Reject invalid maxQuanta before touching the kernel
+  await assert.rejects(
+    peerA.execute({ cell: 'bad', source: 'x = 1', maxQuanta: 0 }),
+    error => error.code === 'kernel:invalid_budget',
+    'maxQuanta must be a positive integer',
+  )
+
+  // Peer A starts the shared kernel and kicks off a 3-quantum computation, yielding after quantum 1
+  const init = await peerA.execute({ cell: 'c1', source: 'base = 40' })
+  const kicked = await peerA.execute({
+    named: init.kernel,
+    cell: 'c2',
+    source: 'work:3:base = base + 2\nbase',
+    maxQuanta: 4,
+    yieldAfterFirst: true,
+  })
+  assert.equal(kicked.yielded, true)
+  assert.equal(kicked.reply, null)
+  assert.equal(tree.procs.get(kicked.kernel.pid).status, 'yielded')
+
+  // Peer B attaches to the same live shared kernel PID and cooperatively finishes quanta 2 & 3
+  const progress = []
+  const finished = await peerB.continueRun({
+    pid: kicked.kernel.pid,
+    requestId: kicked.requestId,
+    cell: 'c2',
+    maxQuanta: 4,
+    onProgress: p => progress.push(p),
+  })
+  assert.equal(finished.steps, 2)
+  assert.equal(progress.length, 2)
+  assert.equal(finished.reply.status, 'ok')
+  assert.equal(text(finished.reply), '42')
+
+  // Peer A can now run the next cell on top of Peer B's finished checkpoint seamlessly
+  const next = await peerA.execute({ named: finished.kernel, cell: 'c3', source: 'base + 8' })
+  assert.equal(text(next.reply), '50')
+
+  // Single-call multi-quantum execution also works end-to-end when yieldAfterFirst is false
+  const auto = await peerB.execute({
+    named: next.kernel,
+    cell: 'c4',
+    source: 'work:3:base + 100',
+    maxQuanta: 5,
+  })
+  assert.equal(auto.steps, 3)
+  assert.equal(text(auto.reply), '142')
+})
+
+test('kernelLiveStatus detects yielded cooperative kernels and cross-owner HTTP waits without execution', () => {
+  assert.equal(kernelLiveStatus(null, { pid: 'k1' }).state, 'missing')
+
+  const yielded = { pid: 'k1', status: 'yielded', step: 5, checkpointRoot: root(5), incarnation: 1, ownerKey: 'peer-a' }
+  const yStatus = kernelLiveStatus(yielded, { deviceKey: 'peer-b' })
+  assert.equal(yStatus.state, 'yielded')
+  assert.equal(yStatus.canContinue, true)
+  assert.equal(yStatus.waitingForOtherOwner, false)
+
+  const httpWait = {
+    pid: 'k1', status: 'waiting', waitReason: 'http:r2', step: 6, checkpointRoot: root(6), incarnation: 1, ownerKey: 'peer-a',
+    stdout: frame({ type: 'progress', id: 'r2', event: 'fetch', url: 'https://files.pythonhosted.org/packages/numpy-2.0.whl' }),
+  }
+  const otherPeer = kernelLiveStatus(httpWait, { deviceKey: 'peer-b' })
+  assert.equal(otherPeer.state, 'waiting_http')
+  assert.equal(otherPeer.waitingForOtherOwner, true, 'peer-b sees that peer-a owns the pending HTTP fetch')
+  assert.equal(otherPeer.waiting, 'numpy-2.0.whl')
+  assert.equal(otherPeer.canContinue, false)
+
+  const samePeer = kernelLiveStatus(httpWait, { deviceKey: 'peer-a' })
+  assert.equal(samePeer.waitingForOtherOwner, false, 'the owner itself is not waiting on another owner')
+})
+
+test('createKernelCoprocessor avoids duplicate work via baton leases, takes over on lease expiry, and supports relay mode & attach', async () => {
+  // intent: 'attach' continues a shared kernel from a different window/client without forking
+  const head = { pid: 'k-shared', step: 2, checkpointRoot: root(2), incarnation: 1 }
+  assert.equal(decideKernelRun({ named: { ...head, window: 'win-1' }, head, window: 'mcp-agent', intent: 'attach' }).decision, 'run')
+
+  // Deterministic backup delay is bounded in [40, 200] ms
+  const d1 = coprocessBackupDelayMs('peer-b', 3)
+  assert.ok(d1 >= 40 && d1 <= 200)
+  assert.equal(d1, coprocessBackupDelayMs('peer-b', 3))
+
+  // Two peers coprocessing a 4-quantum shared computation with virtual clock
+  const tree = stubTree()
+  const peerA = session(tree, 'win-shared')
+  const peerB = session(tree, 'win-shared')
+  const init = await peerA.execute({ cell: 'c1', source: 'x = 10' })
+  const kicked = await peerA.execute({ named: init.kernel, cell: 'c2', source: 'work:4:x = x + 5\nx', maxQuanta: 8, yieldAfterFirst: true })
+  assert.equal(kicked.yielded, true)
+
+  let clock = 10_000
+  const eventsB = []
+  const cpB = createKernelCoprocessor({
+    session: peerB, transport: tree.transport, pid: kicked.kernel.pid,
+    peerId: 'peer-b', by: 'Bo', now: () => clock, leaseMs: 2500, onStatus: e => eventsB.push(e),
+  })
+
+  // While Peer A holds a live baton lease for this exact step, Peer B defers with ZERO duplicate CPU
+  cpB.notifyRemote({
+    format: 'chronolog-notebook-activity/v1',
+    pid: kicked.kernel.pid,
+    peerId: 'peer-a',
+    by: 'Ada',
+    status: 'stepping',
+    step: kicked.kernel.step,
+    leaseUntil: clock + 2500,
+  })
+  const deferred = await cpB.tick()
+  assert.equal(deferred.action, 'deferred', 'Peer B defers while Peer A holds a live step lease')
+  assert.equal(cpB.stepsTaken, 0, 'zero duplicate CPU while leased')
+  cpB.stop()
+
+  // Once Peer A's lease expires (tab closed / offline), Peer B takes over and finishes all remaining steps cleanly
+  clock += 3000
+  const cpB2 = createKernelCoprocessor({
+    session: peerB, transport: tree.transport, pid: kicked.kernel.pid,
+    peerId: 'peer-b', by: 'Bo', now: () => clock, leaseMs: 2500,
+  })
+  while (true) {
+    const r = await cpB2.tick()
+    if (r.action === 'settled') break
+  }
+  cpB2.stop()
+  assert.equal(cpB2.stepsTaken, 3, 'Peer B deterministically finished all 3 remaining quanta')
+  const proc = await tree.transport.get(kicked.kernel.pid)
+  assert.equal(proc.status, 'waiting')
+  assert.equal(text(kernelReply(proc, kicked.requestId)), '15')
+
+  // Relay mode hands off baton after each step
+  const kicked2 = await peerA.execute({ named: { ...kernelBasis(proc, kicked.kernel.pid), window: 'win-shared' }, cell: 'c3', source: 'work:3:x + 1', maxQuanta: 8, yieldAfterFirst: true })
+  const relayA = createKernelCoprocessor({
+    session: peerA, transport: tree.transport, pid: kicked2.kernel.pid,
+    peerId: 'peer-a', by: 'Ada', mode: 'relay', relayHandOffMs: 50, now: () => clock,
+  })
+  const rStep = await relayA.tick()
+  assert.equal(rStep.action, 'stepped')
+  const rHandoff = await relayA.tick()
+  assert.equal(rHandoff.action, 'handoff', 'relay mode yields baton to other caring peers after stepping')
+  relayA.stop()
 })

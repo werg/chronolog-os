@@ -34,20 +34,50 @@ export async function pool(items, jobs, fn) {
 }
 
 /** check -> build -> validate for one attribute and target. Smoke runs are batched by the caller. */
-export async function convertOne(attr, { cwd = REPO, target = null, rebuild = false, scan = true, log = () => {} } = {}) {
-  const verdict = await check(attr, { cwd, scan })
-  const chosen = target ?? ({ 'wasi-A': 'wasi', 'wasi-B': 'wasi', 'wasi-posix': 'wasi-posix', 'rv64-static': 'rv64' }[verdict.verdict] ?? null)
-  const row = { attr, verdict: verdict.verdict, predicted: verdict.targets, package: verdict.package, target: chosen }
+export async function convertOne(attr, { cwd = REPO, target = null, rebuild = false, scan = true, log = () => {}, onProgress = null } = {}) {
+  const emit = (phase, extra = {}) => { onProgress?.({ attr, phase, ...extra }) }
+  let verdict = null
+  let chosen = target
+  let checkMs = 0
+  // When the caller pins an explicit target and disables source scanning (e.g. `preinstall` or
+  // `--target wasi-posix --no-scan`), skip the redundant `nix eval` pass and build directly.
+  if (chosen === null || scan) {
+    emit('check')
+    const tCheck = performance.now()
+    verdict = await check(attr, { cwd, scan })
+    checkMs = Math.round(performance.now() - tCheck)
+    chosen ??= ({ 'wasi-A': 'wasi', 'wasi-B': 'wasi', 'wasi-posix': 'wasi-posix', 'rv64-static': 'rv64' }[verdict.verdict] ?? null)
+  }
+  const row = {
+    attr,
+    verdict: verdict?.verdict ?? chosen,
+    predicted: verdict?.targets ?? null,
+    package: verdict?.package ?? null,
+    target: chosen,
+    timings: { checkMs },
+  }
   if (!chosen) return row
   await waitForMemory(undefined, log)
   log(`build ${chosen}.${attr}`)
+  emit('build', { target: chosen })
   const built = await build(attr, chosen, { cwd, rebuild })
-  row.build = built.ok ? { ok: true, drvPath: built.drvPath, outPath: built.outPath, narHash: built.narHash } : { ok: false, failure: built.failure }
-  if (!built.ok) return row
+  row.timings.buildMs = built.durationMs ?? 0
+  row.build = built.ok
+    ? { ok: true, drvPath: built.drvPath, outPath: built.outPath, narHash: built.narHash }
+    : { ok: false, failure: built.failure }
+  if (!built.ok) {
+    emit('failed', { target: chosen, failure: built.failure, timings: row.timings })
+    return row
+  }
+  emit('validate', { target: chosen })
+  const tVal = performance.now()
   const validation = validateOutput(built.outPath)
+  row.timings.validateMs = Math.round(performance.now() - tVal)
   row.validation = { ok: validation.ok, errors: validation.errors, binaries: validation.binaries }
   row.output = validation.manifest
+  row.package ??= validation.manifest ? { pname: validation.manifest.pname, version: validation.manifest.version } : null
   row.built = built
+  emit('validated', { target: chosen, ok: validation.ok, timings: row.timings })
   return row
 }
 

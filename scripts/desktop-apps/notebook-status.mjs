@@ -3,16 +3,50 @@
 
 export const size = bytes => bytes < 1024 ? bytes + ' bytes' : bytes < 1024 * 1024 ? (bytes / 1024).toFixed(0) + ' KB' : (bytes / 1024 / 1024).toFixed(1) + ' MB'
 
-// What a running cell reported: pip's downloads, each one fetched by the owner's browser.
+// What a running cell reported: pip's downloads, cooperative quantum steps, or owner HTTP waits.
 export function progressText(progress) {
+  if (!progress || typeof progress !== 'object') return ''
   // What this device is downloading for the cell (the Python image on a cold start), in bytes.
   if (typeof progress.download?.text === 'string') return progress.download.text
-  if (!progress.requests && !progress.failed.length && !progress.waiting) return ''
-  const done = progress.wheels.length
+  if (progress.event === 'quantum') {
+    const step = Number.isSafeInteger(progress.steps) ? progress.steps : null
+    const max = Number.isSafeInteger(progress.maxQuanta) ? progress.maxQuanta : null
+    return step && max ? `Computing… step ${step} of ${max} (checkpointed for peers)` : 'Computing… (checkpointed for peers)'
+  }
+  const failed = Array.isArray(progress.failed) ? progress.failed : []
+  const wheels = Array.isArray(progress.wheels) ? progress.wheels : []
+  if (progress.waitingForOtherOwner) {
+    const target = progress.waiting ? ` to fetch ${progress.waiting}` : ' for a network fetch'
+    return `Waiting for the kernel owner's browser${target} (if offline, fork onto your own kernel)`
+  }
+  if (!progress.requests && !failed.length && !progress.waiting) return ''
+  const done = wheels.length
   const so = done ? ' · ' + done + (done === 1 ? ' wheel' : ' wheels') + ', ' + size(progress.bytes) + ' so far' : progress.bytes ? ' · ' + size(progress.bytes) + ' so far' : ''
-  if (progress.failed.length) return 'Could not fetch ' + progress.failed.at(-1).file + so
+  if (failed.length) return 'Could not fetch ' + failed.at(-1).file + so
   if (progress.waiting) return 'Waiting for the owner\'s browser to fetch ' + progress.waiting + so
   return 'Fetched ' + progress.requests + (progress.requests === 1 ? ' file' : ' files') + so
+}
+
+/** Plain-language summary of shared peer activity or live kernel state for the status bar. */
+export function peerActivityText(status, cells = []) {
+  if (!status || typeof status !== 'object') return ''
+  if (status.running && typeof status.running.by === 'string') {
+    const index = Array.isArray(cells) ? cells.findIndex(c => c.id === status.running.cell) : -1
+    const which = index >= 0 ? `cell ${index + 1}` : 'a cell'
+    return `${status.running.by} is running ${which}…`
+  }
+  if (status.state === 'yielded') {
+    return Number.isSafeInteger(status.step)
+      ? `paused mid-computation at state ${status.step} — any peer can continue`
+      : 'paused mid-computation — any peer can continue'
+  }
+  if (status.state === 'waiting_http') {
+    const what = status.waiting ? ` (${status.waiting})` : ''
+    return status.waitingForOtherOwner
+      ? `waiting for kernel owner's browser${what}`
+      : `waiting for network fetch${what}`
+  }
+  return ''
 }
 
 // The result line of a %pip install, from pip's own output and the downloads the cell made.

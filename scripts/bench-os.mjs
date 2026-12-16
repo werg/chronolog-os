@@ -718,7 +718,7 @@ async function main() {
     help: { type: 'boolean' },
   } })
   if (values.help) {
-    console.log('node scripts/bench-os.mjs [--scenarios os,os-shell,os-shared,riscv-loop] [--engines wasm,interp,jit] [--vm] [--jets] [--loops sv39,machine,machine-exit,bare] [--rounds 9] [--cycles N] [--output f.json] [--check default|file] [--update-budgets default|file] [--profile-dir dir]')
+    console.log('node scripts/bench-os.mjs [--scenarios os,os-shell,os-shared,riscv-loop,jet-workers] [--engines wasm,interp,jit] [--vm] [--jets] [--loops sv39,machine,machine-exit,bare] [--rounds 9] [--cycles N] [--output f.json] [--check default|file] [--update-budgets default|file] [--profile-dir dir]')
     return
   }
   const groups = values.scenarios.split(',').filter(Boolean)
@@ -738,6 +738,8 @@ async function main() {
     } else if (group === 'vm-create') {
       // This process's image index only: the first machine always boots
       Object.assign(results, runChild('vm-create', [], { CHRONOLOG_VM_IMAGE_INDEX: '0' }).result)
+    } else if (group === 'jet-workers') {
+      Object.assign(results, runChild('jet-workers', [], {}).result)
     } else if (group === 'riscv-loop' || group === 'vm-boot') {
       // One process per loop variant and engine, so JIT statistics are per variant
       const runs = group === 'vm-boot' ? [{ args: [], jitRequired: true, kinds: ['vm-boot', 'vm-command'] }]
@@ -795,6 +797,30 @@ async function main() {
   }
 }
 
+async function jetWorkersGroup() {
+  const { Worker } = await import('node:worker_threads')
+  const workerUrl = new URL('../tests/fixtures/jet-worker.mjs', import.meta.url)
+  const runInWorker = (task, options) => new Promise((resolveDone, rejectDone) => {
+    const w = new Worker(workerUrl, { workerData: { task, options } })
+    w.on('message', msg => {
+      if ('error' in msg) rejectDone(new Error(msg.error))
+      else if ('done' in msg) { resolveDone(msg.done); void w.terminate() }
+    })
+    w.on('error', rejectDone)
+    w.on('exit', code => { if (code !== 0) rejectDone(new Error('worker exited ' + code)) })
+  })
+  const tWasi = performance.now()
+  const wasiRuns = await Promise.all([runInWorker('runWasiHello', { jet: true }), runInWorker('runWasiHello', { jet: true })])
+  const wasiWallMs = round2(performance.now() - tWasi)
+  const tRiscv = performance.now()
+  const riscvRuns = await Promise.all([runInWorker('runRiscv', { native: true }), runInWorker('runRiscv', { native: true })])
+  const riscvWallMs = round2(performance.now() - tRiscv)
+  return {
+    'jet-workers-wasi': { wallMs: wasiWallMs, workers: wasiRuns.length, instances: wasiRuns.reduce((s, r) => s + r.instances, 0) },
+    'jet-workers-riscv': { wallMs: riscvWallMs, workers: riscvRuns.length, jitted: riscvRuns.reduce((s, r) => s + r.jitted, 0) },
+  }
+}
+
 async function childMain() {
   const { values } = parseArgs({ allowPositionals: true, options: {
     child: { type: 'string' }, rounds: { type: 'string', default: '9' }, engine: { type: 'string', default: 'wasm' },
@@ -805,6 +831,7 @@ async function childMain() {
   else if (values.child === 'riscv-loop') result = await riscvLoopGroup({ engine: values.engine, cycles: Number(values.cycles), variant: values.loop })
   else if (values.child === 'vm-boot') result = await vmBootGroup({ engine: values.engine })
   else if (values.child === 'vm-create') result = await vmCreateGroup()
+  else if (values.child === 'jet-workers') result = await jetWorkersGroup()
   else throw new Error('unknown child ' + values.child)
   process.stdout.write(JSON.stringify(result) + '\n')
 }

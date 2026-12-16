@@ -16,7 +16,7 @@ import { connectNotebook, fromIpynb, ipynbLens, ipynbText } from 'chronolog-ipyn
 import { EXPLORE_NOTEBOOK } from 'chronolog-notebook-seed'
 import { inlineOutputs, outputFiles } from '../../packages/wasm-os/src/notebook-outputs.mjs'
 import { notebookPageHtml } from './notebook-publish.mjs'
-import { cellLabel, installResult, outputsLabel, progressText, size } from './notebook-status.mjs'
+import { cellLabel, installResult, linkedCell, outputsLabel, peerActivityText, progressText, size } from './notebook-status.mjs'
 
 const notices = globalThis.chronologNotebookNotices ?? ''
 const $ = selector => document.querySelector(selector)
@@ -30,6 +30,11 @@ let notify = () => {}
 let connection = null
 let running = null // { id, stop }
 let rewound = false
+let peerStatus = null // live shared kernel status from Desktop ({ state, canContinue, waitingForOtherOwner, running, ... })
+let peers = [] // active peers in this notebook window from Desktop presence
+let statusUnsupported = false
+let continuing = false
+const MULTI_STEP_QUANTA = 8
 const queue = []
 const views = new Map()
 const notes = new Map() // id -> { text, kind } shown under a cell, never saved
@@ -378,12 +383,16 @@ function render() {
 function renderKernel() {
   const kernel = doc.kernel
   const line = $('#kernel')
-  if (!kernel) line.textContent = 'Kernel: none yet. The first run starts one in this window.'
+  const activity = peerActivityText(peerStatus, doc.cells)
+  const viewerNames = peers.map(p => p?.label).filter(Boolean)
+  const viewerText = viewerNames.length ? ' · with ' + viewerNames.slice(0, 3).join(', ') + (viewerNames.length > 3 ? ` +${viewerNames.length - 3}` : '') : ''
+  if (!kernel) line.textContent = 'Kernel: none yet. The first run starts one in this window.' + (activity ? ' · ' + activity : '') + viewerText
   else {
     const what = [kernel.implementation === 'ipython' ? 'IPython' : 'Python', kernel.python].filter(Boolean).join(' ')
     line.textContent = 'Kernel: ' + what + ' · process ' + kernel.pid + ' · state ' + kernel.step +
       (kernel.forkedFrom ? ' · forked from ' + kernel.forkedFrom.pid + ' at state ' + kernel.forkedFrom.step : '') +
-      (rewound ? ' · this is an earlier point: the next run restores its kernel' : '')
+      (rewound ? ' · this is an earlier point: the next run restores its kernel' : '') +
+      (activity ? ' · ' + activity : '') + viewerText
   }
   $('[data-act="interrupt"]').disabled = !running
 }
@@ -410,7 +419,7 @@ function note(id, text, kind = '') {
   if (cell && view) updateView(cell, view)
 }
 
-async function runCell(id, intent = rewound ? 'restore' : 'run') {
+async function runCell(id, intent = rewound ? 'restore' : 'run', { maxQuanta = 1 } = {}) {
   commitAll()
   const cell = find(id)
   if (!cell) return false
@@ -425,13 +434,76 @@ async function runCell(id, intent = rewound ? 'restore' : 'run') {
     render()
     return new Promise(resolve => { queued.set(id, resolve) })
   }
-  return execute(id, intent)
+  return execute(id, intent, { maxQuanta })
 }
 const queued = new Map()
 
-async function execute(id, intent) {
+async function continueSharedKernel() {
+  if (!connection || !doc.kernel?.pid || running || continuing) return
+  continuing = true
+  banner('')
+  renderKernel()
+  try {
+    const result = await connection.kernel({ op: 'continue', pid: doc.kernel.pid, maxQuanta: MULTI_STEP_QUANTA }, {
+      onProgress: progress => {
+        peerStatus = { ...(peerStatus ?? {}), state: 'yielded', step: progress?.step ?? peerStatus?.step }
+        renderKernel()
+      },
+    })
+    if (result?.kernel) {
+      const nextKernel = { ...doc.kernel, ...result.kernel }
+      const reply = result.reply
+      const cellId = result.cell ?? null
+      setDoc({
+        ...doc,
+        kernel: nextKernel,
+        ...(reply && cellId ? {
+          cells: doc.cells.map(item => item.id === cellId
+            ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount,
+              metadata: { ...item.metadata, chronolog: { ...item.metadata?.chronolog, ...(result.run && { run: result.run }) } } } : item),
+        } : {}),
+      })
+    }
+    peerStatus = null
+    renderKernel()
+  } catch (error) {
+    banner('Could not continue the shared kernel: ' + (error?.message ?? error))
+  } finally {
+    continuing = false
+    renderKernel()
+  }
+}
+
+function applyKernelStatus(status) {
+  peerStatus = status ?? null
+  renderKernel()
+  if (running || continuing) return
+  if (status?.canContinue) {
+    banner(`The shared kernel paused mid-computation at state ${status.step ?? '?'}. Any peer can continue it.`, [
+      ['Continue computation', () => void continueSharedKernel()],
+    ])
+  } else if (status?.waitingForOtherOwner) {
+    const what = status.waiting ? ` to fetch ${status.waiting}` : ' to approve a network fetch'
+    const targetId = selected ?? doc.cells.find(c => c.cell_type === 'code')?.id
+    banner(`Waiting for the kernel owner's browser${what}. If they are offline, fork onto your own kernel.`,
+      targetId ? [['Fork & run on my kernel', () => void runCell(targetId, 'restore')]] : [])
+  }
+}
+
+async function refreshKernelStatus() {
+  if (!connection || statusUnsupported || running || continuing || !doc.kernel?.pid) return
+  if (typeof document !== 'undefined' && document.hidden) return
+  try {
+    applyKernelStatus(await connection.kernel({ op: 'status', pid: doc.kernel.pid }))
+  } catch (error) {
+    if (error?.code === 'kernel:invalid_request') statusUnsupported = true
+  }
+}
+
+async function execute(id, intent, { maxQuanta = 1 } = {}) {
   const stop = new AbortController()
   running = { id, stop }
+  peerStatus = null
   note(id, '')
   banner('')
   render()
@@ -439,8 +511,20 @@ async function execute(id, intent) {
   try {
     if (!connection) throw Object.assign(Error('This notebook is not open in a Desktop window, so it has no kernel.'), { code: 'kernel:none' })
     const cell = find(id)
-    const result = await connection.kernel({ op: 'execute', cell: id, source: cell.source, named: doc.kernel ?? null, intent },
-      { signal: stop.signal, onProgress: progress => note(id, progressText(progress)) })
+    const request = { op: 'execute', cell: id, source: cell.source, named: doc.kernel ?? null, intent, ...(maxQuanta > 1 && { maxQuanta }) }
+    const result = await connection.kernel(request,
+      {
+        signal: stop.signal,
+        onProgress: progress => {
+          note(id, progressText(progress))
+          if (progress?.waitingForOtherOwner) {
+            const what = progress.waiting ? ` to fetch ${progress.waiting}` : ' to approve a network fetch'
+            banner(`Waiting for the kernel owner's browser${what}. If they are offline, fork this kernel to run on your own.`, [
+              ['Fork & run on my kernel', () => { interrupt(); void runCell(id, 'restore') }],
+            ])
+          }
+        },
+      })
     const { reply, kernel, decision, requeued, run, fetches } = result
     rewound = false
     setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id
@@ -459,6 +543,11 @@ async function execute(id, intent) {
       banner('The kernel has moved on since this notebook\'s outputs: another run was accepted first, or this is an earlier point.', [
         ['Run anyway on the current kernel', () => void runCell(id, 'run-anyway')],
         ['Restore the kernel to this point', () => void runCell(id, 'restore')],
+      ])
+    } else if (error.code === 'kernel:budget') {
+      note(id, error.message, 'warn')
+      banner('This cell needs more than one fuel step. Run it cooperatively so its progress checkpoints for peers.', [
+        [`Run cooperatively (${MULTI_STEP_QUANTA} steps)`, () => void runCell(id, intent, { maxQuanta: MULTI_STEP_QUANTA })],
       ])
     } else if (error.code === 'kernel:no_program') {
       note(id, 'Not run.', 'warn')
@@ -621,6 +710,7 @@ function load(next) {
   else if (after?.pid !== before?.pid) rewound = false
   doc = incoming
   render()
+  void refreshKernelStatus()
 }
 
 function bind() {
@@ -707,7 +797,16 @@ connection = connectNotebook({
   subscribe(callback) { notify = () => callback() },
   preview,
   reveal,
+  presence(viewers) {
+    peers = Array.isArray(viewers) ? viewers : []
+    renderKernel()
+  },
+  kernelStatus: applyKernelStatus,
 })
 if (!connection) banner('This notebook is not open in a Desktop window. You can read and edit it, but not run it.')
 // Comparisons a closed tab or a crash left running end now; this window has none open yet.
-else void connection.kernel({ op: 'sweep-comparisons' }).catch(() => {})
+// Live updates arrive via push `kernelStatus` messages from Desktop (no polling loop).
+else {
+  void connection.kernel({ op: 'sweep-comparisons' }).catch(() => {})
+  void refreshKernelStatus()
+}

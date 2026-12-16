@@ -92,8 +92,14 @@
       legacyPackages = forEach (system: {
         wasi = import ./packages/wasi-ports { pkgs = forSystem system; };
         # nix build .#autoport.wasi.hello / .#autoport.rv64.jq (see docs/NIX_DERIVATION_ARCHITECTURE.md)
-        autoport = import ./packages/nix-autoport {
-          inherit nixpkgs system;
+        autoport = let
+          pkgs = forSystem system;
+          spec = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain;
+          rustWasi = pkgs.rust-bin.stable.${spec.channel}.minimal.override {
+            targets = [ "wasm32-wasip1" ];
+          };
+        in import ./packages/nix-autoport {
+          inherit nixpkgs system rustWasi;
           nixpkgsRev = nixpkgs.rev;
         };
       });

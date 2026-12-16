@@ -87,6 +87,14 @@ test('codes a visitor meets have an entry of their own', () => {
   assert.deepEqual(family, [])
 })
 
+test('a concurrent edit and a malformed check give different guidance', () => {
+  assert.equal(explainFailure('OS_EXEC_REFUSED:proc:state_moved').kind, 'conflict')
+  for (const code of ['proc:invalid_process_expectation', 'vfs:invalid_read_set']) {
+    assert.equal(explainFailure(code).kind, 'internal')
+    assert.ok(hasOwnMessage(code))
+  }
+})
+
 test('the innermost known code explains a nested failure, and the whole text stays in details', () => {
   const nested = explainFailure('OS_EXEC_REFUSED:proc:compute_denied')
   assert.equal(nested.code, 'proc:compute_denied', 'the innermost code explains a nested failure')

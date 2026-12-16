@@ -67,6 +67,26 @@ export const ENV_PRESETS = Object.freeze({
     packages: { 'wasm-tools': 'starter:wasm-tools', 'tree-sitter': 'starter:tree-sitter', jq: 'starter:jq', ast: 'starter:ast' },
     topics: ['vfs', 'source'],
   }),
+  coding: Object.freeze({
+    format: ENV_MANIFEST_FORMAT,
+    runtime: 'wasm-os',
+    packages: {
+      python3: 'image:python3',
+      ...pythonPackages,
+      js: 'starter:js',
+      node: 'starter:node',
+      rg: 'starter:rg',
+      fd: 'starter:fd',
+      jq: 'starter:jq',
+      sqlite3: 'starter:sqlite3',
+      'tree-sitter': 'starter:tree-sitter',
+      'tendril-build': 'starter:tendril-build',
+      oxc: 'starter:tendril-build',
+      ast: 'starter:tendril-build',
+      'wasm-tools': 'starter:wasm-tools',
+    },
+    topics: ['vfs', 'db', 'source', 'procs'],
+  }),
   full: Object.freeze({
     format: ENV_MANIFEST_FORMAT,
     runtime: 'wasm-os',
@@ -325,6 +345,7 @@ export async function lockEnv(manifest, {
   precompile = false,
   ociMirrors,
   fetchFn = globalThis.fetch,
+  onProgress = null,
 } = {}) {
   if (!manifest || manifest.format !== ENV_MANIFEST_FORMAT) {
     throw new Error(`ENV_MANIFEST_INVALID:${manifest?.format}`)
@@ -378,7 +399,11 @@ export async function lockEnv(manifest, {
   const modules = Object.create(null)
   const lockedPackages = {}
   const starters = new Map()
-  for (const [mountName, spec] of Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+  const sortedSpecs = Object.entries(specs).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  let specIndex = 0
+  for (const [mountName, spec] of sortedSpecs) {
+    specIndex++
+    onProgress?.({ phase: 'lock', name: mountName, spec, index: specIndex, total: sortedSpecs.length })
     // A Python library at /pkg/<mount>/lib: the lock names it in CHRONOLOG_PYTHON_LIBDIRS, which
     // the image's Python appends to its path (sitecustomize); no PYTHONPATH.
     if (spec.startsWith('python-lib:')) {

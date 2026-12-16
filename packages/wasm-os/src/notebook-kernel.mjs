@@ -100,6 +100,7 @@ const spentQuantum = proc => {
 export const kernelPending = proc => waitingForHttp(proc) || (proc?.status === 'yielded' && !spentQuantum(proc)) ||
   (proc?.status === 'waiting' && proc.waitReason === 'pipe')
 const HTTP_PENDING = Object.freeze({ pending: 'http' })
+const YIELDED_PENDING = Object.freeze({ pending: 'yielded' })
 
 /** Whether the kernel finished starting: it printed its ready frame and waits for a cell. */
 export function kernelReady(proc) {
@@ -185,6 +186,47 @@ export function summarizeProgress(events) {
 }
 
 /**
+ * Zero-execution live status of a shared kernel process, folded purely from `proc`.
+ * Tells peers whether the kernel is idle, paused mid-computation (`canContinue: true`, any peer
+ * with `compute` permission can step it forward), waiting on child pipes, or waiting on another
+ * owner's browser for an HTTP receipt (`waitingForOtherOwner: true`, so an offline-owner peer can
+ * fork onto a kernel they own).
+ */
+export function kernelLiveStatus(proc, { deviceKey = null, pid = proc?.pid } = {}) {
+  if (!record(proc)) {
+    return { state: 'missing', pid: typeof pid === 'string' ? pid : null, step: null, checkpointRoot: null,
+      incarnation: null, ownerKey: null, canContinue: false, waitingForOtherOwner: false, waiting: null }
+  }
+  const basis = kernelBasis(proc, typeof pid === 'string' ? pid : proc.pid)
+  const ownerKey = typeof proc.ownerKey === 'string' && proc.ownerKey ? proc.ownerKey : null
+  const isEnded = proc.status === 'exited' || proc.status === 'killed'
+  const isHttp = waitingForHttp(proc)
+  const isPipe = proc.status === 'waiting' && proc.waitReason === 'pipe'
+  const isYielded = proc.status === 'yielded'
+  const state = isEnded ? 'ended' : isHttp ? 'waiting_http' : isPipe ? 'waiting_pipe' : isYielded ? 'yielded' : 'idle'
+  const waitingForOtherOwner = Boolean(isHttp && typeof deviceKey === 'string' && deviceKey && ownerKey && ownerKey !== deviceKey)
+  let waiting = null
+  if (isHttp) {
+    const lastFetch = parseKernelFrames(proc.stdout ?? proc.stdoutDelta)
+      .findLast(frame => frame.type === 'progress' && frame.event === 'fetch' && typeof frame.url === 'string')
+    if (lastFetch) {
+      waiting = decodeURIComponent(String(lastFetch.url).split(/[?#]/u)[0].split('/').filter(Boolean).at(-1) ?? lastFetch.url)
+    }
+  }
+  return {
+    state,
+    pid: basis?.pid ?? null,
+    step: basis?.step ?? null,
+    checkpointRoot: basis?.checkpointRoot ?? null,
+    incarnation: basis?.incarnation ?? null,
+    ownerKey,
+    canContinue: isYielded,
+    waitingForOtherOwner,
+    waiting,
+  }
+}
+
+/**
  * The kernel as it was at `atMs`: the last retained step at or before that time that ended
  * between cells (the last frame it wrote is a reply or the ready frame), as a state a fork can name. Null
  * when the process kept no such step that early. Returns `{ pid, incarnation, step,
@@ -218,8 +260,9 @@ export function kernelPointAt(proc, atMs, pid = proc?.pid) {
  *   stale    the kernel moved on: the user decides, nothing is reordered
  */
 export function decideKernelRun({ named = null, head = null, window, intent = 'run' }) {
-  if (!['run', 'run-anyway', 'restore'].includes(intent)) throw refusal('invalid_intent', 'Unknown run intent.')
+  if (!['run', 'run-anyway', 'restore', 'attach'].includes(intent)) throw refusal('invalid_intent', 'Unknown run intent.')
   if (!named?.pid) return { decision: 'spawn' }
+  if (intent === 'attach' && head) return { decision: 'run', basis: head }
   if (named.window !== window) {
     if (!head) return { decision: 'spawn', reason: 'The kernel this notebook came from has ended.' }
     return { decision: 'fork', from: named, reason: 'This notebook is a fork: its kernel forks too.' }
@@ -246,7 +289,7 @@ const procUpdate = (topic, command, args) => ({ topic, command, input: { command
 
 /** The `procs` updates for the three kernel operations. */
 export const kernelUpdates = {
-  spawn({ topic = 'procs', pid, descriptorRef, cellFuel = KERNEL_BUDGET.cellFuel, env = {}, cwd = '/mnt',
+  spawn({ topic = 'procs', pid, descriptorRef, cellFuel = KERNEL_BUDGET.cellFuel, quantumFuel = cellFuel, env = {}, cwd = '/mnt',
     permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } }) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     if (typeof descriptorRef !== 'string' || !descriptorRef.startsWith('cas:sha256-'))
@@ -257,7 +300,7 @@ export const kernelUpdates = {
       // A raw terminal: an empty read waits for the next request instead of ending input, and
       // requests are neither echoed nor edited.
       tty: { cols: 80, rows: 24, raw: true },
-      halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: cellFuel, quantumFuel: cellFuel },
+      halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: cellFuel, quantumFuel },
       permissions, runFirstQuantum: true,
     })]
   },
@@ -290,7 +333,7 @@ export const kernelUpdates = {
  * first, then submits the planned operation with its read assumptions.
  */
 export function createKernelSession({ transport, window, descriptorRef, topic = 'procs', cellFuel = KERNEL_BUDGET.cellFuel,
-  env = {}, permissions, newId = () => globalThis.crypto.randomUUID() }) {
+  quantumFuel = cellFuel, env = {}, permissions, newId = () => globalThis.crypto.randomUUID() }) {
   const pidFor = () => kernelPid(window, newId())
 
   async function start(pid, updates) {
@@ -308,7 +351,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
 
   async function spawn() {
     const pid = pidFor()
-    const proc = await start(pid, kernelUpdates.spawn({ topic, pid, descriptorRef, cellFuel, env, ...(permissions && { permissions }) }))
+    const proc = await start(pid, kernelUpdates.spawn({ topic, pid, descriptorRef, cellFuel, quantumFuel, env, ...(permissions && { permissions }) }))
     const ready = kernelReady(proc)
     if (!ready) throw refusal('start', 'The kernel did not start. ' + String(proc?.stderr ?? '').trim().split('\n').at(-1))
     return { ...kernelBasis(proc, pid), window, ...ready, count: 0 }
@@ -341,12 +384,102 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
   }
 
   /**
+   * Advance a yielded kernel process by one committed quantum. Any peer with `compute`
+   * permission on the kernel can call this to cooperatively step a long-running cell.
+   */
+  async function stepOnce(pid, { signal = null } = {}) {
+    if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
+    if (signal?.aborted) throw interrupted()
+    const current = await transport.get(pid)
+    if (!current) throw refusal('missing', 'The kernel process is gone.')
+    if (current.status !== 'yielded') {
+      return { proc: current, basis: kernelBasis(current, pid), stepped: false, waiting: waitingForInput(current), yielded: false }
+    }
+    const procs = await transport.apply(kernelUpdates.step({ topic, pid }), {
+      expected: kernelBasis(current, pid),
+      signal,
+      check: () => {},
+    })
+    const next = procs?.[pid] ?? await transport.get(pid)
+    return { proc: next, basis: kernelBasis(next, pid), stepped: true, waiting: waitingForInput(next), yielded: next?.status === 'yielded' }
+  }
+
+  /**
+   * Collaboratively continue a yielded cell computation on `pid` until it finishes or hits
+   * `maxQuanta` steps. If another peer advances the kernel concurrently (`kernel:stale`), re-reads
+   * the newer shared checkpoint and continues from there.
+   */
+  async function continueRun({ pid, requestId, cell = '', maxQuanta = 16, signal = null, onProgress = null }) {
+    if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
+    if (!Number.isSafeInteger(maxQuanta) || maxQuanta < 1) throw refusal('invalid_budget', 'maxQuanta must be a positive integer.')
+    let proc = await transport.get(pid)
+    if (!proc) throw refusal('missing', 'The kernel process is gone.')
+    let steps = 0
+    while (proc?.status === 'yielded' && steps < maxQuanta) {
+      if (signal && signal.aborted) throw interrupted()
+      if (kernelPending(proc)) {
+        if (typeof transport.settled !== 'function') throw refusal('http', 'This cell waits for an HTTP response or for its processes, and this notebook cannot wait for them.')
+        proc = await transport.settled(pid, { signal, fromStep: proc?.step ?? null })
+        break
+      }
+      try {
+        const res = await stepOnce(pid, { signal })
+        proc = res.proc
+        if (res.stepped) steps += 1
+        onProgress?.({ event: 'quantum', pid, step: proc?.step ?? null, steps, maxQuanta })
+      } catch (error) {
+        if (error?.code === 'kernel:stale') {
+          proc = await transport.get(pid)
+          continue
+        }
+        throw error
+      }
+    }
+    if (kernelPending(proc)) {
+      if (typeof transport.settled !== 'function') throw refusal('http', 'This cell waits for an HTTP response or for its processes, and this notebook cannot wait for them.')
+      proc = await transport.settled(pid, { signal, fromStep: proc?.step ?? null })
+    }
+    let reply = null
+    if (waitingForInput(proc) && requestId) {
+      try {
+        reply = kernelReply(proc, requestId, { cellFuel: cellFuel * maxQuanta, cell })
+      } catch (error) {
+        if (error?.code === 'kernel:no_reply') {
+          const all = parseKernelFrames(proc.stdout).findLast(item => item.id === requestId && item.type === 'execute_reply')
+          if (all && ['ok', 'error'].includes(all.status) && Number.isSafeInteger(all.execution_count) && Array.isArray(all.outputs) && all.outputs.every(validOutput)) {
+            reply = {
+              status: all.status,
+              executionCount: all.execution_count,
+              outputs: all.outputs,
+              ...(all.clipped ? { clipped: true } : {}),
+              ...(all.ename ? { ename: all.ename, evalue: String(all.evalue ?? '') } : {}),
+            }
+          } else throw error
+        } else throw error
+      }
+    } else if (!waitingForInput(proc)) {
+      kernelReply(proc, requestId ?? '', { cellFuel: cellFuel * maxQuanta, cell })
+    }
+    return {
+      kernel: { ...kernelBasis(proc, pid), window, ...(reply ? { count: reply.executionCount } : {}) },
+      reply,
+      steps,
+    }
+  }
+
+  /**
    * Run one cell. Returns { kernel, reply, decision } where `kernel` is the
    * record the document stores with the outputs. Throws a refusal with
    * code kernel:stale when the kernel moved on and the user has not chosen.
    * Aborting `signal` (Interrupt) before the run is signed abandons it.
+   *
+   * When `maxQuanta > 1`, a long-running cell commits checkpointed `yielded` steps so this peer
+   * or any other peer with `compute` permission can collaboratively step it to completion.
+   * Pass `yieldAfterFirst: true` with `maxQuanta > 1` to return immediately after committing
+   * the initial yielded checkpoint (so another peer can call `continueRun()`).
    */
-  async function execute({ named = null, cell, source, intent = 'run', requestId = newId(), signal = null, onProgress = null }) {
+  async function execute({ named = null, cell, source, intent = 'run', requestId = newId(), signal = null, onProgress = null, maxQuanta = 1, yieldAfterFirst = false }) {
+    if (!Number.isSafeInteger(maxQuanta) || maxQuanta < 1) throw refusal('invalid_budget', 'maxQuanta must be a positive integer.')
     const line = encodeKernelRequest({ id: requestId, cell, source })
     const head = named?.pid ? await transport.get(named.pid) : null
     const live = head && head.status !== 'exited' && head.status !== 'killed' ? kernelBasis(head, named.pid) : null
@@ -362,7 +495,8 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
       signal,
       check(projected) {
         const proc = projected?.[basis.pid]
-        previewed = kernelPending(proc) ? HTTP_PENDING : kernelReply(proc, requestId, { cellFuel, cell })
+        if (maxQuanta > 1 && proc?.status === 'yielded') previewed = YIELDED_PENDING
+        else previewed = kernelPending(proc) ? HTTP_PENDING : kernelReply(proc, requestId, { cellFuel, cell })
       },
     })
     // The committed state answers; a transport that returns its preview gives
@@ -385,9 +519,25 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
       after = await transport.settled(basis.pid, { signal, onStep: heard, fromStep: after?.step ?? null })
       previewed = null
     }
+    if (maxQuanta > 1 && after?.status === 'yielded') {
+      if (yieldAfterFirst) {
+        return {
+          decision: choice.decision, requeued: !!choice.requeued, yielded: true, requestId,
+          kernel: { ...kernel, ...kernelBasis(after, basis.pid), window },
+          reply: null,
+        }
+      }
+      const resumed = await continueRun({ pid: basis.pid, requestId, cell, maxQuanta: maxQuanta - 1, signal, onProgress })
+      return {
+        decision: choice.decision, requeued: !!choice.requeued, steps: resumed.steps + 1,
+        kernel: { ...kernel, ...resumed.kernel, window },
+        reply: resumed.reply,
+        ...(events.length > 0 && { fetches: summarizeProgress(events) }),
+      }
+    }
     let reply
     try { reply = kernelReply(after, requestId, { cellFuel, cell }) } catch (error) {
-      if (!previewed || previewed === HTTP_PENDING) throw error
+      if (!previewed || previewed === HTTP_PENDING || previewed === YIELDED_PENDING) throw error
       reply = previewed
     }
     return {
@@ -398,7 +548,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
     }
   }
 
-  return { execute, spawn, fork, end }
+  return { execute, spawn, fork, end, stepOnce, continueRun }
 }
 
 /**
@@ -461,5 +611,181 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
         }
       }
     },
+  }
+}
+
+export const KERNEL_ACTIVITY_FORMAT = 'chronolog-notebook-activity/v1'
+export const kernelActivityTopic = pid => `os-nb-activity:${pid}`
+
+/** Deterministic small backup delay in [40, 200] ms derived from (peerId, step) to prevent takeover thundering herds. */
+export function coprocessBackupDelayMs(peerId, step) {
+  let h = 2166136261 >>> 0
+  const s = `${peerId ?? ''}:${step ?? 0}`
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 16777619) >>> 0
+  }
+  return 40 + (h % 161)
+}
+
+/**
+ * Deterministic cross-peer coprocessor for a shared notebook kernel.
+ *
+ * Temporal semantics:
+ *   - Every `step(pid)` is a pure deterministic transition of `(pid, step, checkpointRoot)` fenced
+ *     by `expected`, so any peer with `compute` permission produces the bit-identical next checkpoint
+ *     and races resolve cleanly via `kernel:stale`.
+ *   - To avoid wasted duplicate CPU across caring peers, a stepping peer broadcasts a short ephemeral
+ *     baton lease (`status: 'stepping', step, peerId, leaseUntil`) over `signals`. Other peers shadow
+ *     live progress without duplicating work and automatically take over after `leaseUntil + backupDelayMs`
+ *     if the active stepper disconnects or stalls.
+ *   - In `mode: 'auto'` (default), the active stepper runs continuously at 0 ms overhead while caring
+ *     peers provide instant failover. In `mode: 'relay'`, after stepping step `k`, a peer yields a
+ *     brief `relayHandOffMs` baton so another active peer can claim step `k+1` immediately.
+ */
+export function createKernelCoprocessor({
+  session,
+  transport,
+  pid,
+  peerId = 'peer-' + globalThis.crypto.randomUUID().slice(0, 8),
+  by = 'peer',
+  signals = null,
+  maxQuanta = 32,
+  leaseMs = 2500,
+  mode = 'auto',
+  relayHandOffMs = 120,
+  now = () => Date.now(),
+  onStatus = null,
+} = {}) {
+  if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
+  let stopped = false
+  let stepping = false
+  let stepsTaken = 0
+  let lastSteppedStep = -1
+  let remoteLease = null // { peerId, by, step, leaseUntil }
+  let wakeTimer = null
+  const abortController = new AbortController()
+
+  function clearWake() {
+    if (wakeTimer !== null) { clearTimeout(wakeTimer); wakeTimer = null }
+  }
+
+  function broadcast(payload) {
+    if (!signals?.available || typeof signals.send !== 'function') return
+    void signals.send({
+      topic: kernelActivityTopic(pid),
+      payload: { format: KERNEL_ACTIVITY_FORMAT, pid, peerId, by, ...payload },
+    }).catch(() => {})
+  }
+
+  function notifyRemote(payload) {
+    if (!record(payload) || payload.format !== KERNEL_ACTIVITY_FORMAT || payload.pid !== pid) return
+    if (payload.peerId === peerId) return
+    if (payload.status === 'stepping' && Number.isSafeInteger(payload.step)) {
+      remoteLease = {
+        peerId: String(payload.peerId ?? ''),
+        by: String(payload.by ?? 'someone'),
+        step: payload.step,
+        leaseUntil: Number.isFinite(payload.leaseUntil) ? payload.leaseUntil : now() + leaseMs,
+      }
+      onStatus?.({ event: 'peer-stepping', pid, step: payload.step, by: remoteLease.by, peerId: remoteLease.peerId })
+    } else if (payload.status === 'idle' || payload.status === 'handoff') {
+      if (remoteLease && (!payload.peerId || remoteLease.peerId === payload.peerId)) remoteLease = null
+      if (!stopped) schedule(0)
+    }
+  }
+
+  function schedule(delayMs) {
+    if (stopped) return
+    clearWake()
+    wakeTimer = setTimeout(() => { wakeTimer = null; void tick() }, Math.max(0, delayMs))
+  }
+
+  /**
+   * Inspect the shared kernel once and either:
+   *   - step it immediately (0 ms) when yielded and unleased,
+   *   - defer cleanly when another peer holds an active baton lease for this exact step, or
+   *   - report settled/idle when the computation is no longer yielded.
+   */
+  async function tick() {
+    if (stopped || stepping) return { action: 'busy' }
+    const proc = await transport.get(pid)
+    if (!proc || proc.status !== 'yielded') {
+      remoteLease = null
+      onStatus?.({ event: 'settled', pid, status: proc?.status ?? 'missing', step: proc?.step ?? null })
+      return { action: 'settled', proc }
+    }
+    if (stepsTaken >= maxQuanta) {
+      onStatus?.({ event: 'budget', pid, step: proc.step, stepsTaken })
+      return { action: 'budget', proc }
+    }
+    const t = now()
+    if (remoteLease && remoteLease.step === proc.step && t < remoteLease.leaseUntil) {
+      const waitMs = (remoteLease.leaseUntil - t) + coprocessBackupDelayMs(peerId, proc.step)
+      schedule(waitMs)
+      return { action: 'deferred', by: remoteLease.by, step: proc.step, waitMs }
+    }
+    if (mode === 'relay' && lastSteppedStep === proc.step - 1 && !remoteLease) {
+      // Brief baton yield so another caring peer can take the next step; step ourselves if none claims it.
+      lastSteppedStep = -1
+      broadcast({ status: 'handoff', step: proc.step })
+      schedule(relayHandOffMs)
+      return { action: 'handoff', step: proc.step }
+    }
+    stepping = true
+    const claimedStep = proc.step
+    broadcast({ status: 'stepping', step: claimedStep, leaseUntil: now() + leaseMs })
+    try {
+      const res = await session.stepOnce(pid, { signal: abortController.signal })
+      if (res.stepped) {
+        stepsTaken += 1
+        lastSteppedStep = claimedStep
+        onStatus?.({ event: 'stepped', pid, step: res.proc?.step ?? null, stepsTaken, by })
+      }
+      if (res.yielded && !stopped) schedule(0)
+      else broadcast({ status: 'idle', step: res.proc?.step ?? claimedStep })
+      return { action: 'stepped', stepped: res.stepped, proc: res.proc, stepsTaken }
+    } catch (error) {
+      if (error?.code === 'kernel:stale') {
+        // Another peer landed this exact step first — converge cleanly onto their newer checkpoint.
+        if (!stopped) schedule(0)
+        return { action: 'converged', step: claimedStep }
+      }
+      if (error?.code === 'kernel:interrupted') return { action: 'stopped' }
+      throw error
+    } finally {
+      stepping = false
+    }
+  }
+
+  function start() {
+    stopped = false
+    if (signals?.available && typeof signals.subscribe === 'function') {
+      (async () => {
+        try {
+          for await (const frame of signals.subscribe({ topics: [kernelActivityTopic(pid)], signal: abortController.signal })) {
+            if (stopped) break
+            notifyRemote(frame?.payload)
+          }
+        } catch {}
+      })()
+    }
+    void tick()
+  }
+
+  function stop() {
+    stopped = true
+    clearWake()
+    abortController.abort()
+    broadcast({ status: 'idle' })
+  }
+
+  return {
+    start,
+    stop,
+    tick,
+    notifyRemote,
+    get stepsTaken() { return stepsTaken },
+    get activeLease() { return remoteLease },
   }
 }
