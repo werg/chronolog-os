@@ -68,8 +68,7 @@ jobs:
           node scripts/verify-riscv-isa.mjs
       - name: Build the matching Cranelift native addon
         run: |
-          cargo build --locked --release --manifest-path packages/riscv-core/jet/Cargo.toml
-          cp packages/riscv-core/jet/target/release/{libchronolog_riscv_jet.so,chronolog_riscv_jet.node}
+          bash scripts/build-riscv-addon.sh
       - name: Require compiled execution, checkpoint transfer, timer claims and cold replay
         shell: bash
         run: |
@@ -147,8 +146,7 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           cargo build --locked --release --target wasm32-unknown-unknown --manifest-path packages/riscv-core/reactor/Cargo.toml
-          cargo build --locked --release --manifest-path packages/riscv-core/jet/Cargo.toml
-          cp packages/riscv-core/jet/target/release/{libchronolog_riscv_jet.so,chronolog_riscv_jet.node}
+          bash scripts/build-riscv-addon.sh
       - name: Require the OS and RISC-V hot-loop budgets (finality waits 0, the JIT retires its loops)
         shell: bash
         run: npm run bench:os:check 2>&1 | tee bench-os.log
@@ -174,6 +172,8 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
+      - run: rustup target add wasm32-unknown-unknown
+      - run: npm run build:riscv-jet
       - run: npm run build --prefix packages/wasi-jet
       - run: node scripts/test-strict.mjs --group jet
       - name: Compare shell, jq and Tree-sitter across portable, native and restarted engines
