@@ -24,6 +24,7 @@ import { seedStandardModules } from '@chronolog/materializer'
 import {
   SHELL_WASM_PATH,
   createOs,
+  preinstalledPython,
   installOsPackage,
   runOnOs,
 } from '../packages/wasm-os/src/os.mjs'
@@ -153,7 +154,10 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
     assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
     assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: std['chronolog/sql'], imports: std })).ok, true)
     await app.sync()
-    await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs' })
+    // Only the wheel import needs a preinstalled tool. Everything else must
+    // come from the tested environment or the shell itself.
+    const { packages: { python3 } } = await preinstalledPython(app.cas)
+    await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: { python3 } })
 
     // 3. Declarative `chronolog.env.json` -> `lockEnv` -> `applyEnv`!
     const manifest = {
@@ -400,7 +404,7 @@ test('QuickJS loads relative, Node builtin and CAS-backed ESM modules in a real 
   const imports = await seedStandardModules(app.cas)
   assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok, true)
   await app.sync()
-  await createOs(app, { name: 'dev' })
+  await createOs(app, { name: 'dev', packages: {} })
   const library = await importLibraryTreeToCas(app.cas, {
     name: 'lib', files: { 'index.mjs': 'export { value } from "./sub.mjs"', 'sub.mjs': 'export const value = "abc"' },
   })
