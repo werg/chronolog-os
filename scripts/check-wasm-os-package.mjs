@@ -134,6 +134,38 @@ export function retainArchives(cwd, packs, destination) {
   }
 }
 
+function runConsumer(cwd, code) {
+  execFileSync(process.execPath, ['--input-type=module', '-e', code], { cwd, stdio: 'inherit' })
+}
+
+export function checkInstalled(cwd) {
+  runConsumer(cwd, `
+    import assert from 'node:assert/strict'
+    import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
+    import { preinstalledJobs, preinstalledPackages } from '@chronolog/wasm-os'
+    const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+    const pkgs = await preinstalledPackages(cas)
+    for (const command of ['nano', 'sqlite3', 'bc', 'sed', 'xz']) assert.match(pkgs[command] ?? '', /^cas:sha256-/u, command)
+    for (const command of ['less', 'lua', 'gawk', 'diff']) assert.match((await preinstalledPackages(cas, { exceptions: 'wasm-eh-v1' }))[command] ?? '', /^cas:sha256-/u, command)
+    for (const command of ['python3', 'python', 'py', 'ipython', 'traitlets']) assert.match(pkgs[command] ?? '', /^cas:sha256-/u, command)
+    const jobs = await preinstalledJobs(cas)
+    for (const command of ['nano', 'sqlite3']) assert.match(jobs[command] ?? '', /^cas:sha256-/u, command)
+    for (const command of ['python3', 'python', 'ipython']) assert.match(jobs[command]?.descriptor ?? '', /^cas:sha256-/u, command)
+  `)
+  runConsumer(cwd, `
+    import assert from 'node:assert/strict'
+    import { readFileSync } from 'node:fs'
+    import { osTopic, SHELL_WASM_PATH } from '@chronolog/wasm-os'
+    import { INTERACTIVE_APPS, readInteractiveAppProgram } from '@chronolog/wasm-os/proc-tree'
+    import { readStarterPackageBytes } from '@chronolog/wasm-os/packages'
+    assert.equal(osTopic('dev'), 'os/dev')
+    assert.ok(WebAssembly.validate(readFileSync(SHELL_WASM_PATH)))
+    for (const tool of ${JSON.stringify(tools)}) assert.ok(WebAssembly.validate(readStarterPackageBytes(tool)), tool)
+    for (const name of ['python3', 'py']) assert.equal(readStarterPackageBytes(name), null, name + ' is the image CPython, not a starter')
+    for (const app of new Set([...${JSON.stringify(apps)}, ...Object.keys(INTERACTIVE_APPS)])) assert.ok(WebAssembly.validate(readInteractiveAppProgram(app).bytes), app)
+  `)
+}
+
 function checkPackages(destination) {
   const pin = JSON.parse(readFileSync(join(root, 'vendor/chronolog/PIN.json'), 'utf8'))
   const peer = resolve(root, 'vendor/chronolog', pin.packages['@chronolog/peer-session'].file)
@@ -159,7 +191,7 @@ function checkPackages(destination) {
     }
     const install = archives => execFileSync('npm', ['install', '--ignore-scripts', '--prefer-offline', '--no-fund', '--no-audit',
       ...archives.map(pack => join(cwd, pack.filename)), peer], { cwd, stdio: 'inherit' })
-    const smoke = code => execFileSync(process.execPath, ['--input-type=module', '-e', code], { cwd, stdio: 'inherit' })
+    const smoke = code => runConsumer(cwd, code)
     writeFileSync(join(cwd, 'package.json'), JSON.stringify({ name: 'consumer', private: true, type: 'module' }))
     const [core, ...companions] = packs
     assert.equal(core.name, '@chronolog/wasm-os')
@@ -185,23 +217,7 @@ function checkPackages(destination) {
       assert.throws(() => readInteractiveAppProgram('pi'), /npm install @chronolog\\/wasm-os-apps/)
     `)
     install([...companions, image])
-    smoke(imports + `
-      import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session/kernel'
-      import { preinstalledJobs, preinstalledPackages } from '@chronolog/wasm-os'
-      const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
-      const pkgs = await preinstalledPackages(cas)
-      for (const command of ['nano', 'sqlite3', 'bc', 'sed', 'xz']) assert.match(pkgs[command] ?? '', /^cas:sha256-/u, command)
-      for (const command of ['less', 'lua', 'gawk', 'diff']) assert.match((await preinstalledPackages(cas, { exceptions: 'wasm-eh-v1' }))[command] ?? '', /^cas:sha256-/u, command)
-      for (const command of ['python3', 'python', 'py', 'ipython', 'traitlets']) assert.match(pkgs[command] ?? '', /^cas:sha256-/u, command)
-      const jobs = await preinstalledJobs(cas)
-      for (const command of ['nano', 'sqlite3']) assert.match(jobs[command] ?? '', /^cas:sha256-/u, command)
-      for (const command of ['python3', 'python', 'ipython']) assert.match(jobs[command]?.descriptor ?? '', /^cas:sha256-/u, command)
-    `)
-    smoke(imports + `
-      for (const tool of ${JSON.stringify(tools)}) assert.ok(WebAssembly.validate(readStarterPackageBytes(tool)), tool)
-      for (const name of ['python3', 'py']) assert.equal(readStarterPackageBytes(name), null, name + ' is the image CPython, not a starter')
-      for (const app of ${JSON.stringify(apps)}) assert.ok(WebAssembly.validate(readInteractiveAppProgram(app).bytes), app)
-    `)
+    checkInstalled(cwd)
     if (destination) retainArchives(cwd, [...packs, image], destination)
     for (const pack of [...packs, image]) console.log('Packed consumer passed', pack.name, pack.version, pack.size, 'bytes (', pack.unpackedSize, 'unpacked )')
   } finally {
