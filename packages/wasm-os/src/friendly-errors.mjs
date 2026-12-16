@@ -556,3 +556,79 @@ export function explainMissingModule(text, { wheels = [], notebook = false } = {
   const run = `${notebook ? '%' : ''}pip install ${dist}`
   return { module, dist, title: `${module} is not installed yet.`, suggestions: [{ kind: 'pip', text: `Install it: ${run}`, run }] }
 }
+
+/** Curated owner-approval HTTP egress origin presets for common agent coding workflows. */
+export const HTTP_EGRESS_PRESETS = Object.freeze({
+  'dev-registries': Object.freeze(['https://registry.npmjs.org', 'https://pypi.org', 'https://files.pythonhosted.org', 'https://github.com', 'https://codeload.github.com']),
+  npm: Object.freeze(['https://registry.npmjs.org']),
+  pypi: Object.freeze(['https://pypi.org', 'https://files.pythonhosted.org']),
+  github: Object.freeze(['https://github.com', 'https://api.github.com', 'https://codeload.github.com']),
+})
+
+/**
+ * Machine-readable self-healing recovery hint for coding agents based on a failure/code/stderr.
+ * Always returns `{ code, retryable, action, suggestedFix, ... }` or `null` when unknown.
+ */
+export function suggestRecovery(failure, { stderr = '', code = null, missingCommand: missing = null } = {}) {
+  const errCode = String(code ?? failure?.code ?? '')
+  const text = String(stderr ?? '')
+  if (missing && Array.isArray(missing.suggestions) && missing.suggestions.length > 0) {
+    return {
+      code: 'COMMAND_NOT_FOUND',
+      retryable: true,
+      action: 'use_suggestion',
+      suggestedFix: missing.suggestions[0].run ?? missing.suggestions[0].text,
+      suggestions: missing.suggestions,
+    }
+  }
+  if (/chronolog_proc:unauthorized_or_undeclared/u.test(text) || /unauthorized_or_undeclared/u.test(errCode)) {
+    const needsSource = /\bgit\b|chronolog::source|tendril::source/u.test(text)
+    const needsDb = /\bsql\b|sql_exec/u.test(text)
+    const writes = needsSource ? ['source'] : needsDb ? ['db'] : ['source', 'db']
+    return {
+      code: 'TOPIC_WRITE_UNDECLARED',
+      retryable: true,
+      action: 'declare_writes',
+      requiredWrites: writes,
+      suggestedFix: `Re-run with writes: ${JSON.stringify(writes)}`,
+    }
+  }
+  if (/http:(?:denied|unavailable|approval)/u.test(text) || /http:(?:denied|unavailable|approval)/u.test(errCode)) {
+    const origin = /(https?:\/\/[^/\s'"]+)/u.exec(text)?.[1] ?? null
+    return {
+      code: 'HTTP_APPROVAL_REQUIRED',
+      retryable: true,
+      action: 'approve_http_origin',
+      origin,
+      presets: HTTP_EGRESS_PRESETS,
+      suggestedFix: origin ? `Request owner HTTP egress approval for ${origin}` : 'Request owner HTTP egress approval (or apply HTTP_EGRESS_PRESETS["dev-registries"])',
+    }
+  }
+  if (errCode === 'SIGXCPU' || /status 152|fuel|OS_FUEL/iu.test(errCode + ' ' + text)) {
+    return {
+      code: 'FUEL_LIMIT_EXCEEDED',
+      retryable: true,
+      action: 'increase_fuel',
+      suggestedFix: 'Narrow the command scope or re-run with a higher maxFuel budget',
+    }
+  }
+  if (/VFS_CONFLICT|expectedVersion|CONFLICT/u.test(errCode + ' ' + text)) {
+    return {
+      code: 'CONCURRENT_EDIT_CONFLICT',
+      retryable: true,
+      action: 'reread_and_retry',
+      suggestedFix: 'Re-read the file to obtain the latest version and re-apply the edit',
+    }
+  }
+  if (errCode === 'SANDBOX_EDIT_NOT_FOUND') {
+    return {
+      code: 'SANDBOX_EDIT_NOT_FOUND',
+      retryable: true,
+      action: 'inspect_fuzzy_match',
+      suggestedFix: 'Use the closestMatch line numbers and snippet to correct oldText',
+    }
+  }
+  return failure?.code
+    ? { code: failure.code, retryable: false, action: 'inspect_error', suggestedFix: failure.next ?? failure.body ?? failure.title }
+    : null
+}
