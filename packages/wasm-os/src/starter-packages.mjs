@@ -81,6 +81,12 @@ export const STARTER_PACKAGES = Object.freeze({
     wasmPath: toolArtifact('zk.wasm'),
     description: 'Verify zero-knowledge process proofs (chronolog-wasi-process-proof/v1, RISC Zero succinct receipts); proving is host-only',
   }),
+  'chronolog-tools': Object.freeze({
+    name: 'chronolog-tools',
+    version: '0.1.0',
+    wasmPath: toolArtifact('chronolog-tools.wasm'),
+    description: 'Directly-compiled Rust WASI multicall developer suite (curl, wget, npm, npx, make, zip, unzip, HTTPS Git) over /dev/chronolog',
+  }),
   filter: Object.freeze({
     name: 'filter',
     wasmPath: FILTER_WASM_PATH,

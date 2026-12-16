@@ -380,7 +380,9 @@ static JSModuleDef *load_module(JSContext *ctx, const char *name, void *opaque) 
     else if (!strcmp(name, "node:path") || !strcmp(name, "node:path/posix"))
         src = "export default path; export const {normalize,join,resolve,isAbsolute,dirname,basename,extname,sep,delimiter}=path";
     else if (!strcmp(name, "node:crypto"))
-        src = "export default crypto; export const {createHash}=crypto";
+        src = "export default crypto; export const {createHash,createHmac,randomBytes,randomUUID,timingSafeEqual,getRandomValues}=crypto";
+    else if (!strcmp(name, "node:http") || !strcmp(name, "node:https"))
+        src = "const h=globalThis.__nodeHttp; export default h; export const {createServer,request,get}=h";
     else if (!strcmp(name, "node:buffer"))
         src = "export const Buffer=globalThis.Buffer; export default {Buffer}";
     else if (!strcmp(name, "node:process"))
@@ -389,6 +391,12 @@ static JSModuleDef *load_module(JSContext *ctx, const char *name, void *opaque) 
         src = "export function fileURLToPath(u){const s=String(u);if(!s.startsWith('file:///'))throw Error('Expected file URL');return decodeURIComponent(s.slice(7))}"
               "export function pathToFileURL(p){const href='file://'+path.resolve(p).split('/').map(encodeURIComponent).join('/');return {href,toString:()=>href}}"
               "export default {fileURLToPath,pathToFileURL}";
+    else if (!strcmp(name, "node:assert") || !strcmp(name, "node:assert/strict"))
+        src = "const a=globalThis.__nodeAssert; export default a; export const {ok,equal,strictEqual,notEqual,notStrictEqual,deepEqual,deepStrictEqual,throws,rejects,match,fail}=a";
+    else if (!strcmp(name, "node:test"))
+        src = "const t=globalThis.__nodeTest; export default t; export const {test,it,describe}=t";
+    else if (!strcmp(name, "node:os"))
+        src = "export const platform=()=>'wasi', arch=()=>'wasm32', tmpdir=()=>'/tmp', homedir=()=>process.env.HOME||'/mnt', EOL='\\n'; export default {platform,arch,tmpdir,homedir,EOL}";
     if (src) len = strlen(src);
     else if (name[0] == '/') src = file = read_entire_file(name, &len);
     if (!src) {
@@ -569,7 +577,18 @@ int main(int argc, char **argv) {
     char **script_argv = NULL;
 
     bool interactive = argc >= 2 && !strcmp(argv[1], "-i");
+    bool test_runner = argc >= 2 && !strcmp(argv[1], "--test");
     if (interactive) {
+        script_argc = argc - 2;
+        script_argv = argv + 2;
+    } else if (test_runner) {
+        const char *runner_src =
+            "const files = globalThis.__discoverTests(process.argv.slice(2));\n"
+            "if (!files.length) { console.error('No test files found'); process.exit(1); }\n"
+            "for (const f of files) { await import(f); }\n";
+        code = strdup(runner_src);
+        code_len = strlen(code);
+        filename = "<node-test>.mjs";
         script_argc = argc - 2;
         script_argv = argv + 2;
     } else if (argc >= 3 && (strcmp(argv[1], "-e") == 0 || strcmp(argv[1], "--eval") == 0)) {

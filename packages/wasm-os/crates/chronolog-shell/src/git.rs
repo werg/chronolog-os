@@ -316,9 +316,11 @@ fn topic_from_url(url: &str) -> String {
     let stripped = trimmed
         .strip_prefix("chronolog::")
         .or_else(|| trimmed.strip_prefix("chronolog://"))
+        .or_else(|| trimmed.strip_prefix("tendril::"))
+        .or_else(|| trimmed.strip_prefix("tendril://"))
         .unwrap_or(trimmed)
         .trim_start_matches('/');
-    if stripped.is_empty() {
+    if stripped.is_empty() || stripped == "self" {
         "source".to_string()
     } else {
         stripped.to_string()
@@ -341,7 +343,91 @@ struct BuiltTree {
     total_bytes: u64,
 }
 
-fn build_source_tree(dir: &DirNode) -> Result<BuiltTree, String> {
+fn cas_cache_path(root: &str, hash: &str) -> String {
+    format!("{root}/.git/cas/{hash}")
+}
+
+fn cache_cas_local(root: &str, hash: &str, bytes: &[u8]) {
+    let path = cas_cache_path(root, hash);
+    if !Path::new(&path).is_file() {
+        let _ = fs::create_dir_all(format!("{root}/.git/cas"));
+        let _ = fs::write(&path, bytes);
+    }
+}
+
+fn read_cas_local(root: &str, hash: &str) -> Result<Vec<u8>, String> {
+    if let Ok(bytes) = sdk::cas_read(hash) {
+        cache_cas_local(root, hash, &bytes);
+        return Ok(bytes);
+    }
+    fs::read(cas_cache_path(root, hash)).map_err(|_| format!("git: missing local object {hash}"))
+}
+
+fn re_admit_tree(root: &str, expected_sha: &str, tree_ref: &Value) -> Result<(), String> {
+    let cas_hash = tree_ref.get("hash").and_then(Value::as_str)
+        .ok_or_else(|| "source:treeRef_missing_hash".to_string())?;
+    if sdk::cas_read(cas_hash).is_ok() {
+        return Ok(());
+    }
+    let raw_json = fs::read(cas_cache_path(root, cas_hash))
+        .map_err(|_| format!("git push: missing local tree object {cas_hash}"))?;
+    let parsed: Value = serde_json::from_slice(&raw_json).map_err(|e| format!("source:bad_tree_json:{e}"))?;
+    let arr = parsed.get("entries").and_then(Value::as_array)
+        .ok_or_else(|| "source:bad_tree_entries".to_string())?;
+    let mut links: Vec<String> = Vec::new();
+    let mut verify_body: Vec<(String, bool, String, String)> = Vec::with_capacity(arr.len());
+    for item in arr {
+        let tuple = item.as_array().ok_or_else(|| "source:bad_entry".to_string())?;
+        if tuple.len() < 4 { return Err("source:short_entry".to_string()); }
+        let name = tuple[0].as_str().ok_or_else(|| "source:bad_name".to_string())?.to_string();
+        let mode = tuple[1].as_str().ok_or_else(|| "source:bad_mode".to_string())?.to_string();
+        let sha = tuple[2].as_str().ok_or_else(|| "source:bad_sha".to_string())?.to_string();
+        let child_ref = &tuple[3];
+        let child_hash = child_ref.get("hash").and_then(Value::as_str)
+            .ok_or_else(|| "source:child_missing_hash".to_string())?.to_string();
+        if mode == "40000" {
+            re_admit_tree(root, &sha, child_ref)?;
+            verify_body.push((name, true, mode, sha));
+        } else {
+            if sdk::cas_read(&child_hash).is_err() {
+                let blob = fs::read(cas_cache_path(root, &child_hash))
+                    .map_err(|_| format!("git push: missing local blob {child_hash}"))?;
+                if git_object_sha("blob", &blob) != sha {
+                    return Err(format!("git push: blob SHA mismatch for {name}"));
+                }
+                if sdk::cas_write(&blob, &[])? != child_hash {
+                    return Err(format!("git push: blob CAS hash mismatch for {name}"));
+                }
+            }
+            verify_body.push((name, false, mode, sha));
+        }
+        links.push(child_hash);
+    }
+    verify_body.sort_by(|a, b| {
+        let ka = if a.1 { format!("{}/", a.0) } else { a.0.clone() };
+        let kb = if b.1 { format!("{}/", b.0) } else { b.0.clone() };
+        ka.as_bytes().cmp(kb.as_bytes())
+    });
+    let mut git_body = Vec::new();
+    for (name, _, mode, sha) in verify_body {
+        git_body.extend_from_slice(mode.as_bytes());
+        git_body.push(b' ');
+        git_body.extend_from_slice(name.as_bytes());
+        git_body.push(0);
+        git_body.extend_from_slice(&hex_decode(&sha)?);
+    }
+    if !expected_sha.is_empty() && git_object_sha("tree", &git_body) != expected_sha {
+        return Err("git push: tree SHA mismatch".to_string());
+    }
+    links.sort();
+    links.dedup();
+    if sdk::cas_write(&raw_json, &links)? != cas_hash {
+        return Err("git push: tree CAS hash mismatch".to_string());
+    }
+    Ok(())
+}
+
+fn build_source_tree(repo_root: &str, dir: &DirNode) -> Result<BuiltTree, String> {
     struct Entry {
         name: String,
         is_dir: bool,
@@ -373,7 +459,7 @@ fn build_source_tree(dir: &DirNode) -> Result<BuiltTree, String> {
         });
     }
     for (name, sub) in &dir.dirs {
-        let built = build_source_tree(sub)?;
+        let built = build_source_tree(repo_root, sub)?;
         links.push(built.cas_hash.clone());
         files += built.files;
         total_bytes += built.total_bytes;
@@ -415,6 +501,7 @@ fn build_source_tree(dir: &DirNode) -> Result<BuiltTree, String> {
     links.sort();
     links.dedup();
     let cas_hash = sdk::cas_write(&doc_bytes, &links)?;
+    cache_cas_local(repo_root, &cas_hash, &doc_bytes);
     Ok(BuiltTree {
         git_sha,
         cas_hash,
@@ -424,7 +511,7 @@ fn build_source_tree(dir: &DirNode) -> Result<BuiltTree, String> {
     })
 }
 
-fn build_root_tree(index: &BTreeMap<String, StagedEntry>) -> Result<BuiltTree, String> {
+fn build_root_tree(repo_root: &str, index: &BTreeMap<String, StagedEntry>) -> Result<BuiltTree, String> {
     let mut root = DirNode::default();
     for (rel_path, entry) in index {
         let parts: Vec<&str> = rel_path.split('/').filter(|s| !s.is_empty()).collect();
@@ -437,7 +524,20 @@ fn build_root_tree(index: &BTreeMap<String, StagedEntry>) -> Result<BuiltTree, S
         }
         cur.files.insert(parts[parts.len() - 1].to_string(), entry.clone());
     }
-    build_source_tree(&root)
+    match build_source_tree(repo_root, &root) {
+        Err(e) if e == "cas_put:unadmitted_link" || e == "chronolog_proc:unauthorized_or_undeclared" => {
+            for (rel, entry) in index {
+                let bytes = staged_bytes(repo_root, rel, entry)?;
+                let h = sdk::cas_write(&bytes, &[])?;
+                if h != entry.cas_hash {
+                    return Err(format!("{rel}: index CAS hash mismatch"));
+                }
+                cache_cas_local(repo_root, &h, &bytes);
+            }
+            build_source_tree(repo_root, &root)
+        }
+        res => res,
+    }
 }
 
 fn collect_worktree_files(root: &str, rel_prefix: &str, out: &mut BTreeSet<String>) -> Result<(), String> {
@@ -476,6 +576,7 @@ fn collect_worktree_files(root: &str, rel_prefix: &str, out: &mut BTreeSet<Strin
 }
 
 fn read_tree_to_map(
+    repo_root: &str,
     expected_sha: &str,
     tree_ref: &Value,
     prefix: &str,
@@ -485,7 +586,7 @@ fn read_tree_to_map(
         .get("hash")
         .and_then(Value::as_str)
         .ok_or_else(|| "source:treeRef_missing_hash".to_string())?;
-    let raw_json = sdk::cas_read(cas_hash)?;
+    let raw_json = read_cas_local(repo_root, cas_hash)?;
     let parsed: Value = serde_json::from_slice(&raw_json).map_err(|e| format!("source:bad_tree_json:{e}"))?;
     if parsed.get("format").and_then(Value::as_str) != Some(SOURCE_TREE_FORMAT) {
         return Err("source:unexpected_tree_format".to_string());
@@ -507,7 +608,7 @@ fn read_tree_to_map(
         let child_ref = &tuple[3];
         let rel = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
         if mode == "40000" {
-            read_tree_to_map(&sha, child_ref, &rel, out_files)?;
+            read_tree_to_map(repo_root, &sha, child_ref, &rel, out_files)?;
             verify_body.push((name, true, mode, sha));
         } else {
             let blob_hash = child_ref
@@ -515,7 +616,7 @@ fn read_tree_to_map(
                 .and_then(Value::as_str)
                 .ok_or_else(|| "source:blob_missing_hash".to_string())?
                 .to_string();
-            let blob_bytes = sdk::cas_read(&blob_hash)?;
+            let blob_bytes = read_cas_local(repo_root, &blob_hash)?;
             let got = git_object_sha("blob", &blob_bytes);
             if got != sha {
                 return Err(format!("source:blob_hash_mismatch:{rel}:expected={sha}:got={got}"));
@@ -582,7 +683,7 @@ pub fn run(
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" {
         let _ = writeln!(
             stdout,
-            "usage: git <init|config|remote|status|add|commit|log|diff|apply|branch|checkout|rev-parse|show|ls-files|push|clone|pull> [args...]"
+            "usage: git <init|clone|config|remote|status|add|rm|mv|commit|log|diff|apply|branch|checkout|switch|restore|reset|merge|stash|tag|clean|blame|rev-parse|show|ls-files|ls-remote|push|pull|fetch> [args...]"
         );
         return 0;
     }
@@ -591,19 +692,31 @@ pub fn run(
         "clone" => cmd_clone(&args[1..], cwd, stdout),
         "config" => cmd_config(&args[1..], cwd, stdout),
         "remote" => cmd_remote(&args[1..], cwd, stdout),
-        "status" => cmd_status(cwd, stdout),
+        "status" => cmd_status(&args[1..], cwd, stdout),
         "add" => cmd_add(&args[1..], cwd),
+        "rm" => cmd_rm(&args[1..], cwd, stdout),
+        "mv" => cmd_mv(&args[1..], cwd),
         "commit" => cmd_commit(&args[1..], cwd, env, stdout),
         "log" => cmd_log(&args[1..], cwd, stdout),
-        "diff" => cmd_diff(cwd, stdout),
+        "diff" => cmd_diff(&args[1..], cwd, stdout),
         "apply" => crate::patch::apply(&args[1..], cwd, stdin, true).map_err(|e| format!("git apply: {e}")),
         "branch" => cmd_branch(&args[1..], cwd, stdout),
         "checkout" => cmd_checkout(&args[1..], cwd, stdout),
+        "switch" => cmd_switch(&args[1..], cwd, stdout),
+        "restore" => cmd_restore(&args[1..], cwd),
+        "reset" => cmd_reset(&args[1..], cwd, stdout),
+        "merge" => cmd_merge(&args[1..], cwd, env, stdout),
+        "stash" => cmd_stash(&args[1..], cwd, stdout),
+        "tag" => cmd_tag(&args[1..], cwd, stdout),
+        "clean" => cmd_clean(&args[1..], cwd, stdout),
+        "blame" => cmd_blame(&args[1..], cwd, stdout),
         "rev-parse" => cmd_rev_parse(&args[1..], cwd, stdout),
         "show" => cmd_show(&args[1..], cwd, stdout),
         "ls-files" => cmd_ls_files(cwd, stdout),
+        "ls-remote" => cmd_ls_remote(&args[1..], cwd, stdout),
         "push" => cmd_push(&args[1..], cwd, stdout),
-        "pull" | "fetch" => cmd_pull(&args[1..], cwd, stdout),
+        "pull" => cmd_pull(&args[1..], cwd, stdout),
+        "fetch" => cmd_fetch(&args[1..], cwd, stdout),
         other => Err(format!("git: '{other}' is not a git command")),
     };
     match res {
@@ -755,6 +868,7 @@ fn cmd_add(args: &[String], cwd: &str) -> Result<(), String> {
         let bytes = fs::read(&full).map_err(|e| format!("git add: read {full}: {e}"))?;
         let sha = git_object_sha("blob", &bytes);
         let cas_hash = sdk::cas_write(&bytes, &[])?;
+        cache_cas_local(&root, &cas_hash, &bytes);
         let idx_path = index_path(&root, &rel);
         if !meta.index.get(&rel).is_some_and(|e| e.sha == sha)
             || !Path::new(&idx_path).is_file()
@@ -800,6 +914,7 @@ fn cmd_commit(
     let mut meta = load_repo(&root)?;
     let mut message: Option<String> = None;
     let mut stage_all = false;
+    let mut amend = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -811,6 +926,10 @@ fn cmd_commit(
                 stage_all = true;
                 i += 1;
             }
+            "--amend" => {
+                amend = true;
+                i += 1;
+            }
             "-am" if i + 1 < args.len() => {
                 stage_all = true;
                 message = Some(args[i + 1].clone());
@@ -819,7 +938,12 @@ fn cmd_commit(
             _ => i += 1,
         }
     }
-    let msg = message.ok_or_else(|| "error: commit message required (-m <msg>)".to_string())?;
+    let msg = match message {
+        Some(m) => m,
+        None if amend => meta.head_sha().and_then(|s| meta.commits.get(&s)).map(|c| c.message.clone())
+            .ok_or_else(|| "fatal: nothing to amend".to_string())?,
+        None => return Err("error: commit message required (-m <msg>)".to_string()),
+    };
     if stage_all {
         let keys: Vec<String> = meta.index.keys().cloned().collect();
         for rel in keys {
@@ -834,6 +958,7 @@ fn cmd_commit(
                     continue;
                 }
                 let cas_hash = sdk::cas_write(&bytes, &[])?;
+        cache_cas_local(&root, &cas_hash, &bytes);
                 stage_bytes(&root, &rel, &bytes)?;
                 meta.index.insert(
                     rel,
@@ -849,20 +974,13 @@ fn cmd_commit(
     }
 
     // Same-invocation add + commit can build directly. If an earlier
-    // invocation staged the index, re-admit only verified VFS copies.
-    let built = match build_root_tree(&meta.index) {
-        Err(e) if e == "cas_put:unadmitted_link" => {
-            for (rel, entry) in &meta.index {
-                let bytes = staged_bytes(&root, rel, entry)?;
-                if sdk::cas_write(&bytes, &[])? != entry.cas_hash {
-                    return Err(format!("{rel}: index CAS hash mismatch"));
-                }
-            }
-            build_root_tree(&meta.index)?
-        }
-        result => result?,
+    // invocation staged the index, build_root_tree re-admits verified VFS copies.
+    let built = build_root_tree(&root, &meta.index)?;
+    let parents: Vec<String> = if amend {
+        meta.head_sha().and_then(|s| meta.commits.get(&s)).map(|c| c.parents.clone()).unwrap_or_default()
+    } else {
+        meta.head_sha().into_iter().collect()
     };
-    let parents: Vec<String> = meta.head_sha().into_iter().collect();
 
     let author_name = env
         .get("GIT_AUTHOR_NAME")
@@ -924,13 +1042,99 @@ fn cmd_commit(
     Ok(())
 }
 
-fn cmd_status(cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
+fn resolve_rev(meta: &RepoMeta, spec: &str) -> Option<String> {
+    let (base, steps) = if let Some((b, n)) = spec.split_once('~') {
+        (b, n.parse::<usize>().ok().unwrap_or(1))
+    } else if spec.ends_with('^') {
+        let count = spec.chars().rev().take_while(|&c| c == '^').count();
+        (&spec[..spec.len() - count], count)
+    } else {
+        (spec, 0)
+    };
+    let mut cur = if base == "HEAD" {
+        meta.head_sha()?
+    } else if let Some(s) = meta.branches.get(&format!("refs/heads/{base}")) {
+        s.clone()
+    } else if let Some(s) = meta.branches.get(&format!("refs/tags/{base}")) {
+        s.clone()
+    } else if let Some(s) = meta.branches.get(&format!("refs/remotes/{base}")) {
+        s.clone()
+    } else if let Some(s) = meta.branches.get(base) {
+        s.clone()
+    } else if meta.commits.contains_key(base) {
+        base.to_string()
+    } else if base.len() >= 4 && base.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let hits: Vec<&String> = meta.commits.keys().filter(|k| k.starts_with(base)).collect();
+        if hits.len() == 1 { hits[0].clone() } else { return None }
+    } else {
+        return None;
+    };
+    for _ in 0..steps {
+        cur = meta.commits.get(&cur)?.parents.first()?.clone();
+    }
+    Some(cur)
+}
+
+fn head_tree_map(root: &str, meta: &RepoMeta) -> Result<BTreeMap<String, (StagedEntry, Vec<u8>)>, String> {
+    let mut files = BTreeMap::new();
+    if let Some(sha) = meta.head_sha() {
+        if let Some(c) = meta.commits.get(&sha) {
+            read_tree_to_map(root, &c.tree_sha, &c.tree_ref, "", &mut files)?;
+        }
+    }
+    Ok(files)
+}
+
+fn checkout_tree_files(root: &str, meta: &mut RepoMeta, files: BTreeMap<String, (StagedEntry, Vec<u8>)>, remove_missing: bool) -> Result<(), String> {
+    let prev_index = std::mem::take(&mut meta.index);
+    if remove_missing {
+        for old_rel in prev_index.keys() {
+            if !files.contains_key(old_rel) {
+                let _ = fs::remove_file(format!("{root}/{old_rel}"));
+                let _ = fs::remove_file(index_path(root, old_rel));
+            }
+        }
+    }
+    for (rel, (entry, bytes)) in files {
+        let full = format!("{root}/{rel}");
+        let unchanged = prev_index
+            .get(&rel)
+            .is_some_and(|p| p.sha == entry.sha && p.bytes == entry.bytes)
+            && fs::read(&full).ok().as_deref() == Some(bytes.as_slice());
+        if !unchanged {
+            if let Some(parent) = Path::new(&full).parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            fs::write(&full, &bytes).map_err(|e| format!("write {full}: {e}"))?;
+            stage_bytes(root, &rel, &bytes)?;
+        }
+        meta.index.insert(rel, entry);
+    }
+    Ok(())
+}
+
+fn cmd_status(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
     let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
     let meta = load_repo(&root)?;
-    let _ = writeln!(stdout, "On branch {}", meta.current_branch_short());
+    let short = args.iter().any(|a| matches!(a.as_str(), "-s" | "--short" | "--porcelain"));
 
+    let head_files = head_tree_map(&root, &meta).unwrap_or_default();
     let mut worktree = BTreeSet::new();
     collect_worktree_files(&root, "", &mut worktree)?;
+
+    let mut staged_changes: Vec<(char, String)> = Vec::new();
+    for (rel, st) in &meta.index {
+        match head_files.get(rel) {
+            None => staged_changes.push(('A', rel.clone())),
+            Some((he, _)) if he.sha != st.sha => staged_changes.push(('M', rel.clone())),
+            _ => {}
+        }
+    }
+    for rel in head_files.keys() {
+        if !meta.index.contains_key(rel) {
+            staged_changes.push(('D', rel.clone()));
+        }
+    }
 
     let mut modified = Vec::new();
     let mut untracked = Vec::new();
@@ -945,16 +1149,31 @@ fn cmd_status(cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
             None => untracked.push(rel.clone()),
         }
     }
-    let deleted: Vec<String> = meta
-        .index
-        .keys()
-        .filter(|k| !worktree.contains(*k))
-        .cloned()
-        .collect();
+    let deleted: Vec<String> = meta.index.keys().filter(|k| !worktree.contains(*k)).cloned().collect();
 
-    if modified.is_empty() && deleted.is_empty() && untracked.is_empty() {
+    if short {
+        let mut all: BTreeMap<String, (char, char)> = BTreeMap::new();
+        for (ch, p) in &staged_changes { all.entry(p.clone()).or_insert((' ', ' ')).0 = *ch; }
+        for p in &modified { all.entry(p.clone()).or_insert((' ', ' ')).1 = 'M'; }
+        for p in &deleted { all.entry(p.clone()).or_insert((' ', ' ')).1 = 'D'; }
+        for p in &untracked { all.insert(p.clone(), ('?', '?')); }
+        for (p, (x, y)) in all {
+            let _ = writeln!(stdout, "{x}{y} {p}");
+        }
+        return Ok(());
+    }
+
+    let _ = writeln!(stdout, "On branch {}", meta.current_branch_short());
+    if staged_changes.is_empty() && modified.is_empty() && deleted.is_empty() && untracked.is_empty() {
         let _ = writeln!(stdout, "nothing to commit, working tree clean");
     } else {
+        if !staged_changes.is_empty() {
+            let _ = writeln!(stdout, "Changes to be committed:");
+            for (ch, p) in staged_changes {
+                let label = match ch { 'A' => "new file:  ", 'D' => "deleted:   ", _ => "modified:  " };
+                let _ = writeln!(stdout, "\t{label} {p}");
+            }
+        }
         if !modified.is_empty() || !deleted.is_empty() {
             let _ = writeln!(stdout, "Changes not staged for commit:");
             for p in modified {
@@ -1010,11 +1229,60 @@ pub fn index_reader(cwd: &str) -> Result<impl Fn(&Path) -> Result<String, String
     })
 }
 
-fn cmd_diff(cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
+fn emit_pair_diff(rel: &str, old: Option<&[u8]>, new: Option<&[u8]>, stat_only: bool, stdout: &mut Vec<u8>) {
+    let a_bytes = old.unwrap_or(&[]);
+    let b_bytes = new.unwrap_or(&[]);
+    if old.is_some() && new.is_some() && a_bytes == b_bytes { return; }
+    if stat_only {
+        let add = if old.is_none() { b_bytes.split(|&b| b == b'\n').count() } else { b_bytes.len().saturating_sub(a_bytes.len()) / 20 + 1 };
+        let _ = writeln!(stdout, " {rel} | {add} +");
+        return;
+    }
+    let a = format!("a/{rel}");
+    let b = format!("b/{rel}");
+    let _ = writeln!(stdout, "diff --git {a} {b}");
+    if old.is_none() { let _ = writeln!(stdout, "new file mode 100644"); }
+    if new.is_none() { let _ = writeln!(stdout, "deleted file mode 100644"); }
+    if a_bytes.contains(&0) || b_bytes.contains(&0) {
+        let _ = writeln!(stdout, "Binary files {a} and {b} differ");
+    } else {
+        crate::patch::diff(if old.is_none() { "/dev/null" } else { &a }, if new.is_none() { "/dev/null" } else { &b }, a_bytes, b_bytes, stdout);
+    }
+}
+
+fn cmd_diff(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
     let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
     let meta = load_repo(&root)?;
-    // Read only tracked files, one at a time. Untracked files may be large
-    // and should not force CAS fetches on a demand-paged worktree.
+    let staged = args.iter().any(|a| a == "--staged" || a == "--cached");
+    let stat_only = args.iter().any(|a| a == "--stat");
+    let pos: Vec<&str> = args.iter().filter(|a| !a.starts_with('-')).map(String::as_str).collect();
+
+    if let Some((left_ref, right_ref)) = pos.first().and_then(|s| s.split_once("..")).or_else(|| if pos.len() >= 2 { Some((pos[0], pos[1])) } else { None }) {
+        let l_sha = resolve_rev(&meta, left_ref).ok_or_else(|| format!("fatal: unknown revision '{left_ref}'"))?;
+        let r_sha = resolve_rev(&meta, right_ref).ok_or_else(|| format!("fatal: unknown revision '{right_ref}'"))?;
+        let (mut l_files, mut r_files) = (BTreeMap::new(), BTreeMap::new());
+        if let Some(c) = meta.commits.get(&l_sha) { read_tree_to_map(&root, &c.tree_sha, &c.tree_ref, "", &mut l_files)?; }
+        if let Some(c) = meta.commits.get(&r_sha) { read_tree_to_map(&root, &c.tree_sha, &c.tree_ref, "", &mut r_files)?; }
+        let keys: BTreeSet<String> = l_files.keys().chain(r_files.keys()).cloned().collect();
+        for k in keys {
+            emit_pair_diff(&k, l_files.get(&k).map(|x| x.1.as_slice()), r_files.get(&k).map(|x| x.1.as_slice()), stat_only, stdout);
+        }
+        return Ok(());
+    }
+    if staged {
+        let head_files = head_tree_map(&root, &meta)?;
+        let keys: BTreeSet<String> = head_files.keys().chain(meta.index.keys()).cloned().collect();
+        for rel in keys {
+            let old = head_files.get(&rel).map(|x| x.1.as_slice());
+            let new_buf = match meta.index.get(&rel) {
+                Some(st) => Some(staged_bytes(&root, &rel, st)?),
+                None => None,
+            };
+            emit_pair_diff(&rel, old, new_buf.as_deref(), stat_only, stdout);
+        }
+        return Ok(());
+    }
+    // Read only tracked files, one at a time.
     for (rel, st) in &meta.index {
         let path = crate::patch::target(Path::new(&root), crate::patch::relative(rel, 0)?)?;
         let (bytes, deleted) = match fs::read(path) {
@@ -1026,18 +1294,7 @@ fn cmd_diff(cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
             continue;
         }
         let old = staged_bytes(&root, rel, st)?;
-        let a = format!("a/{rel}");
-        let b = format!("b/{rel}");
-        let _ = writeln!(stdout, "diff --git {a} {b}");
-        if deleted {
-            let _ = writeln!(stdout, "deleted file mode {}", st.mode);
-            if old.is_empty() { continue; }
-        }
-        if old.contains(&0) || bytes.contains(&0) {
-            let _ = writeln!(stdout, "Binary files {a} and {b} differ");
-        } else {
-            crate::patch::diff(&a, if deleted { "/dev/null" } else { &b }, &old, &bytes, stdout);
-        }
+        emit_pair_diff(rel, Some(&old), if deleted { None } else { Some(&bytes) }, stat_only, stdout);
     }
     Ok(())
 }
@@ -1047,10 +1304,11 @@ fn cmd_branch(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), St
     let mut meta = load_repo(&root)?;
     if args.is_empty() {
         let cur = meta.head_ref.clone();
-        if meta.branches.is_empty() {
+        let heads: Vec<&String> = meta.branches.keys().filter(|r| r.starts_with("refs/heads/")).collect();
+        if heads.is_empty() {
             let _ = writeln!(stdout, "* {}", meta.current_branch_short());
         } else {
-            for r in meta.branches.keys() {
+            for r in heads {
                 let short = r.strip_prefix("refs/heads/").unwrap_or(r);
                 let mark = if *r == cur { "* " } else { "  " };
                 let _ = writeln!(stdout, "{mark}{short}");
@@ -1058,10 +1316,359 @@ fn cmd_branch(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), St
         }
         return Ok(());
     }
+    if matches!(args[0].as_str(), "-d" | "-D") && args.len() >= 2 {
+        let full = format!("refs/heads/{}", args[1]);
+        if full == meta.head_ref { return Err(format!("error: Cannot delete branch '{}' checked out", args[1])); }
+        let old = meta.branches.remove(&full).ok_or_else(|| format!("error: branch '{}' not found", args[1]))?;
+        save_repo(&root, &meta)?;
+        let _ = writeln!(stdout, "Deleted branch {} (was {})", args[1], &old[..7.min(old.len())]);
+        return Ok(());
+    }
     let name = &args[0];
     let sha = meta.head_sha().ok_or_else(|| "fatal: not a valid object name: 'HEAD'".to_string())?;
     meta.branches.insert(format!("refs/heads/{name}"), sha);
     save_repo(&root, &meta)?;
+    Ok(())
+}
+
+fn cmd_switch(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
+    let mapped: Vec<String> = args.iter().map(|a| if a == "-c" || a == "--create" { "-b".to_string() } else { a.clone() }).collect();
+    cmd_checkout(&mapped, cwd, stdout)
+}
+
+fn cmd_rm(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
+    let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
+    let mut meta = load_repo(&root)?;
+    let cached = args.iter().any(|a| a == "--cached");
+    let paths: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    if paths.is_empty() { return Err("usage: git rm [--cached] <file>...".to_string()); }
+    for raw in paths {
+        let abs = norm_abs(cwd, raw);
+        let rel = abs.strip_prefix(&format!("{root}/")).ok_or_else(|| format!("fatal: '{raw}' is outside repository"))?.to_string();
+        if meta.index.remove(&rel).is_none() {
+            return Err(format!("fatal: pathspec '{raw}' did not match any files"));
+        }
+        let _ = fs::remove_file(index_path(&root, &rel));
+        if !cached { let _ = fs::remove_file(&abs); }
+        let _ = writeln!(stdout, "rm '{rel}'");
+    }
+    save_repo(&root, &meta)?;
+    Ok(())
+}
+
+fn cmd_mv(args: &[String], cwd: &str) -> Result<(), String> {
+    let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
+    let mut meta = load_repo(&root)?;
+    let pos: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    if pos.len() < 2 { return Err("usage: git mv <source> <destination>".to_string()); }
+    let src_abs = norm_abs(cwd, pos[0]);
+    let dst_abs = norm_abs(cwd, pos[1]);
+    let src_rel = src_abs.strip_prefix(&format!("{root}/")).ok_or("outside repo")?.to_string();
+    let dst_rel = dst_abs.strip_prefix(&format!("{root}/")).ok_or("outside repo")?.to_string();
+    let bytes = fs::read(&src_abs).map_err(|e| format!("git mv: {e}"))?;
+    if let Some(p) = Path::new(&dst_abs).parent() { let _ = fs::create_dir_all(p); }
+    fs::write(&dst_abs, &bytes).map_err(|e| format!("git mv: {e}"))?;
+    let _ = fs::remove_file(&src_abs);
+    if let Some(entry) = meta.index.remove(&src_rel) {
+        let _ = fs::remove_file(index_path(&root, &src_rel));
+        stage_bytes(&root, &dst_rel, &bytes)?;
+        meta.index.insert(dst_rel, entry);
+    }
+    save_repo(&root, &meta)?;
+    Ok(())
+}
+
+fn cmd_restore(args: &[String], cwd: &str) -> Result<(), String> {
+    let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
+    let mut meta = load_repo(&root)?;
+    let staged = args.iter().any(|a| a == "--staged" || a == "-S");
+    let paths: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    if paths.is_empty() { return Err("usage: git restore [--staged] <file>...".to_string()); }
+    let head_files = if staged { head_tree_map(&root, &meta)? } else { BTreeMap::new() };
+    for raw in paths {
+        let abs = norm_abs(cwd, raw);
+        let rel = abs.strip_prefix(&format!("{root}/")).ok_or("outside repo")?.to_string();
+        if staged {
+            if let Some((entry, bytes)) = head_files.get(&rel) {
+                stage_bytes(&root, &rel, bytes)?;
+                meta.index.insert(rel, entry.clone());
+            } else {
+                meta.index.remove(&rel);
+                let _ = fs::remove_file(index_path(&root, &rel));
+            }
+        } else {
+            let entry = meta.index.get(&rel).ok_or_else(|| format!("error: pathspec '{raw}' did not match any file(s)"))?;
+            let bytes = staged_bytes(&root, &rel, entry)?;
+            if let Some(p) = Path::new(&abs).parent() { let _ = fs::create_dir_all(p); }
+            fs::write(&abs, &bytes).map_err(|e| format!("git restore: {e}"))?;
+        }
+    }
+    if staged { save_repo(&root, &meta)?; }
+    Ok(())
+}
+
+fn cmd_reset(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
+    let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
+    let mut meta = load_repo(&root)?;
+    let hard = args.iter().any(|a| a == "--hard");
+    let soft = args.iter().any(|a| a == "--soft");
+    let target = args.iter().find(|a| !a.starts_with('-')).map(String::as_str).unwrap_or("HEAD");
+    let sha = resolve_rev(&meta, target).ok_or_else(|| format!("fatal: ambiguous argument '{target}'"))?;
+    let commit = meta.commits.get(&sha).cloned().ok_or_else(|| format!("fatal: missing commit {sha}"))?;
+    meta.branches.insert(meta.head_ref.clone(), sha.clone());
+    if !soft {
+        let mut files = BTreeMap::new();
+        read_tree_to_map(&root, &commit.tree_sha, &commit.tree_ref, "", &mut files)?;
+        if hard {
+            checkout_tree_files(&root, &mut meta, files, true)?;
+        } else {
+            meta.index.clear();
+            for (rel, (entry, bytes)) in files {
+                stage_bytes(&root, &rel, &bytes)?;
+                meta.index.insert(rel, entry);
+            }
+        }
+    }
+    save_repo(&root, &meta)?;
+    let _ = writeln!(stdout, "HEAD is now at {} {}", &sha[..7.min(sha.len())], commit.message.lines().next().unwrap_or(""));
+    Ok(())
+}
+
+fn cmd_tag(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
+    let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
+    let mut meta = load_repo(&root)?;
+    if args.is_empty() {
+        for r in meta.branches.keys() {
+            if let Some(t) = r.strip_prefix("refs/tags/") { let _ = writeln!(stdout, "{t}"); }
+        }
+        return Ok(());
+    }
+    if args[0] == "-d" && args.len() >= 2 {
+        let key = format!("refs/tags/{}", args[1]);
+        meta.branches.remove(&key).ok_or_else(|| format!("error: tag '{}' not found", args[1]))?;
+        save_repo(&root, &meta)?;
+        let _ = writeln!(stdout, "Deleted tag '{}'", args[1]);
+        return Ok(());
+    }
+    let name = &args[0];
+    let rev = args.get(1).map(String::as_str).unwrap_or("HEAD");
+    let sha = resolve_rev(&meta, rev).ok_or_else(|| format!("fatal: not a valid object name: '{rev}'"))?;
+    meta.branches.insert(format!("refs/tags/{name}"), sha);
+    save_repo(&root, &meta)?;
+    Ok(())
+}
+
+fn cmd_clean(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
+    let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
+    let meta = load_repo(&root)?;
+    let dry = args.iter().any(|a| a.starts_with('-') && a.contains('n'));
+    let force = args.iter().any(|a| a.starts_with('-') && a.contains('f'));
+    if !dry && !force { return Err("fatal: clean requires -f or -n".to_string()); }
+    let mut worktree = BTreeSet::new();
+    collect_worktree_files(&root, "", &mut worktree)?;
+    for rel in worktree {
+        if meta.index.contains_key(&rel) { continue; }
+        if dry {
+            let _ = writeln!(stdout, "Would remove {rel}");
+        } else {
+            let _ = fs::remove_file(format!("{root}/{rel}"));
+            let _ = writeln!(stdout, "Removing {rel}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_stash(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
+    let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
+    let meta = load_repo(&root)?;
+    let stash_file = format!("{root}/.git/stashes.json");
+    let mut stashes: Vec<Value> = fs::read(&stash_file).ok()
+        .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let sub = args.first().map(String::as_str).unwrap_or("push");
+    match sub {
+        "list" => {
+            for (i, s) in stashes.iter().enumerate() {
+                let msg = s.get("message").and_then(Value::as_str).unwrap_or("WIP");
+                let _ = writeln!(stdout, "stash@{{{i}}}: {msg}");
+            }
+            Ok(())
+        }
+        "push" | "save" => {
+            let msg = args.iter().position(|a| a == "-m").and_then(|i| args.get(i + 1)).cloned()
+                .unwrap_or_else(|| format!("WIP on {}", meta.current_branch_short()));
+            let mut entries = serde_json::Map::new();
+            for (rel, st) in &meta.index {
+                let full = format!("{root}/{rel}");
+                if let Ok(bytes) = fs::read(&full) {
+                    if bytes.len() != st.bytes || git_object_sha("blob", &bytes) != st.sha {
+                        entries.insert(rel.clone(), json!(sdk::b64_encode(&bytes)));
+                    }
+                }
+            }
+            if entries.is_empty() {
+                let _ = writeln!(stdout, "No local changes to save");
+                return Ok(());
+            }
+            stashes.insert(0, json!({ "message": msg, "files": entries }));
+            fs::write(&stash_file, serde_json::to_vec(&stashes).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            for (rel, st) in &meta.index {
+                if entries.contains_key(rel) {
+                    let bytes = staged_bytes(&root, rel, st)?;
+                    fs::write(format!("{root}/{rel}"), bytes).map_err(|e| e.to_string())?;
+                }
+            }
+            let _ = writeln!(stdout, "Saved working directory state: {msg}");
+            Ok(())
+        }
+        "pop" | "apply" => {
+            if stashes.is_empty() { return Err("error: No stash entries found.".to_string()); }
+            let entry = if sub == "pop" { stashes.remove(0) } else { stashes[0].clone() };
+            if let Some(files) = entry.get("files").and_then(Value::as_object) {
+                for (rel, val) in files {
+                    if let Some(b64) = val.as_str() {
+                        let bytes = sdk::b64_decode(b64)?;
+                        let full = format!("{root}/{rel}");
+                        if let Some(p) = Path::new(&full).parent() { let _ = fs::create_dir_all(p); }
+                        fs::write(&full, bytes).map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+            if sub == "pop" {
+                fs::write(&stash_file, serde_json::to_vec(&stashes).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            }
+            let _ = writeln!(stdout, "Applied stash@{{0}}");
+            Ok(())
+        }
+        "drop" => {
+            if stashes.is_empty() { return Err("error: No stash entries found.".to_string()); }
+            stashes.remove(0);
+            fs::write(&stash_file, serde_json::to_vec(&stashes).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let _ = writeln!(stdout, "Dropped stash@{{0}}");
+            Ok(())
+        }
+        _ => Err(format!("usage: git stash [push|pop|apply|list|drop] (got '{sub}')")),
+    }
+}
+
+fn cmd_merge(args: &[String], cwd: &str, env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> Result<(), String> {
+    let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
+    let mut meta = load_repo(&root)?;
+    let no_ff = args.iter().any(|a| a == "--no-ff");
+    let custom_msg = args.iter().position(|a| a == "-m").and_then(|i| args.get(i + 1)).cloned();
+    let target = args.iter().find(|a| !a.starts_with('-') && custom_msg.as_deref() != Some(a.as_str()))
+        .ok_or_else(|| "usage: git merge [--no-ff] [-m <msg>] <branch>".to_string())?;
+    let other_sha = resolve_rev(&meta, target).ok_or_else(|| format!("merge: {target} - not something we can merge"))?;
+    let head_sha = meta.head_sha().ok_or_else(|| "fatal: no HEAD commit".to_string())?;
+    if head_sha == other_sha {
+        let _ = writeln!(stdout, "Already up to date.");
+        return Ok(());
+    }
+    let head_anc: BTreeSet<String> = collect_ancestry_oldest_first(&meta, &head_sha).into_iter().collect();
+    if head_anc.contains(&other_sha) {
+        let _ = writeln!(stdout, "Already up to date.");
+        return Ok(());
+    }
+    let other_anc = collect_ancestry_oldest_first(&meta, &other_sha);
+    let other_set: BTreeSet<String> = other_anc.iter().cloned().collect();
+    if !no_ff && other_set.contains(&head_sha) {
+        let c = meta.commits.get(&other_sha).cloned().ok_or("missing commit")?;
+        let mut files = BTreeMap::new();
+        read_tree_to_map(&root, &c.tree_sha, &c.tree_ref, "", &mut files)?;
+        checkout_tree_files(&root, &mut meta, files, true)?;
+        meta.branches.insert(meta.head_ref.clone(), other_sha.clone());
+        save_repo(&root, &meta)?;
+        let _ = writeln!(stdout, "Fast-forward {}..{}", &head_sha[..7], &other_sha[..7]);
+        return Ok(());
+    }
+    // 3-way merge over CAS trees using latest common ancestor
+    let base_sha = other_anc.iter().rev().find(|s| head_anc.contains(*s)).cloned();
+    let (mut base_files, mut ours_files, mut theirs_files) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+    if let Some(ref b) = base_sha {
+        if let Some(c) = meta.commits.get(b) { read_tree_to_map(&root, &c.tree_sha, &c.tree_ref, "", &mut base_files)?; }
+    }
+    if let Some(c) = meta.commits.get(&head_sha) { read_tree_to_map(&root, &c.tree_sha, &c.tree_ref, "", &mut ours_files)?; }
+    if let Some(c) = meta.commits.get(&other_sha) { read_tree_to_map(&root, &c.tree_sha, &c.tree_ref, "", &mut theirs_files)?; }
+    let all_keys: BTreeSet<String> = base_files.keys().chain(ours_files.keys()).chain(theirs_files.keys()).cloned().collect();
+    let mut merged = BTreeMap::new();
+    let mut conflicts = Vec::new();
+    for rel in all_keys {
+        let b = base_files.get(&rel).map(|x| x.1.as_slice());
+        let o = ours_files.get(&rel);
+        let t = theirs_files.get(&rel);
+        let ob = o.map(|x| x.1.as_slice());
+        let tb = t.map(|x| x.1.as_slice());
+        if ob == tb {
+            if let Some(v) = o { merged.insert(rel, v.clone()); }
+        } else if ob == b {
+            if let Some(v) = t { merged.insert(rel, v.clone()); }
+        } else if tb == b {
+            if let Some(v) = o { merged.insert(rel, v.clone()); }
+        } else {
+            conflicts.push(rel.clone());
+            let mut buf = Vec::new();
+            buf.extend_from_slice(b"<<<<<<< HEAD\n");
+            if let Some(bytes) = ob { buf.extend_from_slice(bytes); if !bytes.ends_with(b"\n") { buf.push(b'\n'); } }
+            buf.extend_from_slice(b"=======\n");
+            if let Some(bytes) = tb { buf.extend_from_slice(bytes); if !bytes.ends_with(b"\n") { buf.push(b'\n'); } }
+            buf.extend_from_slice(format!(">>>>>>> {target}\n").as_bytes());
+            let full = format!("{root}/{rel}");
+            if let Some(p) = Path::new(&full).parent() { let _ = fs::create_dir_all(p); }
+            fs::write(&full, &buf).map_err(|e| e.to_string())?;
+        }
+    }
+    if !conflicts.is_empty() {
+        return Err(format!("CONFLICT (content): Merge conflict in {}", conflicts.join(", ")));
+    }
+    checkout_tree_files(&root, &mut meta, merged, true)?;
+    let built = build_root_tree(&root, &meta.index)?;
+    let author_name = env.get("GIT_AUTHOR_NAME").or_else(|| meta.config.get("user.name")).or_else(|| env.get("USER")).cloned().unwrap_or_else(|| "Chronolog User".to_string());
+    let author_email = env.get("GIT_AUTHOR_EMAIL").or_else(|| meta.config.get("user.email")).cloned().unwrap_or_else(|| "user@chronolog.local".to_string());
+    let (ts, tz) = parse_git_date(env.get("GIT_AUTHOR_DATE"));
+    let msg = custom_msg.unwrap_or_else(|| format!("Merge branch '{target}'"));
+    let author_line = format!("{author_name} <{author_email}> {ts} {tz}");
+    let body = format!("tree {}\nparent {head_sha}\nparent {other_sha}\nauthor {author_line}\ncommitter {author_line}\n\n{msg}\n", built.git_sha);
+    let sha = git_object_sha("commit", body.as_bytes());
+    let tree_ref = json!({ "profile": "chronolog-blob-v2", "visibility": "public", "hash": built.cas_hash, "bytes": built.json_bytes, "mediaType": SOURCE_TREE_MEDIA_TYPE });
+    meta.commits.insert(sha.clone(), LocalCommit {
+        sha: sha.clone(), raw_b64: sdk::b64_encode(body.as_bytes()), tree_sha: built.git_sha, tree_ref,
+        tree_hash: built.cas_hash, files: built.files, bytes: built.total_bytes,
+        parents: vec![head_sha, other_sha], author: author_line, message: msg, committed_at: ts,
+    });
+    meta.branches.insert(meta.head_ref.clone(), sha.clone());
+    save_repo(&root, &meta)?;
+    let _ = writeln!(stdout, "Merge made by three-way strategy ({})", &sha[..7]);
+    Ok(())
+}
+
+fn cmd_blame(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
+    let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
+    let meta = load_repo(&root)?;
+    let raw = args.iter().find(|a| !a.starts_with('-')).ok_or_else(|| "usage: git blame <file>".to_string())?;
+    let abs = norm_abs(cwd, raw);
+    let rel = abs.strip_prefix(&format!("{root}/")).ok_or("outside repo")?.to_string();
+    let head = meta.head_sha().ok_or_else(|| "fatal: no HEAD commit".to_string())?;
+    let chain = collect_ancestry_oldest_first(&meta, &head);
+    let mut history: Vec<(String, String, u64, Vec<String>)> = Vec::new();
+    for sha in chain {
+        let Some(c) = meta.commits.get(&sha) else { continue };
+        let mut files = BTreeMap::new();
+        if read_tree_to_map(&root, &c.tree_sha, &c.tree_ref, "", &mut files).is_ok() {
+            if let Some((_, bytes)) = files.get(&rel) {
+                let text = String::from_utf8_lossy(bytes);
+                let lines: Vec<String> = text.lines().map(str::to_string).collect();
+                let author = c.author.split('<').next().unwrap_or("unknown").trim().to_string();
+                history.push((sha, author, c.committed_at, lines));
+            }
+        }
+    }
+    let current = history.last().ok_or_else(|| format!("fatal: no such path '{rel}' in HEAD"))?;
+    for (idx, line) in current.3.iter().enumerate() {
+        let mut attr = (&current.0, &current.1, current.2);
+        for (sha, author, ts, lines) in history.iter().rev() {
+            if lines.iter().any(|l| l == line) { attr = (sha, author, *ts); } else { break; }
+        }
+        let _ = writeln!(stdout, "{} ({:<16} {} {:>3}) {}", &attr.0[..7], attr.1, attr.2, idx + 1, line);
+    }
     Ok(())
 }
 
@@ -1096,7 +1703,7 @@ fn cmd_checkout(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), 
         .cloned()
         .ok_or_else(|| format!("fatal: missing commit {sha}"))?;
     let mut files = BTreeMap::new();
-    read_tree_to_map(&commit.tree_sha, &commit.tree_ref, "", &mut files)?;
+    read_tree_to_map(&root, &commit.tree_sha, &commit.tree_ref, "", &mut files)?;
     let prev_index = std::mem::take(&mut meta.index);
     for (rel, (entry, bytes)) in files {
         let full = format!("{root}/{rel}");
@@ -1122,19 +1729,17 @@ fn cmd_checkout(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), 
 fn cmd_rev_parse(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
     let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
     let meta = load_repo(&root)?;
+    if args.iter().any(|a| a == "--abbrev-ref") {
+        let _ = writeln!(stdout, "{}", meta.current_branch_short());
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--show-toplevel") {
+        let _ = writeln!(stdout, "{root}");
+        return Ok(());
+    }
     let target = args.iter().find(|a| !a.starts_with('-')).map(String::as_str).unwrap_or("HEAD");
-    let sha = if target == "HEAD" {
-        meta.head_sha()
-    } else if let Some(s) = meta.branches.get(&format!("refs/heads/{target}")) {
-        Some(s.clone())
-    } else if let Some(s) = meta.branches.get(target) {
-        Some(s.clone())
-    } else if meta.commits.contains_key(target) {
-        Some(target.to_string())
-    } else {
-        None
-    };
-    let sha = sha.ok_or_else(|| format!("fatal: ambiguous argument '{target}': unknown revision"))?;
+    let sha = resolve_rev(&meta, target)
+        .ok_or_else(|| format!("fatal: ambiguous argument '{target}': unknown revision"))?;
     let _ = writeln!(stdout, "{sha}");
     Ok(())
 }
@@ -1143,12 +1748,16 @@ fn cmd_show(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), Stri
     let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
     let meta = load_repo(&root)?;
     let target = args.first().map(String::as_str).unwrap_or("HEAD");
-    let sha = if target == "HEAD" {
-        meta.head_sha()
-    } else {
-        Some(target.to_string())
+    if let Some((rev, path)) = target.split_once(':') {
+        let sha = resolve_rev(&meta, if rev.is_empty() { "HEAD" } else { rev }).ok_or("fatal: bad revision")?;
+        let commit = meta.commits.get(&sha).ok_or("fatal: unknown commit")?;
+        let mut files = BTreeMap::new();
+        read_tree_to_map(&root, &commit.tree_sha, &commit.tree_ref, "", &mut files)?;
+        let (_, bytes) = files.get(path).ok_or_else(|| format!("fatal: path '{path}' does not exist in '{rev}'"))?;
+        stdout.extend_from_slice(bytes);
+        return Ok(());
     }
-    .ok_or_else(|| "fatal: bad revision".to_string())?;
+    let sha = resolve_rev(&meta, target).ok_or_else(|| "fatal: bad revision".to_string())?;
     let commit = meta.commits.get(&sha).ok_or_else(|| format!("fatal: unknown commit {sha}"))?;
     let raw = sdk::b64_decode(&commit.raw_b64)?;
     stdout.extend_from_slice(&raw);
@@ -1248,6 +1857,7 @@ fn cmd_push(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), Stri
             continue;
         }
         let Some(c) = meta.commits.get(&sha) else { continue };
+        re_admit_tree(&root, &c.tree_sha, &c.tree_ref)?;
         commit_items.push(json!({
             "sha": c.sha,
             "raw": c.raw_b64,
@@ -1340,7 +1950,7 @@ fn cmd_clone(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), Str
         // Checkout tip tree directly from CAS into dest!
         if let Some(tip_commit) = meta.commits.get(&tip).cloned() {
             let mut files = BTreeMap::new();
-            read_tree_to_map(&tip_commit.tree_sha, &tip_commit.tree_ref, "", &mut files)?;
+            read_tree_to_map(&dest, &tip_commit.tree_sha, &tip_commit.tree_ref, "", &mut files)?;
             for (rel, (entry, bytes)) in files {
                 let full = format!("{dest}/{rel}");
                 if let Some(parent) = Path::new(&full).parent() {
@@ -1412,7 +2022,7 @@ fn cmd_pull(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), Stri
     }
     if let Some(tip_commit) = meta.commits.get(&tip).cloned() {
         let mut files = BTreeMap::new();
-        read_tree_to_map(&tip_commit.tree_sha, &tip_commit.tree_ref, "", &mut files)?;
+        read_tree_to_map(&root, &tip_commit.tree_sha, &tip_commit.tree_ref, "", &mut files)?;
         let prev_index = std::mem::take(&mut meta.index);
         for (rel, (entry, bytes)) in files {
             let full = format!("{root}/{rel}");
@@ -1433,5 +2043,86 @@ fn cmd_pull(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), Stri
     meta.branches.insert(ref_name, tip.clone());
     save_repo(&root, &meta)?;
     let _ = writeln!(stdout, "Updated to {}", &tip[..7]);
+    Ok(())
+}
+
+fn cmd_ls_remote(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
+    let remote_arg = args.iter().find(|a| !a.starts_with('-')).map(String::as_str).unwrap_or("origin");
+    let url = find_repo_root(cwd)
+        .and_then(|r| load_repo(&r).ok())
+        .and_then(|m| m.remotes.get(remote_arg).cloned())
+        .unwrap_or_else(|| remote_arg.to_string());
+    let topic = topic_from_url(&url);
+    let refs_val = sdk::query_source(&topic, &json!({ "kind": "refs" }))?;
+    if let Some(arr) = refs_val.get("refs").and_then(Value::as_array) {
+        for r in arr {
+            if let (Some(n), Some(s)) = (r.get("name").and_then(Value::as_str), r.get("sha").and_then(Value::as_str)) {
+                let _ = writeln!(stdout, "{s}\t{n}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn cmd_fetch(args: &[String], cwd: &str, stdout: &mut Vec<u8>) -> Result<(), String> {
+    let root = find_repo_root(cwd).ok_or_else(|| "fatal: not a git repository".to_string())?;
+    let mut meta = load_repo(&root)?;
+    let remote_arg = args.iter().find(|a| !a.starts_with('-')).map(String::as_str).unwrap_or("origin");
+    let url = meta.remotes.get(remote_arg).map(String::as_str).unwrap_or(remote_arg);
+    let topic = topic_from_url(url);
+    let refs_val = sdk::query_source(&topic, &json!({ "kind": "refs" }))?;
+    let mut fetched = 0usize;
+    if let Some(arr) = refs_val.get("refs").and_then(Value::as_array) {
+        for r in arr {
+            let (Some(name), Some(sha)) = (r.get("name").and_then(Value::as_str), r.get("sha").and_then(Value::as_str)) else { continue };
+            let local_ref = if let Some(b) = name.strip_prefix("refs/heads/") {
+                format!("refs/remotes/{remote_arg}/{b}")
+            } else if let Some(c) = name.strip_prefix("refs/conflicts/") {
+                format!("refs/remotes/{remote_arg}/conflicts/{c}")
+            } else if name.starts_with("refs/tags/") {
+                name.to_string()
+            } else {
+                format!("refs/remotes/{remote_arg}/{name}")
+            };
+            if !meta.commits.contains_key(sha) {
+                if let Ok(log_val) = sdk::query_source(&topic, &json!({ "kind": "log", "ref": sha, "limit": 64 })) {
+                    if let Some(commits_arr) = log_val.get("commits").and_then(Value::as_array) {
+                        for c in commits_arr {
+                            let csha = c.get("sha").and_then(Value::as_str).unwrap_or("").to_string();
+                            let raw_b64 = c.get("raw").and_then(Value::as_str).unwrap_or("").to_string();
+                            let raw_bytes = sdk::b64_decode(&raw_b64).unwrap_or_default();
+                            let (author, message, committed_at) = parse_commit_meta(&raw_bytes);
+                            let parents = c.get("parents").and_then(Value::as_array)
+                                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                                .unwrap_or_default();
+                            let tree_sha = c.get("treeSha").and_then(Value::as_str).unwrap_or("").to_string();
+                            let tree_ref = c.get("treeRef").cloned().unwrap_or(Value::Null);
+                            // Cache tip tree blobs locally so subsequent invocations can diff/merge fetched refs.
+                            if csha == sha {
+                                let mut tmp = BTreeMap::new();
+                                let _ = read_tree_to_map(&root, &tree_sha, &tree_ref, "", &mut tmp);
+                            }
+                            meta.commits.insert(csha.clone(), LocalCommit {
+                                sha: csha, raw_b64, tree_sha, tree_ref,
+                                tree_hash: c.get("treeHash").and_then(Value::as_str).unwrap_or("").to_string(),
+                                files: c.get("files").and_then(Value::as_u64).unwrap_or(0),
+                                bytes: c.get("bytes").and_then(Value::as_u64).unwrap_or(0),
+                                parents, author, message, committed_at,
+                            });
+                        }
+                    }
+                }
+            }
+            if meta.branches.get(&local_ref).map(String::as_str) != Some(sha) {
+                let _ = writeln!(stdout, " * [updated] {name} -> {local_ref} ({})", &sha[..7.min(sha.len())]);
+                meta.branches.insert(local_ref, sha.to_string());
+                fetched += 1;
+            }
+        }
+    }
+    save_repo(&root, &meta)?;
+    if fetched == 0 {
+        let _ = writeln!(stdout, "Already up to date.");
+    }
     Ok(())
 }

@@ -137,6 +137,10 @@ pub fn try_run(
         "jq" => cmd_jq(args, cwd, stdin, stdout, stderr),
         "date" => cmd_date(stdout),
         "which" => cmd_which(args, env, stdout),
+        "chmod" => cmd_chmod(args, cwd, stderr),
+        "ln" => cmd_ln(args, cwd, stderr),
+        "file" => cmd_file(args, cwd, stdout, stderr),
+        "dd" => cmd_dd(args, cwd, stdin, stdout, stderr),
         _ => return None,
     };
     Some(rc)
@@ -1943,6 +1947,256 @@ fn cmd_readlink(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut V
     rc
 }
 
+fn cmd_chmod(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
+    let mut force = false;
+    let mut mode_seen = false;
+    let mut paths = Vec::new();
+    for a in args {
+        if !mode_seen && a.starts_with('-') && a.len() > 1 && !a.chars().skip(1).all(|c| matches!(c, 'r' | 'w' | 'x' | 'X' | 's' | 't' | 'u' | 'g' | 'o' | 'a')) {
+            if a == "-f" || a == "--silent" || a == "--quiet" {
+                force = true;
+            }
+            continue;
+        }
+        if !mode_seen {
+            mode_seen = true;
+            continue;
+        }
+        paths.push(a);
+    }
+    if !mode_seen || paths.is_empty() {
+        let _ = writeln!(stderr, "chmod: missing operand");
+        return 1;
+    }
+    let mut rc = 0;
+    for p in paths {
+        let full = resolve_path(cwd, p);
+        if !Path::new(&full).exists() {
+            if !force {
+                let _ = writeln!(stderr, "chmod: cannot access '{p}': No such file or directory");
+                rc = 1;
+            }
+        }
+    }
+    rc
+}
+
+fn cmd_ln(args: &[String], cwd: &str, stderr: &mut Vec<u8>) -> i32 {
+    let mut force = false;
+    let mut symbolic = false;
+    let mut pos = Vec::new();
+    for a in args {
+        if a.starts_with('-') && a.len() > 1 && pos.is_empty() {
+            for ch in a.chars().skip(1) {
+                match ch {
+                    'f' => force = true,
+                    's' => symbolic = true,
+                    'n' | 'v' => {}
+                    _ => {}
+                }
+            }
+        } else {
+            pos.push(a);
+        }
+    }
+    if pos.len() < 2 {
+        let _ = writeln!(stderr, "ln: missing file operand");
+        return 1;
+    }
+    let src = resolve_path(cwd, pos[0]);
+    let dst_raw = resolve_path(cwd, pos[1]);
+    let dst = if Path::new(&dst_raw).is_dir() {
+        let base = Path::new(&src).file_name().and_then(|s| s.to_str()).unwrap_or("link");
+        format!("{}/{}", dst_raw.trim_end_matches('/'), base)
+    } else {
+        dst_raw
+    };
+    if Path::new(&dst).exists() {
+        if !force {
+            let _ = writeln!(stderr, "ln: failed to create link '{}': File exists", pos[1]);
+            return 1;
+        }
+        let _ = fs::remove_file(&dst);
+    }
+    if !Path::new(&src).exists() {
+        if symbolic {
+            // Dangling symbolic target in WASI VFS: record empty placeholder only if target missing fails cleanly.
+            let _ = writeln!(stderr, "ln: target '{}' does not exist", pos[0]);
+        } else {
+            let _ = writeln!(stderr, "ln: failed to access '{}': No such file or directory", pos[0]);
+        }
+        return 1;
+    }
+    match fs::read(&src).and_then(|bytes| fs::write(&dst, bytes)) {
+        Ok(()) => 0,
+        Err(e) => {
+            let _ = writeln!(stderr, "ln: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_file(args: &[String], cwd: &str, stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let paths: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    if paths.is_empty() {
+        let _ = writeln!(stderr, "Usage: file <path>...");
+        return 1;
+    }
+    let mut rc = 0;
+    for p in paths {
+        let full = resolve_path(cwd, p);
+        let path = Path::new(&full);
+        if !path.exists() {
+            let _ = writeln!(stdout, "{p}: cannot open (No such file or directory)");
+            rc = 1;
+            continue;
+        }
+        if path.is_dir() {
+            let _ = writeln!(stdout, "{p}: directory");
+            continue;
+        }
+        let bytes = match fs::read(path) {
+            Ok(b) => b,
+            Err(e) => {
+                let _ = writeln!(stdout, "{p}: error ({e})");
+                rc = 1;
+                continue;
+            }
+        };
+        let desc = if bytes.is_empty() {
+            "empty"
+        } else if bytes.starts_with(b"\x00asm") {
+            "WebAssembly (wasm) binary module"
+        } else if bytes.starts_with(b"\x7fELF") {
+            "ELF executable"
+        } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            "PNG image data"
+        } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+            "JPEG image data"
+        } else if bytes.starts_with(&[0x1f, 0x8b]) {
+            "gzip compressed data"
+        } else if bytes.starts_with(b"PK\x03\x04") {
+            "Zip archive data"
+        } else if bytes.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
+            "Zstandard compressed data"
+        } else if let Ok(text) = std::str::from_utf8(&bytes) {
+            let t = text.trim_start();
+            if t.starts_with("#!") {
+                "script text executable"
+            } else if (t.starts_with('{') || t.starts_with('[')) && serde_json::from_str::<serde_json::Value>(t).is_ok() {
+                "JSON data"
+            } else {
+                "UTF-8 Unicode text"
+            }
+        } else {
+            "data"
+        };
+        let _ = writeln!(stdout, "{p}: {desc}");
+    }
+    rc
+}
+
+fn parse_dd_size(s: &str) -> Option<usize> {
+    let s = s.trim();
+    if s.is_empty() { return None; }
+    let (num, mult) = if let Some(n) = s.strip_suffix("GiB").or_else(|| s.strip_suffix('G')) { (n, 1024 * 1024 * 1024) }
+        else if let Some(n) = s.strip_suffix("GB") { (n, 1_000_000_000) }
+        else if let Some(n) = s.strip_suffix("MiB").or_else(|| s.strip_suffix('M')) { (n, 1024 * 1024) }
+        else if let Some(n) = s.strip_suffix("MB") { (n, 1_000_000) }
+        else if let Some(n) = s.strip_suffix("KiB").or_else(|| s.strip_suffix('K')).or_else(|| s.strip_suffix('k')) { (n, 1024) }
+        else if let Some(n) = s.strip_suffix("kB") { (n, 1000) }
+        else if let Some(n) = s.strip_suffix('b') { (n, 512) }
+        else if let Some(n) = s.strip_suffix('c') { (n, 1) }
+        else { (s, 1) };
+    num.parse::<usize>().ok()?.checked_mul(mult)
+}
+
+fn cmd_dd(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr: &mut Vec<u8>) -> i32 {
+    let (mut if_path, mut of_path) = (None::<String>, None::<String>);
+    let (mut ibs, mut obs) = (512usize, 512usize);
+    let (mut count, mut skip, mut seek) = (None::<usize>, 0usize, 0usize);
+    let mut status_none = false;
+    for a in args {
+        let Some((k, v)) = a.split_once('=') else {
+            let _ = writeln!(stderr, "dd: unrecognized operand '{a}'");
+            return 1;
+        };
+        match k {
+            "if" => if_path = Some(v.to_string()),
+            "of" => of_path = Some(v.to_string()),
+            "bs" => {
+                let Some(n) = parse_dd_size(v).filter(|&n| n > 0) else { let _ = writeln!(stderr, "dd: invalid bs '{v}'"); return 1; };
+                ibs = n; obs = n;
+            }
+            "ibs" => { let Some(n) = parse_dd_size(v).filter(|&n| n > 0) else { return 1; }; ibs = n; }
+            "obs" => { let Some(n) = parse_dd_size(v).filter(|&n| n > 0) else { return 1; }; obs = n; }
+            "count" => { let Some(n) = parse_dd_size(v) else { return 1; }; count = Some(n); }
+            "skip" => { let Some(n) = parse_dd_size(v) else { return 1; }; skip = n; }
+            "seek" => { let Some(n) = parse_dd_size(v) else { return 1; }; seek = n; }
+            "status" => status_none = v == "none" || v == "noxfer",
+            "conv" | "iflag" | "oflag" => {}
+            _ => { let _ = writeln!(stderr, "dd: unrecognized operand '{a}'"); return 1; }
+        }
+    }
+    let want = count.and_then(|c| c.checked_mul(ibs));
+    let data: Vec<u8> = match if_path.as_deref() {
+        None => {
+            let start = skip.saturating_mul(ibs).min(stdin.len());
+            let slice = &stdin[start..];
+            match want { Some(n) => slice[..n.min(slice.len())].to_vec(), None => slice.to_vec() }
+        }
+        Some("/dev/zero") => vec![0u8; want.unwrap_or(0).min(16 * 1024 * 1024)],
+        Some("/dev/null") => Vec::new(),
+        Some("/dev/urandom") | Some("/dev/random") => {
+            let n = want.unwrap_or(0).min(16 * 1024 * 1024);
+            let mut out = vec![0u8; n];
+            let mut st = 0x9e37_79b9_7f4a_7c15u64 ^ (n as u64);
+            for b in &mut out {
+                st ^= st >> 12; st ^= st << 25; st ^= st >> 27;
+                *b = (st.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 56) as u8;
+            }
+            out
+        }
+        Some(p) => {
+            let abs = resolve_path(cwd, p);
+            let raw = match fs::read(&abs) {
+                Ok(b) => b,
+                Err(e) => { let _ = writeln!(stderr, "dd: failed to open '{p}': {e}"); return 1; }
+            };
+            let start = skip.saturating_mul(ibs).min(raw.len());
+            let slice = &raw[start..];
+            match want { Some(n) => slice[..n.min(slice.len())].to_vec(), None => slice.to_vec() }
+        }
+    };
+    let nbytes = data.len();
+    if let Some(p) = of_path {
+        if p != "/dev/null" {
+            let abs = resolve_path(cwd, &p);
+            let out_bytes = if seek > 0 {
+                let offset = seek.saturating_mul(obs);
+                let mut existing = fs::read(&abs).unwrap_or_default();
+                if existing.len() < offset + data.len() { existing.resize(offset + data.len(), 0); }
+                existing[offset..offset + data.len()].copy_from_slice(&data);
+                existing
+            } else {
+                data
+            };
+            if let Err(e) = fs::write(&abs, &out_bytes) {
+                let _ = writeln!(stderr, "dd: failed to write '{p}': {e}");
+                return 1;
+            }
+        }
+    } else {
+        stdout.extend_from_slice(&data);
+    }
+    if !status_none {
+        let _ = writeln!(stderr, "{}+{} records in\n{}+{} records out\n{} bytes copied",
+            nbytes / ibs, usize::from(nbytes % ibs != 0),
+            nbytes / obs, usize::from(nbytes % obs != 0), nbytes);
+    }
+    0
+}
+
 fn cmd_which(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
     let builtins = [
         "echo", "printf", "pwd", "true", "false", "cat", "ls", "mkdir", "rm", "rmdir", "touch",
@@ -1951,18 +2205,27 @@ fn cmd_which(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u
         "readlink", "env", "test", "[", "cmp", "comm", "realpath", "diff", "patch", "sha256sum",
         "sha1sum", "base64", "sleep", "basename", "dirname", "seq", "rev", "sed", "jq", "date",
         "tar", "gzip", "gunzip", "zcat", "zstd", "unzstd", "zstdcat", "which", "chronolog", "sudo", "git",
+        "chmod", "ln", "file", "dd", "timeout",
         "cd", "export", "unset", "set", "exit", "eval", "return", "local", "source", ".", "shift",
         "read", "trap", "kill", ":",
     ];
+    let py_tools = ["pip", "pip3", "pytest"];
+    let native_tools = ["npm", "npx", "curl", "wget", "make", "unzip", "zip"];
     let dynamic_pkgs: BTreeMap<String, String> = env
         .get("CHRONOLOG_PACKAGES")
         .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
         .unwrap_or_default();
+    let has_py = dynamic_pkgs.contains_key("python3") || Path::new("/pkg/python3").exists();
+    let has_tools = dynamic_pkgs.contains_key("chronolog-tools") || Path::new("/pkg/chronolog-tools").exists();
     let mut rc = 0;
     for a in args {
         let pkg_name = a.strip_prefix("/pkg/").unwrap_or(a);
         if dynamic_pkgs.contains_key(pkg_name) || Path::new(&format!("/pkg/{pkg_name}")).exists() {
             let _ = writeln!(stdout, "/pkg/{pkg_name}");
+        } else if has_tools && native_tools.contains(&pkg_name) {
+            let _ = writeln!(stdout, "/pkg/chronolog-tools/{pkg_name}");
+        } else if has_py && py_tools.contains(&pkg_name) {
+            let _ = writeln!(stdout, "/pkg/python3/{pkg_name}");
         } else if builtins.contains(&a.as_str()) {
             let _ = writeln!(stdout, "builtin:{a}");
         } else {

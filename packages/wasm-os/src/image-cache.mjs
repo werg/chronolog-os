@@ -12,7 +12,8 @@
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { STARTER_PACKAGES } from './starter-packages.mjs'
 
 export const IMAGE_CAS_PACK_FORMAT = 'chronolog-image-cas-pack/v1'
 const MAGIC = Buffer.from('CIMG1\0\0\0', 'ascii')
@@ -101,6 +102,18 @@ export function computeImageCacheKey({ dir, exceptions, shellWasmPath, osTopicPa
   hashFileIfExists(hash, 'shell', shellWasmPath)
   hashFileIfExists(hash, 'osTopic', osTopicPath)
   hashFileIfExists(hash, 'accounts', accountsPath)
+  const srcDir = dirname(osTopicPath)
+  hashFileIfExists(hash, 'toolpy:chronolog_pytest.py', resolve(srcDir, 'chronolog_pytest.py'))
+  for (const name of Object.keys(STARTER_PACKAGES).sort()) {
+    if (name === 'filter') continue
+    const wasmPath = STARTER_PACKAGES[name]?.wasmPath
+    if (wasmPath && existsSync(wasmPath)) {
+      const st = statSync(wasmPath)
+      hash.update(`starter:${name}:${st.size}:${Math.trunc(st.mtimeMs)}\0`)
+    } else {
+      hash.update(`starter:${name}:missing\0`)
+    }
+  }
   return hash.digest('hex')
 }
 

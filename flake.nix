@@ -67,14 +67,14 @@
             CONFIG
             mkdir -p node_modules/binaryen
             tar xzf ${binaryen} --strip-components=1 -C node_modules/binaryen
-            node scripts/build-wasm-tools.mjs chronolog-shell jq wasm-tools rg fd tendril-build
+            node scripts/build-wasm-tools.mjs chronolog-shell jq wasm-tools rg fd tendril-build chronolog-tools
             (cd packages/wasm-os && cargo build --locked --offline --release --target wasm32-wasip1 -p chronolog-interactive)
             runHook postBuild
           '';
           doCheck = true;
           checkPhase = ''
             cargo test --locked --offline --manifest-path packages/wasm-os/Cargo.toml \
-              -p chronolog-proc-sdk -p chronolog-shell -p chronolog-wat -p chronolog-jq
+              -p chronolog-proc-sdk -p chronolog-shell -p chronolog-wat -p chronolog-jq -p chronolog-tools
           '';
           installPhase = ''
             mkdir -p "$out/share/chronolog" "$out/interactive"

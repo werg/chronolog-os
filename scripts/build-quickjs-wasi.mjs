@@ -32,7 +32,7 @@ const sources = ['quickjs.c', 'dtoa.c', 'libregexp.c', 'libunicode.c']
 const args = [
   'cc',
   '-target', 'wasm32-wasi',
-  '-Os',
+  '-O2',
   '-s',
   '-fno-exceptions',
   '-Wl,-z,stack-size=2097152',

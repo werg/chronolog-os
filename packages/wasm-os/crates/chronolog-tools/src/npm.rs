@@ -1,0 +1,396 @@
+use crate::http::{chronolog_http, HttpResponse};
+use base64::Engine as _;
+use flate2::read::GzDecoder;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+use tar::Archive;
+
+const DEFAULT_REGISTRY: &str = "https://registry.npmjs.org";
+
+// Pure-Rust FIPS 180-4 SHA-512 (zero external crate deps -> offline Cargo.lock compatible)
+const SHA512_K: [u64; 80] = [
+    0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
+    0x3956c25bf348b538, 0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
+    0xd807aa98a3030242, 0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
+    0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235, 0xc19bf174cf692694,
+    0xe49b69c19ef14ad2, 0xefbe4786384f25e3, 0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65,
+    0x2de92c6f592b0275, 0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
+    0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f, 0xbf597fc7beef0ee4,
+    0xc6e00bf33da88fc2, 0xd5a79147930aa725, 0x06ca6351e003826f, 0x142929670a0e6e70,
+    0x27b70a8546d22ffc, 0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
+    0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6, 0x92722c851482353b,
+    0xa2bfe8a14cf10364, 0xa81a664bbc423001, 0xc24b8b70d0f89791, 0xc76c51a30654be30,
+    0xd192e819d6ef5218, 0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
+    0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99, 0x34b0bcb5e19b48a8,
+    0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb, 0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3,
+    0x748f82ee5defb2fc, 0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
+    0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915, 0xc67178f2e372532b,
+    0xca273eceea26619c, 0xd186b8c721c0c207, 0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178,
+    0x06f067aa72176fba, 0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
+    0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc, 0x431d67c49c100d4c,
+    0x4cc5d4becb3e42b6, 0x597f299cfc657e2a, 0x5fcb6fab3ad6faec, 0x6c44198c4a475817,
+];
+
+pub fn sha512(data: &[u8]) -> [u8; 64] {
+    let mut h: [u64; 8] = [
+        0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+        0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
+    ];
+    let bit_len = (data.len() as u128) * 8;
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while (msg.len() % 128) != 112 { msg.push(0); }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for block in msg.chunks_exact(128) {
+        let mut w = [0u64; 80];
+        for i in 0..16 {
+            w[i] = u64::from_be_bytes(block[i * 8..i * 8 + 8].try_into().unwrap());
+        }
+        for i in 16..80 {
+            let s0 = w[i - 15].rotate_right(1) ^ w[i - 15].rotate_right(8) ^ (w[i - 15] >> 7);
+            let s1 = w[i - 2].rotate_right(19) ^ w[i - 2].rotate_right(61) ^ (w[i - 2] >> 6);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..80 {
+            let s1 = e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(SHA512_K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(28) ^ a.rotate_right(34) ^ a.rotate_right(39);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g; g = f; f = e; e = d.wrapping_add(t1);
+            d = c; c = b; b = a; a = t1.wrapping_add(t2);
+        }
+        for (slot, delta) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+            *slot = slot.wrapping_add(delta);
+        }
+    }
+    let mut out = [0u8; 64];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 8..i * 8 + 8].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+pub fn verify_sri(data: &[u8], integrity: &str) -> Result<(), String> {
+    if integrity.is_empty() { return Ok(()); }
+    for token in integrity.split_whitespace() {
+        if let Some(expected_b64) = token.strip_prefix("sha512-") {
+            let actual = base64::engine::general_purpose::STANDARD.encode(sha512(data));
+            if actual == expected_b64 { return Ok(()); }
+            return Err("NPM_INTEGRITY_MISMATCH: tarball SHA-512 does not match registry integrity".to_string());
+        }
+    }
+    Err(format!("NPM_INTEGRITY_UNSUPPORTED: {integrity}"))
+}
+
+fn parse_semver(v: &str) -> Option<(u64, u64, u64, bool)> {
+    let v = v.trim().strip_prefix('v').unwrap_or(v.trim());
+    let pre = v.contains('-');
+    let core = v.split(['-', '+']).next()?;
+    let mut it = core.split('.');
+    let maj = it.next()?.parse().ok()?;
+    let min = it.next()?.parse().ok()?;
+    let pat = it.next()?.parse().ok()?;
+    Some((maj, min, pat, pre))
+}
+
+fn satisfies(version: &str, range: &str) -> bool {
+    let Some((maj, min, pat, pre)) = parse_semver(version) else { return false };
+    let r = range.trim();
+    if r.is_empty() || r == "*" || r == "latest" { return !pre; }
+    if let Some(rest) = r.strip_prefix('^') {
+        if pre { return false; }
+        let Some((bm, bn, bp, _)) = parse_semver(rest) else { return false };
+        if (maj, min, pat) < (bm, bn, bp) { return false; }
+        return if bm > 0 { maj == bm } else if bn > 0 { maj == 0 && min == bn } else { maj == 0 && min == 0 && pat == bp };
+    }
+    if let Some(rest) = r.strip_prefix('~') {
+        if pre { return false; }
+        let Some((bm, bn, bp, _)) = parse_semver(rest) else { return false };
+        return (maj, min, pat) >= (bm, bn, bp) && maj == bm && min == bn;
+    }
+    if let Some(rest) = r.strip_prefix(">=") {
+        return !pre && parse_semver(rest).is_some_and(|(bm, bn, bp, _)| (maj, min, pat) >= (bm, bn, bp));
+    }
+    parse_semver(r).is_some_and(|(bm, bn, bp, _)| (maj, min, pat) == (bm, bn, bp))
+}
+
+pub fn extract_npm_tarball(data: &[u8], integrity: &str, dest_dir: &Path) -> Result<usize, String> {
+    verify_sri(data, integrity)?;
+    fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    let gz = GzDecoder::new(data);
+    let mut ar = Archive::new(gz);
+    let mut count = 0usize;
+    for entry in ar.entries().map_err(|e| format!("tar: {e}"))? {
+        let mut entry = entry.map_err(|e| format!("tar entry: {e}"))?;
+        if !entry.header().entry_type().is_file() { continue; }
+        let raw = entry.path().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        let rel = raw.strip_prefix("package/").unwrap_or(&raw);
+        let mut clean = PathBuf::new();
+        let mut valid = !rel.is_empty() && !rel.starts_with('/') && !rel.ends_with(".node");
+        for comp in Path::new(rel).components() {
+            match comp {
+                Component::Normal(s) => clean.push(s),
+                Component::CurDir => {}
+                _ => { valid = false; break; }
+            }
+        }
+        if !valid || clean.as_os_str().is_empty() {
+            return Err(format!("NPM_INVALID_FILE: disallowed tarball entry {rel}"));
+        }
+        let target = dest_dir.join(clean);
+        if let Some(p) = target.parent() { fs::create_dir_all(p).map_err(|e| e.to_string())?; }
+        let mut buf = Vec::new();
+        entry.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        fs::write(&target, &buf).map_err(|e| e.to_string())?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn split_spec(spec: &str) -> (&str, &str) {
+    if let Some(rest) = spec.strip_prefix('@') {
+        if let Some(idx) = rest.find('@') {
+            return (&spec[..idx + 1], &rest[idx + 1..]);
+        }
+        return (spec, "latest");
+    }
+    if let Some((n, v)) = spec.split_once('@') { (n, v) } else { (spec, "latest") }
+}
+
+fn read_json(p: &Path) -> Value {
+    fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}))
+}
+
+fn write_json(p: &Path, v: &Value) -> Result<(), String> {
+    if let Some(par) = p.parent() { fs::create_dir_all(par).map_err(|e| e.to_string())?; }
+    let s = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
+    fs::write(p, format!("{s}\n")).map_err(|e| e.to_string())
+}
+
+fn install_tree<F>(
+    specs: &[(String, String)],
+    cwd: &Path,
+    registry: &str,
+    http_fn: &mut F,
+    installed: &mut BTreeMap<String, (String, String, String)>,
+    seen: &mut BTreeSet<String>,
+) -> Result<(), String>
+where
+    F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
+{
+    let nm = cwd.join("node_modules");
+    let bin_dir = nm.join(".bin");
+    for (name, range) in specs {
+        if !seen.insert(name.clone()) { continue; }
+        let enc_name = name.replace('/', "%2F");
+        let url = format!("{}/{enc_name}", registry.trim_end_matches('/'));
+        let res = http_fn(&url, "GET", None)?;
+        if res.status < 200 || res.status >= 300 {
+            return Err(format!("NPM_FETCH_FAILED: HTTP {} for {url}", res.status));
+        }
+        let doc: Value = serde_json::from_slice(&res.body).map_err(|e| format!("bad packument: {e}"))?;
+        let versions = doc.get("versions").and_then(Value::as_object)
+            .ok_or_else(|| format!("NPM_NO_VERSIONS: {name}"))?;
+        let chosen_ver = if range == "latest" || range.is_empty() {
+            doc.get("dist-tags").and_then(|t| t.get("latest")).and_then(Value::as_str).map(str::to_string)
+        } else {
+            let mut cands: Vec<((u64, u64, u64), String)> = versions.keys()
+                .filter(|v| satisfies(v, range))
+                .filter_map(|v| parse_semver(v).map(|(a, b, c, _)| ((a, b, c), v.clone())))
+                .collect();
+            cands.sort_by(|x, y| y.0.cmp(&x.0));
+            cands.into_iter().next().map(|(_, v)| v)
+        }.ok_or_else(|| format!("NPM_NO_MATCHING_VERSION: {name}@{range}"))?;
+        let vobj = versions.get(&chosen_ver).ok_or_else(|| format!("missing version {chosen_ver}"))?;
+        let tarball = vobj.get("dist").and_then(|d| d.get("tarball")).and_then(Value::as_str)
+            .ok_or_else(|| format!("missing tarball for {name}@{chosen_ver}"))?;
+        let integrity = vobj.get("dist").and_then(|d| d.get("integrity")).and_then(Value::as_str).unwrap_or("");
+        let tgz = http_fn(tarball, "GET", None)?;
+        if tgz.status < 200 || tgz.status >= 300 {
+            return Err(format!("NPM_TARBALL_FAILED: HTTP {} for {tarball}", tgz.status));
+        }
+        let pkg_dir = nm.join(name);
+        extract_npm_tarball(&tgz.body, integrity, &pkg_dir)?;
+        installed.insert(name.clone(), (chosen_ver.clone(), tarball.to_string(), integrity.to_string()));
+        // Link bin entries as lightweight JSON descriptors
+        if let Some(bin_val) = vobj.get("bin") {
+            let _ = fs::create_dir_all(&bin_dir);
+            match bin_val {
+                Value::String(rel) => {
+                    let bname = name.rsplit('/').next().unwrap_or(name);
+                    let _ = write_json(&bin_dir.join(format!("{bname}.json")), &json!({ "package": name, "entry": rel }));
+                }
+                Value::Object(map) => {
+                    for (bname, rel) in map {
+                        if let Some(r) = rel.as_str() {
+                            let _ = write_json(&bin_dir.join(format!("{bname}.json")), &json!({ "package": name, "entry": r }));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut child_specs = Vec::new();
+        if let Some(deps) = vobj.get("dependencies").and_then(Value::as_object) {
+            for (dn, dr) in deps {
+                if let Some(r) = dr.as_str() { child_specs.push((dn.clone(), r.to_string())); }
+            }
+        }
+        if !child_specs.is_empty() {
+            install_tree(&child_specs, cwd, registry, http_fn, installed, seen)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn run_npm_with<F, R>(args: &[String], cwd: &Path, mut http_fn: F, mut run_shell: R) -> i32
+where
+    F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
+    R: FnMut(&str, &Path) -> Result<i32, String>,
+{
+    let cmd = args.first().map(String::as_str).unwrap_or("help");
+    let rest = if args.len() > 1 { &args[1..] } else { &[] };
+    let pkg_path = cwd.join("package.json");
+    match cmd {
+        "init" => {
+            if !pkg_path.exists() {
+                let name = cwd.file_name().and_then(|s| s.to_str()).unwrap_or("app");
+                let _ = write_json(&pkg_path, &json!({ "name": name, "version": "1.0.0", "type": "module", "scripts": {} }));
+            }
+            println!("Wrote {}", pkg_path.display());
+            0
+        }
+        "install" | "i" | "add" => {
+            let mut save_dev = false;
+            let mut raw_specs = Vec::new();
+            for a in rest {
+                if a == "-D" || a == "--save-dev" { save_dev = true; }
+                else if !a.starts_with('-') { raw_specs.push(a.clone()); }
+            }
+            let mut pkg = read_json(&pkg_path);
+            let mut specs = Vec::new();
+            if raw_specs.is_empty() {
+                for sec in ["dependencies", "devDependencies"] {
+                    if let Some(m) = pkg.get(sec).and_then(Value::as_object) {
+                        for (k, v) in m {
+                            if let Some(r) = v.as_str() { specs.push((k.clone(), r.to_string())); }
+                        }
+                    }
+                }
+            } else {
+                for s in &raw_specs {
+                    let (n, r) = split_spec(s);
+                    specs.push((n.to_string(), r.to_string()));
+                }
+            }
+            let registry = std::env::var("NPM_CONFIG_REGISTRY").unwrap_or_else(|_| DEFAULT_REGISTRY.to_string());
+            let mut installed = BTreeMap::new();
+            let mut seen = BTreeSet::new();
+            if let Err(e) = install_tree(&specs, cwd, &registry, &mut http_fn, &mut installed, &mut seen) {
+                eprintln!("npm ERR! {e}");
+                return 1;
+            }
+            if !raw_specs.is_empty() {
+                let sec = if save_dev { "devDependencies" } else { "dependencies" };
+                if !pkg.is_object() { pkg = json!({}); }
+                if !pkg.get(sec).is_some_and(Value::is_object) { pkg[sec] = json!({}); }
+                for (n, r) in &specs {
+                    let val = if r == "latest" {
+                        installed.get(n).map(|x| format!("^{}", x.0)).unwrap_or_else(|| "*".to_string())
+                    } else { r.clone() };
+                    pkg[sec][n] = json!(val);
+                }
+                let _ = write_json(&pkg_path, &pkg);
+            }
+            let mut lock_pkgs = serde_json::Map::new();
+            for (n, (ver, resolved, integrity)) in &installed {
+                lock_pkgs.insert(format!("node_modules/{n}"), json!({ "version": ver, "resolved": resolved, "integrity": integrity }));
+            }
+            let _ = write_json(&cwd.join("package-lock.json"), &json!({ "lockfileVersion": 3, "packages": lock_pkgs }));
+            println!("added {} package(s)", installed.len());
+            0
+        }
+        "uninstall" | "rm" | "remove" => {
+            let mut pkg = read_json(&pkg_path);
+            for name in rest.iter().filter(|a| !a.starts_with('-')) {
+                let _ = fs::remove_dir_all(cwd.join("node_modules").join(name));
+                for sec in ["dependencies", "devDependencies"] {
+                    if let Some(m) = pkg.get_mut(sec).and_then(Value::as_object_mut) { m.remove(name); }
+                }
+            }
+            if pkg_path.exists() { let _ = write_json(&pkg_path, &pkg); }
+            0
+        }
+        "run" | "run-script" | "test" | "start" => {
+            let script_name = if cmd == "test" || cmd == "start" { cmd } else {
+                match rest.first() {
+                    Some(s) => s.as_str(),
+                    None => { eprintln!("npm ERR! missing script name"); return 1; }
+                }
+            };
+            let pkg = read_json(&pkg_path);
+            let Some(script) = pkg.get("scripts").and_then(|s| s.get(script_name)).and_then(Value::as_str) else {
+                eprintln!("npm ERR! Missing script: \"{script_name}\"");
+                return 1;
+            };
+            match run_shell(script, cwd) {
+                Ok(rc) => rc,
+                Err(e) => { eprintln!("npm ERR! {e}"); 1 }
+            }
+        }
+        "ls" | "list" => {
+            let pkg = read_json(&pkg_path);
+            for sec in ["dependencies", "devDependencies"] {
+                if let Some(m) = pkg.get(sec).and_then(Value::as_object) {
+                    for (k, v) in m { println!("{k}@{}", v.as_str().unwrap_or("*")); }
+                }
+            }
+            0
+        }
+        _ => {
+            println!("Usage: npm <init|install|uninstall|run|test|ls> [args...]");
+            0
+        }
+    }
+}
+
+pub fn run_npx(args: &[String], cwd: &Path) -> i32 {
+    let Some(bin_name) = args.first() else { eprintln!("Usage: npx <cmd> [args...]"); return 1; };
+    let desc_path = cwd.join("node_modules/.bin").join(format!("{bin_name}.json"));
+    let Ok(raw) = fs::read_to_string(&desc_path) else {
+        eprintln!("npx: '{bin_name}' not installed in node_modules/.bin (run `npm install {bin_name}` first)");
+        return 127;
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&raw) else { return 1; };
+    let (Some(pkg), Some(entry)) = (v.get("package").and_then(Value::as_str), v.get("entry").and_then(Value::as_str)) else { return 1; };
+    let full = cwd.join("node_modules").join(pkg).join(entry);
+    let mut argv = vec!["node".to_string(), full.to_string_lossy().into_owned()];
+    argv.extend_from_slice(&args[1..]);
+    let env: BTreeMap<String, String> = std::env::vars().collect();
+    match chronolog_proc_sdk::spawn_package("node", &argv, &env, &cwd.to_string_lossy(), &[]) {
+        Ok(r) => {
+            if !r.stdout.is_empty() { let _ = std::io::stdout().write_all(&r.stdout); }
+            if !r.stderr.is_empty() { let _ = std::io::stderr().write_all(&r.stderr); }
+            r.exit_code
+        }
+        Err(e) => { eprintln!("npx: {e}"); 1 }
+    }
+}
+
+pub fn run_npm(args: &[String], cwd: &Path) -> i32 {
+    let run_shell = |cmd: &str, dir: &Path| -> Result<i32, String> {
+        let env: BTreeMap<String, String> = std::env::vars().collect();
+        let argv = vec!["sh".to_string(), "-c".to_string(), cmd.to_string()];
+        let r = chronolog_proc_sdk::spawn_package("sh", &argv, &env, &dir.to_string_lossy(), &[])?;
+        if !r.stdout.is_empty() { let _ = std::io::stdout().write_all(&r.stdout); }
+        if !r.stderr.is_empty() { let _ = std::io::stderr().write_all(&r.stderr); }
+        Ok(r.exit_code)
+    };
+    run_npm_with(args, cwd, chronolog_http, run_shell)
+}

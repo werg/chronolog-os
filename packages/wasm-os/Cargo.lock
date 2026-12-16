@@ -176,6 +176,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chronolog-tools"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "chronolog-proc-sdk",
+ "crc32fast",
+ "flate2",
+ "serde_json",
+ "sha1",
+ "tar",
+]
+
+[[package]]
 name = "chronolog-wat"
 version = "0.1.0"
 dependencies = [

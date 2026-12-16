@@ -16,9 +16,11 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 import { casRef, decodePackageNode, putBlobDag, putWasiImage, readWasiImage } from '@chronolog/peer-session/kernel'
-import { imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.mjs'
+import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.mjs'
 import { clangImagePackages } from './clang-image.mjs'
-import { imageJobs } from './jobs.mjs'
+import { imageJobs, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
+import { STARTER_PACKAGES } from './starter-packages.mjs'
+import { putWasiToolPackage } from './wasi-package.mjs'
 import {
   base64ToBytes,
   base64ToUtf8,
@@ -108,16 +110,16 @@ const ACCOUNTS_PATH = resolve(import.meta.dirname, 'accounts.mjs')
 
 const installed = new WeakMap()
 
-/**
- * The image's directory: the installed `@chronolog/wasm-os-nixpkgs` package, or in a checkout
- * packages/nix-autoport (the same files before packing).
- */
+// In a checkout, use the image built beside this source. An ancestor
+// node_modules can otherwise silently substitute a different OS release.
 function imageDir() {
+  const local = resolve(import.meta.dirname, '../../nix-autoport')
+  if (existsSync(resolve(local, 'package.json'))) return local
   try {
     return dirname(fileURLToPath(import.meta.resolve('@chronolog/wasm-os-nixpkgs/preinstalled.json')))
   } catch (error) {
     if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error
-    return resolve(import.meta.dirname, '../../nix-autoport')
+    return local
   }
 }
 export const PREINSTALLED_DIR = imageDir()
@@ -150,6 +152,33 @@ function installedClangIndex(dir) {
  */
 const inflateWheelMember = (raw, size) => inflateRawSync(raw, { maxOutputLength: Math.max(1, size) })
 
+const DEFAULT_CODING_STARTERS = Object.freeze([
+  'js', 'node', 'oxc', 'tendril-build', 'ast', 'fd', 'rg', 'tree-sitter', 'wasm-tools', 'wcc', 'zk', 'chronolog-tools',
+])
+
+/**
+ * Package the directly-compiled core coding WASI tools (`@chronolog/wasm-os-tools`: js, node, oxc,
+ * fd, rg, tree-sitter, wasm-tools, wcc, zk, chronolog-tools) directly into the default OS image.
+ */
+async function defaultCodingPackages(cas) {
+  const out = {}
+  const blobs = new Map()
+  for (const name of DEFAULT_CODING_STARTERS) {
+    const spec = STARTER_PACKAGES[name]
+    if (!spec?.wasmPath || !existsSync(spec.wasmPath)) continue
+    if (!blobs.has(spec.wasmPath)) {
+      const bytes = new Uint8Array(readFileSync(spec.wasmPath))
+      blobs.set(spec.wasmPath, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), limits: commandLimits(bytes) })
+    }
+    const { ref, limits } = blobs.get(spec.wasmPath)
+    out[name] = (await putWasiToolPackage(cas, {
+      name, version: spec.version ?? '0.1.0', wasmRef: ref, binName: name,
+      description: spec.description, limits,
+    })).ref
+  }
+  return out
+}
+
 export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
   return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'eh' : 'base'}:${dir}`, async () => {
     const indexPath = resolve(dir, 'preinstalled.json')
@@ -167,12 +196,13 @@ export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR }
           return pythonImagePackages(cas, { index, exceptions, readFile, inflateRaw: inflateWheelMember })
         })()
       : Promise.resolve({})
-    const [clangPkgs, pythonPkgs, commands] = await Promise.all([
+    const [codingPkgs, clangPkgs, pythonPkgs, commands] = await Promise.all([
+      defaultCodingPackages(cas),
       clang ? clangImagePackages(cas, { index: clang, readFile }) : Promise.resolve({}),
       pythonPromise,
       imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions, readFile }),
     ])
-    return { ...clangPkgs, ...pythonPkgs, ...commands }
+    return { ...codingPkgs, ...clangPkgs, ...pythonPkgs, ...commands }
   })
 }
 
@@ -227,9 +257,15 @@ export function preinstalledJobs(cas, { exceptions, dir = PREINSTALLED_DIR } = {
   return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'jobs-eh' : 'jobs'}:${dir}`, async () => {
     const indexPath = resolve(dir, 'jobs.json')
     if (!existsSync(indexPath)) return {}
-    return imageJobs(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), packages: await preinstalledPackages(cas, { exceptions, dir }),
+    const packages = await preinstalledPackages(cas, { exceptions, dir })
+    const jobs = await imageJobs(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), packages,
       image: await preinstalledImage(cas, { exceptions, dir }),
       readFile: async path => new Uint8Array(readFileSync(resolve(dir, path))) })
+    const pyDesc = typeof jobs.python3 === 'string' ? jobs.python3 : jobs.python3?.descriptor
+    if (pyDesc) {
+      jobs.pytest ??= { descriptor: pyDesc, argv: [PYTHON_EXECUTABLE, '-m', 'chronolog_pytest'], env: pythonEnv(), maxFuel: PYTHON_FUEL }
+    }
+    return jobs
   })
 }
 
@@ -595,4 +631,63 @@ export async function createSandbox(app, {
     await applyEnv(app, { lock, osName: name, ...envOptions })
   }
   return openSandbox(app, { name, domain, drive, caughtUp })
+}
+
+const PREVIEW_MIME = Object.freeze({
+  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.wasm': 'application/wasm', '.txt': 'text/plain; charset=utf-8',
+})
+
+/**
+ * Start a live localhost HTTP preview server backed directly by the guest OS `/mnt` VFS.
+ * Every file edit inside the sandbox is immediately served over `http://127.0.0.1:<port>/`
+ * with zero host-side file copying.
+ */
+export async function serveOsPreview(app, {
+  drive = 'vfs',
+  dir = '/mnt',
+  host = '127.0.0.1',
+  port = 0,
+} = {}) {
+  const { createServer } = await import('node:http')
+  const { readDriveFile } = await import('./drive-read.mjs')
+  const baseDir = String(dir).replace(/^\/mnt\/?/u, '/').replace(/\/+$/u, '') || '/'
+  const server = createServer(async (req, res) => {
+    try {
+      const rawUrl = (req.url || '/').split('?', 1)[0]
+      const decoded = decodeURIComponent(rawUrl)
+      if (decoded.includes('\0') || decoded.split('/').includes('..')) {
+        res.writeHead(400, { 'content-type': 'text/plain' }); res.end('Bad Request'); return
+      }
+      const rel = decoded === '/' ? '/index.html' : (decoded.endsWith('/') ? decoded + 'index.html' : decoded)
+      const vfsPath = (baseDir === '/' ? '' : baseDir) + rel
+      const bytes = await readDriveFile(app, (topic, q) => app.query(topic, q), drive, vfsPath)
+      if (!bytes) {
+        res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not Found'); return
+      }
+      const ext = vfsPath.slice(vfsPath.lastIndexOf('.')).toLowerCase()
+      res.writeHead(200, { 'content-type': PREVIEW_MIME[ext] ?? 'application/octet-stream', 'cache-control': 'no-store' })
+      res.end(Buffer.from(bytes))
+    } catch {
+      if (!res.headersSent) {
+        res.writeHead(404, { 'content-type': 'text/plain' })
+        res.end('Not Found')
+      }
+    }
+  })
+  await new Promise((resolveListen, rejectListen) => {
+    server.once('error', rejectListen)
+    server.listen(port, host, () => resolveListen())
+  })
+  const addr = server.address()
+  const actualPort = typeof addr === 'object' && addr ? addr.port : port
+  return {
+    host,
+    port: actualPort,
+    url: `http://${host}:${actualPort}`,
+    close: () => new Promise(done => { server.close(() => done()); server.closeAllConnections?.() }),
+  }
 }

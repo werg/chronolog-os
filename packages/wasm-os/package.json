@@ -63,6 +63,8 @@
   },
   "files": [
     "src/",
+    "!src/__pycache__/**",
+    "!src/**/*.pyc",
     "artifacts/chronolog-shell.wasm"
   ],
   "peerDependencies": {
