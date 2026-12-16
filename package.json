@@ -6,8 +6,8 @@
   "license": "MIT",
   "description": "Chronolog-native Wasm OS reducers (os/<name> on wasi-proc-v3), resumable continuations, and Cranelift-jetted RV64GC/AArch64 compatibility machines",
   "scripts": {
-    "build:riscv": "PATH=$HOME/.cargo/bin:$PATH cargo build --release --target wasm32-unknown-unknown --manifest-path packages/riscv-core/reactor/Cargo.toml",
-    "build:riscv-jet": "npm run build:riscv && PATH=$HOME/.cargo/bin:$PATH cargo build --release --manifest-path packages/riscv-core/jet/Cargo.toml && cp packages/riscv-core/jet/target/release/libchronolog_riscv_jet.so packages/riscv-core/jet/target/release/chronolog_riscv_jet.node",
+    "build:riscv": "PATH=$HOME/.cargo/bin:$PATH cargo build --locked --release --target wasm32-unknown-unknown --manifest-path packages/riscv-core/reactor/Cargo.toml",
+    "build:riscv-jet": "npm run build:riscv && PATH=$HOME/.cargo/bin:$PATH bash scripts/build-riscv-addon.sh",
     "build:wasm-os": "node scripts/build-wasm-tools.mjs chronolog-shell",
     "build:wasm-os:js": "node scripts/build-quickjs-wasi.mjs",
     "build:wasm-os:all": "npm run build:wasm-os:tools -- chronolog-shell jq wasm-tools rg fd tendril-build && node scripts/build-quickjs-wasi.mjs && npm run build:wasm-os:sqlite && npm run build:wasm-os:tree-sitter",
