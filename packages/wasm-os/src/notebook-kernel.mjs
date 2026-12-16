@@ -354,12 +354,13 @@ export function kernelPid(window, suffix) {
   return pid
 }
 
+const kernelPermissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
 const procUpdate = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
 
 /** The `procs` updates for the three kernel operations. */
 export const kernelUpdates = {
   spawn({ topic = 'procs', pid, descriptorRef, cellFuel = KERNEL_BUDGET.cellFuel, quantumFuel = cellFuel, env = {}, cwd = '/mnt',
-    permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } }) {
+    permissions = { ...kernelPermissions } }) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     if (typeof descriptorRef !== 'string' || !descriptorRef.startsWith('cas:sha256-'))
       throw refusal('no_program', 'This Desktop has no CPython kernel program.')
@@ -452,7 +453,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
     if (existing) {
       throw refusal('template_dirty', 'The template process already exists and is not a clean ready kernel for this program.')
     }
-    const tplPermissions = useTemplate ? normalizeTemplatePermissions(permissions) : permissions
+    const tplPermissions = normalizeTemplatePermissions({ ...permissions, deliver: 'admins', signal: 'admins' })
     const proc = await start(pid, kernelUpdates.spawn({ topic, pid, descriptorRef, cellFuel, quantumFuel, env, ...(tplPermissions && { permissions: tplPermissions }) }))
     const ready = kernelReady(proc)
     if (!ready) throw refusal('start', 'The kernel did not start. ' + String(proc?.stderr ?? '').trim().split('\n').at(-1))
@@ -469,7 +470,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
       }
       if (isCleanKernelTpl(tpl)) {
         const ready = kernelReady(tpl)
-        const forked = await fork({ ...kernelBasis(tpl, activeTplPid), ...ready, count: 0 })
+        const forked = await fork({ ...kernelBasis(tpl, activeTplPid), ...ready, count: 0 }, true)
         return {
           ...forked,
           forkedFromTemplate: true,
@@ -485,9 +486,15 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
     return { ...kernelBasis(proc, pid), window, ...ready, count: 0 }
   }
 
-  async function fork(from) {
+  async function fork(from, fromTemplate = false) {
     const childPid = pidFor()
-    const procs = await transport.apply(kernelUpdates.fork({ topic, from, childPid }), { check: () => {} })
+    const updates = kernelUpdates.fork({ topic, from, childPid })
+    // A fork inherits its parent's permissions. Personalize the new kernel
+    // in the same fact, leaving the shared ready checkpoint untouched.
+    if (fromTemplate) updates.push(procUpdate(topic, 'setPermissions', {
+      pid: childPid, permissions: { ...kernelPermissions, ...permissions },
+    }))
+    const procs = await transport.apply(updates, { check: () => {} })
     const proc = procs?.[childPid] ?? await transport.get(childPid)
     if (!proc) throw refusal('fork', 'The kernel could not be forked.')
     // A historical fork resumes at the same read, so it waits again at once.

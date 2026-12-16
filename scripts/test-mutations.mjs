@@ -780,6 +780,10 @@ const sites = [
       'Peer B defers while Peer A holds a live step lease'],
   ]],
   ['tests/notebook-kernel.test.mjs', 'warm kernel ready-checkpoint template forks in O(1) and rejects mismatched or dirty templates', notebook, [
+    ["const tplPermissions = normalizeTemplatePermissions({ ...permissions, deliver: 'admins', signal: 'admins' })",
+      'const tplPermissions = permissions', 'explicit template must stay protected'],
+    ["if (fromTemplate) updates.push(procUpdate(topic, 'setPermissions', {",
+      "if (false) updates.push(procUpdate(topic, 'setPermissions', {", 'child permissions must be restored atomically'],
     ["if (typeof descriptorRef === 'string' && typeof proc.descriptorRef === 'string' && proc.descriptorRef !== descriptorRef) return false",
       'if (false) return false',
       'mismatched descriptorRef must not fork'],
@@ -798,6 +802,11 @@ const sites = [
       'OS_EPHEMERAL_INVALID'],
   ]],
   ['tests/proc-templates.test.mjs', 'Tier 1 Process Template Pool boots once, write-protects templates, forks atomically with resize, and enforces cleanliness & pool caps', 'packages/wasm-os/src/proc-templates.mjs', [
+    ["permissions: { compute: 'writers', deliver: 'owner', signal: 'owner', fork: 'owner', ...permissions },",
+      'permissions,', 'default fork must restore cold process permissions'],
+    ['spec = { ...spec, tty }', 'void tty', 'raw input must not reuse a cooked template'],
+    ['packages: Object.keys(packages).sort().map(key => [key, packages[key]]),', '', 'package changes must invalidate templates'],
+    ['...(Number.isSafeInteger(maxFuel) && { maxFuel, quantumFuel: quantumFuel ?? maxFuel }),', '', 'fuel changes must invalidate templates'],
     ['if (proc.lastInput !== undefined && proc.lastInput !== null) return false',
       'if (false) return false',
       'template that received user input must be rejected'],
@@ -827,5 +836,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 307,
+  expected: 313,
 })

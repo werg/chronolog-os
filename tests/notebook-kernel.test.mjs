@@ -63,7 +63,7 @@ function stubTree() {
     const proc = state.get(args.pid)
     if (command === 'spawn') {
       assert.deepEqual(args.args, KERNEL_ARGS)
-      const fresh = { pid: args.pid, descriptorRef: args.descriptorRef, incarnation: 1, step: -1, stdout: '', vars: {}, count: 0, history: [], halt: args.halt }
+      const fresh = { pid: args.pid, permissions: args.permissions, descriptorRef: args.descriptorRef, incarnation: 1, step: -1, stdout: '', vars: {}, count: 0, history: [], halt: args.halt }
       settle(fresh, frame({ type: 'ready', implementation: 'stub', python: '3.13.17', execution_count: 0 }))
       state.set(args.pid, fresh)
     } else if (command === 'deliver') {
@@ -122,6 +122,8 @@ function stubTree() {
       }
       settle(next, '')
       state.set(next.pid, next)
+    } else if (command === 'setPermissions') {
+      state.set(args.pid, { ...proc, permissions: { ...proc.permissions, ...args.permissions } })
     } else if (command === 'fork') {
       const from = proc.history.findLast(item => item.step === args.fromStep && item.checkpointRoot === args.fromCheckpointRoot)
       if (!from) throw Error('proc:unknown_checkpoint')
@@ -562,6 +564,9 @@ test('warm kernel ready-checkpoint template forks in O(1) and rejects mismatched
   assert.equal(spawns, 1, 'template booted exactly once')
   assert.equal(forks, 1, 'first notebook forked from template in O(1)')
   assert.equal(first.kernel.forkedFromTemplate, true)
+  assert.equal(tree.procs.get(KERNEL_TEMPLATE_PID).permissions.deliver, 'admins', 'explicit template must stay protected')
+  assert.deepEqual(tree.commits.find(c => c.includes('fork')), ['fork', 'setPermissions'], 'child permissions must be restored atomically')
+  assert.equal(tree.procs.get(first.kernel.pid).permissions.deliver, 'writers', 'fork must accept the same input as a fresh kernel')
   assert.equal(text(first.reply), '10')
 
   // Second notebook in another window reuses the exact same template with ZERO spawns
