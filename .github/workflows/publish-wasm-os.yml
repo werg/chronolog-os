@@ -84,12 +84,10 @@ jobs:
       - name: Fetch and verify the indexed compiler before packing
         if: hashFiles('packages/nix-autoport/clang.json') != ''
         run: node scripts/fetch-clang-image.mjs
-      - run: node scripts/check-wasm-os-package.mjs
-      - name: Pack all four Wasm OS archives
+      - name: Test and retain all four Wasm OS archives
         run: |
           set -euo pipefail
-          rm -rf dist
-          npm run pack:wasm-os
+          node scripts/check-wasm-os-package.mjs --release-dir dist
           archives=(dist/chronolog-wasm-os-*.tgz)
           test "${#archives[@]}" -eq 4
           for archive in "${archives[@]}"; do

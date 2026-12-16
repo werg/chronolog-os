@@ -31,6 +31,25 @@ calling `runOnOs`. If the reply is lost, check the recorded result and
 reuse that ID for the same intent. A successful ephemeral probe leaves
 no log receipt.
 
+## Choose a test image
+
+For a new test that installs its own commands, pass `packages: {}` to
+`createOs`. That starts with the shell and avoids building the default
+compiler and job image. A missing dependency then fails the test instead
+of being satisfied by a preinstalled tool. For a test importing a wheel
+into the shipped interpreter, supply the Python package explicitly.
+
+```js
+import { createOs, preinstalledPython } from '@chronolog/wasm-os'
+
+const { packages } = await preinstalledPython(app.cas)
+await createOs(app, { name: 'dev', packages: { python3: packages.python3 } })
+```
+
+This example provides the interpreter only. Use the full image for tests
+of the default commands, terminal jobs, compiler or shipped Python library
+mounts. See the [package installation test](../tests/env-and-packages.test.mjs).
+
 ## Update an existing image
 
 Use the matching [OS package and image](../packages/wasm-os/README.md).

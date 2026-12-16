@@ -42,6 +42,9 @@ const lazyTest = ['tests/lazy-replicas.test.mjs',
 const conflictTest = 'tests/conflict-markers.test.mjs'
 const conflictMarkers = 'scripts/check-conflict-markers.mjs'
 const sites = [
+  ['tests/core-npm.test.mjs', 'distribution retains only the consumer-tested bytes and rejects a partial or changed set', packageCheck, [
+    ["'sha512-' + createHash('sha512').update(readFileSync(file)).digest('base64')", 'integrity', 'refuse a changed archive'],
+  ]],
   [conflictTest, 'a conflict hunk is refused in code and in Markdown, and a bare separator outside Markdown', conflictMarkers, [
     ["    if (markdown && line === '=======') return\n", "    if (line === '=======') return\n", 'a bare separator outside Markdown is a conflict'],
     ['const MARKER = /^(?:<<<<<<< |=======$|>>>>>>> )/u', 'const MARKER = /^(?:<<<<<<< |=======$)/u', 'a closing marker is a conflict'],
@@ -752,9 +755,9 @@ process.env.WASI_SDK ??= execFileSync('nix', ['eval', '--raw', '.#autoport.pytho
 await verifyMutations({
   inputs: [notebookPreview, 'experiments/linux-reentry', 'packages/wasm-os/src', 'scripts/build-job-programs.mjs', 'scripts/build-python-image.mjs',
     'packages/wasm-apps/artifacts', 'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
-    'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck,
+    'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck, 'scripts/check-npm-release.mjs',
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 288,
+  expected: 289,
 })

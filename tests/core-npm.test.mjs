@@ -39,8 +39,27 @@ test('the OS release workflow qualifies the complete four-package set before dis
   }
   assert.match(workflow, /test "\$\{#archives\[@\]\}" -eq 4/u)
   assert.match(workflow, /repository: werg\/tendriller\s+ref: [a-f0-9]{40}/u)
+  assert.match(workflow, /node scripts\/check-wasm-os-package.mjs --release/u)
+  assert.doesNotMatch(workflow, /npm run pack:wasm-os/u)
   assert.match(workflow, /stage-os os.json/u)
   assert.match(workflow, /promote-os os.json/u)
   assert.match(workflow, /publish-npm:\n    needs: \[release-plan, build-and-verify, stage-os\]/u)
   assert.match(workflow, /promote-os:\n    needs: \[stage-os, verify-registry, publish-archives\]/u)
+})
+
+test('distribution retains only the consumer-tested bytes and rejects a partial or changed set', async t => {
+  const { retainArchives } = await import('../scripts/check-wasm-os-package.mjs')
+  const cwd = mkdtempSync(join(tmpdir(), 'os-distribution-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const packs = ['core.tgz', 'image.tgz'].map(filename => {
+    writeFileSync(join(cwd, filename), filename)
+    return { filename, integrity: 'sha512-' + createHash('sha512').update(filename).digest('base64') }
+  })
+  const destination = join(cwd, 'qualified')
+  writeFileSync(join(cwd, 'image.tgz'), 'different')
+  assert.throws(() => retainArchives(cwd, packs, destination), /image.tgz changed after packing/, 'refuse a changed archive')
+  writeFileSync(join(cwd, 'image.tgz'), 'image.tgz')
+  retainArchives(cwd, packs, destination)
+  assert.throws(() => retainArchives(cwd, packs, destination), /EEXIST/)
+  for (const { filename } of packs) assert.equal(readFileSync(join(destination, filename), 'utf8'), filename)
 })

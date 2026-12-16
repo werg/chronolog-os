@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -118,7 +118,23 @@ function imageFiles() {
   return files.sort()
 }
 
-function checkPackages() {
+// Release jobs retain exactly the archives exercised by the external consumer.
+// An interrupted copy cannot be mistaken for a completed directory on retry.
+export function retainArchives(cwd, packs, destination) {
+  mkdirSync(destination)
+  try {
+    for (const { filename, integrity } of packs) {
+      const file = join(destination, filename)
+      copyFileSync(join(cwd, filename), file)
+      assert.equal('sha512-' + createHash('sha512').update(readFileSync(file)).digest('base64'), integrity, filename + ' changed after packing')
+    }
+  } catch (error) {
+    rmSync(destination, { recursive: true, force: true })
+    throw error
+  }
+}
+
+function checkPackages(destination) {
   const pin = JSON.parse(readFileSync(join(root, 'vendor/chronolog/PIN.json'), 'utf8'))
   const peer = resolve(root, 'vendor/chronolog', pin.packages['@chronolog/peer-session'].file)
   const cwd = mkdtempSync(join(tmpdir(), 'wasm-os-consumer-'))
@@ -186,6 +202,7 @@ function checkPackages() {
       for (const name of ['python3', 'py']) assert.equal(readStarterPackageBytes(name), null, name + ' is the image CPython, not a starter')
       for (const app of ${JSON.stringify(apps)}) assert.ok(WebAssembly.validate(readInteractiveAppProgram(app).bytes), app)
     `)
+    if (destination) retainArchives(cwd, [...packs, image], destination)
     for (const pack of [...packs, image]) console.log('Packed consumer passed', pack.name, pack.version, pack.size, 'bytes (', pack.unpackedSize, 'unpacked )')
   } finally {
     rmSync(cwd, { recursive: true, force: true })
@@ -196,5 +213,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   checkArtifactSources()
   checkClangImage()
   checkPythonImage()
-  if (!process.argv.includes('--artifacts-only')) checkPackages()
+  const release = process.argv.indexOf('--release-dir')
+  if (release !== -1) {
+    assert.ok(process.argv[release + 1] && !process.argv.includes('--artifacts-only'), 'Release requires a fresh directory and the consumer test')
+    checkPackages(resolve(process.argv[release + 1]))
+  } else if (!process.argv.includes('--artifacts-only')) checkPackages()
 }
