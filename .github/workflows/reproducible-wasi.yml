@@ -3,27 +3,9 @@ name: Reproducible WASI commands
 on:
   workflow_call:
   workflow_dispatch:
-  # On main, rebuild when what the Nix builds read changes (about 30-70 min on two free public
-  # runners; a newer push cancels an older run). Source and test changes run here only on PRs:
-  # the OS verification workflows test them on every push.
-  push:
-    branches: [main]
-    paths:
-      - 'flake.*'
-      - 'rust-toolchain.toml'
-      - 'package-lock.json'
-      - 'packages/specialty/**'
-      - 'packages/wasi-posix/include/**'
-      - 'packages/wasm-os/crates/**'
-      - 'packages/wasm-os/Cargo.*'
-      - 'packages/wasm-os/*.nix'
-      - 'scripts/build-*.mjs'
-      - 'scripts/build-cc.py'
-      - 'scripts/package_notices.py'
-      - 'scripts/verify-wasi-builds.mjs'
-      - '.github/workflows/reproducible-wasi.yml'
   pull_request:
     paths:
+      - '.github/actions/wasi-output/**'
       - 'flake.*'
       - 'rust-toolchain.toml'
       - 'packages/specialty/**'
@@ -60,8 +42,8 @@ on:
       - '.github/workflows/reproducible-wasi.yml'
 
 concurrency:
-  group: reproduce-wasi-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  group: reproduce-wasi-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -74,29 +56,31 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-22.04]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
+    env:
+      WASI_RUNNER: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-      - name: Build locally on each runner, with no shared outputs
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir commands
-          for package in wasm-tools c-tools specialty dot cc wcc; do
-            output=$(nix build --no-write-lock-file --print-out-paths --no-link \
-              --max-jobs 1 --cores 2 --print-build-logs ".#$package")
-            (cd "$output" && sha256sum --check SHA256SUMS)
-            if [[ "$package" == wasm-tools ]]; then
-              cp -R "$output/interactive" interactive
-            fi
-            shopt -s nullglob
-            for file in "$output"/*.wasm "$output"/*.lib.zip; do
-              test ! -e "commands/${file##*/}"
-              cp "$file" commands/
-            done
-          done
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: wasm-tools
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: c-tools
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: specialty
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: dot
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: cc
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: wcc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: wasi-${{ matrix.runner }}-${{ github.sha }}
@@ -113,19 +97,20 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Compare all interactive applications and manifests with their checked-in bytes
         run: node scripts/build-interactive-apps.mjs --check --prebuilt interactive
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: autoport.python.image.dynamic
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: autoport.python.wheelhouse
+      - uses: ./.github/actions/wasi-output
+        with:
+          package: extension
       - name: Import a C extension in a CPython job on the dynamic interpreter, run the wheelhouse's numpy, pandas, scipy and matplotlib, and %pip install numpy onto the drive
-        run: |
-          export PYTHON_DYNAMIC_IMAGE=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.image.dynamic)
-          export PYTHON_WHEELHOUSE=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.wheelhouse)
-          PYEXT=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.sideToolchain)
-          CPYTHON=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.cpython)
-          PYEXT="$PYEXT" CPYTHON="$CPYTHON" tests/fixtures/python-extension/build.sh
-          node scripts/test-strict.mjs --group python-dynamic
+        run: node scripts/test-strict.mjs --group python-dynamic
       - name: Build a C extension from its sdist with pip in the OS (the dynamic interpreter, its wheelhouse and the image's Clang)
         run: |
-          python_image=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.image.dynamic)
-          wheelhouse=$(nix build --no-write-lock-file --print-out-paths --no-link --max-jobs 1 --cores 2 .#autoport.python.wheelhouse)
-          node scripts/build-python-image.mjs --from "$python_image" --wheelhouse "$wheelhouse"
+          node scripts/build-python-image.mjs --from "$PYTHON_DYNAMIC_IMAGE" --wheelhouse "$PYTHON_WHEELHOUSE"
           node scripts/fetch-clang-image.mjs
           node scripts/test-strict.mjs --group python-build
       - name: Prepare pinned Python libraries and interpreter

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
@@ -73,4 +75,56 @@ test('the comparison job stages exactly the independently built starter commands
   assert.match(beforeCheck, /cp verified\/chronolog-shell\.wasm packages\/wasm-os\/artifacts\//)
   const tools = beforeCheck.match(/cp verified\/\{([\w,-]+)\}\.wasm packages\/wasm-os-tools\/artifacts\//)
   assert.deepEqual(tools?.[1].split(',').sort(), [...starter.filter(name => name !== 'chronolog-shell'), 'wcc'].sort())
+})
+
+test('runner-local WASI reuse follows the selected derivation, rejects damaged hits and discards partial restores', t => {
+  const cwd = mkdtempSync(resolve(tmpdir(), 'wasi-output-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const action = '.github/actions/wasi-output/output.sh'
+  mkdirSync(resolve(cwd, '.github/actions/wasi-output'), { recursive: true })
+  copyFileSync(resolve(import.meta.dirname, '..', action), resolve(cwd, action))
+  const env = { ...process.env, RUNNER_TEMP: cwd, WASI_RUNNER: 'ubuntu-24.04', PATH: cwd + ':' + process.env.PATH }
+  const run = (mode, extra = {}) => execFileSync('bash', [action, mode, 'cc'], {
+    cwd, env: { ...env, ...extra }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim()
+  writeFileSync(resolve(cwd, 'nix'), `#!/bin/bash
+case $1 in
+  eval) [[ $4 == .#cc.drvPath && -z $FAIL ]] || exit 1; echo "/nix/store/$CC_INPUT.drv" ;;
+  build) echo built >> calls; echo "$PWD/source" ;;
+  hash) sha256sum "$3/cc.wasm" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 })
+  mkdirSync(resolve(cwd, 'source'))
+  writeFileSync(resolve(cwd, 'source/cc.wasm'), 'verified')
+  writeFileSync(resolve(cwd, 'source/SHA256SUMS'), createHash('sha256').update('verified').digest('hex') + '  cc.wasm\n')
+  const KEY = run('key', { CC_INPUT: 'one' })
+  assert.match(KEY, /^wasi-ubuntu-24\.04-cc-[0-9a-f]{64}$/u)
+  assert.equal(run('key', { CC_INPUT: 'one', UNRELATED: 'changed' }), KEY)
+  assert.notEqual(run('key', { CC_INPUT: 'two' }), KEY)
+  assert.notEqual(run('key', { CC_INPUT: 'one', WASI_RUNNER: 'ubuntu-22.04' }), KEY)
+  assert.throws(() => run('key', { FAIL: 'yes' }))
+  const commands = resolve(cwd, 'commands')
+  run('prepare', { KEY })
+  rmSync(commands, { recursive: true })
+  run('prepare', { KEY, HIT: 'true' })
+  assert.equal(readFileSync(resolve(commands, 'cc.wasm'), 'utf8'), 'verified')
+  assert.equal(readFileSync(resolve(cwd, 'calls'), 'utf8'), 'built\n')
+  rmSync(commands, { recursive: true })
+  assert.throws(() => run('prepare', { KEY: KEY + 'other', HIT: 'true' }))
+  writeFileSync(resolve(cwd, 'wasi/cc/output/cc.wasm'), 'damaged')
+  assert.throws(() => run('prepare', { KEY, HIT: 'true' }))
+  assert.equal(existsSync(commands), false)
+  run('prepare', { KEY, HIT: 'false' })
+  assert.equal(readFileSync(resolve(cwd, 'calls'), 'utf8'), 'built\nbuilt\n')
+})
+
+test('one main push schedules at most one pair of independent builders', () => {
+  const workflow = name => readFileSync(resolve(import.meta.dirname, '../.github/workflows/' + name + '.yml'), 'utf8')
+  const wasi = workflow('reproducible-wasi')
+  assert.doesNotMatch(wasi, /^  push:/mu)
+  assert.match(wasi, /WASI_RUNNER: \$\{\{ matrix.runner \}\}/u)
+  const publish = workflow('publish-wasm-os')
+  assert.equal(publish.match(/uses: .*reproducible-wasi.yml/gu)?.length, 1)
+  assert.match(publish, /if: needs.release-plan.outputs.verify == 'true' \|\| needs.release-plan.outputs.publish == 'true'/u)
 })

@@ -22,6 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       publish: ${{ steps.version.outputs.changed }}
+      verify: ${{ steps.version.outputs.verify }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -33,6 +34,15 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
+          # A push changing both the release version and build inputs needs one pair of builders.
+          if ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- \
+            'flake.*' rust-toolchain.toml package-lock.json packages/specialty packages/wasi-posix/include \
+            packages/wasm-os/crates 'packages/wasm-os/Cargo.*' 'packages/wasm-os/*.nix' \
+            packages/nix-autoport/python packages/nix-autoport/clang tests/fixtures/python-extension \
+            'scripts/build-*.mjs' scripts/build-cc.py scripts/package_notices.py scripts/verify-wasi-builds.mjs \
+            .github/actions/wasi-output .github/workflows/reproducible-wasi.yml; then
+            echo 'verify=true' >> "$GITHUB_OUTPUT"
+          fi
           for manifest in packages/wasm-os/package.json packages/wasm-os-apps/package.json packages/wasm-os-tools/package.json packages/nix-autoport/package.json; do
             old=$(git show "$BEFORE:$manifest" 2>/dev/null | jq -er .version || echo "")
             new=$(jq -er .version "$manifest")
@@ -44,7 +54,7 @@ jobs:
 
   wasi:
     needs: release-plan
-    if: needs.release-plan.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
+    if: needs.release-plan.outputs.verify == 'true' || needs.release-plan.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       id-token: write
