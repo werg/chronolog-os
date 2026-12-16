@@ -108,16 +108,13 @@ on main. For a build without publication, turn off the manual workflow's
 `publish` input. To publish an existing version for the first time, run
 the workflow from approved main with `publish` enabled.
 
-### Enroll the OS log once
+### Configure hosted releases
 
-Follow [owner-controlled CI](https://github.com/werg/tendriller/blob/main/docs/RELEASE_ADMINISTRATION.md#owner-controlled-ci)
-with product `chronolog-os`. Use a separate source log. Configure this
-repository's protected `release` environment for main only. Record the
-verified `OS_RELEASE_CHANNEL_LOG_ID` and `OS_RELEASE_CHANNEL_URL` variables
-and supply only the delegated `OS_RELEASE_EXECUTOR` secret. Keep the owner
-identity offline. The workflow pins the verifier by Tendriller commit.
-Review both checkouts together when changing that reference.
-
+Follow [release administration](https://github.com/werg/tendriller/blob/main/docs/RELEASE_ADMINISTRATION.md).
+Save the team's public `RELEASE_CHANNELS` value in the main-only `release`
+environment. The workflow presents a GitHub job identity to stage the catalog
+and confirm the exact set after registry and archive verification.
+Review the pinned verifier commit in both package workflows together.
 ### Publish a package set
 
 Approve the exact source commit on the OS log's protected main before
