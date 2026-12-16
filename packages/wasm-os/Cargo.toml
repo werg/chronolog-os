@@ -34,4 +34,4 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.chronolog-tools]
-opt-level = 3
+opt-level = "s"

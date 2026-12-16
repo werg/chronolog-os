@@ -11,12 +11,13 @@ import { validateWasiAbi } from './validate-wasi-abi.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const tools = ['chronolog-tools', 'fd', 'jq', 'js', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
+const toolContinuations = ['chronolog-tools']
 // Import-free libraries the host runs (Chronolog's pinned process-proof verifier), not WASI commands.
 const libraries = ['sequence-verifier.wasm']
 const apps = ['pi']
 const packageArtifacts = {
   'wasm-os': ['chronolog-shell.wasm'],
-  'wasm-os-tools': [...tools.map(name => `${name}.wasm`), 'wcc.lib.zip', ...libraries],
+  'wasm-os-tools': [...tools.map(name => `${name}.wasm`), ...toolContinuations.flatMap(name => [`${name}.continuation.json`, `${name}.continuation.wasm`]), 'wcc.lib.zip', ...libraries],
   'wasm-os-apps': apps.flatMap(name => [`${name}.continuation.json`, `${name}.continuation.wasm`]),
 }
 
@@ -46,7 +47,7 @@ export function assertCleanWasm(bytes, artifact) {
   if (buildEnv.test(text) || credential.test(text)) throw new Error(`PACKAGED_WASM_BUILD_ENV_OR_CREDENTIAL:${artifact}`)
   if (libraries.includes(artifact)) {
     if (WebAssembly.Module.imports(new WebAssembly.Module(bytes)).length > 0) throw new Error(`PACKAGED_LIBRARY_IMPORTS:${artifact}`)
-  } else if (packageArtifacts['wasm-os'].includes(artifact) || packageArtifacts['wasm-os-tools'].includes(artifact)) {
+  } else if (!artifact.endsWith('.continuation.wasm') && (packageArtifacts['wasm-os'].includes(artifact) || packageArtifacts['wasm-os-tools'].includes(artifact))) {
     validateWasiAbi(bytes, [...(procImports[artifact] ?? []).map(name => 'chronolog_proc.' + name),
       ...(extImports[artifact] ?? []).map(name => 'wasi_ext.' + name)])
   }
