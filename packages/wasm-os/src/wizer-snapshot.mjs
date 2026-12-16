@@ -8,12 +8,14 @@ import {
 } from '@chronolog/peer-session/kernel'
 
 const FORMAT = 'chronolog-wizer-snapshot/v1'
+export const WARM_SNAPSHOT_CATALOG_FORMAT = 'chronolog-warm-snapshots/v1'
 const PAGE_SIZE = 4096
 const WASM_PAGE = 65536
 const GROUP_PAGES = 256
 const OPS_PER_FUEL = 10_000n
 const ZERO = Buffer.alloc(PAGE_SIZE)
 const cache = new Map()
+const casSnapshotCache = new WeakMap()
 const provenance = new WeakMap()
 const json = value => Buffer.from(JSON.stringify(value))
 
@@ -134,7 +136,7 @@ function memoryOf(exports, name) {
 
 // Ordered page hashes live in the payload, not the CAS links (sorted and
 // deduplicated by CAS). Two levels keep even a 4 GiB memory below node limits.
-async function commitMemory(cas, memory, previous = null) {
+async function commitMemory(cas, memory, previous = null, partition = 'private') {
   const bytes = Buffer.from(memory.buffer)
   const pageCount = bytes.length / PAGE_SIZE
   const groups = [], changedPages = []
@@ -142,16 +144,16 @@ async function commitMemory(cas, memory, previous = null) {
     const pages = []
     for (let i = start; i < Math.min(start + GROUP_PAGES, pageCount); i++) {
       const page = bytes.subarray(i * PAGE_SIZE, (i + 1) * PAGE_SIZE)
-      const hash = page.equals(ZERO) ? null : previous ? computeCasHash(page) : await cas.put(page, [], 'private')
+      const hash = page.equals(ZERO) ? null : previous ? computeCasHash(page) : await cas.put(page, [], partition)
       if (previous && hash !== previous[i]) {
-        if (hash) await cas.put(page, [], 'private')
+        if (hash) await cas.put(page, [], partition)
         changedPages.push(i)
       }
       pages.push(hash)
     }
-    groups.push(await cas.put(json(pages), pages.filter(Boolean), 'private'))
+    groups.push(await cas.put(json(pages), pages.filter(Boolean), partition))
   }
-  const memoryRoot = await cas.put(json({ pageCount, groups }), groups, 'private')
+  const memoryRoot = await cas.put(json({ pageCount, groups }), groups, partition)
   return { memoryRoot, pageCount, changedPages }
 }
 
@@ -197,7 +199,7 @@ async function restoreMemory(cas, memory, root, pageCount) {
 
 /** maxFuel is in Chronolog fuel units (10,000 instrumented Wasm ops each). */
 export async function captureWarmWasiSnapshot(cas, {
-  wasmBytes, initExport = '_initialize', memoryExport = 'memory', imports = {}, maxFuel = 500_000,
+  wasmBytes, initExport = '_initialize', memoryExport = 'memory', imports = {}, maxFuel = 500_000, partition = 'private',
 }) {
   if (!Number.isSafeInteger(maxFuel) || maxFuel <= 0 || BigInt(maxFuel) * OPS_PER_FUEL >= 2n ** 63n) throw new Error('WIZER_INVALID_FUEL')
   const bytes = copyWasm(wasmBytes)
@@ -218,10 +220,10 @@ export async function captureWarmWasiSnapshot(cas, {
     if (table.length !== before.length || before.some((v, j) => table.get(j) !== v)) throw new Error('WIZER_TABLE_CHANGED')
   }
   const globals = guestGlobals(module, exports)
-  await putBlobDag(cas, bytes, 'private')
-  const { memoryRoot, pageCount } = await commitMemory(cas, memory)
+  await putBlobDag(cas, bytes, partition)
+  const { memoryRoot, pageCount } = await commitMemory(cas, memory, null, partition)
   const manifest = { format: FORMAT, wasmRoot, wasmHash, memoryExport, memoryRoot, pageCount, globals }
-  const snapshotRef = casRef(await cas.put(json(manifest), [wasmRoot, memoryRoot], 'private'))
+  const snapshotRef = casRef(await cas.put(json(manifest), [wasmRoot, memoryRoot], partition))
   return { snapshotRef, memoryRoot, pageCount, globals, wasmHash }
 }
 
@@ -268,4 +270,110 @@ export async function runWarmWasiSnapshot(cas, snapshotRef, { entryExport = '_st
   try { exitCode = entry() ?? 0 } catch (error) { if (error !== exit) throw error }
   const { memoryRoot, changedPages } = await commitMemory(cas, memory, previous)
   return { exitCode, memoryRoot, changedPages }
+}
+
+/**
+ * Tier 2 automatic snapshot reuse: reuse a verified `snapshotRef` or per-CAS cached pre-initialized
+ * snapshot when present (0 init fuel), otherwise capture once and memoize for all subsequent calls.
+ */
+export async function openOrCaptureWarmSnapshot(cas, {
+  wasmBytes, snapshotRef = null, initExport = '_initialize', memoryExport = 'memory', imports = {}, maxFuel = 500_000, partition = 'private',
+}) {
+  const bytes = wasmBytes ? copyWasm(wasmBytes) : null
+  const expectedHash = bytes ? sha256(bytes) : null
+  if (typeof snapshotRef === 'string') {
+    const hash = parseCasRef(snapshotRef)
+    const manifest = await readIndex(cas, hash, m => [m.wasmRoot, m.memoryRoot])
+    if (manifest.format !== FORMAT || !isHash(manifest.wasmHash)) throw new Error('WIZER_INVALID_MANIFEST')
+    if (expectedHash && manifest.wasmHash !== expectedHash) throw new Error('WIZER_WASM_HASH')
+    return {
+      snapshotRef,
+      memoryRoot: manifest.memoryRoot,
+      pageCount: manifest.pageCount,
+      globals: manifest.globals,
+      wasmHash: manifest.wasmHash,
+      reused: true,
+    }
+  }
+  if (!bytes) throw new Error('WIZER_INVALID_WASM')
+  let perCas = casSnapshotCache.get(cas)
+  if (!perCas) casSnapshotCache.set(cas, perCas = new Map())
+  const key = `${expectedHash}:${initExport}:${memoryExport}:${partition}`
+  const hit = perCas.get(key)
+  if (hit && await cas.ensureLoaded(parseCasRef(hit.snapshotRef), partition === 'public' ? 'public' : 'any')) {
+    return { ...hit, reused: true }
+  }
+  const captured = await captureWarmWasiSnapshot(cas, { wasmBytes: bytes, initExport, memoryExport, imports, maxFuel, partition })
+  perCas.set(key, captured)
+  return { ...captured, reused: false }
+}
+
+/** Store a content-addressed Tier 2 warm snapshot catalog (`{ [program]: { snapshotRef, wasmHash, initExport, pageCount } }`). */
+export async function putWarmSnapshotCatalog(cas, entries, { partition = 'public' } = {}) {
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('WIZER_CATALOG_INVALID')
+  const sorted = {}
+  const links = []
+  for (const name of Object.keys(entries).sort()) {
+    const entry = entries[name]
+    if (!entry || typeof entry.snapshotRef !== 'string' || !isHash(entry.wasmHash)) throw new Error('WIZER_CATALOG_INVALID')
+    const hash = parseCasRef(entry.snapshotRef)
+    links.push(hash)
+    sorted[name] = {
+      snapshotRef: entry.snapshotRef,
+      wasmHash: entry.wasmHash,
+      initExport: typeof entry.initExport === 'string' ? entry.initExport : '_initialize',
+      pageCount: Number.isSafeInteger(entry.pageCount) ? entry.pageCount : 0,
+    }
+  }
+  const payload = json({ format: WARM_SNAPSHOT_CATALOG_FORMAT, templates: sorted })
+  return casRef(await cas.put(payload, [...new Set(links)].sort(), partition))
+}
+
+/** Read and cryptographically verify a Tier 2 warm snapshot catalog from CAS. */
+export async function readWarmSnapshotCatalog(cas, ref) {
+  const hash = parseCasRef(ref)
+  const node = await cas.get(hash, 'any')
+  if (!node) throw new Error('WIZER_MISSING_NODE')
+  const value = JSON.parse(Buffer.from(node.bytes).toString('utf8'))
+  if (value?.format !== WARM_SNAPSHOT_CATALOG_FORMAT || !value.templates || typeof value.templates !== 'object') {
+    throw new Error('WIZER_CATALOG_INVALID')
+  }
+  const expectedLinks = [...new Set(Object.values(value.templates).map(e => parseCasRef(e.snapshotRef)))].sort()
+  if (computeCasHash(node.bytes, expectedLinks) !== hash || computeCasHash(node.bytes, node.links) !== hash) {
+    throw new Error('WIZER_CATALOG_INVALID')
+  }
+  return value.templates
+}
+
+/**
+ * Verify strict bit-for-bit parity between cold initialization (`initExport` + `entryExport`) and
+ * Tier 2 pre-initialized snapshot execution (`runWarmWasiSnapshot`).
+ */
+export async function verifyWarmSnapshotParity(cas, {
+  wasmBytes, snapshotRef, initExport = '_initialize', entryExport = '_start', memoryExport = 'memory',
+  makeImports = () => ({}), maxFuel = 500_000,
+}) {
+  const bytes = copyWasm(wasmBytes)
+  const module = compileWarmWasiModule(bytes)
+  const coldExit = new Error('WASI_PROC_EXIT')
+  let coldCode = 0
+  const coldImports = makeImports()
+  const coldWasi = {
+    ...coldImports.wasi_snapshot_preview1,
+    proc_exit(code) {
+      coldCode = code >>> 0
+      coldImports.wasi_snapshot_preview1?.proc_exit?.(code)
+      throw coldExit
+    },
+  }
+  const coldInst = instantiate(module, { ...coldImports, wasi_snapshot_preview1: coldWasi })
+  const coldFuel = coldInst.exports[WASM_FUEL_GLOBAL_EXPORT]
+  coldFuel.value = OPS_PER_FUEL * BigInt(maxFuel)
+  coldInst.exports[initExport]()
+  coldFuel.value = 2n ** 63n - 1n
+  try { coldCode = coldInst.exports[entryExport]() ?? 0 } catch (error) { if (error !== coldExit) throw error }
+  const coldMem = await commitMemory(cas, memoryOf(coldInst.exports, memoryExport))
+  const warm = await runWarmWasiSnapshot(cas, snapshotRef, { entryExport, imports: makeImports(), compiledModule: module })
+  const equal = coldCode === warm.exitCode && coldMem.memoryRoot === warm.memoryRoot
+  return { equal, cold: { exitCode: coldCode, memoryRoot: coldMem.memoryRoot }, warm: { exitCode: warm.exitCode, memoryRoot: warm.memoryRoot } }
 }

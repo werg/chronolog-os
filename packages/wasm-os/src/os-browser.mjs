@@ -21,6 +21,23 @@ import { putWasiToolPackage } from './wasi-package.mjs'
 
 export { submitAuthorTime, base64ToBytes }
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
+export {
+  createProcessTemplatePool,
+  DEFAULT_TEMPLATE_MAX,
+  DEFAULT_TEMPLATE_PROGRAMS,
+  DEFAULT_TEMPLATE_TTY,
+  deterministicForkSeed,
+  isCleanTemplateProcess,
+  normalizeTemplatePermissions,
+  procTreeTemplateTransport,
+  shouldUseTemplate,
+  TEMPLATE_PERMISSIONS,
+  TEMPLATE_PREFIX,
+  templateForkUpdates,
+  templatePidFor,
+  templateProfileKey,
+  templateSpawnUpdates,
+} from './proc-templates.mjs'
 
 export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
 
@@ -492,6 +509,60 @@ export async function installOsHostFromImage(cas, { image, fetchNode = null, osT
   return { ...host, jobs: root.jobs, osImage: image }
 }
 
+const COMMITTED_ACCOUNTS = new WeakMap()
+const markCommittedAccount = (app, topic) => {
+  if (!app || typeof app !== 'object') return
+  let set = COMMITTED_ACCOUNTS.get(app)
+  if (!set) COMMITTED_ACCOUNTS.set(app, set = new Set())
+  set.add(topic)
+}
+const hasCommittedAccount = (app, topic) => COMMITTED_ACCOUNTS.get(app)?.has(topic) === true
+
+const MUTATING_BINS = new Set([
+  'mkdir', 'rmdir', 'rm', 'mv', 'cp', 'touch', 'chmod', 'chown', 'ln', 'install', 'dd', 'tee',
+  'patch', 'tar', 'unzip', 'zip', 'gzip', 'gunzip', 'make', 'cmake', 'ninja', 'cc', 'clang', 'clang++', 'gcc', 'g++',
+])
+const MUTATING_SUBCMDS = {
+  git: new Set(['init', 'clone', 'add', 'rm', 'mv', 'commit', 'checkout', 'switch', 'merge', 'rebase', 'reset', 'cherry-pick', 'revert', 'apply', 'stash', 'tag', 'branch', 'clean', 'config', 'pull', 'fetch']),
+  npm: new Set(['install', 'i', 'ci', 'uninstall', 'update', 'init', 'pkg', 'link', 'unlink', 'prune']),
+  pip: new Set(['install', 'uninstall', 'wheel']),
+  pip3: new Set(['install', 'uninstall', 'wheel']),
+  cargo: new Set(['build', 'check', 'test', 'run', 'init', 'new', 'add', 'remove', 'update', 'clean']),
+}
+
+/**
+ * Conservative static hint for whether a shell command is likely to mutate VFS or staged state.
+ * Used only when callers explicitly opt into `ephemeral: 'smart'` to skip the simulation preview pass.
+ */
+export function likelyMutatingShellCommand(cmd = null, argv = null) {
+  if (Array.isArray(argv) && argv.length > 0) {
+    const bin = String(argv[0]).split('/').at(-1)
+    if (MUTATING_BINS.has(bin)) return true
+    if (bin === 'sed' && argv.some(a => a === '-i' || String(a).startsWith('-i'))) return true
+    const sub = MUTATING_SUBCMDS[bin]
+    if (sub && argv.length > 1 && sub.has(String(argv[1]))) return true
+    return false
+  }
+  const text = String(cmd ?? '').trim()
+  if (!text) return false
+  // Shell output redirection (`>`, `>>`, `1>`, `2>`, `&>`, `>|`) excluding comparison ops / `/dev/null`.
+  if (/(?:^|[\s\w])(?:[12&]?>[>|]?)\s*(?!\/dev\/null\b|&[12]\b)\S/u.test(text)) return true
+  const first = text.split(/[;&|\n]/u)
+  for (const seg of first) {
+    const tokens = seg.trim().split(/\s+/u).filter(Boolean)
+    if (tokens.length === 0) continue
+    let idx = 0
+    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[idx])) idx++
+    if (idx >= tokens.length) continue
+    const bin = tokens[idx].split('/').at(-1)
+    if (MUTATING_BINS.has(bin)) return true
+    if (bin === 'sed' && tokens.slice(idx + 1).some(a => a === '-i' || a.startsWith('-i'))) return true
+    const sub = MUTATING_SUBCMDS[bin]
+    if (sub && tokens[idx + 1] && sub.has(tokens[idx + 1])) return true
+  }
+  return false
+}
+
 /** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists in `drive`. */
 export async function claimOsAccount(app, { name, accountName, domain = 'os', drive = 'vfs' } = {}) {
   const topic = osTopic(name)
@@ -505,6 +576,7 @@ export async function claimOsAccount(app, { name, accountName, domain = 'os', dr
   const settled = await op.materialized()
   await app.caughtUp()
   if (settled.outcome !== 'accepted') throw new Error(`OS_ACCOUNT_REFUSED:${settled.rejectionCode ?? 'refused'}`)
+  markCommittedAccount(app, topic)
   return app.query(topic, null)
 }
 
@@ -577,6 +649,8 @@ async function runCommand(app, {
   wait = true,
 } = {}) {
   const startedAtMs = authorTimeMs ?? app.session?.nextAuthorTime?.(domain) ?? Date.now()
+  if (!['auto', 'always', 'never', 'smart'].includes(ephemeral)) throw new Error(`OS_EPHEMERAL_INVALID:${String(ephemeral)}`)
+  const mode = ephemeral === 'smart' && !pure && likelyMutatingShellCommand(cmd, argv) ? 'never' : ephemeral === 'smart' ? 'auto' : ephemeral
   let submitAtMs = startedAtMs
   const topic = osTopic(name)
   const id = operationId ?? `os.${globalThis.crypto.randomUUID()}`
@@ -606,20 +680,22 @@ async function runCommand(app, {
     const last = st?.results?.find(r => r.operationId === id) ?? st?.results?.at(-1) ?? null
     return { operationId: last?.operationId ?? id, result: last?.result ?? null, ephemeral: true, modified: isOsRunModifying(st) }
   }
-  if (ephemeral === 'always' || (ephemeral === 'auto' && wait !== false && typeof app.simulate === 'function')) {
-    const before = ephemeral === 'always' ? null : await app.query(topic, { query: 'accountCount' }).catch(() => null)
+  if (mode === 'always' || (mode === 'auto' && wait !== false && typeof app.simulate === 'function')) {
+    const skipAccountCount = mode === 'always' || (accountName === null && hasCommittedAccount(app, topic))
+    const before = skipAccountCount ? null : await app.query(topic, { query: 'accountCount' }).catch(() => null)
     const sim = await app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs })
     if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)
     const simState = sim.states?.[topic]
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
-    const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, before)
-    if (ephemeral === 'always' || !modified) {
+    const modified = mode !== 'always' && allAccepted && isOsRunModifying(simState, before)
+    if (mode === 'always' || !modified) {
       if (!allAccepted) {
         const reason = sim.outcomes?.find(o => o.outcome !== 'accepted' && o.reason !== 'ATOMIC_FACT_ROLLED_BACK' && o.reason !== 'ATOMIC_FACT_SKIPPED_AFTER_FAILURE')?.reason
           ?? sim.outcomes?.find(o => o.outcome !== 'accepted')?.reason
           ?? 'os:refused'
         return { operationId: id, result: null, code: reason, ephemeral: true, modified: false }
       }
+      if (mode === 'auto' && accountName === null && !modified && before !== null) markCommittedAccount(app, topic)
       const last = Array.isArray(simState?.results) ? simState.results[simState.results.length - 1] : null
       return { operationId: id, result: last?.result ?? null, ephemeral: true, modified: false }
     }
@@ -639,6 +715,9 @@ async function runCommand(app, {
     await app.caughtUp()
   }
   const found = await app.query(topic, { query: 'result', operationId: id })
-  if (found !== null) return { operationId: id, result: found.result, ephemeral: false, modified: true }
+  if (found !== null) {
+    if (accountName === null) markCommittedAccount(app, topic)
+    return { operationId: id, result: found.result, ephemeral: false, modified: true }
+  }
   return { operationId: id, result: null, code: rejectionCode, ephemeral: false, modified: false }
 }

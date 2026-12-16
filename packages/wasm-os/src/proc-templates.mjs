@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: MIT
+// Browser/Worker safe (zero `node:*` imports).
+// Generalized Tier 1 Process Template Pool (Zygote / forkserver) over `chronolog/proc-tree`.
+//
+// Heavy resident programs (CPython notebook kernels, Python/IPython REPLs, Pi coding agent,
+// interactive SQLite/QuickJS REPLs) boot once into a write-protected clean `waiting (stdin)`
+// template process keyed by `(program, descriptorRef, argv, canonicalEnv, cwd, tty.raw)`.
+// Every subsequent launch O(1) copy-on-write forks that template in one atomic fact
+// (`fork` + `setPermissions` + `resize` with SIGWINCH) with zero boot fuel.
+
+export const TEMPLATE_PREFIX = 'tpl-'
+export const DEFAULT_TEMPLATE_MAX = 8
+export const DEFAULT_TEMPLATE_START_QUANTA = 8
+export const DEFAULT_TEMPLATE_TTY = Object.freeze({ cols: 80, rows: 24, raw: false })
+
+/**
+ * Curated heavy resident programs eligible for automatic (`policy: 'auto'`) O(1) template reuse.
+ * Short one-shot CLI commands (`ls`, `cat`, `rg`, etc.) run directly in `chronolog-shell.wasm`.
+ */
+export const DEFAULT_TEMPLATE_PROGRAMS = Object.freeze([
+  'python-kernel',
+  'python3',
+  'python',
+  'ipython',
+  'pi',
+  'sqlite3',
+  'js',
+])
+const DEFAULT_SET = new Set(DEFAULT_TEMPLATE_PROGRAMS)
+
+/**
+ * Shared template permissions: writers can O(1) fork and finish booting a yielding template,
+ * but normal writers can NEVER deliver stdin into it (preventing cross-user state poisoning).
+ */
+export const TEMPLATE_PERMISSIONS = Object.freeze({
+  compute: 'writers',
+  deliver: 'admins',
+  signal: 'admins',
+  fork: 'writers',
+})
+
+const PID_RE = /^[A-Za-z0-9._-]{1,64}$/u
+const CAS_REF_RE = /^cas:sha256-([0-9a-f]{64})$/u
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const procUpdate = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
+const waitingForInput = proc => proc?.status === 'waiting' && (proc.waitReason === 'stdin' || proc.waitReason === 'input')
+
+function templateError(code, message, extra = {}) {
+  return Object.assign(new Error(message), { code: 'template:' + code, ...extra })
+}
+
+/** Deterministic 32-bit FNV-1a hex digest (8 lowercase hex chars) for browser-safe profile keying. */
+function fnv32Hex(text) {
+  let h = 2166136261 >>> 0
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 16777619) >>> 0
+  }
+  return h.toString(16).padStart(8, '0')
+}
+
+/** Canonical profile string determining whether two launches can safely share one booted template. */
+export function templateProfileKey({ program = 'proc', descriptorRef = '', argv = [], env = {}, cwd = '/mnt', tty = DEFAULT_TEMPLATE_TTY } = {}) {
+  const sortedEnv = Object.entries(record(env) ? env : {})
+    .filter(([, v]) => v !== undefined && v !== null)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => [String(k), String(v)])
+  return JSON.stringify({
+    program: String(program),
+    descriptorRef: String(descriptorRef),
+    argv: Array.isArray(argv) ? argv.map(String) : [],
+    env: sortedEnv,
+    cwd: String(cwd ?? '/mnt'),
+    raw: Boolean(tty?.raw),
+  })
+}
+
+/**
+ * Deterministic, upgrade-safe PID for a clean process template.
+ * Embeds 12 hex of `descriptorRef` + 8 hex of canonical boot profile, so any OS/Python/program
+ * upgrade or boot-env change automatically misses superseded templates.
+ */
+export function templatePidFor(spec = {}) {
+  const match = CAS_REF_RE.exec(spec.descriptorRef ?? '')
+  if (!match) throw templateError('invalid_descriptor', 'Template requires a valid cas:sha256-... descriptorRef.')
+  const prog = String(spec.program ?? 'proc').toLowerCase().replace(/[^a-z0-9._-]/gu, '').slice(0, 16) || 'proc'
+  const desc12 = match[1].slice(0, 12)
+  const prof8 = fnv32Hex(templateProfileKey(spec))
+  const pid = `${TEMPLATE_PREFIX}${prog}-${desc12}-${prof8}`
+  if (!PID_RE.test(pid)) throw templateError('invalid_pid', 'Invalid template process id.')
+  return pid
+}
+
+/** Decide whether a program should automatically reuse a pre-booted template under `policy`. */
+export function shouldUseTemplate(program, { policy = 'auto', programs = DEFAULT_SET } = {}) {
+  if (policy === 'never' || policy === false) return false
+  if (policy === 'always' || policy === true) return true
+  if (policy !== 'auto') throw templateError('invalid_policy', `Unknown template policy: ${String(policy)}`)
+  const base = String(program ?? '').split('/').at(-1)
+  return programs instanceof Set ? programs.has(base) : Array.isArray(programs) && programs.includes(base)
+}
+
+/**
+ * Verify that `proc` is a strictly clean, unpoisoned booted template eligible for O(1) CoW forking:
+ * - currently live and waiting on stdin/input,
+ * - matches `descriptorRef` (when recorded),
+ * - has NEVER received any delivered user input (`lastInput == null` and empty inbox), and
+ * - satisfies optional program-specific `readyCheck(proc)` (e.g. `isCleanKernelTemplate`).
+ */
+export function isCleanTemplateProcess(proc, { descriptorRef = null, readyCheck = null } = {}) {
+  if (!record(proc) || !waitingForInput(proc)) return false
+  if (typeof descriptorRef === 'string' && typeof proc.descriptorRef === 'string' && proc.descriptorRef !== descriptorRef) return false
+  if (proc.lastInput !== undefined && proc.lastInput !== null) return false
+  if (Array.isArray(proc.inbox) && proc.inbox.length > 0) return false
+  if (typeof readyCheck === 'function' && !readyCheck(proc)) return false
+  return true
+}
+
+/** Enforce write-protection on shared template permissions (normal writers can never deliver stdin). */
+export function normalizeTemplatePermissions(permissions = null) {
+  const base = { ...TEMPLATE_PERMISSIONS, ...(record(permissions) ? permissions : {}) }
+  if (base.deliver === 'writers' || base.deliver === 'anyone' || base.deliver === 'members') {
+    base.deliver = 'admins'
+  }
+  return base
+}
+
+/** Build the `procs` spawn update for a clean template process (neutral canonical 80x24 TTY). */
+export function templateSpawnUpdates({
+  topic = 'procs',
+  pid,
+  descriptorRef,
+  argv = [],
+  env = {},
+  cwd = '/mnt',
+  tty = DEFAULT_TEMPLATE_TTY,
+  maxFuel,
+  quantumFuel = maxFuel,
+  permissions = TEMPLATE_PERMISSIONS,
+  packages = null,
+}) {
+  if (!PID_RE.test(pid ?? '')) throw templateError('invalid_pid', 'Invalid template process id.')
+  if (!CAS_REF_RE.test(descriptorRef ?? '')) throw templateError('invalid_descriptor', 'Template requires a valid cas:sha256-... descriptorRef.')
+  const normalizedTty = {
+    cols: DEFAULT_TEMPLATE_TTY.cols,
+    rows: DEFAULT_TEMPLATE_TTY.rows,
+    raw: Boolean(tty?.raw),
+  }
+  const halt = Number.isSafeInteger(maxFuel)
+    ? { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel, quantumFuel: Number.isSafeInteger(quantumFuel) ? quantumFuel : maxFuel }
+    : { mode: 'quantum', fuelPolicy: 'per-transition' }
+  return [procUpdate(topic, 'spawn', {
+    pid,
+    descriptorRef,
+    lifecycle: 'resident',
+    entry: '_start',
+    wasi: true,
+    args: [...argv],
+    argv: [...argv],
+    env: { ...(record(env) ? env : {}) },
+    cwd: cwd ?? '/mnt',
+    tty: normalizedTty,
+    halt,
+    permissions: normalizeTemplatePermissions(permissions),
+    ...(record(packages) && Object.keys(packages).length > 0 ? { packages } : {}),
+    runFirstQuantum: true,
+  })]
+}
+
+/**
+ * Build an atomic single-fact O(1) CoW fork from a clean template with post-fork personalization:
+ * `fork` -> optional `setPermissions` (restore interactive deliver rights for child) -> optional `resize` (SIGWINCH).
+ */
+export function templateForkUpdates({
+  topic = 'procs',
+  templatePid,
+  fromStep = null,
+  fromCheckpointRoot = null,
+  childPid,
+  permissions = null,
+  tty = null,
+}) {
+  if (!PID_RE.test(templatePid ?? '') || !PID_RE.test(childPid ?? '')) {
+    throw templateError('invalid_pid', 'Invalid template or child process id.')
+  }
+  const forkArgs = { pid: templatePid, childPid }
+  if (Number.isSafeInteger(fromStep)) forkArgs.fromStep = fromStep
+  if (CAS_REF_RE.test(fromCheckpointRoot ?? '')) forkArgs.fromCheckpointRoot = fromCheckpointRoot
+  const updates = [procUpdate(topic, 'fork', forkArgs)]
+  if (record(permissions)) {
+    updates.push(procUpdate(topic, 'setPermissions', { pid: childPid, permissions }))
+  }
+  if (record(tty) && Number.isSafeInteger(tty.cols) && Number.isSafeInteger(tty.rows) &&
+      (tty.cols !== DEFAULT_TEMPLATE_TTY.cols || tty.rows !== DEFAULT_TEMPLATE_TTY.rows)) {
+    updates.push(procUpdate(topic, 'resize', { pid: childPid, cols: tty.cols, rows: tty.rows, sigwinch: true }))
+  }
+  return updates
+}
+
+/** Derive a deterministic post-fork RNG seed from `(childPid, checkpointRoot)` so sibling forks never collide. */
+export function deterministicForkSeed(childPid, checkpointRoot = '') {
+  return `fork:${childPid}:${fnv32Hex(`${childPid}:${checkpointRoot ?? ''}`)}`
+}
+
+/**
+ * Generalized semi-automatic Process Template Pool over any `procs` transport
+ * (`{ get(pid), list?(), apply(updates, opts) }`).
+ */
+export function createProcessTemplatePool({
+  transport,
+  topic = 'procs',
+  maxTemplates = DEFAULT_TEMPLATE_MAX,
+  startQuanta = DEFAULT_TEMPLATE_START_QUANTA,
+  defaultPermissions = TEMPLATE_PERMISSIONS,
+} = {}) {
+  if (!transport || typeof transport.get !== 'function' || typeof transport.apply !== 'function') {
+    throw templateError('invalid_transport', 'Template pool requires a transport with get() and apply().')
+  }
+  if (!Number.isSafeInteger(maxTemplates) || maxTemplates < 1) {
+    throw templateError('invalid_limit', 'maxTemplates must be a positive integer.')
+  }
+
+  async function list() {
+    if (typeof transport.list !== 'function') return []
+    const all = (await transport.list()) ?? {}
+    return Object.values(all)
+      .filter(proc => record(proc) && typeof proc.pid === 'string' && proc.pid.startsWith(TEMPLATE_PREFIX))
+      .map(proc => ({
+        pid: proc.pid,
+        descriptorRef: proc.descriptorRef ?? null,
+        status: proc.status ?? null,
+        step: proc.step ?? null,
+        checkpointRoot: proc.checkpointRoot ?? null,
+        clean: isCleanTemplateProcess(proc),
+      }))
+  }
+
+  async function runToReady(pid, updates, { readyCheck = null, signal = null } = {}) {
+    let procs = await transport.apply(updates, { check: () => {}, signal })
+    let proc = procs?.[pid] ?? await transport.get(pid)
+    const ready = p => waitingForInput(p) && (typeof readyCheck !== 'function' || readyCheck(p))
+    for (let q = 1; !ready(proc) && q < startQuanta; q++) {
+      if (!proc || proc.status === 'exited' || proc.status === 'killed') break
+      if (waitingForInput(proc)) break
+      procs = await transport.apply([procUpdate(topic, 'step', { pid })], { check: () => {}, signal })
+      proc = procs?.[pid] ?? await transport.get(pid)
+    }
+    return proc
+  }
+
+  /** Ensure a clean booted template exists for `spec`, returning its PID and checkpoint basis. */
+  async function warm(spec, { signal = null } = {}) {
+    const pid = spec.templatePid ?? templatePidFor(spec)
+    const existing = await transport.get(pid)
+    if (isCleanTemplateProcess(existing, { descriptorRef: spec.descriptorRef, readyCheck: spec.readyCheck })) {
+      return {
+        pid,
+        proc: existing,
+        step: existing.step ?? null,
+        checkpointRoot: existing.checkpointRoot ?? null,
+        reused: true,
+      }
+    }
+    if (existing) {
+      throw templateError('dirty', `Template ${pid} already exists and is not a clean ready process.`)
+    }
+    const live = (await list()).filter(item => item.status !== 'exited' && item.status !== 'killed')
+    if (live.length >= maxTemplates) {
+      throw templateError('pool_full', `Template pool is at its limit of ${maxTemplates} live templates.`)
+    }
+    const updates = templateSpawnUpdates({
+      topic,
+      pid,
+      descriptorRef: spec.descriptorRef,
+      argv: spec.argv ?? [],
+      env: spec.env ?? {},
+      cwd: spec.cwd ?? '/mnt',
+      tty: spec.tty ?? DEFAULT_TEMPLATE_TTY,
+      maxFuel: spec.maxFuel,
+      quantumFuel: spec.quantumFuel,
+      permissions: spec.templatePermissions ?? defaultPermissions,
+      packages: spec.packages ?? null,
+    })
+    const proc = await runToReady(pid, updates, { readyCheck: spec.readyCheck, signal })
+    if (!isCleanTemplateProcess(proc, { descriptorRef: spec.descriptorRef, readyCheck: spec.readyCheck })) {
+      throw templateError('start_failed', `Template ${pid} did not reach a clean ready state.`)
+    }
+    return {
+      pid,
+      proc,
+      step: proc.step ?? null,
+      checkpointRoot: proc.checkpointRoot ?? null,
+      reused: false,
+    }
+  }
+
+  /**
+   * Launch `childPid` for `spec`: O(1) CoW forks a clean template when available (seeding once when
+   * `autoSeed: true`), bundling `fork` + `setPermissions` + `resize` in one atomic fact.
+   * Falls back cleanly to a direct cold spawn when `policy: 'never'` or template seeding is unavailable.
+   */
+  async function forkOrSpawn(spec, {
+    childPid,
+    policy = 'auto',
+    autoSeed = true,
+    tty = null,
+    permissions = null,
+    signal = null,
+  } = {}) {
+    if (!PID_RE.test(childPid ?? '')) throw templateError('invalid_pid', 'Invalid child process id.')
+    const useTpl = shouldUseTemplate(spec.program ?? spec.argv?.[0] ?? '', { policy })
+    if (useTpl) {
+      const tplPid = spec.templatePid ?? templatePidFor(spec)
+      let tpl = await transport.get(tplPid)
+      if (!tpl && autoSeed) {
+        try {
+          const warmed = await warm(spec, { signal })
+          tpl = warmed.proc
+        } catch (err) {
+          if (err?.code === 'template:pool_full' || err?.code === 'template:dirty') tpl = null
+          else throw err
+        }
+      }
+      if (isCleanTemplateProcess(tpl, { descriptorRef: spec.descriptorRef, readyCheck: spec.readyCheck })) {
+        const updates = templateForkUpdates({
+          topic,
+          templatePid: tplPid,
+          fromStep: tpl.step,
+          fromCheckpointRoot: tpl.checkpointRoot,
+          childPid,
+          permissions,
+          tty,
+        })
+        const procs = await transport.apply(updates, { check: () => {}, signal })
+        const child = procs?.[childPid] ?? await transport.get(childPid)
+        if (!child) throw templateError('fork_failed', `Failed to fork child ${childPid} from template ${tplPid}.`)
+        const ready = waitingForInput(child) ? child : await runToReady(childPid, [procUpdate(topic, 'step', { pid: childPid })], { readyCheck: spec.readyCheck, signal })
+        return {
+          pid: childPid,
+          proc: ready,
+          forkedFromTemplate: true,
+          templatePid: tplPid,
+          reseed: deterministicForkSeed(childPid, ready?.checkpointRoot ?? tpl.checkpointRoot ?? ''),
+        }
+      }
+    }
+    const coldUpdates = [procUpdate(topic, 'spawn', {
+      pid: childPid,
+      descriptorRef: spec.descriptorRef,
+      lifecycle: 'resident',
+      entry: '_start',
+      wasi: true,
+      args: [...(spec.argv ?? [])],
+      argv: [...(spec.argv ?? [])],
+      env: { ...(record(spec.env) ? spec.env : {}) },
+      cwd: spec.cwd ?? '/mnt',
+      tty: {
+        cols: tty?.cols ?? spec.tty?.cols ?? DEFAULT_TEMPLATE_TTY.cols,
+        rows: tty?.rows ?? spec.tty?.rows ?? DEFAULT_TEMPLATE_TTY.rows,
+        raw: Boolean(tty?.raw ?? spec.tty?.raw),
+      },
+      halt: Number.isSafeInteger(spec.maxFuel)
+        ? { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: spec.maxFuel, quantumFuel: spec.quantumFuel ?? spec.maxFuel }
+        : { mode: 'quantum', fuelPolicy: 'per-transition' },
+      ...(record(permissions) ? { permissions } : {}),
+      ...(record(spec.packages) && Object.keys(spec.packages).length > 0 ? { packages: spec.packages } : {}),
+      runFirstQuantum: true,
+    })]
+    const proc = await runToReady(childPid, coldUpdates, { readyCheck: spec.readyCheck, signal })
+    return { pid: childPid, proc, forkedFromTemplate: false, templatePid: null, reseed: null }
+  }
+
+  /** Pre-warm several program templates sequentially, collecting results without aborting on one miss. */
+  async function warmMany(specs, { signal = null } = {}) {
+    const results = []
+    for (const spec of specs) {
+      try {
+        results.push({ ok: true, program: spec.program ?? null, ...(await warm(spec, { signal })) })
+      } catch (error) {
+        results.push({ ok: false, program: spec.program ?? null, code: error?.code ?? 'template:error', message: error?.message ?? String(error) })
+      }
+    }
+    return results
+  }
+
+  /** Kill superseded or dirty template processes whose descriptorRef is not in `keepDescriptors`. */
+  async function evictStale({ keepDescriptors = [], keepPids = [] } = {}) {
+    const keepDescSet = new Set(keepDescriptors)
+    const keepPidSet = new Set(keepPids)
+    const evicted = []
+    for (const item of await list()) {
+      if (item.status === 'exited' || item.status === 'killed') continue
+      if (keepPidSet.has(item.pid)) continue
+      if (item.clean && item.descriptorRef && keepDescSet.has(item.descriptorRef)) continue
+      await transport.apply([procUpdate(topic, 'signal', { pid: item.pid, signal: 'SIGKILL' })], { check: () => {} })
+      evicted.push(item.pid)
+    }
+    return evicted
+  }
+
+  return { warm, warmMany, forkOrSpawn, list, evictStale }
+}
+
+/** Create a template-pool transport directly over a Chronolog `LogApplicationSession`. */
+export function procTreeTemplateTransport(app, { topic = 'procs', domain = 'os', attest = true } = {}) {
+  const get = pid => app.query(topic, { query: 'get', arguments: { pid } })
+  return {
+    get,
+    async list() {
+      const state = await app.query(topic, { query: 'list', arguments: {} })
+      return state?.procs ?? {}
+    },
+    async apply(updates, { check, signal = null } = {}) {
+      if (signal?.aborted) throw templateError('aborted', 'Template operation was cancelled.')
+      const op = await app.submit({ domain, attest, updates })
+      const done = await op.materialized()
+      if (done.outcome !== 'accepted') {
+        throw templateError('refused', String(done.rejectionCode ?? 'Template operation was refused.'))
+      }
+      await app.sync?.()
+      const pids = new Set(updates.filter(u => u.topic === topic).map(u => u.input?.arguments?.childPid ?? u.input?.arguments?.pid).filter(Boolean))
+      const procs = {}
+      for (const pid of pids) procs[pid] = await get(pid)
+      check?.(procs)
+      return procs
+    },
+  }
+}

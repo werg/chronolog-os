@@ -31,6 +31,7 @@ import {
   installOsHostFromBytes,
   installOsHostFromImage,
   isOsRunModifying,
+  likelyMutatingShellCommand,
   OS_IMAGE_ROOT_FORMAT,
   putOsImageRoot,
   readOsImageRoot,
@@ -66,6 +67,7 @@ export {
   createOsFromBytes,
   installOsHostFromBytes,
   isOsRunModifying,
+  likelyMutatingShellCommand,
   osTopic,
   osTopicConfig,
   osTopicState,
@@ -80,12 +82,25 @@ export { createDefaultJetRegistry, ensureDefaultJets } from './jets.mjs'
 // Jets on by default: every session opened after this module loads runs the local native jets
 // (opt out with CHRONOLOG_JETS=0, or per session with `jetRegistry: null`; see jets.mjs)
 await ensureDefaultJets()
-export { captureWarmWasiSnapshot, compileWarmWasiModule, instantiateWarmWasiSnapshot, runWarmWasiSnapshot } from './wizer-snapshot.mjs'
+export {
+  captureWarmWasiSnapshot,
+  compileWarmWasiModule,
+  instantiateWarmWasiSnapshot,
+  openOrCaptureWarmSnapshot,
+  putWarmSnapshotCatalog,
+  readWarmSnapshotCatalog,
+  runWarmWasiSnapshot,
+  verifyWarmSnapshotParity,
+  WARM_SNAPSHOT_CATALOG_FORMAT,
+} from './wizer-snapshot.mjs'
 export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.mjs'
 export { execOnOs, foregroundArgv, imageJobs, JOBS_FORMAT, putJobProgram } from './jobs.mjs'
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
+export * from './proc-templates.mjs'
 import { openSandbox } from './sandbox.mjs'
 import { applyEnv, ENV_PRESETS, lockEnv } from './env.mjs'
+import { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImageCasPack } from './image-cache.mjs'
+export { computeImageCacheKey, defaultImageCacheDir, loadImageCasPack, saveImageCasPack } from './image-cache.mjs'
 
 export const SHELL_WASM_PATH = resolve(import.meta.dirname, '..', 'artifacts', 'chronolog-shell.wasm')
 const OS_TOPIC_PATH = resolve(import.meta.dirname, 'os-topic.mjs')
@@ -230,13 +245,30 @@ const osSources = () => ({ osTopicSource: readFileSync(OS_TOPIC_PATH, 'utf8'), a
  * whole roots of their own) for devices to fetch them. `dir` is the image's directory
  * (PREINSTALLED_DIR).
  */
-export function osImageRoot(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
+export function osImageRoot(cas, { exceptions, dir = PREINSTALLED_DIR, imageCache: useDiskCache = true, cacheDir } = {}) {
+  const diskEnabled = useDiskCache !== false && (cacheDir !== undefined ? cacheDir !== null : defaultImageCacheDir() !== null)
+  const suffix = exceptions === 'wasm-eh-v1' ? 'eh' : 'base'
   return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'root-eh' : 'root'}:${dir}`, async () => {
+    const cacheKey = diskEnabled
+      ? computeImageCacheKey({ dir, exceptions, shellWasmPath: SHELL_WASM_PATH, osTopicPath: OS_TOPIC_PATH, accountsPath: ACCOUNTS_PATH })
+      : null
+    if (cacheKey) {
+      const hit = await loadImageCasPack(cas, cacheKey, ...(cacheDir !== undefined ? [{ cacheDir }] : []))
+      if (hit) {
+        let perCas = imageCache.get(cas)
+        if (!perCas) imageCache.set(cas, perCas = new Map())
+        perCas.set(`${suffix === 'eh' ? 'image-eh' : 'image'}:${dir}`, Promise.resolve(hit.image))
+        perCas.set(`${suffix === 'eh' ? 'jobs-eh' : 'jobs'}:${dir}`, Promise.resolve(hit.jobs))
+        return hit
+      }
+    }
     const [image, jobs] = await Promise.all([preinstalledImage(cas, { exceptions, dir }), preinstalledJobs(cas, { exceptions, dir })])
     const host = await installOsHostFromBytes(cas, { shellWasmBytes: new Uint8Array(readFileSync(SHELL_WASM_PATH)), ...osSources(),
       image, exceptions })
     const root = { image, shell: host.shell, descriptor: host.descriptor, jobs, exceptions: exceptions ?? null }
-    return { ...root, ref: await putOsImageRoot(cas, root), builds: await pinnedBuildRoots(cas, image) }
+    const built = { ...root, ref: await putOsImageRoot(cas, root), builds: await pinnedBuildRoots(cas, image) }
+    if (cacheKey) await saveImageCasPack(cas, cacheKey, built, ...(cacheDir !== undefined ? [{ cacheDir }] : []))
+    return built
   })
 }
 

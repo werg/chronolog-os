@@ -30,6 +30,12 @@ export function progressText(progress) {
 /** Plain-language summary of shared peer activity or live kernel state for the status bar. */
 export function peerActivityText(status, cells = []) {
   if (!status || typeof status !== 'object') return ''
+  if (status.coprocessing) {
+    const by = typeof status.coprocessing.by === 'string' ? status.coprocessing.by : 'peers'
+    return Number.isSafeInteger(status.step)
+      ? `coprocessing at state ${status.step} (${by})…`
+      : `coprocessing (${by})…`
+  }
   if (status.running && typeof status.running.by === 'string') {
     const index = Array.isArray(cells) ? cells.findIndex(c => c.id === status.running.cell) : -1
     const which = index >= 0 ? `cell ${index + 1}` : 'a cell'

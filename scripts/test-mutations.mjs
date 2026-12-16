@@ -779,6 +779,40 @@ const sites = [
       'if (false) {',
       'Peer B defers while Peer A holds a live step lease'],
   ]],
+  ['tests/notebook-kernel.test.mjs', 'warm kernel ready-checkpoint template forks in O(1) and rejects mismatched or dirty templates', notebook, [
+    ["if (typeof descriptorRef === 'string' && typeof proc.descriptorRef === 'string' && proc.descriptorRef !== descriptorRef) return false",
+      'if (false) return false',
+      'mismatched descriptorRef must not fork'],
+    ["return !frames.some(frame => frame.type === 'execute_reply' || frame.type === 'refused')",
+      'return true',
+      'dirty template with prior cell outputs must be rejected'],
+  ]],
+  ['tests/image-cache.test.mjs', 'local CAS image pack round-trips multi-node DAGs and rejects tampering, bad framing, and shared dirs', 'packages/wasm-os/src/image-cache.mjs', [
+    ['if (process.geteuid && (stat.uid !== process.geteuid() || (stat.mode & 0o077) !== 0)) return null',
+      'if (false) return null',
+      'group/world-readable cache directory must be refused'],
+  ]],
+  ['tests/image-cache.test.mjs', 'likelyMutatingShellCommand and runOnOs ephemeral smart/never/invalid modes match auto semantics', osBrowser, [
+    ["if (!['auto', 'always', 'never', 'smart'].includes(ephemeral)) throw new Error(`OS_EPHEMERAL_INVALID:${String(ephemeral)}`)",
+      'if (false) throw new Error()',
+      'OS_EPHEMERAL_INVALID'],
+  ]],
+  ['tests/proc-templates.test.mjs', 'Tier 1 Process Template Pool boots once, write-protects templates, forks atomically with resize, and enforces cleanliness & pool caps', 'packages/wasm-os/src/proc-templates.mjs', [
+    ['if (proc.lastInput !== undefined && proc.lastInput !== null) return false',
+      'if (false) return false',
+      'template that received user input must be rejected'],
+    ["if (base.deliver === 'writers' || base.deliver === 'anyone' || base.deliver === 'members') {",
+      'if (false) {',
+      'shared template must never grant deliver to writers'],
+    ['if (live.length >= maxTemplates) {',
+      'if (false) {',
+      'pool cap must reject excess live templates'],
+  ]],
+  ['tests/proc-templates.test.mjs', 'Tier 2 Wizer snapshot catalog auto-reuses snapshots, verifies cold/warm parity, and rejects mismatched wasmHash', 'packages/wasm-os/src/wizer-snapshot.mjs', [
+    ["if (expectedHash && manifest.wasmHash !== expectedHash) throw new Error('WIZER_WASM_HASH')",
+      "if (false) throw new Error('WIZER_WASM_HASH')",
+      'WIZER_WASM_HASH'],
+  ]],
 ]
 
 // Resolve the pinned SDK before the libffi test runs inside a copy without the flake.
@@ -793,5 +827,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 299,
+  expected: 307,
 })

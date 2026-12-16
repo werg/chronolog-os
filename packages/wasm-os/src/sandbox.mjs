@@ -20,8 +20,10 @@ import { bytesToBase64 } from './base64.mjs'
 import { readDriveFile } from './drive-read.mjs'
 import { forkComputer, snapshotVfsEntries } from './fork.mjs'
 import { explainFailure, explainMissingCommand } from './friendly-errors.mjs'
-import { createKernelCoprocessor, createKernelSession, kernelBasis, kernelLiveStatus, kernelOutputs, procTreeKernelTransport } from './notebook-kernel.mjs'
+import { createKernelCoprocessor, createKernelSession, isCleanKernelTemplate, KERNEL_ARGS, KERNEL_BUDGET, kernelBasis, kernelLiveStatus, kernelOutputs, procTreeKernelTransport } from './notebook-kernel.mjs'
 import { osTopic, runOnOs } from './os-browser.mjs'
+import { createProcessTemplatePool, DEFAULT_TEMPLATE_PROGRAMS, procTreeTemplateTransport, templatePidFor } from './proc-templates.mjs'
+import { PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 
 const TEXT_ENCODER = new TextEncoder()
 const TEXT_DECODER = new TextDecoder()
@@ -926,6 +928,9 @@ function buildSandbox(target, {
     transport: customTransport = null,
     attest = true,
     maxQuanta: defaultMaxQuanta = 1,
+    templatePid = null,
+    useTemplate = 'auto',
+    autoSeedTemplate = false,
   } = {}) {
     const transport = customTransport ?? procTreeKernelTransport(target, { topic: procsTopic, domain, attest, simulate, drive })
     let current = initialNamed ?? null
@@ -950,6 +955,9 @@ function buildSandbox(target, {
         topic: procsTopic,
         ...(cellFuel !== undefined ? { cellFuel } : {}),
         ...(env !== undefined ? { env } : {}),
+        ...(templatePid !== null ? { templatePid } : {}),
+        ...(useTemplate !== undefined ? { useTemplate } : {}),
+        ...(autoSeedTemplate ? { autoSeedTemplate: true } : {}),
         permissions,
       })
     }
@@ -1052,11 +1060,83 @@ function buildSandbox(target, {
         const session = await makeSession(win, false)
         return session.end(pid)
       },
+      async warmTemplate(pid = templatePid ?? undefined) {
+        const session = await makeSession(win, true)
+        return session.warmTemplate(pid)
+      },
       async coprocess({ signals = rootApp?.signals ?? null, peerId, by = 'peer', maxQuanta = 32, leaseMs = 2500, mode = 'auto', relayHandOffMs = 120, onStatus = null } = {}) {
         const pid = current?.pid ?? attachedPid
         if (!pid) throw sandboxError('SANDBOX_NO_KERNEL_PROGRAM', 'No kernel process attached to coprocess.')
         const session = await makeSession(win, false)
         return createKernelCoprocessor({ session, transport, pid, signals, peerId, by, maxQuanta, leaseMs, mode, relayHandOffMs, onStatus })
+      },
+    }
+  }
+
+  /**
+   * Tier 1 semi-automatic Process Template Pool (Zygote / forkserver) on `procs`.
+   * Pre-boots heavy resident programs (`python-kernel`, `python3`, `ipython`, `pi`, `sqlite3`, `js`)
+   * once into write-protected clean templates so every subsequent launch O(1) CoW forks in one fact.
+   */
+  function templates({ procsTopic = 'procs', maxTemplates, transport: customTransport = null, attest = true } = {}) {
+    const tx = customTransport ?? procTreeTemplateTransport(target, { topic: procsTopic, domain, attest })
+    const pool = createProcessTemplatePool({
+      transport: tx,
+      topic: procsTopic,
+      ...(maxTemplates !== undefined ? { maxTemplates } : {}),
+    })
+    async function specFor(program, overrides = {}) {
+      const info = await target.query(topic, { query: 'describe' }).catch(() => null)
+      const jobs = info?.jobs ?? {}
+      const jobKey = program === 'python-kernel' ? (jobs.python3 ? 'python3' : jobs.python ? 'python' : 'cpython') : program
+      const entry = jobs[jobKey]
+      const descriptorRef = overrides.descriptorRef ?? (typeof entry === 'string' ? entry : entry?.descriptor) ?? null
+      if (typeof descriptorRef !== 'string' || !descriptorRef.startsWith('cas:sha256-')) {
+        throw sandboxError('SANDBOX_NO_KERNEL_PROGRAM', `No job descriptorRef available for template program: ${program}`)
+      }
+      if (program === 'python-kernel') {
+        return {
+          program: 'python-kernel',
+          descriptorRef,
+          argv: [...KERNEL_ARGS],
+          env: { ...pythonEnv(), PYTHONUNBUFFERED: '1', ...(overrides.env ?? {}) },
+          cwd: overrides.cwd ?? '/mnt',
+          tty: { cols: 80, rows: 24, raw: true },
+          maxFuel: overrides.maxFuel ?? KERNEL_BUDGET.cellFuel,
+          readyCheck: proc => isCleanKernelTemplate(proc, descriptorRef),
+          ...overrides,
+        }
+      }
+      const isPython = program === 'python3' || program === 'python' || program === 'ipython'
+      return {
+        program,
+        descriptorRef,
+        argv: overrides.argv ?? (Array.isArray(entry?.argv) ? entry.argv : [program]),
+        env: { ...(isPython ? pythonEnv() : {}), ...(entry?.env ?? {}), ...(overrides.env ?? {}) },
+        cwd: overrides.cwd ?? '/mnt',
+        tty: overrides.tty ?? { cols: 80, rows: 24, raw: program === 'pi' },
+        maxFuel: overrides.maxFuel ?? (Number.isSafeInteger(entry?.maxFuel) ? entry.maxFuel : isPython ? PYTHON_FUEL : undefined),
+        ...overrides,
+      }
+    }
+    return {
+      pool,
+      templatePidFor,
+      list: () => pool.list(),
+      evictStale: opts => pool.evictStale(opts),
+      async warm(program = 'python-kernel', overrides = {}) {
+        return pool.warm(await specFor(program, overrides), { signal: overrides.signal ?? null })
+      },
+      async warmDefaults({ programs = DEFAULT_TEMPLATE_PROGRAMS, signal = null } = {}) {
+        const specs = []
+        for (const prog of programs) {
+          try { specs.push(await specFor(prog)) } catch {}
+        }
+        return pool.warmMany(specs, { signal })
+      },
+      async forkOrSpawn(programOrSpec, opts = {}) {
+        const spec = typeof programOrSpec === 'string' ? await specFor(programOrSpec, opts) : programOrSpec
+        return pool.forkOrSpawn(spec, opts)
       },
     }
   }
@@ -1082,6 +1162,7 @@ function buildSandbox(target, {
     try: trySpeculative,
     propose,
     kernel,
+    templates,
     agentTools,
   }
 }
