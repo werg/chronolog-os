@@ -102,14 +102,47 @@ rejects changes to an existing version or revoked package.
 
 ## Publish from the release workflow
 
-[Publish Wasm OS](../../.github/workflows/publish-wasm-os.yml) gates each
-destination on the verified build. A package version change on main or
-a `wasm-os-v*` tag starts the release path. For a manual build with no
-publishing, turn off the workflow's `publish` input.
+[Publish Wasm OS](../../.github/workflows/publish-wasm-os.yml) watches the
+versions of `wasm-os`, `wasm-os-apps`, `wasm-os-tools` and `wasm-os-nixpkgs`
+on main. For a build without publication, turn off the manual workflow's
+`publish` input. To publish an existing version for the first time, run
+the workflow from approved main with `publish` enabled.
 
-- Configure the npm trusted publisher for the repository and workflow.
-  npm receives the starter package. A separate job installs the published
-  version with its pinned peer and checks the command bytes.
+### Enroll the OS log once
+
+Follow [owner-controlled CI](https://github.com/werg/tendriller/blob/main/docs/RELEASE_ADMINISTRATION.md#owner-controlled-ci)
+with product `chronolog-os`. Use a separate source log. Configure this
+repository's protected `release` environment for main only. Record the
+verified `OS_RELEASE_CHANNEL_LOG_ID` and `OS_RELEASE_CHANNEL_URL` variables
+and supply only the delegated `OS_RELEASE_EXECUTOR` secret. Keep the owner
+identity offline. The workflow pins the verifier by Tendriller commit.
+Review both checkouts together when changing that reference.
+
+### Publish a package set
+
+Approve the exact source commit on the OS log's protected main before
+publication. CI packs all four archives once. Its signed `os.json` catalog
+lists the source commit and each package's name, version and SHA-512
+integrity. The set ID hashes the ordered package records. On staging,
+the OS executor signs the catalog digest and the release URL. The jobs
+publishing archives receive no release signing key.
+
+- Configure npm trusted publishing for the three smaller packages. CI
+  checks their individual integrity values and installs their exact versions
+  with the pinned peer. Previously published versions must be byte-identical.
+- GitHub Releases carries the catalog and all four archives under
+  `os-set-<set ID>`, including the large nixpkgs image package. CI downloads
+  and compares the published bytes. After both distribution checks pass,
+  CI promotes the same catalog on the independent OS log. Retry an
+  interruption from the original run with unchanged inputs.
+- Tendriller reads production approval for its pinned set on both host
+  environments. A newer set retains previous approvals. To adopt a new
+  set, update the host archives and lockfile, verify the release inventory
+  and deploy the tested host. Existing pages retain their bound images.
+  See [image updates](../../docs/AGENTIC_SANDBOX_GUIDE.md#update-an-existing-image).
+
+### Optional destinations after promotion
+
 - Enable `CHRONOLOG_OCI_ENABLED=true` for the `chronolog-oci` environment.
   The job uploads Wasm and any corresponding library archive under
   `ghcr.io/werg/chronolog-pkg/<command>` and checks the remote layer
@@ -126,7 +159,7 @@ publishing, turn off the workflow's `publish` input.
   publisher before assembling packages. The optional
   `CHRONOLOG_CORE_PRESETS` variable defaults to `web,python,systems`.
 
-The destinations run independently. Before advertising a release, check
+These optional destinations run independently after OS promotion. Before advertising a release, check
 each job, verify the attestations and fetch the signed locks from the
 `signed-core-locks-<commit>` artifact. Retain them with the release beyond
 the workflow retention period. Test installing a preset from an empty

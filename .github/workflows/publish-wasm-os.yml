@@ -3,16 +3,15 @@ name: Publish Wasm OS packages
 on:
   push:
     branches: [main]
-    tags: ['wasm-os-v*']
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish the tested npm archive and any enabled Core and GHCR packages'
+        description: 'Publish the signed OS set, npm packages and any enabled Core and GHCR packages'
         type: boolean
         default: true
 
 concurrency:
-  group: publish-wasm-os-${{ github.event_name }}-${{ github.ref }}
+  group: publish-wasm-os-${{ github.ref }}
   queue: max
 
 permissions:
@@ -34,19 +33,18 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          manifest="packages/wasm-os/package.json"
-          if ! git cat-file -e "$BEFORE:$manifest" 2>/dev/null; then
-            git fetch --no-tags --depth=1 origin "$BEFORE" || true
-          fi
-          old=$(git show "$BEFORE:$manifest" 2>/dev/null | jq -er .version || echo "")
-          new=$(jq -er .version "$manifest")
-          if [[ "$old" != "$new" ]]; then
-            echo 'changed=true' >> "$GITHUB_OUTPUT"
-          fi
+          for manifest in packages/wasm-os/package.json packages/wasm-os-apps/package.json packages/wasm-os-tools/package.json packages/nix-autoport/package.json; do
+            old=$(git show "$BEFORE:$manifest" 2>/dev/null | jq -er .version || echo "")
+            new=$(jq -er .version "$manifest")
+            if [[ "$old" != "$new" ]]; then
+              echo 'changed=true' >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
 
   wasi:
     needs: release-plan
-    if: needs.release-plan.outputs.publish == 'true' || startsWith(github.ref, 'refs/tags/wasm-os-v') || github.event_name == 'workflow_dispatch'
+    if: needs.release-plan.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       id-token: write
@@ -55,7 +53,7 @@ jobs:
 
   build-and-verify:
     needs: [release-plan, wasi]
-    if: needs.release-plan.outputs.publish == 'true' || startsWith(github.ref, 'refs/tags/wasm-os-v') || github.event_name == 'workflow_dispatch'
+    if: needs.release-plan.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -87,19 +85,19 @@ jobs:
         if: hashFiles('packages/nix-autoport/clang.json') != ''
         run: node scripts/fetch-clang-image.mjs
       - run: node scripts/check-wasm-os-package.mjs
-      - name: Pack the three Wasm OS archives
+      - name: Pack all four Wasm OS archives
         run: |
           set -euo pipefail
           rm -rf dist
           npm run pack:wasm-os
           archives=(dist/chronolog-wasm-os-*.tgz)
-          test "${#archives[@]}" -eq 3
+          test "${#archives[@]}" -eq 4
           for archive in "${archives[@]}"; do
             tar -xOzf "$archive" package/package.json | jq -e '.repository.url == "git+https://github.com/werg/chronolog-os.git"' >/dev/null
           done
       - name: Reject a conflicting npm version before publishing to any destination
         if: github.event_name != 'workflow_dispatch' || inputs.publish
-        run: node scripts/check-npm-release.mjs dist/chronolog-wasm-os-*.tgz
+        run: node scripts/check-npm-release.mjs dist/chronolog-wasm-os-{[0-9]*,apps-*,tools-*}.tgz
       - uses: actions/attest-build-provenance@v3
         with:
           subject-path: dist/chronolog-wasm-os-*.tgz
@@ -110,9 +108,113 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  publish-npm:
+  stage-os:
     needs: [release-plan, build-and-verify]
-    if: (needs.release-plan.outputs.publish == 'true' || startsWith(github.ref, 'refs/tags/wasm-os-v') || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.repository == 'werg/chronolog-os'
+    if: github.repository == 'werg/chronolog-os' && github.ref == 'refs/heads/main' && (needs.release-plan.outputs.publish == 'true' || inputs.publish)
+    runs-on: ubuntu-24.04
+    environment: release
+    outputs:
+      digest: ${{ steps.catalog.outputs.digest }}
+      tag: ${{ steps.catalog.outputs.tag }}
+      archives: ${{ steps.catalog.outputs.archives }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: werg/tendriller
+          ref: 4b2356acdea40bb9df949d576d7120393879a239
+          persist-credentials: false
+      - uses: ./.github/actions/node-modules
+        with:
+          node-version: 24
+          ignore-scripts: 'true'
+      - uses: actions/download-artifact@v4
+        with:
+          name: wasm-os-release-${{ github.sha }}
+          path: dist
+      - id: catalog
+        run: |
+          set -euo pipefail
+          node scripts/os-release.mjs dist "$GITHUB_SHA" > os.json
+          echo "digest=$(sha256sum os.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "archives=$(sha256sum dist/*.tgz | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Stage the approved source and its exact archive set
+        env:
+          OS_RELEASE_CHANNEL_LOG_ID: ${{ vars.OS_RELEASE_CHANNEL_LOG_ID }}
+          OS_RELEASE_CHANNEL_URL: ${{ vars.OS_RELEASE_CHANNEL_URL }}
+          OS_RELEASE_EXECUTOR: ${{ secrets.OS_RELEASE_EXECUTOR }}
+        run: node scripts/owner-release.mjs stage-os os.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: os-catalog-${{ steps.catalog.outputs.digest }}
+          path: os.json
+          if-no-files-found: error
+          overwrite: true
+
+  publish-archives:
+    needs: stage-os
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wasm-os-release-${{ github.sha }}
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: os-catalog-${{ needs.stage-os.outputs.digest }}
+      - name: Require exactly the staged archives
+        env:
+          EXPECTED: ${{ needs.stage-os.outputs.archives }}
+        run: test "$(sha256sum dist/*.tgz | sha256sum | cut -d' ' -f1)" = "$EXPECTED"
+      - name: Publish the four archives and verify the downloaded bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.stage-os.outputs.tag }}
+          DIGEST: ${{ needs.stage-os.outputs.digest }}
+        run: |
+          set -euo pipefail
+          echo "$DIGEST  os.json" | sha256sum --check
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --draft --title "$TAG" --notes "Qualified Chronolog OS package set"
+          fi
+          test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+          if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]; then
+            gh release upload "$TAG" os.json dist/*.tgz --clobber
+            gh release edit "$TAG" --draft=false --latest=false
+          fi
+          gh release download "$TAG" --dir published
+          for file in os.json dist/*.tgz; do cmp "$file" "published/${file##*/}"; done
+
+  promote-os:
+    needs: [stage-os, verify-registry, publish-archives]
+    runs-on: ubuntu-24.04
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: werg/tendriller
+          ref: 4b2356acdea40bb9df949d576d7120393879a239
+          persist-credentials: false
+      - uses: ./.github/actions/node-modules
+        with:
+          node-version: 24
+          ignore-scripts: 'true'
+      - uses: actions/download-artifact@v4
+        with:
+          name: os-catalog-${{ needs.stage-os.outputs.digest }}
+      - name: Promote the verified catalog without rebuilding
+        env:
+          OS_RELEASE_CHANNEL_LOG_ID: ${{ vars.OS_RELEASE_CHANNEL_LOG_ID }}
+          OS_RELEASE_CHANNEL_URL: ${{ vars.OS_RELEASE_CHANNEL_URL }}
+          OS_RELEASE_EXECUTOR: ${{ secrets.OS_RELEASE_EXECUTOR }}
+          STAGED_OS_SHA256: ${{ needs.stage-os.outputs.digest }}
+        run: node scripts/owner-release.mjs promote-os os.json
+
+  publish-npm:
+    needs: [release-plan, build-and-verify, stage-os]
+    if: (needs.release-plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.repository == 'werg/chronolog-os'
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.publish.outputs.version }}
@@ -128,6 +230,10 @@ jobs:
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist
+      - name: Require exactly the staged archives
+        env:
+          EXPECTED: ${{ needs.stage-os.outputs.archives }}
+        run: test "$(sha256sum dist/*.tgz | sha256sum | cut -d' ' -f1)" = "$EXPECTED"
       - name: Publish tested archive using GitHub OIDC Trusted Publishing
         id: publish
         shell: bash
@@ -188,6 +294,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: wasm-os-release-${{ github.sha }}
+          path: dist
       - name: Install @chronolog/wasm-os from public npm and run smoke check
         run: |
           set -euo pipefail
@@ -202,12 +312,20 @@ jobs:
           test -n "$seen"
           test "$seen" = "$EXPECTED_INTEGRITY"
 
+          for id in tools apps; do
+            archive=(dist/chronolog-wasm-os-"$id"-*.tgz)
+            version=$(tar -xOzf "${archive[0]}" package/package.json | jq -er .version)
+            expected="sha512-$(openssl dgst -sha512 -binary "${archive[0]}" | openssl base64 -A)"
+            package="@chronolog/wasm-os-$id@$version"
+            test "$(npm view "$package" dist.integrity --prefer-online --registry=https://registry.npmjs.org)" = "$expected"
+            companions+=("$package")
+          done
           peer_tgz=$(echo "$PWD"/vendor/chronolog/chronolog-peer-session-*.tgz)
           mkdir -p "${RUNNER_TEMP}/consumer"
           cd "${RUNNER_TEMP}/consumer"
           npm init -y
           npm install --registry=https://registry.npmjs.org "$spec" "$peer_tgz" \
-            "@chronolog/wasm-os-tools@$WASM_OS_VERSION" "@chronolog/wasm-os-apps@$WASM_OS_VERSION"
+            "${companions[@]}"
           node --input-type=module -e '
             import assert from "node:assert/strict"
             import { existsSync } from "node:fs"
@@ -226,10 +344,10 @@ jobs:
           '
 
   publish-oci:
-    needs: [release-plan, build-and-verify]
+    needs: [release-plan, build-and-verify, promote-os]
     if: >-
       github.repository == 'werg/chronolog-os' && vars.CHRONOLOG_OCI_ENABLED == 'true' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/wasm-os-v')) &&
+      (github.ref == 'refs/heads/main') &&
       (github.event_name != 'workflow_dispatch' || inputs.publish)
     runs-on: ubuntu-24.04
     environment: chronolog-oci
@@ -257,7 +375,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          version=$(tar -xOzf dist/chronolog-wasm-os-*.tgz package/package.json | jq -er .version)
+          version=$(tar -xOzf dist/chronolog-wasm-os-[0-9]*.tgz package/package.json | jq -er .version)
           (cd python && sha256sum --check SHA256SUMS)
           cd verified
           sha256sum --check SHA256SUMS
@@ -285,10 +403,10 @@ jobs:
           done
 
   publish-core:
-    needs: [release-plan, build-and-verify]
+    needs: [release-plan, build-and-verify, promote-os]
     if: >-
       github.repository == 'werg/chronolog-os' && vars.CHRONOLOG_CORE_ENABLED == 'true' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/wasm-os-v')) &&
+      (github.ref == 'refs/heads/main') &&
       (github.event_name != 'workflow_dispatch' || inputs.publish)
     runs-on: [self-hosted, linux, chronolog-core]
     environment: chronolog-core
