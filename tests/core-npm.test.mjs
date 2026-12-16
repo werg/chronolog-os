@@ -31,3 +31,16 @@ test('allow new npm versions and byte-identical retries before publishing to Cor
   await assert.rejects(check(200, { ...pkg, version: '0.2.0', dist: { integrity } }), /Different archive/)
   await assert.rejects(check(503), /registry status 503/)
 })
+
+test('the OS release workflow qualifies the complete four-package set before distribution', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/publish-wasm-os.yml', import.meta.url), 'utf8')
+  for (const dir of ['wasm-os', 'wasm-os-tools', 'wasm-os-apps', 'nix-autoport']) {
+    assert.ok(workflow.includes('packages/' + dir + '/package.json'), 'missing trigger for ' + dir)
+  }
+  assert.match(workflow, /test "\$\{#archives\[@\]\}" -eq 4/u)
+  assert.match(workflow, /repository: werg\/tendriller\s+ref: [a-f0-9]{40}/u)
+  assert.match(workflow, /stage-os os.json/u)
+  assert.match(workflow, /promote-os os.json/u)
+  assert.match(workflow, /publish-npm:\n    needs: \[release-plan, build-and-verify, stage-os\]/u)
+  assert.match(workflow, /promote-os:\n    needs: \[stage-os, verify-registry, publish-archives\]/u)
+})
