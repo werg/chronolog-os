@@ -1,6 +1,7 @@
 import { procTreeComponent } from 'chronolog/proc-tree'
 import { componentProgram } from 'chronolog/reducer'
 import { applyStagedTopic, fieldsMatch } from './staged-topic.mjs'
+import { get as prollyGet } from 'chronolog:prolly'
 import { canonicalJson, sha256 } from 'chronolog:crypto'
 
 const denied = action => ({ ok: false, code: `proc:${action}_denied` })
@@ -138,13 +139,144 @@ function reduceProc(state, tx, ctx, virtualReceipt = false) {
   }
   return { ...result, state: { ...result.state,
     ...(state?.watchCursors ? { watchCursors: state.watchCursors } : {}),
+    ...(state?.jobTemplates ? { jobTemplates: state.jobTemplates } : {}),
     ...(claims ? { virtualHttp: claims } : {}),
   } }
+}
+
+// A template is a genuine copy-on-write fork of an OS launch, never a PID or
+// checkpoint supplied by a caller. The signed tree keeps proof of its exact
+// state. Only its list of subsequent forks may grow without invalidating it.
+const templatePrograms = ['python', 'python3']
+const protectedRules = { compute: 'admins', deliver: 'admins', signal: 'admins', fork: 'owner' }
+function templateDigest(proc) {
+  try { return sha256(canonicalJson({ ...proc, children: [] })) }
+  catch { return null }
+}
+
+function applyJob(state, tx, ctx, source, input) {
+  const run = (tree, action, args) => reduceProc(tree, { ...tx, payload: { ...args, action } }, ctx)
+  const cold = () => run(state, 'spawn', input)
+  if (tx.payload.useTemplate !== true || input.argv?.length !== 1 ||
+      input.argv[0] !== '/pkg/python3/bin/python3.wasm' || input.env?.PYTHON_BASIC_REPL !== '1' ||
+      input.env.PYTHONSTARTUP || input.env.CHRONOLOG_PYTHON_LIBDIRS || input.capabilities || !input.runFirstQuantum ||
+      !ctx.config?.derive?.descriptors?.includes(input.descriptorRef)) return cold()
+  const exec = tx.updates[tx.updateIndex - 1]
+  const argv = exec?.input?.command?.argv
+  if (exec?.topic !== source || argv?.length !== 1 || exec.input.command.env ||
+      !templatePrograms.includes(argv[0]) || exec.input.pid !== input.pid) return cold()
+
+  const drive = ctx.topic(state?.drive ?? 'vfs')
+  // A user site can run arbitrary startup code (.pth, sitecustomize), even
+  // with no input. Always let such a launch execute its startup hooks.
+  if (input.env.PYTHONUSERBASE && (input.env.PYTHONUSERBASE !== '/mnt/shared/.venv' ||
+      (drive?.treeRoot && prollyGet(drive.treeRoot, '/shared/.venv') !== null))) return cold()
+  const profile = sha256(canonicalJson({ source, author: tx.author, account: tx.account ?? null,
+    spawn: { ...input, pid: null }, drive: drive ?? null, limits: ctx.config?.capabilities ?? null }))
+  const entries = state?.jobTemplates ?? []
+  for (const entry of entries) {
+    if (entry.profile !== profile) continue
+    const parent = procOf(state, entry.pid)
+    if (!parent || templateDigest(parent) !== entry.digest) continue
+    const fork = run(state, 'fork', { pid: parent.pid, childPid: input.pid })
+    if (!fork.ok) return cold()
+    const result = run(fork.state, 'setPermissions', { pid: input.pid, permissions: input.permissions })
+    if (!result.ok) return cold()
+    return { ...result, events: [...fork.events, ...result.events] }
+  }
+
+  const result = cold()
+  if (!result.ok || entries.length >= 8 || result.state.driveOutput || result.state.staged) return result
+  const p = procOf(result.state, input.pid)
+  if (p?.step !== 1 || p.status !== 'waiting' || p.waitReason !== 'stdin' || !p.checkpointRoot ||
+      p.lastInput || p.inbox.length || p.children.length || !p.stdout.endsWith('>>> ')) return result
+  const pid = 'tpl-python-' + sha256(tx.opId).slice(0, 40)
+  const fork = run(result.state, 'fork', { pid: p.pid, childPid: pid })
+  if (!fork.ok) return result
+  const locked = run(fork.state, 'setPermissions', { pid, permissions: protectedRules })
+  if (!locked.ok) return result
+  const digest = templateDigest(procOf(locked.state, pid))
+  if (!digest) return result
+  return { ...locked, state: { ...locked.state, jobTemplates: [...entries, { pid, profile, digest }] },
+    events: [...result.events, ...fork.events, ...locked.events] }
+}
+
+// Capture only the destination and its ancestors, never the drive root. The
+// guest still has to produce exactly this write and VFS still authorizes it.
+function fileBasis(state, ctx, path) {
+  const root = ctx.topic(state.drive ?? 'vfs')?.treeRoot
+  const entries = []
+  for (let p = path; p; p = p.slice(0, p.lastIndexOf('/'))) {
+    const raw = root ? prollyGet(root, p) : null
+    entries.push(raw === null ? null : sha256(raw))
+  }
+  return sha256(JSON.stringify(entries))
+}
+
+function protectLaunch(result, input, path, ctx) {
+  if (!result.ok || path === undefined) return result
+  const proc = procOf(result.state, input.pid)
+  if (!proc || typeof path !== 'string' || path.length > 1024 || !path.startsWith('/') ||
+      path.split('/').length > 33 || path.slice(1).split('/').some(part => !part || part === '.' || part === '..')) {
+    return refuse('invalid_file_guard')
+  }
+  const fileGuard = { path, digest: fileBasis(result.state, ctx, path) }
+  return { ...result, state: { ...result.state, procs: { ...result.state.procs, [input.pid]: { ...proc, fileGuard } } } }
+}
+
+// One ordinary, metered delivery per update. A signed fact may contain several.
+// Only a fresh response from this step can authorize the next answer. Never
+// match scrollback, follow a child, or cross an unplanned effect boundary.
+function interact(state, tx, ctx) {
+  const { pid, data, expect, expectedProcess, inputAfter } = tx.payload
+  const before = procOf(state, pid)
+  if (!before || before.status !== 'waiting' || before.waitReason !== 'stdin' ||
+      before.httpRequest || before.frame?.request || typeof data !== 'string' || !data ||
+      !expect || !['stdin', 'exited'].includes(expect.status)) return refuse('prompt_changed')
+  if (before.lastInput !== tx.opId && (expectedProcess?.stateRoot !== before.stateRoot ||
+      expectedProcess?.incarnation !== before.incarnation || inputAfter !== (before.lastInput ?? null))) return refuse('state_moved')
+  const guard = before.fileGuard
+  if (guard && before.lastInput !== tx.opId && guard.digest !== fileBasis(state, ctx, guard.path) &&
+      tx.updates.slice(tx.updateIndex).some(u => u.topic === tx.updates[tx.updateIndex].topic &&
+        u.input?.command === 'interact' && u.input.arguments?.pid === pid && u.input.arguments.expect?.write !== undefined)) {
+    return refuse('file_changed')
+  }
+  if (expect.write !== undefined) {
+    if (!guard || guard.path !== expect.write) return refuse('prompt_changed')
+    if (guard.digest !== fileBasis(state, ctx, guard.path)) return refuse('file_changed')
+    const apply = tx.updates[tx.updateIndex + 1]
+    if (apply?.topic !== state.drive || apply.input?.command !== 'applyFrom' ||
+        apply.input?.arguments?.topic !== tx.updates[tx.updateIndex].topic) return refuse('write_unapplied')
+  }
+  const result = reduceProc(state, { ...tx, payload: { action: 'deliver', pid, data, kind: 'stdin', step: true,
+    ...(expectedProcess !== undefined && { expectedProcess }), ...(inputAfter !== undefined && { inputAfter }) } }, ctx)
+  if (!result.ok) return result
+  const after = procOf(result.state, pid)
+  if (!after || after.incarnation !== before.incarnation || after.httpRequest || after.frame?.request ||
+      result.state.staged || (expect.status === 'exited' ? after.status !== 'exited' || after.exitCode !== 0
+        : after.status !== 'waiting' || after.waitReason !== 'stdin')) return refuse('prompt_changed')
+  const writes = result.state.driveOutput?.commands ?? []
+  if (expect.write === undefined ? writes.length !== 0 :
+    typeof expect.write !== 'string' || writes.length !== 1 || writes[0].command !== 'writeFile' ||
+    writes[0].arguments.path !== expect.write) return refuse('prompt_changed')
+  if (expect.lines !== undefined || expect.tail !== undefined) {
+    const prior = before.deltaOp === tx.opId ? before.stdoutDelta : ''
+    if (after.deltaOp !== tx.opId || !after.stdoutDelta?.startsWith(prior)) return refuse('prompt_changed')
+    // Compare literal fields. Treat cursor positioning as a field boundary.
+    // Unknown terminal protocols must ask the user instead of guessing.
+    const fields = after.stdoutDelta.slice(prior.length).replace(/\x1b\[[0-9;]*m|\x1b[()][A-Z0-9]/gu, '')
+      .split(/\x1b\[[0-9;?]*[A-Za-z]|[\r\n]/gu).map(s => s.trim()).filter(Boolean)
+    const lines = expect.lines ?? []
+    if (!Array.isArray(lines) || lines.length > 16 || lines.some((s, i) => typeof s !== 'string' || fields[i] !== s) ||
+        (expect.tail !== undefined && (typeof expect.tail !== 'string' || fields.at(-1) !== expect.tail))) return refuse('prompt_changed')
+  }
+  return result
 }
 
 export default componentProgram({
   ...procTreeComponent,
   reduce(state, tx, ctx) {
+    if (tx.payload.action === 'interact') return interact(state, tx, ctx)
     if (tx.payload.action === 'watch') return watch(state, tx, ctx)
     if (tx.payload.action === 'claimVirtualHttp' || tx.payload.action === 'completeVirtualHttp') return virtualHttpAction(state, tx, ctx)
     if (tx.payload.action !== 'applyFrom') return reduceProc(state, tx, ctx)
@@ -153,7 +285,7 @@ export default componentProgram({
       // An OS topic's exec: its reducer chose the job build, account environment and budget.
       if (command === 'spawn' && typeof source === 'string' && source.startsWith('os/') &&
           (fieldsMatch(input, SPAWN_FIELDS) || fieldsMatch(input, SPAWN_WITH_CAPABILITIES))) {
-        return reduceProc(next, { ...tx, payload: { ...input, action: 'spawn' } }, ctx)
+        return protectLaunch(applyJob(next, tx, ctx, source, input), input, tx.payload.protectFile, ctx)
       }
       if (command === 'deliver' && fieldsMatch(input, ['pid', 'data']) && typeof input.data === 'string') {
         return reduceProc(next, { ...tx, payload: { ...input, action: 'deliver', kind: 'message' } }, ctx)
@@ -167,16 +299,18 @@ export default componentProgram({
   query(state, query, ctx) {
     if (query?.query === 'watchCursor') return own(state?.watchCursors, watchKey(query))
     if (query?.query === 'virtualHttp') return own(state?.virtualHttp, query.pid)
-    return procTreeComponent.query(state, query, ctx)
+    const result = procTreeComponent.query(state, query, ctx)
+    return query?.query === 'describe' ? { ...result, templatePrograms, supportsInteraction: true } : result
   },
   describe() {
     const desc = procTreeComponent.describe()
     return { ...desc, commands: [...desc.commands,
+      { name: 'interact', description: 'Deliver stdin and require the expected prompt or exit and declared file write', input: anyObj },
       { name: 'watch', description: 'Commit a service watch cursor and enqueue its wake atomically', input: anyObj },
       { name: 'claimVirtualHttp', description: 'Claim one active virtual HTTP request before an external call', input: anyObj },
       { name: 'completeVirtualHttp', description: 'Resume one active virtual HTTP request with its claimed response', input: anyObj },
       { name: 'applyFrom', description: 'Apply signed deliveries and signals, and an OS exec\'s spawn',
-        input: { type: 'object', properties: { topic: { type: 'string' } }, required: ['topic'], additionalProperties: false } }],
+        input: { type: 'object', properties: { topic: { type: 'string' }, useTemplate: { type: 'boolean' }, protectFile: { type: 'string' } }, required: ['topic'], additionalProperties: false } }],
     queries: [...desc.queries,
       { name: 'watchCursor', description: 'Read one retained service watch cursor', input: anyObj },
       { name: 'virtualHttp', description: 'Read a process virtual HTTP claim or receipt digest', input: anyObj }] }

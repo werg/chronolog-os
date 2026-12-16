@@ -18,9 +18,32 @@ import { casRef, putBlobDag, putTreeDag } from '@chronolog/peer-session/kernel'
 import { attestBuild, createPackageRegistry, installFromRegistry, publishRegistryPackage, rootInstallRequest, runMachineCommand, searchRegistry } from '../packages/wasm-os/src/registry.mjs'
 import { staticElf } from './nix-autoport-fixtures/elf.mjs'
 
+test('an OS source checkout exercises its own preinstalled image', () => {
+  assert.equal(PREINSTALLED_DIR, resolve(import.meta.dirname, '../packages/nix-autoport'))
+})
+
 const preinstalled = () => JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'preinstalled.json'), 'utf8'))
 const artifact = attr => resolve(PREINSTALLED_DIR, 'artifacts', attr)
 const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
+
+test('each preinstalled package names its own conversion overlay', async () => {
+  const { preinstalledIndex } = await import('../scripts/nix-autoport.mjs')
+  const index = preinstalled()
+  const overlays = new Set()
+  for (const entry of index.packages) {
+    const output = JSON.parse(readFileSync(join(artifact(entry.attr), 'autoport.json'), 'utf8'))
+    assert.match(output.overlaySha256, /^[a-f0-9]{64}$/u)
+    assert.deepEqual([entry.attr, entry.target, index.nixpkgsRev, entry.overlaySha256],
+      [output.attr, output.target, output.nixpkgsRev, output.overlaySha256], entry.attr + ' conversion recipe')
+    overlays.add(output.overlaySha256)
+  }
+  assert.equal(index.overlaySha256, overlays.size === 1 ? [...overlays][0] : undefined)
+  const regenerate = packages => preinstalledIndex(join(PREINSTALLED_DIR, 'artifacts'), { ...index, packages })
+  const inputs = index.packages.map(({ overlaySha256, ...entry }) => entry)
+  assert.deepEqual(regenerate(inputs), index)
+  assert.equal(regenerate([inputs[0]]).overlaySha256, index.packages[0].overlaySha256)
+  assert.throws(() => regenerate([{ ...inputs[0], target: 'rv64' }]), /AUTOPORT_PREINSTALL_RECIPE/u)
+})
 
 async function openLog(t, topics, names) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -83,7 +106,7 @@ test('a converted nixpkgs package publishes with its recipe and installs by an a
   assert.deepEqual((await searchRegistry(publisher, { query: 'CommonMark OR cmark' })).map(hit => hit.name), ['cmark'])
   const manifest = await readPackageManifest(publisher.cas, release.drvRef)
   assert.deepEqual(manifest.recipe, { format: 'chronolog-autoport-recipe/v1', nixpkgsRev: index.nixpkgsRev, attr: 'cmark', target: 'wasi',
-    overlaySha256: index.overlaySha256, drvPath: null }, 'the drvRef names the nixpkgs revision, attribute and overlay')
+    overlaySha256: entry.overlaySha256, drvPath: null }, 'the drvRef names the nixpkgs revision, attribute and overlay')
   assert.equal(manifest.output.narHash, entry.narHash)
 
   const room = await openLog(t, [{ domain: 'os', topic: 'os/dev' }, { domain: 'os', topic: 'vfs' }, { domain: 'os', topic: 'sudo' }], ['admin', 'bob', 'cat'])

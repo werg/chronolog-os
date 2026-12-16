@@ -20,7 +20,7 @@ wasm32-unknown-wasip1-cc -isystem $POSIX/include ... -L$POSIX/lib -lchronolog-po
 
 - The headers replace wasi-libc's placeholders: `termios.h`, `sys/wait.h`, `spawn.h`, `paths.h`,
   and a `sigset_t` with a bit per signal (`__typedef_sigset_t.h`, musl's layout). `signal.h`,
-  `unistd.h`, `stdio.h`, `stdlib.h`, `fcntl.h` and `sys/ioctl.h` add declarations and include
+  `unistd.h`, `stdio.h`, `stdlib.h`, `fcntl.h` `sys/stat.h` and `sys/ioctl.h` add declarations and include
   wasi-libc's header with `#include_next`. Including `signal.h` defines `_WASI_EMULATED_SIGNAL`.
 - The library replaces wasi-libc's `fcntl` (adds `F_DUPFD`, close-on-exec) and `fstat` (pipes).
 - The library defines `signal`, `raise`, `getpid` and `ioctl`, so do not link
@@ -42,6 +42,7 @@ A module that uses the library imports these functions, which the package's ABI 
 | --- | --- |
 | `wasi_ext.pipe`, `wasi_ext.dup2` | `pipe`, `pipe2`, `dup`, `dup2`, `dup3`, `fcntl(F_DUPFD)` |
 | `wasi_ext.posix_spawn`, `wasi_ext.waitpid` | `posix_spawn*`, `wait*`, `popen`, `system`, `exec*` |
+| `wasi_ext.fd_stat`, `wasi_ext.path_stat` | `fstat`, `stat`, `lstat`, `fstatat`, `access`, `faccessat` |
 | `wasi_ext.proc_ids` | `getpid`, `getppid`, `kill` |
 | `wasi_ext.sig_next` | the read and poll hooks (signal delivery), so nearly every program |
 | `wasi_ext.tty_get`, `wasi_ext.tty_set` | `tcgetattr`, `tcsetattr`, `ioctl`, `ttyname` |
@@ -148,3 +149,17 @@ input and output from then on.
 the account running the command), else fails with `ENXIO`. `tmpnam` names a file in `P_tmpdir`
 (`/tmp`) from the PID and a counter, skipping names that exist. The working directory comes from `PWD` at startup, and
 `posix_spawn` passes the caller's directory to the child as both its starting directory and `PWD`.
+
+## File permissions
+
+Both stat imports write a 64-byte Preview 1 filestat followed by a little-endian
+32-bit permission word. The C library combines it with the file type. A read-only
+descriptor on a writable file reports the same mode as the path. Immutable mounts
+clear write bits. When a node has no stored mode, regular files default to 0644,
+directories to 0755, symbolic links to 0777 and devices to 0666.
+
+The guest has one simulated identity. Access queries check the requested bits
+across the permission classes. They do not grant rights or change ownership.
+Actual operations remain subject to the process's allowed paths, mount policy
+and shared drive authorization. A permitted access query cannot guarantee a
+later save. A concurrent change can still invalidate a pending operation.

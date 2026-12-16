@@ -133,6 +133,27 @@ function copyTree(from, to) {
   } else writeFileSync(to, readFileSync(from), { mode: st.mode & 0o111 ? 0o755 : 0o644 })
 }
 
+// A partial rebuild may replace only one target. Derive each recipe from
+// the output actually copied, and claim one overlay only for a uniform set.
+export function preinstalledIndex(dir, { bytes, packages, skipped }) {
+  const overlays = new Set()
+  let nixpkgsRev
+  const indexed = packages.map(entry => {
+    const output = JSON.parse(readFileSync(join(dir, entry.attr, 'autoport.json'), 'utf8'))
+    nixpkgsRev ??= output.nixpkgsRev
+    if (output.format !== 'chronolog-autoport-output/v1' || output.nixpkgsRev !== nixpkgsRev ||
+        !/^[0-9a-f]{40}$/u.test(nixpkgsRev) || !/^[0-9a-f]{64}$/u.test(output.overlaySha256) ||
+        ['attr', 'target', 'pname', 'version', 'primary'].some(key => output[key] !== entry[key])) {
+      throw new Error(`AUTOPORT_PREINSTALL_RECIPE:${entry.attr}`)
+    }
+    overlays.add(output.overlaySha256)
+    const { commands, ...rest } = entry
+    return { ...rest, overlaySha256: output.overlaySha256, commands }
+  })
+  return { format: 'chronolog-autoport-preinstalled/v1', bytes, nixpkgsRev,
+    ...(overlays.size === 1 ? { overlaySha256: [...overlays][0] } : {}), packages: indexed, skipped }
+}
+
 /**
  * Copy the converted outputs of the curated list (packages/nix-autoport/preinstall.json) that
  * built, validated and passed their smoke run into packages/nix-autoport/artifacts/<attr>/, and
@@ -163,8 +184,7 @@ async function preinstall(jobsCount = 1) {
       narHash: row.build.narHash, data: Object.keys(dataFiles(row.build.outPath) ?? {}).sort(), commands: row.pkg.commands.filter(c => row.smoke.commands[c.name]?.pass !== false)
         .map(c => ({ name: c.name, exceptions: c.exceptions, sha256: c.sha256, bytes: c.bytes, ...(c.aliasOf ? { aliasOf: c.aliasOf } : {}) })) })
   }
-  const recipe = rows.find(r => r.output)?.output
-  const index = { format: 'chronolog-autoport-preinstalled/v1', bytes: total, nixpkgsRev: recipe?.nixpkgsRev, overlaySha256: recipe?.overlaySha256, packages, skipped }
+  const index = preinstalledIndex(dir, { bytes: total, packages, skipped })
   writeFileSync(join(AUTOPORT, 'preinstalled.json'), json(index))
   process.stdout.write(json({ packages: packages.map(p => p.attr), skipped }))
 }

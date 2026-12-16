@@ -31,6 +31,14 @@ When the release includes a compiler index, the package check requires every fil
 | Build recipes, toolchains and packaged commands | Require the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml). Both Ubuntu builds must supply the complete command set. The verifier checks every digest and runs the `specialty`, `portable` and `core-python` groups against the rebuilt artifacts. |
 | Chronolog dependency or contract | Run `npm run chronolog:check` and [the compatibility check](#cross-repository-compatibility). Changes to the pin also trigger the source-built Linux and WASI workflows. |
 
+The interactive Python template path composes existing spawn, fork and
+permission transitions within one fact. It adds no scheduler action,
+deadline or waiting state to the bounded model. The signed launch tests in
+`tests/os-upgrade.test.mjs` check the profile and protected process guards,
+guest permissions and replica replay. The real interpreter test in
+`tests/python-jobs.test.mjs` compares the original and forked prompt,
+checkpoint, RAM, input result and cumulative fuel.
+
 ### Python fixtures
 
 Use an empty directory outside the checkout. The preparation script verifies the pinned archives before using them.

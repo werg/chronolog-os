@@ -354,6 +354,18 @@ If an older page lacks a tool, inspect its bound image and job descriptors
 before changing its environment. A process fork starts from a checkpoint.
 Its memory diverges on write. Do not rely on shared Wasm memory or threads.
 
+For repeated bare Python launches, `execOnOs(app, { ...options, useTemplate: true })`
+asks the process tree to keep a protected fork of a clean first prompt.
+Check `app.query('procs', { query: 'describe', arguments: {} })` for
+`templatePrograms` on an existing page. An eligible launch on the same
+device, account, drive and job profile can fork that checkpoint. The child
+has its own process identity and the requested terminal permissions.
+The OS records every launch. The child inherits the boot fuel counter.
+A changed template, working directory, terminal size, package or drive
+forces a fresh start. The tree keeps at most eight template records.
+Script arguments, custom startup hooks and a shared user site take the
+ordinary launch path. Use the default launch for a new interpreter boot.
+
 ## Stage a branch preview
 
 In a web environment, run `chronolog preview ./site --branch draft`.

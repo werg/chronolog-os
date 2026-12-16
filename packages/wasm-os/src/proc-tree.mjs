@@ -93,7 +93,7 @@ export async function putProcTreeProgram(cas) {
       'index.mjs': readFileSync(new URL('./proc-tree-topic.mjs', import.meta.url), 'utf8'),
       'staged-topic.mjs': readFileSync(new URL('./staged-topic.mjs', import.meta.url), 'utf8'),
     },
-    exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto'],
+    exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto', 'chronolog:prolly'],
   }, 'public')
   return ref
 }

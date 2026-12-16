@@ -8,21 +8,25 @@ import test from 'node:test'
 import binaryen from 'binaryen'
 import { createLogIdentity, LogApplicationSession } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
-import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
+import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { jobDescriptors, osImageDigest, upgradeOs } from '../packages/wasm-os/src/os.mjs'
 import { buildJobProgram } from '../scripts/build-job-programs.mjs'
 import { openJobOs, plain } from './job-helpers.mjs'
 import { openGuestWrites } from './helpers.mjs'
 
 // Echoes each line it reads, after a two-letter tag; exits at end of input.
-const echo = tag => {
+const echo = (tag, prompt = false) => {
   const module = binaryen.parseText(`(module
     (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
     (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
     (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
     (memory (export "memory") 1)
     (data (i32.const 100) "${tag}")
+    (data (i32.const 200) ">>> ")
     (func (export "_start")
+      ${prompt ? `(i32.store (i32.const 0) (i32.const 200))
+        (i32.store (i32.const 4) (i32.const 4))
+        (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 8)))` : ''}
       (loop $next
         (i32.store (i32.const 0) (i32.const 102)) (i32.store (i32.const 4) (i32.const 64))
         (drop (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 8)))
@@ -115,4 +119,57 @@ test('the image digest reads the indexes, not the image, so an owner device chec
   assert.equal(osImageDigest({ exceptions: 'wasm-eh-v1' }), image, 'the same options give the same digest')
   assert.notEqual(osImageDigest({}), image, 'the exceptions profile is part of the image')
   assert.ok(elapsed < 1000, `the digest took ${elapsed} ms`)
+})
+
+test('template reuse requires the original protected boot and launch profile', { timeout: 120_000 }, async t => {
+  // A tiny waiting WASI guest for mutation coverage. The complete CPython
+  // equivalence test runs the committed interpreter in python-jobs.test.mjs.
+  const guest = async (cas, tag) => ({ python: { descriptor: await putJobProgram(cas, await echo(tag, true)),
+    argv: ['/pkg/python3/bin/python3.wasm'], env: { PYTHON_BASIC_REPL: '1', PYTHONUSERBASE: '/mnt/shared/.venv' } } })
+  const g = await openJobOs(t, cas => guest(cas, 'a:'))
+  const start = (pid, options = {}) => g.exec(['python'], pid, { useTemplate: true, ...options })
+  const cold = await start('cold')
+  assert.equal(cold.children.length, 1, JSON.stringify(cold).slice(0, 1000))
+  const [pid] = cold.children
+  assert.equal((await start('warm')).parentPid, pid)
+  assert.equal((await start('cwd', { cwd: '/mnt/other' })).parentPid, null, 'changed cwd must cold boot')
+  await g.send(pid, 'changed\r')
+  assert.equal((await start('dirty')).parentPid, null, 'dirty template must cold boot')
+  await g.writeFile('/changed.txt', 'new')
+  assert.equal((await start('changed')).parentPid, null, 'changed drive must cold boot')
+  await upgradeOs(g.app, { name: 'dev', packages: {}, jobs: await guest(g.app.cas, 'b:') })
+  assert.equal((await start('new-image')).parentPid, null, 'replacement job must cold boot')
+  assert.match((await g.send('new-image', 'line\r')).stdout, /b:line/u)
+  for (const derive of [{ policy: { mode: 'execute' } },
+    { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+    const replica = await g.open(derive)
+    try {
+      await replica.caughtUp()
+      for (const id of ['warm', pid, 'dirty', 'changed', 'new-image']) {
+        assert.deepEqual(await g.proc(id, replica), await g.proc(id), id)
+      }
+    } finally { await replica.close() }
+  }
+  await openGuestWrites(g.app)
+  await g.app.sync()
+  const other = await LogApplicationSession.open({ genesis: g.genesis, host: g.host, identity: createLogIdentity(),
+    store: new MemoryBytesStore(), syncIntervalMs: 0, derive: { policy: { mode: 'execute' } } })
+  t.after(() => other.close())
+  await other.caughtUp()
+  const launch = pid => execOnOs(other, { name: 'dev', argv: ['python'], pid, useTemplate: true, cwd: '/mnt',
+    tty: { cols: 80, rows: 24 }, permissions: { compute: 'anyone', deliver: 'anyone', fork: 'anyone', signal: 'owner' } })
+  const guestCold = await launch('guest-cold')
+  assert.equal(guestCold.parentPid, null)
+  const guestWarm = await launch('guest-warm')
+  assert.equal(guestWarm.parentPid, guestCold.children[0])
+  assert.equal(guestWarm.permissions.deliver, 'anyone')
+  const refused = await (await other.submit({ domain: 'os', updates: [{ topic: 'procs', command: 'deliver',
+    input: { command: 'deliver', arguments: { pid: guestWarm.parentPid, kind: 'stdin', data: 'n=1\r', step: true } } }] })).materialized()
+  assert.equal(refused.rejectionCode, 'proc:deliver_denied', 'guest must not be able to type into its template')
+  await g.app.sync()
+  const made = await (await g.app.submit({domain:'os', updates: ['/shared', '/shared/.venv'].map(path => ({
+    topic:'vfs', command:'mkdir', input:{command:'mkdir', arguments:{path}},
+  }))})).materialized()
+  assert.equal(made.outcome, 'accepted', made.rejectionCode)
+  assert.deepEqual((await start('user-site')).children, [], 'custom user sites must never seed a template')
 })

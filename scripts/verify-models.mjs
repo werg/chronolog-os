@@ -8,6 +8,16 @@ import { processWakeup, receiptProjection } from '../verification/tla/observatio
 // Every invariant must catch a specific damaged transition. Each pair of
 // fragments edits exactly one occurrence in an otherwise unchanged model.
 const models = {
+  GuardedInteraction: {
+    states: 34,
+    mutations: [
+      ['Atomic', "wrote' = exited'", "wrote' = FALSE"],
+      ['NoStale', 'IF conflict = "none"', 'IF TRUE'],
+      ['Independent', 'IF conflict = "none"', 'IF conflict = "none" /\\ ~unrelated'],
+      ['Causal', 'phase \\in {"local", "published"}', 'TRUE'],
+      ['Visible', 'phase = "published" /\\ seen', 'TRUE /\\ seen'],
+    ],
+  },
   NativeReentry: {
     states: 222,
     mutations: [

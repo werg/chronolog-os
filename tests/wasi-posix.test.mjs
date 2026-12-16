@@ -30,7 +30,7 @@ const ttyTest = artifact('tty-test.wasm')
 const cursesDemo = artifact('curses-demo.wasm')
 
 test('the programs import only the granted wasi_ext functions', () => {
-  const grant = ['pipe', 'dup2', 'posix_spawn', 'waitpid', 'proc_ids', 'sig_next', 'tty_get', 'tty_set'].map(f => 'wasi_ext.' + f)
+  const grant = ['pipe', 'dup2', 'posix_spawn', 'waitpid', 'proc_ids', 'fd_stat', 'path_stat', 'sig_next', 'tty_get', 'tty_set'].map(f => 'wasi_ext.' + f)
   for (const bytes of [posixTest, ttyTest, cursesDemo]) validateWasiAbi(bytes, grant)
   assert.throws(() => validateWasiAbi(ttyTest, grant.filter(name => name !== 'wasi_ext.tty_set')), /Forbidden host import: wasi_ext\.tty_set/u)
 })
@@ -50,6 +50,7 @@ async function batch() {
 }
 
 const expected = {
+  modes: '644 644 644 444 555\n',
   pipe: "fifo=1 nonblock=0 read 'round trip' then 0\n",
   dup2: 'pipe had 14 bytes: captured line\nF_DUPFD -> 10, dup3 same fd -> -1 errno=EINVAL\n',
   spawn: [

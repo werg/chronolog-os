@@ -565,6 +565,11 @@ const sites = [
     ['      if (!child_open(state, a->fd)) continue;\n', '      if (0) continue;\n', 'each descriptor is closed once'],
     [' || state[fd] == FD_CLOSED || is_preopen(fd)) continue;\n', ' || is_preopen(fd)) continue;\n', 'each descriptor is closed once: a close for one the child lacks'],
   ]],
+  ['tests/foreground-jobs.test.mjs', 'one guarded conversation saves and exits atomically, mismatched prompts and writes roll back', procTopic, [
+    ['fields[i] !== s', 'false', 'unexpected transition must be refused 0'],
+    ['fields.at(-1) !== expect.tail', 'false', 'unexpected transition must be refused 2'],
+    ['return sha256(JSON.stringify(entries))', "return 'unconditional'", 'concurrent destination changes abort the entire save'],
+  ]],
   ['tests/foreground-jobs.test.mjs', 'sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C discards a typed line', osTopic, [
     ['    packages: pkgRefs,\n', '    packages: {},\n', 'exec mounts the packages installed in the OS'],
   ]],
@@ -671,6 +676,11 @@ const sites = [
   ['tests/provenance.test.mjs', 'a file written by a command resolves to that command, its author and time, on every replica', 'packages/wasm-os/src/provenance.mjs', [
     ["    factId: typeof row.factId === 'string' ? row.factId : null,", "    factId: typeof row.opId === 'string' ? row.opId : null,",
       'Expected values to be strictly deep-equal'],
+  ]],
+  ['tests/os-upgrade.test.mjs', 'template reuse requires the original protected boot and launch profile', procTopic, [
+    ['!parent || templateDigest(parent) !== entry.digest', '!parent', 'dirty template must cold boot'],
+    ['drive: drive ?? null, limits:', 'drive: null, limits:', 'changed drive must cold boot'],
+    ["prollyGet(drive.treeRoot, '/shared/.venv') !== null", 'false', 'custom user sites must never seed a template'],
   ]],
   ['tests/os-upgrade.test.mjs', 'an OS bound with an old image is upgraded in place: old processes keep running, new spawns get the new jobs', 'packages/wasm-os/src/os.mjs', [
     ['derive: { ...tree.config?.derive, descriptors: [...granted, ...missing] } } })', 'derive: { ...tree.config?.derive, descriptors: missing } } })',
@@ -822,6 +832,24 @@ const sites = [
       "if (false) throw new Error('WIZER_WASM_HASH')",
       'WIZER_WASM_HASH'],
   ]],
+  ['tests/default-coding-tools.test.mjs', 'in-guest chronolog_pytest discovers tests, supports raises/parametrize/skip/fixtures, and fails on unmet raises', 'packages/wasm-os/src/chronolog_pytest.py', [
+    ["if exc_type is None:\n            raise AssertionError(f'DID NOT RAISE {self.expected}')",
+      "if False:\n            raise AssertionError()",
+      'DID NOT RAISE'],
+  ]],
+  ['tests/default-coding-tools.test.mjs', 'guest OS shell runs native WASI chronolog-tools (zip, unzip, make, npm), dd, node --test, node:crypto, node:http loopback, and serveOsPreview', 'packages/wasm-os/src/os.mjs', [
+    ["if (decoded.includes('\\0') || decoded.split('/').includes('..')) {",
+      "if (false) {",
+      'PREVIEW_TRAVERSAL_REJECTED'],
+  ]],
+  ['tests/agent-dx.test.mjs', 'checkpoints/rewind, parallel tryAll() hypothesis racing, stateful shell(), multi-agent leases, proposeBundle(), and dynamic serveOsPreview()', 'packages/wasm-os/src/sandbox.mjs', [
+    ["if (conflicts.length > 0 && !force) {",
+      "if (false) {",
+      'SANDBOX_LEASE_CONFLICT'],
+    ["async function rewind(label, { operationId } = {}) {\n    const cp = savedCheckpoints.get(label)\n    if (!cp) throw sandboxError('SANDBOX_CHECKPOINT_NOT_FOUND', `Unknown checkpoint: ${String(label)}`)",
+      "async function rewind(label, { operationId } = {}) {\n    const cp = savedCheckpoints.get(label)\n    if (!cp) return { label, restored: [], deleted: [] }",
+      'SANDBOX_CHECKPOINT_NOT_FOUND'],
+  ]],
 ]
 
 // Resolve the pinned SDK before the libffi test runs inside a copy without the flake.
@@ -836,5 +864,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 313,
+  expected: 323,
 })

@@ -16,7 +16,7 @@ export const RUNTIME_BY_TARGET = Object.freeze({ wasi: 'wasi-proc-v3', 'wasi-pos
 /** Executable format of a target's outputs. */
 export const formatOf = target => target === 'rv64' ? 'elf' : target === 'wasi' || target === 'wasi-posix' ? 'wasm' : null
 /** The wasi_ext imports libchronolog-posix may pull in (packages/wasi-posix/CONTRACT.md). */
-export const POSIX_IMPORTS = Object.freeze(['pipe', 'dup2', 'posix_spawn', 'waitpid', 'proc_ids', 'sig_next', 'tty_get', 'tty_set']
+export const POSIX_IMPORTS = Object.freeze(['pipe', 'dup2', 'posix_spawn', 'waitpid', 'proc_ids', 'fd_stat', 'path_stat', 'sig_next', 'tty_get', 'tty_set']
   .map(name => `wasi_ext.${name}`))
 export const LIMITS = Object.freeze({ binaryBytes: 16 * 1024 * 1024, packageBytes: 48 * 1024 * 1024, memoryBytes: 64 * 1024 * 1024 })
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
