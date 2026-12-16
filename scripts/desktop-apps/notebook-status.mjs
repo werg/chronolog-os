@@ -3,11 +3,12 @@
 
 export const size = bytes => bytes < 1024 ? bytes + ' bytes' : bytes < 1024 * 1024 ? (bytes / 1024).toFixed(0) + ' KB' : (bytes / 1024 / 1024).toFixed(1) + ' MB'
 
-// What a running cell reported: pip's downloads, cooperative quantum steps, or owner HTTP waits.
+// What a running cell reported: pip's downloads, cooperative quantum steps, kernel warm-up, or owner HTTP waits.
 export function progressText(progress) {
   if (!progress || typeof progress !== 'object') return ''
   // What this device is downloading for the cell (the Python image on a cold start), in bytes.
   if (typeof progress.download?.text === 'string') return progress.download.text
+  if (typeof progress.message === 'string' && progress.message) return progress.message
   if (progress.event === 'quantum') {
     const step = Number.isSafeInteger(progress.steps) ? progress.steps : null
     const max = Number.isSafeInteger(progress.maxQuanta) ? progress.maxQuanta : null

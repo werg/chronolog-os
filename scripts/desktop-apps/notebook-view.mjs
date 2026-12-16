@@ -368,8 +368,12 @@ function updateView(cell, view) {
   renderRun(cell, view.ran)
   renderCompare(cell, view.compare)
   const note = notes.get(cell.id)
-  view.note.textContent = note?.text ?? ''
   view.note.className = 'note' + (note?.kind ? ' ' + note.kind : '')
+  if (note?.kind === 'running' && note.text) {
+    view.note.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>' + escape(note.text) + '</span>'
+  } else {
+    view.note.textContent = note?.text ?? ''
+  }
 }
 
 function render() {
@@ -388,19 +392,43 @@ function render() {
   renderKernel()
 }
 
+function formatElapsed(startedAt) {
+  const secs = Math.max(0, Math.floor((Date.now() - startedAt) / 1000))
+  return secs > 0 ? ` (${secs}s)` : ''
+}
+
 function renderKernel() {
   const kernel = doc.kernel
   const line = $('#kernel')
   const activity = peerActivityText(peerStatus, doc.cells)
   const viewerNames = peers.map(p => p?.label).filter(Boolean)
   const viewerText = viewerNames.length ? ' · with ' + viewerNames.slice(0, 3).join(', ') + (viewerNames.length > 3 ? ` +${viewerNames.length - 3}` : '') : ''
-  if (!kernel) line.textContent = 'Kernel: none yet. The first run starts one in this window.' + (activity ? ' · ' + activity : '') + viewerText
-  else {
+  const isBusy = Boolean(running || continuing)
+  line.classList.toggle('running', isBusy)
+  let text = ''
+  if (running) {
+    const num = position(running.id) + 1
+    const elapsed = formatElapsed(running.startedAt)
+    const detail = running.progressMsg ? ' · ' + running.progressMsg : ''
+    if (!kernel) {
+      text = 'Kernel: starting Python…' + detail + elapsed + viewerText
+    } else {
+      const what = [kernel.implementation === 'ipython' ? 'IPython' : 'Python', kernel.python].filter(Boolean).join(' ')
+      text = 'Kernel: ' + what + ' · running cell ' + (num > 0 ? num : '') + '…' + detail + elapsed + viewerText
+    }
+  } else if (!kernel) {
+    text = 'Kernel: none yet. The first run starts one in this window.' + (activity ? ' · ' + activity : '') + viewerText
+  } else {
     const what = [kernel.implementation === 'ipython' ? 'IPython' : 'Python', kernel.python].filter(Boolean).join(' ')
-    line.textContent = 'Kernel: ' + what + ' · process ' + kernel.pid + ' · state ' + kernel.step +
+    text = 'Kernel: ' + what + ' · process ' + kernel.pid + ' · state ' + kernel.step +
       (kernel.forkedFrom ? ' · forked from ' + kernel.forkedFrom.pid + ' at state ' + kernel.forkedFrom.step : '') +
       (rewound ? ' · this is an earlier point: the next run restores its kernel' : '') +
       (activity ? ' · ' + activity : '') + viewerText
+  }
+  if (isBusy) {
+    line.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>' + escape(text) + '</span>'
+  } else {
+    line.textContent = text
   }
   $('[data-act="interrupt"]').disabled = !running
 }
@@ -531,11 +559,19 @@ async function refreshKernelStatus() {
 
 async function execute(id, intent, { maxQuanta = 1 } = {}) {
   const stop = new AbortController()
-  running = { id, stop }
+  const baseStage = doc.kernel ? 'Running cell…' : 'Starting Python kernel…'
+  running = { id, stop, startedAt: Date.now(), stage: baseStage, progressMsg: '' }
   peerStatus = null
-  note(id, '')
+  const paintRunning = () => {
+    if (!running || running.id !== id) return
+    const msg = running.progressMsg || running.stage
+    note(id, msg + formatElapsed(running.startedAt), 'running')
+    renderKernel()
+  }
+  note(id, baseStage, 'running')
   banner('')
   render()
+  const elapsedTimer = setInterval(paintRunning, 1000)
   let ok = false
   try {
     if (!connection) throw Object.assign(Error('This notebook is not open in a Desktop window, so it has no kernel.'), { code: 'kernel:none' })
@@ -545,7 +581,11 @@ async function execute(id, intent, { maxQuanta = 1 } = {}) {
       {
         signal: stop.signal,
         onProgress: progress => {
-          note(id, progressText(progress))
+          const text = progressText(progress)
+          if (running && running.id === id) {
+            if (text) running.progressMsg = text
+            paintRunning()
+          }
           if (Array.isArray(progress?.streams) && progress.streams.length > 0) {
             applyLiveStreams(id, progress.streams)
           }
@@ -568,6 +608,7 @@ async function execute(id, intent, { maxQuanta = 1 } = {}) {
     else if (decision === 'spawn') note(id, 'Started a kernel for this notebook.')
     else if (decision === 'fork') note(id, intent === 'restore' ? 'Restored the kernel to this point.' : 'Forked the kernel for this notebook.')
     else if (requeued) note(id, 'Ran on the current kernel, after the runs accepted before it.')
+    else note(id, '')
     ok = reply.status === 'ok'
   } catch (error) {
     if (error.code === 'kernel:stale') {
@@ -586,6 +627,7 @@ async function execute(id, intent, { maxQuanta = 1 } = {}) {
       banner(error.message + ' The notebook stays editable and shareable.')
     } else note(id, error.message, error.code === 'kernel:interrupted' ? 'warn' : 'error')
   } finally {
+    clearInterval(elapsedTimer)
     liveStreams.delete(id)
     running = null
     render()
