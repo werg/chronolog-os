@@ -106,7 +106,7 @@ rejects changes to an existing version or revoked package.
 versions of `wasm-os`, `wasm-os-apps`, `wasm-os-tools` and `wasm-os-nixpkgs`
 on main. For a build without publication, turn off the manual workflow's
 `publish` input. To publish an existing version for the first time, run
-the workflow from approved main with `publish` enabled.
+the workflow from protected GitHub main with `publish` enabled.
 
 ### Configure hosted releases
 
@@ -115,14 +115,14 @@ Save the team's public `RELEASE_CHANNELS` value in the main-only `release`
 environment. The workflow presents a GitHub job identity to stage the catalog
 and confirm the exact set after registry and archive verification.
 Review the pinned verifier commit in both package workflows together.
+
 ### Publish a package set
 
-Approve the exact source commit on the OS log's protected main before
-publication. CI packs all four archives once. Its signed `os.json` catalog
-lists the source commit and each package's name, version and SHA-512
-integrity. The set ID hashes the ordered package records. On staging,
-the OS executor signs the catalog digest and the release URL. The jobs
-publishing archives receive no release signing key.
+CI packs all four archives once. The `os.json` catalog lists the GitHub
+commit and each package's name, version and SHA-512 integrity. The set ID
+hashes the ordered package records. Tendriller verifies the protected main
+commit and successful build, then signs the catalog digest and release URL
+in the OS staging view. The archive jobs receive no release signing key.
 
 - Configure npm trusted publishing for the three smaller packages. CI
   checks their individual integrity values and installs their exact versions
@@ -130,7 +130,7 @@ publishing archives receive no release signing key.
 - GitHub Releases carries the catalog and all four archives under
   `os-set-<set ID>`, including the large nixpkgs image package. CI downloads
   and compares the published bytes. After both distribution checks pass,
-  CI promotes the same catalog on the independent OS log. Retry an
+  Tendriller promotes the same catalog on the OS log. Retry an
   interruption from the original run with unchanged inputs.
 - Tendriller reads production approval for its pinned set on both host
   environments. A newer set retains previous approvals. To adopt a new
