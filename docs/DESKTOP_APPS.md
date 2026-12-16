@@ -68,6 +68,12 @@ In **Files**, **Where from?** names the command or save that made the selected f
 
 **What my browser did**, in the status bar, shows what this browser downloaded, how many programs it started, and how many steps it ran itself, trusted, checked or took from a proof, the fuel it spent running them, and the same for each open window, for example "You downloaded 1.2 MB; you trusted 14 signed steps and checked 1". It reads the counters only while it is open.
 
+### Welcome and the shared desktop
+
+Opening the page for the first time shows **Welcome** even when other people are working. You can browse the introduction while the taskbar updates. Choose **Enter desktop**, open an app or select a window to join in. Closing Welcome affects only your view. Your browser remembers the choice for this Desktop. To reopen the guide, click the Chronolog OS logo or press **Alt+Shift+G**.
+
+A direct link to a window, file, scene or app goes straight to its destination. Share a link ending in `#/overview` when you want everyone to see the introduction, including returning visitors.
+
 ### Invite and links
 
 A shared window's **Invite** button copies a link to that window and shows it as a QR code to scan with a phone. Whoever opens the link lands in the window. The dialog says who can use it: on a page that lets anyone write, no account is needed; on a page for signed-in writers, others can watch until they sign in.
@@ -313,7 +319,11 @@ Sign in on the live demo and try `@cloud Write a Python file that draws a triang
 
 ### Pi Agent
 
-**Pi Agent** runs in a terminal window. It uses WebGPU inference after downloading model assets, or an Ollama or other OpenAI-compatible endpoint you configure.
+**Pi Agent** runs in a terminal window. In Desktop builds with CPU support, the model menu offers **LFM3-1.7B (CPU)**. Pi selects it automatically if WebGPU is missing or the browser cannot provide an adapter with half-precision support. You can also select CPU manually if GPU loading fails.
+
+Choose **Load Model** to warm up before typing, or send a prompt to start loading. The first download is about 1.1 GB per backend. CPU uses Liquid AI’s Q4_K_M GGUF through llama.cpp in a WebAssembly worker. WebGPU uses the q4f16 ONNX model. Switching backends can require a second download. CPU inference can take a while, especially when Pi sends tool definitions and conversation history.
+
+Local inference stays in your browser. In a shared window, the conversation and tool activity are still shared. Pi uses Ollama or another OpenAI-compatible endpoint only when you select that provider.
 
 ### Installed Wasm packages
 

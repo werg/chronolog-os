@@ -12,6 +12,8 @@
 <p align="center">
   <a href="docs/DESKTOP_APPS.md"><strong>Use the Desktop</strong></a>
   &nbsp;&bull;&nbsp;
+  <a href="docs/TERMINAL.md"><strong>Open a terminal</strong></a>
+  &nbsp;&bull;&nbsp;
   <a href="docs/AGENTIC_SANDBOX_GUIDE.md"><strong>Configure a sandbox</strong></a>
   &nbsp;&bull;&nbsp;
   <a href="docs/GUIDE.md"><strong>Guide &rarr;</strong></a>
