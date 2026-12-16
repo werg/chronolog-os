@@ -645,27 +645,76 @@ const PREVIEW_MIME = Object.freeze({
  * Start a live localhost HTTP preview server backed directly by the guest OS `/mnt` VFS.
  * Every file edit inside the sandbox is immediately served over `http://127.0.0.1:<port>/`
  * with zero host-side file copying.
+ *
+ * Pass `handler: { path: '/mnt/app/api.mjs', runtime: 'node' | 'python3', apiPrefix: '/api' }`
+ * to also execute dynamic API routes deterministically inside the guest WASI runtime (zero TCP
+ * sockets required inside WASI).
  */
 export async function serveOsPreview(app, {
+  name = 'dev',
   drive = 'vfs',
   dir = '/mnt',
   host = '127.0.0.1',
   port = 0,
+  handler = null,
 } = {}) {
   const { createServer } = await import('node:http')
   const { readDriveFile } = await import('./drive-read.mjs')
   const baseDir = String(dir).replace(/^\/mnt\/?/u, '/').replace(/\/+$/u, '') || '/'
+  const apiPrefix = handler?.apiPrefix ?? '/api'
+  const readReqBody = req => new Promise((resolveBody, rejectBody) => {
+    const chunks = []
+    let total = 0
+    req.on('data', chunk => {
+      total += chunk.length
+      if (total > 2 * 1024 * 1024) { rejectBody(new Error('PREVIEW_BODY_TOO_LARGE')); req.destroy(); return }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', rejectBody)
+  })
+  const invokeDynamicHandler = async (req, res, rawUrl) => {
+    const body = await readReqBody(req)
+    const payload = JSON.stringify({ method: req.method || 'GET', url: rawUrl, headers: req.headers || {}, body })
+    const runtime = handler.runtime === 'python3' ? 'python3' : 'node'
+    const entry = String(handler.path)
+    const argv = runtime === 'python3'
+      ? ['python3', '-c', `import importlib.util, json, os, sys; s = importlib.util.spec_from_file_location('_h', sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); req = json.loads(os.environ['cl_preview_req']); print(json.dumps(m.handle(req)))`, entry]
+      : ['node', '-e', `import(${JSON.stringify(entry)}).then(async m => { const fn = m.default || m.handle || m.fetch; const req = JSON.parse(process.env.cl_preview_req); const out = await fn(req); console.log(JSON.stringify(out)); })`]
+    const run = await runOnOs(app, { name, drive, argv, env: { cl_preview_req: payload }, ephemeral: 'always' })
+    if (run.result?.exitCode !== 0) {
+      res.writeHead(500, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify({ error: 'PREVIEW_HANDLER_FAILED', stderr: run.result?.stderr ?? run.code ?? '' }))
+      return
+    }
+    const line = (run.result.stdout || '').trim().split('\n').at(-1) || '{}'
+    const reply = JSON.parse(line)
+    const status = Number.isInteger(reply.status) ? reply.status : 200
+    const hdrs = { 'content-type': 'application/json', 'cache-control': 'no-store', ...(reply.headers ?? {}) }
+    const outBody = typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body ?? '')
+    res.writeHead(status, hdrs)
+    res.end(outBody)
+  }
   const server = createServer(async (req, res) => {
     try {
-      const rawUrl = (req.url || '/').split('?', 1)[0]
+      const fullUrl = req.url || '/'
+      const rawUrl = fullUrl.split('?', 1)[0]
       const decoded = decodeURIComponent(rawUrl)
       if (decoded.includes('\0') || decoded.split('/').includes('..')) {
         res.writeHead(400, { 'content-type': 'text/plain' }); res.end('Bad Request'); return
+      }
+      if (handler?.path && (decoded === apiPrefix || decoded.startsWith(apiPrefix + '/'))) {
+        await invokeDynamicHandler(req, res, fullUrl)
+        return
       }
       const rel = decoded === '/' ? '/index.html' : (decoded.endsWith('/') ? decoded + 'index.html' : decoded)
       const vfsPath = (baseDir === '/' ? '' : baseDir) + rel
       const bytes = await readDriveFile(app, (topic, q) => app.query(topic, q), drive, vfsPath)
       if (!bytes) {
+        if (handler?.path && handler.fallback === true) {
+          await invokeDynamicHandler(req, res, fullUrl)
+          return
+        }
         res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not Found'); return
       }
       const ext = vfsPath.slice(vfsPath.lastIndexOf('.')).toLowerCase()

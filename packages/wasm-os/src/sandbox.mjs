@@ -19,7 +19,7 @@
 import { bytesToBase64 } from './base64.mjs'
 import { readDriveFile } from './drive-read.mjs'
 import { forkComputer, snapshotVfsEntries } from './fork.mjs'
-import { explainFailure, explainMissingCommand } from './friendly-errors.mjs'
+import { explainFailure, explainMissingCommand, HTTP_EGRESS_PRESETS, suggestRecovery } from './friendly-errors.mjs'
 import { createKernelCoprocessor, createKernelSession, isCleanKernelTemplate, KERNEL_ARGS, KERNEL_BUDGET, kernelBasis, kernelLiveStatus, kernelOutputs, procTreeKernelTransport } from './notebook-kernel.mjs'
 import { osTopic, runOnOs } from './os-browser.mjs'
 import { createProcessTemplatePool, DEFAULT_TEMPLATE_PROGRAMS, procTreeTemplateTransport, templatePidFor } from './proc-templates.mjs'
@@ -248,6 +248,100 @@ function vfsCommand(drive, command, args) {
  * Set `rootApp` to the parent `app` when wrapping a `branch`, so by-reference drive reads resolve
  * blobs through `rootApp.content`.
  */
+/**
+ * Find the closest fuzzy line window in `sourceText` when an exact `oldText` edit fails.
+ * Uses whitespace-normalized line & token overlap so agents recover in 1 turn.
+ */
+export function findClosestMatch(sourceText, oldText) {
+  const srcLines = String(sourceText ?? '').split('\n')
+  const wantLines = String(oldText ?? '').split('\n').map(l => l.trim()).filter(Boolean)
+  if (srcLines.length === 0 || wantLines.length === 0) return null
+  const tokenize = s => new Set(s.toLowerCase().split(/[^a-z0-9_]+/u).filter(Boolean))
+  const wantTokens = tokenize(wantLines.join(' '))
+  const win = Math.max(1, Math.min(srcLines.length, wantLines.length))
+  let best = null
+  for (let start = 0; start <= srcLines.length - win; start++) {
+    const slice = srcLines.slice(start, start + win)
+    const sliceNorm = slice.map(l => l.trim())
+    let exactHits = 0
+    for (const wl of wantLines) if (sliceNorm.includes(wl)) exactHits++
+    const tok = tokenize(sliceNorm.join(' '))
+    let overlap = 0
+    for (const t of wantTokens) if (tok.has(t)) overlap++
+    const tokScore = wantTokens.size > 0 ? overlap / wantTokens.size : 0
+    const lineScore = exactHits / wantLines.length
+    const score = 0.6 * lineScore + 0.4 * tokScore
+    if (!best || score > best.score) {
+      best = { startLine: start + 1, endLine: start + win, score: Number(score.toFixed(3)), snippet: slice.join('\n') }
+    }
+  }
+  return best && best.score >= 0.25 ? best : null
+}
+
+/**
+ * Truncate noisy stdout/stderr to head + tail lines, preserving stack traces and pointing
+ * agents to a spillover log path when full output was persisted.
+ */
+export function truncateOutput(text, { maxLines = 120, headLines = 40, tailLines = 80, logPath = null } = {}) {
+  const raw = String(text ?? '')
+  const lines = raw.split('\n')
+  if (!Number.isInteger(maxLines) || maxLines <= 0 || lines.length <= maxLines) {
+    return { text: raw, truncated: false, totalLines: lines.length, omittedLines: 0, logPath: null }
+  }
+  const head = Math.max(1, Math.min(headLines, maxLines - 1))
+  const tail = Math.max(1, Math.min(tailLines, maxLines - head))
+  const omitted = lines.length - head - tail
+  if (omitted <= 0) return { text: raw, truncated: false, totalLines: lines.length, omittedLines: 0, logPath: null }
+  const note = logPath
+    ? `... (${omitted} lines omitted; full log saved at ${logPath} — inspect with rg or sed -n) ...`
+    : `... (${omitted} lines omitted) ...`
+  return {
+    text: [...lines.slice(0, head), note, ...lines.slice(lines.length - tail)].join('\n'),
+    truncated: true,
+    totalLines: lines.length,
+    omittedLines: omitted,
+    logPath,
+  }
+}
+
+/** Parse structured compiler/linter diagnostics and failed test names from tool stdout/stderr. */
+export function parseDiagnostics(output) {
+  const text = String(output ?? '')
+  const diagnostics = []
+  const failedTests = []
+  const seenDiag = new Set()
+  for (const line of text.split('\n')) {
+    const t = line.trim()
+    if (!t) continue
+    let m
+    if ((m = /^not ok\s*-\s*([^:]+)(?::\s*(.*))?$/u.exec(t))) {
+      failedTests.push({ name: m[1].trim(), message: (m[2] ?? '').trim(), runner: 'node:test' })
+    } else if ((m = /^FAILED\s+([^\s]+)(?:\s*-\s*(.*))?$/u.exec(t))) {
+      failedTests.push({ name: m[1].trim(), message: (m[2] ?? '').trim(), runner: 'pytest' })
+    } else if ((m = /^([^\s:][^:]*\.[a-zA-Z0-9]+):(\d+)(?::(\d+))?:\s*(error|warning|note)?\s*:?\s*(.+)$/u.exec(t))) {
+      const key = `${m[1]}:${m[2]}:${m[5]}`
+      if (!seenDiag.has(key)) {
+        seenDiag.add(key)
+        diagnostics.push({ file: m[1], line: Number(m[2]), col: m[3] ? Number(m[3]) : null, severity: m[4] ?? 'error', message: m[5].trim() })
+      }
+    } else if ((m = /^File "([^"]+)", line (\d+)(?:, in (.+))?$/u.exec(t))) {
+      const key = `${m[1]}:${m[2]}`
+      if (!seenDiag.has(key)) {
+        seenDiag.add(key)
+        diagnostics.push({ file: m[1], line: Number(m[2]), col: null, severity: 'error', message: m[3] ? `in ${m[3]}` : 'traceback' })
+      }
+    }
+  }
+  return { failedTests, diagnostics }
+}
+
+const EXT_TO_LANG = Object.freeze({
+  '.js': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript', '.jsx': 'javascript',
+  '.ts': 'typescript', '.mts': 'typescript', '.tsx': 'typescript',
+  '.py': 'python', '.c': 'c', '.h': 'c', '.cc': 'cpp', '.cpp': 'cpp', '.hpp': 'cpp',
+  '.rs': 'rust', '.go': 'go', '.sh': 'shell', '.sql': 'sql', '.wat': 'wasm', '.lua': 'lua',
+})
+
 function buildSandbox(target, {
   rootApp = target,
   name = 'dev',
@@ -273,48 +367,95 @@ function buildSandbox(target, {
     return cachedCommands
   }
 
-  /** Execute a command (`cmd` string or `argv` array) with automatic failure diagnostics and stable `operationId`. */
+  /** Execute a command (`cmd` string or `argv` array) with telemetry, optional output spillover, repro handle, and recovery hints. */
   async function exec(cmdOrArgv, opts = {}) {
     const isArgv = Array.isArray(cmdOrArgv)
     const operationId = opts.operationId ?? `sandbox.exec.${globalThis.crypto.randomUUID()}`
+    const { maxOutputLines = 0, spillover = true, ...runOpts } = opts
+    const effectiveCwd = runOpts.cwd ?? cwd
+    const t0 = Date.now()
     const run = await runOnOs(target, {
       name,
       domain,
       drive,
-      cwd: opts.cwd ?? cwd,
-      ...(accountName !== null && opts.accountName === undefined ? { accountName } : {}),
-      ...opts,
+      cwd: effectiveCwd,
+      ...(accountName !== null && runOpts.accountName === undefined ? { accountName } : {}),
+      ...runOpts,
       ...(isArgv ? { argv: cmdOrArgv } : { cmd: String(cmdOrArgv) }),
       operationId,
     })
+    const durationMs = Date.now() - t0
     const result = run.result
     const ok = result !== null && result.exitCode === 0
-    const stderr = result?.stderr ?? ''
-    const stdout = result?.stdout ?? ''
+    const rawStderr = result?.stderr ?? ''
+    const rawStdout = result?.stdout ?? ''
     let failure = null
     let missingCommand = null
+    let recovery = null
     if (!ok) {
-      failure = explainFailure(run.code ?? result, { status: result?.exitCode, stderr })
-      if (stderr) {
+      failure = explainFailure(run.code ?? result, { status: result?.exitCode, stderr: rawStderr })
+      if (rawStderr) {
         const commands = await knownCommands().catch(() => [])
-        missingCommand = explainMissingCommand(stderr, { commands })
+        missingCommand = explainMissingCommand(rawStderr, { commands })
       }
+      recovery = suggestRecovery(failure, { stderr: rawStderr, code: run.code, missingCommand })
+    }
+    let stdout = rawStdout
+    let stderr = rawStderr
+    let logPath = null
+    let truncated = false
+    if (Number.isInteger(maxOutputLines) && maxOutputLines > 0) {
+      const needOut = rawStdout.split('\n').length > maxOutputLines
+      const needErr = rawStderr.split('\n').length > maxOutputLines
+      if (needOut || needErr) {
+        truncated = true
+        if (spillover && runOpts.ephemeral !== 'always') {
+          const safeId = String(run.operationId ?? operationId).replace(/[^A-Za-z0-9._-]/gu, '_')
+          const candidatePath = `/shared/.runs/${safeId}.log`
+          const combined = (rawStdout ? `=== STDOUT ===\n${rawStdout}\n` : '') + (rawStderr ? `=== STDERR ===\n${rawStderr}\n` : '')
+          const saved = await fsApi.write(candidatePath, combined, { mkdirp: true }).catch(() => null)
+          if (saved) logPath = toGuestPath(candidatePath)
+        }
+        if (needOut) stdout = truncateOutput(rawStdout, { maxLines: maxOutputLines, logPath }).text
+        if (needErr) stderr = truncateOutput(rawStderr, { maxLines: maxOutputLines, logPath }).text
+      }
+    }
+    const usage = result?.usage ?? null
+    const telemetry = {
+      durationMs,
+      fuelUsed: usage?.fuel ?? usage?.fuelUsed ?? null,
+      fuelLimit: runOpts.maxFuel ?? usage?.fuelLimit ?? null,
+      ephemeral: run.ephemeral === true,
+      modified: run.modified === true,
+      bytesWritten: Array.isArray(result?.wrote) ? result.wrote.reduce((n, w) => n + (w?.bytes ?? 0), 0) : 0,
+    }
+    const repro = ok ? null : {
+      operationId: run.operationId ?? operationId,
+      cmd: isArgv ? cmdOrArgv : String(cmdOrArgv),
+      cwd: result?.cwd ?? effectiveCwd,
+      exitCode: result?.exitCode ?? null,
+      code: run.code ?? null,
     }
     return {
       ok,
       exitCode: result?.exitCode ?? null,
       stdout,
       stderr,
-      cwd: result?.cwd ?? (opts.cwd ?? cwd),
+      cwd: result?.cwd ?? effectiveCwd,
       reads: result?.reads ?? null,
       wrote: result?.wrote ?? null,
-      usage: result?.usage ?? null,
+      usage,
+      telemetry,
+      truncated,
+      logPath,
       ephemeral: run.ephemeral === true,
       modified: run.modified === true,
       operationId: run.operationId ?? operationId,
       code: run.code ?? null,
       failure,
       missingCommand,
+      recovery,
+      repro,
     }
   }
 
@@ -392,7 +533,16 @@ function buildSandbox(target, {
       const bytes = await readDriveFile(rootApp, queryFn, drive, p, { expect: st })
       const before = TEXT_DECODER.decode(bytes)
       const first = before.indexOf(oldText)
-      if (first < 0) throw sandboxError('SANDBOX_EDIT_NOT_FOUND', `Target text not found in ${p}`)
+      if (first < 0) {
+        const closestMatch = findClosestMatch(before, oldText)
+        const hint = closestMatch
+          ? ` (closest match at lines ${closestMatch.startLine}-${closestMatch.endLine}, score ${closestMatch.score}:\n${closestMatch.snippet}\n)`
+          : ''
+        throw sandboxError('SANDBOX_EDIT_NOT_FOUND', `Target text not found in ${p}${hint}`, {
+          closestMatch,
+          recovery: suggestRecovery(null, { code: 'SANDBOX_EDIT_NOT_FOUND' }),
+        })
+      }
       let count = 0
       let after
       if (replaceAll) {
@@ -563,7 +713,53 @@ function buildSandbox(target, {
     return state !== null && state !== undefined
   }
 
-  async function inspect() {
+  async function buildRepoMap({ maxFiles = 60 } = {}) {
+    const entries = await fsApi.tree('/').catch(() => [])
+    const files = entries.filter(e => e.kind === 'file' && !e.path.startsWith('/.git/') && !e.path.includes('/.git/') && !e.path.includes('/node_modules/') && !e.path.startsWith('/shared/.'))
+    const languages = {}
+    const testFiles = []
+    for (const f of files) {
+      const base = f.path.split('/').pop() ?? ''
+      const dot = base.lastIndexOf('.')
+      const ext = dot > 0 ? base.slice(dot).toLowerCase() : ''
+      if (EXT_TO_LANG[ext]) languages[EXT_TO_LANG[ext]] = (languages[EXT_TO_LANG[ext]] ?? 0) + 1
+      if (/(?:^|\.)test\.[cm]?[jt]sx?$|_test\.[cm]?[jt]sx?$|^test_.*\.py$|_test\.py$/u.test(base)) {
+        testFiles.push(f.path)
+      }
+    }
+    let scripts = {}
+    const pkgText = await fsApi.read('/package.json').catch(() => null)
+    if (pkgText) {
+      try { const parsed = JSON.parse(pkgText); if (parsed?.scripts && typeof parsed.scripts === 'object') scripts = parsed.scripts } catch {}
+    }
+    const makeTargets = []
+    const makeText = await fsApi.read('/Makefile').catch(() => null)
+    if (makeText) {
+      for (const line of makeText.split('\n')) {
+        const m = /^([A-Za-z0-9_.-]+)\s*:/u.exec(line)
+        if (m && !m[1].startsWith('.')) makeTargets.push(m[1])
+      }
+    }
+    let gitInfo = { hasRepo: false, branch: null }
+    const gitMetaText = await fsApi.read('/.git/chronolog.json').catch(() => null)
+    if (gitMetaText) {
+      try {
+        const gm = JSON.parse(gitMetaText)
+        gitInfo = { hasRepo: true, branch: String(gm.headRef ?? 'refs/heads/main').replace(/^refs\/heads\//u, '') }
+      } catch { gitInfo = { hasRepo: true, branch: null } }
+    }
+    return {
+      fileCount: files.length,
+      languages,
+      scripts,
+      makeTargets,
+      testFiles: testFiles.slice(0, 30),
+      topFiles: files.slice(0, maxFiles).map(f => ({ path: f.path, size: f.size ?? null })),
+      git: gitInfo,
+    }
+  }
+
+  async function inspect({ repoMap = true, maxFiles = 60 } = {}) {
     const [desc, envState, jobs, image] = await Promise.all([
       target.query(topic, { query: 'describe' }).catch(() => null),
       target.query(topic, { query: 'environment' }).catch(() => null),
@@ -578,7 +774,10 @@ function buildSandbox(target, {
     const builtins = [...(desc?.builtins ?? [])].sort()
     cachedCommands = [...new Set([...builtins, ...installed.map(p => p.name)])].sort()
     const commandSet = new Set(cachedCommands)
-    const [hasDb, hasSource, hasProcs] = await Promise.all([topicBound(dbTopic), topicBound(sourceTopic), topicBound(procTopic)])
+    const [hasDb, hasSource, hasProcs, map] = await Promise.all([
+      topicBound(dbTopic), topicBound(sourceTopic), topicBound(procTopic),
+      repoMap ? buildRepoMap({ maxFiles }) : Promise.resolve(null),
+    ])
     return {
       format: 'chronolog-sandbox-info/v1',
       osName: name,
@@ -601,6 +800,7 @@ function buildSandbox(target, {
       builtins,
       packages: installed,
       jobs: Array.isArray(jobs) ? jobs : [],
+      ...(map ? { repoMap: map } : {}),
     }
   }
 
@@ -728,6 +928,282 @@ function buildSandbox(target, {
   }
 
   /**
+   * Auto-detect project verifiers (npm test, node --test, pytest, make test) or run caller-provided
+   * `checks`, returning structured pass/fail status, failed test names, and file:line diagnostics.
+   */
+  async function verify({ cwd: dir = cwd, checks = null } = {}) {
+    let plan = Array.isArray(checks) && checks.length > 0 ? checks : null
+    if (!plan) {
+      plan = []
+      const map = await buildRepoMap()
+      if (map.scripts?.test) plan.push({ name: 'npm-test', cmd: 'npm test' })
+      else if (map.testFiles.some(f => /\.[cm]?js$/u.test(f))) plan.push({ name: 'node-test', cmd: 'node --test' })
+      if (map.testFiles.some(f => f.endsWith('.py'))) plan.push({ name: 'pytest', cmd: 'pytest' })
+      if (map.makeTargets.includes('test')) plan.push({ name: 'make-test', cmd: 'make test' })
+    }
+    const results = []
+    for (const item of plan) {
+      const cmd = typeof item === 'string' ? item : item.cmd
+      const label = typeof item === 'string' ? item : (item.name ?? item.cmd)
+      const r = await exec(cmd, { cwd: dir, ephemeral: 'always' })
+      const parsed = parseDiagnostics(`${r.stdout}\n${r.stderr}`)
+      results.push({
+        name: label,
+        cmd,
+        ok: r.ok,
+        exitCode: r.exitCode,
+        durationMs: r.telemetry.durationMs,
+        failedTests: parsed.failedTests,
+        diagnostics: parsed.diagnostics,
+        stdout: r.stdout,
+        stderr: r.stderr,
+        recovery: r.recovery,
+      })
+    }
+    return { ok: results.length > 0 && results.every(r => r.ok), checks: results }
+  }
+
+  // Named O(1) VFS checkpoints & atomic rollback (never pollutes Git history)
+  const savedCheckpoints = new Map()
+  async function checkpoint(label = `cp-${savedCheckpoints.size + 1}`) {
+    if (typeof label !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/u.test(label)) {
+      throw sandboxError('SANDBOX_CHECKPOINT_INVALID', `Invalid checkpoint label: ${String(label)}`)
+    }
+    const entries = await snapshotVfsEntries(target, drive)
+    const files = new Map()
+    for (const [p, info] of entries) {
+      if (info.kind !== 'file' || p.startsWith('/shared/.')) continue
+      const bytes = await fsApi.readBytes(p)
+      if (bytes !== null) files.set(p, { bytes, size: bytes.byteLength, version: info.version })
+    }
+    const record = { label, createdAt: Date.now(), files }
+    savedCheckpoints.set(label, record)
+    return { label, files: files.size, createdAt: record.createdAt }
+  }
+
+  function checkpoints() {
+    return [...savedCheckpoints.values()].map(c => ({ label: c.label, files: c.files.size, createdAt: c.createdAt }))
+  }
+
+  async function diffSince(label) {
+    const cp = savedCheckpoints.get(label)
+    if (!cp) throw sandboxError('SANDBOX_CHECKPOINT_NOT_FOUND', `Unknown checkpoint: ${String(label)}`)
+    const entries = await snapshotVfsEntries(target, drive)
+    const liveFiles = new Map()
+    for (const [p, info] of entries) {
+      if (info.kind === 'file' && !p.startsWith('/shared/.')) liveFiles.set(p, info)
+    }
+    const added = []
+    const modified = []
+    const deleted = []
+    for (const [p, info] of liveFiles) {
+      const prev = cp.files.get(p)
+      if (!prev) { added.push(p); continue }
+      if (prev.version !== info.version || prev.size !== info.size) {
+        const nowBytes = await fsApi.readBytes(p)
+        if (!nowBytes || nowBytes.byteLength !== prev.bytes.byteLength || nowBytes.some((b, i) => b !== prev.bytes[i])) {
+          modified.push(p)
+        }
+      }
+    }
+    for (const p of cp.files.keys()) if (!liveFiles.has(p)) deleted.push(p)
+    return { label, added: added.sort(), modified: modified.sort(), deleted: deleted.sort() }
+  }
+
+  async function rewind(label, { operationId } = {}) {
+    const cp = savedCheckpoints.get(label)
+    if (!cp) throw sandboxError('SANDBOX_CHECKPOINT_NOT_FOUND', `Unknown checkpoint: ${String(label)}`)
+    const delta = await diffSince(label)
+    const updates = []
+    const ensuredDirs = new Set()
+    for (const p of [...delta.modified, ...delta.deleted]) {
+      const prev = cp.files.get(p)
+      const parent = parentDir(p)
+      if (parent !== '/' && !ensuredDirs.has(parent)) {
+        ensuredDirs.add(parent)
+        if (!(await fsApi.stat(parent))) updates.push(vfsCommand(drive, 'mkdir', { path: parent, parents: true }))
+      }
+      updates.push(vfsCommand(drive, 'writeFile', { path: p, base64: bytesToBase64(prev.bytes) }))
+    }
+    for (const p of delta.added) {
+      updates.push(vfsCommand(drive, 'delete', { path: p, recursive: false }))
+    }
+    if (updates.length === 0) return { label, restored: [], deleted: [], operationId: null }
+    const res = await submitVfs(target, { domain, operationId, updates })
+    return { label, restored: [...delta.modified, ...delta.deleted].sort(), deleted: delta.added, ...res }
+  }
+
+  /**
+   * Parallel hypothesis racing: evaluate multiple candidate patches/commands/functions concurrently
+   * in isolated O(1) forks, compare diffs + outcomes, and optionally publish the first passing winner.
+   */
+  async function tryAll(candidates, { publishWinner = false } = {}) {
+    if (!Array.isArray(candidates) || candidates.length === 0) {
+      throw sandboxError('SANDBOX_INVALID_CANDIDATES', 'tryAll requires a non-empty candidates array')
+    }
+    const runs = await Promise.all(candidates.map(async (cand, idx) => {
+      const cname = cand.name ?? `candidate-${idx + 1}`
+      const child = await fork()
+      try {
+        let result
+        if (typeof cand.fn === 'function') {
+          result = await cand.fn(child)
+        } else {
+          if (typeof cand.patch === 'string' && cand.patch.trim()) await child.fs.applyPatch(cand.patch)
+          result = typeof cand.cmd === 'string' && cand.cmd.trim()
+            ? await child.exec(cand.cmd)
+            : { ok: true, exitCode: 0, stdout: '', stderr: '' }
+        }
+        const diff = await child.diff()
+        const ok = typeof result?.ok === 'boolean' ? result.ok : result?.exitCode === 0
+        return { name: cname, ok, result, diff, child, error: null }
+      } catch (err) {
+        await child.discard().catch(() => {})
+        return { name: cname, ok: false, result: null, diff: null, child: null, error: err?.message ?? String(err) }
+      }
+    }))
+    const winner = runs.find(r => r.ok && r.child) ?? null
+    let published = false
+    try {
+      if (publishWinner && winner) {
+        await winner.child.publish()
+        published = true
+      }
+    } finally {
+      await Promise.all(runs.map(r => (r.child && !(published && r === winner)) ? r.child.discard().catch(() => {}) : null))
+    }
+    return {
+      ok: winner !== null,
+      winner: winner ? winner.name : null,
+      published,
+      results: runs.map(({ name: n, ok, result, diff, error }) => ({ name: n, ok, result, diff, error })),
+    }
+  }
+
+  /**
+   * Stateful shell session that persists `cwd` and exported `env` deterministically across turns.
+   */
+  function shell({ cwd: initialCwd = cwd, env: initialEnv = {} } = {}) {
+    let curCwd = initialCwd
+    let curEnv = { ...initialEnv }
+    return {
+      get cwd() { return curCwd },
+      get env() { return { ...curEnv } },
+      reset() { curCwd = initialCwd; curEnv = { ...initialEnv } },
+      async exec(cmd, opts = {}) {
+        const marker = `__CL_ST_${globalThis.crypto.randomUUID().replace(/-/gu, '')}__`
+        const wrapped = `${String(cmd)}\n__cl_rc=$?\nprintf '\\n${marker}\\n%s\\n' "$PWD"\nenv\nexit $__cl_rc`
+        const r = await exec(wrapped, { ...opts, cwd: opts.cwd ?? curCwd, env: { ...curEnv, ...(opts.env ?? {}) } })
+        const idx = r.stdout.lastIndexOf(`\n${marker}\n`)
+        let cleanStdout = r.stdout
+        if (idx >= 0) {
+          cleanStdout = r.stdout.slice(0, idx)
+          const tail = r.stdout.slice(idx + marker.length + 2).split('\n')
+          if (tail[0] && tail[0].startsWith('/')) curCwd = tail[0].trim()
+          const nextEnv = {}
+          for (const line of tail.slice(1)) {
+            const eq = line.indexOf('=')
+            if (eq > 0) {
+              const k = line.slice(0, eq)
+              if (!['PWD', 'OLDPWD', 'SHLVL', '_', 'CHRONOLOG_PACKAGES'].includes(k)) nextEnv[k] = line.slice(eq + 1)
+            }
+          }
+          curEnv = nextEnv
+        }
+        return { ...r, stdout: cleanStdout, cwd: curCwd }
+      },
+    }
+  }
+
+  /**
+   * Multi-agent advisory edit leases persisted on the shared drive under `/shared/.leases/`.
+   * Surfaces overlapping active claims so parallel agents do not silently clobber each other.
+   */
+  const leases = {
+    async list({ includeExpired = false, now = Date.now() } = {}) {
+      const entries = await fsApi.tree('/shared/.leases').catch(() => [])
+      const out = []
+      for (const e of entries) {
+        if (e.kind !== 'file' || !e.path.endsWith('.json')) continue
+        const raw = await fsApi.read(e.path).catch(() => null)
+        if (!raw) continue
+        try {
+          const rec = JSON.parse(raw)
+          if (includeExpired || (rec.expiresAt ?? 0) > now) out.push(rec)
+        } catch {}
+      }
+      return out.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+    },
+    async checkConflicts(paths, { agent = null, now = Date.now() } = {}) {
+      const want = new Set((Array.isArray(paths) ? paths : [paths]).map(normalizeDrivePath))
+      const active = await leases.list({ includeExpired: false, now })
+      const conflicts = []
+      for (const l of active) {
+        if (agent && l.agent === agent) continue
+        const overlap = (l.paths ?? []).filter(p => want.has(p))
+        if (overlap.length > 0) conflicts.push({ leaseId: l.id, agent: l.agent, intent: l.intent ?? null, paths: overlap, expiresAt: l.expiresAt })
+      }
+      return conflicts
+    },
+    async claim(paths, { agent = 'agent', ttlMs = 300_000, intent = null, force = false, operationId } = {}) {
+      const norm = [...new Set((Array.isArray(paths) ? paths : [paths]).map(normalizeDrivePath))].sort()
+      if (norm.length === 0) throw sandboxError('SANDBOX_INVALID_PATH', 'At least one path is required to claim a lease')
+      const now = Date.now()
+      const conflicts = await leases.checkConflicts(norm, { agent, now })
+      if (conflicts.length > 0 && !force) {
+        throw sandboxError('SANDBOX_LEASE_CONFLICT', `Path lease conflict with ${conflicts[0].agent} on ${conflicts[0].paths.join(', ')}`, { conflicts })
+      }
+      const id = globalThis.crypto.randomUUID().slice(0, 12)
+      const record = { format: 'chronolog-lease/v1', id, agent, paths: norm, intent, createdAt: now, expiresAt: now + ttlMs }
+      await fsApi.write(`/shared/.leases/${id}.json`, JSON.stringify(record, null, 2) + '\n', { operationId })
+      return record
+    },
+    async release(leaseId, { operationId } = {}) {
+      const p = `/shared/.leases/${String(leaseId).replace(/[^A-Za-z0-9_-]/gu, '')}.json`
+      if (!(await fsApi.exists(p))) return { released: false, id: leaseId }
+      await fsApi.rm(p, { operationId })
+      return { released: true, id: leaseId }
+    },
+  }
+
+  /**
+   * Verifiable PR / review bundle: runs `fn` in an O(1) fork, optionally runs `verifyCmd` inside
+   * the same fork, and packages diff + unified patch + verification receipt + previewUrl into
+   * one `chronolog-pr-bundle/v1` record.
+   */
+  async function proposeBundle(fn, { title = 'Agent PR bundle', author = null, verifyCmd = null, previewUrl = null, ...forkOpts } = {}) {
+    let verified = null
+    const prop = await propose(async f => {
+      const res = await fn(f)
+      if (typeof verifyCmd === 'string' && verifyCmd.trim()) {
+        const vr = await f.exec(verifyCmd)
+        const parsed = parseDiagnostics(`${vr.stdout}\n${vr.stderr}`)
+        verified = { cmd: verifyCmd, ok: vr.ok, exitCode: vr.exitCode, operationId: vr.operationId, durationMs: vr.telemetry.durationMs, failedTests: parsed.failedTests, diagnostics: parsed.diagnostics }
+      }
+      return res
+    }, { title, author, ...forkOpts })
+    return {
+      ...prop,
+      verified,
+      previewUrl,
+      async saveBundle(path = `/shared/proposals/bundle-${prop.id}.json`, { operationId } = {}) {
+        const record = {
+          format: 'chronolog-pr-bundle/v1',
+          id: prop.id,
+          title: prop.title,
+          ...(author ? { author } : {}),
+          createdAt: Date.now(),
+          verified,
+          previewUrl,
+          diff: prop.diff,
+          patch: prop.patch,
+        }
+        return fsApi.write(path, JSON.stringify(record, null, 2) + '\n', { operationId })
+      },
+    }
+  }
+
+  /**
    * Generate structured tool definitions (`{ name, description, inputSchema, execute }`) ready for
    * MCP servers or LLM function-calling agent harnesses (OpenAI / Anthropic / Gemini tool schemas).
    */
@@ -753,7 +1229,7 @@ function buildSandbox(target, {
           required: ['cmd'],
           additionalProperties: false,
         },
-        execute: ({ cmd, cwd: dir, stdin, operationId }) => exec(cmd, { ...(dir ? { cwd: dir } : {}), ...(stdin !== undefined ? { stdin } : {}), ...(operationId ? { operationId } : {}) }),
+        execute: ({ cmd, cwd: dir, stdin, operationId }) => exec(cmd, { maxOutputLines: 120, ...(dir ? { cwd: dir } : {}), ...(stdin !== undefined ? { stdin } : {}), ...(operationId ? { operationId } : {}) }),
       },
       {
         name: 'sandbox_read_file',
@@ -902,6 +1378,73 @@ function buildSandbox(target, {
           }
           return { result: spec.result, diff: spec.diff, published }
         },
+      },
+      {
+        name: 'sandbox_verify',
+        description: 'Auto-detect and run project tests/checks (npm test, node --test, pytest, make test), returning structured pass/fail status and parsed file:line diagnostics.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            cwd: { type: 'string' },
+            checks: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, cmd: { type: 'string' } }, required: ['cmd'] } },
+          },
+          additionalProperties: false,
+        },
+        execute: ({ cwd: dir, checks } = {}) => verify({ ...(dir ? { cwd: dir } : {}), ...(checks ? { checks } : {}) }),
+      },
+      {
+        name: 'sandbox_checkpoint',
+        description: 'Create a named O(1) VFS checkpoint before a refactor (zero Git history pollution).',
+        inputSchema: { type: 'object', properties: { label: { type: 'string' } }, additionalProperties: false },
+        execute: ({ label } = {}) => checkpoint(label),
+      },
+      {
+        name: 'sandbox_rewind',
+        description: 'Atomically rewind the drive to a previously saved named checkpoint.',
+        inputSchema: { type: 'object', properties: { label: { type: 'string' } }, required: ['label'], additionalProperties: false },
+        execute: ({ label }) => rewind(label),
+      },
+      {
+        name: 'sandbox_try_all',
+        description: 'Race multiple candidate patches/commands concurrently in isolated O(1) forks and optionally publish the winning candidate.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            candidates: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, patch: { type: 'string' }, cmd: { type: 'string' } } } },
+            publishWinner: { type: 'boolean' },
+          },
+          required: ['candidates'],
+          additionalProperties: false,
+        },
+        execute: ({ candidates, publishWinner = false }) => tryAll(candidates, { publishWinner }),
+      },
+      {
+        name: 'sandbox_lease_claim',
+        description: 'Claim an advisory multi-agent edit lease on one or more paths under /shared/.leases/ (rejects overlapping active claims by other agents).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            paths: { type: 'array', items: { type: 'string' } },
+            agent: { type: 'string' },
+            intent: { type: 'string' },
+            ttlMs: { type: 'number' },
+          },
+          required: ['paths'],
+          additionalProperties: false,
+        },
+        execute: ({ paths, agent, intent, ttlMs }) => leases.claim(paths, { agent, intent, ttlMs }),
+      },
+      {
+        name: 'sandbox_lease_release',
+        description: 'Release an advisory edit lease by ID.',
+        inputSchema: { type: 'object', properties: { leaseId: { type: 'string' } }, required: ['leaseId'], additionalProperties: false },
+        execute: ({ leaseId }) => leases.release(leaseId),
+      },
+      {
+        name: 'sandbox_lease_list',
+        description: 'List active multi-agent advisory edit leases in this shared sandbox.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        execute: () => leases.list(),
       },
     ]
   }
@@ -1154,13 +1697,23 @@ function buildSandbox(target, {
       discard: () => forkHandle.discard(),
     } : {}),
     exec,
+    shell,
     fs: fsApi,
     git,
     sql,
     inspect,
+    verify,
+    checkpoint,
+    checkpoints,
+    diffSince,
+    rewind,
     fork,
     try: trySpeculative,
+    tryAll,
     propose,
+    proposeBundle,
+    leases,
+    egressPresets: HTTP_EGRESS_PRESETS,
     kernel,
     templates,
     agentTools,
