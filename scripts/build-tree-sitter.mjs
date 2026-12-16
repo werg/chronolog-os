@@ -15,7 +15,7 @@ const zig = process.env.ZIG || 'zig'
 if (execFileSync(zig, ['version'], { encoding: 'utf8' }).trim() !== '0.14.1') throw new Error('Expected Zig 0.14.1')
 mkdirSync(cache, { recursive: true })
 const runtime = resolve(cache, 'tree-sitter/vendor/tree-sitter/lib')
-const args = ['cc', '-target', 'wasm32-wasi', '-Os', '-DNDEBUG', '-D_DEFAULT_SOURCE', '-include', 'time.h']
+const args = ['cc', '-target', 'wasm32-wasi', '-O2', '-DNDEBUG', '-D_DEFAULT_SOURCE', '-include', 'time.h']
 const objects = await Promise.all(Object.entries(pinned).map(async ([name, { version, integrity }]) => {
   const file = name + '-' + version + '.tgz'
   const path = resolve(cache, file)

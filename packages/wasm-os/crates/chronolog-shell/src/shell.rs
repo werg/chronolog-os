@@ -1033,6 +1033,21 @@ impl Shell {
             return chronolog_cli::run(&argv, &self.cwd, &self.env, &self.identity, stdin, stdout, stderr);
         }
         if cmd == "git" {
+            // External HTTPS `git clone/fetch/push/ls-remote https://...` runs directly via the
+            // native Rust WASI `chronolog-tools` binary over `/dev/chronolog` HTTP receipts.
+            let sub = args.first().map(String::as_str).unwrap_or("");
+            if matches!(sub, "clone" | "fetch" | "push" | "ls-remote")
+                && args.iter().skip(1).any(|a| a.starts_with("https://") || a.starts_with("http://"))
+            {
+                let mut tool_args = Vec::with_capacity(args.len() + 2);
+                tool_args.push("chronolog-tools".to_string());
+                tool_args.push("git-https".to_string());
+                tool_args.extend_from_slice(args);
+                let tool_env = self.spawn_env();
+                if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
+                    return finished(cmd, res, stdout, stderr);
+                }
+            }
             return git::run(args, &self.cwd, &self.env, stdin, stdout, stderr);
         }
 
@@ -1090,6 +1105,24 @@ impl Shell {
             };
         }
 
+        if cmd == "timeout" {
+            let mut idx = 0;
+            while idx < args.len() && args[idx].starts_with('-') {
+                let flag = &args[idx];
+                idx += 1;
+                if matches!(flag.as_str(), "-s" | "--signal" | "-k" | "--kill-after") && idx < args.len() {
+                    idx += 1;
+                }
+            }
+            if idx + 1 >= args.len() {
+                let _ = writeln!(stderr, "timeout: missing operand");
+                return 125;
+            }
+            // Skip duration token (fuel budget enforces deterministic execution time limits)
+            idx += 1;
+            return self.dispatch(&args[idx], &args[idx + 1..], stdin, stdout, stderr);
+        }
+
         // 3. In-process POSIX coreutils
         if let Some(rc) = coreutils::try_run(cmd, args, &self.cwd, &self.env, &self.identity, stdin, stdout, stderr) {
             return rc;
@@ -1102,6 +1135,33 @@ impl Shell {
         match sdk::spawn_package(pkg_name, &full_args, &self.env, &self.cwd, stdin) {
             Ok(res) => finished(cmd, res, stdout, stderr),
             Err(code) if code == "proc:unknown_package" => {
+                // Directly-compiled Rust WASI multicall binary (/pkg/chronolog-tools)
+                if matches!(pkg_name, "npm" | "npx" | "curl" | "wget" | "make" | "unzip" | "zip") {
+                    let mut tool_args = Vec::with_capacity(args.len() + 1);
+                    tool_args.push(pkg_name.to_string());
+                    tool_args.extend_from_slice(args);
+                    let tool_env = self.spawn_env();
+                    if let Ok(res) = sdk::spawn_package("chronolog-tools", &tool_args, &tool_env, &self.cwd, stdin) {
+                        return finished(cmd, res, stdout, stderr);
+                    }
+                }
+                // Python-hosted drivers that must execute inside CPython (pip, pytest)
+                let py_driver: Option<&str> = match pkg_name {
+                    "pip" | "pip3" => Some("pip"),
+                    "pytest" => Some("chronolog_pytest"),
+                    _ => None,
+                };
+                if let Some(module) = py_driver {
+                    let mut py_args = Vec::with_capacity(args.len() + 3);
+                    py_args.push("/pkg/python3/bin/python3.wasm".to_string());
+                    py_args.push("-m".to_string());
+                    py_args.push(module.to_string());
+                    py_args.extend_from_slice(args);
+                    let py_env = self.spawn_env();
+                    if let Ok(res) = sdk::spawn_package("python3", &py_args, &py_env, &self.cwd, stdin) {
+                        return finished(cmd, res, stdout, stderr);
+                    }
+                }
                 let _ = writeln!(stderr, "sh: {cmd}: command not found");
                 127
             }

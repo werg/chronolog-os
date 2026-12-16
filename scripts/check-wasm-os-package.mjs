@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url'
 import { validateWasiAbi } from './validate-wasi-abi.mjs'
 
 const root = resolve(import.meta.dirname, '..')
-const tools = ['fd', 'jq', 'js', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
+const tools = ['chronolog-tools', 'fd', 'jq', 'js', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
 // Import-free libraries the host runs (Chronolog's pinned process-proof verifier), not WASI commands.
 const libraries = ['sequence-verifier.wasm']
 const apps = ['pi']
@@ -27,6 +27,7 @@ const procImports = {
   'js.wasm': interpreter,
   'tendril-build.wasm': ['sha256'],
   'zk.wasm': ['zk_verify'],
+  'chronolog-tools.wasm': ['spawn', 'read_last_out'],
   'chronolog-shell.wasm': [...interpreter, 'topic_write', 'source_push', 'user_lookup', 'source_query',
     'spawn', 'cas_get', 'sha1', 'cas_put'],
 }

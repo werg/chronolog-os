@@ -14,6 +14,7 @@ const targets = [
   ['riscv-core', 'riscv-core', ['--release', '--no-default-features', '--lib']],
   ['wasm-os/crates/chronolog-shell', 'wasm-os', ['-p', 'chronolog-shell']],
   ['wasm-os/crates/chronolog-wat', 'wasm-os', ['-p', 'chronolog-wat']],
+  ['wasm-os/crates/chronolog-tools', 'wasm-os', ['-p', 'chronolog-tools']],
 ]
 const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z', '*.rs'], { cwd: root, encoding: 'utf8' })
 const expected = new Map()

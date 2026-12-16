@@ -26,7 +26,7 @@ const defines = [
   'SQLITE_DQS=0', 'SQLITE_MAX_LENGTH=8388608', 'SQLITE_MAX_SQL_LENGTH=1048576',
   'SQLITE_MAX_COLUMN=512', 'SQLITE_MAX_EXPR_DEPTH=100', 'SQLITE_MAX_PAGE_COUNT=2048',
 ]
-const args = ['cc', '-target', 'wasm32-wasi', '-Os', '-DNDEBUG', ...defines.map(d => '-D' + d), '-I', src]
+const args = ['cc', '-target', 'wasm32-wasi', '-O2', '-DNDEBUG', ...defines.map(d => '-D' + d), '-I', src]
 const obj = resolve(cache, 'sqlite3.o')
 const tmp = resolve(cache, 'sqlite3.wasm')
 const output = resolve(root, '../wasm-os-tools/artifacts/sqlite3.wasm')

@@ -155,6 +155,7 @@ int tcdrain(int);
 int tcflush(int, int);
 int tcflow(int, int);
 pid_t tcgetsid(int);
+int isatty(int);
 
 #ifdef __cplusplus
 }

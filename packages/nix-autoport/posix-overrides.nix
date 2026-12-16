@@ -44,4 +44,14 @@ final: prev: {
         --replace-fail '&& (!defined(__wasm__) || defined(__EMSCRIPTEN__))' '&& (!defined(__wasm__) || defined(__EMSCRIPTEN__) || defined(__wasi__))'
     '';
   });
+
+  # gnumake: static WASI has no dlopen (--disable-load), and wasi-libc declares dirent.d_name as a
+  # C99 flexible array member (char d_name[]) so sizeof(d->d_name) is invalid; use offsetof instead.
+  gnumake = prev.gnumake.overrideAttrs (o: {
+    configureFlags = (o.configureFlags or [ ]) ++ [ "--disable-load" ];
+    postPatch = (o.postPatch or "") + ''
+      substituteInPlace src/dir.c \
+        --replace-fail 'sizeof (*d) - sizeof (d->d_name) + len' 'offsetof (struct dirent, d_name) + len'
+    '';
+  });
 }

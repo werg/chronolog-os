@@ -16,6 +16,7 @@ const tools = new Map([
   ['rg', 'chronolog-search'],
   ['fd', 'chronolog-search'],
   ['tendril-build', 'chronolog-build'],
+  ['chronolog-tools', 'chronolog-tools'],
 ])
 const args = process.argv.slice(2)
 const check = args.includes('--check')

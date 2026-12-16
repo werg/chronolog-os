@@ -7,6 +7,7 @@ members = [
     "crates/chronolog-build",
     "crates/chronolog-search",
     "crates/chronolog-interactive",
+    "crates/chronolog-tools",
 ]
 resolver = "2"
 
@@ -16,3 +17,21 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[profile.release.package.chronolog-shell]
+opt-level = "z"
+
+[profile.release.package.chronolog-search]
+opt-level = 3
+
+[profile.release.package.chronolog-jq]
+opt-level = 3
+
+[profile.release.package.chronolog-build]
+opt-level = 3
+
+[profile.release.package.chronolog-wat]
+opt-level = 3
+
+[profile.release.package.chronolog-tools]
+opt-level = 3

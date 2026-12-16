@@ -9,6 +9,6 @@ publish = false
 license = "MIT"
 
 [profile.release]
-opt-level = "s"
+opt-level = 2
 strip = true
 panic = "abort"

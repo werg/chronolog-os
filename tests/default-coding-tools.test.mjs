@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: MIT
+// Default OS image includes directly-compiled WASI coding tools out of the box (zero presets):
+// - chronolog-tools.wasm (native Rust WASI: zip, unzip, make, npm, npx, curl, wget, HTTPS Git)
+// - js.wasm (QuickJS-NG -O2: node_modules, node:test, node --test, node:crypto, node:http loopback)
+// - chronolog-shell.wasm (dd, chmod, ln, file, timeout + full native Chronolog/Tendril Git)
+// - chronolog_pytest.py (zero-setup pytest-compatible runner)
+// - serveOsPreview (live localhost HTTP preview directly from guest /mnt VFS)
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
+import { seedStandardModules } from '@chronolog/materializer'
+import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
+import { createOs, preinstalledJobs, preinstalledPackages, runOnOs, serveOsPreview } from '../packages/wasm-os/src/os.mjs'
+import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
+
+function runPy(code, input = '') {
+  const srcDir = join(import.meta.dirname, '..', 'packages', 'wasm-os', 'src')
+  const res = spawnSync('python3', ['-I', '-B', '-c', `import sys; sys.path.insert(0, ${JSON.stringify(srcDir)})\n${code}`], {
+    input,
+    encoding: 'utf8',
+  })
+  assert.equal(res.status, 0, res.stderr)
+  return res.stdout
+}
+
+test('default OS image ships directly-compiled WASI coding tools and pytest job without presets', async () => {
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const pkgs = await preinstalledPackages(cas)
+  for (const name of ['js', 'node', 'oxc', 'tendril-build', 'ast', 'fd', 'rg', 'tree-sitter', 'wasm-tools', 'wcc', 'zk', 'chronolog-tools', 'python3', 'jq', 'sqlite3']) {
+    assert.match(pkgs[name] ?? '', /^cas:sha256-/u, `default image includes /pkg/${name}`)
+  }
+  const jobs = await preinstalledJobs(cas)
+  for (const job of ['pytest', 'python3', 'pip']) {
+    assert.ok(jobs[job], `default image jobs include ${job}`)
+  }
+})
+
+test('in-guest chronolog_pytest discovers tests, supports raises/parametrize/skip/fixtures, and fails on unmet raises', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'chronolog-pytest-test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(join(dir, 'test_sample.py'), [
+    'import pytest',
+    '@pytest.fixture',
+    'def seed(): return 20',
+    '@pytest.mark.parametrize("a,b,want", [(1, 2, 3), (4, 5, 9)])',
+    'def test_add(a, b, want): assert a + b == want',
+    'def test_fixtures(seed, tmp_path, monkeypatch, capsys):',
+    '    p = tmp_path / "f.txt"; p.write_text("hi")',
+    '    monkeypatch.setenv("CL_TEST_K", "ok")',
+    '    print("hello-cap")',
+    '    assert seed == 20 and p.read_text() == "hi" and capsys.readouterr().out.strip() == "hello-cap"',
+    'def test_raises():',
+    '    with pytest.raises(ValueError, match="boom"): raise ValueError("big boom")',
+    '@pytest.mark.skip(reason="demo")',
+    'def test_skipped(): assert False',
+  ].join('\n'))
+  writeFileSync(join(dir, 'bad_raises.py'), [
+    'import pytest',
+    'def test_must_fail():',
+    '    with pytest.raises(ValueError): pass',
+  ].join('\n'))
+
+  const out = runPy(`
+import chronolog_pytest as cp
+assert cp.main(['-v', 'test_sample.py'], cwd=${JSON.stringify(dir)}, builtin_only=True) == 0
+assert cp.main(['bad_raises.py'], cwd=${JSON.stringify(dir)}, builtin_only=True) == 1
+print('OK')
+`)
+  assert.match(out, /4 passed, 0 failed, 1 skipped/u)
+  assert.match(out, /DID NOT RAISE/u)
+  assert.equal(out.trim().split('\n').at(-1), 'OK')
+})
+
+test('guest OS shell runs native WASI chronolog-tools (zip, unzip, make, npm), dd, node --test, node:crypto, node:http loopback, and serveOsPreview', async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const creator = createLogIdentity()
+  const genesis = await createLog(host, {
+    creator,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }],
+  })
+  const app = await LogApplicationSession.open({
+    genesis, host, identity: creator, store: new MemoryBytesStore(), syncIntervalMs: 0,
+    derive: { policy: { mode: 'execute' } },
+  })
+  t.after(() => app.close())
+  await app.sync()
+
+  const std = await seedStandardModules(app.cas)
+  assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
+  await app.sync()
+
+  // Bare createOs with ONLY directly-compiled WASI coding tools (ZERO Python needed!)
+  await createOs(app, { name: 'dev', packages: {} })
+  await installStarterPackages(app, { name: 'dev', packages: ['js', 'node', 'oxc', 'fd', 'tree-sitter', 'wasm-tools', 'chronolog-tools'] })
+
+  // 1. Shell coreutils (dd, chmod, ln, file, timeout, which) + JS node_modules, node --test, node:crypto, node:http loopback
+  const core = await runOnOs(app, {
+    name: 'dev',
+    cmd: [
+      'set -e',
+      'mkdir -p /mnt/proj/node_modules/tiny-math /mnt/site',
+      'printf \'{"name":"tiny-math","type":"module","exports":{".":"./index.mjs"}}\' > /mnt/proj/node_modules/tiny-math/package.json',
+      'printf \'export const mul = (a, b) => a * b;\\n\' > /mnt/proj/node_modules/tiny-math/index.mjs',
+      'printf \'import assert from "node:assert/strict"; import test from "node:test"; import crypto from "node:crypto"; import http from "node:http"; import { mul } from "tiny-math"; test("mul+crypto+http", async () => { assert.equal(mul(6, 7), 42); assert.equal(crypto.createHash("sha256").update("abc").digest("hex"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"); assert.match(crypto.randomUUID(), /^[0-9a-f-]{36}$/u); const srv = http.createServer((req, res) => { res.writeHead(200, {"content-type":"application/json"}); res.end(JSON.stringify({ url: req.url })); }).listen(0); const r = await fetch("http://127.0.0.1:" + srv.address().port + "/ping"); assert.equal(r.status, 200); assert.equal((await r.json()).url, "/ping"); srv.close(); });\\n\' > /mnt/proj/app.test.mjs',
+      'chmod +x /mnt/proj/app.test.mjs',
+      'ln -sf /mnt/proj/app.test.mjs /mnt/proj/link.mjs',
+      'file /mnt/proj/node_modules/tiny-math/package.json',
+      'dd if=/dev/zero bs=512 count=4 status=none | wc -c',
+      'timeout 5 node --test /mnt/proj',
+      'which node oxc fd chmod dd timeout npm curl wget make zip unzip',
+      'printf "<h1>hello preview</h1>" > /mnt/site/index.html',
+    ].join(' && '),
+  })
+  assert.equal(core.result?.exitCode, 0, core.result?.stderr)
+  assert.match(core.result.stdout, /JSON data/u)
+  assert.match(core.result.stdout, /\b2048\b/u)
+  assert.match(core.result.stdout, /ok - mul\+crypto\+http/u)
+  assert.match(core.result.stdout, /\/pkg\/node/u)
+  assert.match(core.result.stdout, /\/pkg\/chronolog-tools\/npm/u)
+  assert.match(core.result.stdout, /builtin:dd/u)
+
+  // 2. Native Rust WASI chronolog-tools: zip/unzip, make, npm init + npm run (zero Python!)
+  const nativeTools = await runOnOs(app, {
+    name: 'dev',
+    cmd: [
+      'set -e',
+      'mkdir -p /mnt/work && cd /mnt/work',
+      'printf "seed\\n" > in.txt',
+      'printf "MSG := native-make-ok\\n.PHONY: all\\nall: out.txt\\nout.txt: in.txt\\n\\t@echo \\$(MSG) > \\$@\\n" > Makefile',
+      'make',
+      'cat out.txt',
+      'zip -q bundle.zip in.txt out.txt',
+      'unzip -q -d unpacked bundle.zip',
+      'cat unpacked/out.txt',
+      'npm init -y >/dev/null',
+      'printf \'{"name":"w","scripts":{"hello":"echo npm-script-ok"}}\' > package.json',
+      'npm run hello',
+      'fd . /mnt/proj && oxc ast /mnt/proj/node_modules/tiny-math/index.mjs >/dev/null',
+    ].join(' && '),
+  })
+  assert.equal(nativeTools.result?.exitCode, 0, nativeTools.result?.stderr)
+  assert.match(nativeTools.result.stdout, /native-make-ok/u)
+  assert.match(nativeTools.result.stdout, /npm-script-ok/u)
+  assert.match(nativeTools.result.stdout, /app\.test\.mjs/u)
+
+  // 3. Live localhost HTTP preview server directly over guest VFS (/mnt/site) + path traversal rejection
+  const { get: httpGet } = await import('node:http')
+  const preview = await serveOsPreview(app, { dir: '/mnt/site' })
+  t.after(() => preview.close())
+  const okRes = await fetch(preview.url + '/')
+  assert.equal(okRes.status, 200)
+  assert.equal(await okRes.text(), '<h1>hello preview</h1>')
+  const badStatus = await new Promise((res, rej) => {
+    httpGet({ host: preview.host, port: preview.port, path: '/../proj/app.test.mjs' }, r => { r.resume(); res(r.statusCode) }).on('error', rej)
+  })
+  assert.equal(badStatus, 400, 'PREVIEW_TRAVERSAL_REJECTED')
+})
+
+test('native Chronolog/Tendril Git supports switch, restore, reset, rm, mv, stash, tag, clean, blame, amend, 3-way merge, conflicts, ls-remote, fetch, and chronolog/source sync', async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const alice = createLogIdentity()
+  const bob = createLogIdentity()
+  const genesis = await createLog(host, {
+    creator: alice,
+    domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'source'] }],
+  })
+  await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
+
+  const submitter = await LogApplicationSession.open({
+    genesis, host, identity: alice, store: new MemoryBytesStore(), syncIntervalMs: 0,
+    derive: { policy: { mode: 'execute' }, attest: true },
+  })
+  const truster = await LogApplicationSession.open({
+    genesis, host, identity: bob, store: new MemoryBytesStore(), syncIntervalMs: 0,
+    derive: { policy: { mode: 'trust', trustedSigners: new Set([alice.publicKeyHex]), threshold: 1 }, attest: false },
+  })
+  t.after(() => submitter.close())
+  t.after(() => truster.close())
+  await submitter.sync()
+
+  const std = await seedStandardModules(submitter.cas)
+  assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std })).ok, true)
+  await submitter.sync()
+  await createOs(submitter, { name: 'dev', packages: {} })
+
+  // 1. Core workflow
+  const r1 = await runOnOs(submitter, {
+    name: 'dev',
+    cmd: [
+      'set -e',
+      'mkdir -p /mnt/repo && cd /mnt/repo',
+      'git init -b main >/dev/null',
+      'git config user.name Alice && git config user.email alice@example.test',
+      'printf "line1\\nline2\\n" > app.txt',
+      'printf "keep\\n" > old.txt',
+      'git status --porcelain',
+      'git add app.txt old.txt',
+      'git diff --staged --stat',
+      'GIT_AUTHOR_DATE="1700000000 +0000" GIT_COMMITTER_DATE="1700000000 +0000" git commit -m "init" >/dev/null',
+      'GIT_AUTHOR_DATE="1700000005 +0000" GIT_COMMITTER_DATE="1700000005 +0000" git commit --amend -m "init-amended" >/dev/null',
+      'git log -1 --oneline',
+      'git rev-parse --abbrev-ref HEAD',
+      'git rev-parse --show-toplevel',
+      'git show HEAD:app.txt',
+      'git blame app.txt',
+      'git mv old.txt renamed.txt',
+      'GIT_AUTHOR_DATE="1700000010 +0000" GIT_COMMITTER_DATE="1700000010 +0000" git commit -m "rename old" >/dev/null',
+      'git tag v1.0',
+      'git tag',
+      'printf "temp\\n" > junk.tmp',
+      'git clean -n',
+      'git clean -f',
+      'test ! -f junk.tmp',
+      'printf "wip-change\\n" >> app.txt',
+      'git stash push -m "save-wip"',
+      'git stash list',
+      'grep -q "^line2$" app.txt && ! grep -q "wip-change" app.txt',
+      'git stash pop',
+      'grep -q "wip-change" app.txt',
+      'git restore app.txt',
+      '! grep -q "wip-change" app.txt',
+      'git rm renamed.txt >/dev/null',
+      'git restore --staged renamed.txt',
+      'git restore renamed.txt',
+      'test -f renamed.txt',
+    ].join(' && '),
+  })
+  assert.equal(r1.result?.exitCode, 0, r1.result?.stderr)
+  assert.match(r1.result.stdout, /\?\? app\.txt/u)
+  assert.match(r1.result.stdout, /init-amended/u)
+  assert.match(r1.result.stdout, /^main$/mu)
+  assert.match(r1.result.stdout, /^\/mnt\/repo$/mu)
+  assert.match(r1.result.stdout, /Alice/u)
+  assert.match(r1.result.stdout, /^v1\.0$/mu)
+  assert.match(r1.result.stdout, /Would remove junk\.tmp/u)
+  assert.match(r1.result.stdout, /stash@\{0\}: .*save-wip/u)
+
+  // 2. Branching + 3-way merge + push merge commit & tag to tendril::source + ls-remote + clone + fetch
+  const r2 = await runOnOs(submitter, {
+    name: 'dev',
+    writes: ['source'],
+    cmd: [
+      'set -e',
+      'cd /mnt/repo',
+      'git switch -c feat >/dev/null',
+      'printf "feature-only\\n" > feat.txt',
+      'git add feat.txt',
+      'GIT_AUTHOR_DATE="1700000020 +0000" GIT_COMMITTER_DATE="1700000020 +0000" git commit -m "add feat" >/dev/null',
+      'git switch main >/dev/null',
+      'printf "main-only\\n" > main.txt',
+      'git add main.txt',
+      'GIT_AUTHOR_DATE="1700000030 +0000" GIT_COMMITTER_DATE="1700000030 +0000" git commit -m "add main" >/dev/null',
+      'GIT_AUTHOR_DATE="1700000040 +0000" GIT_COMMITTER_DATE="1700000040 +0000" git merge feat -m "merge feat into main"',
+      'git diff HEAD~1..HEAD --stat',
+      'git remote add origin tendril::source',
+      'git push origin main >/dev/null',
+      'git branch -d feat',
+      'git rev-parse HEAD',
+    ].join(' && '),
+  })
+  assert.equal(r2.result?.exitCode, 0, r2.result?.stderr)
+  const mergeSha = r2.result.stdout.trim().split('\n').at(-1)
+  assert.match(mergeSha, /^[0-9a-f]{40}$/u)
+
+  const r2Tag = await runOnOs(submitter, {
+    name: 'dev',
+    writes: ['source'],
+    cmd: 'cd /mnt/repo && git push origin refs/tags/v1.0 >/dev/null',
+  })
+  assert.equal(r2Tag.result?.exitCode, 0, r2Tag.result?.stderr)
+
+  const r2Clone = await runOnOs(submitter, {
+    name: 'dev',
+    cmd: [
+      'set -e',
+      'git ls-remote tendril::source',
+      'git clone tendril::source /mnt/cloned >/dev/null',
+      'cd /mnt/cloned',
+      'cat feat.txt main.txt',
+      'git fetch origin',
+      'git rev-parse origin/main',
+    ].join(' && '),
+  })
+  assert.equal(r2Clone.result?.exitCode, 0, r2Clone.result?.stderr)
+  assert.match(r2Clone.result.stdout, /refs\/heads\/main/u)
+  assert.match(r2Clone.result.stdout, /refs\/tags\/v1\.0/u)
+  assert.match(r2Clone.result.stdout, /feature-only/u)
+  assert.match(r2Clone.result.stdout, /main-only/u)
+  assert.equal(r2Clone.result.stdout.trim().split('\n').at(-1), mergeSha)
+
+  const mainResolved = await submitter.query('source', { kind: 'resolve', ref: 'main' })
+  assert.equal(mainResolved.sha, mergeSha)
+  const tagResolved = await submitter.query('source', { kind: 'resolve', ref: 'refs/tags/v1.0' })
+  assert.match(tagResolved.sha ?? '', /^[0-9a-f]{40}$/u)
+  const mergeLog = await submitter.query('source', { kind: 'log', ref: mergeSha, limit: 1 })
+  assert.equal(mergeLog?.commits?.[0]?.parents?.length, 2, 'merge commit preserves both parents in chronolog/source')
+
+  await truster.sync()
+  assert.equal((await truster.query('source', { kind: 'resolve', ref: 'main' })).sha, mergeSha)
+  assert.equal((await truster.query('source', { kind: 'resolve', ref: 'refs/tags/v1.0' })).sha, tagResolved.sha)
+
+  // 3. Nearest rejected operation: conflicting 3-way merge writes conflict markers & exits non-zero; reset --hard recovers
+  const r3 = await runOnOs(submitter, {
+    name: 'dev',
+    cmd: [
+      'cd /mnt/repo',
+      'git switch -c side >/dev/null',
+      'printf "side-version\\n" > app.txt',
+      'git add app.txt',
+      'GIT_AUTHOR_DATE="1700000050 +0000" GIT_COMMITTER_DATE="1700000050 +0000" git commit -m "side edit" >/dev/null',
+      'git switch main >/dev/null',
+      'printf "main-version\\n" > app.txt',
+      'git add app.txt',
+      'GIT_AUTHOR_DATE="1700000060 +0000" GIT_COMMITTER_DATE="1700000060 +0000" git commit -m "main edit" >/dev/null',
+      'git merge side; rc=$?; echo "MERGE_RC=$rc"',
+      'cat app.txt',
+      'git reset --hard HEAD~1 >/dev/null',
+      'git rev-parse HEAD',
+      'git tag -d v1.0',
+    ].join('; '),
+  })
+  assert.equal(r3.result?.exitCode, 0, r3.result?.stderr)
+  assert.match(r3.result.stdout, /MERGE_RC=1/u)
+  assert.match(r3.result.stdout, /<<<<<<< HEAD/u)
+  assert.match(r3.result.stdout, /main-version/u)
+  assert.match(r3.result.stdout, /side-version/u)
+  assert.match(r3.result.stdout, />>>>>>> side/u)
+  assert.match(r3.result.stdout, new RegExp(mergeSha, 'u'))
+  assert.match(r3.result.stdout, /Deleted tag 'v1\.0'/u)
+})
