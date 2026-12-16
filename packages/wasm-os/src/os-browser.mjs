@@ -22,6 +22,13 @@ import { putWasiToolPackage } from './wasi-package.mjs'
 export { submitAuthorTime, base64ToBytes }
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
 export {
+  classifyEffectCommand,
+  describeJobEffects,
+  effectsForJob,
+  EXTERNAL_EFFECT_TOOL_JOBS,
+  JOB_EFFECTS,
+} from './effect-jobs.mjs'
+export {
   createProcessTemplatePool,
   DEFAULT_TEMPLATE_MAX,
   DEFAULT_TEMPLATE_PROGRAMS,

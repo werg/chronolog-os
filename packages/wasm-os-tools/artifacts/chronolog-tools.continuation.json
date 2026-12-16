@@ -1,0 +1,55 @@
+{
+  "format": "chronolog-asyncify-secondary-memory-prototype/v1",
+  "sourceHash": "160e1722dfe15b074c0f7145b877834cb5c4190db6312c4ffdeb1e7e4ddd5151",
+  "moduleHash": "71b8bf5e986eb1cf89cf692114875767705439c594ee0845acec934fb04348c8",
+  "maxMemoryBytes": 67108864,
+  "stackMemoryBytes": 262144,
+  "globals": [
+    {
+      "exportName": "__chronolog_continuation_global_0",
+      "type": "i32"
+    },
+    {
+      "exportName": "__chronolog_continuation_global_2",
+      "type": "i64"
+    },
+    {
+      "exportName": "__chronolog_continuation_global_3",
+      "type": "i32"
+    },
+    {
+      "exportName": "__chronolog_continuation_global_4",
+      "type": "i32"
+    },
+    {
+      "exportName": "__chronolog_continuation_global_6",
+      "type": "i32"
+    },
+    {
+      "exportName": "__chronolog_continuation_global_7",
+      "type": "i32"
+    }
+  ],
+  "entries": [
+    {
+      "name": "_start",
+      "params": [],
+      "results": []
+    },
+    {
+      "name": "__main_void",
+      "params": [],
+      "results": [
+        "i32"
+      ]
+    }
+  ],
+  "maxStaticFuelDebit": 1239,
+  "maxFuelDebit": 67108863,
+  "maxCounterBytes": 32,
+  "profile": {
+    "compiler": "chronolog-wasm-continuation-compiler/v2+binaryen-123",
+    "polls": "io+fuel",
+    "optimize": "fast"
+  }
+}

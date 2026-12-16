@@ -25,6 +25,8 @@
     "artifacts/wasm-tools.wasm",
     "artifacts/tendril-build.wasm",
     "artifacts/chronolog-tools.wasm",
+    "artifacts/chronolog-tools.continuation.wasm",
+    "artifacts/chronolog-tools.continuation.json",
     "artifacts/wcc.wasm",
     "artifacts/zk.wasm",
     "artifacts/sequence-verifier.wasm",

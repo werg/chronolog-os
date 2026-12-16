@@ -58,6 +58,7 @@
     "./notebook-outputs": "./src/notebook-outputs.mjs",
     "./zk-verifier": "./src/zk-verifier.mjs",
     "./jobs": "./src/jobs.mjs",
+    "./effect-jobs": "./src/effect-jobs.mjs",
     "./provenance": "./src/provenance.mjs",
     "./friendly-errors": "./src/friendly-errors.mjs"
   },
@@ -68,7 +69,7 @@
     "artifacts/chronolog-shell.wasm"
   ],
   "peerDependencies": {
-    "@chronolog/peer-session": ">=0.2.1-0",
+    "@chronolog/peer-session": ">=0.2.2-0",
     "binaryen": "123.0.0"
   },
   "peerDependenciesMeta": {

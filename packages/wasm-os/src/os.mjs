@@ -18,7 +18,7 @@ import { inflateRawSync } from 'node:zlib'
 import { casRef, decodePackageNode, putBlobDag, putWasiImage, readWasiImage } from '@chronolog/peer-session/kernel'
 import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.mjs'
 import { clangImagePackages } from './clang-image.mjs'
-import { imageJobs, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
+import { imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 import { STARTER_PACKAGES } from './starter-packages.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
 import {
@@ -97,6 +97,15 @@ export {
 } from './wizer-snapshot.mjs'
 export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.mjs'
 export { execOnOs, foregroundArgv, imageJobs, JOBS_FORMAT, putJobProgram } from './jobs.mjs'
+export {
+  classifyEffectCommand,
+  describeJobEffects,
+  effectsForJob,
+  EXTERNAL_EFFECT_TOOL_JOBS,
+  JOB_EFFECTS,
+} from './effect-jobs.mjs'
+import { EXTERNAL_EFFECT_TOOL_JOBS } from './effect-jobs.mjs'
+import { optionalArtifactPath } from './optional-artifacts.mjs'
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
 export * from './proc-templates.mjs'
 import { openSandbox } from './sandbox.mjs'
@@ -263,7 +272,19 @@ export function preinstalledJobs(cas, { exceptions, dir = PREINSTALLED_DIR } = {
       readFile: async path => new Uint8Array(readFileSync(resolve(dir, path))) })
     const pyDesc = typeof jobs.python3 === 'string' ? jobs.python3 : jobs.python3?.descriptor
     if (pyDesc) {
-      jobs.pytest ??= { descriptor: pyDesc, argv: [PYTHON_EXECUTABLE, '-m', 'chronolog_pytest'], env: pythonEnv(), maxFuel: PYTHON_FUEL }
+      jobs.pytest ??= { descriptor: pyDesc, argv: [PYTHON_EXECUTABLE, '-m', 'chronolog_pytest'], env: pythonEnv(), maxFuel: PYTHON_FUEL, effects: ['compute'] }
+    }
+    // External-effect continuation build of chronolog-tools (curl, wget, npm install, HTTPS git)
+    const toolsContWasm = optionalArtifactPath('wasm-os-tools', 'chronolog-tools.continuation.wasm')
+    const toolsContJson = optionalArtifactPath('wasm-os-tools', 'chronolog-tools.continuation.json')
+    if (toolsContWasm && toolsContJson && existsSync(toolsContWasm) && existsSync(toolsContJson)) {
+      const manifest = JSON.parse(readFileSync(toolsContJson, 'utf8'))
+      const bytes = new Uint8Array(readFileSync(toolsContWasm))
+      const img = await preinstalledImage(cas, { exceptions, dir })
+      const descriptor = await putJobProgram(cas, { ...manifest, bytes }, { image: img })
+      for (const [cmd, spec] of Object.entries(EXTERNAL_EFFECT_TOOL_JOBS)) {
+        jobs[cmd] ??= { descriptor, argv: [...spec.argv], effects: [...spec.effects] }
+      }
     }
     return jobs
   })
@@ -421,9 +442,15 @@ function imageIndexes() {
   }
   const jobs = read('jobs.json')
   const builds = Object.values(jobs?.programs ?? {}).map(entry => entry?.file).filter(file => typeof file === 'string')
+  const buildManifests = Object.fromEntries([...new Set(builds)].sort().map(file => [file, read(file.replace(/\.wasm$/u, '.json'))]))
+  const toolsContJson = optionalArtifactPath('wasm-os-tools', 'chronolog-tools.continuation.json')
+  if (toolsContJson && existsSync(toolsContJson)) {
+    const manifest = JSON.parse(readFileSync(toolsContJson, 'utf8'))
+    buildManifests['chronolog-tools.continuation.wasm'] = { moduleHash: manifest.moduleHash ?? null, sourceHash: manifest.sourceHash ?? null }
+  }
   return {
     preinstalled: read('preinstalled.json'), python: read('python.json'), clang: installedClangIndex(PREINSTALLED_DIR), jobs,
-    builds: Object.fromEntries([...new Set(builds)].sort().map(file => [file, read(file.replace(/\.wasm$/u, '.json'))])),
+    builds: buildManifests,
   }
 }
 

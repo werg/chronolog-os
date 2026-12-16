@@ -317,8 +317,10 @@ export function jobOf(state, config, program) {
   if (entry.argv !== undefined && !(Array.isArray(entry.argv) && entry.argv.length > 0 && entry.argv.every(a => typeof a === 'string'))) return null
   if (entry.maxFuel !== undefined && !(Number.isSafeInteger(entry.maxFuel) && entry.maxFuel > 0)) return null
   if (entry.env !== undefined && !(isObject(entry.env) && Object.values(entry.env).every(v => typeof v === 'string'))) return null
+  if (entry.effects !== undefined && !(Array.isArray(entry.effects) && entry.effects.every(e => typeof e === 'string'))) return null
   return { descriptor: entry.descriptor, argv: entry.argv ?? [name], env: entry.env ?? {},
-    ...(entry.maxFuel !== undefined ? { maxFuel: entry.maxFuel } : {}) }
+    ...(entry.maxFuel !== undefined ? { maxFuel: entry.maxFuel } : {}),
+    ...(entry.effects !== undefined ? { effects: entry.effects } : {}) }
 }
 
 function jobPermissions(raw) {
@@ -568,10 +570,21 @@ export default {
   query(state, q, ctx) {
     if (!state) return null
     if (q?.query === 'jobs') {
-      // The commands a terminal runs as foreground jobs.
+      // The commands a terminal runs as foreground/external-effect jobs.
       const names = new Set([...Object.keys(isObject(ctx?.config?.jobs) ? ctx.config.jobs : {}),
         ...Object.entries(state.packages ?? {}).filter(([, p]) => typeof p?.job === 'string').map(([n]) => n)])
       return [...names].filter(n => jobOf(state, ctx?.config, n) !== null).sort()
+    }
+    if (q?.query === 'jobCapabilities') {
+      const names = new Set([...Object.keys(isObject(ctx?.config?.jobs) ? ctx.config.jobs : {}),
+        ...Object.entries(state.packages ?? {}).filter(([, p]) => typeof p?.job === 'string').map(([n]) => n)])
+      const out = {}
+      for (const name of [...names].sort()) {
+        const job = jobOf(state, ctx?.config, name)
+        if (job === null) continue
+        out[name] = { effects: job.effects ?? ['tty'], ...(job.maxFuel !== undefined ? { maxFuel: job.maxFuel } : {}) }
+      }
+      return out
     }
     if (q?.query === 'image') {
       // The digest of the image this OS runs (`upgradeOs` in os.mjs); null before images had one.

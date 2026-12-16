@@ -14,6 +14,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, u
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { STARTER_PACKAGES } from './starter-packages.mjs'
+import { optionalArtifactPath } from './optional-artifacts.mjs'
 
 export const IMAGE_CAS_PACK_FORMAT = 'chronolog-image-cas-pack/v1'
 const MAGIC = Buffer.from('CIMG1\0\0\0', 'ascii')
@@ -112,6 +113,16 @@ export function computeImageCacheKey({ dir, exceptions, shellWasmPath, osTopicPa
       hash.update(`starter:${name}:${st.size}:${Math.trunc(st.mtimeMs)}\0`)
     } else {
       hash.update(`starter:${name}:missing\0`)
+    }
+  }
+  const toolsContWasm = optionalArtifactPath('wasm-os-tools', 'chronolog-tools.continuation.wasm')
+  const toolsContJson = optionalArtifactPath('wasm-os-tools', 'chronolog-tools.continuation.json')
+  for (const [label, path] of [['toolsContWasm', toolsContWasm], ['toolsContJson', toolsContJson]]) {
+    if (path && existsSync(path)) {
+      const st = statSync(path)
+      hash.update(`${label}:${st.size}:${Math.trunc(st.mtimeMs)}\0`)
+    } else {
+      hash.update(`${label}:missing\0`)
     }
   }
   return hash.digest('hex')
