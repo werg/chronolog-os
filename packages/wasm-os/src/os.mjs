@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { inflateRawSync } from 'node:zlib'
 import { casRef, decodePackageNode, putBlobDag, putWasiImage, readWasiImage } from '@chronolog/peer-session/kernel'
 import { imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.mjs'
 import { clangImagePackages } from './clang-image.mjs'
@@ -82,6 +83,9 @@ await ensureDefaultJets()
 export { captureWarmWasiSnapshot, compileWarmWasiModule, instantiateWarmWasiSnapshot, runWarmWasiSnapshot } from './wizer-snapshot.mjs'
 export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.mjs'
 export { execOnOs, foregroundArgv, imageJobs, JOBS_FORMAT, putJobProgram } from './jobs.mjs'
+export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
+import { openSandbox } from './sandbox.mjs'
+import { applyEnv, ENV_PRESETS, lockEnv } from './env.mjs'
 
 export const SHELL_WASM_PATH = resolve(import.meta.dirname, '..', 'artifacts', 'chronolog-shell.wasm')
 const OS_TOPIC_PATH = resolve(import.meta.dirname, 'os-topic.mjs')
@@ -129,19 +133,31 @@ function installedClangIndex(dir) {
  * `packages`, or create it from an image root (`createOs({ image })`). `dir` is the image's
  * directory (PREINSTALLED_DIR).
  */
+const inflateWheelMember = (raw, size) => inflateRawSync(raw, { maxOutputLength: Math.max(1, size) })
+
 export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
   return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'eh' : 'base'}:${dir}`, async () => {
     const indexPath = resolve(dir, 'preinstalled.json')
     if (!existsSync(indexPath)) throw new Error('PREINSTALLED_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or createOs({ image })')
     const readFile = async path => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
-    const commands = await imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions, readFile })
     const pythonPath = resolve(dir, 'python.json')
     const clang = installedClangIndex(dir)
-    return {
-      ...clang ? await clangImagePackages(cas, { index: clang, readFile }) : {},
-      ...existsSync(pythonPath) ? await pythonImagePackages(cas, { index: JSON.parse(readFileSync(pythonPath, 'utf8')), exceptions, readFile }) : {},
-      ...commands,
-    }
+    const pythonPromise = existsSync(pythonPath)
+      ? (async () => {
+          const index = JSON.parse(readFileSync(pythonPath, 'utf8'))
+          // Reuse the shared preinstalledPython(cas) cache whenever the interpreter runs under this profile.
+          if (index.python?.linking === 'dynamic' || index.python?.exceptions !== 'wasm-eh-v1' || exceptions === 'wasm-eh-v1') {
+            return (await preinstalledPython(cas, { dir })).packages
+          }
+          return pythonImagePackages(cas, { index, exceptions, readFile, inflateRaw: inflateWheelMember })
+        })()
+      : Promise.resolve({})
+    const [clangPkgs, pythonPkgs, commands] = await Promise.all([
+      clang ? clangImagePackages(cas, { index: clang, readFile }) : Promise.resolve({}),
+      pythonPromise,
+      imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions, readFile }),
+    ])
+    return { ...clangPkgs, ...pythonPkgs, ...commands }
   })
 }
 
@@ -157,7 +173,16 @@ export function preinstalledPython(cas, { dir = PREINSTALLED_DIR } = {}) {
     const index = JSON.parse(readFileSync(indexPath, 'utf8'))
     if (index.format !== PYTHON_IMAGE_FORMAT) throw new Error('PYTHON_IMAGE_INDEX_INVALID')
     const readFile = async path => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
-    return { index, readFile, packages: await pythonImagePackages(cas, { index, readFile, exceptions: index.python?.exceptions ?? undefined }) }
+    return {
+      index,
+      readFile,
+      packages: await pythonImagePackages(cas, {
+        index,
+        readFile,
+        exceptions: index.python?.exceptions ?? undefined,
+        inflateRaw: inflateWheelMember,
+      }),
+    }
   })
 }
 
@@ -506,4 +531,36 @@ export async function osResult(app, { name, operationId }) {
 /** Query the unified `chronolog-tool/v1` contract descriptor for `os/<name>`. */
 export async function describeOs(app, { name }) {
   return app.query(osTopic(name), { query: 'describe' })
+}
+
+/**
+ * One-call Node bootstrap for an agentic P2P coding sandbox: ensures the default OS (`os/<name>`)
+ * is created and bound if not already present, optionally converges an environment preset (such as
+ * `'coding'` or `'data-science'`), and returns an opened `openSandbox()` handle.
+ */
+export async function createSandbox(app, {
+  name = 'dev',
+  domain = 'os',
+  drive = 'vfs',
+  procs = 'procs',
+  preset = null,
+  envOptions = {},
+  caughtUp = true,
+  ...osOptions
+} = {}) {
+  const topic = osTopic(name)
+  const bindings = app?.session?.authority?.latest?.()?.registers?.bindings
+  const bound = bindings instanceof Map ? bindings.has(topic) : false
+  if (!bound) {
+    await createOs(app, { name, domain, drive, procs, ...osOptions })
+  }
+  if (preset !== null && preset !== undefined) {
+    const manifest = typeof preset === 'string' ? ENV_PRESETS[preset] : preset
+    if (!manifest) {
+      throw Object.assign(new Error(`Unknown sandbox preset: ${String(preset)}`), { code: 'SANDBOX_UNKNOWN_PRESET' })
+    }
+    const { lock } = await lockEnv(manifest, { cas: app.cas, ...envOptions })
+    await applyEnv(app, { lock, osName: name, ...envOptions })
+  }
+  return openSandbox(app, { name, domain, drive, caughtUp })
 }

@@ -6,8 +6,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT } from '@chronolog/materializer'
-import { KERNEL_ARGS, encodeKernelRequest, kernelReply, parseKernelFrames } from '../packages/wasm-os/src/notebook-kernel.mjs'
-import { imagePythonPackages, pythonImageMissing } from './job-helpers.mjs'
+import { KERNEL_ARGS, createKernelSession, encodeKernelRequest, kernelReply, parseKernelFrames, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
+import { imagePythonPackages, openJobOs, pythonImageMissing, pythonJobMissing, pythonJobProgram } from './job-helpers.mjs'
+import { PYTHON_FUEL, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
@@ -124,4 +125,48 @@ test('with the image\'s libraries mounted the kernel runs cells in an Interactiv
   assert.match(reply(2).outputs[0].text, /per loop/u)
   assert.equal(reply(3).ename, 'ZeroDivisionError')
   assert.ok(reply(3).outputs.at(-1).traceback.length > 1)
+})
+
+test('two peers collaboratively share and continue a real CPython notebook kernel across yielded multi-quantum steps', {
+  timeout: 240000, skip: pythonJobMissing,
+}, async t => {
+  const QUANTUM_FUEL = 100_000_000
+  const g = await openJobOs(t, async cas => {
+    const packages = await imagePythonPackages(cas)
+    const descriptor = await putJobProgram(cas, pythonJobProgram(), { packages: { python3: packages.python3 }, maxFuel: PYTHON_FUEL })
+    return { python: { descriptor, maxFuel: PYTHON_FUEL } }
+  }, { factFuel: 16_000_000 })
+
+  const descriptorRef = g.app.session.authority.latest().registers.bindings.get('os/dev').config.jobs.python.descriptor
+  const makeKernel = (app, win) => createKernelSession({
+    transport: procTreeKernelTransport(app, { simulate: input => app.simulate(input) }),
+    window: win, descriptorRef, cellFuel: PYTHON_FUEL, quantumFuel: QUANTUM_FUEL,
+  })
+  const text = reply => reply.outputs.map(out => out.text ?? out.data?.['text/plain'] ?? `${out.ename}: ${out.evalue}`).join('')
+
+  // Peer A spawns the shared CPython kernel and sets state
+  const peerA = makeKernel(g.app, 'shared-nb')
+  const first = await peerA.execute({ cell: 'c1', source: 'x = 40\nx' })
+  assert.equal(text(first.reply), '40')
+
+  // Peer A kicks off a multi-quantum loop that yields after its first quantum
+  const kicked = await peerA.execute({
+    named: first.kernel,
+    cell: 'c2',
+    source: 'acc = 0\nfor i in range(250000):\n    acc += i\nx = x + 2\nx',
+    maxQuanta: 16,
+    yieldAfterFirst: true,
+  })
+  assert.equal(kicked.yielded, true, 'the long real CPython loop must yield cleanly on quantumFuel')
+  // Peer B (separate session & store) catches up and continues Peer A's exact CPython checkpoint
+  const peerBApp = await g.open({ policy: { mode: 'execute' }, attest: true })
+  await peerBApp.caughtUp()
+  const peerB = makeKernel(peerBApp, 'shared-nb')
+  const cont = await peerB.continueRun({ pid: kicked.kernel.pid, requestId: kicked.requestId, cell: 'c2', maxQuanta: 16 })
+  assert.ok(cont.steps >= 1, 'Peer B cooperatively stepped the real CPython kernel')
+  assert.equal(text(cont.reply), '42')
+
+  // Peer B continues on the exact same live CPython kernel, inheriting Peer A's variables
+  const third = await peerB.execute({ named: cont.kernel, cell: 'c3', source: 'x + 8' })
+  assert.equal(text(third.reply), '50', 'Peer B inherits Peer A heap state from the shared CPython checkpoint')
 })

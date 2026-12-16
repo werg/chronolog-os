@@ -12,7 +12,7 @@ import {
 } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { INLINE_OUTPUT_BYTES, OUTPUT_FILES, externalizeOutputs, inlineOutputs, outputFiles, outputValue } from '../packages/wasm-os/src/notebook-outputs.mjs'
 import { notebookPageHtml, PUBLISHED_POLICY } from '../scripts/desktop-apps/notebook-publish.mjs'
-import { installResult, linkedCell, progressText } from '../scripts/desktop-apps/notebook-status.mjs'
+import { installResult, linkedCell, peerActivityText, progressText } from '../scripts/desktop-apps/notebook-status.mjs'
 import { installDesktopBridge } from '../scripts/desktop-apps/bridge.mjs'
 import vm from 'node:vm'
 import { PREVIEW_HEIGHT, PREVIEW_WIDTH, drawPreview, plotUrl, previewModel } from '../scripts/desktop-apps/notebook-preview.mjs'
@@ -372,4 +372,9 @@ test('a cell shows what its device downloads, and nothing once there is nothing 
   assert.equal(progressText({ ...none, download: { received: 12e6, total: null, fraction: null, text: 'Downloading · 12 MB so far' } }),
     'Downloading · 12 MB so far', 'the download shows while it runs')
   assert.equal(progressText(none), '', 'a finished download leaves no note')
+  assert.equal(progressText({ event: 'quantum', steps: 2, maxQuanta: 8 }), 'Computing… step 2 of 8 (checkpointed for peers)')
+  assert.match(progressText({ ...none, waiting: 'numpy.whl', waitingForOtherOwner: true }), /kernel owner's browser to fetch numpy\.whl/u)
+  assert.equal(peerActivityText({ running: { by: 'Ada', cell: 'c2' } }, [{ id: 'c1' }, { id: 'c2' }]), 'Ada is running cell 2…')
+  assert.equal(peerActivityText({ state: 'yielded', step: 7 }), 'paused mid-computation at state 7 — any peer can continue')
+  assert.equal(peerActivityText({ state: 'waiting_http', waiting: 'scipy.whl', waitingForOtherOwner: true }), "waiting for kernel owner's browser (scipy.whl)")
 })

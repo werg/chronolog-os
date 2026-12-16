@@ -10,8 +10,8 @@ const maxNpmPackages = 64
 const maxNpmAttempts = 128
 const hash = (bytes, algo = 'sha256', format = 'hex') => createHash(algo).update(bytes).digest(format)
 
-export async function download(url, fetchFn, limit = maxSize) {
-  const response = await fetchFn(url, { redirect: 'error' })
+export async function download(url, fetchFn, limit = maxSize, init = undefined) {
+  const response = await fetchFn(url, { ...init, redirect: 'error' })
   if (!response.ok) throw new Error('IMPORT_HTTP_' + response.status)
   if (!response.body || Number(response.headers.get('content-length')) > limit) throw new Error('IMPORT_SIZE')
   const chunks = []
@@ -109,7 +109,10 @@ export async function resolveNpmGraph(cas, requests, fetchFn) {
     if (!indexes.has(name)) {
       if (indexes.size >= maxNpmPackages) throw new Error('NPM_GRAPH_LIMIT')
       const url = 'https://registry.npmjs.org/' + encodeURIComponent(name)
-      const { versions } = JSON.parse(await download(url, fetchFn, 16 * 1024 * 1024))
+      // Request npm's abbreviated install packument (typically 10-50x smaller than full metadata).
+      const { versions } = JSON.parse(await download(url, fetchFn, 16 * 1024 * 1024, {
+        headers: { Accept: 'application/vnd.npm.install-v1+json, application/json;q=0.9' },
+      }))
       indexes.set(name, Object.fromEntries(Object.entries(versions).map(([v, data]) => [v, data.dist])))
     }
     const versions = indexes.get(name)

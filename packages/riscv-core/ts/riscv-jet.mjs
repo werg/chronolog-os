@@ -42,6 +42,12 @@ export function createRiscvMachineJet(emulatorHash, { addonPath = RISCV_JET_NODE
     version,
     programHash,
     profileId: MACHINE_JET_PROFILE,
+    // A reducer pool worker registers the same jet (napi_register_module_v1: context-aware; the
+    // Cranelift code cache is process-wide behind a Mutex)
+    worker: {
+      module: import.meta.url, export: 'registerRiscvMachineJet', workerSafe: true,
+      args: [programHash, { version, ...(addonPath === RISCV_JET_NODE_PATH ? {} : { addonPath }) }],
+    },
     invoke({ pages }) {
       const handle = addon.create(pages)
       let closed = false

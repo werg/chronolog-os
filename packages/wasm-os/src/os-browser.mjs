@@ -20,6 +20,7 @@ import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig } from 
 import { putWasiToolPackage } from './wasi-package.mjs'
 
 export { submitAuthorTime, base64ToBytes }
+export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
 
 export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
 

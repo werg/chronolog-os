@@ -51,26 +51,46 @@ export async function clangImagePackages(cas, { index, readFile } = {}) {
     if (!(bytes instanceof Uint8Array)) throw new Error(`CLANG_IMAGE_FILE_MISSING:${path}`)
     return bytes
   }
-  const lib = {}
-  for (const path of Object.keys(index.files).sort()) if (path.startsWith('lib/')) lib[path.slice(4)] = await read(path)
-  const libRoot = (await putTreeDag(cas, lib, 'public')).ref
-  const version = String(index.llvm)
-  const program = async (name, entry, commands, tool) => {
-    const { hash } = await putBlobDag(cas, await read(entry), 'public')
-    const ref = (await putPackageDag(cas, {
-      name, version, runtime: 'wasi-proc-v3',
-      fileRefs: { [entry]: casRef(hash) },
-      wasm: { entry, abi: 'wasi-proc-v3' },
-      tool: { bin: Object.fromEntries(commands.map(command => [command, entry])), ...tool, limits },
-    }, 'public')).ref
-    return Object.fromEntries(commands.map(command => [command, ref]))
+  const run = async store => {
+    const libPaths = Object.keys(index.files).filter(path => path.startsWith('lib/')).sort()
+    const libEntries = await Promise.all(libPaths.map(async path => [path.slice(4), await read(path)]))
+    const libRoot = (await putTreeDag(store, Object.fromEntries(libEntries), 'public')).ref
+    const version = String(index.llvm)
+    const program = async (name, entry, commands, tool) => {
+      const { hash } = await putBlobDag(store, await read(entry), 'public')
+      const ref = (await putPackageDag(store, {
+        name, version, runtime: 'wasi-proc-v3',
+        fileRefs: { [entry]: casRef(hash) },
+        wasm: { entry, abi: 'wasi-proc-v3' },
+        tool: { bin: Object.fromEntries(commands.map(command => [command, entry])), ...tool, limits },
+      }, 'public')).ref
+      return Object.fromEntries(commands.map(command => [command, ref]))
+    }
+    const [ccPkgs, llvmPkgs] = await Promise.all([
+      program('cc', 'bin/cc.wasm', CC_COMMANDS, {
+        libRoot, description: `C and C++ compiler driver (Clang ${version}, wasi-sdk ${index.wasiSdk} sysroot)`,
+      }),
+      program('llvm', 'bin/llvm.wasm', LLVM_COMMANDS, {
+        description: `Clang, LLD and LLVM binutils ${version} (llvm-project ${String(index.rev).slice(0, 12)})`,
+      }),
+    ])
+    return { ...ccPkgs, ...llvmPkgs }
   }
-  return {
-    ...await program('cc', 'bin/cc.wasm', CC_COMMANDS, {
-      libRoot, description: `C and C++ compiler driver (Clang ${version}, wasi-sdk ${index.wasiSdk} sysroot)`,
-    }),
-    ...await program('llvm', 'bin/llvm.wasm', LLVM_COMMANDS, {
-      description: `Clang, LLD and LLVM binutils ${version} (llvm-project ${String(index.rev).slice(0, 12)})`,
-    }),
+  if (typeof cas?.beginBatch !== 'function' || typeof cas?.flushBatch !== 'function') return run(cas)
+  const batch = cas.beginBatch()
+  const staged = new Proxy(cas, {
+    get(target, prop) {
+      if (prop === 'put') return (bytes, links = [], partition = 'public', opts = {}) => target.put(bytes, links, partition, { ...opts, staged: true })
+      const value = Reflect.get(target, prop, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+  try {
+    const result = await run(staged)
+    await cas.flushBatch(batch)
+    return result
+  } catch (error) {
+    cas.rollbackBatch?.(batch)
+    throw error
   }
 }

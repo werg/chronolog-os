@@ -91,7 +91,9 @@ npm run chronolog -- env lock
 ```
 
 `init` refuses to overwrite `chronolog.env.json`. Choose `minimal`, `web`,
-`python`, `data`, `systems` or `full`. Review the manifest before resolving
+`python`, `coding`, `data`, `systems` or `full`. `coding` combines CPython 3.13
+and its pinned libraries with QuickJS (`js`/`node`), `rg`, `fd`, `jq`, `sqlite3`,
+`tree-sitter`, `oxc`/`ast`, and `wasm-tools`. Review the manifest before resolving
 remote sources. The lock pins exact package references and available
 provenance. Keep the corresponding bytes in `.chronolog/packages.sqlite`
 or another trusted content-addressed store (CAS). A lock alone cannot
@@ -369,6 +371,33 @@ For a private working copy, use `forkComputer(app)`, run commands with
 `fork.run`, review `fork.diff()`, then call `fork.publish()` or
 `fork.discard()`.
 
+## Use the high-level Agentic Sandbox SDK
+
+For coding agents and shared P2P development workflows, import `createSandbox` or `openSandbox` from
+`@chronolog/wasm-os` (or `openSandbox` from browser-safe `@chronolog/wasm-os/browser` /
+`@chronolog/wasm-os/sandbox`). It waits for `app.caughtUp()` by default, exposes zero-turn
+environment introspection (`inspect()`), direct VFS primitives with optimistic version checks
+(`fs.read`, `fs.write`, `fs.edit`, `fs.search`, `fs.find`), speculative O(1) forks (`try(fn)`),
+collaborative multi-peer Python notebook kernels (`kernel()`), and JSON-Schema tool definitions
+(`agentTools()`) ready for MCP or LLM tool-calling loops.
+
+```js
+import { createSandbox, openSandbox } from '@chronolog/wasm-os'
+
+// One-call Node bootstrap (creates default OS if unbound, optionally converges a preset)
+const sb = await createSandbox(app, { name: 'dev', preset: 'coding' })
+// Or attach to an already-bound OS in Node or browser:
+// const sb = await openSandbox(app, { name: 'dev' })
+const info = await sb.inspect()
+await sb.fs.write('/mnt/work/app.js', 'console.log(41 + 1)\n')
+const spec = await sb.try(async fork => {
+  await fork.fs.edit('/mnt/work/app.js', { oldText: '41 + 1', newText: '6 * 7' })
+  return fork.exec('js /mnt/work/app.js')
+})
+if (spec.result.ok) await spec.publish()
+else await spec.discard()
+```
+
 ## Release a guest's HTTP request
 
 The account that owns a request releases it on its own device. A guest
@@ -465,8 +494,14 @@ node scripts/build-sqlite-wasi.mjs --check
 node scripts/build-tree-sitter.mjs --check
 ```
 
-Omit `--check` to update the corresponding artifacts. The Rust script covers
-the shell, jaq and Wasm tools. On Linux, `nix build .#wasm-tools` builds
+Omit `--check` to update the corresponding artifacts. The Rust script always
+runs Cargo. Repeat builds skip Binaryen for a command when its raw Wasm,
+installed artifact, optimizer, Node runtime and build script match the previous
+build. Each record lives beside Cargo’s output as `*.wasm.binaryen.sha256`.
+Delete a record to force optimization. `--check` always optimizes independently
+and leaves both artifacts and records untouched.
+
+The Rust script covers the shell, jaq and Wasm tools. On Linux, `nix build .#wasm-tools` builds
 this same subset with locked inputs. `npm run build:wasm-os:all` also builds
 Oxc with Cargo.
 

@@ -58,6 +58,8 @@ export function registerJets(registry, {
     const instantiate = adapter(native, stats)
     const jet = {
       jetId: 'chronolog-wasmtime-' + programHash, version: '0.1.0', profileId: 'wasi-proc-v3', programHash,
+      // A reducer pool worker registers the same jet (napi-rs: context-aware, one engine per process)
+      worker: { module: import.meta.url, export: 'registerJets', args: [{ programHashes: [programHash] }], workerSafe: true },
       stats: () => ({ ...stats }),
       async invoke({ runWithEngine }) {
         if (!runWithEngine) throw unsupported()

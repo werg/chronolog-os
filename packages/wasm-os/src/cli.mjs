@@ -12,7 +12,7 @@ import { ENV_PRESETS, lockEnv, diffEnv, applyEnv, executionPolicy } from './env.
 import { proveProcess, verifyProcessProof } from './zk.mjs'
 import { readStarterPackageBytes } from './packages.mjs'
 
-const help = `chronolog env init [--preset web|python|data|systems|full|minimal] [--channel core]
+const help = `chronolog env init [--preset web|python|coding|data|systems|full|minimal] [--channel core]
   [--execution-policy auto|wasm-only|linux-rv64|linux-arm64]
 chronolog env lock [--session host.mjs] [--precompile]
 chronolog env diff|apply --session host.mjs [--os dev] [--prune]
@@ -200,8 +200,8 @@ async function nixPackage(action, attrs, values, openSession) {
   })
   const pipeline = await load('pipeline.mjs')
   if (action === 'check') {
-    const { check } = await load('check.mjs')
-    const out = await pipeline.pool(attrs, 4, attr => check(attr, { cwd: pipeline.REPO }))
+    const { checkMany } = await load('check.mjs')
+    const out = await checkMany(attrs, { cwd: pipeline.REPO })
     return out.length === 1 ? out[0] : out
   }
   if (attrs.length !== 1 || (values.channel === undefined) !== (values.session === undefined)) throw new Error(help)

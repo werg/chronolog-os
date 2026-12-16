@@ -194,14 +194,18 @@ export function main(argv) {
       // With libchronolog-posix linked (wasi-posix), its signal functions replace compat's stubs.
       const real = values.variant === 'wasi-posix' ? /^(?:sig[a-z]*|pthread_sigmask)$/u : /^$/u
       entry.compatStubs = Object.keys(stubs).filter(s => functionNames.includes(s) && !real.test(s)).sort()
-      const flags = ['-Oz', '--strip-debug', '--strip-producers', '--enable-bulk-memory', '--enable-sign-ext',
+      const featureFlags = ['--strip-debug', '--strip-producers', '--enable-bulk-memory', '--enable-sign-ext',
         '--enable-nontrapping-float-to-int', '--enable-mutable-globals',
         ...(usesExceptions ? ['--enable-exception-handling', '--enable-reference-types'] : [])]
+      // Heavy -Oz optimization can OOM/stall on large (>12 MiB) Go/multi-crate Wasm binaries;
+      // still run wasm-opt with the exact feature flags to validate and strip debug/producers.
+      const flags = bytes.length <= 12 * 1024 * 1024 ? ['-Oz', ...featureFlags] : featureFlags
       const tmp = join(out, `.${name}.opt`)
       try {
         execFileSync('wasm-opt', [...flags, path, '-o', tmp], { stdio: ['ignore', 'ignore', 'pipe'] })
       } catch (error) {
-        dropped.push({ name, reason: 'wasm-opt rejected the module (features outside the runtime profile)', detail: String(error.stderr).slice(0, 400) })
+        const stderr = String(error.stderr ?? '').trim()
+        dropped.push({ name, reason: 'wasm-opt rejected the module (features outside the runtime profile)', detail: (stderr || error.message || '').slice(0, 400) })
         continue
       }
       final = new Uint8Array(readFileSync(tmp))

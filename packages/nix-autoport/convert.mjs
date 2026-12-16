@@ -64,18 +64,45 @@ export function buildFailure(text, attr = null) {
   return { ...base, kind: 'unknown', category: 'other', detail: nixErrorLine(s) }
 }
 
+/** Extract the failing derivation path mentioned in a `nix build` error, if any. */
+export function failedDrvPath(text) {
+  const s = String(text)
+  const logHint = /nix log\s+(\/nix\/store\/[0-9a-z]{32}-[^\s'"]+\.drv)/u.exec(s)
+  if (logHint) return logHint[1]
+  const matches = [...s.matchAll(/builder for '(\/nix\/store\/[0-9a-z]{32}-[^']+?\.drv)' failed/gu)]
+  return matches.map(m => m[1]).find(p => !p.includes('chronolog-autoport-')) ?? matches[0]?.[1] ?? null
+}
+
 /** `nix build` an autoport output; `rebuild` repeats the build and fails if the bytes differ. */
 export async function build(attr, target, { flake = '.', cwd, timeoutMs = 1_800_000, rebuild = false } = {}) {
+  const t0 = performance.now()
   const installable = `${flake}#autoport.${target}.${attr}`
   const res = await nix(['build', '--no-link', '--json', ...(rebuild ? ['--rebuild'] : []), installable], { cwd, timeoutMs })
-  if (!res.ok) return { ok: false, installable, failure: rebuild && /may not be deterministic|not reproducible/u.test(res.stderr)
-    ? { kind: 'not-reproducible', category: 'reproducibility', detail: nixErrorLine(res.stderr) }
-    : buildFailure(res.stderr, attr) }
+  const durationMs = Math.round(performance.now() - t0)
+  if (!res.ok) {
+    let detailText = res.stderr
+    let failure = rebuild && /may not be deterministic|not reproducible/u.test(detailText)
+      ? { kind: 'not-reproducible', category: 'reproducibility', detail: nixErrorLine(detailText) }
+      : buildFailure(detailText, attr)
+    // When Nix suppresses the build output behind "For full logs, run 'nix log ...'", fetch
+    // the log tail so the failure category and compiler error line are transparent.
+    if (failure.category === 'other' && !rebuild) {
+      const drv = failedDrvPath(detailText)
+      if (drv) {
+        const logRes = await nix(['log', drv], { cwd, timeoutMs: 15_000 })
+        if (logRes.ok && logRes.stdout) {
+          const tail = logRes.stdout.slice(-131072)
+          failure = buildFailure(`${detailText}\n${tail}`, attr)
+        }
+      }
+    }
+    return { ok: false, installable, durationMs, failure }
+  }
   const [{ drvPath, outputs }] = JSON.parse(res.stdout)
   const info = await nix(['path-info', '--json', outputs.out], { cwd })
   const parsed = info.ok ? JSON.parse(info.stdout) : null
   const narHash = Array.isArray(parsed) ? parsed[0]?.narHash : parsed?.[outputs.out]?.narHash
-  return { ok: true, installable, drvPath, outPath: outputs.out, narHash: narHash ?? null }
+  return { ok: true, installable, durationMs, drvPath, outPath: outputs.out, narHash: narHash ?? null }
 }
 
 function filesUnder(dir, prefix = '') {

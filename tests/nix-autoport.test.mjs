@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { classify, scanSourceTree } from '../packages/nix-autoport/check.mjs'
-import { buildFailure, symbolCategory, validateOutput } from '../packages/nix-autoport/convert.mjs'
+import { buildFailure, failedDrvPath, symbolCategory, validateOutput } from '../packages/nix-autoport/convert.mjs'
 import { rewriteStorePaths, sortExecutables, wasmSections } from '../packages/nix-autoport/postprocess.mjs'
 import { staticElf } from './nix-autoport-fixtures/elf.mjs'
 import { wasmEhGuest } from './wasm-eh-fixture.mjs'
@@ -33,6 +33,9 @@ test('check verdicts from real nixpkgs eval output and source scans', () => {
   assert.match(cowsay.targets.wasi.blockers[0].detail, /perl/)
 
   assert.deepEqual(kinds(verdictOf('micro').targets.wasi.blockers), ['go'], 'Go modules are not cross-compiled to wasip1')
+  const microGo = verdictOf('micro', { goWasip1: true })
+  assert.equal(microGo.verdict, 'wasi-A', 'pure-Go modules convert directly to wasip1 when enabled')
+  assert.ok(microGo.targets.wasi.notes.some(n => n.includes('GOOS=wasip1')), 'Go wasip1 note recorded')
   assert.ok(kinds(verdictOf('nano').targets.wasi.blockers).includes('threads'), 'threads block WASI')
   assert.equal(verdictOf('nano').targets.wasi.blockers[0].detail, 'guest closure has ncurses', 'ncurses in the guest closure means terminals')
 
@@ -76,6 +79,11 @@ error: builder for '/nix/store/7ibks2h0xpy2j98brlxi4f29f0x0qab9-ncurses-static-w
   assert.equal(symbolCategory('tcgetattr'), 'termios')
   assert.equal(symbolCategory('pthread_create'), 'threads')
   assert.equal(symbolCategory('qsort_r'), 'posix-gap')
+  assert.equal(
+    failedDrvPath("error: builder for '/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-chronolog-autoport-wasi-foo.drv' failed\nFor full logs, run 'nix log /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-foo-1.0.drv'."),
+    '/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-foo-1.0.drv',
+    'extracts failing drv path from nix log hint',
+  )
 })
 
 test('the source scanner counts program call sites, not tests or gnulib replacements', () => {

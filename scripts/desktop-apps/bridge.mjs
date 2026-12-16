@@ -63,7 +63,7 @@ export function installDesktopBridge() {
   // the window ({ key, label, color, cell, at, ... }) and who signed each saved step
   // ({ command, by, at }, names only). Each reaches `adapter.presence(viewers)` / `adapter.history(entries)`.
   // and, in a turn-based window (Chess), its seats ([{ held, mine, by }], `adapter.seats(seats)`).
-  const told = { presence: null, history: null, seats: null }
+  const told = { presence: null, history: null, seats: null, kernelStatus: null }
   const seatCalls = []
   const tell = kind => { try { if (told[kind]) adapter?.[kind]?.(told[kind]) } catch {} }
   let timer, revision = 0, composing = false
@@ -153,6 +153,7 @@ export function installDesktopBridge() {
       tell('presence')
       tell('history')
       tell('seats')
+      tell('kernelStatus')
     },
     // One request to the window's kernel process. The Desktop runs it as an
     // operation of that process and answers with the result or a refusal.
@@ -196,6 +197,10 @@ export function installDesktopBridge() {
     if (type === 'presence' || type === 'history' || type === 'seats') {
       const list = type === 'presence' ? data.viewers : type === 'seats' ? data.seats : data.entries
       if (Array.isArray(list)) { told[type] = list; tell(type) }
+      return
+    }
+    if (type === 'kernel-status') {
+      if (data.status && typeof data.status === 'object') { told.kernelStatus = data.status; tell('kernelStatus') }
       return
     }
     if (type === 'reveal') {

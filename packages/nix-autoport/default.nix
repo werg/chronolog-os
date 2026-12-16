@@ -10,7 +10,7 @@
 # libraries, LLVM setjmp/longjmp over exnref exceptions, a small set of compat headers and weak
 # definitions (compat/), checks and threads and NLS off, and runtime-only script interpreters taken
 # from the build platform. Nothing here edits a package recipe.
-{ nixpkgs, system ? "x86_64-linux", nixpkgsRev ? "unknown", extraCompat ? null }:
+{ nixpkgs, system ? "x86_64-linux", nixpkgsRev ? "unknown", extraCompat ? null, rustWasi ? null }:
 let
   lib = import (nixpkgs + "/lib");
   native = import nixpkgs { localSystem = system; };
@@ -128,9 +128,32 @@ let
   };
 
   # Build-option choices (never source patches) for libraries many commands need. Each turns off a
-  # feature that needs processes, which pcre2grep's callout scripts do.
+  # feature that needs processes, NLS or man pages that cross builds omit.
   wasiChoices = final: prev: {
     pcre2 = prev.pcre2.overrideAttrs (o: { configureFlags = (o.configureFlags or []) ++ [ "--disable-pcre2grep-callout" ]; });
+    # enable_nls = "no" turns NLS off everywhere, and compat/include/libintl.h provides no-op
+    # gettext macros; replacing guest gettext avoids cross-building GNU gettext-1.0 for WASI.
+    gettext = final.stdenv.mkDerivation {
+      pname = "chronolog-wasi-gettext-stub";
+      version = prev.gettext.version or "0.0";
+      dontUnpack = true;
+      dontConfigure = true;
+      buildPhase = ''
+        $AR rcs libintl.a
+        $AR rcs libasprintf.a
+      '';
+      installPhase = ''
+        mkdir -p $out/include $out/lib
+        cp ${./compat/include/libintl.h} $out/include/libintl.h
+        cp libintl.a libasprintf.a $out/lib/
+      '';
+    };
+    # Cross-compiled libjpeg-turbo omits man pages while keeping a `man` output in nixpkgs.
+    libjpeg_turbo = prev.libjpeg_turbo.overrideAttrs (o: {
+      postInstall = (o.postInstall or "") + ''
+        if [ -n "''${man:-}" ]; then mkdir -p "$man/share/man"; fi
+      '';
+    });
   };
 
   rv64Set = keep: import nixpkgs {
@@ -145,7 +168,83 @@ let
   targets = lib.attrNames sets;
   shared = lib.mapAttrs (_: f: f null) sets;
   setFor = target: attr: if lib.elem attr pruneNames then sets.${target} attr else shared.${target};
-  rawFor = target: attr: lib.getAttrFromPath (lib.splitString "." attr) (setFor target attr);
+  isGoDrv = d: (d ? goModules) || ((d ? vendorHash) && lib.any (n: (n.pname or (lib.getName n)) == "go") (d.nativeBuildInputs or []));
+  isRustDrv = d: (d ? cargoDeps) && lib.isDerivation d.cargoDeps;
+  # Cross-compile pure-Go nixpkgs modules with native Go's built-in wasip1/wasm backend.
+  # Strip DWARF/symbol tables (-s -w), disable checks/postInstall hooks that execute the built
+  # binary on the host, and flatten bin/wasip1_wasm/* into bin/.
+  goWasiDrv = attr:
+    let
+      d = lib.getAttrFromPath (lib.splitString "." attr) native;
+    in d.overrideAttrs (o: {
+      env = (o.env or {}) // { GOOS = "wasip1"; GOARCH = "wasm"; CGO_ENABLED = "0"; };
+      ldflags = (o.ldflags or []) ++ [ "-s" "-w" ];
+      doCheck = false;
+      doInstallCheck = false;
+      postInstall = ''
+        if [ -d "$out/bin/wasip1_wasm" ]; then
+          mv "$out/bin/wasip1_wasm"/* "$out/bin/"
+          rmdir "$out/bin/wasip1_wasm"
+        fi
+      '';
+    });
+  # Cross-compile pure-Rust nixpkgs crates directly with the prebuilt wasm32-wasip1 toolchain
+  # from rust-overlay (no from-source cross-rustc build). Reuses nixpkgs' cargoDeps vendor tree.
+  rustWasiDrv = attr:
+    let
+      d = lib.getAttrFromPath (lib.splitString "." attr) native;
+      pname = d.pname or (lib.getName d);
+      version = d.version or (lib.getVersion d);
+      subdir = d.buildAndTestSubdir or d.cargoRoot or null;
+      noDef = d.buildNoDefaultFeatures or false;
+      feats = d.buildFeatures or [];
+      extraFlags = d.cargoBuildFlags or [];
+    in native.stdenv.mkDerivation {
+      pname = "${pname}-wasip1";
+      inherit version;
+      inherit (d) src cargoDeps;
+      patches = d.patches or [];
+      nativeBuildInputs = [ rustWasi native.rustPlatform.cargoSetupHook ];
+      dontConfigure = true;
+      doCheck = false;
+      doInstallCheck = false;
+      CARGO_BUILD_TARGET = "wasm32-wasip1";
+      CARGO_PROFILE_RELEASE_OPT_LEVEL = "z";
+      CARGO_PROFILE_RELEASE_LTO = "thin";
+      CARGO_PROFILE_RELEASE_STRIP = "symbols";
+      buildPhase = ''
+        runHook preBuild
+        ${lib.optionalString (subdir != null && subdir != "") ''cd "${subdir}"''}
+        cargo build --release --offline --target wasm32-wasip1 \
+          ${lib.optionalString noDef "--no-default-features"} \
+          ${lib.optionalString (feats != []) "--features ${lib.escapeShellArg (lib.concatStringsSep "," feats)}"} \
+          ${lib.escapeShellArgs extraFlags}
+        runHook postBuild
+      '';
+      installPhase = ''
+        runHook preInstall
+        mkdir -p "$out/bin"
+        for f in target/wasm32-wasip1/release/*.wasm; do
+          [ -f "$f" ] || continue
+          base="$(basename "$f" .wasm)"
+          cp "$f" "$out/bin/$base"
+        done
+        if [ -z "$(ls -A "$out/bin")" ]; then
+          echo "rustWasiDrv: no .wasm binaries produced in target/wasm32-wasip1/release" >&2
+          exit 1
+        fi
+        runHook postInstall
+      '';
+      meta = d.meta or {};
+    };
+  rawFor = target: attr:
+    let
+      nativeDrv = lib.attrByPath (lib.splitString "." attr) null native;
+    in if target != "rv64" && nativeDrv != null && lib.isDerivation nativeDrv && isGoDrv nativeDrv
+      then goWasiDrv attr
+      else if target != "rv64" && rustWasi != null && nativeDrv != null && lib.isDerivation nativeDrv && isRustDrv nativeDrv && (nativeDrv.buildInputs or []) == []
+      then rustWasiDrv attr
+      else lib.getAttrFromPath (lib.splitString "." attr) (setFor target attr);
 
   convert = target: attr: let
     drv = rawFor target attr;
@@ -207,7 +306,7 @@ in lib.genAttrs targets lazy // {
   # For attributes nested below the top level (e.g. "luaPackages.foo").
   port = convert;
   recipe = { inherit nixpkgsRev overlaySha256; format = "chronolog-autoport-recipe/v1";
-    posix = posixHook != null; };
+    posix = posixHook != null; goWasip1 = true; rustWasip1 = rustWasi != null; };
   # CPython with statically linked extension modules (python/default.nix): autoport.python.ext.<attr>,
   # autoport.python.image.<name>. Its identity is python.recipe, separate from overlaySha256.
   python = import ./python { inherit native; };

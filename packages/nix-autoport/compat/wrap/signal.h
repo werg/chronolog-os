@@ -24,8 +24,24 @@ int sigprocmask(int, const sigset_t *, sigset_t *); int pthread_sigmask(int, con
 #define SA_RESTART 0x10000000
 #define SA_NODEFER 0x40000000
 #define SA_RESETHAND 0x80000000
-struct sigaction { void (*sa_handler)(int); sigset_t sa_mask; int sa_flags; };
+typedef struct { int si_signo; int si_errno; int si_code; } siginfo_t;
+struct sigaction {
+  void (*sa_handler)(int);
+  void (*sa_sigaction)(int, siginfo_t *, void *);
+  sigset_t sa_mask;
+  int sa_flags;
+};
 int sigaction(int, const struct sigaction *, struct sigaction *);
+#endif
+#ifndef FPE_FLTDIV
+#define FPE_INTDIV 1
+#define FPE_INTOVF 2
+#define FPE_FLTDIV 3
+#define FPE_FLTOVF 4
+#define FPE_FLTUND 5
+#define FPE_FLTRES 6
+#define FPE_FLTINV 7
+#define FPE_FLTSUB 8
 #endif
 #ifdef __cplusplus
 }

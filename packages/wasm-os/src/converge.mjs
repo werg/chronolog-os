@@ -227,8 +227,9 @@ export async function ensurePackages(cas, refs, sourceCas) {
 
 export async function applyEnv(app, options = {}) {
   options.signal?.throwIfAborted()
-  const { domain = 'os', sourceCas = null, lock } = options
+  const { domain = 'os', sourceCas = null, lock, onProgress = null } = options
   if (options.ensureTopics !== false && Array.isArray(lock?.topics) && lock.topics.length && app.session?.bindTopic) {
+    onProgress?.({ phase: 'topics', topics: lock.topics })
     const { seedStandardModules } = await import('@chronolog/peer-session/kernel')
     const bindings = app.session.authority?.latest()?.registers?.bindings ?? null
     let std = null
@@ -245,12 +246,15 @@ export async function applyEnv(app, options = {}) {
     }
     if (boundAny) await app.caughtUp()
   }
+  onProgress?.({ phase: 'diff', osName: options.osName ?? 'dev' })
   const { osName, changed, packages, remove, updates, task } = await diffEnv(app, options)
   const installed = keys(packages).map(name => ({ name, ref: packages[name].ref }))
   if (changed) {
     const refs = [...new Set(installed.map(item => item.ref))]
+    onProgress?.({ phase: 'transfer', count: refs.length })
     await ensurePackages(app.cas, refs, sourceCas)
     options.signal?.throwIfAborted()
+    onProgress?.({ phase: 'submit', operationId: task.id, installed: installed.length, removed: remove.length })
     const op = await app.submit({ domain, operationId: task.id, updates, content: refs.map(parseCasRef) })
     // The environment is installed once the write folds here; a preview cannot acknowledge it.
     // A later refusal (a late write) is an ordinary rejection the next read shows, not a wait.
