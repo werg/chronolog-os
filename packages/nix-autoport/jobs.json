@@ -3,7 +3,7 @@
   "programs": {
     "awk": {
       "file": "jobs/gawk-awk.continuation.wasm",
-      "source": "ce609a0cd8cd4f5d477607f2d29f1393b694b19247b9f70a16c109d7cfd17039",
+      "source": "7d6f3b9a8f2832734a0999adc1a6c616dacc9442ee1dc0f51f0ef8ee4fe1eede",
       "requires": [
         "awk"
       ]
@@ -14,18 +14,18 @@
     },
     "bison": {
       "file": "jobs/bison-bison.continuation.wasm",
-      "source": "178efd79d0bdc35e064c0c0d0d02e9a731f18510b7ad07afe9b04d461ed03c4d"
+      "source": "3af6b0dfaf12d619f602a9bf416d8499332e1a1f820f17c33137a96fbed4024d"
     },
     "ed": {
       "file": "jobs/ed-ed.continuation.wasm",
-      "source": "cdb7f47d0d92f8fef77e38043ebe78df78e7fdfba3bd1862a96a72047d155198",
+      "source": "0514d85cc72f23cb68e49002876013d34bcc93a7ac25cdbaddc85d75faba0601",
       "requires": [
         "ed"
       ]
     },
     "gawk": {
       "file": "jobs/gawk-awk.continuation.wasm",
-      "source": "ce609a0cd8cd4f5d477607f2d29f1393b694b19247b9f70a16c109d7cfd17039",
+      "source": "7d6f3b9a8f2832734a0999adc1a6c616dacc9442ee1dc0f51f0ef8ee4fe1eede",
       "requires": [
         "gawk"
       ]
@@ -68,7 +68,7 @@
     },
     "less": {
       "file": "jobs/less-less.continuation.wasm",
-      "source": "e4323f0134ba7f3f499e705a795799527436911acd6ceb8189eed26c5ed3aef7",
+      "source": "89fb2dc7970ca44cde9ddf5d493fb72ca08938177a66fcd31e862c837f8cb7d5",
       "requires": [
         "less"
       ]
@@ -79,7 +79,7 @@
     },
     "nano": {
       "file": "jobs/nano-nano.continuation.wasm",
-      "source": "6f3d05062ef5120560f1b85568d9ef11e8d80595099a1cbc462b5bc2ca310eba"
+      "source": "451ec70928b35c91bb1b849b7495777a97ce2c3b7902a1c525ceace3ae5f617b"
     },
     "pip": {
       "aliasOf": "python3",
@@ -178,11 +178,11 @@
     },
     "rnano": {
       "file": "jobs/nano-nano.continuation.wasm",
-      "source": "6f3d05062ef5120560f1b85568d9ef11e8d80595099a1cbc462b5bc2ca310eba"
+      "source": "451ec70928b35c91bb1b849b7495777a97ce2c3b7902a1c525ceace3ae5f617b"
     },
     "sqlite3": {
       "file": "jobs/sqlite-sqlite3.continuation.wasm",
-      "source": "945993dcc2f1a67a513b39283cf9d6e2f9e68f1fffcdfcc374bb2da5cc7e16da"
+      "source": "2cf2f41023ccdfac99883871bdf49b89ffff99748f3dcf577cf57bdcace98e9a"
     }
   }
 }

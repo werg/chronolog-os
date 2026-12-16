@@ -5,14 +5,14 @@
   "pname": "bison",
   "version": "3.8.2",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
   "primary": "bison",
   "binaries": [
     {
       "name": "bison",
       "kind": "wasm",
-      "sourceSha256": "6afca0245d442ca5d7f0d704a3f2a1d0477de2e3f549c8ddb915ff4faf8e9f82",
-      "sourceBytes": 784421,
+      "sourceSha256": "bd83d8abdb4dcc3ae4844d55670bbf471b80e720bf708a1d32cf52aafe0cf58b",
+      "sourceBytes": 785226,
       "exceptions": null,
       "compatStubs": [
         "flockfile",
@@ -20,8 +20,8 @@
         "getdtablesize"
       ],
       "file": "bin/bison",
-      "sha256": "178efd79d0bdc35e064c0c0d0d02e9a731f18510b7ad07afe9b04d461ed03c4d",
-      "bytes": 656442
+      "sha256": "3af6b0dfaf12d619f602a9bf416d8499332e1a1f820f17c33137a96fbed4024d",
+      "bytes": 657082
     }
   ],
   "dropped": [
@@ -42,7 +42,7 @@
   },
   "storePaths": {
     "rewritten": [
-      "/nix/store/4kkh0c7zjcjv7kyqxhzir9qcf4z9dfvj-bison-static-wasm32-unknown-wasip1-3.8.2/share/bison"
+      "/nix/store/w3kzqa9ngvahsgcnhpc0iqpjpzsc593b-bison-static-wasm32-unknown-wasip1-3.8.2/share/bison"
     ],
     "unresolved": [
       "bison-static-wasm32-unknown-wasip1-3.8.2",

@@ -111,6 +111,8 @@ After the build, `postprocess.mjs` (inside Nix) keeps only executables of the ta
 
 ### The preinstalled image
 
+Each package in `preinstalled.json` records its own `overlaySha256` from its converted `autoport.json`. All packages share the indexed `nixpkgsRev`. The top-level `overlaySha256` appears only when all included packages used that overlay. A target rebuilt separately can therefore retain its own recipe alongside earlier outputs.
+
 `packages/nix-autoport/preinstall.json` lists curated attributes per target: `wasi`, and `wasi-posix` for programs that need processes, pipes or terminals. `preinstall` converts them, keeps those that validate and pass the smoke run within a 32 MiB image cap, and writes the outputs to `packages/nix-autoport/artifacts/<attr>/` with an index, `preinstalled.json`. `createOs` pins every indexed command as `/pkg/<command>` in the OS descriptor unless the caller passes `packages` (`{}` is a bare image). Commands that need `wasm-eh-v1` are included only in an OS created with that profile. The shell's built-in coreutils keep their short names (`which`, `gzip`, `jq`, ...); the converted programs are always reachable as `/pkg/<name>`. A page serves the same files and calls `imagePackages(cas, { index, readFile })` from `@chronolog/wasm-os/preinstalled`, then passes the map to `createOsFromBytes`.
 
 | Package | Version | Commands | Size |

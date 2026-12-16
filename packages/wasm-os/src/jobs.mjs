@@ -158,13 +158,15 @@ export async function imageJobs(cas, { index, readFile, maxFuel = JOB_MAX_FUEL, 
 }
 
 /**
+ * `useTemplate: true` requests a clean fork for eligible interactive jobs. A
+ * changed profile or drive still boots normally. See procs.describe.templatePrograms.
  * Start `argv` as a foreground job of `os/<name>` on a terminal of `tty` ({ cols, rows }). Returns
  * the process. `permissions` says who else may type into it, step it, signal it or fork it
  * (`owner` by default; a shared terminal passes `writers`). `writes` are the topics it may write
  * (`["db"]` for `chronolog.execute`); a step that stages a write must apply that topic in its fact.
  */
 export async function execOnOs(app, {
-  name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, procs = 'procs', domain = 'os',
+  name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, useTemplate = false, protectFile, procs = 'procs', domain = 'os',
   operationId = `os.exec.${globalThis.crypto.randomUUID()}`, attest = true,
 }) {
   const topic = `os/${name}`
@@ -174,7 +176,7 @@ export async function execOnOs(app, {
   }
   const updates = [
     { topic, command: 'exec', input },
-    { topic: procs, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } },
+    { topic: procs, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic, ...(protectFile !== undefined && { protectFile }), ...(useTemplate ? { useTemplate: true } : {}) } } },
   ]
   if (typeof app.sync !== 'function') {
     const preview = await app.submit({ operationId, updates })

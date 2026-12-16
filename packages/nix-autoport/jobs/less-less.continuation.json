@@ -1,7 +1,7 @@
 {
   "format": "chronolog-asyncify-secondary-memory-prototype/v1",
-  "sourceHash": "e4323f0134ba7f3f499e705a795799527436911acd6ceb8189eed26c5ed3aef7",
-  "moduleHash": "e813388f80a713aa75090d4b100fb18143ac8e0d7fe45597dfbc9a50dd4703e2",
+  "sourceHash": "89fb2dc7970ca44cde9ddf5d493fb72ca08938177a66fcd31e862c837f8cb7d5",
+  "moduleHash": "75bde1b20400888dce5e08117468c6c72512bb99169b46879e187302d3addf57",
   "maxMemoryBytes": 67108864,
   "stackMemoryBytes": 262144,
   "globals": [

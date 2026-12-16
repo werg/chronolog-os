@@ -5,7 +5,7 @@
   "pname": "mpg123",
   "version": "1.33.7",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
   "primary": "mpg123",
   "binaries": [
     {

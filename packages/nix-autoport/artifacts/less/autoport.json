@@ -5,19 +5,19 @@
   "pname": "less",
   "version": "710",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
   "primary": "less",
   "binaries": [
     {
       "name": "less",
       "kind": "wasm",
-      "sourceSha256": "db1e94a7cdc087244a3bfd74cdca335bec282bf372a164ad20f9834bf39dce10",
-      "sourceBytes": 685759,
+      "sourceSha256": "c633fb2958186fe187e0f521cf5f017ba3448130c85e158c08e7da97ff6400a1",
+      "sourceBytes": 686528,
       "exceptions": "wasm-eh-v1",
       "compatStubs": [],
       "file": "bin/less",
-      "sha256": "e4323f0134ba7f3f499e705a795799527436911acd6ceb8189eed26c5ed3aef7",
-      "bytes": 600370
+      "sha256": "89fb2dc7970ca44cde9ddf5d493fb72ca08938177a66fcd31e862c837f8cb7d5",
+      "bytes": 601050
     }
   ],
   "dropped": [],

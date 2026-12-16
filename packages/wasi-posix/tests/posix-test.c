@@ -61,6 +61,28 @@ int main(int argc, char **argv) {
   if (!strcmp(name, "child")) return child(argc, argv);
   const char *c = argc > 1 ? argv[1] : "";
 
+  if (!strcmp(c, "modes")) {
+    struct stat st;
+    int fd = open("note", O_CREAT | O_RDONLY, 0644);
+    check(fd >= 0, "create note");
+    check(stat("note", &st) == 0 && S_ISREG(st.st_mode), "stat note");
+    printf("%o ", st.st_mode & 0777);
+    check(fstat(fd, &st) == 0, "fstat note");
+    printf("%o ", st.st_mode & 0777);
+    close(fd);
+    int dir = open("/tmp", O_RDONLY | O_DIRECTORY);
+    check(dir >= 0 && fstatat(dir, "note", &st, 0) == 0, "relative stat");
+    printf("%o ", st.st_mode & 0777);
+    close(dir);
+    check(access("note", W_OK) == 0, "writable");
+    check(lstat("/pkg/child/child.wasm", &st) == 0, "package");
+    printf("%o ", st.st_mode & 0777);
+    check(access("/pkg/child/child.wasm", W_OK) < 0 && errno == EACCES, "immutable");
+    check(stat("/", &st) == 0, "root");
+    printf("%o\n", st.st_mode & 0777);
+    check(access("missing", F_OK) < 0 && errno == ENOENT, "absent");
+    return 0;
+  }
   if (!strcmp(c, "pipe")) {
     int fds[2];
     check(pipe(fds) == 0, "pipe");

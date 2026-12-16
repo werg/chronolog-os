@@ -5,14 +5,14 @@
   "pname": "xz",
   "version": "5.8.4",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
   "primary": "xz",
   "binaries": [
     {
       "name": "lzcat",
       "kind": "wasm",
-      "sourceSha256": "86f51d1ade5c5f64c7bbadcc43754025947041321bf4c3e4aac3975fb226278a",
-      "sourceBytes": 262436,
+      "sourceSha256": "c0607f5a4a36f5ba25f3c464e52a53251d571c1b2cfe8307f8765e85468d27db",
+      "sourceBytes": 262641,
       "exceptions": null,
       "compatStubs": [
         "alarm",
@@ -21,8 +21,8 @@
         "getrlimit"
       ],
       "file": "bin/lzcat",
-      "sha256": "3644997493ce555421ba5e4e7be9e5d64f5bcde8d66a5405202772128e32016d",
-      "bytes": 219359
+      "sha256": "b781d0488661caf20c0d3486a44bcefa80ff0bb031be65b88cc0711ebba008b6",
+      "bytes": 219623
     },
     {
       "name": "lzma",

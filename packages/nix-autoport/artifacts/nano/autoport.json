@@ -5,14 +5,14 @@
   "pname": "nano",
   "version": "9.3",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
   "primary": "nano",
   "binaries": [
     {
       "name": "nano",
       "kind": "wasm",
-      "sourceSha256": "8bc6eac3727c8f84f524330d10123fceea4ca0003f9c790f35e28f56ef0989da",
-      "sourceBytes": 951367,
+      "sourceSha256": "0ade726e7585b0b7011b38dc9a11d5b4a46a99d4b4c601aa3a916d5f9bbe3693",
+      "sourceBytes": 951574,
       "exceptions": null,
       "compatStubs": [
         "endpwent",
@@ -29,8 +29,8 @@
         "umask"
       ],
       "file": "bin/nano",
-      "sha256": "6f3d05062ef5120560f1b85568d9ef11e8d80595099a1cbc462b5bc2ca310eba",
-      "bytes": 767182
+      "sha256": "451ec70928b35c91bb1b849b7495777a97ce2c3b7902a1c525ceace3ae5f617b",
+      "bytes": 767540
     },
     {
       "name": "rnano",

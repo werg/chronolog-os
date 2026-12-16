@@ -5,22 +5,22 @@
   "pname": "lua",
   "version": "5.1.5",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
   "primary": "lua",
   "binaries": [
     {
       "name": "lua",
       "kind": "wasm",
-      "sourceSha256": "0ce86d6e893a4cb156514670819d117b173431d3363db3aa5cadd9633df48dc9",
-      "sourceBytes": 262916,
+      "sourceSha256": "1fcb404ee3f730d9c093ebaadc42dba8fc953c384229a3d7140509d829c82ec5",
+      "sourceBytes": 263796,
       "exceptions": "wasm-eh-v1",
       "compatStubs": [
         "mkstemp",
         "tmpfile"
       ],
       "file": "bin/lua",
-      "sha256": "d54f7fc482e9b208b5875cf5203caf33606928c7499ba19d34ced796a8de57bc",
-      "bytes": 208293
+      "sha256": "e12852771a3a7f52ee43c1601d31aff30cb2f514fb7848535df98a7b65038768",
+      "bytes": 209462
     },
     {
       "name": "luac",

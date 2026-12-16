@@ -93,6 +93,29 @@ Pending means the writer still sees a provisional operation. A reader can alread
 
 After an interruption, check `tendril inspect --operation ID` or `tendril operation ID` in the original workspace. If retry is needed, `tendril retry ID` reuses the saved signed operation. Never substitute a new ID for an uncertain write.
 
+## Save and exit a shared editor
+
+Run `tendril shell`, open `nano notes.txt`, edit, then press Ctrl+X, Y and Enter.
+For a recognized editor screen and an unchanged, fully visible filename, the
+client can show the choices locally. Ctrl+C cancels the local prompt. The
+final answer submits one operation. If you change the name or the client encounters an
+unrecognized screen, Nano handles the remaining prompts directly.
+
+At a `[pending]` prompt you can type `cat notes.txt` immediately. The shell
+waits for the local exit result before running it. If that check fails, the
+shell stops the queue and reports the operation ID and recovery file. Inspect
+the operation before retrying. A local exit does not establish publication
+or independent observation. Scripts using `tendril exec -it` wait for the job.
+
+The process topic supports this for other clients through `protectFile` at
+launch and ordered `interact` updates in one signed operation. Each delivery
+runs the guest under normal metering. The reducer checks the starting process,
+fresh output fields, requested wait or exit state and declared write. A write
+requires the matching drive's `applyFrom` immediately afterward. A different
+prompt, destination change or unexpected effect rejects the whole operation.
+The file guard covers the destination and its ancestors. A sibling file edit
+can proceed independently.
+
 ## Benchmark a managed project
 
 ```sh
@@ -101,7 +124,29 @@ tendril bench demo --peers 16 --workers 4 --scenario all --out timings.json
 
 Run `tendril bench demo --scenario python --peers 2 --workers 2 --out python.json` separately to check Python startup, assignment, a division error, recovery with the saved variable and clean exit. Each step’s `readerTraffic` counts requests since setup or the preceding observation, including background catch-up. `readerTotalTraffic` includes `readerSetupTraffic`. The benchmark fails if read-only clients submit entries or upload content. Timings measure shared state visibility and exclude browser painting and local keystroke echo.
 
-Name a running local project explicitly. This writes real commands, history and test files. The default workload covers shell commands, a Nano edit with resize, cancel and save, and calculator state. Select `shell`, `nano` or `bc` for focused runs. The report measures the writer and independent readers from submission. It reports first, median, 95th percentile and last visibility, with all individual observations in the JSON file. Use `--runs 3` for repeated measurements on warm connections.
+Name a running local project explicitly. This writes real commands, history and test files. The default workload covers shell commands, a Nano edit with resize, cancel and save, and calculator state. Select `shell`, `nano` or `bc` for focused runs. The report measures the writer and independent readers from submission. It reports first, median, 95th percentile and last visibility, with all individual observations in the JSON file. Use `--runs 3` for repeated measurements on warm connections. Add `--budget path/to/targets.json` to fail on regressions. For example, `{"writerMs":100,"p95Ms":300}` checks writer completion and independent reader visibility on every step.
+
+### Check one-second visibility with 20 readers
+
+Use a running local project. These commands create real shared writes. Four workers host 20 separate reader identities and stores. Each reader observes the shared state independently. Run both scenarios even if the first exceeds the budget.
+
+```sh
+printf '%s\n' '{"p95Ms":1000}' > desktop-budget.json
+tendril bench demo --peers 20 --workers 4 --scenario ls --runs 4 --budget desktop-budget.json --out ls.json
+tendril bench demo --peers 20 --workers 4 --scenario cli-nano --runs 3 --budget desktop-budget.json --out save.json
+```
+
+The budget checks the nineteenth reader on each operation. Inspect `lastMs` for the twentieth. These clocks start at submission (Enter on the save filename for CLI Nano). `promptMs` measures local Ctrl+X feedback separately. Inspect `readerTrace` for first socket activity, pulls and first observed change. Socket activity can include unrelated changes. Add `readerTraffic.socketBytes` to `responseBytes` when comparing inbound payload volume. The counters exclude transport framing and include background work.
+
+### Process-tree concurrency proposal
+
+The desktop currently binds one `procs` reducer containing a map keyed by PID. The kernel can overlap eligible facts on distinct topics. Splitting the map alone would leave derivation execution and multi-topic saves ordered.
+
+A useful boundary is a root process and its descendants. Assign the topic once at root creation from the stable root operation ID. Keep the topic in the terminal binding so reopening, attaching, resizing and sending input use the same address. Keep child creation, wait, signal order, process incarnations and pipes inside that tree. Use a shared directory only for lookup and lifecycle changes. A keystroke must not update a global directory.
+
+Keep the topics in the same OS domain. Cross-tree messages and writes into the VFS need ordered, atomic updates. The VFS must verify the source binding, operation ID and staged output before applying effects. A caller-selected topic name alone conveys no authority. The executable step can run ahead only when its input snapshot, read dependencies, evidence and effects are isolated. Validate the PID incarnation, input predecessor, process root, permissions, directory lookups and file versions at commitment. Discard invalid work and run against the current prefix. Preserve explicit prompt and file conflicts.
+
+Before switching bindings, compare concurrent terminals against ordered replay on independent files, conflicting saves, parent exit, cross-tree signals, shared pipes, cancellation, crash recovery and late delivery. Compare state and RAM roots, outputs, reads, writes, fuel and receipts. Measure both reader latency and discarded work.
 
 ## Move files and diagnose jobs
 
@@ -115,6 +160,8 @@ tendril logs -f PID
 
 Replace PID with the job ID from `ps`. Job logs show retained output and follow updates. Without a PID, `logs` follows page activity. Copy transfers one file and reports its SHA-256 digest. Use `--force` to replace an existing destination.
 
-At an echoing line prompt such as Python, ordinary typing and backspace stay local until Enter or a control sequence flushes the line. Detaching with Ctrl+] drops unsent text. Raw and hidden input follow the guest terminal settings. Local echo alone does not confirm publication or delivery to readers.
+At an echoing line prompt such as Python, ordinary typing and backspace stay local until Enter or a control sequence flushes the line. Detaching with Ctrl+] drops unsent text. Hidden input stays under guest control.
+
+In Nano, printable ASCII, horizontal arrows and backspace can appear immediately inside the editor. The CLI batches these edits after 160 ms of inactivity or 800 ms of continuous typing. A control key that needs guest processing flushes the batch. Ctrl+X on a recognized modified buffer offers a local save choice. Ctrl+C cancels the local question. The client checks Nano’s actual prompt and destination before answering on your behalf. If the screen is unfamiliar, use the guest’s own prompt. A local edit is still pending until published. Wait for save and exit before disconnecting. Ctrl+] can discard unsent edits.
 
 Press Tab at the shell prompt to complete commands and simple paths under `/mnt`. The client remembers up to 300 distinct commands per application. A leading space skips a line in local history. Use `tendril shell --history off` to disable persistence. Shared journals remain visible to the room.

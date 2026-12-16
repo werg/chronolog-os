@@ -5,7 +5,7 @@
   "pname": "gifsicle",
   "version": "1.98",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
   "primary": "gifsicle",
   "binaries": [
     {
@@ -22,16 +22,16 @@
     {
       "name": "gifsicle",
       "kind": "wasm",
-      "sourceSha256": "f88f893bfcc6a1dcd46502c1d43684f76f9ebefdf87f688cf50eb8e5dc36680a",
-      "sourceBytes": 295883,
+      "sourceSha256": "d7b483d3afeaa747b00ea9ce9cfe4ae5d9adf36104cdbc2aebb6a8875da9352b",
+      "sourceBytes": 296309,
       "exceptions": null,
       "compatStubs": [
         "mkstemp",
         "umask"
       ],
       "file": "bin/gifsicle",
-      "sha256": "be1ed9bda87415908137b07d706b8bc43eb29a902fb6cee725082bccf2099df8",
-      "bytes": 251619
+      "sha256": "288a25cd250d480fbe41cecd64817da87d9785fd0c4c91b62264a2da3c94d9f9",
+      "bytes": 251974
     }
   ],
   "dropped": [],

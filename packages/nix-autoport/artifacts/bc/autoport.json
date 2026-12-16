@@ -5,7 +5,7 @@
   "pname": "bc",
   "version": "1.08.2",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
   "primary": "bc",
   "binaries": [
     {
@@ -22,13 +22,13 @@
     {
       "name": "dc",
       "kind": "wasm",
-      "sourceSha256": "98afd6d290aab852545fc20f09aeb6245d20e839c255a295a3ee303c43b7c3af",
-      "sourceBytes": 96460,
+      "sourceSha256": "abe5b7cb326e04241bb9cd59e41e1e83fc32378d047c5373fd189c018deab18b",
+      "sourceBytes": 96807,
       "exceptions": null,
       "compatStubs": [],
       "file": "bin/dc",
-      "sha256": "a4526ebb07ab5614fba117baee92884f8ecd742db2b4b4d4cd438f6c07b36b04",
-      "bytes": 74658
+      "sha256": "e1e9cbff8b73a8301dd476ec0f1a5c34f0dbe19db23dd888bfbfe32a9310fe47",
+      "bytes": 75607
     }
   ],
   "dropped": [],

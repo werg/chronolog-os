@@ -8,10 +8,9 @@ import { readDriveFile } from './drive-read.mjs'
 import { WASI_PROC_V3_EXCEPTIONS_V1 } from './os-browser.mjs'
 import { putWasiToolPackage } from './registry.mjs'
 
-/** The `wasi_ext` imports of libchronolog-posix (wcc's wlibc binds the same set): processes,
- * pipes, signals and terminal modes, all state of the wasi-proc-v3 process itself. */
+/** POSIX process, terminal and filesystem imports granted to libchronolog-posix guests. */
 export const POSIX_WASI_EXT_IMPORTS = Object.freeze(
-  ['dup2', 'pipe', 'posix_spawn', 'proc_ids', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
+  ['dup2', 'pipe', 'posix_spawn', 'proc_ids', 'fd_stat', 'path_stat', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
 
 /**
  * Install a digest-approved WASI command from a /mnt file in one fact.

@@ -5,14 +5,14 @@
   "pname": "gnum4",
   "version": "1.4.21",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
   "primary": "m4",
   "binaries": [
     {
       "name": "m4",
       "kind": "wasm",
-      "sourceSha256": "ba2e4226ae778caa7ba5130ade1631819b6c24685b7a2bfc7faf16ff7da268ff",
-      "sourceBytes": 516584,
+      "sourceSha256": "ba03dc5542ea3adf8a43e332deaa6fc3c6911a53c3468d68b8c6a9b683247361",
+      "sourceBytes": 517625,
       "exceptions": null,
       "compatStubs": [
         "flockfile",
@@ -25,8 +25,8 @@
         "mkdtemp"
       ],
       "file": "bin/m4",
-      "sha256": "26fcc1a2ad240ae1f0a308e268bb72d9738af1e04334c4697ef387b3da4db402",
-      "bytes": 438481
+      "sha256": "e70eb885c8bf375c1139515cd6510efdc6c64b8c410e67e8250309cf8b7f72c6",
+      "bytes": 439287
     }
   ],
   "dropped": [],

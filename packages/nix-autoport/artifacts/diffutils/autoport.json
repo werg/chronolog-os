@@ -5,14 +5,14 @@
   "pname": "diffutils",
   "version": "3.12",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
   "primary": "cmp",
   "binaries": [
     {
       "name": "cmp",
       "kind": "wasm",
-      "sourceSha256": "7fa97bb82e564209c17904f4b33b8abbe591dc6a240beb22f6703a7f5c33ad36",
-      "sourceBytes": 89055,
+      "sourceSha256": "6c2b416683983c2fcb40075c1d2048739bf7e622af85b0179035df9d1af5c607",
+      "sourceBytes": 89720,
       "exceptions": null,
       "compatStubs": [
         "flockfile",
@@ -20,14 +20,14 @@
         "getdtablesize"
       ],
       "file": "bin/cmp",
-      "sha256": "79a417599c1783dc93a8b66a4f6aa96d336c51936cbf8cf06ea54a370a55953b",
-      "bytes": 71159
+      "sha256": "8df28345a3ed91b952d7b18f2119e8e27a60d10ccdf4e8b66cab67bc85cdc490",
+      "bytes": 71701
     },
     {
       "name": "diff",
       "kind": "wasm",
-      "sourceSha256": "efdba824239c09f53d43e90c39c34a77e13a36b89af1487badea98e742c44f06",
-      "sourceBytes": 306945,
+      "sourceSha256": "636b8d255e701aeabfd7a3f65ca698217e4c07369d3b2ea929f35c1155b2d8c7",
+      "sourceBytes": 308178,
       "exceptions": "wasm-eh-v1",
       "compatStubs": [
         "flockfile",
@@ -36,14 +36,14 @@
         "tzset"
       ],
       "file": "bin/diff",
-      "sha256": "9478577bddb23d5b6ba05c098f01952604895440af1da1328e3f1c5f570902f9",
-      "bytes": 248436
+      "sha256": "c6fc8c892786ac81ab44df915141a86fefde364baffb1ac69fcbca4fd556ee78",
+      "bytes": 249534
     },
     {
       "name": "diff3",
       "kind": "wasm",
-      "sourceSha256": "9112ce91fa0d2e05d9989927962c15f8d073ddc43b789e114a3d58a0321b37ce",
-      "sourceBytes": 96276,
+      "sourceSha256": "9a06eefedd9353e1db2fd827ebfd2f3d6ca503e196c56bd831ac36c7fff56a04",
+      "sourceBytes": 97349,
       "exceptions": null,
       "compatStubs": [
         "flockfile",
@@ -51,14 +51,14 @@
         "getdtablesize"
       ],
       "file": "bin/diff3",
-      "sha256": "da4a64954d665c16a564306e3d295fd8ddf000060e238854d2f37105e3709b0d",
-      "bytes": 76197
+      "sha256": "2d68402a020dbd7354d8a4886dec9b7e194d60f5e4f3455783c45111ea474a54",
+      "bytes": 77075
     },
     {
       "name": "sdiff",
       "kind": "wasm",
-      "sourceSha256": "512387f1e634e74272039e5c173bad5d33dca4b308b683666f0510cdd8108054",
-      "sourceBytes": 100697,
+      "sourceSha256": "1ed648766aa6a10d2cfd41970ecd1a61fec93b11fcf44e3a89489528e03d7340",
+      "sourceBytes": 101739,
       "exceptions": null,
       "compatStubs": [
         "flockfile",
@@ -66,8 +66,8 @@
         "getdtablesize"
       ],
       "file": "bin/sdiff",
-      "sha256": "4e6c74c0fdf687c6490e1186194978b1132d2208ea849e8112ec200b9a897c14",
-      "bytes": 77170
+      "sha256": "0729db0466ad9be2b56a75bb2e750e788375c83f7f473d08d895604413a020c2",
+      "bytes": 79005
     }
   ],
   "dropped": [],

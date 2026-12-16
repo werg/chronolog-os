@@ -167,3 +167,44 @@ test('a notebook kernel runs on the same CPython process program, and a forked n
   assert.equal(text(kept.reply), '7')
   assert.equal(text((await copy.execute({ named: forked.kernel, cell: 'c3', source: 'walk' })).reply), '15')
 })
+
+test('a shared Python prompt forks only a clean template on the same drive', gate, async t => {
+  const g = await pythonOs(t)
+  const permissions = { compute: 'anyone', deliver: 'anyone', signal: 'owner', fork: 'anyone' }
+  const start = async pid => {
+    const before = performance.now()
+    const proc = await g.exec(['python'], pid, { permissions, useTemplate: true })
+    t.diagnostic(pid + ' launch ms ' + Math.round(performance.now() - before))
+    assert.match(plain(proc.stdout), BANNER)
+    assert.deepEqual(proc.permissions, permissions)
+    return proc
+  }
+  const cold = await start('cold')
+  assert.deepEqual((await g.app.query('procs', {query:'describe',arguments:{}})).templatePrograms, ['python','python3'])
+  assert.equal(cold.children.length, 1, JSON.stringify({step:cold.step,argv:cold.argv,children:cold.children,reason:cold.waitReason,stdout:cold.stdout}))
+  const warm = await start('warm')
+  assert.match(warm.parentPid ?? '', /^tpl-/, 'second Python is a real fork')
+  const template = await g.proc(warm.parentPid)
+  assert.deepEqual((await g.app.query('os/dev', null)).results.at(-1).result.job, { topic: 'procs', pid: 'warm' })
+  for (const key of ['checkpointRoot', 'ramRoot', 'stdout', 'stderr', 'fuelUsed', 'step', 'waitReason', 'env', 'tty', 'argv']) {
+    assert.deepEqual(warm[key], cold[key], key)
+  }
+  assert.notEqual(warm.vmgenid, cold.vmgenid)
+  assert.equal(template.permissions.deliver, 'admins')
+  const line = "print('n' in globals(), 6 * 7)\r"
+  const first = await g.send('cold', line)
+  const second = await g.send('warm', line)
+  assert.match(plain(second.stdout), /False 42\s+>>> $/u)
+  assert.equal(first.stdout, second.stdout)
+  assert.equal(first.fuelUsed, second.fuelUsed)
+  await g.send('cold', 'n = 9\r')
+  assert.match(plain((await g.send('warm', line)).screen), /False 42\s+>>> $/u)
+  await g.send(template.pid, 'n = 10\r') // Administrator can touch a protected process.
+  const dirty = await start('dirty')
+  assert.equal(dirty.parentPid, null, 'dirty template must cold boot')
+  assert.match(plain((await g.send('dirty', line)).screen), /False 42\s+>>> $/u)
+  await g.writeFile('/changed.txt', 'new')
+  const changed = await start('changed')
+  assert.equal(changed.parentPid, null, 'changed drive must cold boot')
+  assert.equal(changed.children.length, 1, 'a clean launch on a nonempty drive can seed a fresh template')
+})

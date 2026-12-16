@@ -5,14 +5,14 @@
   "pname": "gawk",
   "version": "5.4.1",
   "nixpkgsRev": "2074cc672349f14240fb7ea90d509e0b643e9dd4",
-  "overlaySha256": "7e5eee87ddff8b72af19bde15d3ad162b9bd30f7e6b64032c7a383f8a1dbb2a6",
+  "overlaySha256": "98682ce38bcff141dc01a86ba0da5660320a4d56e66d599b9c76588e668c41bb",
   "primary": "gawk",
   "binaries": [
     {
       "name": "awk",
       "kind": "wasm",
-      "sourceSha256": "e289f17d12ca546f307d37d2422cbf87d8b04da4ccb1f21391efcd071a84d5f3",
-      "sourceBytes": 1221020,
+      "sourceSha256": "1a9dd26a38811227cdae45c0e462ebf93e2cc433658773ec7b8849d4ddfc9d67",
+      "sourceBytes": 1221417,
       "exceptions": "wasm-eh-v1",
       "compatStubs": [
         "getegid",
@@ -21,8 +21,8 @@
         "getuid"
       ],
       "file": "bin/awk",
-      "sha256": "ce609a0cd8cd4f5d477607f2d29f1393b694b19247b9f70a16c109d7cfd17039",
-      "bytes": 761446
+      "sha256": "7d6f3b9a8f2832734a0999adc1a6c616dacc9442ee1dc0f51f0ef8ee4fe1eede",
+      "bytes": 761942
     },
     {
       "name": "gawk",
@@ -41,7 +41,7 @@
   },
   "storePaths": {
     "rewritten": [
-      "/nix/store/600r7gf9d9qafyvirrvk3a1rndhbdvqn-gawk-static-wasm32-unknown-wasip1-5.4.1/share/awk"
+      "/nix/store/7dy2b4xr6z7ys72n17vzbqnvvjqfy9ax-gawk-static-wasm32-unknown-wasip1-5.4.1/share/awk"
     ],
     "unresolved": [
       "gawk-static-wasm32-unknown-wasip1-5.4.1"

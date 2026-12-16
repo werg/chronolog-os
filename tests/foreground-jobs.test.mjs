@@ -64,6 +64,17 @@ test('nano runs as a foreground job: it edits, saves and exits, and a new replic
   assert.equal(exited.status, 'exited')
   assert.equal(exited.exitCode, 0)
 
+  // Opening a previously saved file must see the same writable drive as creation.
+  const reopened = await g.exec(['nano', 'note.txt'], 'nano-2')
+  assert.match(plain(reopened.stdout), /hello from nano/u)
+  assert.doesNotMatch(plain(reopened.stdout), /meant to be read-only|unwritable/u)
+  const edited = await g.send('nano-2', 'again ')
+  assert.doesNotMatch(plain(edited.stdout), /meant to be read-only|unwritable/u)
+  assert.match(plain((await g.send('nano-2', '\x0f')).stdoutDelta), /File Name to Write|Write to File/u)
+  assert.match(plain((await g.send('nano-2', '\r')).stdoutDelta), /Wrote 1 line/u)
+  assert.equal((await g.send('nano-2', '\x18')).exitCode, 0)
+  assert.equal((await g.file('/note.txt')).text, 'again hello from nano\n')
+
   // Retained and restored execution agree: a replica that executes every step and one that
   // trusts the signed claims end with the same file, exit and terminal output.
   for (const derive of [{ policy: { mode: 'execute' } },
@@ -71,7 +82,7 @@ test('nano runs as a foreground job: it edits, saves and exits, and a new replic
     const replica = await g.open(derive)
     try {
       await replica.caughtUp()
-      assert.equal((await g.file('/note.txt', replica)).text, 'hello from nano\n')
+      assert.equal((await g.file('/note.txt', replica)).text, 'again hello from nano\n')
       const restored = await g.proc('nano-1', replica)
       assert.equal(restored.exitCode, 0)
       assert.equal(restored.stdout, exited.stdout)
@@ -231,4 +242,58 @@ test('Ctrl-C interrupts a waiting job through its own raise; a program without o
   const ended = await g.send('plain', '\x03')
   assert.deepEqual([ended.status, ended.exitCode], ['exited', 128 + 2], 'SIGINT ends a program without a handler')
   assert.doesNotMatch(ended.stdoutDelta, /caught/u, 'without raise the program never sees the signal')
+})
+
+test('one guarded conversation saves and exits atomically, mismatched prompts and writes roll back', { timeout: 240_000 }, async t => {
+  const g = await openJobOs(t, { nano: program('nano', 'nano') })
+  const pid = 'edit'
+  const start = await g.exec(['nano', 'note.txt'], pid, { protectFile: '/note.txt' })
+  const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
+  const answer = (data, expect, initial = false) => update('procs', 'interact', {
+    pid, data, expect, ...(initial ? { expectedProcess: { incarnation: start.incarnation, stateRoot: start.stateRoot },
+      inputAfter: start.lastInput ?? null } : {}),
+  })
+  const steps = (prompt, path) => [
+    answer('hello', { status: 'stdin' }, true),
+    answer('\x18', { status: 'stdin', lines: [prompt, 'Y Yes', 'N No'] }),
+    answer('y', { status: 'stdin', tail: 'Write to File: note.txt' }),
+    answer('\r', { status: 'exited', write: path }),
+    update('vfs', 'applyFrom', { topic: 'procs' }),
+  ]
+  const save = 'Save modified buffer?'
+  const spec = { domain: 'os', updates: steps(save, '/note.txt'), operationId: 'save.once', attest: true, authorTimeMs: Date.now() }
+  const preview = await g.app.simulate(spec)
+  assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
+  for (const [i, updates] of [steps('Other prompt', '/note.txt'), steps(save, '/wrong.txt'),
+    steps(save, '/note.txt').map((u, j) => j === 2 ? answer('y', { status: 'stdin', tail: 'Write to File: note' }) : u)].entries()) {
+    const bad = await g.app.simulate({ ...spec, updates, operationId: 'bad.' + i })
+    assert.ok(bad.outcomes.some(o => o.reason === 'proc:prompt_changed'), 'unexpected transition must be refused ' + i)
+  }
+  await g.writeFile('/unrelated', 'still here')
+  const result = await (await g.app.submit(spec)).materialized()
+  assert.equal(result.outcome, 'accepted', result.rejectionCode)
+  await g.app.sync()
+  const end = await g.proc(pid)
+  assert.equal(end.status, 'exited')
+  assert.equal(end.exitCode, 0)
+  assert.equal((await g.file('/note.txt')).text, 'hello\n')
+  const again = await g.exec(['nano', 'note.txt'], 'stale', { protectFile: '/note.txt' })
+  await g.writeFile('/note.txt', 'peer')
+  const stale = steps(save, '/note.txt')
+  for (const u of stale.slice(0, -1)) u.input.arguments.pid = 'stale'
+  stale[0].input.arguments.expectedProcess = { incarnation: again.incarnation, stateRoot: again.stateRoot }
+  stale[0].input.arguments.inputAfter = again.lastInput ?? null
+  const conflict = await (await g.app.submit({ ...spec, authorTimeMs: Date.now(), operationId: "stale.save", updates: stale })).materialized()
+  assert.equal(conflict.rejectionCode, 'proc:file_changed', 'concurrent destination changes abort the entire save')
+  await g.app.sync()
+  assert.equal((await g.proc('stale')).stateRoot, again.stateRoot)
+  for (const derive of [{ policy: { mode: 'execute' } }, { policy: { mode: 'trust', trustedSigners: new Set([g.identity.publicKeyHex]), threshold: 1 } }]) {
+    const replica = await g.open(derive)
+    try {
+      await replica.caughtUp()
+      assert.deepEqual(await g.proc(pid, replica), end)
+      assert.equal((await g.file('/note.txt', replica)).text, 'peer')
+      assert.equal((await g.file('/unrelated', replica)).text, 'still here')
+    } finally { await replica.close() }
+  }
 })
