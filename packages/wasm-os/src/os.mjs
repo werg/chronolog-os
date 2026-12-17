@@ -10,6 +10,7 @@
 //! `runOnOs`, `installOsHostFromBytes`) live in `./os-browser.mjs` so Node and browser builds
 //! share a single implementation.
 
+import { observeOperation, submitOperation } from './operation.mjs'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -614,6 +615,7 @@ export function prepareOsServiceBindings(app, { name = 'dev', accountsTopic = os
 export async function installOsPackage(app, {
   name,
   pkgName,
+  operationId,
   wasmBytes = null,
   ref = null,
   description = null,
@@ -628,8 +630,8 @@ export async function installOsPackage(app, {
     pkgRef = casRef(hash)
   }
   const hash = pkgRef.slice('cas:sha256-'.length)
-  const op = await app.submit({
-    domain,
+  const op = await submitOperation(app, {
+    domain, operationId,
     updates: [{
       topic,
       command: 'installPackage',
@@ -642,9 +644,9 @@ export async function installOsPackage(app, {
     }],
     content: [hash],
   })
-  const done = await op.materialized()
+  const done = await observeOperation(op)
   if (done.outcome !== 'accepted') throw new Error(`OS_INSTALL_PACKAGE_REFUSED:${done.rejectionCode ?? 'refused'}`)
-  await app.sync()
+  await observeOperation(op, 'sync', () => app.sync())
   return { name: pkgName, ref: pkgRef }
 }
 
@@ -669,6 +671,7 @@ export async function createSandbox(app, {
   procs = 'procs',
   preset = null,
   envOptions = {},
+  latency = false,
   caughtUp = true,
   ...osOptions
 } = {}) {
@@ -686,7 +689,7 @@ export async function createSandbox(app, {
     const { lock } = await lockEnv(manifest, { cas: app.cas, ...envOptions })
     await applyEnv(app, { lock, osName: name, ...envOptions })
   }
-  return openSandbox(app, { name, domain, drive, caughtUp })
+  return openSandbox(app, { name, domain, drive, caughtUp, latency })
 }
 
 const PREVIEW_MIME = Object.freeze({

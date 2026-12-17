@@ -279,11 +279,11 @@ test('release refuses malformed requests without asking and requires an approval
 })
 
 test('the gateway is portable: no node: imports, Buffer or process in its module graph', () => {
-  const local = ['./http-policy.mjs', './author-time.mjs', './drive-read.mjs', './base64.mjs']
-  for (const file of ['http.mjs', 'http-policy.mjs', 'author-time.mjs', 'drive-read.mjs', 'base64.mjs']) {
+  const local = ['./operation.mjs', './http-policy.mjs', './author-time.mjs', './drive-read.mjs', './base64.mjs']
+  for (const file of ['http.mjs', ...local.map(path => path.slice(2))]) {
     const source = readFileSync(new URL('../packages/wasm-os/src/' + file, import.meta.url), 'utf8')
     const imports = [...source.matchAll(/^\s*(?:import|export)\s[^'"]*?from\s+['"]([^'"]+)['"]/gmu)].map(m => m[1])
-    assert.ok(imports.length > 0 || file === 'author-time.mjs' || file === 'base64.mjs', file)
+    assert.ok(imports.length > 0 || file === 'operation.mjs' || file === 'author-time.mjs' || file === 'base64.mjs', file)
     assert.deepEqual(imports.filter(spec => !['@chronolog/peer-session/browser', ...local].includes(spec)), [], file)
     // base64.mjs may only feature-detect Node's Buffer, as a faster path; the test below runs it without.
     const checked = file === 'base64.mjs' ? source.replaceAll('const NodeBuffer = globalThis.Buffer', '') : source
@@ -308,4 +308,19 @@ test('base64 gives the same text and bytes with and without Node Buffer', async 
   }
   assert.deepEqual(without, withBuffer, 'the portable path gives the same text as Buffer')
   assert.deepEqual(withBuffer.map(base64ToBytes), cases.map(bytes => Uint8Array.from(bytes)))
+})
+
+test('a failed receipt scan cannot dispatch a request or report an empty queue', async () => {
+  const failure = Error('drive offline')
+  const app = {
+    async query(topic, input) {
+      if (topic === 'procs') throw Error('UNKNOWN_TOPIC:procs')
+      if (input.arguments.path.endsWith('/responses')) throw failure
+      return []
+    },
+  }
+  const gateway = createEgressGateway(app, { owner: 'alice', approve: () => assert.fail('unexpected dispatch') })
+  await assert.rejects(gateway.tick(), error => error === failure, 'a failed receipt scan must remain visible')
+  app.query = async () => null
+  assert.deepEqual(await gateway.tick(), [])
 })

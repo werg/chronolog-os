@@ -8,7 +8,8 @@
 // refused, never silently reordered. A fork is the process tree's O(1) fork of
 // that state; a rewind forks the retained state a document names.
 
-import { queryOptionalTopic, refusalReason } from './operation.mjs'
+import { submitAuthorTime } from './author-time.mjs'
+import { observeOperation, submitOperation, queryOptionalTopic, refusalReason } from './operation.mjs'
 import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 import {
   deterministicForkSeed,
@@ -29,6 +30,9 @@ export const KERNEL_LIMITS = Object.freeze({ source: 32 * 1024, reply: 256 * 102
 export const KERNEL_BUDGET = Object.freeze({ cellFuel: PYTHON_FUEL })
 
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '
+// A checkpoint already read by this session can supply the next expected
+// basis. The transport still compares it with the live head before writing.
+const observedCheckpoint = Symbol('observed checkpoint')
 const PID = /^[A-Za-z0-9._-]{1,64}$/u
 const CHECKPOINT = /^cas:sha256-[a-f0-9]{64}$/u
 const CELL = /^[A-Za-z0-9_-]{1,64}$/u
@@ -537,10 +541,10 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
    * Advance a yielded kernel process by one committed quantum. Any peer with `compute`
    * permission on the kernel can call this to cooperatively step a long-running cell.
    */
-  async function stepOnce(pid, { signal = null } = {}) {
+  async function stepOnce(pid, { signal = null, [observedCheckpoint]: observed } = {}) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     if (signal?.aborted) throw interrupted()
-    const current = await transport.get(pid)
+    const current = observed ?? await transport.get(pid)
     if (!current) throw refusal('missing', 'The kernel process is gone.')
     if (current.status !== 'yielded') {
       return { proc: current, basis: kernelBasis(current, pid), stepped: false, waiting: waitingForInput(current), yielded: false }
@@ -559,10 +563,10 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
    * `maxQuanta` steps. If another peer advances the kernel concurrently (`kernel:stale`), re-reads
    * the newer shared checkpoint and continues from there.
    */
-  async function continueRun({ pid, requestId, cell = '', maxQuanta = 16, signal = null, onProgress = null }) {
+  async function continueRun({ pid, requestId, [observedCheckpoint]: observed, cell = '', maxQuanta = 16, signal = null, onProgress = null }) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     if (!Number.isSafeInteger(maxQuanta) || maxQuanta < 1) throw refusal('invalid_budget', 'maxQuanta must be a positive integer.')
-    let proc = await transport.get(pid)
+    let proc = observed ?? await transport.get(pid)
     if (!proc) throw refusal('missing', 'The kernel process is gone.')
     let steps = 0
     while (proc?.status === 'yielded' && steps < maxQuanta) {
@@ -573,7 +577,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
         break
       }
       try {
-        const res = await stepOnce(pid, { signal })
+        const res = await stepOnce(pid, { signal, [observedCheckpoint]: proc })
         proc = res.proc
         if (res.stepped) steps += 1
         const streamSummary = requestId ? summarizeProgress(kernelProgress(proc, requestId)) : null
@@ -687,7 +691,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
           reply: null,
         }
       }
-      const resumed = await continueRun({ pid: basis.pid, requestId, cell, maxQuanta: maxQuanta - 1, signal, onProgress })
+      const resumed = await continueRun({ pid: basis.pid, requestId, cell, [observedCheckpoint]: after, maxQuanta: maxQuanta - 1, signal, onProgress })
       return {
         decision: choice.decision, requeued: !!choice.requeued, steps: resumed.steps + 1,
         kernel: { ...kernel, ...resumed.kernel, window },
@@ -735,29 +739,29 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
           throw refusal('refused', String(reason ?? 'The kernel operation was refused.'), { reason })
         }
         check(preview.states?.[topic]?.procs ?? {})
-        // A cell's files (`%pip install`, open(..., 'w')) apply in the cell's own fact.
+        // A submit with an explicit id bypasses implicit simulation matching.
+        // Keep the preview identity even when applyFrom changes the update list.
+        if (typeof preview.operationId === 'string') {
+          identity = { operationId: preview.operationId }
+          if (Number.isSafeInteger(preview.authorTimeMs)) identity.authorTimeMs = submitAuthorTime(app, domain, preview.authorTimeMs)
+        }
         const tree = preview.states?.[topic]
         if (tree?.driveOutput?.commands?.length) {
-          // Appending applyFrom changes the update list, so Chronolog cannot
-          // automatically match this submit to the simulation that ran the cell.
-          if (typeof preview.operationId === 'string' && Number.isSafeInteger(preview.authorTimeMs)) {
-            identity = { operationId: preview.operationId, authorTimeMs: preview.authorTimeMs }
-          }
           const target = tree.drive ?? drive
           updates = [...updates, { topic: target, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } }]
         }
       }
       if (signal?.aborted) throw interrupted()
-      const op = await app.submit({ domain, attest, updates, ...identity, ...(signal && { signal }) })
-      const done = await op.materialized()
+      const op = await submitOperation(app, { domain, attest, updates, ...identity, ...(signal && { signal }) })
+      const done = await observeOperation(op)
       if (done.outcome !== 'accepted') {
         const reason = refusalReason(done)
         throw refusal('refused', String(reason ?? 'The kernel operation was refused.'), { reason })
       }
-      await app.sync?.()
+      if (app.sync) await observeOperation(op, 'sync', () => app.sync())
       const pids = new Set(updates.filter(update => update.topic === topic).map(update => update.input.arguments.childPid ?? update.input.arguments.pid))
       const procs = {}
-      for (const pid of pids) procs[pid] = await query(pid)
+      for (const pid of pids) procs[pid] = await observeOperation(op, 'readback', () => query(pid))
       if (!simulate) check(procs)
       return procs
     },
@@ -923,7 +927,7 @@ export function createKernelCoprocessor({
     const claimedStep = proc.step
     broadcast({ status: 'stepping', step: claimedStep, leaseUntil: now() + leaseMs })
     try {
-      const res = await session.stepOnce(pid, { signal: abortController.signal })
+      const res = await session.stepOnce(pid, { signal: abortController.signal, [observedCheckpoint]: proc })
       if (res.stepped) {
         stepsTaken += 1
         lastSteppedStep = claimedStep
@@ -1011,11 +1015,11 @@ export async function ensureWarmNotebookKernel(app, {
   const isClean = proc => isCleanKernelTemplate(proc, resolved) && proc.lastInput == null && !proc.inbox?.length
   const request = { query: 'get', arguments: { pid: tplPid, history: 'refs' } }
   const apply = async updates => {
-    const op = await app.submit({ domain, operationId: `kernel.prewarm.${globalThis.crypto.randomUUID()}`, attest: true, updates })
-    const done = await op.materialized()
+    const op = await submitOperation(app, { domain, operationId: `kernel.prewarm.${globalThis.crypto.randomUUID()}`, attest: true, updates })
+    const done = await observeOperation(op)
     if (done.outcome !== 'accepted') throw new Error(String(done.rejectionCode ?? 'prewarm refused'))
-    await app.caughtUp?.()
-    return app.query(topic, request)
+    if (app.caughtUp) await observeOperation(op, 'caughtUp', () => app.caughtUp())
+    return observeOperation(op, 'readback', () => app.query(topic, request))
   }
   const existing = await queryOptionalTopic(app, topic, request)
   if (isClean(existing)) {

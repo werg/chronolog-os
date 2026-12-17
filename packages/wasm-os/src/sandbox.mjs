@@ -16,7 +16,7 @@
 //!   })
 //!   await spec.publish() // or spec.discard()
 
-import { queryOptionalTopic, refusalReason } from './operation.mjs'
+import { observeOperation, submitOperation, queryOptionalTopic, refusalReason } from './operation.mjs'
 import { bytesToBase64 } from './base64.mjs'
 import { readDriveFile } from './drive-read.mjs'
 import { forkComputer, snapshotVfsEntries } from './fork.mjs'
@@ -223,20 +223,20 @@ export function extractSymbols(source, path = '') {
 async function submitVfs(target, { domain, updates, operationId }) {
   const id = operationId ?? `sandbox.${globalThis.crypto.randomUUID()}`
   if (typeof target.sync !== 'function') {
-    const preview = await target.submit({ operationId: id, updates })
+    const preview = await submitOperation(target, { operationId: id, updates })
     if (!preview?.accepted) {
       const reason = refusalReason(preview) ?? 'vfs:rejected'
       throw sandboxError(`SANDBOX_WRITE_REFUSED:${reason}`, `Sandbox write refused (${reason})`, { reason, operationId: id })
     }
     return { operationId: id, accepted: true, forked: true }
   }
-  const op = await target.submit({ domain, operationId: id, updates })
-  const done = await op.materialized()
+  const op = await submitOperation(target, { domain, operationId: id, updates })
+  const done = await observeOperation(op)
   if (done.outcome !== 'accepted') {
     const reason = refusalReason(done) ?? 'vfs:rejected'
     throw sandboxError(`SANDBOX_WRITE_REFUSED:${reason}`, `Sandbox write refused (${reason})`, { reason, operationId: id })
   }
-  await target.caughtUp?.()
+  if (target.caughtUp) await observeOperation(op, 'caughtUp', () => target.caughtUp())
   return { operationId: id, accepted: true, forked: false }
 }
 
@@ -356,15 +356,52 @@ function buildSandbox(target, {
   isFork = false,
   forkHandle = null,
   recentErrors = [],
+  latency = false,
+  timings = latency ? new Map() : null,
 } = {}) {
   const topic = osTopic(name)
-  const queryFn = (t, input) => target.query(t, input)
+  // Fixed labels only. No path, payload, command text or per-request samples.
+  function timed(label, fn) {
+    if (!timings) return fn
+    return async function (...args) {
+      const start = performance.now()
+      let failed = false
+      try {
+        const value = await fn.apply(this, args)
+        failed = value?.ok === false
+        return value
+      } catch (error) {
+        failed = true
+        throw error
+      } finally {
+        const elapsed = performance.now() - start
+        let stats = timings.get(label)
+        if (!stats) {
+          stats = { calls: 0, failures: 0, totalMs: 0, maxMs: 0 }
+          timings.set(label, stats)
+        }
+        stats.calls++
+        if (failed) stats.failures++
+        stats.totalMs += elapsed
+        stats.maxMs = Math.max(stats.maxMs, elapsed)
+      }
+    }
+  }
+  const queryFn = timed('drive.query', (t, input) => target.query(t, input))
+  const writeDrive = timed('drive.commit', submitVfs)
+  async function operation(operationId) {
+    if (typeof operationId !== 'string' || !operationId) throw new TypeError('An operation ID is required.')
+    if (!rootApp?.operations?.get) throw sandboxError('SANDBOX_OPERATION_UNAVAILABLE', 'Session has no operation index.')
+    const handle = await rootApp.operations.get(operationId)
+    return handle ? handle.inspect() : null
+  }
   let cachedCommands = null
 
   // Local to the agent and its speculative children. Never append diagnostics to the log.
   function recordError(error, operation, context = {}) {
     const entry = {
       operation, ...context, forked: isFork,
+      ...Object.fromEntries(['phase', 'operationId', 'reason', 'outcome'].filter(k => typeof error?.[k] === 'string').map(k => [k, error[k]])),
       code: typeof error?.code === 'string' ? error.code : null,
       message: String(error?.message ?? error).slice(0, 2048),
     }
@@ -379,6 +416,7 @@ function buildSandbox(target, {
       syncError: status?.syncError ?? null,
       contentPublishError: status?.contentPublishError ?? null,
       lastPrefetchError: status?.lastPrefetchError ?? null,
+      ...(timings && { latency: Object.fromEntries([...timings].map(([label, stats]) => [label, { ...stats }])) }),
       recentErrors: recentErrors.map(entry => ({ ...entry })),
     }
   }
@@ -397,7 +435,8 @@ function buildSandbox(target, {
   }
 
   /** Execute a command (`cmd` string or `argv` array) with telemetry, optional output spillover, repro handle, and recovery hints. */
-  async function exec(cmdOrArgv, opts = {}) {
+  const exec = timed('exec', executeCommand)
+  async function executeCommand(cmdOrArgv, opts = {}) {
     const isArgv = Array.isArray(cmdOrArgv)
     const operationId = opts.operationId ?? `sandbox.exec.${globalThis.crypto.randomUUID()}`
     const { maxOutputLines = 0, spillover = true, ...runOpts } = opts
@@ -524,7 +563,7 @@ function buildSandbox(target, {
     async mkdir(path, { parents = true, operationId } = {}) {
       const p = normalizeDrivePath(path)
       if (p === '/') return { path: '/', created: false }
-      const res = await submitVfs(target, {
+      const res = await writeDrive(target, {
         domain,
         operationId,
         updates: [vfsCommand(drive, 'mkdir', { path: p, parents })],
@@ -551,7 +590,7 @@ function buildSandbox(target, {
         base64: bytesToBase64(bytes),
         ...(expectedVersion !== undefined ? { expectedVersion, onConflict: 'reject' } : {}),
       }))
-      const res = await submitVfs(target, { domain, operationId, updates })
+      const res = await writeDrive(target, { domain, operationId, updates })
       return { path: p, bytes: bytes.byteLength, ...res }
     },
 
@@ -642,7 +681,7 @@ function buildSandbox(target, {
         }))
         planned.push({ path: targetPath, action: st ? 'modified' : 'added', hunks: entry.hunks.length, bytes: bytes.byteLength })
       }
-      const res = await submitVfs(target, { domain, operationId, updates })
+      const res = await writeDrive(target, { domain, operationId, updates })
       return { files: planned, ...res }
     },
 
@@ -658,7 +697,7 @@ function buildSandbox(target, {
     async rm(path, { recursive = false, operationId } = {}) {
       const p = normalizeDrivePath(path)
       if (p === '/') throw sandboxError('SANDBOX_INVALID_PATH', 'Cannot delete drive root /')
-      const res = await submitVfs(target, {
+      const res = await writeDrive(target, {
         domain,
         operationId,
         updates: [vfsCommand(drive, 'delete', { path: p, recursive })],
@@ -670,7 +709,7 @@ function buildSandbox(target, {
     async mv(from, to, { operationId } = {}) {
       const src = normalizeDrivePath(from)
       const dst = normalizeDrivePath(to)
-      const res = await submitVfs(target, {
+      const res = await writeDrive(target, {
         domain,
         operationId,
         updates: [vfsCommand(drive, 'move', { from: src, to: dst })],
@@ -796,7 +835,12 @@ function buildSandbox(target, {
     }
   }
 
-  async function inspect({ repoMap = true, maxFiles = 60 } = {}) {
+  if (timings) {
+    for (const key of Object.keys(fsApi)) fsApi[key] = timed('fs.' + key, fsApi[key])
+  }
+
+  const inspect = timed('inspect', inspectSandbox)
+  async function inspectSandbox({ repoMap = true, maxFiles = 60 } = {}) {
     const [desc, envState, jobs, image] = await Promise.all([
       target.query(topic, { query: 'describe' }),
       target.query(topic, { query: 'environment' }),
@@ -855,7 +899,7 @@ function buildSandbox(target, {
       return target.query(dbTopic, { query: 'sql', arguments: { sql: statement, params } })
     }
     const id = operationId ?? `sandbox.sql.${globalThis.crypto.randomUUID()}`
-    return submitVfs(target, {
+    return writeDrive(target, {
       domain,
       operationId: id,
       updates: [{ topic: dbTopic, command: 'exec', input: { command: 'exec', arguments: { sql: statement, params } } }],
@@ -889,7 +933,7 @@ function buildSandbox(target, {
       accountName: opts.accountName ?? accountName,
       isFork: true,
       forkHandle: handle,
-      recentErrors,
+      recentErrors, timings,
     })
   }
 
@@ -1067,7 +1111,7 @@ function buildSandbox(target, {
       updates.push(vfsCommand(drive, 'delete', { path: p, recursive: false }))
     }
     if (updates.length === 0) return { label, restored: [], deleted: [], operationId: null }
-    const res = await submitVfs(target, { domain, operationId, updates })
+    const res = await writeDrive(target, { domain, operationId, updates })
     return { label, restored: [...delta.modified, ...delta.deleted].sort(), deleted: delta.added, ...res }
   }
 
@@ -1248,7 +1292,13 @@ function buildSandbox(target, {
    * MCP servers or LLM function-calling agent harnesses (OpenAI / Anthropic / Gemini tool schemas).
    */
   function agentTools() {
-    return [
+    const tools = [
+      {
+        name: 'sandbox_operation',
+        description: 'Inspect a live session write by its original operation ID before retrying. Null means this device has no record yet.',
+        inputSchema: { type: 'object', properties: { operationId: { type: 'string', minLength: 1 } }, required: ['operationId'], additionalProperties: false },
+        execute: ({ operationId }) => operation(operationId),
+      },
       {
         name: 'sandbox_diagnostics',
         description: 'Read session sync, publication and prefetch errors and recent local sandbox warnings without querying the drive.',
@@ -1493,6 +1543,16 @@ function buildSandbox(target, {
         execute: () => leases.list(),
       },
     ]
+    return tools.map(tool => tool.name === 'sandbox_diagnostics' ? tool : {
+      ...tool,
+      async execute(input) {
+        try { return await tool.execute(input) }
+        catch (error) {
+          recordError(error, tool.name)
+          throw error
+        }
+      },
+    })
   }
 
   /**
@@ -1521,7 +1581,12 @@ function buildSandbox(target, {
     useTemplate = 'auto',
     autoSeedTemplate = false,
   } = {}) {
-    const transport = customTransport ?? procTreeKernelTransport(target, { topic: procsTopic, domain, attest, simulate, drive })
+    const base = customTransport ?? procTreeKernelTransport(target, { topic: procsTopic, domain, attest, simulate, drive })
+    const transport = timings ? {
+      get: timed('kernel.read', base.get.bind(base)),
+      apply: timed('kernel.apply', (...args) => base.apply(...args)),
+      ...(base.settled && { settled: timed('kernel.settled', base.settled.bind(base)) }),
+    } : base
     let current = initialNamed ?? null
     let attachedPid = initialNamed?.pid ?? initialPid ?? null
     let cellCounter = 0
@@ -1761,6 +1826,7 @@ function buildSandbox(target, {
     sql,
     inspect,
     diagnostics,
+    operation,
     verify,
     checkpoint,
     checkpoints,

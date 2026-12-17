@@ -42,6 +42,15 @@ const lazyTest = ['tests/lazy-replicas.test.mjs',
 const conflictTest = 'tests/conflict-markers.test.mjs'
 const conflictMarkers = 'scripts/check-conflict-markers.mjs'
 const sites = [
+  ['tests/optimistic-os.test.mjs', 'native command receipts use the binding scope while retries keep the local ID', osBrowser, [
+    ["&& receipt.operationId !== receiptId) {", "&& false) {", 'never attribute another binding’s output to a local command'],
+  ]],
+  ['tests/http.test.mjs', 'a failed receipt scan cannot dispatch a request or report an empty queue', 'packages/wasm-os/src/http.mjs', [
+    ["queryOptionalTopic(app, driveTopic, { query: 'readdir', arguments: { path } })", "queryOptionalTopic(app, driveTopic, { query: 'readdir', arguments: { path } }).catch(() => null)", 'a failed receipt scan must remain visible'],
+  ]],
+  ['tests/sandbox-sdk.test.mjs', 'uncertain sandbox writes expose the same retry id at every stage', 'packages/wasm-os/src/operation.mjs', [
+    ["throw operationError(error, operationId, 'submit')", 'throw error', 'a lost response retains the submitted operation id'],
+  ]],
   ['tests/proc-interactions.test.mjs', 'template discovery only treats an absent binding as a cold start', 'packages/wasm-os/src/operation.mjs', [
     ["if (error?.message === 'UNKNOWN_TOPIC:' + topic) return null", 'return null', 'a failed read must not launch a duplicate template'],
   ]],
@@ -228,27 +237,27 @@ const sites = [
   // Finality is an opt-in hook (registry claims); no OS operation may wait for it.
   ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles',
     'packages/wasm-os/src/converge.mjs', [
-      ['const done = await op.materialized()', 'const done = await op.finalized()', 'an install must not wait for finality'],
+      ['const done = await observeOperation(op)', 'const done = await op.finalized()', 'an install must not wait for finality'],
     ]],
   ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles', osBrowser, [
-    ['const result = op.materialized()', 'const result = op.finalized()', 'a deferred command must not wait for finality'],
+    ['const result = observeOperation(op)', 'const result = op.finalized()', 'a deferred command must not wait for finality'],
   ]],
   [hardening, 'runOnOs by default runs a mutating command once, and a claims-only replica runs it zero times', osBrowser, [
-    ['Promise.race([result, app.caughtUp().then(() => result)])', 'app.caughtUp().then(() => result)',
+    ["Promise.race([result, observeOperation(op, 'caughtUp', () => app.caughtUp()).then(() => result)])", 'app.caughtUp().then(() => result)',
       'the deferred command reports its result before uploading its execution claim'],
   ]],
   ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles',
     'packages/vm/src/db.mjs', [
-      ['const mat = await op.materialized()', 'const mat = await op.finalized()', 'a SQL write must not wait for finality'],
+      ['const mat = await observeOperation(op)', 'const mat = await op.finalized()', 'a SQL write must not wait for finality'],
     ]],
   ['tests/optimistic-os.test.mjs', 'installs, deferred commands, SQL writes and process steps complete on a log that never settles', scheduler, [
-    ['not finality, answers.\n    await app.sync()\n    const done = await op.materialized()', 'not finality, answers.\n    await app.sync()\n    const done = await op.finalized()', 'a process step must not wait for finality'],
+    ["not finality, answers.\n    await observeOperation(op, 'sync', () => app.sync())\n    const done = await observeOperation(op)", 'not finality, answers.\n    await app.sync()\n    const done = await op.finalized()', 'a process step must not wait for finality'],
   ]],
   ['tests/env-proc-driver.test.mjs', 'a watch wakes on provisional state, without a final read', scheduler, [
     ['const read = (target, input) => app.query(target, input)', 'const read = (target, input) => app.session.queryFinal(app.session.domainOfTopic(target), target, input).then(r => r.value)', 'a watch must not wait for a final read'],
   ]],
   ['tests/http.test.mjs', 'a delivery completes on a log that never settles; a refused delivery is sent again without a second fetch', 'packages/wasm-os/src/http.mjs', [
-    ['const result = await op.materialized()', 'const result = await op.finalized()', 'a delivery must not wait for finality'],
+    ['const result = await observeOperation(op)', 'const result = await op.finalized()', 'a delivery must not wait for finality'],
     ['if (!row?.receipt) {', 'if (true) {', 'a refused delivery must not fetch again'],
   ]],
   ['tests/env-publish.test.mjs', 'a publish on owner-anchored settlement returns once final; a timed-out one resumes its own write',

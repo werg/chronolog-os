@@ -9,6 +9,7 @@
 //! `bin/<name>` and optional `lib/...`. Installing one writes those files to the drive under
 //! `/pkg/<name>/`, where a reducer machine runs them (`runMachineCommand`).
 
+import { observeOperation, submitOperation } from './operation.mjs'
 import { createHash } from 'node:crypto'
 import { casRef, decodeTreeNode, parseCasRef, readBlobDag, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { assertMount, copyDags, ensurePackages } from './converge.mjs'
@@ -93,7 +94,7 @@ export async function publishRegistryPackage(app, {
   }
   const pkgHash = parseCasRef(resolvedPkgRef)
   // A retry of the same release (after a timeout, or a restart) continues the original write
-  const op = await app.submit({
+  const op = await submitOperation(app, {
     operationId: publishOperationId({ topic, name, version, pkgRef: resolvedPkgRef }),
     domain,
     updates: [{
@@ -115,10 +116,10 @@ export async function publishRegistryPackage(app, {
     content: drvRef !== null ? [pkgHash, parseCasRef(drvRef)] : [pkgHash],
   })
   await pendingClaim(app, op, { topic, name, version, onPending })
-  await app.caughtUp()
-  const done = await settled(op, settleTimeoutMs, `REGISTRY_PUBLISH_NOT_SETTLED:${name}@${version}`)
+  await observeOperation(op, 'caughtUp', () => app.caughtUp())
+  const done = await observeOperation(op, 'finalized', () => settled(op, settleTimeoutMs, `REGISTRY_PUBLISH_NOT_SETTLED:${name}@${version}`))
   if (done.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${done.rejectionCode ?? 'refused'}`)
-  const resolved = await localRelease(app, { topic, name, version })
+  const resolved = await observeOperation(op, 'readback', () => localRelease(app, { topic, name, version }))
   if (resolved?.pkgRef !== resolvedPkgRef || resolved.publisher !== app.publicKeyHex) {
     throw new Error('REGISTRY_RELEASE_MISMATCH:' + name)
   }
@@ -131,7 +132,7 @@ export async function publishRegistryPackage(app, {
 
 /** Show this device's claim as pending once it folds here; a claim refused already fails now. */
 async function pendingClaim(app, op, { topic, name, version, onPending }) {
-  const local = await op.materialized()
+  const local = await observeOperation(op)
   if (local.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${local.rejectionCode ?? 'refused'}`)
   if (typeof onPending !== 'function') return
   const release = await localRelease(app, { topic, name, version })
@@ -174,7 +175,7 @@ export async function settleOwnRelease(app, { topic, name, version, pkgRef, sett
   const op = await app.operations?.get(publishOperationId({ topic, name, version, pkgRef }))
   if (!op) return
   await pendingClaim(app, op, { topic, name, version, onPending })
-  const done = await settled(op, settleTimeoutMs, `REGISTRY_PUBLISH_NOT_SETTLED:${name}@${version}`)
+  const done = await observeOperation(op, 'finalized', () => settled(op, settleTimeoutMs, `REGISTRY_PUBLISH_NOT_SETTLED:${name}@${version}`))
   if (done.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${done.rejectionCode ?? 'refused'}`)
 }
 
@@ -280,18 +281,18 @@ export async function installFromRegistry(targetApp, {
  * `outputRef` (a signed `chronolog-attestation/v1` build statement the reducer verifies). Only
  * attest after an independent rebuild matched; verifyRelease counts these toward a quorum.
  */
-export async function attestBuild(registryApp, { identity, outputRef, drvRef, runtime, narHash = null, topic = 'packages', domain = 'registry', settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS }) {
+export async function attestBuild(registryApp, { operationId, identity, outputRef, drvRef, runtime, narHash = null, topic = 'packages', domain = 'registry', settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS }) {
   const { signMLDSA65Sync } = await import('@chronolog/peer-session')
   const payload = buildAttestationPayload({ outputRef, drvRef, runtime, narHash })
   const signature = Buffer.from(signMLDSA65Sync(identity.signingSeed, attestationMessage(payload))).toString('hex')
-  const op = await registryApp.submit({ domain, content: [outputRef, drvRef].filter(Boolean).map(parseCasRef), updates: [{ topic, command: 'attest',
+  const op = await submitOperation(registryApp, { domain, operationId, content: [outputRef, drvRef].filter(Boolean).map(parseCasRef), updates: [{ topic, command: 'attest',
     input: { command: 'attest', arguments: { attestation: { payload, signer: identity.publicKeyHex, signature } } } }] })
   // A refused attestation (bad signature) fails here at once; counting it toward a quorum is a
   // registry claim other peers must agree on, so that waits for the log to settle it.
-  const local = await op.materialized()
+  const local = await observeOperation(op)
   if (local.outcome !== 'accepted') throw new Error(`REGISTRY_ATTEST_REFUSED:${local.rejectionCode ?? 'refused'}`)
-  await registryApp.sync()
-  const done = await settled(op, settleTimeoutMs, 'REGISTRY_ATTEST_NOT_SETTLED')
+  await observeOperation(op, 'sync', () => registryApp.sync())
+  const done = await observeOperation(op, 'finalized', () => settled(op, settleTimeoutMs, 'REGISTRY_ATTEST_NOT_SETTLED'))
   if (done.outcome !== 'accepted') throw new Error(`REGISTRY_ATTEST_REFUSED:${done.rejectionCode ?? 'refused'}`)
   return { payload, signer: identity.publicKeyHex }
 }
@@ -350,8 +351,8 @@ export async function installMachineCommand(app, { name, ref, drive = 'vfs', dom
   const paths = Object.keys(entries).filter(p => p === bin || p.startsWith('lib/'))
   if (paths.length !== Object.keys(entries).length) throw new Error('MACHINE_PACKAGE_UNEXPECTED_FILE')
   const submit = async updates => {
-    const op = await app.submit({ domain, updates: updates.map(([command, args]) => ({ topic: drive, command, input: { command, arguments: args } })) })
-    const done = await op.materialized()
+    const op = await submitOperation(app, { domain, updates: updates.map(([command, args]) => ({ topic: drive, command, input: { command, arguments: args } })) })
+    const done = await observeOperation(op)
     if (done.outcome !== 'accepted') throw new Error(`MACHINE_INSTALL_REFUSED:${done.rejectionCode ?? 'refused'}`)
     await app.sync()
   }

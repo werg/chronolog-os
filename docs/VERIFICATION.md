@@ -112,3 +112,21 @@ The comparison copies tracked OS files into a temporary directory, builds upstre
 Register each new JS test file once in [the test inventory](../scripts/verification-inventory.mjs) and provide the group's artifacts in CI. Run `npm run verify:inventory` to catch unclassified files, missing PR commands and merge conflict markers left in tracked text files ([the check](../scripts/check-conflict-markers.mjs) skips binaries, vendored trees and nix-autoport's built artifacts, and lets a Markdown `=======` underline pass). For a Rust crate with new tests, add its target to [the Rust runner](../scripts/test-rust.mjs). The inventory checks workflow declarations. Confirm actual execution in GitHub Actions, especially when editing conditional jobs or path filters.
 
 Report the commit, guest or compiler revision, group totals, failing seeds and pending checks in the [PR template](../.github/pull_request_template.md). Source-built Linux and reproducible packaging require their own evidence even after the default tests pass.
+
+## Performance budgets for interactive operations
+
+The normal suites enforce operation counts without depending on machine speed.
+Keep the outcome assertions alongside each budget so dropping work cannot pass.
+
+| Suite | Workload | Budget |
+| --- | --- | --- |
+| Chronolog `cas.test.ts` | Concurrent decoded and raw reads of one cold public node | One storage read |
+| Chronolog `log-service-content-reads.test.ts` | Concurrent transfers of the same shared node | One backing read and independent reply buffers |
+| Chronolog `idle-prefetch.test.ts` | Promote an active two-request fetch | Two requests for that key and no restart |
+| OS `tests/notebook-kernel.test.mjs` | Continue two quanta with returned checkpoints | One initial checkpoint read, with a basis check per step |
+| Tendriller `session-companion.test.mjs` | Session dashboard | One query batch per changed session and zero on an unrelated edit |
+| Tendriller `notes-template-pages.test.mjs` | Single-page notes list | One list query and zero on an unrelated edit |
+
+These assertions cover work amplification. Use the separate performance runs
+for elapsed time and tail latency. The client and upstream suites exercise
+their own source revisions until the shipping runtime pin is updated.

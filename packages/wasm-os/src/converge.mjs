@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Keep this module browser-safe. The lock and all source bytes are supplied by the caller.
 import { decodePackageNode, parseCasRef } from '@chronolog/peer-session/kernel'
-import { mergeFields, operation } from './operation.mjs'
+import { observeOperation, submitOperation, mergeFields, operation } from './operation.mjs'
 import { bindOsTopic, osTopic } from './os-browser.mjs'
 
 const object = v => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -255,16 +255,16 @@ export async function applyEnv(app, options = {}) {
     await ensurePackages(app.cas, refs, sourceCas)
     options.signal?.throwIfAborted()
     onProgress?.({ phase: 'submit', operationId: task.id, installed: installed.length, removed: remove.length })
-    const op = await app.submit({ domain, operationId: task.id, updates, content: refs.map(parseCasRef) })
+    const op = await submitOperation(app, { domain, operationId: task.id, updates, content: refs.map(parseCasRef) })
     // The environment is installed once the write folds here; a preview cannot acknowledge it.
     // A later refusal (a late write) is an ordinary rejection the next read shows, not a wait.
     if (typeof op.materialized !== 'function') throw new Error('ENV_WRITE_REQUIRED')
-    const done = await op.materialized()
+    const done = await observeOperation(op)
     if (done.conflictRecorded) throw new Error('ENV_APPLY_CONFLICT:' + task.id)
     if (done.outcome !== 'accepted') {
       throw new Error('ENV_APPLY_REFUSED:' + (done.rejectionCode ?? done.outcomes?.[0]?.reason ?? 'refused'))
     }
-    if (typeof app.sync === 'function') await app.sync()
+    if (typeof app.sync === 'function') await observeOperation(op, 'sync', () => app.sync())
   }
   return { osName, operationId: task?.id ?? null, installed, removed: remove, totalPackages: keys(lock.packages).length, changed }
 }

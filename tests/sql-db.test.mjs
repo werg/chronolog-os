@@ -144,3 +144,21 @@ test('persistent text splices preserve independent edits and require explicit ov
   assert.throws(() => planOperations(competing), /unordered access/u)
   assert.throws(() => paths([{ path: '/dir' }, { path: '/dir' }]), /ambiguous/u)
 })
+
+test('SQL retains the simulation identity after an uncertain submission', async () => {
+  const submitted = []
+  const app = {
+    async simulate({ operationId }) { return { operationId: operationId ?? 'sim.db', outcomes: [{ outcome: 'accepted' }] } },
+    async submit({ operationId }) {
+      submitted.push(operationId)
+      if (submitted.length === 1) throw Error('reply lost')
+      return { async materialized() { return { outcome: 'accepted', opId: 'original' } } }
+    },
+    async caughtUp() {},
+    async query() { return { dbRoot: 'root' } },
+  }
+  const sql = 'INSERT INTO seen VALUES (2)'
+  await assert.rejects(sqlExec(app, { sql }), e => e.operationId === 'sim.db' && e.phase === 'submit')
+  assert.deepEqual(await sqlExec(app, { sql, operationId: 'sim.db' }), { opId: 'original', dbRoot: 'root' })
+  assert.deepEqual(submitted, ['sim.db', 'sim.db'])
+})

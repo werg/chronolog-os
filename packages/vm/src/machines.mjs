@@ -26,6 +26,7 @@ import { MerklePageFile, putPackageDag } from '@chronolog/records'
 import { encodeBootBundle, linuxBootArtifacts } from '../../riscv-core/ts/boot.mjs'
 import { REACTOR_WASM_PATH } from '../../riscv-core/ts/reactor.mjs'
 import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig } from '../../wasm-os/src/accounts.mjs'
+import { observeOperation, submitOperation } from '../../wasm-os/src/operation.mjs'
 import { submitAuthorTime } from '../../wasm-os/src/author-time.mjs'
 import { ensureDefaultJets } from '../../wasm-os/src/jets.mjs'
 
@@ -185,15 +186,15 @@ export async function createMachine(app, { name, boot = null, ramSize = 256 * 10
  * command, an administrator's. Every replica folds it as the administrator's choice of image, as it
  * folds `promote`; the fact names the machine's pages, so a replica can fetch them.
  */
-export async function setMachineImage(app, { name, machine, domain = 'os' }) {
+export async function setMachineImage(app, { name, machine, domain = 'os', operationId }) {
   const topic = machineTopic(name)
-  const op = await app.submit({
-    domain,
+  const op = await submitOperation(app, {
+    domain, operationId,
     updates: [{ topic, command: 'image', input: { machine } }],
     content: machineRoots(machine),
   })
-  await app.sync()
-  const done = await op.materialized()
+  await observeOperation(op, 'sync', () => app.sync())
+  const done = await observeOperation(op)
   if (done.outcome !== 'accepted') throw new Error(`VM_IMAGE_REFUSED:${done.rejectionCode ?? 'refused'}`)
 }
 
@@ -336,25 +337,24 @@ async function bootKeyFor(app, { boot, ramSize }) {
  * fact would carry an author time a whole boot old and its signers would refuse it as late.
  * Once this device folded its boot, it remembers the image (`rememberBootImage`).
  */
-export async function bootMachine(app, { name, boot = null, ramSize = 256 * 1024 * 1024, maxCycles = null }) {
-  return bootPrepared(app, { name, ramSize, maxCycles, prepared: await bootKeyFor(app, { boot, ramSize }) })
+export async function bootMachine(app, { name, operationId, boot = null, ramSize = 256 * 1024 * 1024, maxCycles = null }) {
+  return bootPrepared(app, { name, operationId, ramSize, maxCycles, prepared: await bootKeyFor(app, { boot, ramSize }) })
 }
 
-async function bootPrepared(app, { name, ramSize, maxCycles, prepared: { key, bundle, profile } }) {
+async function bootPrepared(app, { name, operationId = `vm.boot.${globalThis.crypto.randomUUID()}`, ramSize, maxCycles, prepared: { key, bundle, profile } }) {
   const topic = machineTopic(name)
-  const operationId = `vm.boot.${globalThis.crypto.randomUUID()}`
-  const op = await app.submit({
+  const op = await submitOperation(app, {
     operationId,
     updates: [{ topic, command: 'boot', input: { bundle, ramSize, profile, ...(maxCycles !== null ? { maxCycles } : {}) } }],
     content: [bundle.slice('cas:sha256-'.length)],
     attest: 'deferred',
   })
   // The intent goes out with this sync, and this device folds (runs) the boot when it comes back
-  await app.sync()
-  const done = await op.materialized()
+  await observeOperation(op, 'sync', () => app.sync())
+  const done = await observeOperation(op)
   if (done.outcome !== 'accepted') throw new Error(`VM_BOOT_FAILED:${done.rejectionCode ?? 'refused'}`)
   // This device folded its own boot: the next machine with the same key starts from its image
-  const state = await app.query(topic, null)
+  const state = await observeOperation(op, 'readback', () => app.query(topic, null))
   const booted = state?.results?.find(r => r.operationId === operationId)
   if (booted !== undefined && state.image?.format === 'chronolog-machine/v1') {
     await rememberBootImage(app.cas, key, { machine: state.image, operationId, timeMs: booted.timeMs }).catch(() => {})
@@ -455,24 +455,25 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
   }
 
   if (attest === 'deferred' && typeof app.submit === 'function') {
-    const op = await app.submit({ domain, operationId: id, authorTimeMs: submitAtMs, attest: 'deferred', updates })
+    const op = await submitOperation(app, { domain, operationId: id, authorTimeMs: submitAtMs, attest: 'deferred', updates })
     if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
     // A deferred intent folds here once the service has it back; that fold, not finality, answers.
-    await app.caughtUp()
-    const done = await op.materialized()
-    const found = await machineResult(app, { name, operationId: id })
+    await observeOperation(op, 'caughtUp', () => app.caughtUp())
+    const done = await observeOperation(op)
+    const found = await observeOperation(op, 'readback', () => machineResult(app, { name, operationId: id }))
     if (found !== null) return { operationId: id, result: found.result, ephemeral: false, modified: true }
     return { operationId: id, result: null, code: done.rejectionCode ?? 'vm:not_settled', ephemeral: false, modified: false }
   }
 
-  const written = await app.session.authorCommand({
+  const identity = { operationId: id }
+  const written = await observeOperation(identity, 'submit', () => app.session.authorCommand({
     domain, topic, command: 'run', commandId: id, authorTimeMs: submitAtMs, attest,
     input: runInput,
     more: [drive, ...writes].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
-  })
+  }))
   if (!wait) return { operationId: id, factId: written.factId, queued: true, ephemeral: false, modified: true }
-  await app.caughtUp()
-  const found = await machineResult(app, { name, operationId: id })
+  await observeOperation(identity, 'caughtUp', () => app.caughtUp())
+  const found = await observeOperation(identity, 'readback', () => machineResult(app, { name, operationId: id }))
   if (found !== null) return { operationId: id, result: found.result, ephemeral: false, modified: true }
   return { operationId: id, result: null, code: written.provisionalOutcome?.reason ?? 'vm:not_settled', ephemeral: false, modified: false }
 }
