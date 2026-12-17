@@ -124,72 +124,41 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  stage-os:
+  publish-archives:
     needs: [release-plan, build-and-verify]
     if: github.repository == 'werg/chronolog-os' && github.ref == 'refs/heads/main' && (needs.release-plan.outputs.publish == 'true' || inputs.publish)
     runs-on: ubuntu-24.04
-    environment: release
     permissions:
-      contents: read
-      id-token: write
+      contents: write
     outputs:
-      digest: ${{ steps.catalog.outputs.digest }}
       tag: ${{ steps.catalog.outputs.tag }}
-      archives: ${{ steps.catalog.outputs.archives }}
+      digest: ${{ steps.catalog.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: werg/tendriller
-          ref: be6107db5c1b91b2784d5f722e8254e85b1c70d3
           persist-credentials: false
-      - uses: ./.github/actions/node-modules
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
-          ignore-scripts: 'true'
       - uses: actions/download-artifact@v4
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist
-      - id: catalog
-        run: |
-          set -euo pipefail
-          node scripts/os-release.mjs dist "$GITHUB_SHA" > os.json
-          echo "digest=$(sha256sum os.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "archives=$(sha256sum dist/*.tgz | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Stage the approved source and its exact archive set
-        env:
-          RELEASE_CHANNELS: ${{ vars.RELEASE_CHANNELS }}
-        run: node scripts/hosted-release.mjs stage-os os.json
+      - name: Build canonical OS catalog
+        id: catalog
+        run: node scripts/record-release.mjs catalog dist "$GITHUB_SHA" > os.json
       - uses: actions/upload-artifact@v4
         with:
-          name: os-catalog-${{ steps.catalog.outputs.digest }}
+          name: os-catalog-${{ github.sha }}
           path: os.json
           if-no-files-found: error
           overwrite: true
-
-  publish-archives:
-    needs: stage-os
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: wasm-os-release-${{ github.sha }}
-          path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: os-catalog-${{ needs.stage-os.outputs.digest }}
-      - name: Require exactly the staged archives
-        env:
-          EXPECTED: ${{ needs.stage-os.outputs.archives }}
-        run: test "$(sha256sum dist/*.tgz | sha256sum | cut -d' ' -f1)" = "$EXPECTED"
       - name: Publish the four archives and verify the downloaded bytes
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.stage-os.outputs.tag }}
-          DIGEST: ${{ needs.stage-os.outputs.digest }}
+          TAG: ${{ steps.catalog.outputs.tag }}
+          DIGEST: ${{ steps.catalog.outputs.digest }}
         run: |
           set -euo pipefail
           echo "$DIGEST  os.json" | sha256sum --check
@@ -204,35 +173,10 @@ jobs:
           gh release download "$TAG" --dir published
           for file in os.json dist/*.tgz; do cmp "$file" "published/${file##*/}"; done
 
-  promote-os:
-    needs: [stage-os, verify-registry, publish-archives]
-    runs-on: ubuntu-24.04
-    environment: release
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: werg/tendriller
-          ref: be6107db5c1b91b2784d5f722e8254e85b1c70d3
-          persist-credentials: false
-      - uses: ./.github/actions/node-modules
-        with:
-          node-version: 24
-          ignore-scripts: 'true'
-      - uses: actions/download-artifact@v4
-        with:
-          name: os-catalog-${{ needs.stage-os.outputs.digest }}
-      - name: Promote the verified catalog without rebuilding
-        env:
-          RELEASE_CHANNELS: ${{ vars.RELEASE_CHANNELS }}
-          STAGED_OS_SHA256: ${{ needs.stage-os.outputs.digest }}
-        run: node scripts/hosted-release.mjs promote-os os.json
-
   publish-npm:
-    needs: [release-plan, build-and-verify, stage-os]
-    if: (needs.release-plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.repository == 'werg/chronolog-os'
+    needs: [release-plan, build-and-verify]
+    if: (needs.release-plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && github.repository == 'werg/chronolog-os' && github.ref == 'refs/heads/main'
+    environment: release
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -245,10 +189,6 @@ jobs:
         with:
           name: wasm-os-release-${{ github.sha }}
           path: dist
-      - name: Require exactly the staged archives
-        env:
-          EXPECTED: ${{ needs.stage-os.outputs.archives }}
-        run: test "$(sha256sum dist/*.tgz | sha256sum | cut -d' ' -f1)" = "$EXPECTED"
       - name: Publish tested archive using GitHub OIDC Trusted Publishing
         shell: bash
         run: |
@@ -334,8 +274,31 @@ jobs:
             "${specs[@]}" "$PWD"/vendor/chronolog/chronolog-peer-session-*.tgz "$PWD"/dist/chronolog-wasm-os-nixpkgs-*.tgz
           node --input-type=module -e 'import { checkInstalled } from "./scripts/check-wasm-os-package.mjs"; checkInstalled(process.argv[1])' "$consumer"
 
+  record-os:
+    needs: [publish-archives, verify-registry]
+    runs-on: ubuntu-24.04
+    environment: release
+    continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: os-catalog-${{ github.sha }}
+      - name: Record verified OS catalog on Chronolog release log
+        env:
+          RELEASE_CHANNELS: ${{ vars.RELEASE_CHANNELS }}
+        run: node scripts/record-release.mjs record os.json
+
   publish-oci:
-    needs: [release-plan, build-and-verify, promote-os]
+    needs: [release-plan, build-and-verify, verify-registry, publish-archives]
     if: >-
       github.repository == 'werg/chronolog-os' && vars.CHRONOLOG_OCI_ENABLED == 'true' &&
       (github.ref == 'refs/heads/main') &&
@@ -394,7 +357,7 @@ jobs:
           done
 
   publish-core:
-    needs: [release-plan, build-and-verify, promote-os]
+    needs: [release-plan, build-and-verify, verify-registry, publish-archives]
     if: >-
       github.repository == 'werg/chronolog-os' && vars.CHRONOLOG_CORE_ENABLED == 'true' &&
       (github.ref == 'refs/heads/main') &&
