@@ -192,7 +192,11 @@ function applyJob(state, tx, ctx, source, input) {
   }
 
   const result = cold()
-  if (!result.ok || entries.length >= 8 || result.state.driveOutput || result.state.staged) return result
+  const target = tx.updates[tx.updateIndex].topic
+  // Per-PID process tree topics (`proc-tree/python-<uuid>`) never host later independent
+  // launches; creating a local `tpl-python-*` child there leaks an unusable orphan template.
+  if (!result.ok || entries.length >= 8 || result.state.driveOutput || result.state.staged ||
+      (target.startsWith('proc-tree/') && !target.startsWith('proc-tree/tpl-'))) return result
   const p = procOf(result.state, input.pid)
   if (p?.step !== 1 || p.status !== 'waiting' || p.waitReason !== 'stdin' || !p.checkpointRoot ||
       p.lastInput || p.inbox.length || p.children.length || !p.stdout.endsWith('>>> ')) return result
@@ -290,6 +294,22 @@ function checkedDelivery(state, tx, ctx, pid, data, expect, guards) {
   return result
 }
 
+function slimProcHistory(proc) {
+  if (!proc || typeof proc !== 'object' || !Array.isArray(proc.stepHistory) || proc.stepHistory.length === 0) return proc
+  return {
+    ...proc,
+    stepHistory: proc.stepHistory.map(item => (item && typeof item === 'object'
+      ? {
+        step: item.step,
+        ...(item.stepId !== undefined ? { stepId: item.stepId } : {}),
+        ...(item.checkpointRoot !== undefined ? { checkpointRoot: item.checkpointRoot } : {}),
+        ...(item.ramRoot !== undefined ? { ramRoot: item.ramRoot } : {}),
+        ...(item.timeMs !== undefined ? { timeMs: item.timeMs } : {}),
+      }
+      : item)),
+  }
+}
+
 export default componentProgram({
   ...procTreeComponent,
   reduce(state, tx, ctx) {
@@ -317,7 +337,18 @@ export default componentProgram({
     if (query?.query === 'watchCursor') return own(state?.watchCursors, watchKey(query))
     if (query?.query === 'virtualHttp') return own(state?.virtualHttp, query.pid)
     const result = procTreeComponent.query(state, query, ctx)
-    return query?.query === 'describe' ? { ...result, templatePrograms, supportsInteraction: true } : result
+    if (query?.query === 'describe') return { ...result, templatePrograms, supportsInteraction: true, supportsSlimHistory: true }
+    const historyMode = query?.history ?? query?.arguments?.history
+    if (historyMode === 'refs' && result && typeof result === 'object') {
+      const kind = query?.query ?? query?.kind ?? 'list'
+      if (kind === 'get') return slimProcHistory(result)
+      if (kind === 'list' && result.procs && typeof result.procs === 'object') {
+        const procs = {}
+        for (const [pid, proc] of Object.entries(result.procs)) procs[pid] = slimProcHistory(proc)
+        return { ...result, procs }
+      }
+    }
+    return result
   },
   describe() {
     const desc = procTreeComponent.describe()

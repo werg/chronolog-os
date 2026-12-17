@@ -239,6 +239,16 @@ export function roomProcessPermissions(guests, rules = {
   return permissions
 }
 
+// Write-protected template permissions derived from the same room policy as interactive
+// processes: whoever may launch a process in the room may O(1) fork and finish booting the
+// shared template, while writers and guests can never deliver stdin or signals into it.
+export function roomTemplatePermissions(guests, rules = {
+  compute: 'writers', deliver: 'admins', signal: 'admins', fork: 'writers',
+}) {
+  const permissions = roomProcessPermissions(guests, rules)
+  return { ...permissions, deliver: 'admins', signal: 'admins' }
+}
+
 // The OS validates template eligibility against the actual executable,
 // environment and drive. Launch needs no extra describe request.
 export function terminalJobApply(argv, topic, cwd) {

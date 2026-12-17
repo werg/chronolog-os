@@ -18,11 +18,13 @@ import {
   planProcOperation,
   prepareProcessSubmission,
   roomProcessPermissions,
+  roomTemplatePermissions,
   terminalJobApply,
   terminalJobUpdates,
   validProcSubmission,
 } from '../packages/wasm-os/src/proc-interactions.mjs'
-import { ensureWarmNotebookKernel, KERNEL_PROTOCOL } from '../packages/wasm-os/src/notebook-kernel.mjs'
+import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL } from '../packages/wasm-os/src/notebook-kernel.mjs'
+import { ensureWarmPythonRepl, pythonReplTemplatePid } from '../packages/wasm-os/src/proc-templates.mjs'
 
 test('process-tree addressing helpers resolve roots, topics, and addresses and reject invalid PIDs', () => {
   assert.equal(processTreeTopic('p-1'), 'proc-tree/p-1')
@@ -166,4 +168,117 @@ test('ensureWarmNotebookKernel skips missing program, reuses clean ready templat
     query: async topic => topic === 'wm' ? { apps: { 'python-kernel': { descriptorRef: ref } } } : { ...cleanProc, lastInput: 'cell-1' },
   })
   assert.deepEqual(dirty, { pid: 'tpl-python-kernel-' + '1'.repeat(12), step: 2, reused: false, skipped: 'dirty' })
+})
+
+test('roomTemplatePermissions derives guest-forkable write-protected permissions and reconciles stale templates', async () => {
+  assert.deepEqual(
+    roomTemplatePermissions({ who: 'anyone', topics: null }),
+    { compute: 'anyone', deliver: 'admins', signal: 'admins', fork: 'anyone' },
+  )
+  assert.deepEqual(
+    roomTemplatePermissions({ who: 'none', topics: null }),
+    { compute: 'writers', deliver: 'admins', signal: 'admins', fork: 'writers' },
+  )
+
+  const ref = 'cas:sha256-' + '2'.repeat(64)
+  const submitted = []
+  const staleProc = {
+    status: 'waiting',
+    waitReason: 'stdin',
+    descriptorRef: ref,
+    step: 1,
+    stdout: `\x1e${KERNEL_PROTOCOL} ${JSON.stringify({ type: 'ready', implementation: 'cpython', python: '3.13' })}\n`,
+    permissions: { compute: 'writers', deliver: 'admins', signal: 'admins', fork: 'writers' },
+  }
+  const reconciled = await ensureWarmNotebookKernel({
+    query: async topic => topic === 'wm' ? { apps: { 'python-kernel': { descriptorRef: ref } } } : staleProc,
+    submit: async op => { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
+  }, { permissions: roomTemplatePermissions({ who: 'anyone', topics: null }) })
+  assert.equal(reconciled.reused, true)
+  assert.equal(reconciled.permissionsUpdated, true)
+  assert.equal(submitted.length, 1)
+  assert.equal(submitted[0].updates[0].command, 'setPermissions')
+  assert.deepEqual(submitted[0].updates[0].input.arguments.permissions, {
+    compute: 'anyone', deliver: 'admins', signal: 'admins', fork: 'anyone',
+  })
+})
+
+test('createKernelSession falls back to cold spawn when template fork returns proc:fork_denied', async () => {
+  const ref = 'cas:sha256-' + '3'.repeat(64)
+  const tplPid = 'tpl-python-kernel-' + '3'.repeat(12)
+  const seen = []
+  const readyLine = `\x1e${KERNEL_PROTOCOL} ${JSON.stringify({ type: 'ready', implementation: 'cpython', python: '3.13' })}\n`
+  const replyLine = id => `\x1e${KERNEL_PROTOCOL} ${JSON.stringify({ type: 'execute_reply', id, status: 'ok', execution_count: 1, outputs: [] })}\n`
+  const procs = new Map([[tplPid, {
+    pid: tplPid, status: 'waiting', waitReason: 'stdin', descriptorRef: ref,
+    step: 1, checkpointRoot: 'cas:sha256-' + 'a'.repeat(64), incarnation: 1, stdout: readyLine,
+  }]])
+  const transport = {
+    async get(pid) { return procs.get(pid) ?? null },
+    async apply(updates) {
+      seen.push(updates.map(u => u.command))
+      const first = updates[0]
+      if (first.command === 'fork') {
+        throw Object.assign(new Error('You cannot copy this program. (proc:fork_denied)'), { code: 'kernel:refused', reason: 'proc:fork_denied' })
+      }
+      if (first.command === 'spawn') {
+        const pid = first.input.arguments.pid
+        const spawned = { pid, status: 'waiting', waitReason: 'stdin', descriptorRef: ref, step: 1, checkpointRoot: 'cas:sha256-' + 'b'.repeat(64), incarnation: 1, stdout: readyLine }
+        procs.set(pid, spawned)
+        return { [pid]: spawned }
+      }
+      if (first.command === 'deliver') {
+        const pid = first.input.arguments.pid
+        const req = JSON.parse(first.input.arguments.data)
+        const reply = replyLine(req.id)
+        const next = { ...procs.get(pid), step: 2, stdout: readyLine + reply, stdoutDelta: reply }
+        procs.set(pid, next)
+        return { [pid]: next }
+      }
+      return {}
+    },
+  }
+  const session = createKernelSession({ transport, window: 'nb-win', descriptorRef: ref, templatePid: tplPid, newId: () => 'c1' })
+  const res = await session.execute({ cell: 'cell-1', source: '1 + 1' })
+  assert.equal(res.reply.status, 'ok')
+  assert.equal(res.kernel.forkedFromTemplate ?? false, false)
+  assert.deepEqual(seen.slice(0, 2), [['fork', 'setPermissions'], ['spawn']])
+})
+
+test('ensureWarmPythonRepl pre-warms and reconciles permissions on shared proc-tree/tpl-python-repl-<hash>', async () => {
+  const ref = 'cas:sha256-' + '4'.repeat(64)
+  const expectedPid = pythonReplTemplatePid(ref)
+  assert.equal(expectedPid, 'tpl-python-repl-' + '4'.repeat(12))
+  const submitted = []
+  let state = null
+  const app = {
+    session: { authority: { latest: () => ({ registers: { bindings: new Map([['os/desktop', { config: { jobs: { python3: { descriptor: ref } } } }]]) } }) } },
+    query: async () => state,
+    submit: async op => {
+      submitted.push(op)
+      const u = op.updates[0]
+      if (u.command === 'spawn') {
+        state = {
+          pid: expectedPid, status: 'waiting', waitReason: 'stdin', descriptorRef: ref, step: 1,
+          stdout: 'Python 3.13.18\r\n>>> ', permissions: u.input.arguments.permissions,
+        }
+      } else if (u.command === 'setPermissions') {
+        state = { ...state, permissions: u.input.arguments.permissions }
+      }
+      return { materialized: async () => ({ outcome: 'accepted' }) }
+    },
+  }
+  const warm = await ensureWarmPythonRepl(app, { permissions: roomTemplatePermissions({ who: 'none', topics: null }) })
+  assert.equal(warm.pid, expectedPid)
+  assert.equal(warm.topic, `proc-tree/${expectedPid}`)
+  assert.equal(warm.reused, false)
+  assert.equal(warm.ready, true)
+  assert.deepEqual(state.permissions, { compute: 'writers', deliver: 'admins', signal: 'admins', fork: 'writers' })
+
+  // Widening room to write-anonymous reconciles permissions in place without re-spawning
+  const upgraded = await ensureWarmPythonRepl(app, { permissions: roomTemplatePermissions({ who: 'anyone', topics: null }) })
+  assert.equal(upgraded.reused, true)
+  assert.equal(upgraded.permissionsUpdated, true)
+  assert.deepEqual(state.permissions, { compute: 'anyone', deliver: 'admins', signal: 'admins', fork: 'anyone' })
+  assert.equal(submitted.length, 2)
 })

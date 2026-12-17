@@ -13,6 +13,7 @@ import {
   deterministicForkSeed,
   isCleanTemplateProcess,
   normalizeTemplatePermissions,
+  sameTemplatePermissions,
   templatePidFor,
 } from './proc-templates.mjs'
 
@@ -470,12 +471,20 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
       }
       if (isCleanKernelTpl(tpl)) {
         const ready = kernelReady(tpl)
-        const forked = await fork({ ...kernelBasis(tpl, activeTplPid), ...ready, count: 0 }, true)
-        return {
-          ...forked,
-          forkedFromTemplate: true,
-          templatePid: activeTplPid,
-          reseed: deterministicForkSeed(forked.pid, forked.checkpointRoot ?? ''),
+        try {
+          const forked = await fork({ ...kernelBasis(tpl, activeTplPid), ...ready, count: 0 }, true)
+          return {
+            ...forked,
+            forkedFromTemplate: true,
+            templatePid: activeTplPid,
+            reseed: deterministicForkSeed(forked.pid, forked.checkpointRoot ?? ''),
+          }
+        } catch (error) {
+          // If the shared template cannot be forked by this caller (e.g. an older template
+          // pre-warmed with narrower permissions before room access opened), fall back cleanly
+          // to a direct cold spawn rather than stranding the user.
+          const reason = String(error?.reason ?? error?.code ?? error?.message ?? '')
+          if (!/proc:fork_denied|proc:compute_denied|proc:not_found/u.test(reason)) throw error
         }
       }
     }
@@ -946,6 +955,7 @@ export async function ensureWarmNotebookKernel(app, {
   wmTopic = 'wm',
   osTopic = 'os/desktop',
   descriptorRef = null,
+  permissions = null,
 } = {}) {
   let resolved = typeof descriptorRef === 'string' ? descriptorRef : null
   if (resolved === null && wmTopic) {
@@ -961,19 +971,26 @@ export async function ensureWarmNotebookKernel(app, {
   }
   const tplPid = `tpl-python-kernel-${resolved.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)}`
   const topic = processTreeTopic(tplPid)
+  const tplPerms = normalizeTemplatePermissions(permissions)
   const isClean = proc => isCleanKernelTemplate(proc, resolved) && proc.lastInput == null && !proc.inbox?.length
-  const existing = await app.query(topic, { query: 'get', arguments: { pid: tplPid } }).catch(() => null)
-  if (isClean(existing)) return { pid: tplPid, step: existing.step ?? null, reused: true }
-  if (existing && existing.status !== 'exited' && existing.status !== 'killed') {
-    return { pid: tplPid, step: existing.step ?? null, reused: false, skipped: 'dirty' }
-  }
-  const tplPerms = { compute: 'writers', deliver: 'admins', signal: 'admins', fork: 'writers' }
   const apply = async updates => {
     const op = await app.submit({ domain, operationId: `kernel.prewarm.${globalThis.crypto.randomUUID()}`, attest: true, updates })
     const done = await op.materialized()
     if (done.outcome !== 'accepted') throw new Error(String(done.rejectionCode ?? 'prewarm refused'))
     await app.caughtUp?.()
     return app.query(topic, { query: 'get', arguments: { pid: tplPid } }).catch(() => null)
+  }
+  const existing = await app.query(topic, { query: 'get', arguments: { pid: tplPid } }).catch(() => null)
+  if (isClean(existing)) {
+    const needsPerms = (permissions != null || existing.permissions != null) && !sameTemplatePermissions(existing.permissions, tplPerms)
+    if (needsPerms) {
+      await apply([procUpdate(topic, 'setPermissions', { pid: tplPid, permissions: tplPerms })])
+      return { pid: tplPid, step: existing.step ?? null, reused: true, permissionsUpdated: true }
+    }
+    return { pid: tplPid, step: existing.step ?? null, reused: true }
+  }
+  if (existing && existing.status !== 'exited' && existing.status !== 'killed') {
+    return { pid: tplPid, step: existing.step ?? null, reused: false, skipped: 'dirty' }
   }
   let proc = await apply(kernelUpdates.spawn({ topic, pid: tplPid, descriptorRef: resolved, permissions: tplPerms }))
   for (let q = 1; !isClean(proc) && q < KERNEL_LIMITS.startQuanta; q++) {
