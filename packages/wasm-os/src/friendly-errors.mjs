@@ -527,6 +527,27 @@ export function missingCommand(stderr) {
 /** Clean fallback hint when a missing command matches no known hint, typo, package or wheel. */
 export const MISSING_COMMAND_FALLBACK = 'Run help or ls /pkg to see available commands.'
 
+const EDITOR_HINT = Object.freeze({
+  requires: ['nano'],
+  text: 'Use nano <file> to edit in the terminal, or open File Explorer.',
+  run: 'nano',
+  fallbackText: 'Open File Explorer to edit files.',
+})
+const CODE_EDITOR_HINT = Object.freeze({
+  requires: ['nano'],
+  text: EDITOR_HINT.text,
+  fallbackText: EDITOR_HINT.fallbackText,
+})
+const PKG_MGR_HINT = Object.freeze({ packageManager: true })
+const PROC_HINT = Object.freeze({ text: 'Open Process Manager from the dock to inspect running processes.' })
+const LS_HINT = Object.freeze({ requires: ['ls'], text: 'Use ls to list files.', run: 'ls' })
+const MAN_HINT = Object.freeze({
+  text: 'Try <cmd> --help, or run help to list available commands.',
+  requires: ['help'],
+  run: 'help',
+  fallbackText: 'Try <cmd> --help or ls /pkg to see available commands.',
+})
+
 /**
  * Semantic UNIX-to-sandbox hints for missing commands (`explainMissingCommand`).
  * Every suggestion is filtered against the caller's installed `commands` list so it never
@@ -535,51 +556,27 @@ export const MISSING_COMMAND_FALLBACK = 'Run help or ls /pkg to see available co
 export const COMMON_COMMAND_HINTS = Object.freeze({
   ll: Object.freeze({ requires: ['ls'], text: 'Use ls -la to list all files in long format.', run: 'ls -la' }),
   la: Object.freeze({ requires: ['ls'], text: 'Use ls -a to list all files including hidden ones.', run: 'ls -a' }),
-  l: Object.freeze({ requires: ['ls'], text: 'Use ls to list files.', run: 'ls' }),
-  dir: Object.freeze({ requires: ['ls'], text: 'Use ls to list files.', run: 'ls' }),
-  vi: Object.freeze({
-    requires: ['nano'],
-    text: 'Use nano <file> to edit in the terminal, or open File Explorer.',
-    run: 'nano',
-    fallbackText: 'Open File Explorer to edit files.',
-  }),
-  vim: Object.freeze({
-    requires: ['nano'],
-    text: 'Use nano <file> to edit in the terminal, or open File Explorer.',
-    run: 'nano',
-    fallbackText: 'Open File Explorer to edit files.',
-  }),
-  nvim: Object.freeze({
-    requires: ['nano'],
-    text: 'Use nano <file> to edit in the terminal, or open File Explorer.',
-    run: 'nano',
-    fallbackText: 'Open File Explorer to edit files.',
-  }),
-  emacs: Object.freeze({
-    requires: ['nano'],
-    text: 'Use nano <file> to edit in the terminal, or open File Explorer.',
-    run: 'nano',
-    fallbackText: 'Open File Explorer to edit files.',
-  }),
-  code: Object.freeze({
-    requires: ['nano'],
-    text: 'Use nano <file> to edit in the terminal, or open File Explorer.',
-    fallbackText: 'Open File Explorer to edit files.',
-  }),
-  apt: Object.freeze({ packageManager: true }),
-  'apt-get': Object.freeze({ packageManager: true }),
-  brew: Object.freeze({ packageManager: true }),
-  dnf: Object.freeze({ packageManager: true }),
-  yum: Object.freeze({ packageManager: true }),
-  apk: Object.freeze({ packageManager: true }),
-  pacman: Object.freeze({ packageManager: true }),
-  ps: Object.freeze({ text: 'Open Process Manager from the dock to inspect running processes.' }),
-  top: Object.freeze({ text: 'Open Process Manager from the dock to inspect running processes.' }),
-  htop: Object.freeze({ text: 'Open Process Manager from the dock to inspect running processes.' }),
+  l: LS_HINT,
+  dir: LS_HINT,
+  vi: EDITOR_HINT,
+  vim: EDITOR_HINT,
+  nvim: EDITOR_HINT,
+  emacs: EDITOR_HINT,
+  code: CODE_EDITOR_HINT,
+  apt: PKG_MGR_HINT,
+  'apt-get': PKG_MGR_HINT,
+  brew: PKG_MGR_HINT,
+  dnf: PKG_MGR_HINT,
+  yum: PKG_MGR_HINT,
+  apk: PKG_MGR_HINT,
+  pacman: PKG_MGR_HINT,
+  ps: PROC_HINT,
+  top: PROC_HINT,
+  htop: PROC_HINT,
   sudo: Object.freeze({ text: 'Commands already run in your sandbox without root — run the command without sudo.' }),
   su: Object.freeze({ text: 'Commands already run in your sandbox without root — run the command without su.' }),
-  man: Object.freeze({ text: 'Try <cmd> --help, or run help to list available commands.', requires: ['help'], run: 'help', fallbackText: 'Try <cmd> --help or ls /pkg to see available commands.' }),
-  info: Object.freeze({ text: 'Try <cmd> --help, or run help to list available commands.', requires: ['help'], run: 'help', fallbackText: 'Try <cmd> --help or ls /pkg to see available commands.' }),
+  man: MAN_HINT,
+  info: MAN_HINT,
 })
 
 function resolveCommandHint(command, installed) {
