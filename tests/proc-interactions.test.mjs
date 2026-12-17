@@ -24,7 +24,7 @@ import {
   validProcSubmission,
 } from '../packages/wasm-os/src/proc-interactions.mjs'
 import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL } from '../packages/wasm-os/src/notebook-kernel.mjs'
-import { ensureWarmPythonRepl, pythonReplTemplatePid } from '../packages/wasm-os/src/proc-templates.mjs'
+import { ensureWarmProcessTemplate, ensureWarmPythonRepl, pythonReplTemplatePid } from '../packages/wasm-os/src/proc-templates.mjs'
 
 test('process-tree addressing helpers resolve roots, topics, and addresses and reject invalid PIDs', () => {
   assert.equal(processTreeTopic('p-1'), 'proc-tree/p-1')
@@ -281,4 +281,33 @@ test('ensureWarmPythonRepl pre-warms and reconciles permissions on shared proc-t
   assert.equal(upgraded.permissionsUpdated, true)
   assert.deepEqual(state.permissions, { compute: 'anyone', deliver: 'admins', signal: 'admins', fork: 'anyone' })
   assert.equal(submitted.length, 2)
+})
+
+test('ensureWarmProcessTemplate pre-warms any slow runtime job with write-protected permissions', async () => {
+  const ref = 'cas:sha256-' + '5'.repeat(64)
+  let state = null
+  const app = {
+    session: { authority: { latest: () => ({ registers: { bindings: new Map([['os/desktop', { config: { jobs: { sqlite3: { descriptor: ref, argv: ['sqlite3', ':memory:'] } } } }]]) } }) } },
+    query: async () => state,
+    submit: async op => {
+      const u = op.updates[0]
+      if (u.command === 'spawn') {
+        state = {
+          pid: u.input.arguments.pid, status: 'waiting', waitReason: 'stdin', descriptorRef: ref, step: 1,
+          stdout: 'sqlite> ', permissions: u.input.arguments.permissions,
+        }
+      }
+      return { materialized: async () => ({ outcome: 'accepted' }) }
+    },
+  }
+  const warm = await ensureWarmProcessTemplate(app, {
+    jobName: 'sqlite3',
+    permissions: roomTemplatePermissions({ who: 'anyone', topics: null }),
+    readyCheck: p => typeof p?.stdout === 'string' && p.stdout.includes('sqlite>'),
+  })
+  assert.match(warm.pid, /^tpl-sqlite3-5{12}-[0-9a-f]{8}$/u)
+  assert.equal(warm.topic, `proc-tree/${warm.pid}`)
+  assert.equal(warm.reused, false)
+  assert.equal(warm.ready, true)
+  assert.deepEqual(state.permissions, { compute: 'anyone', deliver: 'admins', signal: 'admins', fork: 'anyone' })
 })

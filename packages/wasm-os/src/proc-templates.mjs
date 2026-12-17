@@ -455,36 +455,67 @@ export function procTreeTemplateTransport(app, { topic = 'procs', domain = 'os',
 }
 
 /**
- * Pre-boot (or reconcile permissions on) the shared interactive CPython REPL template
- * (`tpl-python-repl-<hash>`) on its own `proc-tree/tpl-python-repl-<hash>` topic so every
- * shared terminal running `python` / `python3` gets an instant O(1) CoW fork instead of a
- * ~20 s cold CPython boot. Idempotent: reconciles `setPermissions` when room policy widens
- * (e.g. `write-anonymous`) without disturbing the clean checkpoint.
+ * Pre-boot (or reconcile permissions on) a shared warm process template on its own
+ * `proc-tree/<templatePid>` topic so every interactive launch (`python3`, `python-kernel`,
+ * `sqlite3`, `js`, etc.) gets an instant O(1) CoW fork instead of cold-booting Wasm from scratch.
+ * Idempotent: reconciles `setPermissions` when room policy widens (e.g. `write-anonymous`)
+ * without disturbing the clean checkpoint.
  */
-export async function ensureWarmPythonRepl(app, {
+export async function ensureWarmProcessTemplate(app, {
   domain = 'os',
   osTopic = 'os/desktop',
+  jobName = null,
   descriptorRef = null,
+  templatePid = null,
+  argv = null,
+  env = null,
   cwd = '/mnt/shared',
+  tty = DEFAULT_TEMPLATE_TTY,
+  maxFuel = null,
+  quantumFuel = null,
   permissions = null,
+  packages = null,
+  readyCheck = null,
+  startQuanta = DEFAULT_TEMPLATE_START_QUANTA,
+  operationPrefix = 'proc.prewarm',
 } = {}) {
-  const pyJob = app.session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)?.config?.jobs?.python3
+  const bindingJobs = app.session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)?.config?.jobs
+  const jobSpec = typeof jobName === 'string' && record(bindingJobs) ? bindingJobs[jobName] : null
   let resolved = typeof descriptorRef === 'string' ? descriptorRef : null
-  if (resolved === null) {
-    resolved = typeof pyJob === 'string' ? pyJob : pyJob?.descriptor ?? null
+  if (resolved === null && jobSpec != null) {
+    resolved = typeof jobSpec === 'string' ? jobSpec : jobSpec?.descriptor ?? null
   }
   if (typeof resolved !== 'string' || !CAS_REF_RE.test(resolved)) {
-    return { pid: null, skipped: 'no_python_job' }
+    return { pid: null, skipped: jobName ? `no_${jobName}_job` : 'no_descriptor' }
   }
-  const tplPid = pythonReplTemplatePid(resolved)
+  const resolvedEnv = { ...(record(jobSpec?.env) ? jobSpec.env : {}), ...(record(env) ? env : {}) }
+  const resolvedArgv = Array.isArray(argv) && argv.length > 0
+    ? [...argv]
+    : (Array.isArray(jobSpec?.argv) && jobSpec.argv.length > 0 ? [...jobSpec.argv] : [jobName ?? 'proc'])
+  const resolvedPackages = record(packages) ? packages : (record(jobSpec?.packages) ? jobSpec.packages : null)
+  const resolvedTty = { ...DEFAULT_TEMPLATE_TTY, ...(record(tty) ? tty : {}) }
+  const tplPid = typeof templatePid === 'string' && PID_RE.test(templatePid)
+    ? templatePid
+    : templatePidFor({
+        program: jobName ?? resolvedArgv[0] ?? 'proc',
+        descriptorRef: resolved,
+        argv: resolvedArgv,
+        env: resolvedEnv,
+        cwd,
+        tty: resolvedTty,
+        packages: resolvedPackages,
+        ...(Number.isSafeInteger(maxFuel) ? { maxFuel, quantumFuel: quantumFuel ?? maxFuel } : {}),
+      })
   const topic = processTreeTopic(tplPid)
   const tplPerms = normalizeTemplatePermissions(permissions)
-  const isClean = proc => isCleanTemplateProcess(proc, {
-    descriptorRef: resolved,
-    readyCheck: p => typeof p?.stdout === 'string' && p.stdout.endsWith('>>> '),
-  })
+  const isClean = proc => isCleanTemplateProcess(proc, { descriptorRef: resolved, readyCheck })
   const apply = async updates => {
-    const op = await app.submit({ domain, operationId: `python.prewarm.${globalThis.crypto.randomUUID()}`, attest: true, updates })
+    const op = await app.submit({
+      domain,
+      operationId: `${operationPrefix}.${globalThis.crypto.randomUUID()}`,
+      attest: true,
+      updates,
+    })
     const done = await op.materialized()
     if (done.outcome !== 'accepted') throw new Error(String(done.rejectionCode ?? 'prewarm refused'))
     await app.caughtUp?.()
@@ -502,25 +533,58 @@ export async function ensureWarmPythonRepl(app, {
   if (existing && existing.status !== 'exited' && existing.status !== 'killed') {
     return { pid: tplPid, topic, step: existing.step ?? null, reused: false, skipped: 'dirty' }
   }
-  const env = { ...pythonEnv(), ...(record(pyJob?.env) ? pyJob.env : {}) }
-  const argv = Array.isArray(pyJob?.argv) && pyJob.argv.length > 0 ? [...pyJob.argv] : [PYTHON_EXECUTABLE]
-  const packages = record(pyJob?.packages) ? pyJob.packages : null
   let proc = await apply(templateSpawnUpdates({
     topic,
     pid: tplPid,
     descriptorRef: resolved,
-    argv,
-    env,
+    argv: resolvedArgv,
+    env: resolvedEnv,
     cwd,
-    tty: DEFAULT_TEMPLATE_TTY,
-    maxFuel: PYTHON_FUEL,
-    quantumFuel: PYTHON_FUEL,
+    tty: resolvedTty,
+    ...(Number.isSafeInteger(maxFuel) ? { maxFuel, quantumFuel: Number.isSafeInteger(quantumFuel) ? quantumFuel : maxFuel } : {}),
     permissions: tplPerms,
-    packages,
+    packages: resolvedPackages,
   }))
-  for (let q = 1; !isClean(proc) && q < DEFAULT_TEMPLATE_START_QUANTA; q++) {
+  for (let q = 1; !isClean(proc) && q < startQuanta; q++) {
     if (!proc || proc.status === 'exited' || proc.status === 'killed' || waitingForInput(proc)) break
     proc = await apply([procUpdate(topic, 'step', { pid: tplPid })])
   }
   return { pid: tplPid, topic, step: proc?.step ?? null, reused: false, ready: isClean(proc) }
+}
+
+/**
+ * Pre-boot (or reconcile permissions on) the shared interactive CPython REPL template
+ * (`tpl-python-repl-<hash>`) via `ensureWarmProcessTemplate`.
+ */
+export async function ensureWarmPythonRepl(app, {
+  domain = 'os',
+  osTopic = 'os/desktop',
+  descriptorRef = null,
+  cwd = '/mnt/shared',
+  permissions = null,
+} = {}) {
+  const pyJob = app.session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)?.config?.jobs?.python3
+  const resolved = typeof descriptorRef === 'string'
+    ? descriptorRef
+    : (typeof pyJob === 'string' ? pyJob : pyJob?.descriptor ?? null)
+  if (typeof resolved !== 'string' || !CAS_REF_RE.test(resolved)) {
+    return { pid: null, skipped: 'no_python_job' }
+  }
+  const env = { ...pythonEnv(), ...(record(pyJob?.env) ? pyJob.env : {}) }
+  const argv = Array.isArray(pyJob?.argv) && pyJob.argv.length > 0 ? [...pyJob.argv] : [PYTHON_EXECUTABLE]
+  return ensureWarmProcessTemplate(app, {
+    domain,
+    osTopic,
+    jobName: 'python3',
+    descriptorRef: resolved,
+    templatePid: pythonReplTemplatePid(resolved),
+    argv,
+    env,
+    cwd,
+    maxFuel: PYTHON_FUEL,
+    quantumFuel: PYTHON_FUEL,
+    permissions,
+    readyCheck: p => typeof p?.stdout === 'string' && p.stdout.endsWith('>>> '),
+    operationPrefix: 'python.prewarm',
+  })
 }
