@@ -39,6 +39,18 @@ Every run compares the two command sets, exercises the Python image and checks t
 | Build recipes, toolchains and packaged commands | Require the [independent WASI workflow](../.github/workflows/reproducible-wasi.yml). Both Ubuntu builds must supply the complete command set. The verifier checks every digest and runs the `specialty`, `portable` and `core-python` groups against the rebuilt artifacts. |
 | Chronolog dependency or contract | Run `npm run chronolog:check` and [the compatibility check](#cross-repository-compatibility). Changes to the pin also trigger the source-built Linux and WASI workflows. |
 
+The `GuardedInteraction` model represents one atomic fact with multiple guest
+input boundaries. Carrying these steps in one reducer call leaves the model's
+visible states unchanged. The real Nano test checks prompt mismatches, bounded
+length, missing drive application, stale input and file changes. It compares
+the complete exited process on trusting and executing replicas.
+
+The `ProcessTrees` model covers two root addresses, attempted redirection
+and a child fork. The root and destination mutations must fail in
+`tests/os-hardening.test.mjs` and `tests/os-upgrade.test.mjs`. These tests
+also check cold reads, sibling isolation and descriptor selection after upgrade.
+The model does not cover dynamic guest binding or encrypted signal delivery.
+
 The interactive Python template path composes existing spawn, fork and
 permission transitions within one fact. It adds no scheduler action,
 deadline or waiting state to the bounded model. The signed launch tests in

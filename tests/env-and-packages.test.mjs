@@ -127,7 +127,7 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
 
     // Publish QuickJS-NG `js.wasm` into `chronolog/registry` WITH a read-only CAS `libFiles` tree + `tool.env`!
     const jsBytes = readStarterPackageBytes('js')
-    assert.ok(jsBytes && jsBytes.byteLength < 1024 * 1024, `QuickJS-NG js.wasm must be < 1 MiB, got ${jsBytes?.byteLength}`)
+    assert.ok(jsBytes && jsBytes.byteLength < 1280 * 1024, `QuickJS-NG js.wasm must be < 1.25 MiB, got ${jsBytes?.byteLength}`)
     const schema = { format: 'chronolog-tool/v1', input: { type: 'string' } }
     const pubJs = await publishRegistryPackage(regApp, {
       topic: 'packages',

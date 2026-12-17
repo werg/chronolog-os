@@ -101,6 +101,12 @@ function virtualHttpAction(state, tx, ctx) {
 // A process's explicit 'writers' permission is narrower than data admission.
 function reduceProc(state, tx, ctx, virtualReceipt = false) {
   const { action, pid, parentPid, step, signal, immediate } = tx.payload
+  // Use the signed target on both direct and staged spawns. Descendants
+  // are admitted by the component only when their parent is in this tree.
+  if (action === 'spawn' && !(typeof parentPid === 'string' && parentPid.length > 0)) {
+    const target = tx.updates[tx.updateIndex].topic
+    if (target.startsWith('proc-tree/') && (typeof pid !== 'string' || target !== 'proc-tree/' + pid)) return refuse('wrong_tree')
+  }
   if (!virtualReceipt && action === 'deliver' && tx.payload.kind === 'message' && virtualEffect(procOf(state, pid))) {
     // Both direct and staged messages must use the same receipt boundary.
     try {
@@ -224,32 +230,43 @@ function protectLaunch(result, input, path, ctx) {
   return { ...result, state: { ...result.state, procs: { ...result.state.procs, [input.pid]: { ...proc, fileGuard } } } }
 }
 
-// One ordinary, metered delivery per update. A signed fact may contain several.
-// Only a fresh response from this step can authorize the next answer. Never
-// match scrollback, follow a child, or cross an unplanned effect boundary.
+// One reducer invocation per conversation. Keep the individual metered guest
+// deliveries and check each fresh prompt before passing on the next answer.
+// The drive stays fixed throughout this update, so check the guard once.
 function interact(state, tx, ctx) {
-  const { pid, data, expect, expectedProcess, inputAfter } = tx.payload
+  const { pid, steps, expectedProcess, inputAfter } = tx.payload
+  if (!Array.isArray(steps) || steps.length === 0 || steps.length > 16) return refuse('prompt_changed')
   const before = procOf(state, pid)
-  if (!before || before.status !== 'waiting' || before.waitReason !== 'stdin' ||
-      before.httpRequest || before.frame?.request || typeof data !== 'string' || !data ||
-      !expect || !['stdin', 'exited'].includes(expect.status)) return refuse('prompt_changed')
-  if (before.lastInput !== tx.opId && (expectedProcess?.stateRoot !== before.stateRoot ||
-      expectedProcess?.incarnation !== before.incarnation || inputAfter !== (before.lastInput ?? null))) return refuse('state_moved')
-  const guard = before.fileGuard
-  if (guard && before.lastInput !== tx.opId && guard.digest !== fileBasis(state, ctx, guard.path) &&
-      tx.updates.slice(tx.updateIndex).some(u => u.topic === tx.updates[tx.updateIndex].topic &&
-        u.input?.command === 'interact' && u.input.arguments?.pid === pid && u.input.arguments.expect?.write !== undefined)) {
-    return refuse('file_changed')
-  }
-  if (expect.write !== undefined) {
-    if (!guard || guard.path !== expect.write) return refuse('prompt_changed')
+  if (!before || expectedProcess?.stateRoot !== before.stateRoot ||
+      expectedProcess?.incarnation !== before.incarnation || inputAfter !== (before.lastInput ?? null)) return refuse('state_moved')
+  const write = steps[steps.length - 1]?.expect?.write
+  if (write !== undefined) {
+    const guard = before.fileGuard
+    if (!guard || guard.path !== write) return refuse('prompt_changed')
     if (guard.digest !== fileBasis(state, ctx, guard.path)) return refuse('file_changed')
     const apply = tx.updates[tx.updateIndex + 1]
     if (apply?.topic !== state.drive || apply.input?.command !== 'applyFrom' ||
         apply.input?.arguments?.topic !== tx.updates[tx.updateIndex].topic) return refuse('write_unapplied')
   }
-  const result = reduceProc(state, { ...tx, payload: { action: 'deliver', pid, data, kind: 'stdin', step: true,
-    ...(expectedProcess !== undefined && { expectedProcess }), ...(inputAfter !== undefined && { inputAfter }) } }, ctx)
+  const events = []
+  for (let i = 0; i < steps.length; i++) {
+    const { data, expect } = steps[i] ?? {}
+    if (i < steps.length - 1 && (expect?.status !== 'stdin' || expect.write !== undefined)) return refuse('prompt_changed')
+    const result = checkedDelivery(state, tx, ctx, pid, data, expect,
+      i === 0 ? { expectedProcess, inputAfter } : {})
+    if (!result.ok) return result
+    events.push(...result.events)
+    state = result.state
+  }
+  return { ok: true, state, events }
+}
+
+function checkedDelivery(state, tx, ctx, pid, data, expect, guards) {
+  const before = procOf(state, pid)
+  if (!before || before.status !== 'waiting' || before.waitReason !== 'stdin' ||
+      before.httpRequest || before.frame?.request || typeof data !== 'string' || !data ||
+      !expect || !['stdin', 'exited'].includes(expect.status)) return refuse('prompt_changed')
+  const result = reduceProc(state, { ...tx, payload: { action: 'deliver', pid, data, kind: 'stdin', step: true, ...guards } }, ctx)
   if (!result.ok) return result
   const after = procOf(result.state, pid)
   if (!after || after.incarnation !== before.incarnation || after.httpRequest || after.frame?.request ||

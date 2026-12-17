@@ -7,6 +7,77 @@
 // No static imports: a terminal page loads `foregroundArgv` alone.
 const kernel = () => import('@chronolog/peer-session/kernel')
 
+// A tree address is stable across retries and independent of window ownership.
+// A fork stays on its parent's topic, even though its own PID differs.
+export const PROCESS_TREE_PREFIX = 'proc-tree/'
+const VALID_PID = /^[A-Za-z0-9._-]{1,64}$/u
+
+function assertValidPid(pid) {
+  if (typeof pid !== 'string' || !VALID_PID.test(pid) || pid === '.' || pid === '..') {
+    throw new TypeError('proc:invalid_pid')
+  }
+  return pid
+}
+
+export function processTreeTopic(rootPid) {
+  return PROCESS_TREE_PREFIX + assertValidPid(rootPid)
+}
+
+export function isProcessTreeTopic(topic) {
+  return typeof topic === 'string' && topic.startsWith(PROCESS_TREE_PREFIX) &&
+    VALID_PID.test(topic.slice(PROCESS_TREE_PREFIX.length)) &&
+    topic.slice(PROCESS_TREE_PREFIX.length) !== '.' &&
+    topic.slice(PROCESS_TREE_PREFIX.length) !== '..'
+}
+
+export function processTreeRoot(topic) {
+  return isProcessTreeTopic(topic) ? topic.slice(PROCESS_TREE_PREFIX.length) : null
+}
+
+/**
+ * Walk a process table's `parentPid` links (or extract the root from a `proc-tree/<root>` topic)
+ * to resolve the stable root PID of a process tree.
+ */
+export function processGroupRoot(pid, procs, topic) {
+  const fromTopic = processTreeRoot(topic)
+  if (fromTopic !== null) return fromTopic
+  let current = pid
+  const seen = new Set()
+  while (typeof current === 'string' && Object.hasOwn(procs ?? {}, current) && procs[current]?.parentPid) {
+    if (seen.has(current)) throw new TypeError('Cyclic process ancestry')
+    seen.add(current)
+    current = procs[current].parentPid
+  }
+  return current
+}
+
+/** Resolve the owning topic (`proc-tree/<root>` or `fallback`) for a PID. */
+export function processTopicForPid(pid, procs = null, fallback = 'procs') {
+  const root = processGroupRoot(pid, procs, null)
+  return typeof root === 'string' && VALID_PID.test(root) && root !== '.' && root !== '..'
+    ? PROCESS_TREE_PREFIX + root
+    : fallback
+}
+
+/** Format a human/CLI-addressable process reference (`<topic>:<pid>` or bare `<pid>` for the default topic). */
+export function formatProcessAddress(topic, pid, defaultTopic = 'procs') {
+  assertValidPid(pid)
+  if (typeof topic !== 'string' || !topic || topic === defaultTopic) return pid
+  return `${topic}:${pid}`
+}
+
+/** Parse `<topic>:<pid>` or bare `<pid>` into `{ topic, pid }`. */
+export function parseProcessAddress(address, fallbackTopic = 'procs') {
+  if (typeof address !== 'string' || !address) throw new TypeError('proc:invalid_address')
+  const sep = address.lastIndexOf(':')
+  if (sep > 0) {
+    const topic = address.slice(0, sep)
+    const pid = assertValidPid(address.slice(sep + 1))
+    return { topic, pid }
+  }
+  return { topic: fallbackTopic, pid: assertValidPid(address) }
+}
+
 export const JOBS_FORMAT = 'chronolog-os-jobs/v1'
 /** The ceiling of one job input: what `exec` budgets when neither the OS nor the job sets one. */
 export const JOB_MAX_FUEL = 8_000_000_000
@@ -169,6 +240,7 @@ export async function execOnOs(app, {
   name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, useTemplate = false, protectFile, procs = 'procs', domain = 'os',
   operationId = `os.exec.${globalThis.crypto.randomUUID()}`, attest = true,
 }) {
+  if (procs === PROCESS_TREE_PREFIX) procs = processTreeTopic(pid)
   const topic = `os/${name}`
   const input = {
     command: { argv: argv.map(String), ...(cwd !== null ? { cwd } : {}), ...(env !== null ? { env } : {}) },

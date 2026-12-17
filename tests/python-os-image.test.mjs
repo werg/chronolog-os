@@ -74,7 +74,7 @@ test('an interpreter image fills the slot as it is, with the Chronolog modules a
   assert.equal(index.python.version, '3.13.18', 'the version is the CPython release built')
   assert.equal(index.python.linking, 'static')
   assert.deepEqual(Object.keys(index.python.files), ['bin/python3.wasm', 'lib/python3.13/chronolog.py', 'lib/python3.13/chronolog_ipython.py',
-    'lib/python3.13/chronolog_kernel.py', 'lib/python3.13/chronolog_pip.py', 'lib/python3.13/mmap.py', 'lib/python3.13/os.py',
+    'lib/python3.13/chronolog_kernel.py', 'lib/python3.13/chronolog_pip.py', 'lib/python3.13/chronolog_pytest.py', 'lib/python3.13/mmap.py', 'lib/python3.13/os.py',
     'lib/python3.13/site-packages/chronolog-image.pth', 'lib/python3.13/site-packages/numpy/__init__.py', 'lib/python3.13/sitecustomize.py'])
   assert.equal(String(files.get('python3/lib/python3.13/site-packages/chronolog-image.pth')).split('\n').filter(line => line && !line.startsWith('#')).length, 0,
     'with no libraries the .pth lists none')

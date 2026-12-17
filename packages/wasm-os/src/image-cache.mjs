@@ -104,7 +104,9 @@ export function computeImageCacheKey({ dir, exceptions, shellWasmPath, osTopicPa
   hashFileIfExists(hash, 'osTopic', osTopicPath)
   hashFileIfExists(hash, 'accounts', accountsPath)
   const srcDir = dirname(osTopicPath)
-  hashFileIfExists(hash, 'toolpy:chronolog_pytest.py', resolve(srcDir, 'chronolog_pytest.py'))
+  for (const name of ['os-browser.mjs', 'os.mjs', 'jobs.mjs', 'preinstalled.mjs', 'wasi-package.mjs', 'clang-image.mjs', 'effect-jobs.mjs', 'chronolog_pytest.py']) {
+    hashFileIfExists(hash, `src:${name}`, resolve(srcDir, name))
+  }
   for (const name of Object.keys(STARTER_PACKAGES).sort()) {
     if (name === 'filter') continue
     const wasmPath = STARTER_PACKAGES[name]?.wasmPath

@@ -324,6 +324,12 @@ const sites = [
     ["adminPaths = ['/system']", 'adminPaths = []', 'native policy must protect the system path from staged writes'],
     ['...(maxFileBytes !== undefined ? { maxFileBytes } : {})', '...{}', 'native policy must enforce the configured file size limit'],
   ]],
+  [hardening, 'one process tree per topic isolates roots, forks and later readers', procTopic, [
+    ["target !== 'proc-tree/' + pid", 'false', 'a different root must not occupy this binding'],
+  ]],
+  ['tests/os-upgrade.test.mjs', 'foreground exec routes to the root binding and rejects a different signed destination', 'packages/wasm-os/src/os-topic.mjs', [
+    ["route + input.pid", "tx.updates[tx.updateIndex + 1].topic", 'exec must not redirect a spawn'],
+  ]],
   [hardening, 'signed proc actions enforce writer and owner rules and ignore forged VFS bus entries', procTopic, [
     ["if (action === 'deliver' && permissions.deliver === 'writers') return denied('deliver')", '', 'direct guest delivery must not use a writer-only permission'],
     ['&& signalNames.has(input.signal)', '', 'invalid staged signals must not default to SIGTERM'],
@@ -566,6 +572,8 @@ const sites = [
     [' || state[fd] == FD_CLOSED || is_preopen(fd)) continue;\n', ' || is_preopen(fd)) continue;\n', 'each descriptor is closed once: a close for one the child lacks'],
   ]],
   ['tests/foreground-jobs.test.mjs', 'one guarded conversation saves and exits atomically, mismatched prompts and writes roll back', procTopic, [
+    ['steps.length > 16', 'false', 'a conversation must not exceed sixteen deliveries'],
+    ['inputAfter !== (before.lastInput ?? null)', 'false', 'check the predecessor before delivering any input'],
     ['fields[i] !== s', 'false', 'unexpected transition must be refused 0'],
     ['fields.at(-1) !== expect.tail', 'false', 'unexpected transition must be refused 2'],
     ['return sha256(JSON.stringify(entries))', "return 'unconditional'", 'concurrent destination changes abort the entire save'],
@@ -864,5 +872,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 323,
+  expected: 327,
 })

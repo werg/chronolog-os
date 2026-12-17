@@ -604,3 +604,37 @@ test('anonymous guests decide no derivations unless a grant gives them decide, t
   assert.equal(reader.session.interruptedFolds.size, 0, reader.session.interruptedFolds.get('os')?.message)
   assert.equal((await reader.query('vfs', { query: 'readRange', arguments: { path: '/hello.txt', encoding: 'utf8' } }))?.text, 'second\n')
 })
+
+test('one process tree per topic isolates roots, forks and later readers', { timeout: 120_000 }, async t => {
+  const fixture = await openSession(t, { topics: ['vfs'] })
+  const { app } = fixture
+  const { processTreeTopic } = await import('../packages/wasm-os/src/jobs.mjs')
+  const program = await canvasFixtureProgram()
+  const trees = []
+  for (const rootPid of ['alpha', 'beta']) {
+    const tree = await bindProcTree(app, { rootPid, compiledProgram: program, maxFuel: 2_000_000 })
+    assert.equal(tree.topic, 'proc-tree/' + rootPid)
+    assert.equal(tree.topic, processTreeTopic(rootPid))
+    trees.push(tree)
+  }
+  assert.throws(() => processTreeTopic('alpha/beta'), /invalid_pid/)
+  const [a, b] = trees
+  const spawn = (tree, pid) => spawnProc(app, { topic: tree.topic, pid, descriptorRef: tree.descriptorRef,
+    halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 } })
+  await assert.rejects(spawn(a, 'beta'), /proc:wrong_tree/, 'a different root must not occupy this binding')
+  await spawn(a, 'alpha')
+  await spawn(b, 'beta')
+  const { forkProc } = await import('../packages/wasm-os/src/proc-tree.mjs')
+  await forkProc(app, { topic: a.topic, pid: 'alpha', childPid: 'child' })
+  await assert.rejects(spawn(a, 'extra'), /proc:wrong_tree/)
+  const get = (reader, tree, pid) => reader.query(tree.topic, { query: 'get', arguments: { pid } })
+  await app.caughtUp()
+  const peer = await openPeer(t, fixture, fixture.creator)
+  await peer.caughtUp()
+  for (const reader of [app, peer]) {
+    assert.equal((await get(reader, a, 'child')).parentPid, 'alpha')
+    assert.equal(await get(reader, b, 'child'), null)
+    assert.equal(await get(reader, a, 'beta'), null)
+    assert.equal((await get(reader, b, 'beta')).frame.step, 0)
+  }
+})
