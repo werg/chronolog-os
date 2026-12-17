@@ -8,6 +8,8 @@
 // Every subsequent launch O(1) copy-on-write forks that template in one atomic fact
 // (`fork` + `setPermissions` + `resize` with SIGWINCH) with zero boot fuel.
 
+import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
+
 export const TEMPLATE_PREFIX = 'tpl-'
 export const DEFAULT_TEMPLATE_MAX = 8
 export const DEFAULT_TEMPLATE_START_QUANTA = 8
@@ -126,7 +128,23 @@ export function normalizeTemplatePermissions(permissions = null) {
   if (base.deliver === 'writers' || base.deliver === 'anyone' || base.deliver === 'members') {
     base.deliver = 'admins'
   }
+  if (base.signal === 'writers' || base.signal === 'anyone' || base.signal === 'members' || base.signal === 'owner') {
+    base.signal = 'admins'
+  }
   return base
+}
+
+/** Whether two process permission objects match across the four standard actions. */
+export function sameTemplatePermissions(left, right) {
+  if (!record(left) || !record(right)) return false
+  return ['compute', 'deliver', 'signal', 'fork'].every(action =>
+    JSON.stringify(left[action] ?? null) === JSON.stringify(right[action] ?? null))
+}
+
+/** Deterministic shared template PID for an interactive CPython REPL built from `descriptorRef`. */
+export function pythonReplTemplatePid(descriptorRef) {
+  if (typeof descriptorRef !== 'string' || !CAS_REF_RE.test(descriptorRef)) return null
+  return `tpl-python-repl-${descriptorRef.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)}`
 }
 
 /** Build the `procs` spawn update for a clean template process (neutral canonical 80x24 TTY). */
@@ -434,4 +452,75 @@ export function procTreeTemplateTransport(app, { topic = 'procs', domain = 'os',
       return procs
     },
   }
+}
+
+/**
+ * Pre-boot (or reconcile permissions on) the shared interactive CPython REPL template
+ * (`tpl-python-repl-<hash>`) on its own `proc-tree/tpl-python-repl-<hash>` topic so every
+ * shared terminal running `python` / `python3` gets an instant O(1) CoW fork instead of a
+ * ~20 s cold CPython boot. Idempotent: reconciles `setPermissions` when room policy widens
+ * (e.g. `write-anonymous`) without disturbing the clean checkpoint.
+ */
+export async function ensureWarmPythonRepl(app, {
+  domain = 'os',
+  osTopic = 'os/desktop',
+  descriptorRef = null,
+  cwd = '/mnt/shared',
+  permissions = null,
+} = {}) {
+  const pyJob = app.session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)?.config?.jobs?.python3
+  let resolved = typeof descriptorRef === 'string' ? descriptorRef : null
+  if (resolved === null) {
+    resolved = typeof pyJob === 'string' ? pyJob : pyJob?.descriptor ?? null
+  }
+  if (typeof resolved !== 'string' || !CAS_REF_RE.test(resolved)) {
+    return { pid: null, skipped: 'no_python_job' }
+  }
+  const tplPid = pythonReplTemplatePid(resolved)
+  const topic = processTreeTopic(tplPid)
+  const tplPerms = normalizeTemplatePermissions(permissions)
+  const isClean = proc => isCleanTemplateProcess(proc, {
+    descriptorRef: resolved,
+    readyCheck: p => typeof p?.stdout === 'string' && p.stdout.endsWith('>>> '),
+  })
+  const apply = async updates => {
+    const op = await app.submit({ domain, operationId: `python.prewarm.${globalThis.crypto.randomUUID()}`, attest: true, updates })
+    const done = await op.materialized()
+    if (done.outcome !== 'accepted') throw new Error(String(done.rejectionCode ?? 'prewarm refused'))
+    await app.caughtUp?.()
+    return app.query(topic, { query: 'get', arguments: { pid: tplPid } }).catch(() => null)
+  }
+  const existing = await app.query(topic, { query: 'get', arguments: { pid: tplPid } }).catch(() => null)
+  if (isClean(existing)) {
+    const needsPerms = (permissions != null || existing.permissions != null) && !sameTemplatePermissions(existing.permissions, tplPerms)
+    if (needsPerms) {
+      await apply([procUpdate(topic, 'setPermissions', { pid: tplPid, permissions: tplPerms })])
+      return { pid: tplPid, topic, step: existing.step ?? null, reused: true, ready: true, permissionsUpdated: true }
+    }
+    return { pid: tplPid, topic, step: existing.step ?? null, reused: true, ready: true }
+  }
+  if (existing && existing.status !== 'exited' && existing.status !== 'killed') {
+    return { pid: tplPid, topic, step: existing.step ?? null, reused: false, skipped: 'dirty' }
+  }
+  const env = { ...pythonEnv(), ...(record(pyJob?.env) ? pyJob.env : {}) }
+  const argv = Array.isArray(pyJob?.argv) && pyJob.argv.length > 0 ? [...pyJob.argv] : [PYTHON_EXECUTABLE]
+  const packages = record(pyJob?.packages) ? pyJob.packages : null
+  let proc = await apply(templateSpawnUpdates({
+    topic,
+    pid: tplPid,
+    descriptorRef: resolved,
+    argv,
+    env,
+    cwd,
+    tty: DEFAULT_TEMPLATE_TTY,
+    maxFuel: PYTHON_FUEL,
+    quantumFuel: PYTHON_FUEL,
+    permissions: tplPerms,
+    packages,
+  }))
+  for (let q = 1; !isClean(proc) && q < DEFAULT_TEMPLATE_START_QUANTA; q++) {
+    if (!proc || proc.status === 'exited' || proc.status === 'killed' || waitingForInput(proc)) break
+    proc = await apply([procUpdate(topic, 'step', { pid: tplPid })])
+  }
+  return { pid: tplPid, topic, step: proc?.step ?? null, reused: false, ready: isClean(proc) }
 }
