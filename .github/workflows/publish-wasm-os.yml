@@ -90,11 +90,13 @@ jobs:
             case "${file##*/}" in
               zk.wasm) source=2672781bf956b941c8b7d9a355995e0fb788a06c/packages/materializer/assets/wasi-process-zk.wasm ;;
               sequence-verifier.wasm) source=d044cea554c6f3d8f0bf45b2d0e6e60186aabe4a/packages/materializer/assets/sequence-verifier.wasm ;;
+              chronolog-tools.continuation.wasm) continue ;;
               *) cp "verified/${file##*/}" "$file"; continue ;;
             esac
             curl --fail --silent --show-error --retry 3 "https://raw.githubusercontent.com/werg/chronolog/$source" -o upstream.wasm
             cmp upstream.wasm "$file"
           done
+          node scripts/build-tools-job.mjs
       - run: npm run chronolog:check
       - run: npm run check:wasm-apps
       - uses: ./.github/actions/portable-tools

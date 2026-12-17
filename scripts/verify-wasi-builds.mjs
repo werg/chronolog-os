@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { POSIX_WASI_EXT_IMPORTS } from '../packages/wasm-os/src/install-built.mjs'
 
-export const starter = ['chronolog-shell', 'jq', 'wasm-tools', 'rg', 'fd', 'tendril-build', 'sqlite3', 'tree-sitter', 'js']
+export const starter = ['chronolog-shell', 'chronolog-tools', 'jq', 'wasm-tools', 'rg', 'fd', 'tendril-build', 'sqlite3', 'tree-sitter', 'js']
 export const specialty = ['resvg', 'ruff', 'dot', 'biome', 'cc', 'llvm', 'wcc', 'typst']
 export const expectedFiles = [...starter, ...specialty].map(name => name + '.wasm').concat('cc.lib.zip', 'dot.lib.zip', 'llvm.lib.zip', 'wcc.lib.zip', 'typst.lib.zip').sort()
 
