@@ -7,6 +7,7 @@
 
 import { readDriveRange } from './drive-read.mjs'
 import { base64ToUtf8, runOnOs } from './os-browser.mjs'
+import { queryOptionalTopic } from './operation.mjs'
 import { diffMachines } from './timeline.mjs'
 
 const vfsInfo = st => st.kind === 'dir'
@@ -32,7 +33,7 @@ export async function snapshotVfsEntries(target, drive) {
 async function walkVfsEntries(target, drive) {
   const out = new Map()
   const walk = async (dir) => {
-    const res = await target.query(drive, { query: 'readdir', arguments: { path: dir } }).catch(() => null)
+    const res = await target.query(drive, { query: 'readdir', arguments: { path: dir } })
     const entries = Array.isArray(res?.entries) ? res.entries : Array.isArray(res) ? res : []
     const items = []
     for (const entry of entries) {
@@ -48,7 +49,7 @@ async function walkVfsEntries(target, drive) {
     const stats = await Promise.all(items.map(({ full, entry }) => (
       entry && typeof entry === 'object' && typeof entry.kind === 'string'
         ? entry
-        : target.query(drive, { query: 'stat', arguments: { path: full } }).catch(() => null)
+        : target.query(drive, { query: 'stat', arguments: { path: full } })
     )))
     const subdirs = []
     for (let i = 0; i < items.length; i++) {
@@ -121,7 +122,7 @@ export async function forkComputer(app, {
 
     /** List all processes currently tracked in `procTopic` on this fork (or `[]` if unbound). */
     async listProcs() {
-      const st = await branch.query(procTopic, { query: 'tree', arguments: {} }).catch(() => null)
+      const st = await queryOptionalTopic(branch, procTopic, { query: 'tree', arguments: {} })
       if (Array.isArray(st)) return st
       return []
     },

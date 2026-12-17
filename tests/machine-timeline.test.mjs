@@ -304,3 +304,15 @@ test('two machines differ in files, processes and windows, and a machine does no
   ])
   assert.deepEqual(diff.vfs, { added: [], modified: [], deleted: [] }, 'one root on both sides: no walk')
 })
+
+test('machine diffs distinguish unbound topics from unreadable processes and windows', async () => {
+  const failure = new Error('read interrupted')
+  const machine = failed => ({ async query(topic) {
+    if (topic === 'vfs') return 'same-root'
+    if (topic === failed) throw failure
+    throw new Error('UNKNOWN_TOPIC:' + topic)
+  } })
+  const diff = failed => diffMachines(machine(null), machine(failed), { wmTopic: 'wm' })
+  assert.deepEqual((await diff(null)).procs, [])
+  for (const topic of ['wm', 'procs']) await assert.rejects(diff(topic), error => error === failure)
+})

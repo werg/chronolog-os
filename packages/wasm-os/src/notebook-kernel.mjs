@@ -8,11 +8,13 @@
 // refused, never silently reordered. A fork is the process tree's O(1) fork of
 // that state; a rewind forks the retained state a document names.
 
+import { queryOptionalTopic, refusalReason } from './operation.mjs'
 import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 import {
   deterministicForkSeed,
   isCleanTemplateProcess,
   normalizeTemplatePermissions,
+  reconciledTemplate,
   sameTemplatePermissions,
   templatePidFor,
 } from './proc-templates.mjs'
@@ -427,14 +429,15 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
     readyCheck: p => isCleanKernelTemplate(p, descriptorRef),
   })
 
-  async function start(pid, updates) {
-    let procs = await transport.apply(updates, { check: () => {} })
+  async function start(pid, updates, signal = null) {
+    if (signal?.aborted) throw interrupted()
+    let procs = await transport.apply(updates, { check: () => {}, signal })
     let proc = procs?.[pid] ?? await transport.get(pid)
     // A slow start may yield before the kernel prints its ready frame.
     for (let quantum = 1; !kernelReady(proc) && quantum < KERNEL_LIMITS.startQuanta; quantum++) {
       if (!proc || proc.status === 'exited' || proc.status === 'killed') break
       if (waitingForInput(proc)) break
-      procs = await transport.apply(kernelUpdates.step({ topic, pid }), { check: () => {} })
+      procs = await transport.apply(kernelUpdates.step({ topic, pid }), { check: () => {}, signal })
       proc = procs?.[pid] ?? await transport.get(pid)
     }
     return proc
@@ -444,7 +447,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
    * Ensure a clean pre-booted `ready` template kernel exists at `pid` so new notebooks can O(1)
    * CoW-fork from its checkpoint instead of booting CPython from `_start`.
    */
-  async function warmTemplate(pid = resolveTemplatePid() || KERNEL_TEMPLATE_PID) {
+  async function warmTemplate(pid = resolveTemplatePid() || KERNEL_TEMPLATE_PID, signal = null) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     const existing = await transport.get(pid)
     if (isCleanKernelTpl(existing)) {
@@ -455,47 +458,41 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
       throw refusal('template_dirty', 'The template process already exists and is not a clean ready kernel for this program.')
     }
     const tplPermissions = normalizeTemplatePermissions({ ...permissions, deliver: 'admins', signal: 'admins' })
-    const proc = await start(pid, kernelUpdates.spawn({ topic, pid, descriptorRef, cellFuel, quantumFuel, env, ...(tplPermissions && { permissions: tplPermissions }) }))
+    const proc = await start(pid, kernelUpdates.spawn({ topic, pid, descriptorRef, cellFuel, quantumFuel, env, ...(tplPermissions && { permissions: tplPermissions }) }), signal)
     const ready = kernelReady(proc)
     if (!ready) throw refusal('start', 'The kernel did not start. ' + String(proc?.stderr ?? '').trim().split('\n').at(-1))
     return { ...kernelBasis(proc, pid), ...ready, count: 0, reused: false }
   }
 
-  async function spawn() {
+  async function spawn(signal = null) {
+    if (signal?.aborted) throw interrupted()
     const activeTplPid = resolveTemplatePid()
     if (typeof activeTplPid === 'string' && activeTplPid) {
       let tpl = await transport.get(activeTplPid)
       if (!tpl && autoSeedTemplate) {
-        await warmTemplate(activeTplPid)
+        await warmTemplate(activeTplPid, signal)
         tpl = await transport.get(activeTplPid)
       }
       if (isCleanKernelTpl(tpl)) {
         const ready = kernelReady(tpl)
-        try {
-          const forked = await fork({ ...kernelBasis(tpl, activeTplPid), ...ready, count: 0 }, true)
-          return {
-            ...forked,
-            forkedFromTemplate: true,
-            templatePid: activeTplPid,
-            reseed: deterministicForkSeed(forked.pid, forked.checkpointRoot ?? ''),
-          }
-        } catch (error) {
-          // If the shared template cannot be forked by this caller (e.g. an older template
-          // pre-warmed with narrower permissions before room access opened), fall back cleanly
-          // to a direct cold spawn rather than stranding the user.
-          const reason = String(error?.reason ?? error?.code ?? error?.message ?? '')
-          if (!/proc:fork_denied|proc:compute_denied|proc:not_found/u.test(reason)) throw error
+        const forked = await fork({ ...kernelBasis(tpl, activeTplPid), ...ready, count: 0 }, true, signal)
+        if (forked) return {
+          ...forked,
+          forkedFromTemplate: true,
+          templatePid: activeTplPid,
+          reseed: deterministicForkSeed(forked.pid, forked.checkpointRoot ?? ''),
         }
       }
     }
     const pid = pidFor()
-    const proc = await start(pid, kernelUpdates.spawn({ topic, pid, descriptorRef, cellFuel, quantumFuel, env, ...(permissions && { permissions }) }))
+    const proc = await start(pid, kernelUpdates.spawn({ topic, pid, descriptorRef, cellFuel, quantumFuel, env, ...(permissions && { permissions }) }), signal)
     const ready = kernelReady(proc)
     if (!ready) throw refusal('start', 'The kernel did not start. ' + String(proc?.stderr ?? '').trim().split('\n').at(-1))
     return { ...kernelBasis(proc, pid), window, ...ready, count: 0 }
   }
 
-  async function fork(from, fromTemplate = false) {
+  async function fork(from, fromTemplate = false, signal = null) {
+    if (signal?.aborted) throw interrupted()
     const childPid = pidFor()
     const updates = kernelUpdates.fork({ topic, from, childPid })
     // A fork inherits its parent's permissions. Personalize the new kernel
@@ -503,11 +500,20 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
     if (fromTemplate) updates.push(procUpdate(topic, 'setPermissions', {
       pid: childPid, permissions: { ...kernelPermissions, ...permissions },
     }))
-    const procs = await transport.apply(updates, { check: () => {} })
+    let procs
+    try {
+      procs = await transport.apply(updates, { check: () => {}, signal })
+    } catch (error) {
+      // Only a definitive refusal of this atomic fork permits another launch.
+      // Reads and steps below may fail after the child has already committed.
+      const reason = error?.reason ?? error?.code
+      if (fromTemplate && error?.code === 'kernel:refused' && ['proc:fork_denied', 'proc:compute_denied', 'proc:not_found', 'proc:unknown_pid', 'proc:unknown_checkpoint'].includes(reason)) return null
+      throw error
+    }
     const proc = procs?.[childPid] ?? await transport.get(childPid)
     if (!proc) throw refusal('fork', 'The kernel could not be forked.')
     // A historical fork resumes at the same read, so it waits again at once.
-    const resumed = waitingForInput(proc) ? proc : await start(childPid, kernelUpdates.step({ topic, pid: childPid }))
+    const resumed = waitingForInput(proc) ? proc : await start(childPid, kernelUpdates.step({ topic, pid: childPid }), signal)
     return {
       ...kernelBasis(resumed, childPid), window,
       implementation: from.implementation, python: from.python, count: from.count ?? 0, forkedFrom: { pid: from.pid, step: from.step },
@@ -635,8 +641,8 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
     if (choice.decision === 'stale') throw refusal('stale', choice.reason, { head: live })
     let basis = choice.basis
     let kernel = named
-    if (choice.decision === 'spawn') kernel = basis = await spawn()
-    else if (choice.decision === 'fork') kernel = basis = await fork(choice.from)
+    if (choice.decision === 'spawn') kernel = basis = await spawn(signal)
+    else if (choice.decision === 'fork') kernel = basis = await fork(choice.from, false, signal)
     const reseed = typeof kernel?.reseed === 'string' ? kernel.reseed : null
     const wireLine = reseed ? encodeKernelRequest({ id: requestId, cell, source, stream: Boolean(stream), reseed }) : line
     if (reseed && kernel) {
@@ -719,22 +725,35 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
     async apply(updates, { check, expected = null, signal = null }) {
       if (expected && !sameKernelState(kernelBasis(await query(expected.pid), expected.pid), expected))
         throw refusal('stale', 'The kernel moved on before this run was sent.')
+      let identity
       if (simulate) {
-        const preview = await simulate({ updates })
-        if (!preview?.outcomes?.every(item => item?.outcome === 'accepted'))
-          throw refusal('refused', String(preview?.outcomes?.find(item => item?.outcome !== 'accepted')?.reason ?? 'The kernel operation was refused.'))
+        const preview = await simulate({ updates, ...(signal && { signal }) })
+        const outcomes = preview?.outcomes
+        const deniedAt = Array.isArray(outcomes) ? outcomes.findIndex(item => item?.outcome !== 'accepted') : -1
+        if (!Array.isArray(outcomes) || outcomes.length !== updates.length || deniedAt >= 0) {
+          const reason = refusalReason(preview)
+          throw refusal('refused', String(reason ?? 'The kernel operation was refused.'), { reason })
+        }
         check(preview.states?.[topic]?.procs ?? {})
         // A cell's files (`%pip install`, open(..., 'w')) apply in the cell's own fact.
         const tree = preview.states?.[topic]
         if (tree?.driveOutput?.commands?.length) {
+          // Appending applyFrom changes the update list, so Chronolog cannot
+          // automatically match this submit to the simulation that ran the cell.
+          if (typeof preview.operationId === 'string' && Number.isSafeInteger(preview.authorTimeMs)) {
+            identity = { operationId: preview.operationId, authorTimeMs: preview.authorTimeMs }
+          }
           const target = tree.drive ?? drive
           updates = [...updates, { topic: target, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } }]
         }
       }
       if (signal?.aborted) throw interrupted()
-      const op = await app.submit({ domain, attest, updates })
+      const op = await app.submit({ domain, attest, updates, ...identity, ...(signal && { signal }) })
       const done = await op.materialized()
-      if (done.outcome !== 'accepted') throw refusal('refused', String(done.rejectionCode ?? 'The kernel operation was refused.'))
+      if (done.outcome !== 'accepted') {
+        const reason = refusalReason(done)
+        throw refusal('refused', String(reason ?? 'The kernel operation was refused.'), { reason })
+      }
       await app.sync?.()
       const pids = new Set(updates.filter(update => update.topic === topic).map(update => update.input.arguments.childPid ?? update.input.arguments.pid))
       const procs = {}
@@ -810,6 +829,7 @@ export function createKernelCoprocessor({
   relayHandOffMs = 120,
   now = () => Date.now(),
   onStatus = null,
+  onError = (error, operation) => console.warn(operation, error),
 } = {}) {
   if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
   let stopped = false
@@ -826,10 +846,10 @@ export function createKernelCoprocessor({
 
   function broadcast(payload) {
     if (!signals?.available || typeof signals.send !== 'function') return
-    void signals.send({
+    void Promise.resolve().then(() => signals.send({
       topic: kernelActivityTopic(pid),
       payload: { format: KERNEL_ACTIVITY_FORMAT, pid, peerId, by, ...payload },
-    }).catch(() => {})
+    })).catch(error => onError(error, 'Sending kernel activity'))
   }
 
   function notifyRemote(payload) {
@@ -849,10 +869,14 @@ export function createKernelCoprocessor({
     }
   }
 
+  function backgroundTick() {
+    void tick().catch(error => { if (!stopped) onError(error, 'Advancing notebook kernel') })
+  }
+
   function schedule(delayMs) {
     if (stopped) return
     clearWake()
-    wakeTimer = setTimeout(() => { wakeTimer = null; void tick() }, Math.max(0, delayMs))
+    wakeTimer = setTimeout(() => { wakeTimer = null; backgroundTick() }, Math.max(0, delayMs))
   }
 
   /**
@@ -863,7 +887,17 @@ export function createKernelCoprocessor({
    */
   async function tick() {
     if (stopped || stepping) return { action: 'busy' }
+    stepping = true
+    try {
+      return await advance()
+    } finally {
+      stepping = false
+    }
+  }
+
+  async function advance() {
     const proc = await transport.get(pid)
+    if (stopped) return { action: 'stopped' }
     if (!proc || proc.status !== 'yielded') {
       remoteLease = null
       onStatus?.({ event: 'settled', pid, status: proc?.status ?? 'missing', step: proc?.step ?? null })
@@ -886,7 +920,6 @@ export function createKernelCoprocessor({
       schedule(relayHandOffMs)
       return { action: 'handoff', step: proc.step }
     }
-    stepping = true
     const claimedStep = proc.step
     broadcast({ status: 'stepping', step: claimedStep, leaseUntil: now() + leaseMs })
     try {
@@ -907,13 +940,13 @@ export function createKernelCoprocessor({
       }
       if (error?.code === 'kernel:interrupted') return { action: 'stopped' }
       throw error
-    } finally {
-      stepping = false
     }
   }
 
+  let started = false
   function start() {
-    stopped = false
+    if (started || stopped) return
+    started = true
     if (signals?.available && typeof signals.subscribe === 'function') {
       (async () => {
         try {
@@ -921,13 +954,16 @@ export function createKernelCoprocessor({
             if (stopped) break
             notifyRemote(frame?.payload)
           }
-        } catch {}
+        } catch (error) {
+          if (!abortController.signal.aborted) onError(error, 'Receiving kernel activity')
+        }
       })()
     }
-    void tick()
+    backgroundTick()
   }
 
   function stop() {
+    if (stopped) return
     stopped = true
     clearWake()
     abortController.abort()
@@ -959,7 +995,7 @@ export async function ensureWarmNotebookKernel(app, {
 } = {}) {
   let resolved = typeof descriptorRef === 'string' ? descriptorRef : null
   if (resolved === null && wmTopic) {
-    const wm = await app.query(wmTopic, null).catch(() => null)
+    const wm = await queryOptionalTopic(app, wmTopic, null)
     resolved = wm?.apps?.['python-kernel']?.descriptorRef ?? null
   }
   if (typeof resolved !== 'string') {
@@ -973,19 +1009,22 @@ export async function ensureWarmNotebookKernel(app, {
   const topic = processTreeTopic(tplPid)
   const tplPerms = normalizeTemplatePermissions(permissions)
   const isClean = proc => isCleanKernelTemplate(proc, resolved) && proc.lastInput == null && !proc.inbox?.length
+  const request = { query: 'get', arguments: { pid: tplPid, history: 'refs' } }
   const apply = async updates => {
     const op = await app.submit({ domain, operationId: `kernel.prewarm.${globalThis.crypto.randomUUID()}`, attest: true, updates })
     const done = await op.materialized()
     if (done.outcome !== 'accepted') throw new Error(String(done.rejectionCode ?? 'prewarm refused'))
     await app.caughtUp?.()
-    return app.query(topic, { query: 'get', arguments: { pid: tplPid } }).catch(() => null)
+    return app.query(topic, request)
   }
-  const existing = await app.query(topic, { query: 'get', arguments: { pid: tplPid } }).catch(() => null)
+  const existing = await queryOptionalTopic(app, topic, request)
   if (isClean(existing)) {
     const needsPerms = (permissions != null || existing.permissions != null) && !sameTemplatePermissions(existing.permissions, tplPerms)
     if (needsPerms) {
-      await apply([procUpdate(topic, 'setPermissions', { pid: tplPid, permissions: tplPerms })])
-      return { pid: tplPid, step: existing.step ?? null, reused: true, permissionsUpdated: true }
+      const updated = await apply([procUpdate(topic, 'setPermissions', { pid: tplPid, permissions: tplPerms })])
+      const result = { pid: tplPid, step: updated?.step ?? null }
+      if (!reconciledTemplate(updated, isClean, tplPerms)) return { ...result, reused: false, skipped: 'stale' }
+      return { ...result, reused: true, permissionsUpdated: true }
     }
     return { pid: tplPid, step: existing.step ?? null, reused: true }
   }

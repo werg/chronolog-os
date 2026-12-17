@@ -350,10 +350,12 @@ test('the process tree transport applies the files a cell writes in the cell\'s 
     async submit(op) { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
   }
   const staged = { procs: { k: proc }, drive: 'files', driveOutput: { opId: 'o', commands: [{ command: 'writeFile', arguments: { path: '/shared/x' } }] } }
-  const transport = procTreeKernelTransport(app, { simulate: async () => ({ outcomes: [{ outcome: 'accepted' }], states: { procs: staged } }) })
+  const transport = procTreeKernelTransport(app, { simulate: async () => ({ operationId: 'kernel.file', authorTimeMs: 12345, outcomes: [{ outcome: 'accepted' }], states: { procs: staged } }) })
   const procs = await transport.apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
   assert.deepEqual(submitted[0].updates.map(u => [u.topic, u.command]), [['procs', 'deliver'], ['files', 'applyFrom']],
     'the drive the process tree names applies the staged files')
+  assert.equal(submitted[0].operationId, 'kernel.file')
+  assert.equal(submitted[0].authorTimeMs, 12345)
   assert.deepEqual(Object.keys(procs), ['k'])
   const quiet = procTreeKernelTransport(app, { simulate: async () => ({ outcomes: [{ outcome: 'accepted' }], states: { procs: { procs: { k: proc } } } }) })
   await quiet.apply(kernelUpdates.execute({ pid: 'k', line: 'x\n' }), { check() {} })
@@ -661,4 +663,33 @@ print(json.dumps({'streamed_raw': streamed_raw, 'reply_stream': reply_stream, 'p
     { output_type: 'stream', name: 'stderr', text: 'warn 1\n' },
     { output_type: 'stream', name: 'stdout', text: 'line 2\n' },
   ])
+})
+
+test('kernel callers receive the failing update reason when earlier updates rolled back', async () => {
+  const transport = procTreeKernelTransport({}, { simulate: async () => ({ outcomes: [
+    { outcome: 'rejected', reason: 'ATOMIC_FACT_ROLLED_BACK' },
+    { outcome: 'rejected', reason: 'proc:compute_denied' },
+  ] }) })
+  await assert.rejects(transport.apply([{}, {}], { check() {} }),
+    error => error.code === 'kernel:refused' && error.reason === 'proc:compute_denied')
+})
+
+test('coprocessor reserves the read and stops before stepping a late checkpoint', async () => {
+  let release
+  const checkpoint = new Promise(resolve => { release = resolve })
+  let reads = 0
+  let steps = 0
+  const runner = createKernelCoprocessor({
+    pid: 'late', peerId: 'reader',
+    transport: { get() { reads++; return checkpoint } },
+    session: { stepOnce() { steps++; return { stepped: true } } },
+  })
+  const pending = runner.tick()
+  const overlap = runner.tick()
+  runner.stop()
+  release({ status: 'yielded', step: 4 })
+  assert.equal((await overlap).action, 'busy', 'a second tick must not repeat the checkpoint read')
+  assert.equal(reads, 1)
+  assert.equal((await pending).action, 'stopped', 'stop during get prevents a late step')
+  assert.equal(steps, 0)
 })

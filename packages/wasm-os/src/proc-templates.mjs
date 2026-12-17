@@ -8,6 +8,7 @@
 // Every subsequent launch O(1) copy-on-write forks that template in one atomic fact
 // (`fork` + `setPermissions` + `resize` with SIGWINCH) with zero boot fuel.
 
+import { queryOptionalTopic, refusalReason } from './operation.mjs'
 import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 
 export const TEMPLATE_PREFIX = 'tpl-'
@@ -442,7 +443,8 @@ export function procTreeTemplateTransport(app, { topic = 'procs', domain = 'os',
       const op = await app.submit({ domain, attest, updates })
       const done = await op.materialized()
       if (done.outcome !== 'accepted') {
-        throw templateError('refused', String(done.rejectionCode ?? 'Template operation was refused.'))
+        const reason = refusalReason(done)
+        throw templateError('refused', String(reason ?? 'Template operation was refused.'), { reason })
       }
       await app.sync?.()
       const pids = new Set(updates.filter(u => u.topic === topic).map(u => u.input?.arguments?.childPid ?? u.input?.arguments?.pid).filter(Boolean))
@@ -452,6 +454,11 @@ export function procTreeTemplateTransport(app, { topic = 'procs', domain = 'os',
       return procs
     },
   }
+}
+
+// A concurrent input, exit or policy change can land before caughtUp returns.
+export function reconciledTemplate(proc, isClean, permissions) {
+  return isClean(proc) && sameTemplatePermissions(proc.permissions, permissions)
 }
 
 /**
@@ -476,6 +483,7 @@ export async function ensureWarmProcessTemplate(app, {
   permissions = null,
   packages = null,
   readyCheck = null,
+  includeHistory = typeof readyCheck === 'function',
   startQuanta = DEFAULT_TEMPLATE_START_QUANTA,
   operationPrefix = 'proc.prewarm',
 } = {}) {
@@ -509,6 +517,7 @@ export async function ensureWarmProcessTemplate(app, {
   const topic = processTreeTopic(tplPid)
   const tplPerms = normalizeTemplatePermissions(permissions)
   const isClean = proc => isCleanTemplateProcess(proc, { descriptorRef: resolved, readyCheck })
+  const request = { query: 'get', arguments: { pid: tplPid, ...(includeHistory ? {} : { history: 'refs' }) } }
   const apply = async updates => {
     const op = await app.submit({
       domain,
@@ -519,14 +528,16 @@ export async function ensureWarmProcessTemplate(app, {
     const done = await op.materialized()
     if (done.outcome !== 'accepted') throw new Error(String(done.rejectionCode ?? 'prewarm refused'))
     await app.caughtUp?.()
-    return app.query(topic, { query: 'get', arguments: { pid: tplPid } }).catch(() => null)
+    return app.query(topic, request)
   }
-  const existing = await app.query(topic, { query: 'get', arguments: { pid: tplPid } }).catch(() => null)
+  const existing = await queryOptionalTopic(app, topic, request)
   if (isClean(existing)) {
     const needsPerms = (permissions != null || existing.permissions != null) && !sameTemplatePermissions(existing.permissions, tplPerms)
     if (needsPerms) {
-      await apply([procUpdate(topic, 'setPermissions', { pid: tplPid, permissions: tplPerms })])
-      return { pid: tplPid, topic, step: existing.step ?? null, reused: true, ready: true, permissionsUpdated: true }
+      const updated = await apply([procUpdate(topic, 'setPermissions', { pid: tplPid, permissions: tplPerms })])
+      const result = { pid: tplPid, topic, step: updated?.step ?? null }
+      if (!reconciledTemplate(updated, isClean, tplPerms)) return { ...result, reused: false, skipped: 'stale' }
+      return { ...result, reused: true, ready: true, permissionsUpdated: true }
     }
     return { pid: tplPid, topic, step: existing.step ?? null, reused: true, ready: true }
   }
@@ -585,6 +596,7 @@ export async function ensureWarmPythonRepl(app, {
     quantumFuel: PYTHON_FUEL,
     permissions,
     readyCheck: p => typeof p?.stdout === 'string' && p.stdout.endsWith('>>> '),
+    includeHistory: false,
     operationPrefix: 'python.prewarm',
   })
 }

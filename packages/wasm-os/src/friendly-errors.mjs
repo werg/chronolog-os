@@ -341,6 +341,7 @@ export const ERROR_MESSAGES = Object.freeze({
   RESTORE_INVALID_PATH: invalid('Choose a file or folder to restore.', 'Pick one in the file list.'),
   RESTORE_UNREADABLE: unavailable('That old version is not available on this device.', 'Keep the page open; it loads when a device that has it comes online.'),
   RESTORE_TOO_LARGE: t('limit-size', 'That is too much to restore at once.', 'Restore one folder or file at a time.'),
+  SANDBOX_INVALID_LEASE: invalid('An edit lease contains invalid JSON.', 'Inspect the named file in /shared/.leases with its owner before editing.'),
   SANDBOX_INVALID_PATH: invalid('That file path is not valid.', 'Use an absolute path like /mnt/work/file.txt or /work/file.txt without .. segments.'),
   SANDBOX_FILE_NOT_FOUND: missing('That file does not exist in the sandbox.', 'Check the path with ls or list_files.'),
   SANDBOX_EDIT_NOT_FOUND: conflict('The text to replace was not found in that file.', 'Read the file again and check the exact text before editing.'),

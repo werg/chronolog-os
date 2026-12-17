@@ -42,6 +42,22 @@ const lazyTest = ['tests/lazy-replicas.test.mjs',
 const conflictTest = 'tests/conflict-markers.test.mjs'
 const conflictMarkers = 'scripts/check-conflict-markers.mjs'
 const sites = [
+  ['tests/proc-interactions.test.mjs', 'template discovery only treats an absent binding as a cold start', 'packages/wasm-os/src/operation.mjs', [
+    ["if (error?.message === 'UNKNOWN_TOPIC:' + topic) return null", 'return null', 'a failed read must not launch a duplicate template'],
+  ]],
+  ['tests/proc-interactions.test.mjs', 'only a refused template fork can trigger a cold notebook launch', notebook, [
+    ["if (fromTemplate && error?.code === 'kernel:refused' &&", "if (false &&", 'a refused template fork must cold start'],
+    ["if (fromTemplate && error?.code === 'kernel:refused' &&", "if (fromTemplate &&", 'a failed child read must not retry a committed fork'],
+  ]],
+  ['tests/proc-interactions.test.mjs', 'an aborted kernel launch does not touch the template or submit a preview', notebook, [
+    ['    if (signal?.aborted) throw interrupted()\n    const activeTplPid', '    const activeTplPid', 'an abandoned launch must skip template reads'],
+  ]],
+  ['tests/proc-interactions.test.mjs', 'incomplete notebook preview cannot authorize a multi-update fork', notebook, [
+    ['outcomes.length !== updates.length || deniedAt >= 0', 'deniedAt >= 0', 'a partial preview must not be signed'],
+  ]],
+  ['tests/proc-interactions.test.mjs', 'prewarm reports only the process observed after permission reconciliation', 'packages/wasm-os/src/proc-templates.mjs', [
+    ['return isClean(proc) && sameTemplatePermissions(proc.permissions, permissions)', 'return true', 'a stale template must not be reported as reused'],
+  ]],
   ['tests/core-npm.test.mjs', 'distribution retains only the consumer-tested bytes and rejects a partial or changed set', packageCheck, [
     ["'sha512-' + createHash('sha512').update(readFileSync(file)).digest('base64')", 'integrity', 'refuse a changed archive'],
   ]],
@@ -791,6 +807,10 @@ const sites = [
     ["if (origLines[cursor] !== hl.text) {\n          throw sandboxError('SANDBOX_PATCH_FAILED', `Patch deletion mismatch",
       "if (false) {\n          throw sandboxError('SANDBOX_PATCH_FAILED', `Patch deletion mismatch",
       'SANDBOX_PATCH_FAILED'],
+  ]],
+  ['tests/notebook-kernel.test.mjs', 'coprocessor reserves the read and stops before stepping a late checkpoint', notebook, [
+    ["if (stopped) return { action: 'stopped' }", "if (false) return { action: 'stopped' }", 'stop during get prevents a late step'],
+    ["if (stopped || stepping) return { action: 'busy' }", "if (stopped) return { action: 'busy' }", 'a second tick must not repeat the checkpoint read'],
   ]],
   ['tests/notebook-kernel.test.mjs', 'createKernelCoprocessor avoids duplicate work via baton leases, takes over on lease expiry, and supports relay mode & attach', notebook, [
     ['if (remoteLease && remoteLease.step === proc.step && t < remoteLease.leaseUntil) {',

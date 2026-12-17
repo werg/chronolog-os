@@ -8,6 +8,7 @@
 //! read view the session builds from its checkpoints (`app.readViewAt`, Chronolog U-TT). A session
 //! without one says so (`TIME_TRAVEL_UNAVAILABLE`) instead of guessing.
 
+import { queryOptionalTopic } from './operation.mjs'
 import { readDriveFile } from './drive-read.mjs'
 import { bytesToBase64 } from './base64.mjs'
 
@@ -353,10 +354,10 @@ export async function diffMachines(left, right, { drive = 'vfs', procTopic = 'pr
   const [lRoot, rRoot, lProcs, rProcs, lWm, rWm] = await Promise.all([
     left.query(drive, { query: 'treeRoot', arguments: {} }).catch(() => null),
     right.query(drive, { query: 'treeRoot', arguments: {} }).catch(() => null),
-    left.query(procTopic, { query: 'tree', arguments: {} }).catch(() => []),
-    right.query(procTopic, { query: 'tree', arguments: {} }).catch(() => []),
-    wmTopic ? left.query(wmTopic, { query: 'wm', arguments: {} }).catch(() => null) : null,
-    wmTopic ? right.query(wmTopic, { query: 'wm', arguments: {} }).catch(() => null) : null,
+    queryOptionalTopic(left, procTopic, { query: 'tree', arguments: {} }),
+    queryOptionalTopic(right, procTopic, { query: 'tree', arguments: {} }),
+    wmTopic ? queryOptionalTopic(left, wmTopic, { query: 'wm', arguments: {} }) : null,
+    wmTopic ? queryOptionalTopic(right, wmTopic, { query: 'wm', arguments: {} }) : null,
   ])
   const added = []
   const modified = []

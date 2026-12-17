@@ -362,3 +362,58 @@ test('sandbox.fs.applyPatch, sandbox.fs.symbols, and sandbox.propose support ato
     assert.ok(toolNames.has(name), `agentTools exposes ${name}`)
   }
 })
+
+test('headless agents can distinguish failed reads from absence and inspect background errors', async () => {
+  const failure = Object.assign(new Error('drive offline'), { code: 'OFFLINE' })
+  const app = {
+    status: { syncError: 'link lost', lastPrefetchError: 'bad block', contentPublishError: 'upload refused' },
+    async query() { throw failure },
+  }
+  const sb = await openSandbox(app)
+  const tools = new Map(sb.agentTools().map(t => [t.name, t]))
+  for (const read of [() => sb.fs.exists('/a'), () => sb.fs.list(), () => sb.leases.list(),
+    () => tools.get('sandbox_inspect').execute(), () => sb.templates().warmDefaults()]) {
+    await assert.rejects(read, error => error === failure)
+  }
+  let resolve
+  const reported = new Promise(done => { resolve = done })
+  const runner = await sb.kernel({ pid: 'kernel-a', transport: { async get() { throw failure } } })
+    .coprocess({ onError: resolve })
+  runner.start()
+  assert.equal(await reported, failure)
+  runner.stop()
+  const diagnostics = await tools.get('sandbox_diagnostics').execute()
+  assert.equal(diagnostics.syncError, 'link lost')
+  assert.equal(diagnostics.contentPublishError, 'upload refused')
+  assert.equal(diagnostics.lastPrefetchError, 'bad block')
+  assert.equal(diagnostics.recentErrors.at(-1).code, 'OFFLINE')
+  assert.equal(diagnostics.recentErrors.at(-1).pid, 'kernel-a')
+  app.status = {}
+  app.query = async () => null
+  assert.equal(sb.diagnostics().syncError, null)
+  assert.equal(await sb.fs.exists('/a'), false)
+})
+
+test('warmDefaults resolves jobs once and reports each unavailable template', async () => {
+  const queries = []
+  const sb = await openSandbox({ async query(topic, input) { queries.push(input); return [] } })
+  const results = await sb.templates().warmDefaults({ programs: ['python3', 'js'] })
+  assert.deepEqual(queries, [{ query: 'jobs', includeDescriptors: true }])
+  assert.deepEqual(results.map(r => [r.program, r.ok, r.code]), [
+    ['python3', false, 'SANDBOX_NO_KERNEL_PROGRAM'], ['js', false, 'SANDBOX_NO_KERNEL_PROGRAM'],
+  ])
+})
+
+test('agent writes expose the actual atomic refusal and retain their retry id', async () => {
+  const sb = await openSandbox({
+    async submit() {
+      return { accepted: false, outcomes: [
+        { outcome: 'rejected', reason: 'ATOMIC_FACT_ROLLED_BACK' },
+        { outcome: 'rejected', reason: 'vfs:path_locked' },
+      ] }
+    },
+    async query() { return null },
+  })
+  await assert.rejects(sb.fs.write('/work/a', 'a', { mkdirp: true, operationId: 'retry-1' }),
+    error => error.reason === 'vfs:path_locked' && error.operationId === 'retry-1')
+})

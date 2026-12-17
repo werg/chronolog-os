@@ -23,7 +23,7 @@ import {
   terminalJobUpdates,
   validProcSubmission,
 } from '../packages/wasm-os/src/proc-interactions.mjs'
-import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL } from '../packages/wasm-os/src/notebook-kernel.mjs'
+import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { ensureWarmProcessTemplate, ensureWarmPythonRepl, pythonReplTemplatePid } from '../packages/wasm-os/src/proc-templates.mjs'
 
 test('process-tree addressing helpers resolve roots, topics, and addresses and reject invalid PIDs', () => {
@@ -192,7 +192,11 @@ test('roomTemplatePermissions derives guest-forkable write-protected permissions
   }
   const reconciled = await ensureWarmNotebookKernel({
     query: async topic => topic === 'wm' ? { apps: { 'python-kernel': { descriptorRef: ref } } } : staleProc,
-    submit: async op => { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
+    submit: async op => {
+      submitted.push(op)
+      staleProc.permissions = op.updates[0].input.arguments.permissions
+      return { materialized: async () => ({ outcome: 'accepted' }) }
+    },
   }, { permissions: roomTemplatePermissions({ who: 'anyone', topics: null }) })
   assert.equal(reconciled.reused, true)
   assert.equal(reconciled.permissionsUpdated, true)
@@ -243,6 +247,33 @@ test('createKernelSession falls back to cold spawn when template fork returns pr
   assert.equal(res.reply.status, 'ok')
   assert.equal(res.kernel.forkedFromTemplate ?? false, false)
   assert.deepEqual(seen.slice(0, 2), [['fork', 'setPermissions'], ['spawn']])
+})
+
+test('prewarm reports only the process observed after permission reconciliation', async () => {
+  const descriptorRef = 'cas:sha256-' + '6'.repeat(64)
+  const permissions = roomTemplatePermissions({ who: 'anyone', topics: null })
+  for (const ensure of [ensureWarmNotebookKernel, ensureWarmPythonRepl]) {
+    const stdout = ensure === ensureWarmPythonRepl ? '>>> ' : `\x1e${KERNEL_PROTOCOL} {"type":"ready"}\n`
+    const initial = { descriptorRef, stdout, step: 1, status: 'waiting', waitReason: 'stdin',
+      permissions: roomTemplatePermissions({ who: 'none', topics: null }) }
+    for (const successor of [
+      { ...initial, step: 2, permissions, lastInput: 'cell' },
+      { ...initial, step: 2 },
+      null,
+    ]) {
+      let state = initial
+      const histories = []
+      const result = await ensure({
+        query: async (_, request) => { histories.push(request.arguments.history); return state },
+        submit: async () => ({ materialized: async () => ({ outcome: 'accepted' }) }),
+        caughtUp: async () => { state = successor },
+      }, { descriptorRef, permissions })
+      assert.equal(result.reused, false, 'a stale template must not be reported as reused')
+      assert.equal(result.step, successor?.step ?? null)
+      assert.equal(result.skipped, 'stale')
+      assert.deepEqual(histories, ['refs', 'refs'])
+    }
+  }
 })
 
 test('ensureWarmPythonRepl pre-warms and reconciles permissions on shared proc-tree/tpl-python-repl-<hash>', async () => {
@@ -310,4 +341,94 @@ test('ensureWarmProcessTemplate pre-warms any slow runtime job with write-protec
   assert.equal(warm.reused, false)
   assert.equal(warm.ready, true)
   assert.deepEqual(state.permissions, { compute: 'anyone', deliver: 'admins', signal: 'admins', fork: 'anyone' })
+})
+
+test('only a refused template fork can trigger a cold notebook launch', async () => {
+  const descriptorRef = 'cas:sha256-' + 'a'.repeat(64)
+  const templatePid = 'tpl-python-kernel-aaaaaaaaaaaa'
+  const ready = { status: 'waiting', waitReason: 'stdin', descriptorRef, step: 1,
+    stdout: `\x1e${KERNEL_PROTOCOL} {"type":"ready"}\n` }
+  for (const stage of ['preview', 'submit', 'resume', 'interrupted', 'readback']) {
+    const commands = []
+    const stop = new AbortController()
+    const app = {
+      query: async (_, { arguments: { pid } }) => ({ ...ready, pid }),
+      async submit({ updates }) {
+        const command = updates[0].command
+        commands.push(command)
+        if (command === 'fork' && stage === 'interrupted') stop.abort()
+        const rejectionCode = command === 'fork' && !['resume', 'readback'].includes(stage) ? 'proc:unknown_pid' :
+          command === 'step' ? 'proc:compute_denied' : null
+        return { materialized: async () => rejectionCode ? { outcome: 'rejected', rejectionCode } : { outcome: 'accepted' } }
+      },
+    }
+    const simulate = stage === 'preview' ? async ({ updates }) => ({
+      outcomes: updates.map(u => u.command === 'fork' ? { outcome: 'rejected', reason: 'proc:fork_denied' } : { outcome: 'accepted' }),
+    }) : null
+    const lost = Object.assign(Error('child read unavailable'), { code: 'proc:unknown_pid' })
+    if (stage === 'readback') app.query = async (_, { arguments: { pid } }) => {
+      if (pid !== templatePid) throw lost
+      return { ...ready, pid }
+    }
+    if (stage === 'resume') app.query = async (_, { arguments: { pid } }) =>
+      pid === templatePid ? { ...ready, pid } : { pid, status: 'yielded' }
+    const session = createKernelSession({ transport: procTreeKernelTransport(app, { simulate }),
+      descriptorRef, templatePid, window: 'nb-test', newId: () => 'child' })
+    const pending = session.spawn(stop.signal)
+    if (stage === 'readback') {
+      const error = await pending.catch(cause => cause)
+      assert.equal(error, lost, 'a failed child read must not retry a committed fork')
+      assert.deepEqual(commands, ['fork'], 'a failed child read must not retry a committed fork')
+    } else if (stage === 'resume') {
+      await assert.rejects(pending, { code: 'kernel:refused', reason: 'proc:compute_denied' })
+      assert.deepEqual(commands, ['fork', 'step'])
+    } else if (stage === 'interrupted') {
+      await assert.rejects(pending, { code: 'kernel:interrupted' })
+      assert.deepEqual(commands, ['fork'], 'interruption must prevent a cold retry')
+    } else {
+      const result = await pending.catch(() => null)
+      assert.ok(result, 'a refused template fork must cold start')
+      assert.deepEqual(commands, stage === 'preview' ? ['spawn'] : ['fork', 'spawn'], 'a refused template fork must cold start')
+    }
+  }
+})
+
+test('an aborted kernel launch does not touch the template or submit a preview', async () => {
+  const calls = []
+  const session = createKernelSession({
+    window: 'nb-test', templatePid: 'tpl-test', descriptorRef: 'cas:sha256-' + 'a'.repeat(64),
+    transport: { get: async () => { calls.push('get'); return null }, apply: async () => { calls.push('apply') } },
+  })
+  const error = await session.spawn(AbortSignal.abort()).catch(error => error)
+  assert.deepEqual(calls, [], 'an abandoned launch must skip template reads')
+  assert.equal(error.code, 'kernel:interrupted')
+})
+
+test('incomplete notebook preview cannot authorize a multi-update fork', async () => {
+  let signed = false
+  const transport = procTreeKernelTransport({
+    async submit() { signed = true; throw Error('unexpected submit') },
+  }, { simulate: async () => ({ outcomes: [{ outcome: 'accepted' }] }) })
+  const updates = ['fork', 'setPermissions'].map(command => ({ topic: 'procs', command }))
+  const error = await transport.apply(updates, { check() {} }).catch(error => error)
+  assert.equal(signed, false, 'a partial preview must not be signed')
+  assert.equal(error.code, 'kernel:refused')
+})
+
+test('template discovery only treats an absent binding as a cold start', async () => {
+  const descriptorRef = 'cas:sha256-' + '7'.repeat(64)
+  for (const ensure of [ensureWarmNotebookKernel, ensureWarmPythonRepl]) {
+    const failure = new Error('CAS read failed')
+    let submissions = 0
+    const app = {
+      query: async () => { throw failure },
+      submit: async () => { submissions++; throw Error('unexpected launch') },
+    }
+    const error = await ensure(app, { descriptorRef }).catch(error => error)
+    assert.equal(submissions, 0, 'a failed read must not launch a duplicate template')
+    assert.equal(error, failure)
+    app.query = async topic => { throw Error('UNKNOWN_TOPIC:' + topic) }
+    await assert.rejects(ensure(app, { descriptorRef }), /unexpected launch/u)
+    assert.equal(submissions, 1)
+  }
 })
