@@ -48,7 +48,7 @@ test('the OS release workflow qualifies the complete four-package set before dis
   assert.match(workflow, /checkInstalled\(process.argv\[1\]\)/u)
   assert.match(workflow, /cmp "\$archive" "\$consumer\/download.tgz"/u)
   assert.match(workflow, /publish-npm:\n    needs: \[release-plan, build-and-verify\]/u)
-  assert.match(workflow, /record-os:\n    needs: \[release-plan, verify-registry, publish-archives\]/u)
+  assert.match(workflow, /record-os:\n    needs: \[publish-archives, verify-registry\]/u)
 })
 
 test('distribution retains only the consumer-tested bytes and rejects a partial or changed set', async t => {
