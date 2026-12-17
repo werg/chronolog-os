@@ -351,6 +351,10 @@ export const ERROR_MESSAGES = Object.freeze({
   SANDBOX_NO_KERNEL_PROGRAM: unavailable('This sandbox has no Python kernel program bound on the process tree.', 'Pass descriptorRef or bind a CPython job descriptor on the procs topic.'),
   SANDBOX_UNKNOWN_PRESET: invalid('That sandbox environment preset is not recognized.', 'Use one of: minimal, coding, js-dev, data-science, full.'),
   HOST_FAULT: unavailable('This device failed while running the step. Nothing was recorded.', RETRY),
+  AUTHORITY_UNAUTHORIZED: denied('You do not have permission to make this change here.', 'Open a private terminal to work on your own copy, or ask the owner or an admin of this page.'),
+  GUEST_RATE_LIMITED: unavailable('Too many shared writes in a short time.', 'Wait a moment and try again, or use a private terminal.'),
+  LOG_OWNER_UNREACHABLE: network('The workspace worker did not answer in time.', 'Reload the page and try again.'),
+  LOG_OWNER_CLOSED: unavailable('The workspace connection closed.', 'Reload the page to reconnect.'),
   FOLD_INTERRUPTED: unavailable('Catching up was interrupted.', 'It continues by itself.'),
 })
 
@@ -520,25 +524,111 @@ export function missingCommand(stderr) {
   return /(?:^|\n)sh: ([^\n:]+): command not found/u.exec(String(stderr ?? ''))?.[1] ?? null
 }
 
+/** Clean fallback hint when a missing command matches no known hint, typo, package or wheel. */
+export const MISSING_COMMAND_FALLBACK = 'Run help or ls /pkg to see available commands.'
+
 /**
- * Suggestions for a command the shell could not find: an installed command it is close to
+ * Semantic UNIX-to-sandbox hints for missing commands (`explainMissingCommand`).
+ * Every suggestion is filtered against the caller's installed `commands` list so it never
+ * recommends a tool that is not present in this sandbox.
+ */
+export const COMMON_COMMAND_HINTS = Object.freeze({
+  ll: Object.freeze({ requires: ['ls'], text: 'Use ls -la to list all files in long format.', run: 'ls -la' }),
+  la: Object.freeze({ requires: ['ls'], text: 'Use ls -a to list all files including hidden ones.', run: 'ls -a' }),
+  l: Object.freeze({ requires: ['ls'], text: 'Use ls to list files.', run: 'ls' }),
+  dir: Object.freeze({ requires: ['ls'], text: 'Use ls to list files.', run: 'ls' }),
+  vi: Object.freeze({
+    requires: ['nano'],
+    text: 'Use nano <file> to edit in the terminal, or open File Explorer.',
+    run: 'nano',
+    fallbackText: 'Open File Explorer to edit files.',
+  }),
+  vim: Object.freeze({
+    requires: ['nano'],
+    text: 'Use nano <file> to edit in the terminal, or open File Explorer.',
+    run: 'nano',
+    fallbackText: 'Open File Explorer to edit files.',
+  }),
+  nvim: Object.freeze({
+    requires: ['nano'],
+    text: 'Use nano <file> to edit in the terminal, or open File Explorer.',
+    run: 'nano',
+    fallbackText: 'Open File Explorer to edit files.',
+  }),
+  emacs: Object.freeze({
+    requires: ['nano'],
+    text: 'Use nano <file> to edit in the terminal, or open File Explorer.',
+    run: 'nano',
+    fallbackText: 'Open File Explorer to edit files.',
+  }),
+  code: Object.freeze({
+    requires: ['nano'],
+    text: 'Use nano <file> to edit in the terminal, or open File Explorer.',
+    fallbackText: 'Open File Explorer to edit files.',
+  }),
+  apt: Object.freeze({ packageManager: true }),
+  'apt-get': Object.freeze({ packageManager: true }),
+  brew: Object.freeze({ packageManager: true }),
+  dnf: Object.freeze({ packageManager: true }),
+  yum: Object.freeze({ packageManager: true }),
+  apk: Object.freeze({ packageManager: true }),
+  pacman: Object.freeze({ packageManager: true }),
+  ps: Object.freeze({ text: 'Open Process Manager from the dock to inspect running processes.' }),
+  top: Object.freeze({ text: 'Open Process Manager from the dock to inspect running processes.' }),
+  htop: Object.freeze({ text: 'Open Process Manager from the dock to inspect running processes.' }),
+  sudo: Object.freeze({ text: 'Commands already run in your sandbox without root — run the command without sudo.' }),
+  su: Object.freeze({ text: 'Commands already run in your sandbox without root — run the command without su.' }),
+  man: Object.freeze({ text: 'Try <cmd> --help, or run help to list available commands.', requires: ['help'], run: 'help', fallbackText: 'Try <cmd> --help or ls /pkg to see available commands.' }),
+  info: Object.freeze({ text: 'Try <cmd> --help, or run help to list available commands.', requires: ['help'], run: 'help', fallbackText: 'Try <cmd> --help or ls /pkg to see available commands.' }),
+})
+
+function resolveCommandHint(command, installed) {
+  if (!Object.hasOwn(COMMON_COMMAND_HINTS, command)) return null
+  const spec = COMMON_COMMAND_HINTS[command]
+  if (spec.packageManager) {
+    const tools = []
+    if (installed.has('npm')) tools.push('npm install <pkg>')
+    if (installed.has('pip') || installed.has('pip3')) tools.push('pip install <pkg>')
+    if (installed.has('cargo')) tools.push('cargo add <crate>')
+    if (tools.length) {
+      const list = tools.length === 1 ? tools[0] : `${tools.slice(0, -1).join(', ')} or ${tools.at(-1)}`
+      return { kind: 'hint', text: `This sandbox runs WebAssembly packages: try ${list}.` }
+    }
+    return { kind: 'hint', text: 'This sandbox runs WebAssembly packages; run ls /pkg to see what is installed.' }
+  }
+  const hasRequired = !spec.requires || spec.requires.every(name => installed.has(name))
+  if (hasRequired) {
+    return { kind: 'hint', text: spec.text, ...(spec.run ? { run: spec.run } : {}) }
+  }
+  if (spec.fallbackText) return { kind: 'hint', text: spec.fallbackText }
+  return null
+}
+
+/**
+ * Suggestions for a command the shell could not find: a semantic UNIX-to-sandbox hint
+ * (`COMMON_COMMAND_HINTS`, filtered to installed tools), an installed command it is close to
  * (`pyhton` -> `python`), `pip install <name>` when the wheelhouse has a distribution of that
  * name, and an install command when the caller's registry (`installable`, name -> install
  * command) has it. `canInstall: false` says who can install instead. Returns
- * `{ command, title, suggestions: [{ kind, text, run? }] }`, or null for any other line.
+ * `{ command, title, suggestions: [{ kind, text, run? }], fallback }`, or null for any other line.
  */
 export function explainMissingCommand(stderr, { commands = [], wheels = [], installable = {}, canInstall = true } = {}) {
   const command = missingCommand(stderr)
   if (!command) return null
+  const installed = new Set(commands)
   const suggestions = []
+  const hint = resolveCommandHint(command, installed)
+  if (hint) suggestions.push(hint)
   const max = command.length <= 3 ? 1 : 2
-  const close = [...new Set(commands)].filter(name => name !== command)
+  const close = [...installed].filter(name => name !== command)
     .filter(name => Math.abs(name.length - command.length) <= max)
     .map(name => [name, distance(command, name)])
     .filter(([, d]) => d <= max)
     .sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     .slice(0, 3)
-  for (const [name] of close) suggestions.push({ kind: 'typo', text: `Did you mean ${name}?`, run: name })
+  if (!hint) {
+    for (const [name] of close) suggestions.push({ kind: 'typo', text: `Did you mean ${name}?`, run: name })
+  }
   const pkg = Object.hasOwn(installable, command) ? installable[command] : null
   if (pkg) suggestions.push(canInstall
     ? { kind: 'pkg', text: `Install it: ${pkg}`, run: pkg }
@@ -547,7 +637,7 @@ export function explainMissingCommand(stderr, { commands = [], wheels = [], inst
   if (wheels.map(normalizeDist).includes(dist)) {
     suggestions.push({ kind: 'pip', text: `${command} is a Python package. Install it with pip install ${dist}, then use it from python3.`, run: `pip install ${dist}` })
   }
-  return { command, title: `There is no command called ${command}.`, suggestions }
+  return { command, title: `There is no command called ${command}.`, suggestions, fallback: MISSING_COMMAND_FALLBACK }
 }
 
 /**

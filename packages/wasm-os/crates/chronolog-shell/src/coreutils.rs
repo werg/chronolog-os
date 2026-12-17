@@ -62,6 +62,19 @@ pub fn try_run(
         "false" => 1,
         "cat" => cmd_cat(args, cwd, env, identity, stdin, stdout, stderr),
         "ls" => cmd_ls(args, cwd, stdout, stderr),
+        "ll" => {
+            let mut next = Vec::with_capacity(args.len() + 1);
+            next.push("-la".to_string());
+            next.extend_from_slice(args);
+            cmd_ls(&next, cwd, stdout, stderr)
+        }
+        "la" => {
+            let mut next = Vec::with_capacity(args.len() + 1);
+            next.push("-a".to_string());
+            next.extend_from_slice(args);
+            cmd_ls(&next, cwd, stdout, stderr)
+        }
+        "help" => cmd_help(env, stdout),
         "mkdir" => cmd_mkdir(args, cwd, stderr),
         "rm" => cmd_rm(args, cwd, stderr),
         "rmdir" => cmd_rmdir(args, cwd, stderr),
@@ -2197,9 +2210,27 @@ fn cmd_dd(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr
     0
 }
 
+fn cmd_help(env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
+    let _ = writeln!(stdout, "Chronolog OS shell (Wasm POSIX)");
+    let _ = writeln!(stdout, "  Files:    ls, ll, la, cd, pwd, cat, head, tail, mkdir, touch, cp, mv, rm, find, stat, file, chmod, ln, realpath");
+    let _ = writeln!(stdout, "  Text:     echo, printf, grep, rg, awk, sed, jq, sort, uniq, wc, cut, tr, diff, patch, tee, xargs");
+    let _ = writeln!(stdout, "  Archives: tar, gzip, gunzip, zcat, zstd, base64, sha256sum, sha1sum");
+    let _ = writeln!(stdout, "  System:   which, env, whoami, id, date, uname, git, chronolog, help");
+    let dynamic_pkgs: BTreeMap<String, String> = env
+        .get("CHRONOLOG_PACKAGES")
+        .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(raw).ok())
+        .unwrap_or_default();
+    if !dynamic_pkgs.is_empty() {
+        let names: Vec<&str> = dynamic_pkgs.keys().map(String::as_str).collect();
+        let _ = writeln!(stdout, "  Packages: {}", names.join(", "));
+    }
+    let _ = writeln!(stdout, "Tip: run `ls /pkg` for installed binaries or `<cmd> --help` for usage.");
+    0
+}
+
 fn cmd_which(args: &[String], env: &BTreeMap<String, String>, stdout: &mut Vec<u8>) -> i32 {
     let builtins = [
-        "echo", "printf", "pwd", "true", "false", "cat", "ls", "mkdir", "rm", "rmdir", "touch",
+        "echo", "printf", "pwd", "true", "false", "cat", "ls", "ll", "la", "help", "mkdir", "rm", "rmdir", "touch",
         "cp", "mv", "head", "tail", "wc", "grep", "rg", "awk", "xargs", "sort", "uniq", "tr",
         "cut", "tee", "find", "stat", "uname", "whoami", "id", "groups", "who", "w", "mktemp",
         "readlink", "env", "test", "[", "cmp", "comm", "realpath", "diff", "patch", "sha256sum",
