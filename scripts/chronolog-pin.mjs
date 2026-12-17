@@ -97,8 +97,8 @@ function buildFromLocal(chronologDir, { rev, allowDirty }) {
   }
   try {
     run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline', '--ignore-scripts'], { cwd: wt, stdio: 'inherit' })
-    run('node', ['tools/package-standalone.mjs', '--all', '--output', 'artifacts/standalone'], { cwd: wt, stdio: 'inherit' })
-    run('node', ['tools/package-peer-session.mjs'], { cwd: wt, stdio: 'inherit' })
+    run('node', ['tools/package-standalone.mjs', '--all', '--release', '--output', 'artifacts/standalone'], { cwd: wt, stdio: 'inherit' })
+    run('node', ['tools/package-peer-session.mjs', '--release'], { cwd: wt, stdio: 'inherit' })
   } catch (err) {
     cleanup()
     throw err
