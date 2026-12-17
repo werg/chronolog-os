@@ -59,3 +59,14 @@ test('nearest kept case: a runner code (one lowercase word) is recorded as it is
   // Not a string at all (a runner bug): the fixed code too.
   assert.deepEqual(run(42), { ok: false, code: 'os:wasi:quantum_failed' })
 })
+
+test('job descriptors are opt-in and follow installed package overrides', () => {
+  const descriptor = 'cas:sha256-' + '2'.repeat(64)
+  const override = 'cas:sha256-' + '3'.repeat(64)
+  const binding = { config: { jobs: { python3: { descriptor }, missing: 'invalid' } } }
+  const state = { ...osTopicState(), packages: { python3: { job: override } } }
+  assert.deepEqual(os.query(state, { query: 'jobs' }, binding), ['python3'])
+  const request = { query: 'jobs', includeDescriptors: true }
+  assert.deepEqual(os.query(state, request, binding), [{ name: 'python3', descriptor: override }])
+  assert.deepEqual(os.query({ ...state, packages: {} }, request, binding), [{ name: 'python3', descriptor }])
+})

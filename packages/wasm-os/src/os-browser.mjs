@@ -3,6 +3,7 @@
 //! Use this entry point from browser pages, Web Workers, or Cloudflare Workers where
 //! `chronolog-shell.wasm` and `os-topic.mjs` source text are loaded via `fetch()` or bundled assets.
 
+import { refusalReason } from './operation.mjs'
 import { DEFAULT_PROGRAM_BUILTINS, notaryPolicy } from '@chronolog/peer-session'
 import { submitAuthorTime } from './author-time.mjs'
 import { base64ToBytes, bytesToBase64 } from './base64.mjs'
@@ -681,7 +682,7 @@ async function runCommand(app, {
   if (typeof app.sync !== 'function') {
     const preview = await app.submit({ operationId: id, updates })
     if (!preview.accepted) {
-      return { operationId: id, result: null, code: preview.outcomes?.[0]?.reason ?? 'os:refused', ephemeral: true, modified: false }
+      return { operationId: id, result: null, code: refusalReason(preview) ?? 'os:refused', ephemeral: true, modified: false }
     }
     const st = preview.states?.[topic] ?? await app.query(topic, null)
     const last = st?.results?.find(r => r.operationId === id) ?? st?.results?.at(-1) ?? null
@@ -689,7 +690,7 @@ async function runCommand(app, {
   }
   if (mode === 'always' || (mode === 'auto' && wait !== false && typeof app.simulate === 'function')) {
     const skipAccountCount = mode === 'always' || (accountName === null && hasCommittedAccount(app, topic))
-    const before = skipAccountCount ? null : await app.query(topic, { query: 'accountCount' }).catch(() => null)
+    const before = skipAccountCount ? null : await app.query(topic, { query: 'accountCount' })
     const sim = await app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs })
     if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)
     const simState = sim.states?.[topic]
@@ -697,9 +698,7 @@ async function runCommand(app, {
     const modified = mode !== 'always' && allAccepted && isOsRunModifying(simState, before)
     if (mode === 'always' || !modified) {
       if (!allAccepted) {
-        const reason = sim.outcomes?.find(o => o.outcome !== 'accepted' && o.reason !== 'ATOMIC_FACT_ROLLED_BACK' && o.reason !== 'ATOMIC_FACT_SKIPPED_AFTER_FAILURE')?.reason
-          ?? sim.outcomes?.find(o => o.outcome !== 'accepted')?.reason
-          ?? 'os:refused'
+        const reason = refusalReason(sim) ?? 'os:refused'
         return { operationId: id, result: null, code: reason, ephemeral: true, modified: false }
       }
       if (mode === 'auto' && accountName === null && !modified && before !== null) markCommittedAccount(app, topic)
@@ -715,10 +714,10 @@ async function runCommand(app, {
     // Surface delivery errors if they arrive before the result.
     const result = op.materialized()
     const done = await Promise.race([result, app.caughtUp().then(() => result)])
-    if (done.outcome !== 'accepted') rejectionCode = done.rejectionCode ?? 'os:refused'
+    if (done.outcome !== 'accepted') rejectionCode = refusalReason(done) ?? 'os:refused'
   } else {
     const done = await op.materialized()
-    if (done.outcome !== 'accepted') rejectionCode = done.rejectionCode ?? 'os:refused'
+    if (done.outcome !== 'accepted') rejectionCode = refusalReason(done) ?? 'os:refused'
     await app.caughtUp()
   }
   const found = await app.query(topic, { query: 'result', operationId: id })

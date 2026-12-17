@@ -16,6 +16,7 @@
 //!   })
 //!   await spec.publish() // or spec.discard()
 
+import { queryOptionalTopic, refusalReason } from './operation.mjs'
 import { bytesToBase64 } from './base64.mjs'
 import { readDriveFile } from './drive-read.mjs'
 import { forkComputer, snapshotVfsEntries } from './fork.mjs'
@@ -224,7 +225,7 @@ async function submitVfs(target, { domain, updates, operationId }) {
   if (typeof target.sync !== 'function') {
     const preview = await target.submit({ operationId: id, updates })
     if (!preview?.accepted) {
-      const reason = preview?.outcomes?.find(o => o.outcome !== 'accepted')?.reason ?? 'vfs:rejected'
+      const reason = refusalReason(preview) ?? 'vfs:rejected'
       throw sandboxError(`SANDBOX_WRITE_REFUSED:${reason}`, `Sandbox write refused (${reason})`, { reason, operationId: id })
     }
     return { operationId: id, accepted: true, forked: true }
@@ -232,7 +233,7 @@ async function submitVfs(target, { domain, updates, operationId }) {
   const op = await target.submit({ domain, operationId: id, updates })
   const done = await op.materialized()
   if (done.outcome !== 'accepted') {
-    const reason = done.rejectionCode ?? done.outcomes?.find(o => o.outcome !== 'accepted')?.reason ?? 'vfs:rejected'
+    const reason = refusalReason(done) ?? 'vfs:rejected'
     throw sandboxError(`SANDBOX_WRITE_REFUSED:${reason}`, `Sandbox write refused (${reason})`, { reason, operationId: id })
   }
   await target.caughtUp?.()
@@ -354,14 +355,42 @@ function buildSandbox(target, {
   accountName = null,
   isFork = false,
   forkHandle = null,
+  recentErrors = [],
 } = {}) {
   const topic = osTopic(name)
   const queryFn = (t, input) => target.query(t, input)
   let cachedCommands = null
 
+  // Local to the agent and its speculative children. Never append diagnostics to the log.
+  function recordError(error, operation, context = {}) {
+    const entry = {
+      operation, ...context, forked: isFork,
+      code: typeof error?.code === 'string' ? error.code : null,
+      message: String(error?.message ?? error).slice(0, 2048),
+    }
+    if (recentErrors.length >= 32) recentErrors.shift()
+    recentErrors.push(entry)
+    return { ...entry }
+  }
+
+  function diagnostics() {
+    const status = rootApp?.status
+    return {
+      syncError: status?.syncError ?? null,
+      contentPublishError: status?.contentPublishError ?? null,
+      lastPrefetchError: status?.lastPrefetchError ?? null,
+      recentErrors: recentErrors.map(entry => ({ ...entry })),
+    }
+  }
+
+  async function jobDescriptors() {
+    const jobs = await target.query(topic, { query: 'jobs', includeDescriptors: true })
+    return Object.fromEntries(jobs.filter(job => typeof job?.name === 'string').map(job => [job.name, job]))
+  }
+
   async function knownCommands() {
     if (cachedCommands !== null) return cachedCommands
-    const desc = await target.query(topic, { query: 'describe' }).catch(() => null)
+    const desc = await target.query(topic, { query: 'describe' })
     const names = new Set([...(desc?.builtins ?? []), ...((desc?.packages ?? []).map(p => p.name))])
     cachedCommands = [...names].sort()
     return cachedCommands
@@ -389,13 +418,17 @@ function buildSandbox(target, {
     const ok = result !== null && result.exitCode === 0
     const rawStderr = result?.stderr ?? ''
     const rawStdout = result?.stdout ?? ''
+    const warnings = []
     let failure = null
     let missingCommand = null
     let recovery = null
     if (!ok) {
       failure = explainFailure(run.code ?? result, { status: result?.exitCode, stderr: rawStderr })
       if (rawStderr) {
-        const commands = await knownCommands().catch(() => [])
+        const commands = await knownCommands().catch(error => {
+          warnings.push(recordError(error, 'Looking up commands', { operationId }))
+          return []
+        })
         missingCommand = explainMissingCommand(rawStderr, { commands })
       }
       recovery = suggestRecovery(failure, { stderr: rawStderr, code: run.code, missingCommand })
@@ -413,7 +446,10 @@ function buildSandbox(target, {
           const safeId = String(run.operationId ?? operationId).replace(/[^A-Za-z0-9._-]/gu, '_')
           const candidatePath = `/shared/.runs/${safeId}.log`
           const combined = (rawStdout ? `=== STDOUT ===\n${rawStdout}\n` : '') + (rawStderr ? `=== STDERR ===\n${rawStderr}\n` : '')
-          const saved = await fsApi.write(candidatePath, combined, { mkdirp: true }).catch(() => null)
+          const saved = await fsApi.write(candidatePath, combined, { mkdirp: true }).catch(error => {
+            warnings.push(recordError(error, 'Saving command output', { operationId }))
+            return null
+          })
           if (saved) logPath = toGuestPath(candidatePath)
         }
         if (needOut) stdout = truncateOutput(rawStdout, { maxLines: maxOutputLines, logPath }).text
@@ -456,6 +492,7 @@ function buildSandbox(target, {
       missingCommand,
       recovery,
       repro,
+      ...(warnings.length ? { warnings } : {}),
     }
   }
 
@@ -463,7 +500,7 @@ function buildSandbox(target, {
     /** Stat a file or directory on the shared drive (returns null if missing). */
     async stat(path) {
       const p = normalizeDrivePath(path)
-      return target.query(drive, { query: 'stat', arguments: { path: p } }).catch(() => null)
+      return target.query(drive, { query: 'stat', arguments: { path: p } })
     },
 
     /** Whether a file or directory exists at `path`. */
@@ -644,7 +681,7 @@ function buildSandbox(target, {
     /** List direct children of a directory. */
     async list(dir = '/') {
       const p = normalizeDrivePath(dir)
-      const res = await target.query(drive, { query: 'readdir', arguments: { path: p } }).catch(() => null)
+      const res = await target.query(drive, { query: 'readdir', arguments: { path: p } })
       const entries = Array.isArray(res?.entries) ? res.entries : Array.isArray(res) ? res : []
       return entries.map(e => (typeof e === 'string'
         ? { name: e, path: p === '/' ? `/${e}` : `${p}/${e}` }
@@ -709,12 +746,12 @@ function buildSandbox(target, {
   async function topicBound(t) {
     const bindings = rootApp?.session?.authority?.latest?.()?.registers?.bindings ?? null
     if (bindings !== null) return bindings.has(t)
-    const state = await target.query(t, null).catch(() => null)
+    const state = await queryOptionalTopic(target, t, null)
     return state !== null && state !== undefined
   }
 
   async function buildRepoMap({ maxFiles = 60 } = {}) {
-    const entries = await fsApi.tree('/').catch(() => [])
+    const entries = await fsApi.tree('/')
     const files = entries.filter(e => e.kind === 'file' && !e.path.startsWith('/.git/') && !e.path.includes('/.git/') && !e.path.includes('/node_modules/') && !e.path.startsWith('/shared/.'))
     const languages = {}
     const testFiles = []
@@ -728,12 +765,12 @@ function buildSandbox(target, {
       }
     }
     let scripts = {}
-    const pkgText = await fsApi.read('/package.json').catch(() => null)
+    const pkgText = await fsApi.read('/package.json')
     if (pkgText) {
-      try { const parsed = JSON.parse(pkgText); if (parsed?.scripts && typeof parsed.scripts === 'object') scripts = parsed.scripts } catch {}
+      try { const parsed = JSON.parse(pkgText); if (parsed?.scripts && typeof parsed.scripts === 'object') scripts = parsed.scripts } catch (error) { recordError(error, 'Parsing package.json') }
     }
     const makeTargets = []
-    const makeText = await fsApi.read('/Makefile').catch(() => null)
+    const makeText = await fsApi.read('/Makefile')
     if (makeText) {
       for (const line of makeText.split('\n')) {
         const m = /^([A-Za-z0-9_.-]+)\s*:/u.exec(line)
@@ -741,12 +778,12 @@ function buildSandbox(target, {
       }
     }
     let gitInfo = { hasRepo: false, branch: null }
-    const gitMetaText = await fsApi.read('/.git/chronolog.json').catch(() => null)
+    const gitMetaText = await fsApi.read('/.git/chronolog.json')
     if (gitMetaText) {
       try {
         const gm = JSON.parse(gitMetaText)
         gitInfo = { hasRepo: true, branch: String(gm.headRef ?? 'refs/heads/main').replace(/^refs\/heads\//u, '') }
-      } catch { gitInfo = { hasRepo: true, branch: null } }
+      } catch (error) { recordError(error, 'Parsing Git metadata'); gitInfo = { hasRepo: true, branch: null } }
     }
     return {
       fileCount: files.length,
@@ -761,10 +798,10 @@ function buildSandbox(target, {
 
   async function inspect({ repoMap = true, maxFiles = 60 } = {}) {
     const [desc, envState, jobs, image] = await Promise.all([
-      target.query(topic, { query: 'describe' }).catch(() => null),
-      target.query(topic, { query: 'environment' }).catch(() => null),
-      target.query(topic, { query: 'jobs' }).catch(() => []),
-      target.query(topic, { query: 'image' }).catch(() => null),
+      target.query(topic, { query: 'describe' }),
+      target.query(topic, { query: 'environment' }),
+      target.query(topic, { query: 'jobs' }),
+      target.query(topic, { query: 'image' }),
     ])
     const installed = Object.entries(envState?.packages ?? {}).map(([pkgName, info]) => ({
       name: pkgName,
@@ -852,6 +889,7 @@ function buildSandbox(target, {
       accountName: opts.accountName ?? accountName,
       isFork: true,
       forkHandle: handle,
+      recentErrors,
     })
   }
 
@@ -873,7 +911,7 @@ function buildSandbox(target, {
         discard: () => child.discard(),
       }
     } catch (error) {
-      await child.discard().catch(() => {})
+      await child.discard().catch(error => recordError(error, 'Discarding speculative sandbox'))
       throw error
     }
   }
@@ -893,8 +931,8 @@ function buildSandbox(target, {
       ...(Array.isArray(vfsDiff.deleted) ? vfsDiff.deleted.map(path => ({ path, change: 'deleted' })) : []),
     ]
     for (const { path, change } of entries) {
-      const before = change === 'added' ? null : await fsApi.read(path).catch(() => null)
-      const after = change === 'deleted' ? null : await spec.fork.fs.read(path).catch(() => null)
+      const before = change === 'added' ? null : await fsApi.read(path)
+      const after = change === 'deleted' ? null : await spec.fork.fs.read(path)
       if (before === null && after === null) continue
       if ((before === null || before.length <= 128 * 1024) && (after === null || after.length <= 128 * 1024)) {
         patches.push(makeSimpleUnifiedDiff(path, before, after))
@@ -1058,7 +1096,7 @@ function buildSandbox(target, {
         const ok = typeof result?.ok === 'boolean' ? result.ok : result?.exitCode === 0
         return { name: cname, ok, result, diff, child, error: null }
       } catch (err) {
-        await child.discard().catch(() => {})
+        await child.discard().catch(error => recordError(error, 'Discarding speculative sandbox'))
         return { name: cname, ok: false, result: null, diff: null, child: null, error: err?.message ?? String(err) }
       }
     }))
@@ -1070,7 +1108,7 @@ function buildSandbox(target, {
         published = true
       }
     } finally {
-      await Promise.all(runs.map(r => (r.child && !(published && r === winner)) ? r.child.discard().catch(() => {}) : null))
+      await Promise.all(runs.map(r => (r.child && !(published && r === winner)) ? r.child.discard().catch(error => recordError(error, 'Discarding speculative sandbox')) : null))
     }
     return {
       ok: winner !== null,
@@ -1121,16 +1159,18 @@ function buildSandbox(target, {
    */
   const leases = {
     async list({ includeExpired = false, now = Date.now() } = {}) {
-      const entries = await fsApi.tree('/shared/.leases').catch(() => [])
+      const entries = await fsApi.tree('/shared/.leases')
       const out = []
       for (const e of entries) {
         if (e.kind !== 'file' || !e.path.endsWith('.json')) continue
-        const raw = await fsApi.read(e.path).catch(() => null)
-        if (!raw) continue
+        const raw = await fsApi.read(e.path)
+        if (raw === null) continue
         try {
           const rec = JSON.parse(raw)
           if (includeExpired || (rec.expiresAt ?? 0) > now) out.push(rec)
-        } catch {}
+        } catch (cause) {
+          throw sandboxError('SANDBOX_INVALID_LEASE', 'Cannot parse lease ' + e.path, { cause })
+        }
       }
       return out.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
     },
@@ -1209,6 +1249,12 @@ function buildSandbox(target, {
    */
   function agentTools() {
     return [
+      {
+        name: 'sandbox_diagnostics',
+        description: 'Read session sync, publication and prefetch errors and recent local sandbox warnings without querying the drive.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        execute: diagnostics,
+      },
       {
         name: 'sandbox_inspect',
         description: 'Inspect available shell builtins, installed /pkg/* tools, runtimes (Python/JS/C/Git/SQL), jobs, and bound topics.',
@@ -1482,8 +1528,7 @@ function buildSandbox(target, {
 
     async function resolveDescriptorRef() {
       if (typeof descriptorRef === 'string' && descriptorRef.startsWith('cas:sha256-')) return descriptorRef
-      const info = await target.query(topic, { query: 'describe' }).catch(() => null)
-      const jobs = info?.jobs ?? {}
+      const jobs = await jobDescriptors()
       const ref = jobs.python3?.descriptor ?? jobs.python?.descriptor ?? jobs.cpython?.descriptor ?? null
       if (typeof ref === 'string' && ref.startsWith('cas:sha256-')) return ref
       throw sandboxError('SANDBOX_NO_KERNEL_PROGRAM', 'No CPython kernel descriptorRef available on this OS or procs topic.')
@@ -1607,11 +1652,17 @@ function buildSandbox(target, {
         const session = await makeSession(win, true)
         return session.warmTemplate(pid)
       },
-      async coprocess({ signals = rootApp?.signals ?? null, peerId, by = 'peer', maxQuanta = 32, leaseMs = 2500, mode = 'auto', relayHandOffMs = 120, onStatus = null } = {}) {
+      async coprocess({ signals = rootApp?.signals ?? null, peerId, by = 'peer', maxQuanta = 32, leaseMs = 2500, mode = 'auto', relayHandOffMs = 120, onStatus = null, onError = null } = {}) {
         const pid = current?.pid ?? attachedPid
         if (!pid) throw sandboxError('SANDBOX_NO_KERNEL_PROGRAM', 'No kernel process attached to coprocess.')
         const session = await makeSession(win, false)
-        return createKernelCoprocessor({ session, transport, pid, signals, peerId, by, maxQuanta, leaseMs, mode, relayHandOffMs, onStatus })
+        return createKernelCoprocessor({ session, transport, pid, signals, peerId, by, maxQuanta, leaseMs, mode, relayHandOffMs, onStatus,
+          onError(error, operation) {
+            recordError(error, operation, { pid })
+            if (onError) onError(error, operation)
+            else console.warn(operation, error)
+          },
+        })
       },
     }
   }
@@ -1628,9 +1679,8 @@ function buildSandbox(target, {
       topic: procsTopic,
       ...(maxTemplates !== undefined ? { maxTemplates } : {}),
     })
-    async function specFor(program, overrides = {}) {
-      const info = await target.query(topic, { query: 'describe' }).catch(() => null)
-      const jobs = info?.jobs ?? {}
+    async function specFor(program, overrides = {}, jobs = null) {
+      jobs ??= overrides.descriptorRef ? {} : await jobDescriptors()
       const jobKey = program === 'python-kernel' ? (jobs.python3 ? 'python3' : jobs.python ? 'python' : 'cpython') : program
       const entry = jobs[jobKey]
       const descriptorRef = overrides.descriptorRef ?? (typeof entry === 'string' ? entry : entry?.descriptor) ?? null
@@ -1671,11 +1721,19 @@ function buildSandbox(target, {
         return pool.warm(await specFor(program, overrides), { signal: overrides.signal ?? null })
       },
       async warmDefaults({ programs = DEFAULT_TEMPLATE_PROGRAMS, signal = null } = {}) {
-        const specs = []
-        for (const prog of programs) {
-          try { specs.push(await specFor(prog)) } catch {}
+        if (!programs.length) return []
+        const jobs = await jobDescriptors()
+        const results = []
+        for (const program of programs) {
+          try {
+            const spec = await specFor(program, {}, jobs)
+            results.push({ ok: true, program, ...(await pool.warm(spec, { signal })) })
+          } catch (error) {
+            if (signal?.aborted) throw error
+            results.push({ ok: false, program, code: error?.code ?? 'template:error', ...(error?.reason && { reason: error.reason }), message: error?.message ?? String(error) })
+          }
         }
-        return pool.warmMany(specs, { signal })
+        return results
       },
       async forkOrSpawn(programOrSpec, opts = {}) {
         const spec = typeof programOrSpec === 'string' ? await specFor(programOrSpec, opts) : programOrSpec
@@ -1702,6 +1760,7 @@ function buildSandbox(target, {
     git,
     sql,
     inspect,
+    diagnostics,
     verify,
     checkpoint,
     checkpoints,

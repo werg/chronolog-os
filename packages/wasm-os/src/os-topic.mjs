@@ -576,7 +576,12 @@ export default {
       // The commands a terminal runs as foreground/external-effect jobs.
       const names = new Set([...Object.keys(isObject(ctx?.config?.jobs) ? ctx.config.jobs : {}),
         ...Object.entries(state.packages ?? {}).filter(([, p]) => typeof p?.job === 'string').map(([n]) => n)])
-      return [...names].filter(n => jobOf(state, ctx?.config, n) !== null).sort()
+      const jobs = []
+      for (const name of [...names].sort()) {
+        const job = jobOf(state, ctx?.config, name)
+        if (job) jobs.push(q.includeDescriptors === true ? { name, descriptor: job.descriptor } : name)
+      }
+      return jobs
     }
     if (q?.query === 'jobCapabilities') {
       const names = new Set([...Object.keys(isObject(ctx?.config?.jobs) ? ctx.config.jobs : {}),

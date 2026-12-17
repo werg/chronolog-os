@@ -393,6 +393,20 @@ environment introspection (`inspect()`), direct VFS primitives with optimistic v
 collaborative multi-peer Python notebook kernels (`kernel()`), and JSON-Schema tool definitions
 (`agentTools()`) ready for MCP or LLM tool-calling loops.
 
+Call `sb.diagnostics()` or expose the `sandbox_diagnostics` tool for headless agents.
+It reads local memory even if the drive is unavailable. It returns `syncError`,
+`contentPublishError`, `lastPrefetchError` and the last 32 sandbox warnings in
+`recentErrors`. A null session field can also mean the installed runtime lacks
+that signal. Prefetch errors describe the last failure and can outlive a successful
+demand read. The sandbox and its forks share warning history until reopened.
+Treat messages as private and expose the tool only to trusted callers.
+
+Required reads reject on failure. Handle those exceptions directly. Check
+`exec()` results for `ok` and optional `warnings` about command discovery or
+output storage. A failed log save does not undo a command. Inspect each result
+from `templates().warmDefaults()`. Pass `onError(error, operation)` to
+`kernel().coprocess()` to receive background failures as they occur.
+
 ```js
 import { createSandbox, openSandbox } from '@chronolog/wasm-os'
 

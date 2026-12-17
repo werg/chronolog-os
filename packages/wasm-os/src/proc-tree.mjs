@@ -5,6 +5,7 @@
 //! reactive driver (`createProcTreeDriver`) that only steps suspended processes when an inbox
 //! delivery or deterministic deadline (`nextDeadlineMs`) wakes them.
 
+import { refusalReason } from './operation.mjs'
 import { processTreeTopic } from './jobs.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -179,7 +180,7 @@ class ProcRefused extends Error {}
 
 function submissionError(refused, reason) {
   const ErrorType = refused ? ProcRefused : Error
-  return new ErrorType(`PROC_TREE_REFUSED:${reason ?? 'refused'}`)
+  return Object.assign(new ErrorType(`PROC_TREE_REFUSED:${reason ?? 'refused'}`), { reason })
 }
 
 async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = null, input, attest = true, operationId }) {
@@ -189,7 +190,7 @@ async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = n
   ]
   if (typeof app.sync !== 'function') {
     const preview = await app.submit({ updates, ...(operationId ? { operationId } : {}) })
-    if (!preview.accepted) throw submissionError(preview.accepted === false, preview.outcomes?.[0]?.reason)
+    if (!preview.accepted) throw submissionError(preview.accepted === false, refusalReason(preview))
     return { outcome: 'accepted', preview }
   }
   const op = await app.submit({ domain, attest, updates, ...(operationId ? { operationId } : {}) })
@@ -197,11 +198,11 @@ async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = n
     // A deferred intent folds here once the service has it back; that fold, not finality, answers.
     await app.sync()
     const done = await op.materialized()
-    if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', done.rejectionCode)
+    if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', refusalReason(done))
     return done
   }
   const done = await op.materialized()
-  if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', done.rejectionCode)
+  if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', refusalReason(done))
   await app.sync()
   return done
 }

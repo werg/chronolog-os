@@ -254,3 +254,30 @@ export async function compareSuccessors(steps, initial, observe) {
   }
   return { checks }
 }
+
+/** Find the refusal that caused an atomic rollback, even when it came after the first update. */
+export function refusalReason(result) {
+  const code = result?.rejectionCode
+  const placeholder = value => value === 'ATOMIC_FACT_ROLLED_BACK' || value === 'ATOMIC_FACT_SKIPPED_AFTER_FAILURE'
+  if (code && !placeholder(code)) return code
+  let fallback = code
+  if (Array.isArray(result?.outcomes)) {
+    for (const item of result.outcomes) {
+      if (item?.outcome === 'accepted') continue
+      const reason = item?.reason ?? item?.rejectionCode
+      if (reason && !placeholder(reason)) return reason
+      fallback ??= reason
+    }
+  }
+  return fallback
+}
+
+/** Only a missing binding means absence. An unreadable topic has unknown state. */
+export async function queryOptionalTopic(app, topic, input) {
+  try {
+    return await app.query(topic, input)
+  } catch (error) {
+    if (error?.message === 'UNKNOWN_TOPIC:' + topic) return null
+    throw error
+  }
+}
