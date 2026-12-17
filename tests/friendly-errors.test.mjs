@@ -7,8 +7,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
-  CPU_LIMIT_STATUS, ERROR_MESSAGES, explainFailure, explainLimit, explainMissingCommand, explainMissingModule,
-  failureCodes, hasOwnMessage, TIME_LIMIT, wheelhouseNames,
+  COMMON_COMMAND_HINTS, CPU_LIMIT_STATUS, ERROR_MESSAGES, explainFailure, explainLimit, explainMissingCommand,
+  explainMissingModule, failureCodes, hasOwnMessage, MISSING_COMMAND_FALLBACK, TIME_LIMIT, wheelhouseNames,
 } from '../packages/wasm-os/src/friendly-errors.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -174,9 +174,38 @@ test('command not found: a close installed command, a wheel or a registry packag
   const guest = explainMissingCommand('sh: duckdb: command not found', { commands, installable: { duckdb: 'pkg install duckdb' }, canInstall: false })
   assert.equal(guest.suggestions[0].run, undefined)
   assert.match(guest.suggestions[0].text, /Ask the owner or an admin to install it\./u)
-  // Nearest rejected: an unknown name gets no suggestion at all, and other lines are not this.
-  assert.deepEqual(explainMissingCommand('sh: frobnicate: command not found', { commands, wheels }).suggestions, [])
+  // Nearest rejected: an unknown name gets no suggestion at all, only the clean fallback hint, and other lines are not this.
+  const unknown = explainMissingCommand('sh: frobnicate: command not found', { commands, wheels })
+  assert.deepEqual(unknown.suggestions, [])
+  assert.equal(unknown.fallback, MISSING_COMMAND_FALLBACK)
   assert.equal(explainMissingCommand('sh: cat: x: No such file or directory', { commands }), null)
+
+  // Semantic UNIX-to-sandbox hints are filtered against installed commands.
+  assert.ok(Object.hasOwn(COMMON_COMMAND_HINTS, 'vim'))
+  const vimWithNano = explainMissingCommand('sh: vim: command not found', { commands: ['ls', 'nano'] })
+  assert.equal(vimWithNano.suggestions[0].kind, 'hint')
+  assert.equal(vimWithNano.suggestions[0].run, 'nano')
+  assert.match(vimWithNano.suggestions[0].text, /nano.*File Explorer/u)
+  const vimWithoutNano = explainMissingCommand('sh: vim: command not found', { commands: ['ls'] })
+  assert.equal(vimWithoutNano.suggestions[0].run, undefined)
+  assert.doesNotMatch(vimWithoutNano.suggestions[0].text, /\bnano\b/u)
+  assert.match(vimWithoutNano.suggestions[0].text, /File Explorer/u)
+
+  const aptHint = explainMissingCommand('sh: apt: command not found', { commands: ['npm', 'pip', 'cargo'] })
+  assert.match(aptHint.suggestions[0].text, /npm install.*pip install.*cargo add/u)
+  const aptMinimal = explainMissingCommand('sh: brew: command not found', { commands: ['ls'] })
+  assert.doesNotMatch(aptMinimal.suggestions[0].text, /npm install|pip install|cargo add/u)
+  assert.match(aptMinimal.suggestions[0].text, /ls \/pkg/u)
+
+  assert.match(explainMissingCommand('sh: htop: command not found', { commands }).suggestions[0].text, /Process Manager/u)
+  assert.match(explainMissingCommand('sh: sudo: command not found', { commands }).suggestions[0].text, /without sudo/u)
+  assert.match(explainMissingCommand('sh: man: command not found', { commands: ['help'] }).suggestions[0].text, /--help.*help/u)
+  assert.equal(explainMissingCommand('sh: ll: command not found', { commands: ['ls', 'ln'] }).suggestions[0].run, 'ls -la')
+
+  // Authority & session codes translate cleanly even inside multi-word errors.
+  assert.equal(explainFailure('AUTHORITY_UNAUTHORIZED: defining a role needs govern').kind, 'denied')
+  assert.equal(explainFailure('GUEST_RATE_LIMITED: slow down').kind, 'unavailable')
+  assert.equal(explainFailure('LOG_OWNER_UNREACHABLE: timed out').kind, 'network')
 })
 
 test('a missing Python module suggests pip only for a wheel the image has', () => {

@@ -298,3 +298,35 @@ fn package_changes_need_a_root_run() {
     assert_eq!(status, 1);
     assert_eq!(err, "chronolog pkg: chronolog_proc:topic_write_failed:-1\n");
 }
+
+#[test]
+fn ll_la_and_help_builtins_work() {
+    let dir = std::env::temp_dir().join(format!("chronolog-shell-ll-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".hidden"), "h\n").unwrap();
+    std::fs::write(dir.join("visible.txt"), "hello\n").unwrap();
+    let dir_s = dir.to_string_lossy();
+
+    let (status, out, err) = run_with(&[], &format!("ll {dir_s}"));
+    assert_eq!((status, err.as_str()), (0, ""));
+    assert!(out.contains(".hidden"), "ll should include dotfiles: {out}");
+    assert!(out.contains("visible.txt"), "ll should include visible files: {out}");
+
+    let (status, out, err) = run_with(&[], &format!("la {dir_s}"));
+    assert_eq!((status, err.as_str()), (0, ""));
+    assert!(out.contains(".hidden") && out.contains("visible.txt"), "la output: {out}");
+
+    let (status, out, err) = run_with(&[("CHRONOLOG_PACKAGES", r#"{"python3":"cas:sha256-00"}"#)], "help");
+    assert_eq!((status, err.as_str()), (0, ""));
+    assert!(out.contains("Chronolog OS shell"), "help header: {out}");
+    assert!(out.contains("python3"), "help lists installed packages: {out}");
+
+    for name in ["ll", "la", "help"] {
+        let (status, out, _) = run_with(&[], &format!("which {name}"));
+        let expected = format!("builtin:{name}\n");
+        assert_eq!((status, out.as_str()), (0, expected.as_str()));
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
