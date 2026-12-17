@@ -8,7 +8,7 @@
 // refused, never silently reordered. A fork is the process tree's O(1) fork of
 // that state; a rewind forks the retained state a document names.
 
-import { PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
+import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 import {
   deterministicForkSeed,
   isCleanTemplateProcess,
@@ -933,4 +933,52 @@ export function createKernelCoprocessor({
     get stepsTaken() { return stepsTaken },
     get activeLease() { return remoteLease },
   }
+}
+
+/**
+ * Pre-boot the shared CPython notebook kernel template (`tpl-python-kernel-<hash>`) from an
+ * owner/admin session so the very first visitor who runs a Notebook cell gets an instant O(1)
+ * CoW fork instead of a cold CPython boot.
+ * Idempotent: returns `{ pid, reused: true }` immediately when a clean `ready` template exists.
+ */
+export async function ensureWarmNotebookKernel(app, {
+  domain = 'os',
+  wmTopic = 'wm',
+  osTopic = 'os/desktop',
+  descriptorRef = null,
+} = {}) {
+  let resolved = typeof descriptorRef === 'string' ? descriptorRef : null
+  if (resolved === null && wmTopic) {
+    const wm = await app.query(wmTopic, null).catch(() => null)
+    resolved = wm?.apps?.['python-kernel']?.descriptorRef ?? null
+  }
+  if (typeof resolved !== 'string') {
+    const pyJob = app.session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)?.config?.jobs?.python3
+    resolved = typeof pyJob === 'string' ? pyJob : pyJob?.descriptor ?? null
+  }
+  if (typeof resolved !== 'string' || !resolved.startsWith('cas:sha256-')) {
+    return { pid: null, skipped: 'no_kernel_program' }
+  }
+  const tplPid = `tpl-python-kernel-${resolved.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)}`
+  const topic = processTreeTopic(tplPid)
+  const isClean = proc => isCleanKernelTemplate(proc, resolved) && proc.lastInput == null && !proc.inbox?.length
+  const existing = await app.query(topic, { query: 'get', arguments: { pid: tplPid } }).catch(() => null)
+  if (isClean(existing)) return { pid: tplPid, step: existing.step ?? null, reused: true }
+  if (existing && existing.status !== 'exited' && existing.status !== 'killed') {
+    return { pid: tplPid, step: existing.step ?? null, reused: false, skipped: 'dirty' }
+  }
+  const tplPerms = { compute: 'writers', deliver: 'admins', signal: 'admins', fork: 'writers' }
+  const apply = async updates => {
+    const op = await app.submit({ domain, operationId: `kernel.prewarm.${globalThis.crypto.randomUUID()}`, attest: true, updates })
+    const done = await op.materialized()
+    if (done.outcome !== 'accepted') throw new Error(String(done.rejectionCode ?? 'prewarm refused'))
+    await app.caughtUp?.()
+    return app.query(topic, { query: 'get', arguments: { pid: tplPid } }).catch(() => null)
+  }
+  let proc = await apply(kernelUpdates.spawn({ topic, pid: tplPid, descriptorRef: resolved, permissions: tplPerms }))
+  for (let q = 1; !isClean(proc) && q < KERNEL_LIMITS.startQuanta; q++) {
+    if (!proc || proc.status === 'exited' || proc.status === 'killed' || proc.status === 'waiting') break
+    proc = await apply(kernelUpdates.step({ topic, pid: tplPid }))
+  }
+  return { pid: tplPid, step: proc?.step ?? null, reused: false, ready: isClean(proc) }
 }

@@ -9,7 +9,7 @@ import binaryen from 'binaryen'
 import { createLogIdentity, LogApplicationSession } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { execOnOs, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
-import { jobDescriptors, osImageDigest, upgradeOs } from '../packages/wasm-os/src/os.mjs'
+import { bindJobTree, jobDescriptors, osImageDigest, upgradeOs } from '../packages/wasm-os/src/os.mjs'
 import { buildJobProgram } from '../scripts/build-job-programs.mjs'
 import { openJobOs, plain } from './job-helpers.mjs'
 import { openGuestWrites } from './helpers.mjs'
@@ -172,4 +172,30 @@ test('template reuse requires the original protected boot and launch profile', {
   }))})).materialized()
   assert.equal(made.outcome, 'accepted', made.rejectionCode)
   assert.deepEqual((await start('user-site')).children, [], 'custom user sites must never seed a template')
+})
+
+test('foreground exec routes to the root binding and rejects a different signed destination', { timeout: 120_000 }, async t => {
+  const { deliverToProc } = await import('../packages/wasm-os/src/proc-tree.mjs')
+  const { processTreeTopic, PROCESS_TREE_PREFIX } = await import('../packages/wasm-os/src/jobs.mjs')
+  const g = await openJobOs(t, async cas => ({ echo: await putJobProgram(cas, await echo('a:')) }),
+    { os: { packages: {}, procs: PROCESS_TREE_PREFIX } })
+  for (const rootPid of ['one', 'two']) await bindJobTree(g.app, { name: 'dev', rootPid })
+  await assert.rejects(bindJobTree(g.app, { name: 'dev', rootPid: 'one' }), /OS_TREE_ALREADY_BOUND/)
+  const launch = (pid, procs = PROCESS_TREE_PREFIX) => g.exec(['echo'], pid, { procs })
+  await assert.rejects(launch('one', processTreeTopic('two')), /os:exec_unapplied/, 'exec must not redirect a spawn')
+  await launch('one')
+  const other = await launch('two')
+  await deliverToProc(g.app, { topic: processTreeTopic('one'), pid: 'one', kind: 'stdin', data: 'hi\n', step: true })
+  const get = pid => g.app.query(processTreeTopic(pid), { query: 'get', arguments: { pid } })
+  assert.match((await get('one')).stdout, /a:hi/)
+  assert.deepEqual(await get('two'), other)
+  const jobs = { echo: await putJobProgram(g.app.cas, await echo('b:')) }
+  const bindings = () => g.app.session.authority.latest().registers.bindings
+  const before = bindings().get(processTreeTopic('one')).programHash
+  await upgradeOs(g.app, { name: 'dev', packages: {}, jobs })
+  assert.equal(bindings().get(processTreeTopic('one')).programHash, before)
+  await bindJobTree(g.app, { name: 'dev', rootPid: 'three' })
+  await launch('three')
+  await deliverToProc(g.app, { topic: processTreeTopic('three'), pid: 'three', kind: 'stdin', data: 'hi\n', step: true })
+  assert.match((await get('three')).stdout, /b:hi/)
 })

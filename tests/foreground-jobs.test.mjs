@@ -249,15 +249,17 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
   const pid = 'edit'
   const start = await g.exec(['nano', 'note.txt'], pid, { protectFile: '/note.txt' })
   const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
-  const answer = (data, expect, initial = false) => update('procs', 'interact', {
-    pid, data, expect, ...(initial ? { expectedProcess: { incarnation: start.incarnation, stateRoot: start.stateRoot },
-      inputAfter: start.lastInput ?? null } : {}),
-  })
-  const steps = (prompt, path) => [
-    answer('hello', { status: 'stdin' }, true),
-    answer('\x18', { status: 'stdin', lines: [prompt, 'Y Yes', 'N No'] }),
-    answer('y', { status: 'stdin', tail: 'Write to File: note.txt' }),
-    answer('\r', { status: 'exited', write: path }),
+  const steps = (prompt, path, tail = 'Write to File: note.txt') => [
+    update('procs', 'interact', {
+      pid, expectedProcess: { incarnation: start.incarnation, stateRoot: start.stateRoot },
+      inputAfter: start.lastInput ?? null,
+      steps: [
+        { data: 'hello', expect: { status: 'stdin' } },
+        { data: '\x18', expect: { status: 'stdin', lines: [prompt, 'Y Yes', 'N No'] } },
+        { data: 'y', expect: { status: 'stdin', tail } },
+        { data: '\r', expect: { status: 'exited', write: path } },
+      ],
+    }),
     update('vfs', 'applyFrom', { topic: 'procs' }),
   ]
   const save = 'Save modified buffer?'
@@ -265,10 +267,22 @@ test('one guarded conversation saves and exits atomically, mismatched prompts an
   const preview = await g.app.simulate(spec)
   assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
   for (const [i, updates] of [steps('Other prompt', '/note.txt'), steps(save, '/wrong.txt'),
-    steps(save, '/note.txt').map((u, j) => j === 2 ? answer('y', { status: 'stdin', tail: 'Write to File: note' }) : u)].entries()) {
+    steps(save, '/note.txt', 'Write to File: note')].entries()) {
     const bad = await g.app.simulate({ ...spec, updates, operationId: 'bad.' + i })
     assert.ok(bad.outcomes.some(o => o.reason === 'proc:prompt_changed'), 'unexpected transition must be refused ' + i)
   }
+  const noDrive = await g.app.simulate({ ...spec, operationId: 'missing.drive', updates: spec.updates.slice(0, 1) })
+  assert.equal(noDrive.outcomes[0].reason, 'proc:write_unapplied', 'the file write must be applied in the same fact')
+  const long = steps(save, '/note.txt')
+  const sequence = long[0].input.arguments.steps
+  sequence.unshift(...Array(13).fill(sequence[0]))
+  const oversized = await g.app.simulate({ ...spec, operationId: 'too.long', updates: long })
+  assert.equal(oversized.outcomes[0].reason, 'proc:prompt_changed', 'a conversation must not exceed sixteen deliveries')
+  const moved = steps(save, '/note.txt')
+  moved[0].input.arguments.inputAfter = 'different'
+  const staleInput = await g.app.simulate({ ...spec, operationId: 'moved', updates: moved })
+  assert.equal(staleInput.outcomes[0].reason, 'proc:state_moved', 'check the predecessor before delivering any input')
+  assert.equal((await g.proc(pid)).stateRoot, start.stateRoot)
   await g.writeFile('/unrelated', 'still here')
   const result = await (await g.app.submit(spec)).materialized()
   assert.equal(result.outcome, 'accepted', result.rejectionCode)

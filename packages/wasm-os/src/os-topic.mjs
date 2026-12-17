@@ -357,7 +357,10 @@ function execCommand(state, input, tx, ctx) {
   if (job === null) return { ok: false, code: 'os:not_a_terminal_program' }
   const argv = [...job.argv, ...command.argv.slice(1)]
   if (argv.length > 256) return { ok: false, code: 'os:invalid_command' }
-  const procs = typeof ctx.config?.procs === 'string' ? ctx.config.procs : 'procs'
+  // Only the OS binding decides how to address jobs. Never trust a caller's
+  // applyFrom destination, even when it also runs the process component.
+  const route = ctx.config?.procs ?? 'procs'
+  const procs = route === 'proc-tree/' ? route + input.pid : route
   // The spawn applies in this fact or not at all, so no exec result names a missing process.
   const self = tx.updates?.[tx.updateIndex]?.topic
   if (!tx.updates?.slice(tx.updateIndex + 1).some(u => u?.topic === procs && u.input?.command === 'applyFrom' &&

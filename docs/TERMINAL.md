@@ -108,7 +108,8 @@ the operation before retrying. A local exit does not establish publication
 or independent observation. Scripts using `tendril exec -it` wait for the job.
 
 The process topic supports this for other clients through `protectFile` at
-launch and ordered `interact` updates in one signed operation. Each delivery
+launch and one `interact` update containing `pid`, `expectedProcess`, `inputAfter`
+and an ordered `steps` array of 1–16 `{data, expect}` pairs. Each delivery
 runs the guest under normal metering. The reducer checks the starting process,
 fresh output fields, requested wait or exit state and declared write. A write
 requires the matching drive's `applyFrom` immediately afterward. A different
@@ -136,17 +137,58 @@ tendril bench demo --peers 20 --workers 4 --scenario ls --runs 4 --budget deskto
 tendril bench demo --peers 20 --workers 4 --scenario cli-nano --runs 3 --budget desktop-budget.json --out save.json
 ```
 
+For `cli-nano`, `handoffMs` measures when the client has a durable recovery
+record and can return control to the shell. `cliExitMs` measures the verified
+local process exit. Neither proves another device has seen the file. Add
+`"handoffMs":100` to a CLI Nano budget to catch a blocked prompt. The benchmark
+still requires the exact file bytes and a successful exit on every reader.
+
 The budget checks the nineteenth reader on each operation. Inspect `lastMs` for the twentieth. These clocks start at submission (Enter on the save filename for CLI Nano). `promptMs` measures local Ctrl+X feedback separately. Inspect `readerTrace` for first socket activity, pulls and first observed change. Socket activity can include unrelated changes. Add `readerTraffic.socketBytes` to `responseBytes` when comparing inbound payload volume. The counters exclude transport framing and include background work.
 
-### Process-tree concurrency proposal
+### Process trees and live groups
 
-The desktop currently binds one `procs` reducer containing a map keyed by PID. The kernel can overlap eligible facts on distinct topics. Splitting the map alone would leave derivation execution and multi-topic saves ordered.
+For an OS configured with `procs: PROCESS_TREE_PREFIX`, the binding authority
+allocates one topic per root. Choose a unique root PID before the first
+attempt. Use the same PID and operation ID on retries.
 
-A useful boundary is a root process and its descendants. Assign the topic once at root creation from the stable root operation ID. Keep the topic in the terminal binding so reopening, attaching, resizing and sending input use the same address. Keep child creation, wait, signal order, process incarnations and pipes inside that tree. Use a shared directory only for lookup and lifecycle changes. A keystroke must not update a global directory.
+```js
+import { bindJobTree } from '@chronolog/wasm-os'
+import { PROCESS_TREE_PREFIX, execOnOs } from '@chronolog/wasm-os/jobs'
 
-Keep the topics in the same OS domain. Cross-tree messages and writes into the VFS need ordered, atomic updates. The VFS must verify the source binding, operation ID and staged output before applying effects. A caller-selected topic name alone conveys no authority. The executable step can run ahead only when its input snapshot, read dependencies, evidence and effects are isolated. Validate the PID incarnation, input predecessor, process root, permissions, directory lookups and file versions at commitment. Discard invalid work and run against the current prefix. Preserve explicit prompt and file conflicts.
+// The OS is already bound in the os domain with procs: PROCESS_TREE_PREFIX.
+const { topic } = await bindJobTree(app, { name, rootPid })
+await execOnOs(app, { name, argv, pid: rootPid, tty: { cols: 80, rows: 24 }, procs: PROCESS_TREE_PREFIX, operationId })
+const proc = await app.query(topic, { query: 'get', arguments: { pid: rootPid } })
+```
 
-Before switching bindings, compare concurrent terminals against ordered replay on independent files, conflicting saves, parent exit, cross-tree signals, shared pipes, cancellation, crash recovery and late delivery. Compare state and RAM roots, outputs, reads, writes, fuel and receipts. Measure both reader latency and discarded work.
+Provision once. An occupied binding is refused. After an interrupted launch,
+check the existing binding and operation receipt before retrying execution.
+The OS verifies that the same fact applies its spawn to `proc-tree/<rootPid>`.
+Keep the returned topic for every descendant, including after a fork.
+The address of a child is the pair of its tree topic and PID. A tree retains
+its job descriptors across OS upgrades. New roots get the upgraded descriptors.
+Changes to the shared drive still require ordered updates in the same domain.
+
+The desktop can attach to a bound tree. In `tendril ps`, a process in a
+window on such a tree has the name `ROOT/PID`. Pass that name to
+`tendril logs` or `tendril inspect`. The current guest desktop still launches
+in the shared `procs` binding. Creating a binding requires authority. A general
+guest launch needs a declared family of bindings with the reducer, descriptor
+grants, domain and limits fixed by the owner. Guest writers must never be
+able to supply that configuration themselves.
+
+Live groups route disposable messages. A notebook kernel and process views
+use the process root for routing and the individual PID for filtering.
+Window presence and pointers follow windows. A fixed-tick simulation has no
+POSIX process. Its group uses the window creation order and ID, so a seat
+change does not split a match and reopening a window cannot join a stale match.
+
+Chronolog selects the content encryption group by domain. A private team
+needs a restricted domain containing its process trees, drive and sensitive
+metadata. Keep private checkpoints, output and receipts within the same
+boundary. A shared-domain window or an ordinary signal can reveal information
+even if the process state is encrypted. Disable private previews or encrypt
+them separately for the intended group. Cross-domain updates are not atomic.
 
 ## Move files and diagnose jobs
 

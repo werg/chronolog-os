@@ -18,7 +18,7 @@ import { inflateRawSync } from 'node:zlib'
 import { casRef, decodePackageNode, putBlobDag, putWasiImage, readWasiImage } from '@chronolog/peer-session/kernel'
 import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.mjs'
 import { clangImagePackages } from './clang-image.mjs'
-import { imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
+import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 import { STARTER_PACKAGES } from './starter-packages.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
 import {
@@ -96,7 +96,21 @@ export {
   WARM_SNAPSHOT_CATALOG_FORMAT,
 } from './wizer-snapshot.mjs'
 export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.mjs'
-export { execOnOs, foregroundArgv, imageJobs, JOBS_FORMAT, putJobProgram } from './jobs.mjs'
+export {
+  execOnOs,
+  foregroundArgv,
+  formatProcessAddress,
+  imageJobs,
+  isProcessTreeTopic,
+  JOBS_FORMAT,
+  parseProcessAddress,
+  PROCESS_TREE_PREFIX,
+  processGroupRoot,
+  processTopicForPid,
+  processTreeRoot,
+  processTreeTopic,
+  putJobProgram,
+} from './jobs.mjs'
 export {
   classifyEffectCommand,
   describeJobEffects,
@@ -188,8 +202,8 @@ async function defaultCodingPackages(cas) {
   return out
 }
 
-export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
-  return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'eh' : 'base'}:${dir}`, async () => {
+export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR, includeCodingTools = dir === PREINSTALLED_DIR } = {}) {
+  return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'eh' : 'base'}:${includeCodingTools ? 'coding' : 'plain'}:${dir}`, async () => {
     const indexPath = resolve(dir, 'preinstalled.json')
     if (!existsSync(indexPath)) throw new Error('PREINSTALLED_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or createOs({ image })')
     const readFile = async path => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
@@ -206,7 +220,7 @@ export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR }
         })()
       : Promise.resolve({})
     const [codingPkgs, clangPkgs, pythonPkgs, commands] = await Promise.all([
-      defaultCodingPackages(cas),
+      includeCodingTools ? defaultCodingPackages(cas) : Promise.resolve({}),
       clang ? clangImagePackages(cas, { index: clang, readFile }) : Promise.resolve({}),
       pythonPromise,
       imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions, readFile }),
@@ -531,7 +545,7 @@ export async function upgradeOs(app, {
   }
   // The process tree may run every job build, old and new.
   const procs = config.procs ?? 'procs'
-  const tree = bindings()?.get(procs)
+  const tree = procs === PROCESS_TREE_PREFIX ? null : bindings()?.get(procs)
   if (tree) {
     const granted = Array.isArray(tree.config?.derive?.descriptors) ? tree.config.derive.descriptors : []
     const missing = jobDescriptors(config).filter(ref => !granted.includes(ref))
@@ -543,6 +557,21 @@ export async function upgradeOs(app, {
   }
   if (upgraded) await app.sync()
   return { upgraded, topic, image }
+}
+
+/**
+ * Provision a new job root from the OS's current descriptor set. A running
+ * tree retains its own binding across OS upgrades. Never rebind an occupied
+ * address on a retry or grant new descriptors to an unrelated program.
+ */
+export async function bindJobTree(app, { name, rootPid, domain = 'os' }) {
+  const { bindProcTree } = await import('./proc-tree.mjs')
+  const topic = processTreeTopic(rootPid)
+  const bindings = app.session.authority.latest().registers.bindings
+  const os = bindings.get(osTopic(name))
+  if (os?.domain !== domain || os.config?.procs !== PROCESS_TREE_PREFIX) throw new Error('OS_TREE_ROUTE_REQUIRED')
+  if (bindings.has(topic)) throw new Error('OS_TREE_ALREADY_BOUND')
+  return bindProcTree(app, { domain, rootPid, descriptors: jobDescriptors(os.config) })
 }
 
 /** The descriptors a process tree must list to run an OS's jobs (its binding config's `jobs`). */

@@ -5,6 +5,7 @@
 //! reactive driver (`createProcTreeDriver`) that only steps suspended processes when an inbox
 //! delivery or deterministic deadline (`nextDeadlineMs`) wakes them.
 
+import { processTreeTopic } from './jobs.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { optionalArtifactPath, requireOptionalArtifact } from './optional-artifacts.mjs'
@@ -101,7 +102,8 @@ export async function putProcTreeProgram(cas) {
 const DEFAULT_PROC_MEMORY_BYTES = 16 * 1024 * 1024
 
 export async function bindProcTree(app, {
-  topic = 'procs',
+  rootPid,
+  topic = rootPid === undefined ? 'procs' : processTreeTopic(rootPid),
   domain = 'os',
   wasmBytes = null,
   compiledProgram = null,
@@ -117,6 +119,7 @@ export async function bindProcTree(app, {
   // Descriptors already stored, such as an OS's job builds (`jobDescriptors(osConfig)`).
   descriptors: extraDescriptors = [],
 } = {}) {
+  if (rootPid !== undefined && topic !== processTreeTopic(rootPid)) throw new TypeError('proc:wrong_tree')
   const specs = Array.isArray(programs) && programs.length > 0
     ? programs
     : wasmBytes === null && compiledProgram === null && extraDescriptors.length > 0

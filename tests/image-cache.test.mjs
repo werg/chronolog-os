@@ -90,6 +90,23 @@ test('local CAS image pack round-trips multi-node DAGs and rejects tampering, ba
     osTopicPath: 'packages/wasm-os/src/os-topic.mjs', accountsPath: 'packages/wasm-os/src/accounts.mjs',
   })
   assert.notEqual(kBase, kEh, 'exceptions profile is part of the cache key')
+
+  // Cache key invalidates when image-builder source files (e.g. os-browser.mjs) change
+  const srcCopy = join(base, 'src-copy')
+  privateImageCacheDir(srcCopy)
+  writeFileSync(join(srcCopy, 'os-topic.mjs'), 'export const a = 1\n')
+  writeFileSync(join(srcCopy, 'accounts.mjs'), 'export const b = 1\n')
+  writeFileSync(join(srcCopy, 'os-browser.mjs'), 'export const c = 1\n')
+  const kSrc1 = computeImageCacheKey({
+    dir: PREINSTALLED_DIR, exceptions: undefined, shellWasmPath: SHELL_WASM_PATH,
+    osTopicPath: join(srcCopy, 'os-topic.mjs'), accountsPath: join(srcCopy, 'accounts.mjs'),
+  })
+  writeFileSync(join(srcCopy, 'os-browser.mjs'), 'export const c = 2\n')
+  const kSrc2 = computeImageCacheKey({
+    dir: PREINSTALLED_DIR, exceptions: undefined, shellWasmPath: SHELL_WASM_PATH,
+    osTopicPath: join(srcCopy, 'os-topic.mjs'), accountsPath: join(srcCopy, 'accounts.mjs'),
+  })
+  assert.notEqual(kSrc1, kSrc2, 'os-browser.mjs changes must invalidate the image cache key')
 })
 
 test('likelyMutatingShellCommand and runOnOs ephemeral smart/never/invalid modes match auto semantics', async t => {

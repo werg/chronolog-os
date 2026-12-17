@@ -8,6 +8,13 @@ import { processWakeup, receiptProjection } from '../verification/tla/observatio
 // Every invariant must catch a specific damaged transition. Each pair of
 // fragments edits exactly one occurrence in an otherwise unchanged model.
 const models = {
+  ProcessTrees: {
+    states: 6,
+    mutations: [
+      ['OwnRoot', "second' = 0", "second' = 1"],
+      ['ParentPresent', "first = 1 /\\ child'", "second = 2 /\\ child'"],
+    ],
+  },
   GuardedInteraction: {
     states: 34,
     mutations: [

@@ -89,6 +89,7 @@ test('codes a visitor meets have an entry of their own', () => {
 
 test('a concurrent edit and a malformed check give different guidance', () => {
   assert.equal(explainFailure('OS_EXEC_REFUSED:proc:state_moved').kind, 'conflict')
+  assert.equal(explainFailure('proc:wrong_tree').kind, 'conflict')
   for (const code of ['proc:invalid_process_expectation', 'vfs:invalid_read_set']) {
     assert.equal(explainFailure(code).kind, 'internal')
     assert.ok(hasOwnMessage(code))
