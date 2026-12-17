@@ -37,11 +37,11 @@ On the shared Desktop you can:
 
 ## Try a Desktop
 
-Open the live **[Chronolog OS Demo](https://chronolog-os-tnak.tendriller.site/)** (no account needed). To create your own Desktop page from a registered Tendriller workspace, follow the [Desktop setup guide](https://github.com/werg/tendriller/blob/main/docs/WASM_OS_INTEGRATION.md).
+Open the live **[Chronolog OS Demo](https://chronolog-os.tendriller.site/)** (no account needed). To create your own Desktop page from a registered Tendriller workspace, follow the [Desktop setup guide](https://github.com/werg/tendriller/blob/main/docs/WASM_OS_INTEGRATION.md).
 
-1. Open **[the replay walkthrough](https://chronolog-os-tnak.tendriller.site/?demo=replay#fifteen=9.13.11)** (or append `?demo=replay#fifteen=9.13.11` to any Desktop root URL). Look at the end of the URL. **`9.13.11` is the game so far.** Your browser runs the three moves against the bundled starting board.
+1. Open **[the replay walkthrough](https://chronolog-os.tendriller.site/?demo=replay#fifteen=9.13.11)** (or append `?demo=replay#fifteen=9.13.11` to any Desktop root URL). Look at the end of the URL. **`9.13.11` is the game so far.** Your browser runs the three moves against the bundled starting board.
 2. If the timeline is hidden, open **History**. Select **Slide 9 left**, then **Fork** in the window's title bar. Try a different move. Choose **Latest** in the original window to compare the two boards.
-3. Return to the **[Desktop root](https://chronolog-os-tnak.tendriller.site/)**. Sign in and invite another member through the page’s sharing controls. Open a shared app together, or start **Freedoom**, take a seat and choose **Invite friends** to play co-op in real time. The **Private Sandbox** gives you a place to experiment without changing the room.
+3. Return to the **[Desktop root](https://chronolog-os.tendriller.site/)**. Sign in and invite another member through the page’s sharing controls. Open a shared app together, or start **Freedoom**, take a seat and choose **Invite friends** to play co-op in real time. The **Private Sandbox** gives you a place to experiment without changing the room.
 
 The puzzle gives you a small, inspectable example of a larger question. **What information would another computer need to continue from here?**
 
