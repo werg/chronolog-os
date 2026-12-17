@@ -3,7 +3,7 @@
 //! Use this entry point from browser pages, Web Workers, or Cloudflare Workers where
 //! `chronolog-shell.wasm` and `os-topic.mjs` source text are loaded via `fetch()` or bundled assets.
 
-import { refusalReason } from './operation.mjs'
+import { observeOperation, submitOperation, operationError, refusalReason } from './operation.mjs'
 import { DEFAULT_PROGRAM_BUILTINS, notaryPolicy } from '@chronolog/peer-session'
 import { submitAuthorTime } from './author-time.mjs'
 import { base64ToBytes, bytesToBase64 } from './base64.mjs'
@@ -572,20 +572,20 @@ export function likelyMutatingShellCommand(cmd = null, argv = null) {
 }
 
 /** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists in `drive`. */
-export async function claimOsAccount(app, { name, accountName, domain = 'os', drive = 'vfs' } = {}) {
+export async function claimOsAccount(app, { name, accountName, operationId, domain = 'os', drive = 'vfs' } = {}) {
   const topic = osTopic(name)
-  const op = await app.submit({
-    domain,
+  const op = await submitOperation(app, {
+    domain, operationId,
     updates: [
       { topic, command: 'account', input: { name: accountName } },
       { topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } },
     ],
   })
-  const settled = await op.materialized()
-  await app.caughtUp()
+  const settled = await observeOperation(op)
+  await observeOperation(op, 'caughtUp', () => app.caughtUp())
   if (settled.outcome !== 'accepted') throw new Error(`OS_ACCOUNT_REFUSED:${settled.rejectionCode ?? 'refused'}`)
   markCommittedAccount(app, topic)
-  return app.query(topic, null)
+  return observeOperation(op, 'readback', () => app.query(topic, null))
 }
 
 /**
@@ -612,7 +612,15 @@ export function isOsRunModifying(simState, beforeState = null) {
 
 /** Browser-safe `runOnOs` supporting execution-proven auto-ephemeral reads, `attest: 'deferred'` fast path, and `LogBranch`. */
 export async function runOnOs(app, options = {}) {
-  return withStreams(app, await runCommand(app, options))
+  const operationId = options.operationId ?? 'os.' + globalThis.crypto.randomUUID()
+  let phase = 'prepare'
+  try {
+    const run = await runCommand(app, { ...options, operationId })
+    phase = 'output'
+    return await withStreams(app, run)
+  } catch (error) {
+    throw operationError(error, operationId, phase)
+  }
 }
 
 /**
@@ -680,7 +688,7 @@ async function runCommand(app, {
     ...[drive, ...writes].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
   ]
   if (typeof app.sync !== 'function') {
-    const preview = await app.submit({ operationId: id, updates })
+    const preview = await submitOperation(app, { operationId: id, updates })
     if (!preview.accepted) {
       return { operationId: id, result: null, code: refusalReason(preview) ?? 'os:refused', ephemeral: true, modified: false }
     }
@@ -706,21 +714,29 @@ async function runCommand(app, {
       return { operationId: id, result: last?.result ?? null, ephemeral: true, modified: false }
     }
   }
-  const op = await app.submit({ domain, operationId: id, authorTimeMs: submitAtMs, attest, updates })
+  const op = await submitOperation(app, { domain, operationId: id, authorTimeMs: submitAtMs, attest, updates })
   if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }
   let rejectionCode = 'os:not_settled'
   if (attest === 'deferred') {
     // The local fold can answer while catch-up continues publishing the execution claim.
     // Surface delivery errors if they arrive before the result.
-    const result = op.materialized()
-    const done = await Promise.race([result, app.caughtUp().then(() => result)])
+    const result = observeOperation(op)
+    const done = await Promise.race([result, observeOperation(op, 'caughtUp', () => app.caughtUp()).then(() => result)])
     if (done.outcome !== 'accepted') rejectionCode = refusalReason(done) ?? 'os:refused'
   } else {
-    const done = await op.materialized()
+    const done = await observeOperation(op)
     if (done.outcome !== 'accepted') rejectionCode = refusalReason(done) ?? 'os:refused'
-    await app.caughtUp()
+    await observeOperation(op, 'caughtUp', () => app.caughtUp())
   }
-  const found = await app.query(topic, { query: 'result', operationId: id })
+  // A native attachment submits a local ID. Only the stored receipt uses the binding scope.
+  const found = await observeOperation(op, 'output', async () => {
+    const receiptId = app.scopeOperationId?.(id) ?? id
+    const receipt = await app.query(topic, { query: 'result', operationId: receiptId })
+    if (receipt && (receipt.operationId !== undefined || receiptId !== id) && receipt.operationId !== receiptId) {
+      throw Object.assign(Error('OS_RECEIPT_MISMATCH'), { code: 'OS_RECEIPT_MISMATCH' })
+    }
+    return receipt
+  })
   if (found !== null) {
     if (accountName === null) markCommittedAccount(app, topic)
     return { operationId: id, result: found.result, ephemeral: false, modified: true }

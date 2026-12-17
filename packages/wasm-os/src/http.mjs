@@ -9,6 +9,7 @@
 // back to a host relay only when the origin refuses cross-origin requests, and
 // records the decision and the response in one receipt. The receipt travels in
 // the owner device's signed fact, so every replica replays the same response.
+import { observeOperation, queryOptionalTopic, submitOperation } from './operation.mjs'
 import { canonicalJson } from '@chronolog/peer-session/browser'
 import { casRefPattern, checkHttpRequest, credentialHeaders, httpRequestOrigin, validId } from './http-policy.mjs'
 import { submitAuthorTime } from './author-time.mjs'
@@ -270,10 +271,15 @@ export function createEgressGateway(app, {
   // refusal (say a `late` write) leaves the process waiting, and the next scan delivers the
   // journaled response again; nothing waits for finality.
   const check = async op => {
-    const result = await op.materialized()
-    if (result?.outcome !== 'accepted') throw new Error('HTTP_REFUSED:' + (result?.rejectionCode ?? result?.outcome))
+    const result = await observeOperation(op)
+    if (result?.outcome !== 'accepted') {
+      const reason = result?.rejectionCode ?? result?.outcome
+      throw Object.assign(new Error('HTTP_REFUSED:' + reason), {
+        phase: 'materialized', operationId: op.operationId, outcome: result?.outcome, reason,
+      })
+    }
     // A Node session syncs on request; a browser tab's owner Worker syncs by itself.
-    if (typeof app.sync === 'function') await app.sync()
+    if (typeof app.sync === 'function') await observeOperation(op, 'sync', () => app.sync())
   }
 
   async function settle(key, method, release) {
@@ -322,9 +328,9 @@ export function createEgressGateway(app, {
       updates.push({ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: procTopic } } })
     }
     submission.authorTimeMs = submitAuthorTime(app, procDomain, authorTimeMs)
-    try { await check(await app.submit(submission)) } catch (error) {
+    try { await check(await submitOperation(app, submission)) } catch (error) {
       // A changed continuation (killed, forked away, delivered by another device) cannot take it.
-      if (!/continuation_fenced|terminated|unknown_pid/u.test(error.message)) throw error
+      if (error.outcome !== 'rejected' || !/^proc:(continuation_fenced|terminated|unknown_pid)$/u.test(error.reason)) throw error
     }
     onReceipt?.(receipt, { pid: proc.pid, id: request.id })
   }
@@ -346,33 +352,40 @@ export function createEgressGateway(app, {
       : releaseHttpRequest(app, request, { ...options, approve, program: 'chronolog fetch', signal: controller.signal,
         onDispatch: () => journal.set(key, { phase: 'dispatching' }) }))
     if (!receipt) return
-    const op = await app.submit({ ...submitOptions, ...(domain ? { domain } : {}), operationId: 'http-file:' + (await sha256Hex(encoder.encode(key))).slice(0, 32),
+    const op = await submitOperation(app, { ...submitOptions, ...(domain ? { domain } : {}), operationId: 'http-file:' + (await sha256Hex(encoder.encode(key))).slice(0, 32),
       updates: [{ topic: driveTopic, command: 'writeFile', input: { command: 'writeFile', arguments: {
         path: RESPONSES + '/' + id + '.json', text: JSON.stringify(receipt), expectedVersion: 0, onConflict: 'reject',
       } } }] })
     try { await check(op) } catch (error) {
-      if (!/vfs:/u.test(error.message)) throw error
+      if (error.outcome !== 'rejected' || !/^vfs:version_conflict/u.test(error.reason)) throw error
     }
     onReceipt?.(receipt, { pid: null, id, requestEntry })
+  }
+
+  function report(error, key) {
+    if (controller.signal.aborted) return
+    if (!onError) return console.warn('HTTP gateway failed', key, error)
+    try { onError(error, key) }
+    catch (observerError) { console.warn('HTTP gateway error handler failed', observerError, error) }
   }
 
   function launch(key, run) {
     if (running.has(key)) return
     running.set(key, run().catch(error => {
-      if (!controller.signal.aborted) onError?.(error, key)
+      report(error, key)
     }).finally(() => running.delete(key)))
   }
 
   async function scan() {
     const jobs = []
-    const state = await app.query(procTopic, { query: 'list', arguments: {} }).catch(() => null)
+    const state = await queryOptionalTopic(app, procTopic, { query: 'list', arguments: {} })
     for (const proc of ownedHttpWaits(state?.procs, owner)) {
       const key = 'proc:' + proc.pid + ':' + proc.pendingContinuation.stepId
       jobs.push(key)
       launch(key, () => processJob(proc, state.drive ?? driveTopic))
     }
     if (watchFiles) {
-      const list = path => app.query(driveTopic, { query: 'readdir', arguments: { path } }).catch(() => null)
+      const list = path => queryOptionalTopic(app, driveTopic, { query: 'readdir', arguments: { path } })
       const [requests, responses] = await Promise.all([list(REQUESTS), list(RESPONSES)])
       const answered = new Set((responses ?? []).map(row => row.path.split('/').at(-1)))
       for (const row of requests ?? []) {
@@ -387,11 +400,16 @@ export function createEgressGateway(app, {
     return jobs
   }
 
+  function scheduleScan() {
+    if (scanning) { dirty = true; return }
+    void tick().catch(error => report(error, 'scan'))
+  }
+
   function tick() {
     if (scanning) { dirty = true; return scanning }
     scanning = scan().finally(() => {
       scanning = null
-      if (dirty && unsubscribe) { dirty = false; void tick() }
+      if (dirty && unsubscribe) { dirty = false; scheduleScan() }
     })
     return scanning
   }
@@ -403,9 +421,9 @@ export function createEgressGateway(app, {
     start() {
       if (unsubscribe) return
       unsubscribe = app.onChange(change => {
-        if (!change?.changedTopics || change.changedTopics.some(t => relevant.has(t))) void tick().catch(error => onError?.(error))
+        if (!change?.changedTopics || change.changedTopics.some(t => relevant.has(t))) scheduleScan()
       })
-      void tick().catch(error => onError?.(error))
+      scheduleScan()
     },
     stop() { unsubscribe?.(); unsubscribe = null; controller.abort() },
   }

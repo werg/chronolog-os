@@ -420,6 +420,9 @@ test('a multi-quantum cell yields checkpointed steps that another peer cooperati
 
   // Peer B attaches to the same live shared kernel PID and cooperatively finishes quanta 2 & 3
   const progress = []
+  let checkpointReads = 0
+  const get = tree.transport.get
+  tree.transport.get = pid => { checkpointReads++; return get(pid) }
   const finished = await peerB.continueRun({
     pid: kicked.kernel.pid,
     requestId: kicked.requestId,
@@ -427,6 +430,8 @@ test('a multi-quantum cell yields checkpointed steps that another peer cooperati
     maxQuanta: 4,
     onProgress: p => progress.push(p),
   })
+  tree.transport.get = get
+  assert.equal(checkpointReads, 1, 'one initial read per continuation, with every step still fenced')
   assert.equal(finished.steps, 2)
   assert.equal(progress.length, 2)
   assert.equal(finished.reply.status, 'ok')

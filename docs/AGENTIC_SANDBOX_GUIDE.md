@@ -401,6 +401,20 @@ that signal. Prefetch errors describe the last failure and can outlive a success
 demand read. The sandbox and its forks share warning history until reopened.
 Treat messages as private and expose the tool only to trusted callers.
 
+For an uncertain signed write, keep the original `operationId`. Errors may also
+carry `phase`, `code`, `reason` and `outcome`. Call `await sb.operation(operationId)`
+or use `sandbox_operation` with that ID to inspect the live session, including
+when calling from a fork. This lookup does not inspect speculative branch writes.
+A null result means the session has no record yet. A missing reply or readback
+failure can follow a successful write. Reuse the same ID and intent on retry.
+For direct Chronolog submissions, supply an ID before calling `submit` so it
+survives a lost reply. The tools never automatically replay an uncertain write.
+
+Pass `latency: true` when creating a sandbox to include `latency` in diagnostics.
+Each operation label has `calls`, `failures`, `totalMs` and `maxMs`. Times include
+nested operations, so adding labels together can double count work. Forks
+share counters. The default path does not sample the clock.
+
 Required reads reject on failure. Handle those exceptions directly. Check
 `exec()` results for `ok` and optional `warnings` about command discovery or
 output storage. A failed log save does not undo a command. Inspect each result

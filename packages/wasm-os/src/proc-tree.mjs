@@ -5,7 +5,7 @@
 //! reactive driver (`createProcTreeDriver`) that only steps suspended processes when an inbox
 //! delivery or deterministic deadline (`nextDeadlineMs`) wakes them.
 
-import { refusalReason } from './operation.mjs'
+import { observeOperation, submitOperation, refusalReason } from './operation.mjs'
 import { processTreeTopic } from './jobs.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -178,9 +178,9 @@ export async function bindProcTree(app, {
 
 class ProcRefused extends Error {}
 
-function submissionError(refused, reason) {
+function submissionError(refused, reason, operationId) {
   const ErrorType = refused ? ProcRefused : Error
-  return Object.assign(new ErrorType(`PROC_TREE_REFUSED:${reason ?? 'refused'}`), { reason })
+  return Object.assign(new ErrorType(`PROC_TREE_REFUSED:${reason ?? 'refused'}`), { reason, operationId, phase: 'materialized', ...(refused && { outcome: 'rejected' }) })
 }
 
 async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = null, input, attest = true, operationId }) {
@@ -189,21 +189,21 @@ async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = n
     ...(drive ? [{ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } }] : []),
   ]
   if (typeof app.sync !== 'function') {
-    const preview = await app.submit({ updates, ...(operationId ? { operationId } : {}) })
-    if (!preview.accepted) throw submissionError(preview.accepted === false, refusalReason(preview))
+    const preview = await submitOperation(app, { updates, ...(operationId ? { operationId } : {}) })
+    if (!preview.accepted) throw submissionError(preview.accepted === false, refusalReason(preview), operationId)
     return { outcome: 'accepted', preview }
   }
-  const op = await app.submit({ domain, attest, updates, ...(operationId ? { operationId } : {}) })
+  const op = await submitOperation(app, { domain, attest, updates, ...(operationId ? { operationId } : {}) })
   if (attest === 'deferred') {
     // A deferred intent folds here once the service has it back; that fold, not finality, answers.
-    await app.sync()
-    const done = await op.materialized()
-    if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', refusalReason(done))
+    await observeOperation(op, 'sync', () => app.sync())
+    const done = await observeOperation(op)
+    if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', refusalReason(done), operationId)
     return done
   }
-  const done = await op.materialized()
-  if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', refusalReason(done))
-  await app.sync()
+  const done = await observeOperation(op)
+  if (done.outcome !== 'accepted') throw submissionError(done.outcome === 'rejected', refusalReason(done), operationId)
+  await observeOperation(op, 'sync', () => app.sync())
   return done
 }
 
@@ -228,6 +228,7 @@ export async function spawnProc(app, {
   capabilities,
   permissions = { compute: 'writers', deliver: 'writers', signal: 'owner', fork: 'owner' },
   step = true,
+  operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
 } = {}) {
   await submitProcAction(app, {
@@ -235,6 +236,7 @@ export async function spawnProc(app, {
     domain,
     drive,
     attest,
+    operationId,
     input: {
       command: 'spawn',
       arguments: {
@@ -257,7 +259,7 @@ export async function spawnProc(app, {
       },
     },
   })
-  return app.query(topic, { query: 'get', arguments: { pid } })
+  return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
 }
 
 /** Deliver an inbox event (`message` or `stdin`) to a process in `chronolog/proc-tree`. */
@@ -269,6 +271,7 @@ export async function deliverToProc(app, {
   kind = 'message',
   data,
   step = false,
+  operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
   returnProc = true,
 } = {}) {
@@ -277,11 +280,12 @@ export async function deliverToProc(app, {
     domain,
     drive,
     attest,
+    operationId,
     input: { command: 'deliver', arguments: { pid, kind, data, step } },
   })
   if (!returnProc) return null
   if (res?.preview?.states?.[topic]?.procs?.[pid]) return res.preview.states[topic].procs[pid]
-  return app.query(topic, { query: 'get', arguments: { pid } })
+  return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
 }
 
 /** Resize a process's virtual TTY dimensions (cols, rows) and optionally send SIGWINCH + step. */
@@ -294,6 +298,7 @@ export async function resizeProc(app, {
   rows,
   signal = true,
   step = true,
+  operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
 } = {}) {
   await submitProcAction(app, {
@@ -301,9 +306,10 @@ export async function resizeProc(app, {
     domain,
     drive,
     attest,
+    operationId,
     input: { command: 'resize', arguments: { pid, cols, rows, signal, step } },
   })
-  return app.query(topic, { query: 'get', arguments: { pid } })
+  return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
 }
 
 /** Send a POSIX-style signal (`SIGINT`, `SIGTERM`, `SIGUSR1`, `SIGKILL`, `SIGWINCH`, ...) to a process. */
@@ -314,6 +320,7 @@ export async function signalProc(app, {
   pid,
   signal,
   step = false,
+  operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
 } = {}) {
   await submitProcAction(app, {
@@ -321,9 +328,10 @@ export async function signalProc(app, {
     domain,
     drive,
     attest,
+    operationId,
     input: { command: 'signal', arguments: { pid, signal, step } },
   })
-  return app.query(topic, { query: 'get', arguments: { pid } })
+  return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
 }
 
 /** O(1) CoW-fork a live suspended process inside `chronolog/proc-tree`. */
@@ -333,15 +341,17 @@ export async function forkProc(app, {
   pid,
   childPid,
   capabilities,
+  operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = true,
 } = {}) {
   await submitProcAction(app, {
     topic,
     domain,
     attest,
+    operationId,
     input: { command: 'fork', arguments: { pid, childPid, ...(capabilities ? { capabilities } : {}) } },
   })
-  return app.query(topic, { query: 'get', arguments: { pid: childPid } })
+  return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid: childPid } }))
 }
 
 /** Step one fenced continuation quantum for `pid`. */
@@ -353,7 +363,7 @@ export async function stepProc(app, {
   proc = null,
   quantumFuel = null,
   deadlineMs = null,
-  operationId,
+  operationId = 'proc.' + globalThis.crypto.randomUUID(),
   attest = 'deferred',
 } = {}) {
   const cur = proc ?? await app.query(topic, { query: 'get', arguments: { pid } })
@@ -382,7 +392,7 @@ export async function stepProc(app, {
     },
   })
   if (res?.preview?.states?.[topic]?.procs?.[pid]) return res.preview.states[topic].procs[pid]
-  return app.query(topic, { query: 'get', arguments: { pid } })
+  return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
 }
 
 /**

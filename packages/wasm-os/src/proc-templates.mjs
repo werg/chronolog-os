@@ -8,7 +8,7 @@
 // Every subsequent launch O(1) copy-on-write forks that template in one atomic fact
 // (`fork` + `setPermissions` + `resize` with SIGWINCH) with zero boot fuel.
 
-import { queryOptionalTopic, refusalReason } from './operation.mjs'
+import { observeOperation, submitOperation, queryOptionalTopic, refusalReason } from './operation.mjs'
 import { processTreeTopic, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 
 export const TEMPLATE_PREFIX = 'tpl-'
@@ -440,16 +440,16 @@ export function procTreeTemplateTransport(app, { topic = 'procs', domain = 'os',
     },
     async apply(updates, { check, signal = null } = {}) {
       if (signal?.aborted) throw templateError('aborted', 'Template operation was cancelled.')
-      const op = await app.submit({ domain, attest, updates })
-      const done = await op.materialized()
+      const op = await submitOperation(app, { domain, attest, updates, ...(signal && { signal }) })
+      const done = await observeOperation(op)
       if (done.outcome !== 'accepted') {
         const reason = refusalReason(done)
         throw templateError('refused', String(reason ?? 'Template operation was refused.'), { reason })
       }
-      await app.sync?.()
+      if (app.sync) await observeOperation(op, 'sync', () => app.sync())
       const pids = new Set(updates.filter(u => u.topic === topic).map(u => u.input?.arguments?.childPid ?? u.input?.arguments?.pid).filter(Boolean))
       const procs = {}
-      for (const pid of pids) procs[pid] = await get(pid)
+      for (const pid of pids) procs[pid] = await observeOperation(op, 'readback', () => get(pid))
       check?.(procs)
       return procs
     },
@@ -519,16 +519,16 @@ export async function ensureWarmProcessTemplate(app, {
   const isClean = proc => isCleanTemplateProcess(proc, { descriptorRef: resolved, readyCheck })
   const request = { query: 'get', arguments: { pid: tplPid, ...(includeHistory ? {} : { history: 'refs' }) } }
   const apply = async updates => {
-    const op = await app.submit({
+    const op = await submitOperation(app, {
       domain,
       operationId: `${operationPrefix}.${globalThis.crypto.randomUUID()}`,
       attest: true,
       updates,
     })
-    const done = await op.materialized()
+    const done = await observeOperation(op)
     if (done.outcome !== 'accepted') throw new Error(String(done.rejectionCode ?? 'prewarm refused'))
-    await app.caughtUp?.()
-    return app.query(topic, request)
+    if (app.caughtUp) await observeOperation(op, 'caughtUp', () => app.caughtUp())
+    return observeOperation(op, 'readback', () => app.query(topic, request))
   }
   const existing = await queryOptionalTopic(app, topic, request)
   if (isClean(existing)) {

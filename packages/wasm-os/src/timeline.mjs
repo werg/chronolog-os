@@ -8,7 +8,7 @@
 //! read view the session builds from its checkpoints (`app.readViewAt`, Chronolog U-TT). A session
 //! without one says so (`TIME_TRAVEL_UNAVAILABLE`) instead of guessing.
 
-import { queryOptionalTopic } from './operation.mjs'
+import { observeOperation, submitOperation, queryOptionalTopic } from './operation.mjs'
 import { readDriveFile } from './drive-read.mjs'
 import { bytesToBase64 } from './base64.mjs'
 
@@ -284,7 +284,7 @@ export async function restoreFromPast(app, past, root, {
     }
     return updates
   }
-  const submit = (updates, opId) => app.submit({ ...(domain ? { domain } : {}), ...(opId ? { operationId: opId } : {}), updates })
+  const submit = (updates, opId) => submitOperation(app, { ...(domain ? { domain } : {}), ...(opId ? { operationId: opId } : {}), updates })
   const firstFile = steps.find(step => step.file && typeof step.file.entry.pageRoot === 'string')?.file
   const pages = byReference && firstFile !== undefined && await supportsPageRoot(app, drive, domain, firstFile)
   if (!pages) return { operationId: id, created, replaced, kept, same: plan.same, operation: await submit(await build(false), id), form: 'bytes' }
@@ -294,11 +294,11 @@ export async function restoreFromPast(app, past, root, {
   let settled = null
   const materialized = () => {
     settled ??= (async () => {
-      const done = await first.materialized()
+      const done = await observeOperation(first)
       if (done?.outcome !== 'rejected' || done.rejectionCode !== 'vfs:page_size_mismatch') return done
       result.form = 'bytes'
       const again = await submit(await build(false), id ? id + '.bytes' : null)
-      return again.materialized()
+      return observeOperation(again)
     })()
     return settled
   }

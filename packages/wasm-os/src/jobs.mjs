@@ -250,15 +250,23 @@ export async function execOnOs(app, {
     { topic, command: 'exec', input },
     { topic: procs, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic, ...(protectFile !== undefined && { protectFile }), ...(useTemplate ? { useTemplate: true } : {}) } } },
   ]
-  if (typeof app.sync !== 'function') {
-    const preview = await app.submit({ operationId, updates })
-    if (!preview.accepted) throw new Error(`OS_EXEC_REFUSED:${preview.outcomes?.find(o => o.outcome !== 'accepted')?.reason ?? 'refused'}`)
-    return preview.states?.[procs]?.procs?.[pid] ?? app.query(procs, { query: 'get', arguments: { pid } })
+  let phase = 'submit'
+  try {
+    if (typeof app.sync !== 'function') {
+      const preview = await app.submit({ operationId, updates })
+      if (!preview.accepted) throw new Error(`OS_EXEC_REFUSED:${preview.outcomes?.find(o => o.outcome !== 'accepted')?.reason ?? 'refused'}`)
+      return preview.states?.[procs]?.procs?.[pid] ?? await app.query(procs, { query: 'get', arguments: { pid } })
+    }
+    const op = await app.submit({ domain, operationId, attest, updates })
+    phase = 'materialized'
+    const done = await op.materialized()
+    if (done.outcome !== 'accepted') throw new Error(`OS_EXEC_REFUSED:${done.rejectionCode ?? 'refused'}`)
+    // caughtUp: a new device's sync returns before its checkpoint is installed
+    phase = 'readback'
+    await app.caughtUp()
+    return await app.query(procs, { query: 'get', arguments: { pid } })
+  } catch (error) {
+    const { operationError } = await import('./operation.mjs')
+    throw operationError(error, operationId, phase)
   }
-  const op = await app.submit({ domain, operationId, attest, updates })
-  const done = await op.materialized()
-  if (done.outcome !== 'accepted') throw new Error(`OS_EXEC_REFUSED:${done.rejectionCode ?? 'refused'}`)
-  // caughtUp: a new device's sync returns before its checkpoint is installed
-  await app.caughtUp()
-  return app.query(procs, { query: 'get', arguments: { pid } })
 }

@@ -281,3 +281,35 @@ export async function queryOptionalTopic(app, topic, input) {
     throw error
   }
 }
+
+/** Carry the retry identity through a failed write or observation, without replaying it. */
+export function operationError(error, operationId, phase) {
+  const cause = error instanceof Error ? error : new Error(String(error), { cause: error })
+  const shared = operationId != null && cause.operationId != null && operationId !== cause.operationId
+  const fields = { operationId: operationId ?? cause.operationId, phase: shared ? phase : cause.phase ?? phase }
+  const wrap = () => Object.assign(new Error(cause.message, { cause }), fields, {
+    name: cause.name, code: cause.code, reason: cause.reason, outcome: cause.outcome,
+  })
+  if (shared) return wrap()
+  try { return Object.assign(cause, fields) }
+  catch { return wrap() }
+}
+
+// Transports may scope or omit the caller’s ID on their handles. Keep the handle
+// itself intact, including prototype methods and any private fields.
+const submittedIds = new WeakMap()
+export async function submitOperation(app, submission) {
+  const operationId = submission.operationId ?? 'os.' + globalThis.crypto.randomUUID()
+  try {
+    const op = await app.submit(submission.operationId === operationId ? submission : { ...submission, operationId })
+    if (op && typeof op === 'object' && op.operationId !== operationId) submittedIds.set(op, operationId)
+    return op
+  } catch (error) {
+    throw operationError(error, operationId, 'submit')
+  }
+}
+
+export async function observeOperation(op, phase = 'materialized', read = null) {
+  try { return await (read ? read() : op[phase]()) }
+  catch (error) { throw operationError(error, submittedIds.get(op) ?? op?.operationId, phase) }
+}

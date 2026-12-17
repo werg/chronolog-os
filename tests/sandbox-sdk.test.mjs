@@ -417,3 +417,58 @@ test('agent writes expose the actual atomic refusal and retain their retry id', 
   await assert.rejects(sb.fs.write('/work/a', 'a', { mkdirp: true, operationId: 'retry-1' }),
     error => error.reason === 'vfs:path_locked' && error.operationId === 'retry-1')
 })
+
+test('uncertain sandbox writes expose the same retry id at every stage', async () => {
+  for (const phase of ['submit', 'materialized', 'caughtUp']) {
+    const ids = []
+    let fail = true
+    const fault = at => { if (fail && at === phase) throw Error('lost response') }
+    const sb = await openSandbox({
+      sync() {},
+      async submit({ operationId }) {
+        ids.push(operationId)
+        fault('submit')
+        return { async materialized() { fault('materialized'); return { outcome: 'accepted' } } }
+      },
+      async caughtUp() { fault('caughtUp') },
+    }, { caughtUp: false })
+    const error = await sb.fs.write('/file', 'body').catch(e => e)
+    assert.equal(error.operationId, ids[0], 'a lost response retains the submitted operation id')
+    assert.equal(error.phase, phase)
+    assert.equal(error.message, 'lost response')
+    fail = false
+    const retried = await sb.fs.write('/file', 'body', { operationId: error.operationId })
+    assert.deepEqual(ids, [retried.operationId, retried.operationId])
+  }
+})
+
+test('agent diagnostics keep timing opt-in, bounded and free of request bodies', async () => {
+  const app = {
+    async query() { return null },
+    async submit() { throw Object.assign(Error('offline'), { code: 'OFFLINE' }) },
+    operations: { async get(id) { return id === 'known' ? { inspect: () => ({ operationId: id, stored: true }) } : null } },
+  }
+  assert.equal((await openSandbox(app)).diagnostics().latency, undefined)
+  const sb = await openSandbox(app, { latency: true })
+  const tools = new Map(sb.agentTools().map(tool => [tool.name, tool]))
+  await assert.rejects(tools.get('sandbox_write_file').execute({ path: '/private', content: 'sensitive', operationId: 'retry' }), /offline/)
+  const report = sb.diagnostics()
+  assert.equal(report.recentErrors.at(-1).operationId, 'retry')
+  assert.equal(report.recentErrors.at(-1).phase, 'submit')
+  assert.equal(report.latency['fs.write'].failures, 1)
+  assert.ok(report.latency['fs.write'].totalMs >= 0)
+  assert.equal(JSON.stringify(report.latency).includes('sensitive'), false)
+  report.latency['fs.write'].calls = 77
+  assert.equal(sb.diagnostics().latency['fs.write'].calls, 1)
+  assert.deepEqual(await tools.get('sandbox_operation').execute({ operationId: 'known' }), { operationId: 'known', stored: true })
+  assert.equal(await sb.operation('missing'), null)
+})
+
+test('one transport disconnect keeps concurrent operation IDs separate', async () => {
+  const failure = Object.assign(Error('disconnected'), { code: 'OFFLINE' })
+  const sb = await openSandbox({ sync() {}, async submit() { throw failure } })
+  const failures = await Promise.all(['one', 'two'].map(operationId =>
+    sb.fs.write('/file', 'body', { operationId }).catch(error => error)))
+  assert.deepEqual(failures.map(error => [error.operationId, error.phase, error.code]),
+    [['one', 'submit', 'OFFLINE'], ['two', 'submit', 'OFFLINE']])
+})
