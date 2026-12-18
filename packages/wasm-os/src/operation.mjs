@@ -277,7 +277,7 @@ export async function queryOptionalTopic(app, topic, input) {
   try {
     return await app.query(topic, input)
   } catch (error) {
-    if (error?.message === 'UNKNOWN_TOPIC:' + topic) return null
+    if (error?.message === 'SESSION_TOPIC_NOT_QUERYABLE:' + topic || error?.message === 'UNKNOWN_TOPIC:' + topic) return null
     throw error
   }
 }

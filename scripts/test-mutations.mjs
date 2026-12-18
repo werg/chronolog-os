@@ -54,7 +54,7 @@ const sites = [
     ["throw operationError(error, operationId, 'submit')", 'throw error', 'a lost response retains the submitted operation id'],
   ]],
   ['tests/proc-interactions.test.mjs', 'template discovery only treats an absent binding as a cold start', 'packages/wasm-os/src/operation.mjs', [
-    ["if (error?.message === 'UNKNOWN_TOPIC:' + topic) return null", 'return null', 'a failed read must not launch a duplicate template'],
+    ["if (error?.message === 'SESSION_TOPIC_NOT_QUERYABLE:' + topic || error?.message === 'UNKNOWN_TOPIC:' + topic) return null", 'return null', 'a failed read must not launch a duplicate template'],
   ]],
   ['tests/proc-interactions.test.mjs', 'only a refused template fork can trigger a cold notebook launch', notebook, [
     ["if (fromTemplate && error?.code === 'kernel:refused' &&", "if (false &&", 'a refused template fork must cold start'],

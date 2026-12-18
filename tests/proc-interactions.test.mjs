@@ -450,9 +450,12 @@ test('template discovery only treats an absent binding as a cold start', async (
     const error = await ensure(app, { descriptorRef }).catch(error => error)
     assert.equal(submissions, 0, 'a failed read must not launch a duplicate template')
     assert.equal(error, failure)
-    app.query = async topic => { throw Error('UNKNOWN_TOPIC:' + topic) }
+    app.query = async topic => { throw Error('SESSION_TOPIC_NOT_QUERYABLE:' + topic) }
     await assert.rejects(ensure(app, { descriptorRef }), /unexpected launch/u)
     assert.equal(submissions, 1)
+    app.query = async topic => { throw Error('UNKNOWN_TOPIC:' + topic) }
+    await assert.rejects(ensure(app, { descriptorRef }), /unexpected launch/u)
+    assert.equal(submissions, 2)
   }
 })
 
