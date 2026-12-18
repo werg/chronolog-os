@@ -330,3 +330,43 @@ fn ll_la_and_help_builtins_work() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn wc_prints_filenames_and_total_and_git_accepts_global_c_and_cap_c() {
+    let dir = std::env::temp_dir().join(format!("chronolog-wc-git-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let f1 = dir.join("a.txt");
+    let f2 = dir.join("b.txt");
+    std::fs::write(&f1, "one\ntwo\nthree\n").unwrap();
+    std::fs::write(&f2, "four\nfive\n").unwrap();
+    let f1s = f1.to_string_lossy();
+    let f2s = f2.to_string_lossy();
+    let dirs = dir.to_string_lossy();
+
+    // Single file wc -l includes filename
+    let (st, out, err) = run_with(&[], &format!("wc -l {f1s}"));
+    assert_eq!((st, err.as_str()), (0, ""));
+    assert_eq!(out.trim(), format!("3 {f1s}"));
+
+    // Multi-file wc -l prints each file plus total
+    let (st, out, err) = run_with(&[], &format!("wc -l {f1s} {f2s}"));
+    assert_eq!((st, err.as_str()), (0, ""));
+    assert!(out.contains(&format!("3 {f1s}")), "got: {out}");
+    assert!(out.contains(&format!("2 {f2s}")), "got: {out}");
+    assert!(out.contains("5 total"), "got: {out}");
+
+    // Stdin wc -l omits filename
+    let (st, out, err) = run_with(&[], "printf 'x\\ny\\n' | wc -l");
+    assert_eq!((st, err.as_str()), (0, ""));
+    assert_eq!(out.trim(), "2");
+
+    // git -C <dir> -c user.name=... -c user.email=... parses global flags before subcommand
+    let (st, out, err) = run_with(&[], &format!(
+        "git -C {dirs} init && git -C {dirs} -c user.name=Ada -c user.email=ada@test status"
+    ));
+    assert_eq!((st, err.as_str()), (0, ""));
+    assert!(out.contains("a.txt"), "git -C/-c status output: {out}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

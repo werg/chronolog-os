@@ -680,43 +680,69 @@ pub fn run(
     stdout: &mut Vec<u8>,
     stderr: &mut Vec<u8>,
 ) -> i32 {
-    if args.is_empty() || args[0] == "--help" || args[0] == "-h" {
+    let mut effective_cwd = cwd.to_string();
+    let mut effective_env: Option<BTreeMap<String, String>> = None;
+    let mut idx = 0;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "-C" if idx + 1 < args.len() => {
+                effective_cwd = norm_abs(&effective_cwd, &args[idx + 1]);
+                idx += 2;
+            }
+            "-c" if idx + 1 < args.len() => {
+                if let Some((k, v)) = args[idx + 1].split_once('=') {
+                    let map = effective_env.get_or_insert_with(|| env.clone());
+                    match k.trim() {
+                        "user.name" => { map.insert("GIT_AUTHOR_NAME".to_string(), v.to_string()); }
+                        "user.email" => { map.insert("GIT_AUTHOR_EMAIL".to_string(), v.to_string()); }
+                        _ => {}
+                    }
+                }
+                idx += 2;
+            }
+            _ => break,
+        }
+    }
+    let sub_args = &args[idx..];
+    let cwd = effective_cwd.as_str();
+    let env = effective_env.as_ref().unwrap_or(env);
+    if sub_args.is_empty() || sub_args[0] == "--help" || sub_args[0] == "-h" {
         let _ = writeln!(
             stdout,
-            "usage: git <init|clone|config|remote|status|add|rm|mv|commit|log|diff|apply|branch|checkout|switch|restore|reset|merge|stash|tag|clean|blame|rev-parse|show|ls-files|ls-remote|push|pull|fetch> [args...]"
+            "usage: git [-C <path>] [-c <name>=<value>] <init|clone|config|remote|status|add|rm|mv|commit|log|diff|apply|branch|checkout|switch|restore|reset|merge|stash|tag|clean|blame|rev-parse|show|ls-files|ls-remote|push|pull|fetch> [args...]"
         );
         return 0;
     }
-    let res = match args[0].as_str() {
-        "init" => cmd_init(&args[1..], cwd, stdout),
-        "clone" => cmd_clone(&args[1..], cwd, stdout),
-        "config" => cmd_config(&args[1..], cwd, stdout),
-        "remote" => cmd_remote(&args[1..], cwd, stdout),
-        "status" => cmd_status(&args[1..], cwd, stdout),
-        "add" => cmd_add(&args[1..], cwd),
-        "rm" => cmd_rm(&args[1..], cwd, stdout),
-        "mv" => cmd_mv(&args[1..], cwd),
-        "commit" => cmd_commit(&args[1..], cwd, env, stdout),
-        "log" => cmd_log(&args[1..], cwd, stdout),
-        "diff" => cmd_diff(&args[1..], cwd, stdout),
-        "apply" => crate::patch::apply(&args[1..], cwd, stdin, true).map_err(|e| format!("git apply: {e}")),
-        "branch" => cmd_branch(&args[1..], cwd, stdout),
-        "checkout" => cmd_checkout(&args[1..], cwd, stdout),
-        "switch" => cmd_switch(&args[1..], cwd, stdout),
-        "restore" => cmd_restore(&args[1..], cwd),
-        "reset" => cmd_reset(&args[1..], cwd, stdout),
-        "merge" => cmd_merge(&args[1..], cwd, env, stdout),
-        "stash" => cmd_stash(&args[1..], cwd, stdout),
-        "tag" => cmd_tag(&args[1..], cwd, stdout),
-        "clean" => cmd_clean(&args[1..], cwd, stdout),
-        "blame" => cmd_blame(&args[1..], cwd, stdout),
-        "rev-parse" => cmd_rev_parse(&args[1..], cwd, stdout),
-        "show" => cmd_show(&args[1..], cwd, stdout),
+    let res = match sub_args[0].as_str() {
+        "init" => cmd_init(&sub_args[1..], cwd, stdout),
+        "clone" => cmd_clone(&sub_args[1..], cwd, stdout),
+        "config" => cmd_config(&sub_args[1..], cwd, stdout),
+        "remote" => cmd_remote(&sub_args[1..], cwd, stdout),
+        "status" => cmd_status(&sub_args[1..], cwd, stdout),
+        "add" => cmd_add(&sub_args[1..], cwd),
+        "rm" => cmd_rm(&sub_args[1..], cwd, stdout),
+        "mv" => cmd_mv(&sub_args[1..], cwd),
+        "commit" => cmd_commit(&sub_args[1..], cwd, env, stdout),
+        "log" => cmd_log(&sub_args[1..], cwd, stdout),
+        "diff" => cmd_diff(&sub_args[1..], cwd, stdout),
+        "apply" => crate::patch::apply(&sub_args[1..], cwd, stdin, true).map_err(|e| format!("git apply: {e}")),
+        "branch" => cmd_branch(&sub_args[1..], cwd, stdout),
+        "checkout" => cmd_checkout(&sub_args[1..], cwd, stdout),
+        "switch" => cmd_switch(&sub_args[1..], cwd, stdout),
+        "restore" => cmd_restore(&sub_args[1..], cwd),
+        "reset" => cmd_reset(&sub_args[1..], cwd, stdout),
+        "merge" => cmd_merge(&sub_args[1..], cwd, env, stdout),
+        "stash" => cmd_stash(&sub_args[1..], cwd, stdout),
+        "tag" => cmd_tag(&sub_args[1..], cwd, stdout),
+        "clean" => cmd_clean(&sub_args[1..], cwd, stdout),
+        "blame" => cmd_blame(&sub_args[1..], cwd, stdout),
+        "rev-parse" => cmd_rev_parse(&sub_args[1..], cwd, stdout),
+        "show" => cmd_show(&sub_args[1..], cwd, stdout),
         "ls-files" => cmd_ls_files(cwd, stdout),
-        "ls-remote" => cmd_ls_remote(&args[1..], cwd, stdout),
-        "push" => cmd_push(&args[1..], cwd, stdout),
-        "pull" => cmd_pull(&args[1..], cwd, stdout),
-        "fetch" => cmd_fetch(&args[1..], cwd, stdout),
+        "ls-remote" => cmd_ls_remote(&sub_args[1..], cwd, stdout),
+        "push" => cmd_push(&sub_args[1..], cwd, stdout),
+        "pull" => cmd_pull(&sub_args[1..], cwd, stdout),
+        "fetch" => cmd_fetch(&sub_args[1..], cwd, stdout),
         other => Err(format!("git: '{other}' is not a git command")),
     };
     match res {
