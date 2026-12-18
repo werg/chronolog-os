@@ -153,7 +153,7 @@ function reduceProc(state, tx, ctx, virtualReceipt = false) {
 // A template is a genuine copy-on-write fork of an OS launch, never a PID or
 // checkpoint supplied by a caller. The signed tree keeps proof of its exact
 // state. Only its list of subsequent forks may grow without invalidating it.
-const templatePrograms = ['python', 'python3']
+const templatePrograms = ['python', 'python3', 'sqlite3', 'js', 'ipython', 'pi']
 const protectedRules = { compute: 'admins', deliver: 'admins', signal: 'admins', fork: 'owner' }
 function templateDigest(proc) {
   try { return sha256(canonicalJson({ ...proc, children: [] })) }
@@ -164,18 +164,20 @@ function applyJob(state, tx, ctx, source, input) {
   const run = (tree, action, args) => reduceProc(tree, { ...tx, payload: { ...args, action } }, ctx)
   const cold = () => run(state, 'spawn', input)
   if (tx.payload.useTemplate !== true || input.argv?.length !== 1 ||
-      input.argv[0] !== '/pkg/python3/bin/python3.wasm' || input.env?.PYTHON_BASIC_REPL !== '1' ||
-      input.env.PYTHONSTARTUP || input.env.CHRONOLOG_PYTHON_LIBDIRS || input.capabilities || !input.runFirstQuantum ||
+      input.env?.PYTHONSTARTUP || input.env?.CHRONOLOG_PYTHON_LIBDIRS || input.capabilities || !input.runFirstQuantum ||
       !ctx.config?.derive?.descriptors?.includes(input.descriptorRef)) return cold()
   const exec = tx.updates[tx.updateIndex - 1]
   const argv = exec?.input?.command?.argv
+  const prog = argv?.[0]
   if (exec?.topic !== source || argv?.length !== 1 || exec.input.command.env ||
-      !templatePrograms.includes(argv[0]) || exec.input.pid !== input.pid) return cold()
+      !templatePrograms.includes(prog) || exec.input.pid !== input.pid) return cold()
+  const isPython = prog === 'python' || prog === 'python3'
+  if (isPython && (input.argv[0] !== '/pkg/python3/bin/python3.wasm' || input.env?.PYTHON_BASIC_REPL !== '1')) return cold()
 
   const drive = ctx.topic(state?.drive ?? 'vfs')
   // A user site can run arbitrary startup code (.pth, sitecustomize), even
   // with no input. Always let such a launch execute its startup hooks.
-  if (input.env.PYTHONUSERBASE && (input.env.PYTHONUSERBASE !== '/mnt/shared/.venv' ||
+  if (input.env?.PYTHONUSERBASE && (input.env.PYTHONUSERBASE !== '/mnt/shared/.venv' ||
       (drive?.treeRoot && prollyGet(drive.treeRoot, '/shared/.venv') !== null))) return cold()
   const profile = sha256(canonicalJson({ source, author: tx.author, account: tx.account ?? null,
     spawn: { ...input, pid: null }, drive: drive ?? null, limits: ctx.config?.capabilities ?? null }))
@@ -193,14 +195,14 @@ function applyJob(state, tx, ctx, source, input) {
 
   const result = cold()
   const target = tx.updates[tx.updateIndex].topic
-  // Per-PID process tree topics (`proc-tree/python-<uuid>`) never host later independent
-  // launches; creating a local `tpl-python-*` child there leaks an unusable orphan template.
+  // Per-PID process tree topics (`proc-tree/<prog>-<uuid>`) never host later independent
+  // launches; creating a local `tpl-*` child there leaks an unusable orphan template.
   if (!result.ok || entries.length >= 8 || result.state.driveOutput || result.state.staged ||
       (target.startsWith('proc-tree/') && !target.startsWith('proc-tree/tpl-'))) return result
   const p = procOf(result.state, input.pid)
-  if (p?.step !== 1 || p.status !== 'waiting' || p.waitReason !== 'stdin' || !p.checkpointRoot ||
-      p.lastInput || p.inbox.length || p.children.length || !p.stdout.endsWith('>>> ')) return result
-  const pid = 'tpl-python-' + sha256(tx.opId).slice(0, 40)
+  if (p?.step !== 1 || p.status !== 'waiting' || (p.waitReason !== 'stdin' && p.waitReason !== 'input') || !p.checkpointRoot ||
+      p.lastInput || p.inbox.length || p.children.length || (isPython && !p.stdout.endsWith('>>> '))) return result
+  const pid = `tpl-${prog}-${sha256(tx.opId).slice(0, 40)}`
   const fork = run(result.state, 'fork', { pid: p.pid, childPid: pid })
   if (!fork.ok) return result
   const locked = run(fork.state, 'setPermissions', { pid, permissions: protectedRules })

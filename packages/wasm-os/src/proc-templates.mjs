@@ -116,7 +116,7 @@ export function shouldUseTemplate(program, { policy = 'auto', programs = DEFAULT
  */
 export function isCleanTemplateProcess(proc, { descriptorRef = null, readyCheck = null } = {}) {
   if (!record(proc) || !waitingForInput(proc)) return false
-  if (typeof descriptorRef === 'string' && typeof proc.descriptorRef === 'string' && proc.descriptorRef !== descriptorRef) return false
+  if (typeof descriptorRef === 'string' && proc.descriptorRef !== descriptorRef) return false
   if (proc.lastInput !== undefined && proc.lastInput !== null) return false
   if (Array.isArray(proc.inbox) && proc.inbox.length > 0) return false
   if (typeof readyCheck === 'function' && !readyCheck(proc)) return false
@@ -332,15 +332,6 @@ export async function findWarmProcessTemplate({
       const topic = processTreeTopic(pid)
       const proc = trees[topic]?.[pid]
       if (accepts(proc)) return { topic, pid, proc }
-    }
-    // Fallback scan for legacy or custom-named templates matching prefix & descriptor.
-    const prefix = isPythonRepl ? 'tpl-python-repl-' : `${TEMPLATE_PREFIX}${base.toLowerCase().replace(/[^a-z0-9._-]/gu, '').slice(0, 16)}-`
-    for (const [topic, procs] of Object.entries(trees)) {
-      if (!topic.startsWith('proc-tree/tpl-') || !record(procs)) continue
-      for (const [pid, proc] of Object.entries(procs)) {
-        if (!pid.startsWith(prefix)) continue
-        if (accepts(proc)) return { topic, pid, proc }
-      }
     }
   }
 

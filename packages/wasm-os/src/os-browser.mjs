@@ -55,11 +55,24 @@ export {
   warmTemplateForkUpdates,
 } from './proc-templates.mjs'
 export {
+  isCookedLineTty,
+  isRawTuiTty,
+  posixTerminalInputPolicy,
+  shouldCommitSharedResize,
+  shouldRebaseLineInput,
   slimProcessRecord,
   slimProcessTree,
   slimStepHistory,
   stepHasContent,
+  terminalPreviewBarrier,
 } from './proc-interactions.mjs'
+export {
+  coprocessBackupDelayMs,
+  createProcessCoprocessor,
+  PROC_ACTIVITY_FORMAT,
+  procActivityTopic,
+  processLiveStatus,
+} from './proc-coprocessor.mjs'
 export { describeOsProgram, PROGRAM_INTERACTION_PROFILES } from './jobs.mjs'
 
 export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
