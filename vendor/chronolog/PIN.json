@@ -4,60 +4,60 @@
     "@chronolog/peer-session": {
       "file": "chronolog-peer-session-0.2.3.tgz",
       "version": "0.2.3",
-      "sha256": "234572e54c548c9a10a9b64f2d239c4fd78ea6631c926699b9fe7f7f33855def",
-      "source": "bcb2f445e6b5b5749b68aa388a4ce721869ecc70",
+      "sha256": "53c57de7464af6019a1b2c92b5702e9a8b27488ae804f5be2105ace655a065c3",
+      "source": "834ec91423ede1cebb99a2eda45817be49a732fa",
       "dirty": false
     },
     "@chronolog/crypto": {
       "file": "chronolog-crypto-0.2.3.tgz",
       "version": "0.2.3",
-      "sha256": "a05b6776a3b816aa37e4dae89c64715f1d243dfec30bd93aa19cc897f506a54c",
-      "source": "bcb2f445e6b5b5749b68aa388a4ce721869ecc70",
+      "sha256": "07974d7b0ab0c254f6c72394c0a1d8b9ecd8c5cde8fff84daebe11adb79108a6",
+      "source": "834ec91423ede1cebb99a2eda45817be49a732fa",
       "dirty": false
     },
     "@chronolog/datalog": {
       "file": "chronolog-datalog-0.2.3.tgz",
       "version": "0.2.3",
-      "sha256": "7cd9e7802613e08174e671b4624b6021bd7fb158f823ebf24c793561c1879e35",
-      "source": "bcb2f445e6b5b5749b68aa388a4ce721869ecc70",
+      "sha256": "c4c7da3aa139104d69d9b5863f050792831949a811e831963b12de7415ff5cfc",
+      "source": "834ec91423ede1cebb99a2eda45817be49a732fa",
       "dirty": false
     },
     "@chronolog/derivations": {
       "file": "chronolog-derivations-0.2.3.tgz",
       "version": "0.2.3",
-      "sha256": "e106de519069e945359031eac99b35a5bff7b6ca09f651cf0aed14a5ea845b0f",
-      "source": "bcb2f445e6b5b5749b68aa388a4ce721869ecc70",
+      "sha256": "18f2ed60e1b9d69e2bce92483c29959ce3658e87e0ee538fa12425e6de87b6f3",
+      "source": "834ec91423ede1cebb99a2eda45817be49a732fa",
       "dirty": false
     },
     "@chronolog/kernel": {
       "file": "chronolog-kernel-0.2.3.tgz",
       "version": "0.2.3",
-      "sha256": "d8ef79b7e10c3f2619b136e2b683282ee5106696a4eb5c5b880cd8e01039cd01",
-      "source": "bcb2f445e6b5b5749b68aa388a4ce721869ecc70",
+      "sha256": "d95f27a026e466ffaa414aad25ab664ebee1017c767a32803f01051a805ffa2e",
+      "source": "834ec91423ede1cebb99a2eda45817be49a732fa",
       "dirty": false
     },
     "@chronolog/materializer": {
       "file": "chronolog-materializer-0.2.3.tgz",
       "version": "0.2.3",
-      "sha256": "e53401b929b84e41c32662b58975a0888e7579d32c455daa5dfa1c3ee767277f",
-      "source": "bcb2f445e6b5b5749b68aa388a4ce721869ecc70",
+      "sha256": "4c21aeb5d60136153b243dedd1e392634344b50a7b084f35cf251bdef4e534dd",
+      "source": "834ec91423ede1cebb99a2eda45817be49a732fa",
       "dirty": false
     },
     "@chronolog/protocol": {
       "file": "chronolog-protocol-0.2.3.tgz",
       "version": "0.2.3",
-      "sha256": "c08483a1b55b3a9c12ec47ae6e55739f21bc78fb88dbf59b1eb2ff57938096df",
-      "source": "bcb2f445e6b5b5749b68aa388a4ce721869ecc70",
+      "sha256": "2ea9bdee2a03677e80878e30cbf82939919bf9274c2ef176749ad1045d3a9564",
+      "source": "834ec91423ede1cebb99a2eda45817be49a732fa",
       "dirty": false
     },
     "@chronolog/records": {
       "file": "chronolog-records-0.2.3.tgz",
       "version": "0.2.3",
-      "sha256": "9b072e957b343952e305b02c669ba383ea1d79a042a9c611c7c6ae3089641403",
-      "source": "bcb2f445e6b5b5749b68aa388a4ce721869ecc70",
+      "sha256": "7f5bbdc84808d8a5764b6714cc0342a7132c812e95202970879362fade559856",
+      "source": "834ec91423ede1cebb99a2eda45817be49a732fa",
       "dirty": false
     }
   },
-  "source": "bcb2f445e6b5b5749b68aa388a4ce721869ecc70",
+  "source": "834ec91423ede1cebb99a2eda45817be49a732fa",
   "dirty": false
 }

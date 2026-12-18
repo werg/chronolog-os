@@ -91,10 +91,14 @@ export function createProcessCoprocessor({
   if (!PID_RE.test(pid ?? '')) {
     throw Object.assign(new Error('Invalid process id.'), { code: 'proc:invalid_pid' })
   }
+  if (!Number.isSafeInteger(maxQuanta) || maxQuanta < 1 || !Number.isSafeInteger(leaseMs) || leaseMs < 1 ||
+      !Number.isSafeInteger(relayHandOffMs) || relayHandOffMs < 0) {
+    throw Object.assign(new Error('Invalid coprocessor limits.'), { code: 'proc:invalid_budget' })
+  }
   let stopped = false
   let stepping = false
   let stepsTaken = 0
-  let lastSteppedStep = -1
+  let lastSteppedStep = null
   let remoteLease = null // { peerId, by, step, leaseUntil }
   let wakeTimer = null
   const abortController = new AbortController()
@@ -103,33 +107,49 @@ export function createProcessCoprocessor({
     if (wakeTimer !== null) { clearTimeout(wakeTimer); wakeTimer = null }
   }
 
+  function report(error, operation) {
+    try { onError(error, operation) }
+    catch (failure) { console.warn('Process error handler failed', failure, error) }
+  }
+
+  function status(event) {
+    try { onStatus?.(event) }
+    catch (error) { report(error, 'Reporting process activity') }
+  }
+
   function broadcast(payload) {
     if (!signals?.available || typeof signals.send !== 'function') return
     void Promise.resolve().then(() => signals.send({
       topic: signalTopic,
       payload: { format: signalFormat, pid, peerId, by, ...payload },
-    })).catch(error => onError(error, 'Sending process activity'))
+    })).catch(error => report(error, 'Sending process activity'))
   }
 
   function notifyRemote(payload) {
-    if (!record(payload) || payload.format !== signalFormat || payload.pid !== pid) return
-    if (payload.peerId === peerId) return
+    if (stopped || !record(payload) || payload.format !== signalFormat || payload.pid !== pid) return
+    if (typeof payload.peerId !== 'string' || !payload.peerId || payload.peerId === peerId) return
     if (payload.status === 'stepping' && Number.isSafeInteger(payload.step)) {
+      const received = now()
+      const leaseUntil = Number.isFinite(payload.leaseUntil) ? Math.min(payload.leaseUntil, received + leaseMs) : received + leaseMs
+      if (leaseUntil <= received) return
       remoteLease = {
         peerId: String(payload.peerId ?? ''),
         by: String(payload.by ?? 'someone'),
         step: payload.step,
-        leaseUntil: Number.isFinite(payload.leaseUntil) ? payload.leaseUntil : now() + leaseMs,
+        leaseUntil,
+        incarnation: payload.incarnation,
+        checkpointRoot: payload.checkpointRoot,
       }
-      onStatus?.({ event: 'peer-stepping', pid, step: payload.step, by: remoteLease.by, peerId: remoteLease.peerId })
+      status({ event: 'peer-stepping', pid, step: payload.step, by: remoteLease.by, peerId: remoteLease.peerId })
     } else if (payload.status === 'idle' || payload.status === 'handoff') {
-      if (remoteLease && (!payload.peerId || remoteLease.peerId === payload.peerId)) remoteLease = null
+      if (remoteLease && (remoteLease.peerId !== payload.peerId || payload.step < remoteLease.step)) return
+      remoteLease = null
       if (!stopped) schedule(0)
     }
   }
 
   function backgroundTick() {
-    void tick().catch(error => { if (!stopped) onError(error, 'Advancing process') })
+    void tick().catch(error => { if (!stopped) report(error, 'Advancing process') })
   }
 
   function schedule(delayMs) {
@@ -140,6 +160,7 @@ export function createProcessCoprocessor({
 
   async function tick() {
     if (stopped || stepping) return { action: 'busy' }
+    clearWake()
     stepping = true
     try {
       return await advance()
@@ -153,38 +174,44 @@ export function createProcessCoprocessor({
     if (stopped) return { action: 'stopped' }
     if (!proc || proc.status !== 'yielded') {
       remoteLease = null
-      onStatus?.({ event: 'settled', pid, status: proc?.status ?? 'missing', step: proc?.step ?? null })
+      status({ event: 'settled', pid, status: proc?.status ?? 'missing', step: proc?.step ?? null })
       return { action: 'settled', proc }
     }
     if (stepsTaken >= maxQuanta) {
-      onStatus?.({ event: 'budget', pid, step: proc.step, stepsTaken })
+      status({ event: 'budget', pid, step: proc.step, stepsTaken })
       return { action: 'budget', proc }
     }
     const t = now()
-    if (remoteLease && remoteLease.step === proc.step && t < remoteLease.leaseUntil) {
+    if (remoteLease && (remoteLease.leaseUntil <= t || remoteLease.step !== proc.step ||
+        (remoteLease.incarnation != null && remoteLease.incarnation !== proc.incarnation) ||
+        (remoteLease.checkpointRoot != null && remoteLease.checkpointRoot !== proc.checkpointRoot))) remoteLease = null
+    if (remoteLease) {
       const waitMs = (remoteLease.leaseUntil - t) + coprocessBackupDelayMs(peerId, proc.step)
       schedule(waitMs)
       return { action: 'deferred', by: remoteLease.by, step: proc.step, waitMs }
     }
-    if (mode === 'relay' && lastSteppedStep === proc.step - 1 && !remoteLease) {
-      lastSteppedStep = -1
+    if (mode === 'relay' && lastSteppedStep !== null && lastSteppedStep === proc.step - 1 && !remoteLease) {
+      lastSteppedStep = null
       broadcast({ status: 'handoff', step: proc.step })
       schedule(relayHandOffMs)
       return { action: 'handoff', step: proc.step }
     }
     const claimedStep = proc.step
-    broadcast({ status: 'stepping', step: claimedStep, leaseUntil: now() + leaseMs })
+    broadcast({ status: 'stepping', step: claimedStep, incarnation: proc.incarnation, checkpointRoot: proc.checkpointRoot, leaseUntil: now() + leaseMs })
     try {
       const res = await stepProc(pid, proc, abortController.signal)
+      if (stopped) return { action: 'stopped' }
       if (res?.stepped) {
         stepsTaken += 1
         lastSteppedStep = claimedStep
-        onStatus?.({ event: 'stepped', pid, step: res.proc?.step ?? null, stepsTaken, by })
+        status({ event: 'stepped', pid, step: res.proc?.step ?? null, stepsTaken, by })
       }
-      if (res?.yielded && !stopped) schedule(0)
+      if (res?.stepped && res.yielded && !stopped) schedule(0)
       else broadcast({ status: 'idle', step: res?.proc?.step ?? claimedStep })
       return { action: 'stepped', stepped: Boolean(res?.stepped), proc: res?.proc ?? null, stepsTaken }
     } catch (error) {
+      if (stopped) return { action: 'stopped' }
+      broadcast({ status: 'idle', step: claimedStep })
       if (isStaleError(error)) {
         if (!stopped) schedule(0)
         return { action: 'converged', step: claimedStep }
@@ -206,7 +233,7 @@ export function createProcessCoprocessor({
             notifyRemote(frame?.payload)
           }
         } catch (error) {
-          if (!abortController.signal.aborted) onError(error, 'Receiving process activity')
+          if (!abortController.signal.aborted) report(error, 'Receiving process activity')
         }
       })()
     }
