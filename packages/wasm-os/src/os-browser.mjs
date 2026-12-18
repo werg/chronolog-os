@@ -30,14 +30,21 @@ export {
   JOB_EFFECTS,
 } from './effect-jobs.mjs'
 export {
+  collectJobContentHashes,
   createProcessTemplatePool,
   DEFAULT_TEMPLATE_MAX,
   DEFAULT_TEMPLATE_PROGRAMS,
   DEFAULT_TEMPLATE_TTY,
   deterministicForkSeed,
+  ensureWarmProcessTemplate,
+  ensureWarmProgramTemplates,
+  ensureWarmPythonRepl,
+  findWarmProcessTemplate,
   isCleanTemplateProcess,
   normalizeTemplatePermissions,
   procTreeTemplateTransport,
+  pythonReplTemplatePid,
+  sameTemplatePermissions,
   shouldUseTemplate,
   TEMPLATE_PERMISSIONS,
   TEMPLATE_PREFIX,
@@ -45,7 +52,15 @@ export {
   templatePidFor,
   templateProfileKey,
   templateSpawnUpdates,
+  warmTemplateForkUpdates,
 } from './proc-templates.mjs'
+export {
+  slimProcessRecord,
+  slimProcessTree,
+  slimStepHistory,
+  stepHasContent,
+} from './proc-interactions.mjs'
+export { describeOsProgram, PROGRAM_INTERACTION_PROFILES } from './jobs.mjs'
 
 export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
 
@@ -742,4 +757,126 @@ async function runCommand(app, {
     return { operationId: id, result: found.result, ephemeral: false, modified: true }
   }
   return { operationId: id, result: null, code: rejectionCode, ephemeral: false, modified: false }
+}
+
+const HEX_CAS_RE = /^(?:cas:sha256-)?([0-9a-f]{64})$/u
+const toCasRef = value => {
+  const m = typeof value === 'string' ? HEX_CAS_RE.exec(value) : null
+  return m ? `cas:sha256-${m[1]}` : null
+}
+
+/**
+ * Prefetch the CAS working set of a Chronolog OS process (WASI descriptor + checkpoint/RAM roots).
+ * Works across any Chronolog `LogApplicationSession` or `RemoteLogApplication`.
+ */
+export function prefetchOsProcess(app, { descriptorRef, checkpointRoot, ramRoot, priority = 'explicit' } = {}) {
+  const descriptor = toCasRef(descriptorRef)
+  const refs = new Set([descriptor, toCasRef(checkpointRoot), toCasRef(ramRoot)])
+  refs.delete(null)
+  const queued = refs.size
+  const mappedPriority = priority === 'high' || priority === 'active'
+    ? 'active'
+    : priority === 'idle' ? 'idle' : 'explicit'
+  if (descriptor && typeof app?.prefetchWasiDescriptor === 'function') {
+    app.prefetchWasiDescriptor({ descriptorRef: descriptor, priority: mappedPriority })
+    refs.delete(descriptor)
+  }
+  if (refs.size > 0 && typeof app?.prefetch === 'function') {
+    app.prefetch([...refs], { priority: mappedPriority })
+  }
+  return { queued }
+}
+
+/**
+ * Idle-warm a Chronolog OS shell topic's minimal cold-start working set (shell Wasm closure,
+ * `/pkg/*` root manifests alone without unused package bodies, mounted VFS Prolly index + key
+ * directory dentries, and optionally the nested WASI compute Worker via `app.warmCompute()`).
+ */
+export async function prefetchOsShell(app, {
+  osTopic = 'os/desktop',
+  vfsTopic = 'vfs',
+  driveDirs = ['/', '/shared'],
+  warmCompute = false,
+  priority = 'explicit',
+} = {}) {
+  let workerWarmed = false
+  if (warmCompute && typeof app?.warmCompute === 'function') {
+    workerWarmed = Boolean(await app.warmCompute())
+  }
+  const binding = app?.session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)
+  if (!binding) return { queued: 0, workerWarmed, hasDriveRoot: false }
+  const descriptors = Array.isArray(binding.config?.derive?.descriptors) ? binding.config.derive.descriptors : []
+  const rawShellDesc = descriptors.find(d => typeof d === 'string' && HEX_CAS_RE.test(d))
+    ?? (descriptors[0] && typeof descriptors[0] === 'object' ? (descriptors[0].ref ?? null) : null)
+  const shellDesc = toCasRef(rawShellDesc)
+
+  let driveRoot = null
+  let driveFailure = null
+  if (shellDesc && vfsTopic && typeof app.prefetchWasiDescriptor === 'function') {
+    try {
+      const root = await app.query(vfsTopic, { query: 'treeRoot', arguments: {} })
+      if (typeof root === 'string' && HEX_CAS_RE.test(root)) driveRoot = root
+    } catch (error) {
+      driveFailure = new Error('Could not prefetch the file tree. ' + (error?.message ?? error), { cause: error })
+    }
+  }
+  let queued = 0
+  const moduleRef = toCasRef(binding.module)
+  if (moduleRef && typeof app.prefetch === 'function') {
+    app.prefetch([moduleRef], { priority: 'idle' })
+    queued += 1
+  }
+  if (shellDesc && typeof app.prefetchWasiDescriptor === 'function') {
+    app.prefetchWasiDescriptor({
+      descriptorRef: shellDesc,
+      driveRoot,
+      driveDirs,
+      priority: priority === 'active' ? 'active' : priority === 'idle' ? 'idle' : 'explicit',
+    })
+    queued += 1
+  } else if (shellDesc) {
+    queued += prefetchOsProcess(app, { descriptorRef: shellDesc, priority }).queued
+  }
+  if (driveFailure) throw driveFailure
+  return { queued, workerWarmed, hasDriveRoot: Boolean(driveRoot) }
+}
+
+/**
+ * Package and install a standalone `wasi-proc-v3` binary tool onto an OS topic (`installPackage`).
+ */
+export async function installWasiToolPackage(app, {
+  name,
+  bytes,
+  description = '',
+  osTopic = 'os/desktop',
+  domain = 'os',
+  operationId = `os.installPkg.${globalThis.crypto.randomUUID()}`,
+} = {}) {
+  const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  const entryPath = `bin/${name}.wasm`
+  const { hash } = await putBlobDag(app.cas, raw, 'public')
+  const wasmRef = casRef(hash)
+  const pkg = await putPackageDag(app.cas, {
+    name,
+    version: '1.0.0',
+    runtime: 'wasi-proc-v3',
+    fileRefs: { [entryPath]: wasmRef },
+    wasm: { entry: entryPath, abi: 'wasi-proc-v3' },
+    tool: {
+      bin: { [name]: entryPath },
+      ...(description ? { description } : {}),
+    },
+  }, 'public')
+  const op = await submitOperation(app, {
+    domain,
+    operationId,
+    updates: [{
+      topic: osTopic,
+      command: 'installPackage',
+      input: { name, ref: pkg.ref, ...(description ? { description } : {}) },
+    }],
+  })
+  const settled = await observeOperation(op)
+  if (settled.outcome !== 'accepted') throw new Error(refusalReason(settled) ?? 'os:install_rejected')
+  return { name, ref: pkg.ref, wasmRef, bytes: raw.byteLength }
 }

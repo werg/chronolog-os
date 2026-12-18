@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  describeOsProgram,
   formatProcessAddress,
   isProcessTreeTopic,
   parseProcessAddress,
@@ -9,6 +10,7 @@ import {
   processTopicForPid,
   processTreeRoot,
   processTreeTopic,
+  PROGRAM_INTERACTION_PROFILES,
 } from '../packages/wasm-os/src/jobs.mjs'
 import {
   checkedInteraction,
@@ -19,12 +21,26 @@ import {
   prepareProcessSubmission,
   roomProcessPermissions,
   roomTemplatePermissions,
+  slimProcessRecord,
+  slimProcessTree,
+  slimStepHistory,
+  stepHasContent,
   terminalJobApply,
   terminalJobUpdates,
   validProcSubmission,
 } from '../packages/wasm-os/src/proc-interactions.mjs'
 import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
-import { ensureWarmProcessTemplate, ensureWarmPythonRepl, pythonReplTemplatePid } from '../packages/wasm-os/src/proc-templates.mjs'
+import {
+  collectJobContentHashes,
+  ensureWarmProcessTemplate,
+  ensureWarmProgramTemplates,
+  ensureWarmPythonRepl,
+  findWarmProcessTemplate,
+  pythonReplTemplatePid,
+  templatePidFor,
+  warmTemplateForkUpdates,
+} from '../packages/wasm-os/src/proc-templates.mjs'
+import { prefetchOsProcess, prefetchOsShell } from '../packages/wasm-os/src/os-browser.mjs'
 
 test('process-tree addressing helpers resolve roots, topics, and addresses and reject invalid PIDs', () => {
   assert.equal(processTreeTopic('p-1'), 'proc-tree/p-1')
@@ -431,4 +447,125 @@ test('template discovery only treats an absent binding as a cold start', async (
     await assert.rejects(ensure(app, { descriptorRef }), /unexpected launch/u)
     assert.equal(submissions, 1)
   }
+})
+
+test('slimProcessTree strips historical stdout/frame payloads while preserving refs and live output', () => {
+  const proc = {
+    pid: 'p1',
+    stdout: 'live-out',
+    stepHistory: [
+      { step: 1, stepId: 's1', checkpointRoot: 'cas:sha256-' + 'a'.repeat(64), stdout: 'big-1', frame: 'frame-1', timeMs: 10 },
+      { step: 2, stepId: 's2', checkpointRoot: 'cas:sha256-' + 'b'.repeat(64), ramRoot: 'cas:sha256-' + 'c'.repeat(64) },
+    ],
+  }
+  assert.equal(stepHasContent(proc.stepHistory[0]), true)
+  assert.equal(stepHasContent(proc.stepHistory[1]), false)
+  const slim = slimProcessTree({ p1: proc })
+  assert.equal(slim.p1.stdout, 'live-out')
+  assert.equal(stepHasContent(slim.p1.stepHistory[0]), false)
+  assert.deepEqual(slim.p1.stepHistory[0], { step: 1, stepId: 's1', checkpointRoot: 'cas:sha256-' + 'a'.repeat(64), timeMs: 10 })
+  assert.equal(slimStepHistory(slim.p1.stepHistory), slim.p1.stepHistory)
+  assert.equal(slimProcessRecord(slim.p1), slim.p1)
+})
+
+test('findWarmProcessTemplate discovers warm templates for any program on demand and warmTemplateForkUpdates appends caller updates', async () => {
+  const sqliteDesc = 'cas:sha256-' + '8'.repeat(64)
+  const ckpt = 'cas:sha256-' + '9'.repeat(64)
+  const tplPid = templatePidFor({ program: 'sqlite3', descriptorRef: sqliteDesc, argv: ['sqlite3'], env: {}, cwd: '/mnt/shared' })
+  const tplTopic = processTreeTopic(tplPid)
+  const queried = []
+  const session = {
+    async query(topic, req) {
+      queried.push([topic, req.arguments.pid])
+      if (topic === tplTopic) {
+        return {
+          pid: tplPid, status: 'waiting', waitReason: 'stdin', descriptorRef: sqliteDesc,
+          step: 1, checkpointRoot: ckpt, stdout: 'sqlite> ',
+          permissions: { compute: 'anyone', deliver: 'admins', signal: 'admins', fork: 'anyone' },
+        }
+      }
+      throw new Error('UNKNOWN_TOPIC:' + topic)
+    },
+  }
+  const found = await findWarmProcessTemplate({
+    program: 'sqlite3', descriptorRef: sqliteDesc, argv: ['sqlite3'], cwd: '/mnt/shared',
+    session, member: { role: 'guest' },
+  })
+  assert.equal(found?.pid, tplPid)
+  assert.equal(found?.topic, tplTopic)
+  assert.deepEqual(queried, [[tplTopic, tplPid]])
+
+  const updates = warmTemplateForkUpdates({
+    topic: found.topic, templatePid: found.pid, childPid: 'sq-1',
+    fromStep: 1, fromCheckpointRoot: ckpt,
+    permissions: { compute: 'anyone', deliver: 'anyone', signal: 'owner', fork: 'anyone' },
+    tty: { cols: 120, rows: 36 },
+    extraUpdates: [{ topic: 'wm', command: 'openWindow', input: { command: 'openWindow', arguments: { id: 'w1' } } }],
+  })
+  assert.deepEqual(updates.map(u => `${u.topic}:${u.command}`), [
+    `${tplTopic}:fork`, `${tplTopic}:setPermissions`, `${tplTopic}:resize`, 'wm:openWindow',
+  ])
+})
+
+test('ensureWarmProgramTemplates prefetches job CAS trees and isolates independent program failures', async () => {
+  const pyRef = 'cas:sha256-' + 'a'.repeat(64)
+  const pkgRef = 'cas:sha256-' + 'b'.repeat(64)
+  const sqRef = 'cas:sha256-' + 'c'.repeat(64)
+  assert.deepEqual(collectJobContentHashes({ descriptor: pyRef, packages: { stdlib: pkgRef } }), ['a'.repeat(64), 'b'.repeat(64)])
+  const fetched = []
+  const errors = []
+  const app = {
+    session: {
+      authority: { latest: () => ({ registers: { bindings: new Map([['os/desktop', {
+        config: { jobs: { python3: { descriptor: pyRef, packages: { stdlib: pkgRef } }, sqlite3: { descriptor: sqRef } } },
+      }]]) } }) },
+      async fetchContent(hashes) { fetched.push(...hashes) },
+    },
+    async query(topic) { throw new Error('UNKNOWN_TOPIC:' + topic) },
+    async submit(op) {
+      const u = op.updates[0]
+      if (u.input.arguments.pid.startsWith('tpl-sqlite3')) throw new Error('sqlite boom')
+      return { materialized: async () => ({ outcome: 'accepted' }) }
+    },
+    async caughtUp() {},
+  }
+  // python3 query after submit will throw UNKNOWN_TOPIC too, testing error isolation cleanly
+  const res = await ensureWarmProgramTemplates(app, {
+    jobs: ['sqlite3', 'python3'],
+    onError: (name, err) => errors.push([name, err.message]),
+  })
+  assert.deepEqual(fetched.sort(), ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64)])
+  assert.equal(res.sqlite3.error.message, 'sqlite boom')
+  assert.equal(errors[0][0], 'sqlite3')
+})
+
+test('describeOsProgram, prefetchOsProcess, and prefetchOsShell generalize OS program hints and cold-start prefetch', async () => {
+  assert.equal(PROGRAM_INTERACTION_PROFILES.python.warmTemplate, 'python3')
+  assert.equal(describeOsProgram('/pkg/nano/bin/nano').stagedEditor, true)
+  assert.equal(describeOsProgram('sqlite3').rebaseLineMode, true)
+  assert.equal(describeOsProgram('unknown-cli').inputModel, 'line-repl')
+
+  const calls = []
+  const shellDesc = 'cas:sha256-' + '1'.repeat(64)
+  const modRef = 'cas:sha256-' + '2'.repeat(64)
+  const driveRoot = 'cas:sha256-' + '3'.repeat(64)
+  const ckpt = 'cas:sha256-' + '4'.repeat(64)
+  const app = {
+    session: { authority: { latest: () => ({ registers: { bindings: new Map([['os/desktop', {
+      module: modRef, config: { derive: { descriptors: [shellDesc] } },
+    }]]) } }) } },
+    warmCompute: async () => { calls.push('warmCompute'); return true },
+    query: async (topic, req) => { calls.push(['query', topic, req.query]); return driveRoot },
+    prefetch: (refs, opts) => { calls.push(['prefetch', refs, opts]) },
+    prefetchWasiDescriptor: target => { calls.push(['prefetchWasi', target]) },
+  }
+  const shellRes = await prefetchOsShell(app, { warmCompute: true, driveDirs: ['/', '/shared'] })
+  assert.deepEqual(shellRes, { queued: 2, workerWarmed: true, hasDriveRoot: true })
+  assert.equal(calls[0], 'warmCompute')
+  assert.deepEqual(calls[3], ['prefetchWasi', { descriptorRef: shellDesc, driveRoot, driveDirs: ['/', '/shared'], priority: 'explicit' }])
+
+  const procRes = prefetchOsProcess(app, { descriptorRef: shellDesc, checkpointRoot: ckpt, priority: 'high' })
+  assert.equal(procRes.queued, 2)
+  assert.deepEqual(calls[4], ['prefetchWasi', { descriptorRef: shellDesc, priority: 'active' }])
+  assert.deepEqual(calls[5], ['prefetch', [ckpt], { priority: 'active' }])
 })

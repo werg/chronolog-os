@@ -284,3 +284,55 @@ export function terminalJobUpdates({ topic, procTopic = 'procs', pid, argv, cwd,
   if (Array.isArray(extraUpdates) && extraUpdates.length > 0) updates.push(...extraUpdates)
   return updates
 }
+
+/** True when a `stepHistory` entry already carries renderable historical output (`stdout` or `frame`). */
+export function stepHasContent(entry) {
+  if (!entry || typeof entry !== 'object') return false
+  return Object.hasOwn(entry, 'stdout') || Object.hasOwn(entry, 'frame')
+}
+
+/**
+ * Strip bulky historical `stdout`/`frame` payloads from `stepHistory` while keeping all
+ * rebase, timeline, and scrubber refs (`step`, `stepId`, `checkpointRoot`, `ramRoot`, `timeMs`).
+ */
+export function slimStepHistory(history) {
+  if (!Array.isArray(history) || history.length === 0) return history
+  let out = null
+  for (let i = 0; i < history.length; i += 1) {
+    const item = history[i]
+    if (!item || typeof item !== 'object') continue
+    if (Object.hasOwn(item, 'stdout') || Object.hasOwn(item, 'frame')) {
+      out ??= history.slice()
+      out[i] = {
+        step: item.step,
+        ...(item.stepId !== undefined ? { stepId: item.stepId } : {}),
+        ...(item.checkpointRoot !== undefined ? { checkpointRoot: item.checkpointRoot } : {}),
+        ...(item.ramRoot !== undefined ? { ramRoot: item.ramRoot } : {}),
+        ...(item.timeMs !== undefined ? { timeMs: item.timeMs } : {}),
+      }
+    }
+  }
+  return out ?? history
+}
+
+/** Project one process record to slim `stepHistory` refs while keeping its live `stdout`/`frame` intact. */
+export function slimProcessRecord(proc) {
+  if (!proc || typeof proc !== 'object' || !Array.isArray(proc.stepHistory) || proc.stepHistory.length === 0) {
+    return proc
+  }
+  const slimmed = slimStepHistory(proc.stepHistory)
+  return slimmed === proc.stepHistory ? proc : { ...proc, stepHistory: slimmed }
+}
+
+/** Project every process in a `proc-tree` map to slim `stepHistory` refs. */
+export function slimProcessTree(procs) {
+  if (!procs || typeof procs !== 'object') return {}
+  let changed = false
+  const out = {}
+  for (const [pid, proc] of Object.entries(procs)) {
+    const slim = slimProcessRecord(proc)
+    if (slim !== proc) changed = true
+    out[pid] = slim
+  }
+  return changed ? out : procs
+}
