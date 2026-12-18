@@ -202,7 +202,8 @@ int main(int argc, char **argv) {
     const char *usage = "tree-sitter outline|parse|check|query [PATTERN] [--lang LANG] [--where TEXT] [--replace TEXT] [FILE|-]";
     if (argc < 2) return fail(usage);
     const char *cmd = argv[1], *file = NULL, *name = NULL, *pattern = NULL, *filter = NULL, *replace = NULL;
-    if (!strcmp(cmd, "--help")) { puts(usage); return 0; }
+    if (!strcmp(cmd, "--help") || !strcmp(cmd, "-h")) { puts(usage); return 0; }
+    if (!strcmp(cmd, "--version") || !strcmp(cmd, "-V")) { puts("chronolog-tree-sitter 0.1.0"); return 0; }
     int query = !strcmp(cmd, "query");
     if (!query && strcmp(cmd, "outline") && strcmp(cmd, "parse") && strcmp(cmd, "check")) return fail(usage);
     for (int i = 2; i < argc; i++) {

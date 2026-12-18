@@ -801,22 +801,53 @@ fn cmd_wc(args: &[String], cwd: &str, stdin: &[u8], stdout: &mut Vec<u8>, stderr
         show_w = true;
         show_c = true;
     }
-    let contents;
-    let data = if files.is_empty() {
-        stdin
-    } else {
-        contents = match read_inputs(&files, cwd, stdin, stderr, "wc") {
-            Ok(b) => b,
-            Err(rc) => return rc,
-        };
-        &contents[..]
+    let format_counts = |l: usize, w: usize, c: usize, label: Option<&str>| {
+        let mut parts = Vec::new();
+        if show_l { parts.push(l.to_string()); }
+        if show_w { parts.push(w.to_string()); }
+        if show_c { parts.push(c.to_string()); }
+        match label {
+            Some(name) => format!("{} {name}", parts.join(" ")),
+            None => parts.join(" "),
+        }
     };
-    let mut parts = Vec::new();
-    if show_l { parts.push(data.iter().filter(|&&b| b == b'\n').count().to_string()); }
-    if show_w { parts.push(String::from_utf8_lossy(data).split_whitespace().count().to_string()); }
-    if show_c { parts.push(data.len().to_string()); }
-    let _ = writeln!(stdout, "{}", parts.join(" "));
-    0
+    let count_bytes = |data: &[u8]| {
+        let l = data.iter().filter(|&&b| b == b'\n').count();
+        let w = String::from_utf8_lossy(data).split_whitespace().count();
+        let c = data.len();
+        (l, w, c)
+    };
+    if files.is_empty() {
+        let (l, w, c) = count_bytes(stdin);
+        let _ = writeln!(stdout, "{}", format_counts(l, w, c, None));
+        return 0;
+    }
+    let (mut tot_l, mut tot_w, mut tot_c) = (0usize, 0usize, 0usize);
+    let mut rc = 0;
+    for f in &files {
+        let data = if f == "-" {
+            stdin.to_vec()
+        } else {
+            let p = resolve_path(cwd, f);
+            match std::fs::read(&p) {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = writeln!(stderr, "wc: {f}: {e}");
+                    rc = 1;
+                    continue;
+                }
+            }
+        };
+        let (l, w, c) = count_bytes(&data);
+        tot_l += l;
+        tot_w += w;
+        tot_c += c;
+        let _ = writeln!(stdout, "{}", format_counts(l, w, c, Some(f)));
+    }
+    if files.len() > 1 {
+        let _ = writeln!(stdout, "{}", format_counts(tot_l, tot_w, tot_c, Some("total")));
+    }
+    rc
 }
 
 enum GrepMatcher<'a> {
