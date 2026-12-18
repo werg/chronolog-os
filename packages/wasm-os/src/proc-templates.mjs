@@ -215,7 +215,10 @@ export function templateForkUpdates({
   }
   if (record(tty) && Number.isSafeInteger(tty.cols) && Number.isSafeInteger(tty.rows) &&
       (tty.cols !== DEFAULT_TEMPLATE_TTY.cols || tty.rows !== DEFAULT_TEMPLATE_TTY.rows)) {
-    updates.push(procUpdate(topic, 'resize', { pid: childPid, cols: tty.cols, rows: tty.rows, sigwinch: true }))
+    // Raw/TUI programs redraw on SIGWINCH; cooked line-mode REPLs (Python, SQLite, JS)
+    // update tty dimensions with `signal: false` so a fork stays in `waiting (stdin)` with
+    // zero wasted post-fork SIGWINCH quanta.
+    updates.push(procUpdate(topic, 'resize', { pid: childPid, cols: tty.cols, rows: tty.rows, signal: Boolean(tty.raw) }))
   }
   return updates
 }
