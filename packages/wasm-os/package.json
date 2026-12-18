@@ -43,6 +43,7 @@
     "./timeline": "./src/timeline.mjs",
     "./proc-tree": "./src/proc-tree.mjs",
     "./proc-templates": "./src/proc-templates.mjs",
+    "./proc-coprocessor": "./src/proc-coprocessor.mjs",
     "./proc-interactions": "./src/proc-interactions.mjs",
     "./registry": "./src/registry.mjs",
     "./preinstalled": "./src/preinstalled.mjs",

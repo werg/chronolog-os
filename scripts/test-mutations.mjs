@@ -22,6 +22,8 @@ const autoport = 'packages/nix-autoport/'
 const autoportTest = 'tests/nix-autoport.test.mjs'
 const emport = 'scripts/desktop-apps/emport/capture.mjs'
 const notebook = 'packages/wasm-os/src/notebook-kernel.mjs'
+const procCoprocessor = 'packages/wasm-os/src/proc-coprocessor.mjs'
+const procInteractions = 'packages/wasm-os/src/proc-interactions.mjs'
 const notebookOutputs = 'packages/wasm-os/src/notebook-outputs.mjs'
 const kernelDriver = 'packages/wasm-os/src/chronolog_kernel.py'
 const notebookPreview = 'scripts/desktop-apps/notebook-preview.mjs'
@@ -807,7 +809,7 @@ const sites = [
       "    if (false) throw refusal('invalid_budget', 'maxQuanta must be a positive integer.')\n    const line = encodeKernelRequest",
       'maxQuanta must be a positive integer'],
   ]],
-  ['tests/notebook-kernel.test.mjs', 'kernelLiveStatus detects yielded cooperative kernels and cross-owner HTTP waits without execution', notebook, [
+  ['tests/notebook-kernel.test.mjs', 'kernelLiveStatus detects yielded cooperative kernels and cross-owner HTTP waits without execution', procCoprocessor, [
     ['const waitingForOtherOwner = Boolean(isHttp && typeof deviceKey === \'string\' && deviceKey && ownerKey && ownerKey !== deviceKey)',
       'const waitingForOtherOwner = false',
       'peer-b sees that peer-a owns the pending HTTP fetch'],
@@ -817,14 +819,19 @@ const sites = [
       "if (false) {\n          throw sandboxError('SANDBOX_PATCH_FAILED', `Patch deletion mismatch",
       'SANDBOX_PATCH_FAILED'],
   ]],
-  ['tests/notebook-kernel.test.mjs', 'coprocessor reserves the read and stops before stepping a late checkpoint', notebook, [
+  ['tests/notebook-kernel.test.mjs', 'coprocessor reserves the read and stops before stepping a late checkpoint', procCoprocessor, [
     ["if (stopped) return { action: 'stopped' }", "if (false) return { action: 'stopped' }", 'stop during get prevents a late step'],
     ["if (stopped || stepping) return { action: 'busy' }", "if (stopped) return { action: 'busy' }", 'a second tick must not repeat the checkpoint read'],
   ]],
-  ['tests/notebook-kernel.test.mjs', 'createKernelCoprocessor avoids duplicate work via baton leases, takes over on lease expiry, and supports relay mode & attach', notebook, [
+  ['tests/notebook-kernel.test.mjs', 'createKernelCoprocessor avoids duplicate work via baton leases, takes over on lease expiry, and supports relay mode & attach', procCoprocessor, [
     ['if (remoteLease && remoteLease.step === proc.step && t < remoteLease.leaseUntil) {',
       'if (false) {',
       'Peer B defers while Peer A holds a live step lease'],
+  ]],
+  ['tests/proc-interactions.test.mjs', 'generalized POSIX TTY discipline and VFS flush apply uniformly across all REPLs and raw TUIs', procInteractions, [
+    ['return { barrier: submit || interrupt, flushVfs: submit }',
+      'return { barrier: submit || interrupt, flushVfs: false }',
+      'Enter submit must enable automatic VFS flush for all POSIX programs'],
   ]],
   ['tests/notebook-kernel.test.mjs', 'warm kernel ready-checkpoint template forks in O(1) and rejects mismatched or dirty templates', notebook, [
     ["const tplPermissions = normalizeTemplatePermissions({ ...permissions, deliver: 'admins', signal: 'admins' })",
@@ -901,5 +908,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 327,
+  expected: 328,
 })

@@ -17,18 +17,25 @@ import {
   guardSave,
   interactionUpdates,
   isCanonicalVfsPath,
+  isCookedLineTty,
+  isRawTuiTty,
   planProcOperation,
+  posixTerminalInputPolicy,
   prepareProcessSubmission,
   roomProcessPermissions,
   roomTemplatePermissions,
+  shouldCommitSharedResize,
+  shouldRebaseLineInput,
   slimProcessRecord,
   slimProcessTree,
   slimStepHistory,
   stepHasContent,
   terminalJobApply,
   terminalJobUpdates,
+  terminalPreviewBarrier,
   validProcSubmission,
 } from '../packages/wasm-os/src/proc-interactions.mjs'
+import { createProcessCoprocessor, PROC_ACTIVITY_FORMAT, processLiveStatus } from '../packages/wasm-os/src/proc-coprocessor.mjs'
 import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import {
   collectJobContentHashes,
@@ -568,4 +575,65 @@ test('describeOsProgram, prefetchOsProcess, and prefetchOsShell generalize OS pr
   assert.equal(procRes.queued, 2)
   assert.deepEqual(calls[4], ['prefetchWasi', { descriptorRef: shellDesc, priority: 'active' }])
   assert.deepEqual(calls[5], ['prefetch', [ckpt], { priority: 'active' }])
+})
+
+test('generalized POSIX TTY discipline and VFS flush apply uniformly across all REPLs and raw TUIs', () => {
+  const cookedTty = { cols: 80, rows: 24, raw: false, echo: true, blockingStdin: true }
+  const rawTty = { cols: 80, rows: 24, raw: true, echo: false }
+  assert.equal(isCookedLineTty(cookedTty), true)
+  assert.equal(isRawTuiTty(rawTty), true)
+  assert.equal(shouldRebaseLineInput({ tty: cookedTty }), true)
+  assert.equal(shouldRebaseLineInput({ tty: rawTty }), false)
+  assert.equal(shouldRebaseLineInput({ tty: cookedTty }, { stagedEditor: true }), false)
+  assert.equal(shouldCommitSharedResize({ tty: cookedTty }, { isLocal: false }), false)
+  assert.equal(shouldCommitSharedResize({ tty: cookedTty }, { isLocal: true }), true)
+  assert.equal(shouldCommitSharedResize({ tty: rawTty }, { isLocal: false }), true)
+
+  // Printable chars in cooked line-mode defer Wasm previews; Enter submits AND enables automatic VFS flush for ANY POSIX program
+  assert.deepEqual(posixTerminalInputPolicy({ data: 'abc', tty: cookedTty }), { barrier: false, flushVfs: false, deferPreview: true })
+  assert.deepEqual(
+    posixTerminalInputPolicy({ data: '\r', tty: cookedTty }),
+    { barrier: true, flushVfs: true },
+    'Enter submit must enable automatic VFS flush for all POSIX programs',
+  )
+  assert.deepEqual(posixTerminalInputPolicy({ data: '\x03', tty: cookedTty }), { barrier: true, flushVfs: false })
+  assert.deepEqual(posixTerminalInputPolicy({ data: '\r', tty: rawTty, prompt: 'File Name to Write: a.txt', stagedEditor: true }), { barrier: true, flushVfs: true })
+  assert.equal(terminalPreviewBarrier({ status: 'exited' }), true)
+  assert.equal(terminalPreviewBarrier({ status: 'waiting' }), false)
+
+  // terminalJobApply enables automatic POSIX zygote templates for sqlite3, js, python3, pi
+  for (const prog of ['python3', 'sqlite3', 'js', 'pi']) {
+    assert.deepEqual(terminalJobApply([prog], 'os/desktop', '/mnt/shared'), { topic: 'os/desktop', useTemplate: true })
+  }
+  assert.deepEqual(terminalJobApply(['bc'], 'os/desktop', '/mnt/shared'), { topic: 'os/desktop' })
+})
+
+test('createProcessCoprocessor coordinates multi-quantum stepping with baton leases for any POSIX proc-tree process', async () => {
+  let step = 1
+  let status = 'yielded'
+  let t = 1000
+  const events = []
+  assert.deepEqual(processLiveStatus({ status: 'waiting', waitReason: 'http', owner: 'peer-a', step: 2 }, { deviceKey: 'peer-b' }), {
+    state: 'waiting-http', step: 2, incarnation: null, cooperative: false, waitingForOtherOwner: true, owner: 'peer-a', httpRequest: null,
+  })
+  const coproc = createProcessCoprocessor({
+    pid: 'py-1',
+    peerId: 'peer-b',
+    now: () => t,
+    getProc: async () => ({ pid: 'py-1', status, step }),
+    stepProc: async () => { step += 1; status = 'waiting'; return { stepped: true, yielded: false, proc: { pid: 'py-1', status, step } } },
+    onStatus: ev => events.push(ev.event),
+  })
+  // Remote baton lease defers duplicate stepping on step 1
+  coproc.notifyRemote({ format: PROC_ACTIVITY_FORMAT, pid: 'py-1', peerId: 'peer-a', by: 'Alice', status: 'stepping', step: 1, leaseUntil: 3000 })
+  const deferred = await coproc.tick()
+  assert.equal(deferred.action, 'deferred')
+  assert.equal(step, 1)
+  // Lease expires -> peer-b takes over deterministically and finishes the process
+  t = 4000
+  const stepped = await coproc.tick()
+  assert.equal(stepped.action, 'stepped')
+  assert.equal(step, 2)
+  assert.equal(coproc.stepsTaken, 1)
+  coproc.stop()
 })

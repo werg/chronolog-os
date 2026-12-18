@@ -19,6 +19,7 @@ import {
   sameTemplatePermissions,
   templatePidFor,
 } from './proc-templates.mjs'
+import { coprocessBackupDelayMs, createProcessCoprocessor, processLiveStatus } from './proc-coprocessor.mjs'
 
 export const KERNEL_PROTOCOL = 'chronolog-kernel/1'
 export const KERNEL_MODULE = 'chronolog_kernel'
@@ -255,13 +256,14 @@ export function kernelLiveStatus(proc, { deviceKey = null, pid = proc?.pid } = {
       incarnation: null, ownerKey: null, canContinue: false, waitingForOtherOwner: false, waiting: null }
   }
   const basis = kernelBasis(proc, typeof pid === 'string' ? pid : proc.pid)
-  const ownerKey = typeof proc.ownerKey === 'string' && proc.ownerKey ? proc.ownerKey : null
-  const isEnded = proc.status === 'exited' || proc.status === 'killed'
-  const isHttp = waitingForHttp(proc)
-  const isPipe = proc.status === 'waiting' && proc.waitReason === 'pipe'
-  const isYielded = proc.status === 'yielded'
+  const live = processLiveStatus(proc, { deviceKey })
+  const ownerKey = live.owner
+  const isEnded = live.state === 'exited' || live.state === 'killed'
+  const isHttp = live.state === 'waiting-http'
+  const isPipe = live.state === 'waiting-pipe'
+  const isYielded = live.cooperative
   const state = isEnded ? 'ended' : isHttp ? 'waiting_http' : isPipe ? 'waiting_pipe' : isYielded ? 'yielded' : 'idle'
-  const waitingForOtherOwner = Boolean(isHttp && typeof deviceKey === 'string' && deviceKey && ownerKey && ownerKey !== deviceKey)
+  const waitingForOtherOwner = live.waitingForOtherOwner
   let waiting = null
   const frames = parseKernelFrames(proc.stdout ?? proc.stdoutDelta)
   if (isHttp) {
@@ -793,32 +795,11 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
 
 export const KERNEL_ACTIVITY_FORMAT = 'chronolog-notebook-activity/v1'
 export const kernelActivityTopic = pid => `os-nb-activity:${pid}`
-
-/** Deterministic small backup delay in [40, 200] ms derived from (peerId, step) to prevent takeover thundering herds. */
-export function coprocessBackupDelayMs(peerId, step) {
-  let h = 2166136261 >>> 0
-  const s = `${peerId ?? ''}:${step ?? 0}`
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i)
-    h = Math.imul(h, 16777619) >>> 0
-  }
-  return 40 + (h % 161)
-}
+export { coprocessBackupDelayMs }
 
 /**
- * Deterministic cross-peer coprocessor for a shared notebook kernel.
- *
- * Temporal semantics:
- *   - Every `step(pid)` is a pure deterministic transition of `(pid, step, checkpointRoot)` fenced
- *     by `expected`, so any peer with `compute` permission produces the bit-identical next checkpoint
- *     and races resolve cleanly via `kernel:stale`.
- *   - To avoid wasted duplicate CPU across caring peers, a stepping peer broadcasts a short ephemeral
- *     baton lease (`status: 'stepping', step, peerId, leaseUntil`) over `signals`. Other peers shadow
- *     live progress without duplicating work and automatically take over after `leaseUntil + backupDelayMs`
- *     if the active stepper disconnects or stalls.
- *   - In `mode: 'auto'` (default), the active stepper runs continuously at 0 ms overhead while caring
- *     peers provide instant failover. In `mode: 'relay'`, after stepping step `k`, a peer yields a
- *     brief `relayHandOffMs` baton so another active peer can claim step `k+1` immediately.
+ * Deterministic cross-peer coprocessor for a shared notebook kernel, delegating
+ * baton-lease coordination and automatic failover to upstream `createProcessCoprocessor`.
  */
 export function createKernelCoprocessor({
   session,
@@ -836,152 +817,25 @@ export function createKernelCoprocessor({
   onError = (error, operation) => console.warn(operation, error),
 } = {}) {
   if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
-  let stopped = false
-  let stepping = false
-  let stepsTaken = 0
-  let lastSteppedStep = -1
-  let remoteLease = null // { peerId, by, step, leaseUntil }
-  let wakeTimer = null
-  const abortController = new AbortController()
-
-  function clearWake() {
-    if (wakeTimer !== null) { clearTimeout(wakeTimer); wakeTimer = null }
-  }
-
-  function broadcast(payload) {
-    if (!signals?.available || typeof signals.send !== 'function') return
-    void Promise.resolve().then(() => signals.send({
-      topic: kernelActivityTopic(pid),
-      payload: { format: KERNEL_ACTIVITY_FORMAT, pid, peerId, by, ...payload },
-    })).catch(error => onError(error, 'Sending kernel activity'))
-  }
-
-  function notifyRemote(payload) {
-    if (!record(payload) || payload.format !== KERNEL_ACTIVITY_FORMAT || payload.pid !== pid) return
-    if (payload.peerId === peerId) return
-    if (payload.status === 'stepping' && Number.isSafeInteger(payload.step)) {
-      remoteLease = {
-        peerId: String(payload.peerId ?? ''),
-        by: String(payload.by ?? 'someone'),
-        step: payload.step,
-        leaseUntil: Number.isFinite(payload.leaseUntil) ? payload.leaseUntil : now() + leaseMs,
-      }
-      onStatus?.({ event: 'peer-stepping', pid, step: payload.step, by: remoteLease.by, peerId: remoteLease.peerId })
-    } else if (payload.status === 'idle' || payload.status === 'handoff') {
-      if (remoteLease && (!payload.peerId || remoteLease.peerId === payload.peerId)) remoteLease = null
-      if (!stopped) schedule(0)
-    }
-  }
-
-  function backgroundTick() {
-    void tick().catch(error => { if (!stopped) onError(error, 'Advancing notebook kernel') })
-  }
-
-  function schedule(delayMs) {
-    if (stopped) return
-    clearWake()
-    wakeTimer = setTimeout(() => { wakeTimer = null; backgroundTick() }, Math.max(0, delayMs))
-  }
-
-  /**
-   * Inspect the shared kernel once and either:
-   *   - step it immediately (0 ms) when yielded and unleased,
-   *   - defer cleanly when another peer holds an active baton lease for this exact step, or
-   *   - report settled/idle when the computation is no longer yielded.
-   */
-  async function tick() {
-    if (stopped || stepping) return { action: 'busy' }
-    stepping = true
-    try {
-      return await advance()
-    } finally {
-      stepping = false
-    }
-  }
-
-  async function advance() {
-    const proc = await transport.get(pid)
-    if (stopped) return { action: 'stopped' }
-    if (!proc || proc.status !== 'yielded') {
-      remoteLease = null
-      onStatus?.({ event: 'settled', pid, status: proc?.status ?? 'missing', step: proc?.step ?? null })
-      return { action: 'settled', proc }
-    }
-    if (stepsTaken >= maxQuanta) {
-      onStatus?.({ event: 'budget', pid, step: proc.step, stepsTaken })
-      return { action: 'budget', proc }
-    }
-    const t = now()
-    if (remoteLease && remoteLease.step === proc.step && t < remoteLease.leaseUntil) {
-      const waitMs = (remoteLease.leaseUntil - t) + coprocessBackupDelayMs(peerId, proc.step)
-      schedule(waitMs)
-      return { action: 'deferred', by: remoteLease.by, step: proc.step, waitMs }
-    }
-    if (mode === 'relay' && lastSteppedStep === proc.step - 1 && !remoteLease) {
-      // Brief baton yield so another caring peer can take the next step; step ourselves if none claims it.
-      lastSteppedStep = -1
-      broadcast({ status: 'handoff', step: proc.step })
-      schedule(relayHandOffMs)
-      return { action: 'handoff', step: proc.step }
-    }
-    const claimedStep = proc.step
-    broadcast({ status: 'stepping', step: claimedStep, leaseUntil: now() + leaseMs })
-    try {
-      const res = await session.stepOnce(pid, { signal: abortController.signal, [observedCheckpoint]: proc })
-      if (res.stepped) {
-        stepsTaken += 1
-        lastSteppedStep = claimedStep
-        onStatus?.({ event: 'stepped', pid, step: res.proc?.step ?? null, stepsTaken, by })
-      }
-      if (res.yielded && !stopped) schedule(0)
-      else broadcast({ status: 'idle', step: res.proc?.step ?? claimedStep })
-      return { action: 'stepped', stepped: res.stepped, proc: res.proc, stepsTaken }
-    } catch (error) {
-      if (error?.code === 'kernel:stale') {
-        // Another peer landed this exact step first — converge cleanly onto their newer checkpoint.
-        if (!stopped) schedule(0)
-        return { action: 'converged', step: claimedStep }
-      }
-      if (error?.code === 'kernel:interrupted') return { action: 'stopped' }
-      throw error
-    }
-  }
-
-  let started = false
-  function start() {
-    if (started || stopped) return
-    started = true
-    if (signals?.available && typeof signals.subscribe === 'function') {
-      (async () => {
-        try {
-          for await (const frame of signals.subscribe({ topics: [kernelActivityTopic(pid)], signal: abortController.signal })) {
-            if (stopped) break
-            notifyRemote(frame?.payload)
-          }
-        } catch (error) {
-          if (!abortController.signal.aborted) onError(error, 'Receiving kernel activity')
-        }
-      })()
-    }
-    backgroundTick()
-  }
-
-  function stop() {
-    if (stopped) return
-    stopped = true
-    clearWake()
-    abortController.abort()
-    broadcast({ status: 'idle' })
-  }
-
-  return {
-    start,
-    stop,
-    tick,
-    notifyRemote,
-    get stepsTaken() { return stepsTaken },
-    get activeLease() { return remoteLease },
-  }
+  return createProcessCoprocessor({
+    getProc: id => transport.get(id),
+    stepProc: (id, proc, signal) => session.stepOnce(id, { signal, [observedCheckpoint]: proc }),
+    pid,
+    peerId,
+    by,
+    signals,
+    signalTopic: kernelActivityTopic(pid),
+    signalFormat: KERNEL_ACTIVITY_FORMAT,
+    maxQuanta,
+    leaseMs,
+    mode,
+    relayHandOffMs,
+    now,
+    onStatus,
+    onError,
+    isStaleError: error => error?.code === 'kernel:stale',
+    isAbortedError: error => error?.code === 'kernel:interrupted',
+  })
 }
 
 /**

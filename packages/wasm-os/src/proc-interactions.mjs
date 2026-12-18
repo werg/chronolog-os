@@ -3,6 +3,7 @@
 // process submission preparation, terminal foreground job updates, and room permission rules.
 // Presentation, window managers, and browser retry journals stay in the host application.
 import { operation } from './operation.mjs'
+import { shouldUseTemplate } from './proc-templates.mjs'
 
 export const procBasis = proc => ({
   incarnation: proc?.incarnation ?? null,
@@ -264,10 +265,66 @@ export function terminalJobApply(argv, topic, cwd) {
       return { topic, protectFile: path }
     }
   }
-  if (argv.length === 1 && ['python', 'python3'].includes(argv[0])) {
+  if (argv.length === 1 && shouldUseTemplate(argv[0])) {
     return { topic, useTemplate: true }
   }
   return { topic }
+}
+
+/** Whether `tty` is in POSIX canonical cooked line-mode (echo on, raw off). */
+export function isCookedLineTty(tty) {
+  return Boolean(tty?.echo === true && !tty.raw)
+}
+
+/** Whether `tty` is in POSIX raw full-screen TUI mode. */
+export function isRawTuiTty(tty) {
+  return Boolean(tty?.raw === true)
+}
+
+/**
+ * Whether a terminal process should rebase pending line-mode input cleanly across concurrent
+ * peer lines/resizes (true for any POSIX cooked line-mode TTY unless staged editor mode is active).
+ */
+export function shouldRebaseLineInput(proc, { stagedEditor = false } = {}) {
+  if (stagedEditor) return false
+  if (proc?.tty && typeof proc.tty === 'object') return !proc.tty.raw
+  return true
+}
+
+/**
+ * Whether a viewer should commit a shared `resize` step to the process topic.
+ * Shared cooked line-mode REPLs wrap locally in each viewer's xterm, so committing per-viewer
+ * resizes creates noisy conflicts without changing output; raw TUIs and local windows do resize.
+ */
+export function shouldCommitSharedResize(proc, { isLocal = false } = {}) {
+  if (isLocal) return true
+  return !isCookedLineTty(proc?.tty)
+}
+
+/**
+ * Generalized POSIX TTY scheduling hints for terminal input (browser or CLI):
+ * - Staged full-screen editors (`stagedEditor: true`) hold drafts until a save/discard prompt.
+ * - Canonical cooked line-mode TTYs defer Wasm preview while locally echoing printable text.
+ * - Any line submission (`\r`/`\n`) acts as a barrier AND enables automatic VFS flush so ANY
+ *   POSIX program writing to `/mnt/shared` commits its staged `driveOutput` atomically.
+ */
+export function posixTerminalInputPolicy({ data = '', tty = null, prompt = '', stagedEditor = false } = {}) {
+  if (stagedEditor) {
+    const save = ['\r', '\n', '\r\n'].includes(data) && /^(?:File Name to Write|Write to File):[^\r\n]*$/u.test(prompt)
+    const discard = (data === 'n' || data === 'N') && /^Save modified buffer\?[ \t]*$/u.test(prompt)
+    return { barrier: save || discard, flushVfs: save }
+  }
+  if (isCookedLineTty(tty) && tty.blockingStdin !== false && /^[\x20-\x7f]+$/u.test(data)) {
+    return { barrier: false, flushVfs: false, deferPreview: true }
+  }
+  const submit = /[\r\n]/u.test(data)
+  const interrupt = ['\x03', '\x04', '\x11', '\x1c'].includes(data)
+  return { barrier: submit || interrupt, flushVfs: submit }
+}
+
+/** True when a local preview reached terminal process exit/kill and should flush staged edits. */
+export function terminalPreviewBarrier(proc) {
+  return proc?.status === 'exited' || proc?.status === 'killed'
 }
 
 /**
