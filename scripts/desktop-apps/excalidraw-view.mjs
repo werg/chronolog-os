@@ -35,11 +35,17 @@ function downloadNotices() {
   link.click()
 }
 
-// Register with the Desktop once the embedded fonts are in, so text
-// measurement is final before the first checkpoint or restore.
+// Register with the Desktop once the default scene font is ready, so text
+// measurement is final before the first checkpoint or restore without eagerly
+// decoding hundreds of unused unicode-range / fallback font faces into RAM.
 async function join(api) {
   await document.fonts.ready
-  await Promise.allSettled([...document.fonts].filter(face => face.status === 'unloaded').map(face => face.load()))
+  const eagerFamilies = new Set(['Excalifont'])
+  await Promise.allSettled(
+    [...document.fonts]
+      .filter(face => face.status === 'unloaded' && eagerFamilies.has(face.family.replace(/^["']|["']$/g, '')))
+      .map(face => face.load()),
+  )
   for (let i = 0; i < 3; i++) await frame()
   globalThis.excalidrawAPI = api
   let pendingNotify = null
@@ -122,7 +128,7 @@ function App() {
     theme,
     langCode: 'en',
     name: 'Excalidraw',
-    autoFocus: true,
+    autoFocus: false,
     aiEnabled: false,
     // No embeds, link previews or library downloads: the window is offline.
     validateEmbeddable: () => false,
