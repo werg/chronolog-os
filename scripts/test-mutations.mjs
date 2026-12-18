@@ -819,12 +819,15 @@ const sites = [
       "if (false) {\n          throw sandboxError('SANDBOX_PATCH_FAILED', `Patch deletion mismatch",
       'SANDBOX_PATCH_FAILED'],
   ]],
+  ['tests/proc-interactions.test.mjs', 'relay ignores leases for a replaced process', procCoprocessor, [
+    ['(remoteLease.incarnation != null && remoteLease.incarnation !== proc.incarnation)', 'false', 'a previous incarnation cannot defer step zero'],
+  ]],
   ['tests/notebook-kernel.test.mjs', 'coprocessor reserves the read and stops before stepping a late checkpoint', procCoprocessor, [
     ["if (stopped) return { action: 'stopped' }", "if (false) return { action: 'stopped' }", 'stop during get prevents a late step'],
     ["if (stopped || stepping) return { action: 'busy' }", "if (stopped) return { action: 'busy' }", 'a second tick must not repeat the checkpoint read'],
   ]],
   ['tests/notebook-kernel.test.mjs', 'createKernelCoprocessor avoids duplicate work via baton leases, takes over on lease expiry, and supports relay mode & attach', procCoprocessor, [
-    ['if (remoteLease && remoteLease.step === proc.step && t < remoteLease.leaseUntil) {',
+    ['if (remoteLease) {',
       'if (false) {',
       'Peer B defers while Peer A holds a live step lease'],
   ]],

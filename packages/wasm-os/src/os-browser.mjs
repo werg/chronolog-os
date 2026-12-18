@@ -778,24 +778,36 @@ const toCasRef = value => {
   return m ? `cas:sha256-${m[1]}` : null
 }
 
-/**
- * Prefetch the CAS working set of a Chronolog OS process (WASI descriptor + checkpoint/RAM roots).
- * Works across any Chronolog `LogApplicationSession` or `RemoteLogApplication`.
- */
-export function prefetchOsProcess(app, { descriptorRef, checkpointRoot, ramRoot, priority = 'explicit' } = {}) {
+function prefetchPriority(priority) {
+  if (priority === 'active' || priority === 'high') return 'active'
+  return priority === 'idle' ? 'idle' : 'explicit'
+}
+
+function trackPrefetch(handle, signal) {
+  if (!signal || typeof handle?.cancel !== 'function') return
+  const cancel = () => handle.cancel()
+  if (signal.aborted) return cancel()
+  signal.addEventListener('abort', cancel, { once: true })
+  handle.onRelease?.(() => signal.removeEventListener('abort', cancel))
+}
+
+/** Queue the unique process roots supported by this attachment. */
+export function prefetchOsProcess(app, { descriptorRef, checkpointRoot, ramRoot, priority = 'explicit', signal } = {}) {
+  signal?.throwIfAborted()
   const descriptor = toCasRef(descriptorRef)
   const refs = new Set([descriptor, toCasRef(checkpointRoot), toCasRef(ramRoot)])
   refs.delete(null)
-  const queued = refs.size
-  const mappedPriority = priority === 'high' || priority === 'active'
-    ? 'active'
-    : priority === 'idle' ? 'idle' : 'explicit'
+  const rank = prefetchPriority(priority)
+  let queued = 0
   if (descriptor && typeof app?.prefetchWasiDescriptor === 'function') {
-    app.prefetchWasiDescriptor({ descriptorRef: descriptor, priority: mappedPriority })
+    trackPrefetch(app.prefetchWasiDescriptor({ descriptorRef: descriptor, priority: rank }), signal)
     refs.delete(descriptor)
+    queued++
   }
-  if (refs.size > 0 && typeof app?.prefetch === 'function') {
-    app.prefetch([...refs], { priority: mappedPriority })
+  if (refs.size && typeof app?.prefetch === 'function') {
+    signal?.throwIfAborted()
+    trackPrefetch(app.prefetch([...refs], { priority: rank }), signal)
+    queued += refs.size
   }
   return { queued }
 }
@@ -805,19 +817,27 @@ export function prefetchOsProcess(app, { descriptorRef, checkpointRoot, ramRoot,
  * `/pkg/*` root manifests alone without unused package bodies, mounted VFS Prolly index + key
  * directory dentries, and optionally the nested WASI compute Worker via `app.warmCompute()`).
  */
-export async function prefetchOsShell(app, {
+export async function prefetchOsShell(app, { warmCompute = false, ...options } = {}) {
+  options.signal?.throwIfAborted()
+  const warm = async () => warmCompute && typeof app?.warmCompute === 'function' && Boolean(await app.warmCompute())
+  const [worker, content] = await Promise.allSettled([warm(), prefetchShellContent(app, options)])
+  options.signal?.throwIfAborted()
+  const errors = [worker, content].filter(result => result.status === 'rejected').map(result => result.reason)
+  if (errors.length > 1) throw new AggregateError(errors, 'Shell prefetch failed')
+  if (errors.length) throw errors[0]
+  return { ...content.value, workerWarmed: worker.value }
+}
+
+async function prefetchShellContent(app, {
   osTopic = 'os/desktop',
   vfsTopic = 'vfs',
   driveDirs = ['/', '/shared'],
-  warmCompute = false,
   priority = 'explicit',
+  signal,
 } = {}) {
-  let workerWarmed = false
-  if (warmCompute && typeof app?.warmCompute === 'function') {
-    workerWarmed = Boolean(await app.warmCompute())
-  }
+  signal?.throwIfAborted()
   const binding = app?.session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)
-  if (!binding) return { queued: 0, workerWarmed, hasDriveRoot: false }
+  if (!binding) return { queued: 0, hasDriveRoot: false }
   const descriptors = Array.isArray(binding.config?.derive?.descriptors) ? binding.config.derive.descriptors : []
   const rawShellDesc = descriptors.find(d => typeof d === 'string' && HEX_CAS_RE.test(d))
     ?? (descriptors[0] && typeof descriptors[0] === 'object' ? (descriptors[0].ref ?? null) : null)
@@ -833,25 +853,26 @@ export async function prefetchOsShell(app, {
       driveFailure = new Error('Could not prefetch the file tree. ' + (error?.message ?? error), { cause: error })
     }
   }
+  signal?.throwIfAborted()
   let queued = 0
   const moduleRef = toCasRef(binding.module)
   if (moduleRef && typeof app.prefetch === 'function') {
-    app.prefetch([moduleRef], { priority: 'idle' })
+    trackPrefetch(app.prefetch([moduleRef], { priority: 'idle' }), signal)
     queued += 1
   }
   if (shellDesc && typeof app.prefetchWasiDescriptor === 'function') {
-    app.prefetchWasiDescriptor({
+    trackPrefetch(app.prefetchWasiDescriptor({
       descriptorRef: shellDesc,
       driveRoot,
       driveDirs,
-      priority: priority === 'active' ? 'active' : priority === 'idle' ? 'idle' : 'explicit',
-    })
+      priority: prefetchPriority(priority),
+    }), signal)
     queued += 1
   } else if (shellDesc) {
-    queued += prefetchOsProcess(app, { descriptorRef: shellDesc, priority }).queued
+    queued += prefetchOsProcess(app, { descriptorRef: shellDesc, priority, signal }).queued
   }
   if (driveFailure) throw driveFailure
-  return { queued, workerWarmed, hasDriveRoot: Boolean(driveRoot) }
+  return { queued, hasDriveRoot: Boolean(driveRoot) }
 }
 
 /**
@@ -890,6 +911,11 @@ export async function installWasiToolPackage(app, {
     }],
   })
   const settled = await observeOperation(op)
-  if (settled.outcome !== 'accepted') throw new Error(refusalReason(settled) ?? 'os:install_rejected')
+  if (settled.outcome !== 'accepted') {
+    const reason = refusalReason(settled) ?? 'os:install_rejected'
+    throw Object.assign(new Error(reason), {
+      code: 'OS_INSTALL_REJECTED', reason, operationId, phase: 'settlement', outcome: settled.outcome,
+    })
+  }
   return { name, ref: pkg.ref, wasmRef, bytes: raw.byteLength }
 }

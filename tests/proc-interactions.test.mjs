@@ -640,3 +640,31 @@ test('createProcessCoprocessor coordinates multi-quantum stepping with baton lea
   assert.equal(coproc.stepsTaken, 1)
   coproc.stop()
 })
+
+test('relay ignores leases for a replaced process', async () => {
+  const runner = createProcessCoprocessor({
+    pid: 'editor', peerId: 'local', mode: 'relay', now: () => 100, leaseMs: 200,
+    getProc: async () => ({ pid: 'editor', status: 'yielded', step: 0, incarnation: 2 }),
+    stepProc: async () => ({ stepped: true, yielded: false }),
+  })
+  try {
+    runner.notifyRemote({ format: PROC_ACTIVITY_FORMAT, pid: 'editor', peerId: 'remote',
+      status: 'stepping', step: 0, incarnation: 1, leaseUntil: Number.MAX_SAFE_INTEGER })
+    assert.equal(runner.activeLease.leaseUntil, 300)
+    assert.equal((await runner.tick()).action, 'stepped', 'a previous incarnation cannot defer step zero')
+  } finally { runner.stop() }
+})
+
+test('process prefetch deduplicates roots and cancels both queues', () => {
+  const signal = new AbortController()
+  const ref = digit => 'cas:sha256-' + digit.repeat(64)
+  let cancelled = 0
+  const queue = () => ({ cancel: () => { cancelled++ } })
+  const options = { descriptorRef: ref('a'), ramRoot: ref('b'), checkpointRoot: ref('b'), signal: signal.signal }
+  assert.equal(prefetchOsProcess({}, options).queued, 0)
+  const app = { prefetch: queue, prefetchWasiDescriptor: queue }
+  assert.equal(prefetchOsProcess(app, options).queued, 2)
+  signal.abort()
+  assert.equal(cancelled, 2)
+  assert.throws(() => prefetchOsProcess(app, options), { name: 'AbortError' })
+})
