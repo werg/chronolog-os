@@ -83,10 +83,11 @@ export function packageNotice(manifest, files) {
   if (file) return name + '\n' + file.text.trim() + '\n'
   const author = typeof manifest.author === 'string' ? manifest.author : manifest.author?.name
   const holder = name.startsWith('@excalidraw/') ? '2020 Excalidraw' : author || 'the ' + manifest.name + ' authors'
-  if (manifest.license === 'MIT') return name + '\n' + mit(holder)
-  if (manifest.license === 'ISC') return name + '\n' + isc(holder)
-  if (manifest.license === 'CC0-1.0') return name + '\nCC0 1.0 Universal public domain dedication by ' + holder + '.\n'
-  throw Error('No license text for ' + name + ' (' + manifest.license + ')')
+  const lic = manifest.license ?? (Array.isArray(manifest.licenses) ? manifest.licenses[0]?.type : undefined)
+  if (lic === 'MIT') return name + '\n' + mit(holder)
+  if (lic === 'ISC') return name + '\n' + isc(holder)
+  if (lic === 'CC0-1.0') return name + '\nCC0 1.0 Universal public domain dedication by ' + holder + '.\n'
+  throw Error('No license text for ' + name + ' (' + lic + ')')
 }
 
 export function fontNotice(families, ofl) {
@@ -118,7 +119,7 @@ export function excalidrawPage({ script, css, notices }) {
 <title>Excalidraw</title>
 <script>(${installDesktopBridge})()</script>
 <style>html,body,#root{margin:0;height:100%;overflow:hidden}
-.library-menu-browse-button,.library-menu-control-buttons a,.dropdown-menu-item[href]{display:none!important}</style>
+.library-menu-browse-button,.library-menu-control-buttons a,.dropdown-menu-item[href],.sidebar-trigger.default-sidebar-trigger,.excalidraw .HelpDialog__btn{display:none!important}</style>
 <style>${style}</style>
 <script type="text/plain" id="notices">${escape(notices)}</script>
 <script>globalThis.chronologExcalidrawNotices=document.getElementById('notices').textContent</script>
