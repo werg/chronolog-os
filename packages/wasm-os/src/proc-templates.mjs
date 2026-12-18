@@ -220,6 +220,141 @@ export function templateForkUpdates({
   return updates
 }
 
+/**
+ * Build an atomic single-fact O(1) CoW fork from a clean template with post-fork personalization
+ * and optional co-committed updates (e.g. a window manager `openWindow` command).
+ */
+export function warmTemplateForkUpdates({
+  topic = 'procs',
+  templatePid,
+  fromStep = null,
+  fromCheckpointRoot = null,
+  childPid,
+  permissions = null,
+  tty = null,
+  extraUpdates = [],
+}) {
+  const updates = templateForkUpdates({
+    topic,
+    templatePid,
+    fromStep,
+    fromCheckpointRoot,
+    childPid,
+    permissions,
+    tty,
+  })
+  if (Array.isArray(extraUpdates) && extraUpdates.length > 0) updates.push(...extraUpdates)
+  return updates
+}
+
+/** Collect all `cas:sha256-...` hex hashes referenced by an OS job spec (descriptor + packages). */
+export function collectJobContentHashes(jobSpec) {
+  const hashes = new Set()
+  const add = ref => {
+    const m = typeof ref === 'string' ? /^(?:cas:sha256-)?([0-9a-f]{64})$/u.exec(ref) : null
+    if (m) hashes.add(m[1])
+  }
+  if (typeof jobSpec === 'string') add(jobSpec)
+  else if (record(jobSpec)) {
+    add(jobSpec.descriptor)
+    if (record(jobSpec.packages)) {
+      for (const pkgRef of Object.values(jobSpec.packages)) add(pkgRef)
+    }
+  }
+  return [...hashes]
+}
+
+function memberCanForkTemplate(proc, member = null) {
+  if (!member) return true
+  const forkRule = proc?.permissions?.fork ?? 'owner'
+  if (forkRule === 'anyone') return true
+  if (forkRule === 'writers') return member.role === 'owner' || member.role === 'admin' || member.role === 'writer'
+  if (forkRule === 'admins') return member.role === 'owner' || member.role === 'admin'
+  if (forkRule === 'owner') return Boolean(member.key && proc.owner === member.key)
+  return false
+}
+
+/**
+ * Find a clean, fork-eligible warm template process for `program`, either from an already-read
+ * `trees` map or lazily on demand via `session.query(processTreeTopic(pid), ...)` so cold boots
+ * never have to materialize dormant `proc-tree/tpl-*` topics upfront.
+ */
+export async function findWarmProcessTemplate({
+  program,
+  descriptorRef = null,
+  argv = null,
+  env = null,
+  cwd = '/mnt/shared',
+  tty = DEFAULT_TEMPLATE_TTY,
+  maxFuel = null,
+  quantumFuel = null,
+  packages = null,
+  trees = null,
+  session = null,
+  member = null,
+  readyCheck = null,
+  queryOnDemand = true,
+} = {}) {
+  const base = String(program ?? '').split('/').at(-1)
+  const isPythonRepl = base === 'python' || base === 'python3'
+  const effectiveReady = readyCheck ?? (isPythonRepl
+    ? p => typeof p?.stdout === 'string' && p.stdout.endsWith('>>> ')
+    : null)
+  const candidates = []
+  if (typeof descriptorRef === 'string' && CAS_REF_RE.test(descriptorRef)) {
+    if (isPythonRepl) {
+      const pyPid = pythonReplTemplatePid(descriptorRef)
+      if (pyPid) candidates.push(pyPid)
+    }
+    const resolvedArgv = Array.isArray(argv) && argv.length > 0 ? argv : [base || 'proc']
+    const genericPid = templatePidFor({
+      program: base || 'proc',
+      descriptorRef,
+      argv: resolvedArgv,
+      env: record(env) ? env : {},
+      cwd,
+      tty,
+      packages: record(packages) ? packages : null,
+      ...(Number.isSafeInteger(maxFuel) ? { maxFuel, quantumFuel: quantumFuel ?? maxFuel } : {}),
+    })
+    if (!candidates.includes(genericPid)) candidates.push(genericPid)
+  }
+
+  const accepts = proc =>
+    isCleanTemplateProcess(proc, { descriptorRef, readyCheck: effectiveReady }) &&
+    Number.isSafeInteger(proc?.step) &&
+    CAS_REF_RE.test(proc?.checkpointRoot ?? '') &&
+    memberCanForkTemplate(proc, member)
+
+  // 1. Check already-materialized trees first (zero RPCs).
+  if (record(trees)) {
+    for (const pid of candidates) {
+      const topic = processTreeTopic(pid)
+      const proc = trees[topic]?.[pid]
+      if (accepts(proc)) return { topic, pid, proc }
+    }
+    // Fallback scan for legacy or custom-named templates matching prefix & descriptor.
+    const prefix = isPythonRepl ? 'tpl-python-repl-' : `${TEMPLATE_PREFIX}${base.toLowerCase().replace(/[^a-z0-9._-]/gu, '').slice(0, 16)}-`
+    for (const [topic, procs] of Object.entries(trees)) {
+      if (!topic.startsWith('proc-tree/tpl-') || !record(procs)) continue
+      for (const [pid, proc] of Object.entries(procs)) {
+        if (!pid.startsWith(prefix)) continue
+        if (accepts(proc)) return { topic, pid, proc }
+      }
+    }
+  }
+
+  // 2. Lazily query deterministic template topic(s) on demand when not in snapshot.
+  if (queryOnDemand && typeof session?.query === 'function') {
+    for (const pid of candidates) {
+      const topic = processTreeTopic(pid)
+      const proc = await queryOptionalTopic(session, topic, { query: 'get', arguments: { pid, history: 'refs' } })
+      if (accepts(proc)) return { topic, pid, proc }
+    }
+  }
+  return null
+}
+
 /** Derive a deterministic post-fork RNG seed from `(childPid, checkpointRoot)` so sibling forks never collide. */
 export function deterministicForkSeed(childPid, checkpointRoot = '') {
   return `fork:${childPid}:${fnv32Hex(`${childPid}:${checkpointRoot ?? ''}`)}`
@@ -486,6 +621,7 @@ export async function ensureWarmProcessTemplate(app, {
   includeHistory = typeof readyCheck === 'function',
   startQuanta = DEFAULT_TEMPLATE_START_QUANTA,
   operationPrefix = 'proc.prewarm',
+  prefetchContent = true,
 } = {}) {
   const bindingJobs = app.session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)?.config?.jobs
   const jobSpec = typeof jobName === 'string' && record(bindingJobs) ? bindingJobs[jobName] : null
@@ -501,6 +637,10 @@ export async function ensureWarmProcessTemplate(app, {
     ? [...argv]
     : (Array.isArray(jobSpec?.argv) && jobSpec.argv.length > 0 ? [...jobSpec.argv] : [jobName ?? 'proc'])
   const resolvedPackages = record(packages) ? packages : (record(jobSpec?.packages) ? jobSpec.packages : null)
+  if (prefetchContent && typeof app.session?.fetchContent === 'function') {
+    const hashes = collectJobContentHashes({ descriptor: resolved, ...(resolvedPackages ? { packages: resolvedPackages } : {}) })
+    if (hashes.length > 0) await app.session.fetchContent(hashes)
+  }
   const resolvedTty = { ...DEFAULT_TEMPLATE_TTY, ...(record(tty) ? tty : {}) }
   const tplPid = typeof templatePid === 'string' && PID_RE.test(templatePid)
     ? templatePid
@@ -573,6 +713,7 @@ export async function ensureWarmPythonRepl(app, {
   descriptorRef = null,
   cwd = '/mnt/shared',
   permissions = null,
+  prefetchContent = true,
 } = {}) {
   const pyJob = app.session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)?.config?.jobs?.python3
   const resolved = typeof descriptorRef === 'string'
@@ -598,5 +739,50 @@ export async function ensureWarmPythonRepl(app, {
     readyCheck: p => typeof p?.stdout === 'string' && p.stdout.endsWith('>>> '),
     includeHistory: false,
     operationPrefix: 'python.prewarm',
+    prefetchContent,
   })
+}
+
+/**
+ * Sequentially pre-boot (or reconcile permissions on) a list of configured OS runtime templates
+ * with independent error isolation per program. Hydrates all referenced job/package CAS trees first.
+ */
+export async function ensureWarmProgramTemplates(app, {
+  jobs = ['python3'],
+  domain = 'os',
+  osTopic = 'os/desktop',
+  cwd = '/mnt/shared',
+  permissions = null,
+  onError = null,
+} = {}) {
+  const bindingJobs = app.session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)?.config?.jobs
+  if (record(bindingJobs) && typeof app.session?.fetchContent === 'function') {
+    const hashes = new Set()
+    for (const entry of jobs) {
+      const name = typeof entry === 'string' ? entry : entry?.jobName
+      if (typeof name === 'string' && bindingJobs[name]) {
+        for (const h of collectJobContentHashes(bindingJobs[name])) hashes.add(h)
+      }
+    }
+    if (hashes.size > 0) {
+      try { await app.session.fetchContent([...hashes]) }
+      catch (error) { onError?.('prefetch', error) }
+    }
+  }
+  const results = {}
+  for (const entry of jobs) {
+    const spec = typeof entry === 'string' ? { jobName: entry } : entry
+    const name = spec?.jobName ?? 'proc'
+    try {
+      if (name === 'python3' || name === 'python') {
+        results[name] = await ensureWarmPythonRepl(app, { domain, osTopic, cwd, permissions, prefetchContent: false, ...spec })
+      } else {
+        results[name] = await ensureWarmProcessTemplate(app, { domain, osTopic, cwd, permissions, prefetchContent: false, ...spec })
+      }
+    } catch (error) {
+      results[name] = { pid: null, error }
+      onError?.(name, error)
+    }
+  }
+  return results
 }

@@ -78,6 +78,117 @@ export function parseProcessAddress(address, fallbackTopic = 'procs') {
   return { topic: fallbackTopic, pid: assertValidPid(address) }
 }
 
+/**
+ * Canonical interactive program profiles shared across Chronolog OS UIs (Desktop, CLI clients,
+ * embedded terminals) so input mode, line-rebasing, staged editing, virtual HTTP, and warm-template
+ * eligibility are declared once upstream instead of hardcoded per app.
+ */
+export const PROGRAM_INTERACTION_PROFILES = Object.freeze({
+  pi: Object.freeze({
+    id: 'pi',
+    title: 'Pi Agent',
+    inputModel: 'raw-tui',
+    warmTemplate: null,
+    virtualHttp: true,
+    stagedEditor: false,
+    rebaseLineMode: false,
+    holdForBarrier: true,
+    frameLayout: 'transcript',
+    predictMinCol: 4,
+  }),
+  nano: Object.freeze({
+    id: 'nano',
+    title: 'Nano',
+    inputModel: 'raw-tui',
+    warmTemplate: null,
+    virtualHttp: false,
+    stagedEditor: true,
+    rebaseLineMode: false,
+    holdForBarrier: false,
+    frameLayout: 'stream',
+    predictMinCol: 0,
+  }),
+  python: Object.freeze({
+    id: 'python',
+    title: 'Python REPL',
+    inputModel: 'line-repl',
+    warmTemplate: 'python3',
+    virtualHttp: false,
+    stagedEditor: false,
+    rebaseLineMode: true,
+    holdForBarrier: false,
+    frameLayout: 'stream',
+    predictMinCol: 0,
+  }),
+  python3: Object.freeze({
+    id: 'python3',
+    title: 'Python REPL',
+    inputModel: 'line-repl',
+    warmTemplate: 'python3',
+    virtualHttp: false,
+    stagedEditor: false,
+    rebaseLineMode: true,
+    holdForBarrier: false,
+    frameLayout: 'stream',
+    predictMinCol: 0,
+  }),
+  sqlite3: Object.freeze({
+    id: 'sqlite3',
+    title: 'SQLite',
+    inputModel: 'line-repl',
+    warmTemplate: 'sqlite3',
+    virtualHttp: false,
+    stagedEditor: false,
+    rebaseLineMode: true,
+    holdForBarrier: false,
+    frameLayout: 'stream',
+    predictMinCol: 0,
+  }),
+  js: Object.freeze({
+    id: 'js',
+    title: 'JavaScript REPL',
+    inputModel: 'line-repl',
+    warmTemplate: 'js',
+    virtualHttp: false,
+    stagedEditor: false,
+    rebaseLineMode: true,
+    holdForBarrier: false,
+    frameLayout: 'stream',
+    predictMinCol: 0,
+  }),
+  bc: Object.freeze({
+    id: 'bc',
+    title: 'Calculator (bc)',
+    inputModel: 'line-repl',
+    warmTemplate: null,
+    virtualHttp: false,
+    stagedEditor: false,
+    rebaseLineMode: true,
+    holdForBarrier: false,
+    frameLayout: 'stream',
+    predictMinCol: 0,
+  }),
+})
+
+/** Resolve the interactive profile for an OS program name or path (defaults to a generic cooked line REPL). */
+export function describeOsProgram(name) {
+  const base = String(name ?? '').split('/').at(-1)?.toLowerCase() ?? ''
+  if (Object.hasOwn(PROGRAM_INTERACTION_PROFILES, base)) return PROGRAM_INTERACTION_PROFILES[base]
+  if (base === 'rnano') return PROGRAM_INTERACTION_PROFILES.nano
+  return Object.freeze({
+    id: base || 'process',
+    title: base || 'Process',
+    inputModel: 'line-repl',
+    warmTemplate: null,
+    virtualHttp: false,
+    stagedEditor: false,
+    rebaseLineMode: true,
+    holdForBarrier: false,
+    frameLayout: 'stream',
+    predictMinCol: 0,
+  })
+}
+
 export const JOBS_FORMAT = 'chronolog-os-jobs/v1'
 /** The ceiling of one job input: what `exec` budgets when neither the OS nor the job sets one. */
 export const JOB_MAX_FUEL = 8_000_000_000
