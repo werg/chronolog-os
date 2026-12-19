@@ -107,4 +107,23 @@ test('inferChronologWriteTopics detects /db/exec, /src edits, and /sys/topics/<t
     inferChronologWriteTopics('cat /src/page.mjs /db/main.sqlite /sys/topics/wm.json', null, '/mnt', ['vfs', 'db', 'wm', 'source']),
     [],
   )
+  // Read-only inspection of control files must not infer writes
+  assert.deepEqual(
+    inferChronologWriteTopics('ls -l /db/exec /sys/topics/wm/ctl', null, '/mnt', ['vfs', 'db', 'wm']),
+    [],
+  )
+  // Stdin redirection and relative /db cwd for sqlite3
+  assert.deepEqual(
+    inferChronologWriteTopics('sqlite3 /db/main.sqlite < seed.sql', null, '/mnt', ['vfs', 'db']),
+    ['db'],
+  )
+  assert.deepEqual(
+    inferChronologWriteTopics('sqlite3 main.sqlite "INSERT INTO t VALUES (1)"', null, '/db', ['vfs', 'db']),
+    ['db'],
+  )
+  // /src2 must not match /src cwd
+  assert.deepEqual(
+    inferChronologWriteTopics('touch a.txt', null, '/src2', ['vfs', 'source']),
+    [],
+  )
 })

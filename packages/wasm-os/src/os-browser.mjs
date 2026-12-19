@@ -588,25 +588,37 @@ export function inferChronologWriteTopics(cmd = null, argv = null, cwd = null, a
     found.add(topic)
   }
   const hasWriteOp = likelyMutatingShellCommand(cmd, argv)
+  const mayWriteControl = hasWriteOp || /\b(?:python3?|node|js)\b/u.test(text)
+  const cwdStr = String(cwd ?? '')
   // Plan 9 SQL control files: `/db/exec` or `/db/<topic>/exec`
-  for (const m of text.matchAll(/(?:^|[\s"'=<>])\/db\/(?:([A-Za-z0-9_.-]+)\/)?exec(?=$|[\s"'|;&])/gu)) {
-    const t = m[1] || (available?.has('db') ? 'db' : available?.has('sql') ? 'sql' : 'db')
-    add(t)
+  if (mayWriteControl) {
+    for (const m of text.matchAll(/(?:^|[\s"'=<>])\/db\/(?:([A-Za-z0-9_.-]+)\/)?exec(?=$|[\s"'|;&])/gu)) {
+      const t = m[1] || (available?.has('db') ? 'db' : available?.has('sql') ? 'sql' : 'db')
+      add(t)
+    }
   }
-  // Writable SQLite mounts: `sqlite3 /db/main.sqlite "INSERT ..."` or `sqlite3 /db/<topic>.sqlite "..."`
-  if (/\bsqlite3\b/u.test(text) && (SQL_MUTATING_RE.test(text) || /\s-i\b/u.test(text) || /<<|\|\s*(?:\/pkg\/)?sqlite3\b/u.test(text))) {
-    for (const m of text.matchAll(/(?:^|[\s"'=<>])\/db\/([A-Za-z0-9_.-]+)\.sqlite(?=$|[\s"'|;&])/gu)) {
+  // Writable SQLite mounts: `sqlite3 /db/main.sqlite "INSERT ..."` or `sqlite3 /db/<topic>.sqlite < seed.sql`
+  const sqliteMutating = /\bsqlite3\b/u.test(text) && (
+    SQL_MUTATING_RE.test(text) || /\s-i\b/u.test(text) || /<<|(?:^|\s)<\s*\S|\|\s*(?:\/pkg\/)?sqlite3\b/u.test(text)
+  )
+  if (sqliteMutating) {
+    const dbNameRe = cwdStr === '/db' || cwdStr.startsWith('/db/')
+      ? /(?:^|[\s"'=<>])(?:\/db\/)?([A-Za-z0-9_.-]+)\.sqlite(?=$|[\s"'|;&])/gu
+      : /(?:^|[\s"'=<>])\/db\/([A-Za-z0-9_.-]+)\.sqlite(?=$|[\s"'|;&])/gu
+    for (const m of text.matchAll(dbNameRe)) {
       const name = m[1]
       const t = name === 'main' ? (available?.has('db') ? 'db' : available?.has('sql') ? 'sql' : 'db') : name
       add(t)
     }
   }
   // Plan 9 topic control files: `/sys/topics/<topic>/ctl`
-  for (const m of text.matchAll(/(?:^|[\s"'=<>])\/sys\/topics\/([A-Za-z0-9_./-]+)\/ctl(?=$|[\s"'|;&])/gu)) {
-    add(m[1])
+  if (mayWriteControl) {
+    for (const m of text.matchAll(/(?:^|[\s"'=<>])\/sys\/topics\/([A-Za-z0-9_./-]+)\/ctl(?=$|[\s"'|;&])/gu)) {
+      add(m[1])
+    }
   }
   // Writable `/src` repository edits
-  if (hasWriteOp && (/(?:^|[\s"'=<>])\/src(?:\/|$|[\s"'|;&])/u.test(text) || String(cwd ?? '').startsWith('/src'))) {
+  if (hasWriteOp && (/(?:^|[\s"'=<>])\/src(?:\/|$|[\s"'|;&])/u.test(text) || cwdStr === '/src' || cwdStr.startsWith('/src/'))) {
     if (available) {
       if (available.has('source')) add('source')
       else {

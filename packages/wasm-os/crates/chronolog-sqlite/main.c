@@ -202,7 +202,39 @@ typedef struct {
     char *buf;
     size_t len;
     size_t cap;
+    size_t txn_start;
 } SqlBuf;
+
+static int sql_starts_with_rollback(const char *s, size_t n) {
+    size_t i = 0;
+    while (i < n) {
+        while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) ++i;
+        if (i + 1 < n && s[i] == '-' && s[i + 1] == '-') {
+            i += 2;
+            while (i < n && s[i] != '\n') ++i;
+            continue;
+        }
+        if (i + 1 < n && s[i] == '/' && s[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < n && !(s[i] == '*' && s[i + 1] == '/')) ++i;
+            if (i + 1 < n) i += 2;
+            continue;
+        }
+        break;
+    }
+    if (n - i < 8) return 0;
+    const char *kw = "rollback";
+    for (size_t k = 0; k < 8; ++k) {
+        char c = s[i + k];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (c != kw[k]) return 0;
+    }
+    if (n - i > 8) {
+        char next = s[i + 8];
+        if ((next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') || (next >= '0' && next <= '9') || next == '_') return 0;
+    }
+    return 1;
+}
 
 static int sqlbuf_append(SqlBuf *b, const char *s, size_t n) {
     while (n > 0 && (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')) { ++s; --n; }
@@ -270,6 +302,7 @@ static int run(sqlite3 *db, const char *sql, int readonly, int *changed, int int
         if (rc != SQLITE_OK) return error(sqlite3_errmsg(db));
         sql = tail;
         if (!stmt) continue;
+        int was_auto = sqlite3_get_autocommit(db);
         int is_write = !sqlite3_stmt_readonly(stmt);
         if (is_write) {
             if (readonly) { sqlite3_finalize(stmt); return error("read-only database"); }
@@ -288,7 +321,16 @@ static int run(sqlite3 *db, const char *sql, int readonly, int *changed, int int
         if (result && mode == JSON) puts("]");
         sqlite3_finalize(stmt);
         if (rc != SQLITE_DONE) return error(sqlite3_errmsg(db));
-        if (is_write && forward && sqlbuf_append(forward, stmt_start, (size_t)(tail - stmt_start))) return 1;
+        if (forward) {
+            int now_auto = sqlite3_get_autocommit(db);
+            if (was_auto && !now_auto) forward->txn_start = forward->len;
+            if (is_write && sqlbuf_append(forward, stmt_start, (size_t)(tail - stmt_start))) return 1;
+            if (!was_auto && now_auto && sql_starts_with_rollback(stmt_start, (size_t)(tail - stmt_start))) {
+                forward->len = forward->txn_start;
+                if (forward->buf) forward->buf[forward->len] = 0;
+                if (forward->len == 0) *changed = 0;
+            }
+        }
     }
     if (!interactive && !sqlite3_get_autocommit(db)) return error("uncommitted transaction at end of input");
     return fflush(stdout) ? error("cannot flush output") : 0;
@@ -351,7 +393,9 @@ static int repl(sqlite3 *db, const char *path, const char *exec_path, int readon
                     if (!target) error("expected a database path");
                     else if (readonly) error("read-only database");
                     else if (!sqlite3_get_autocommit(db)) error("uncommitted transaction");
-                    else if (!sql[5] && exec_path) flush_chronolog_sql(exec_path, forward);
+                    else if (!sql[5] && exec_path) {
+                        if (flush_chronolog_sql(exec_path, forward) == 0) *changed = 0;
+                    }
                     else save_image(db, target, 1);
                     sqlite3_free(dest);
                 } else error("unknown command");
@@ -411,7 +455,7 @@ int main(int argc, char **argv) {
     }
     int changed = 0;
     char *exec_path = chronolog_db_exec_path(path);
-    SqlBuf forward = { NULL, 0, 0 };
+    SqlBuf forward = { NULL, 0, 0, 0 };
     SqlBuf *fwd = exec_path ? &forward : NULL;
     int failed = path && load_image(db, path, readonly, interactive);
     sqlite3_limit(db, SQLITE_LIMIT_ATTACHED, 0);
