@@ -88,3 +88,23 @@ test('native command receipts use the binding scope while retries keep the local
   await assert.rejects(run(), { code: 'OS_RECEIPT_MISMATCH', operationId: 'run1', phase: 'output' },
     'never attribute another binding’s output to a local command')
 })
+
+test('inferChronologWriteTopics detects /db/exec, /src edits, and /sys/topics/<t>/ctl', async () => {
+  const { inferChronologWriteTopics } = await import('../packages/wasm-os/src/os-browser.mjs')
+  assert.deepEqual(
+    inferChronologWriteTopics('echo "INSERT INTO t VALUES (1)" > /db/exec', null, '/mnt', ['vfs', 'db', 'wm']),
+    ['db'],
+  )
+  assert.deepEqual(
+    inferChronologWriteTopics('sed -i "s/a/b/" /src/page.mjs', null, '/mnt', ['vfs', 'source/desktop']),
+    ['source/desktop'],
+  )
+  assert.deepEqual(
+    inferChronologWriteTopics('echo \'{"command":"setDesktopMeta","arguments":{"name":"X"}}\' > /sys/topics/wm/ctl', null, '/mnt', ['vfs', 'wm']),
+    ['wm'],
+  )
+  assert.deepEqual(
+    inferChronologWriteTopics('cat /src/page.mjs /db/main.sqlite /sys/topics/wm.json', null, '/mnt', ['vfs', 'db', 'wm', 'source']),
+    [],
+  )
+})

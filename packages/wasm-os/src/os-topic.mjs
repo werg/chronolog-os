@@ -76,7 +76,7 @@ const DEFAULT_MAX_FUEL = 40_000_000_000
  * the next one. PROVISIONAL until measured: about a second of a browser's metered Wasm.
  */
 export const JOB_SLICE_FUEL = 1_000_000_000
-const WRITE_TOPIC_RE = /^(?:db|source|mail|sudo|procs)(\/[A-Za-z0-9_.-]+)?$/u
+const WRITE_TOPIC_RE = /^(?:db|sql|source|wm|mail|sudo|procs)(\/[A-Za-z0-9_.-]+)?$/u
 const CUSTOM_WRITE_TOPIC_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}(?:\/[A-Za-z0-9_.-]{1,64})*$/u
 const FORBIDDEN_WRITE_TOPIC = t => t === 'vfs' || t === 'effects' || t.startsWith('os/') || t.startsWith('vm/')
 // A package or command name, as the kernel accepts it: `c++` and `clang++` are names.
@@ -457,6 +457,7 @@ function runCommand(state, input, tx, ctx) {
       ...(command.stdinBase64 !== undefined ? { stdinBase64: command.stdinBase64 } : command.stdin !== undefined ? { stdin: command.stdin } : {}),
       ...(writes.length > 0 || sudo !== null ? { writes: sudo !== null ? [...writes, self] : writes } : {}),
       ...(hasDynamicPkgs ? { packages: pkgRefs } : {}),
+      ...(ctx.config && typeof ctx.config.chronologFs === 'object' && ctx.config.chronologFs !== null ? { chronologFs: ctx.config.chronologFs } : {}),
       // Every mounted file has its own inode: Clang tells headers apart by inode, and the image's
       // clang mounts libchronolog-posix's stdio.h ahead of wasi-libc's (#include_next).
       packageInodes: 'path-v1',

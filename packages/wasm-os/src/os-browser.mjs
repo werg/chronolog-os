@@ -573,6 +573,44 @@ const MUTATING_SUBCMDS = {
 }
 
 /**
+ * Infer Chronolog topics written by a shell command via the unified POSIX / Plan 9 mounts
+ * (`/src/...`, `/db/exec`, `/db/<topic>/exec`, `/sys/topics/<topic>/ctl`, `chronolog sql/exec`).
+ */
+export function inferChronologWriteTopics(cmd = null, argv = null, cwd = null, availableTopics = null) {
+  const found = new Set()
+  const text = Array.isArray(argv) ? argv.map(String).join(' ') : String(cmd ?? '')
+  const available = Array.isArray(availableTopics) ? new Set(availableTopics) : null
+  const add = (topic) => {
+    if (!topic) return
+    if (available && !available.has(topic)) return
+    found.add(topic)
+  }
+  const hasWriteOp = likelyMutatingShellCommand(cmd, argv)
+  // Plan 9 SQL control files: `/db/exec` or `/db/<topic>/exec`
+  for (const m of text.matchAll(/(?:^|[\s"'=<>])\/db\/(?:([A-Za-z0-9_.-]+)\/)?exec(?=$|[\s"'|;&])/gu)) {
+    const t = m[1] || (available?.has('db') ? 'db' : available?.has('sql') ? 'sql' : 'db')
+    add(t)
+  }
+  // Plan 9 topic control files: `/sys/topics/<topic>/ctl`
+  for (const m of text.matchAll(/(?:^|[\s"'=<>])\/sys\/topics\/([A-Za-z0-9_./-]+)\/ctl(?=$|[\s"'|;&])/gu)) {
+    add(m[1])
+  }
+  // Writable `/src` repository edits
+  if (hasWriteOp && (/(?:^|[\s"'=<>])\/src(?:\/|$|[\s"'|;&])/u.test(text) || String(cwd ?? '').startsWith('/src'))) {
+    if (available) {
+      if (available.has('source')) add('source')
+      else {
+        const scoped = [...available].find(t => t.startsWith('source/'))
+        if (scoped) add(scoped)
+      }
+    } else {
+      found.add('source')
+    }
+  }
+  return [...found].sort()
+}
+
+/**
  * Conservative static hint for whether a shell command is likely to mutate VFS or staged state.
  * Used only when callers explicitly opt into `ephemeral: 'smart'` to skip the simulation preview pass.
  */
@@ -711,15 +749,18 @@ async function runCommand(app, {
     ...(env !== null ? { env } : {}),
     ...(accountName !== null ? { name: accountName } : {}),
   }
+  const domainTopics = app.genesis?.domains?.find?.(d => d.domain === domain)?.topics ?? null
+  const inferredWrites = inferChronologWriteTopics(cmd, argv, cwd, domainTopics)
+  const effectiveWrites = [...new Set([...writes, ...inferredWrites])]
   const runInput = {
     command,
-    ...(writes.length > 0 ? { writes } : {}),
+    ...(effectiveWrites.length > 0 ? { writes: effectiveWrites } : {}),
     ...(maxFuel !== null ? { maxFuel } : {}),
     ...(pure ? { pure: true } : {}),
   }
   const updates = [
     { topic, command: 'run', input: runInput },
-    ...[drive, ...writes].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
+    ...[drive, ...effectiveWrites].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
   ]
   if (typeof app.sync !== 'function') {
     const preview = await submitOperation(app, { operationId: id, updates })
