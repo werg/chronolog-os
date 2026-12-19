@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
-import { casRef, decodePackageNode, putBlobDag, putWasiImage, readWasiImage } from '@chronolog/peer-session/kernel'
+import { casRef, decodePackageNode, putBlobDag, putTreeDag, putWasiImage, readWasiImage } from '@chronolog/peer-session/kernel'
 import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages, pythonInterpreterPackage } from './preinstalled.mjs'
 import { clangImagePackages } from './clang-image.mjs'
 import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
@@ -180,6 +180,39 @@ const DEFAULT_CODING_STARTERS = Object.freeze([
   'js', 'node', 'oxc', 'tendril-build', 'ast', 'fd', 'rg', 'tree-sitter', 'wasm-tools', 'wcc', 'zk', 'chronolog-tools',
 ])
 
+function extractZipEntries(zipBytes) {
+  const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength)
+  let eocd = -1
+  for (let i = zipBytes.byteLength - 22; i >= Math.max(0, zipBytes.byteLength - 65557); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break }
+  }
+  if (eocd < 0) return {}
+  const entriesCount = view.getUint16(eocd + 10, true)
+  let pos = view.getUint32(eocd + 16, true)
+  const files = {}
+  const dec = new TextDecoder()
+  for (let i = 0; i < entriesCount && pos + 46 <= zipBytes.byteLength; i++) {
+    if (view.getUint32(pos, true) !== 0x02014b50) break
+    const method = view.getUint16(pos + 10, true)
+    const compSize = view.getUint32(pos + 20, true)
+    const uncompSize = view.getUint32(pos + 24, true)
+    const nameLen = view.getUint16(pos + 28, true)
+    const extraLen = view.getUint16(pos + 30, true)
+    const commentLen = view.getUint16(pos + 32, true)
+    const localOff = view.getUint32(pos + 42, true)
+    const name = dec.decode(zipBytes.subarray(pos + 46, pos + 46 + nameLen))
+    pos += 46 + nameLen + extraLen + commentLen
+    if (!name || name.endsWith('/') || name.includes('..') || name.startsWith('/')) continue
+    const lNameLen = view.getUint16(localOff + 26, true)
+    const lExtraLen = view.getUint16(localOff + 28, true)
+    const dataStart = localOff + 30 + lNameLen + lExtraLen
+    const raw = zipBytes.subarray(dataStart, dataStart + compSize)
+    if (method === 0) files[name] = new Uint8Array(raw)
+    else if (method === 8) files[name] = new Uint8Array(inflateRawSync(raw, { maxOutputLength: Math.max(1, uncompSize) }))
+  }
+  return files
+}
+
 /**
  * Package the directly-compiled core coding WASI tools (`@chronolog/wasm-os-tools`: js, node, oxc,
  * fd, rg, tree-sitter, wasm-tools, wcc, zk, chronolog-tools) directly into the default OS image.
@@ -187,6 +220,7 @@ const DEFAULT_CODING_STARTERS = Object.freeze([
 async function defaultCodingPackages(cas) {
   const out = {}
   const blobs = new Map()
+  const libs = new Map()
   for (const name of DEFAULT_CODING_STARTERS) {
     const spec = STARTER_PACKAGES[name]
     if (!spec?.wasmPath || !existsSync(spec.wasmPath)) continue
@@ -194,9 +228,17 @@ async function defaultCodingPackages(cas) {
       const bytes = new Uint8Array(readFileSync(spec.wasmPath))
       blobs.set(spec.wasmPath, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), limits: commandLimits(bytes) })
     }
+    let libRoot = null
+    if (spec.libZipPath && existsSync(spec.libZipPath)) {
+      if (!libs.has(spec.libZipPath)) {
+        const entries = extractZipEntries(new Uint8Array(readFileSync(spec.libZipPath)))
+        libs.set(spec.libZipPath, Object.keys(entries).length > 0 ? (await putTreeDag(cas, entries, 'public')).ref : null)
+      }
+      libRoot = libs.get(spec.libZipPath)
+    }
     const { ref, limits } = blobs.get(spec.wasmPath)
     out[name] = (await putWasiToolPackage(cas, {
-      name, version: spec.version ?? '0.1.0', wasmRef: ref, binName: name,
+      name, version: spec.version ?? '0.1.0', wasmRef: ref, binName: name, libRoot,
       description: spec.description, limits,
     })).ref
   }

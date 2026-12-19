@@ -81,6 +81,22 @@ impl LineIndex {
     }
 }
 
+fn content_hash(bytes: &[u8]) -> String {
+    let h = sdk::sha256_hex(bytes);
+    if !h.is_empty() {
+        return h;
+    }
+    // Native test fallback when the Wasm host `chronolog_proc.sha256` import is stubbed.
+    let mut h1: u64 = 0xcbf29ce484222325;
+    let mut h2: u64 = 0x84222325cbf29ce4;
+    for &b in bytes {
+        h1 ^= b as u64;
+        h1 = h1.wrapping_mul(0x100000001b3);
+        h2 = h2.wrapping_mul(0x9e3779b97f4a7c15) ^ (b as u64);
+    }
+    format!("{h1:016x}{h2:016x}{:016x}", bytes.len())
+}
+
 fn source_type_for(path: &str) -> SourceType {
     SourceType::from_path(Path::new(path)).unwrap_or_else(|_| SourceType::mjs())
 }
@@ -391,14 +407,32 @@ fn transpile_source_with_allocator(
         }
     }
 
+    // Fast pre-check avoids SemanticBuilder work on files with no dynamic import().
+    let mut cached_scoping = None;
+    let has_dynamic_import = src.contains("import(") || src.contains("import (");
     let needs_transform = st.is_typescript() || st.is_jsx();
+    if has_dynamic_import || needs_transform {
+        let sem = SemanticBuilder::new().build(&parsed.program);
+        if has_dynamic_import {
+            for node in sem.semantic.nodes().iter() {
+                if let oxc_ast::AstKind::ImportExpression(ie) = node.kind() {
+                    if let Expression::StringLiteral(lit) = &ie.source {
+                        record_spec(lit.value.as_str());
+                    }
+                }
+            }
+        }
+        if needs_transform {
+            cached_scoping = Some(sem.semantic.into_scoping());
+        }
+    }
+
     let mut code = if !needs_transform && !minify {
         // Plain JS/ESM without minification: parser already validated syntax and extracted imports.
         src.to_string()
     } else {
         if needs_transform {
-            let sem = SemanticBuilder::new().build(&parsed.program);
-            let scoping = sem.semantic.into_scoping();
+            let scoping = cached_scoping.unwrap_or_else(|| SemanticBuilder::new().build(&parsed.program).semantic.into_scoping());
             let ret = Transformer::new(allocator, Path::new(path), &TransformOptions::default())
                 .build_with_scoping(scoping, &mut parsed.program);
             if !ret.errors.is_empty() {
@@ -416,17 +450,15 @@ fn transpile_source_with_allocator(
         Codegen::new().with_options(codegen_opts).build(&parsed.program).code
     };
 
-    // Rewrite relative .ts/.tsx/.jsx specifiers to .mjs in emitted output
+    // Rewrite relative .ts/.tsx/.jsx specifiers to .mjs in emitted output (including backticks from Oxc minifier)
     for spec in &relative_imports {
         for ext in [".tsx", ".ts", ".jsx"] {
             if let Some(stem) = spec.strip_suffix(ext) {
-                let dq_from = format!("\"{spec}\"");
-                if code.contains(&dq_from) {
-                    code = code.replace(&dq_from, &format!("\"{stem}.mjs\""));
-                }
-                let sq_from = format!("'{spec}'");
-                if code.contains(&sq_from) {
-                    code = code.replace(&sq_from, &format!("'{stem}.mjs'"));
+                for q in ['"', '\'', '`'] {
+                    let from = format!("{q}{spec}{q}");
+                    if code.contains(&from) {
+                        code = code.replace(&from, &format!("{q}{stem}.mjs{q}"));
+                    }
                 }
             }
         }
@@ -435,13 +467,11 @@ fn transpile_source_with_allocator(
     // Dedicated Web Workers — which do not inherit document <script type="importmap"> — resolve cleanly!)
     for spec in &bare_imports {
         if let Some(mapped) = import_map.get(spec) {
-            let dq_from = format!("\"{spec}\"");
-            if code.contains(&dq_from) {
-                code = code.replace(&dq_from, &format!("\"{mapped}\""));
-            }
-            let sq_from = format!("'{spec}'");
-            if code.contains(&sq_from) {
-                code = code.replace(&sq_from, &format!("'{mapped}'"));
+            for q in ['"', '\'', '`'] {
+                let from = format!("{q}{spec}{q}");
+                if code.contains(&from) {
+                    code = code.replace(&from, &format!("{q}{mapped}{q}"));
+                }
             }
         }
     }
@@ -521,13 +551,71 @@ fn output_rel_path(page_dir: &str, abs_file: &str) -> String {
     rel.to_string()
 }
 
+fn resolve_module_entries(
+    cache: &mut HashMap<(String, String), Option<String>>,
+    page_dir: &str,
+    spec: &str,
+) -> Vec<String> {
+    if let Some(file) = resolve_local_file_cached(cache, page_dir, spec) {
+        return vec![file];
+    }
+    let dir_path = norm_posix(&format!("{page_dir}/{spec}"));
+    let mut found = Vec::new();
+    if let Ok(entries) = fs::read_dir(&dir_path) {
+        let mut names: Vec<String> = entries
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        for name in names {
+            if name.ends_with(".mjs")
+                || name.ends_with(".js")
+                || name.ends_with(".ts")
+                || name.ends_with(".tsx")
+                || name.ends_with(".jsx")
+            {
+                let full = norm_posix(&format!("{dir_path}/{name}"));
+                if Path::new(&full).is_file() {
+                    found.push(full);
+                }
+            }
+        }
+    }
+    found
+}
+
 fn build_tendriller_page(
     page_dir: &str,
     out_dir: &str,
     importmap_path: Option<&str>,
     config_path: Option<&str>,
     minify: bool,
+    lint_path: Option<&str>,
+    incremental: bool,
 ) -> Result<Value, String> {
+    // Optional combined reducer lint pass in the same Wasm process (eliminates a second shell+Wasm boot)
+    let lint_report = if let Some(lp) = lint_path {
+        if Path::new(lp).is_file() {
+            let src = fs::read_to_string(lp).map_err(|e| format!("read lint {lp}: {e}"))?;
+            let rep = lint_reducer(lp, &src);
+            let ok = rep.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            let combined = json!({ "ok": ok, "files": [rep] });
+            if !ok {
+                return Ok(json!({
+                    "ok": false,
+                    "protocol": "tendriller-page-build/v3-wasm",
+                    "stage": "lint",
+                    "lint": combined
+                }));
+            }
+            Some(combined)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let manifest_path = format!("{page_dir}/tendril.json");
     let manifest: Value = if Path::new(&manifest_path).is_file() {
         let raw = fs::read_to_string(&manifest_path).map_err(|e| format!("read tendril.json: {e}"))?;
@@ -554,9 +642,10 @@ fn build_tendriller_page(
         .ok_or_else(|| format!("entry file not found: {page_dir}/{entry_rel}"))?;
     queue.push(entry_abs.clone());
 
-    let (import_map_val, import_map): (Option<Value>, BTreeMap<String, String>) =
+    let (import_map_val, import_map, import_map_hash): (Option<Value>, BTreeMap<String, String>, String) =
         if let Some(im_path) = importmap_path {
             let im_raw = fs::read_to_string(im_path).map_err(|e| format!("read importmap {im_path}: {e}"))?;
+            let im_hash = content_hash(im_raw.as_bytes());
             let im_val: Value = serde_json::from_str(&im_raw).map_err(|e| format!("parse importmap: {e}"))?;
             let mut map = BTreeMap::new();
             if let Some(obj) = im_val.get("imports").and_then(|v| v.as_object()) {
@@ -566,10 +655,31 @@ fn build_tendriller_page(
                     }
                 }
             }
-            (Some(im_val), map)
+            (Some(im_val), map, im_hash)
         } else {
-            (None, BTreeMap::new())
+            (None, BTreeMap::new(), String::new())
         };
+
+    // Load optional incremental cache when requested and build parameters match
+    let cache_path = format!("{out_dir}/.tendril-build-cache.json");
+    let prev_cache: Option<Value> = if incremental && Path::new(&cache_path).is_file() {
+        fs::read_to_string(&cache_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .filter(|v| {
+                v.get("version").and_then(|x| x.as_u64()) == Some(1)
+                    && v.get("minify").and_then(|x| x.as_bool()) == Some(minify)
+                    && v.get("importmapHash").and_then(|x| x.as_str()) == Some(import_map_hash.as_str())
+            })
+    } else {
+        None
+    };
+    let prev_files = prev_cache.as_ref().and_then(|v| v.get("files")).and_then(|v| v.as_object());
+    let prev_copy = prev_cache.as_ref().and_then(|v| v.get("copy")).and_then(|v| v.as_object());
+    let mut next_cache_files: BTreeMap<String, Value> = BTreeMap::new();
+    let mut next_cache_copy: BTreeMap<String, Value> = BTreeMap::new();
+    let mut reused_files: usize = 0;
+    let mut rebuilt_files: usize = 0;
 
     let worker_abs = resolve_local_file_cached(&mut resolve_cache, page_dir, worker_rel);
     if let Some(w) = &worker_abs {
@@ -590,29 +700,92 @@ fn build_tendriller_page(
             "worker.mjs".to_string(),
             json!({ "bytes": generated.len(), "sha256": sdk::sha256_hex(generated.as_bytes()), "generated": true }),
         );
+        rebuilt_files += 1;
         queue.push(dom);
+    }
+
+    // Extra module entrypoints declared in tendril.json `modules` (e.g. `sim/simulation-worker.mjs` or `sim`)
+    if let Some(modules) = manifest.get("modules").and_then(|v| v.as_array()) {
+        for item in modules {
+            if let Some(spec) = item.as_str() {
+                for abs in resolve_module_entries(&mut resolve_cache, page_dir, spec) {
+                    queue.push(abs);
+                }
+            }
+        }
     }
 
     while let Some(abs) = queue.pop() {
         if !visited.insert(abs.clone()) {
             continue;
         }
-        let src = fs::read_to_string(&abs).map_err(|e| format!("read {abs}: {e}"))?;
+        let src_bytes = fs::read(&abs).map_err(|e| format!("read {abs}: {e}"))?;
         let rel_out = output_rel_path(page_dir, &abs);
         let out_file = format!("{out_dir}/{rel_out}");
+        let src_hash = if incremental { Some(content_hash(&src_bytes)) } else { None };
+
+        // Incremental cache fast-path: skip Oxc parsing/transform/minification/write when unchanged
+        if let (Some(sh), Some(pf)) = (src_hash.as_deref().filter(|s| !s.is_empty()), prev_files) {
+            if let Some(entry) = pf.get(&rel_out) {
+                let cached_src = entry.get("srcHash").and_then(|v| v.as_str());
+                let cached_out = entry.get("outHash").and_then(|v| v.as_str());
+                let cached_bytes = entry.get("bytes").and_then(|v| v.as_u64());
+                let cached_imports = entry.get("relImports").and_then(|v| v.as_array());
+                if cached_src == Some(sh)
+                    && cached_out.is_some()
+                    && cached_bytes.is_some()
+                    && cached_imports.is_some()
+                {
+                    if let Ok(meta) = fs::metadata(&out_file) {
+                        if meta.len() == cached_bytes.unwrap() {
+                            written.insert(
+                                rel_out.clone(),
+                                json!({ "bytes": cached_bytes.unwrap(), "sha256": cached_out.unwrap(), "cached": true }),
+                            );
+                            next_cache_files.insert(rel_out, entry.clone());
+                            reused_files += 1;
+                            let dir = parent_dir(&abs);
+                            for spec_val in cached_imports.unwrap() {
+                                if let Some(spec) = spec_val.as_str() {
+                                    if let Some(dep) = resolve_local_file_cached(&mut resolve_cache, &dir, spec) {
+                                        queue.push(dep);
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        let src = String::from_utf8(src_bytes).map_err(|e| format!("utf8 {abs}: {e}"))?;
         if let Some(parent) = Path::new(&out_file).parent().and_then(|p| p.to_str()) {
             if created_dirs.insert(parent.to_string()) {
                 let _ = fs::create_dir_all(parent);
             }
         }
         if abs.ends_with(".json") || abs.ends_with(".css") || abs.ends_with(".txt") {
+            let out_hash = sdk::sha256_hex(src.as_bytes());
             fs::write(&out_file, src.as_bytes()).map_err(|e| format!("write {out_file}: {e}"))?;
-            written.insert(rel_out, json!({ "bytes": src.len(), "sha256": sdk::sha256_hex(src.as_bytes()) }));
+            written.insert(rel_out.clone(), json!({ "bytes": src.len(), "sha256": out_hash }));
+            if let Some(sh) = src_hash {
+                next_cache_files.insert(rel_out, json!({ "srcHash": sh, "outHash": out_hash, "bytes": src.len(), "relImports": [] }));
+            }
+            rebuilt_files += 1;
             continue;
         }
         let (code, rel_imports) = transpile_source_with_allocator(&mut allocator, &abs, &src, minify, &import_map)?;
+        let out_hash = sdk::sha256_hex(code.as_bytes());
         fs::write(&out_file, code.as_bytes()).map_err(|e| format!("write {out_file}: {e}"))?;
-        written.insert(rel_out, json!({ "bytes": code.len(), "sha256": sdk::sha256_hex(code.as_bytes()) }));
+        written.insert(rel_out.clone(), json!({ "bytes": code.len(), "sha256": out_hash }));
+        if let Some(sh) = src_hash {
+            next_cache_files.insert(
+                rel_out,
+                json!({ "srcHash": sh, "outHash": out_hash, "bytes": code.len(), "relImports": rel_imports }),
+            );
+        }
+        rebuilt_files += 1;
         let dir = parent_dir(&abs);
         for spec in rel_imports {
             if let Some(dep) = resolve_local_file_cached(&mut resolve_cache, &dir, &spec) {
@@ -627,26 +800,60 @@ fn build_tendriller_page(
             if let Some(rel) = item.as_str() {
                 let src_path = norm_posix(&format!("{page_dir}/{rel}"));
                 if Path::new(&src_path).is_file() {
+                    let clean_rel = rel.trim_start_matches('/').to_string();
+                    let dst = format!("{out_dir}/{clean_rel}");
                     let bytes = fs::read(&src_path).map_err(|e| format!("read {src_path}: {e}"))?;
-                    let dst = format!("{out_dir}/{}", rel.trim_start_matches('/'));
-                    if let Some(p) = Path::new(&dst).parent().and_then(|p| p.to_str()) {
-                        if created_dirs.insert(p.to_string()) {
-                            let _ = fs::create_dir_all(p);
+                    let digest = content_hash(&bytes);
+                    let reused = if let Some(pc) = prev_copy {
+                        if let Some(entry) = pc.get(&clean_rel) {
+                            !digest.is_empty()
+                                && entry.get("srcHash").and_then(|v| v.as_str()) == Some(digest.as_str())
+                                && fs::metadata(&dst).map(|m| m.len() == bytes.len() as u64).unwrap_or(false)
+                        } else {
+                            false
                         }
+                    } else {
+                        false
+                    };
+                    if reused {
+                        written.insert(clean_rel.clone(), json!({ "bytes": bytes.len(), "sha256": digest, "cached": true }));
+                        reused_files += 1;
+                    } else {
+                        if let Some(p) = Path::new(&dst).parent().and_then(|p| p.to_str()) {
+                            if created_dirs.insert(p.to_string()) {
+                                let _ = fs::create_dir_all(p);
+                            }
+                        }
+                        fs::write(&dst, &bytes).map_err(|e| format!("write {dst}: {e}"))?;
+                        written.insert(clean_rel.clone(), json!({ "bytes": bytes.len(), "sha256": digest }));
+                        rebuilt_files += 1;
                     }
-                    fs::write(&dst, &bytes).map_err(|e| format!("write {dst}: {e}"))?;
-                    written.insert(rel.trim_start_matches('/').to_string(), json!({ "bytes": bytes.len(), "sha256": sdk::sha256_hex(&bytes) }));
+                    if incremental {
+                        next_cache_copy.insert(clean_rel, json!({ "srcHash": digest, "bytes": bytes.len() }));
+                    }
                 }
             }
         }
     }
 
+    let write_if_changed = |path: &str, bytes: &[u8]| -> Result<bool, String> {
+        if incremental {
+            if let Ok(existing) = fs::read(path) {
+                if existing == bytes {
+                    return Ok(false);
+                }
+            }
+        }
+        fs::write(path, bytes).map_err(|e| format!("write {path}: {e}"))?;
+        Ok(true)
+    };
+
     // Copy configuration.json if supplied
     if let Some(cfg_path) = config_path {
         let bytes = fs::read(cfg_path).map_err(|e| format!("read config {cfg_path}: {e}"))?;
         let dst = format!("{out_dir}/configuration.json");
-        fs::write(&dst, &bytes).map_err(|e| format!("write configuration.json: {e}"))?;
-        written.insert("configuration.json".to_string(), json!({ "bytes": bytes.len(), "sha256": sdk::sha256_hex(&bytes) }));
+        let changed = write_if_changed(&dst, &bytes)?;
+        written.insert("configuration.json".to_string(), json!({ "bytes": bytes.len(), "sha256": sdk::sha256_hex(&bytes), "cached": !changed }));
     }
 
     // Process index.html and inject <script type="importmap"> before module scripts when supplied
@@ -668,8 +875,8 @@ fn build_tendriller_page(
         }
     }
     let out_html = format!("{out_dir}/index.html");
-    fs::write(&out_html, html.as_bytes()).map_err(|e| format!("write index.html: {e}"))?;
-    written.insert("index.html".to_string(), json!({ "bytes": html.len(), "sha256": sdk::sha256_hex(html.as_bytes()) }));
+    let html_changed = write_if_changed(&out_html, html.as_bytes())?;
+    written.insert("index.html".to_string(), json!({ "bytes": html.len(), "sha256": sdk::sha256_hex(html.as_bytes()), "cached": !html_changed }));
 
     // Emit deterministic tendriller-boot.json
     let entry_out = output_rel_path(page_dir, &entry_abs);
@@ -681,8 +888,20 @@ fn build_tendriller_page(
         "files": written.keys().cloned().collect::<Vec<_>>()
     });
     let boot_str = serde_json::to_string_pretty(&boot).unwrap_or_default() + "\n";
-    fs::write(format!("{out_dir}/tendriller-boot.json"), boot_str.as_bytes()).map_err(|e| format!("write boot: {e}"))?;
-    written.insert("tendriller-boot.json".to_string(), json!({ "bytes": boot_str.len(), "sha256": sdk::sha256_hex(boot_str.as_bytes()) }));
+    let boot_changed = write_if_changed(&format!("{out_dir}/tendriller-boot.json"), boot_str.as_bytes())?;
+    written.insert("tendriller-boot.json".to_string(), json!({ "bytes": boot_str.len(), "sha256": sdk::sha256_hex(boot_str.as_bytes()), "cached": !boot_changed }));
+
+    if incremental {
+        let cache_doc = json!({
+            "version": 1,
+            "minify": minify,
+            "importmapHash": import_map_hash,
+            "files": next_cache_files,
+            "copy": next_cache_copy
+        });
+        let cache_bytes = serde_json::to_string(&cache_doc).unwrap_or_default();
+        let _ = write_if_changed(&cache_path, cache_bytes.as_bytes());
+    }
 
     let total_bytes: usize = written
         .values()
@@ -690,13 +909,21 @@ fn build_tendriller_page(
         .map(|b| b as usize)
         .sum();
 
-    Ok(json!({
+    let mut report = json!({
         "ok": true,
         "protocol": "tendriller-page-build/v3-wasm",
         "outDir": out_dir,
         "totalBytes": total_bytes,
+        "reusedFiles": reused_files,
+        "rebuiltFiles": rebuilt_files,
         "files": written
-    }))
+    });
+    if let Some(lr) = lint_report {
+        if let Some(obj) = report.as_object_mut() {
+            obj.insert("lint".to_string(), lr);
+        }
+    }
+    Ok(report)
 }
 
 fn main() {
@@ -849,7 +1076,9 @@ fn main() {
             let mut out_dir: Option<String> = None;
             let mut importmap: Option<String> = None;
             let mut config: Option<String> = None;
+            let mut lint_path: Option<String> = None;
             let mut minify = false;
+            let mut incremental = false;
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
@@ -865,8 +1094,16 @@ fn main() {
                         config = Some(resolve_path(&rest[i + 1]));
                         i += 2;
                     }
+                    "--lint" if i + 1 < rest.len() => {
+                        lint_path = Some(resolve_path(&rest[i + 1]));
+                        i += 2;
+                    }
                     "--minify" | "-m" => {
                         minify = true;
+                        i += 1;
+                    }
+                    "--incremental" => {
+                        incremental = true;
                         i += 1;
                     }
                     other => {
@@ -882,8 +1119,21 @@ fn main() {
                 std::process::exit(2);
             };
             let odir = out_dir.unwrap_or_else(|| format!("{pdir}/dist"));
-            match build_tendriller_page(&pdir, &odir, importmap.as_deref(), config.as_deref(), minify) {
-                Ok(report) => println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default()),
+            match build_tendriller_page(
+                &pdir,
+                &odir,
+                importmap.as_deref(),
+                config.as_deref(),
+                minify,
+                lint_path.as_deref(),
+                incremental,
+            ) {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+                    if report.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+                        std::process::exit(1);
+                    }
+                }
                 Err(e) => {
                     eprintln!("tendril-build page error: {e}");
                     std::process::exit(1);
@@ -894,5 +1144,104 @@ fn main() {
             eprintln!("tendril-build: unknown subcommand '{other}' (expected page|transpile|lint|ast|check)");
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn tmp_dir(tag: &str) -> String {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = format!("/tmp/chronolog-build-test-{tag}-{nanos}");
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn dynamic_imports_traversed_and_rewritten() {
+        let dir = tmp_dir("dyn");
+        let src = format!("{dir}/src");
+        let out = format!("{dir}/out");
+        fs::create_dir_all(format!("{src}/sim")).unwrap();
+        fs::write(
+            format!("{src}/tendril.json"),
+            r#"{"entry":"page.mjs","worker":"worker.mjs","modules":["sim"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            format!("{src}/page.mjs"),
+            r#"
+            const loadLazy = () => import('./lazy.ts');
+            const loadKit = () => import('@tendriller/kit/helpers/agent-connect');
+            export { loadLazy, loadKit };
+            "#,
+        )
+        .unwrap();
+        fs::write(format!("{src}/lazy.ts"), "export const x: number = 42;\n").unwrap();
+        fs::write(
+            format!("{src}/worker.mjs"),
+            "import { servePageWorker } from '@tendriller/kit/helpers/page-worker';\nexport { servePageWorker };\n",
+        )
+        .unwrap();
+        fs::write(
+            format!("{src}/sim/simulation-worker.mjs"),
+            "import { createRollback } from '@tendriller/kit/helpers/simulation-runtime';\nexport { createRollback };\n",
+        )
+        .unwrap();
+        let im_path = format!("{dir}/importmap.json");
+        fs::write(
+            &im_path,
+            r#"{"imports":{
+                "@tendriller/kit/helpers/agent-connect":"/_tendril/sdk/kit-agent-connect.mjs",
+                "@tendriller/kit/helpers/page-worker":"/_tendril/sdk/kit-page-worker.mjs",
+                "@tendriller/kit/helpers/simulation-runtime":"/_tendril/sdk/kit-simulation-runtime.mjs"
+            }}"#,
+        )
+        .unwrap();
+
+        let rep = build_tendriller_page(&src, &out, Some(&im_path), None, true, None, true).unwrap();
+        assert_eq!(rep["ok"], true);
+        let files = rep["files"].as_object().unwrap();
+        assert!(files.contains_key("page.mjs"));
+        assert!(files.contains_key("lazy.mjs"));
+        assert!(files.contains_key("worker.mjs"));
+        assert!(files.contains_key("sim/simulation-worker.mjs"));
+
+        let page_out = fs::read_to_string(format!("{out}/page.mjs")).unwrap();
+        assert!(page_out.contains("./lazy.mjs"), "page_out={page_out}");
+        assert!(page_out.contains("/_tendril/sdk/kit-agent-connect.mjs"), "page_out={page_out}");
+        let sim_out = fs::read_to_string(format!("{out}/sim/simulation-worker.mjs")).unwrap();
+        assert!(sim_out.contains("/_tendril/sdk/kit-simulation-runtime.mjs"), "sim_out={sim_out}");
+
+        // Warm incremental rebuild reuses all 4 files
+        let rep2 = build_tendriller_page(&src, &out, Some(&im_path), None, true, None, true).unwrap();
+        assert_eq!(rep2["reusedFiles"].as_u64().unwrap(), 4);
+        assert_eq!(rep2["rebuiltFiles"].as_u64().unwrap(), 0);
+
+        // Editing 1 file rebuilds only that 1 file
+        fs::write(format!("{src}/lazy.ts"), "export const x: number = 99;\n").unwrap();
+        let rep3 = build_tendriller_page(&src, &out, Some(&im_path), None, true, None, true).unwrap();
+        assert_eq!(rep3["reusedFiles"].as_u64().unwrap(), 3);
+        assert_eq!(rep3["rebuiltFiles"].as_u64().unwrap(), 1);
+        assert!(fs::read_to_string(format!("{out}/lazy.mjs")).unwrap().contains("99"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn combined_lint_blocks_nondeterministic_domain() {
+        let dir = tmp_dir("lint");
+        let src = format!("{dir}/src");
+        let out = format!("{dir}/out");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(format!("{src}/page.mjs"), "export const ok = 1;\n").unwrap();
+        fs::write(format!("{src}/domain.mjs"), "export const bad = () => Math.random();\n").unwrap();
+        let domain_path = format!("{src}/domain.mjs");
+        let rep = build_tendriller_page(&src, &out, None, None, false, Some(&domain_path), false).unwrap();
+        assert_eq!(rep["ok"], false);
+        assert_eq!(rep["stage"], "lint");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
