@@ -197,9 +197,17 @@ export async function loadImageCasPack(cas, key, { cacheDir = defaultImageCacheD
     const rootHash = meta.root.ref.slice('cas:sha256-'.length)
     if (!HEX64.test(rootHash)) return null
     if (typeof cas.putManyVerified === 'function') {
-      const BATCH = 32
-      for (let i = 0; i < items.length; i += BATCH) {
-        await cas.putManyVerified(items.slice(i, i + BATCH))
+      const BATCH = 256
+      const hasBatch = typeof cas.beginBatch === 'function' && typeof cas.flushBatch === 'function'
+      const tx = hasBatch ? cas.beginBatch() : null
+      try {
+        for (let i = 0; i < items.length; i += BATCH) {
+          await cas.putManyVerified(items.slice(i, i + BATCH))
+        }
+        if (tx) await cas.flushBatch(tx)
+      } catch (err) {
+        if (tx) cas.rollbackBatch?.(tx)
+        throw err
       }
     } else {
       for (const item of items) await cas.putRaw(item.hash, item.bytes, 'public')

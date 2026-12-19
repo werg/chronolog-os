@@ -556,7 +556,9 @@ const hasCommittedAccount = (app, topic) => COMMITTED_ACCOUNTS.get(app)?.has(top
 
 const MUTATING_BINS = new Set([
   'mkdir', 'rmdir', 'rm', 'mv', 'cp', 'touch', 'chmod', 'chown', 'ln', 'install', 'dd', 'tee',
-  'patch', 'tar', 'unzip', 'zip', 'gzip', 'gunzip', 'make', 'cmake', 'ninja', 'cc', 'clang', 'clang++', 'gcc', 'g++',
+  'patch', 'tar', 'unzip', 'zip', 'gzip', 'gunzip', 'xz', 'unxz', 'bzip2', 'bunzip2', 'zstd', 'unzstd', 'lz4', 'brotli',
+  'dos2unix', 'unix2dos', 'make', 'cmake', 'ninja',
+  'cc', 'clang', 'clang++', 'c++', 'gcc', 'g++', 'wcc', 'ld', 'wasm-ld', 'ar', 'ranlib', 'strip', 'objcopy',
 ])
 const MUTATING_SUBCMDS = {
   git: new Set(['init', 'clone', 'add', 'rm', 'mv', 'commit', 'checkout', 'switch', 'merge', 'rebase', 'reset', 'cherry-pick', 'revert', 'apply', 'stash', 'tag', 'branch', 'clean', 'config', 'pull', 'fetch']),
@@ -564,6 +566,10 @@ const MUTATING_SUBCMDS = {
   pip: new Set(['install', 'uninstall', 'wheel']),
   pip3: new Set(['install', 'uninstall', 'wheel']),
   cargo: new Set(['build', 'check', 'test', 'run', 'init', 'new', 'add', 'remove', 'update', 'clean']),
+  'tendril-build': new Set(['page', 'transpile', 'bundle']),
+  oxc: new Set(['page', 'transpile', 'bundle']),
+  'wasm-tools': new Set(['parse', 'strip']),
+  chronolog: new Set(['pkg', 'preview', 'env']),
 }
 
 /**
