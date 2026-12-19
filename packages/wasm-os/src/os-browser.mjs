@@ -572,9 +572,11 @@ const MUTATING_SUBCMDS = {
   chronolog: new Set(['pkg', 'preview', 'env']),
 }
 
+const SQL_MUTATING_RE = /\b(?:INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|REPLACE|VACUUM|ATTACH|DETACH)\b|\bPRAGMA\s+[A-Za-z_][A-Za-z0-9_]*\s*=/iu
+
 /**
  * Infer Chronolog topics written by a shell command via the unified POSIX / Plan 9 mounts
- * (`/src/...`, `/db/exec`, `/db/<topic>/exec`, `/sys/topics/<topic>/ctl`, `chronolog sql/exec`).
+ * (`/src/...`, `/db/exec`, `/db/<topic>/exec`, writable `sqlite3 /db/<name>.sqlite`, `/sys/topics/<topic>/ctl`).
  */
 export function inferChronologWriteTopics(cmd = null, argv = null, cwd = null, availableTopics = null) {
   const found = new Set()
@@ -590,6 +592,14 @@ export function inferChronologWriteTopics(cmd = null, argv = null, cwd = null, a
   for (const m of text.matchAll(/(?:^|[\s"'=<>])\/db\/(?:([A-Za-z0-9_.-]+)\/)?exec(?=$|[\s"'|;&])/gu)) {
     const t = m[1] || (available?.has('db') ? 'db' : available?.has('sql') ? 'sql' : 'db')
     add(t)
+  }
+  // Writable SQLite mounts: `sqlite3 /db/main.sqlite "INSERT ..."` or `sqlite3 /db/<topic>.sqlite "..."`
+  if (/\bsqlite3\b/u.test(text) && (SQL_MUTATING_RE.test(text) || /\s-i\b/u.test(text) || /<<|\|\s*(?:\/pkg\/)?sqlite3\b/u.test(text))) {
+    for (const m of text.matchAll(/(?:^|[\s"'=<>])\/db\/([A-Za-z0-9_.-]+)\.sqlite(?=$|[\s"'|;&])/gu)) {
+      const name = m[1]
+      const t = name === 'main' ? (available?.has('db') ? 'db' : available?.has('sql') ? 'sql' : 'db') : name
+      add(t)
+    }
   }
   // Plan 9 topic control files: `/sys/topics/<topic>/ctl`
   for (const m of text.matchAll(/(?:^|[\s"'=<>])\/sys\/topics\/([A-Za-z0-9_./-]+)\/ctl(?=$|[\s"'|;&])/gu)) {
@@ -618,6 +628,7 @@ export function likelyMutatingShellCommand(cmd = null, argv = null) {
   if (Array.isArray(argv) && argv.length > 0) {
     const bin = String(argv[0]).split('/').at(-1)
     if (MUTATING_BINS.has(bin)) return true
+    if (bin === 'sqlite3' && SQL_MUTATING_RE.test(argv.slice(1).map(String).join(' '))) return true
     if (bin === 'sed' && argv.some(a => a === '-i' || String(a).startsWith('-i'))) return true
     const sub = MUTATING_SUBCMDS[bin]
     if (sub && argv.length > 1 && sub.has(String(argv[1]))) return true
@@ -636,6 +647,7 @@ export function likelyMutatingShellCommand(cmd = null, argv = null) {
     if (idx >= tokens.length) continue
     const bin = tokens[idx].split('/').at(-1)
     if (MUTATING_BINS.has(bin)) return true
+    if (bin === 'sqlite3' && SQL_MUTATING_RE.test(seg)) return true
     if (bin === 'sed' && tokens.slice(idx + 1).some(a => a === '-i' || a.startsWith('-i'))) return true
     const sub = MUTATING_SUBCMDS[bin]
     if (sub && tokens[idx + 1] && sub.has(tokens[idx + 1])) return true

@@ -1,6 +1,52 @@
 // SPDX-License-Identifier: MIT
 // Browser-safe: the `chronolog-pkg/v1` form of one WASI command.
+import * as kernel from '@chronolog/peer-session/kernel'
 import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
+
+const prebuildMemo = new Map()
+
+async function sha256Hex(bytes) {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * Pre-instrument a `wasm32-wasip1` binary with `wasiProcV3Build` and store its ready-to-run
+ * build blobs in `cas`, returning a `{ [buildKey]: 'cas:sha256-...' }` map for `tool.builds`.
+ * Pinned builds are lazy refs (never fetched unless executed) and eliminate cold JS lowering &
+ * fuel-metering latency in browsers and workers. Returns `null` if the active Chronolog kernel
+ * does not export `wasiProcV3Build` or if the binary fails prebuilding.
+ */
+export async function prebuildWasiToolBuilds(cas, wasmBytes, {
+  maxMemoryBytes = 64 * 1024 * 1024,
+  lowerings = ['none'],
+  minBytes = 0,
+} = {}) {
+  const buildFn = kernel.wasiProcV3Build
+  const keyFn = kernel.wasiProcV3BuildKey
+  if (typeof buildFn !== 'function' || typeof keyFn !== 'function') return null
+  if (!(wasmBytes instanceof Uint8Array) || wasmBytes.byteLength < minBytes) return null
+  const sourceHash = await sha256Hex(wasmBytes)
+  const out = {}
+  for (const lowering of lowerings) {
+    const memoKey = `${sourceHash}:${maxMemoryBytes}:${lowering}`
+    let entry = prebuildMemo.get(memoKey)
+    if (!entry) {
+      try {
+        const key = keyFn(sourceHash, { maxMemoryBytes, lowering })
+        const builtBytes = buildFn(wasmBytes, { maxMemoryBytes, lowering })
+        entry = { key, builtBytes }
+        if (prebuildMemo.size >= 128) prebuildMemo.delete(prebuildMemo.keys().next().value)
+        prebuildMemo.set(memoKey, entry)
+      } catch {
+        continue
+      }
+    }
+    const { hash } = await putBlobDag(cas, entry.builtBytes, 'public')
+    out[entry.key] = casRef(hash)
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
 
 const PAGE = 65536
 const MAX_MEMORY = 4 * 1024 * 1024 * 1024
@@ -76,6 +122,9 @@ export async function putWasiToolPackage(cas, {
   description = null,
   schema = null,
   limits = null,
+  builds = null,
+  prebuild = false,
+  prebuildLowerings = null,
 } = {}) {
   const entryPath = `bin/${binName ?? name}.wasm`
   let binRef = wasmRef
@@ -89,6 +138,14 @@ export async function putWasiToolPackage(cas, {
     const tree = await putTreeDag(cas, libFiles, 'public')
     resolvedLibRoot = tree.ref
   }
+  const cleanLimits = limits !== null ? toolLimits(limits) : null
+  let resolvedBuilds = builds
+  if (resolvedBuilds === null && prebuild && wasmBytes instanceof Uint8Array) {
+    resolvedBuilds = await prebuildWasiToolBuilds(cas, wasmBytes, {
+      maxMemoryBytes: cleanLimits?.maxMemoryBytes ?? 64 * 1024 * 1024,
+      lowerings: prebuildLowerings ?? ['none'],
+    })
+  }
   return putPackageDag(cas, {
     name,
     version,
@@ -101,7 +158,8 @@ export async function putWasiToolPackage(cas, {
       ...(env !== null && Object.keys(env).length > 0 ? { env } : {}),
       ...(schema !== null ? { schema } : {}),
       ...(description !== null ? { description } : {}),
-      ...(limits !== null ? { limits: toolLimits(limits) } : {}),
+      ...(cleanLimits !== null ? { limits: cleanLimits } : {}),
+      ...(resolvedBuilds !== null && Object.keys(resolvedBuilds).length > 0 ? { builds: resolvedBuilds } : {}),
     },
   }, 'public')
 }

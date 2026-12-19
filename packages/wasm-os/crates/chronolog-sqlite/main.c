@@ -198,19 +198,80 @@ static void row(sqlite3_stmt *stmt, int heading) {
     else fputs(mode == CSV ? "\r\n" : "\n", stdout);
 }
 
-static int run(sqlite3 *db, const char *sql, int readonly, int *changed, int interactive) {
+typedef struct {
+    char *buf;
+    size_t len;
+    size_t cap;
+} SqlBuf;
+
+static int sqlbuf_append(SqlBuf *b, const char *s, size_t n) {
+    while (n > 0 && (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')) { ++s; --n; }
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r' || s[n - 1] == '\n')) --n;
+    if (n == 0) return 0;
+    int need_semi = s[n - 1] != ';';
+    size_t add = n + (need_semi ? 2 : 1);
+    if (b->len + add > SQL_LIMIT) return error("oversized SQL batch for Chronolog DB");
+    if (b->len + add + 1 > b->cap) {
+        size_t next = b->cap ? b->cap * 2 : 4096;
+        while (next < b->len + add + 1) next *= 2;
+        char *p = realloc(b->buf, next);
+        if (!p) return error("cannot allocate SQL buffer");
+        b->buf = p;
+        b->cap = next;
+    }
+    memcpy(b->buf + b->len, s, n);
+    b->len += n;
+    if (need_semi) b->buf[b->len++] = ';';
+    b->buf[b->len++] = '\n';
+    b->buf[b->len] = 0;
+    return 0;
+}
+
+static char *chronolog_db_exec_path(const char *path) {
+    if (!path || strncmp(path, "/db/", 4) != 0) return NULL;
+    const char *name = path + 4;
+    if (!strcmp(name, "main.sqlite")) return sqlite3_mprintf("/db/exec");
+    size_t n = strlen(name);
+    if (n > 7 && !strcmp(name + n - 7, ".sqlite") && !strchr(name, '/')) {
+        return sqlite3_mprintf("/db/%.*s/exec", (int)(n - 7), name);
+    }
+    return NULL;
+}
+
+static int flush_chronolog_sql(const char *exec_path, SqlBuf *forward) {
+    if (!exec_path || !forward || forward->len == 0) return 0;
+    int fd = open(exec_path, O_WRONLY | O_TRUNC);
+    if (fd < 0) return error("cannot open Chronolog DB control file (write permission required)");
+    size_t off = 0;
+    while (off < forward->len) {
+        ssize_t n = write(fd, forward->buf + off, forward->len - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            close(fd);
+            return error("cannot write SQL to Chronolog DB control file");
+        }
+        off += (size_t)n;
+    }
+    if (close(fd) != 0) return error("cannot commit SQL to Chronolog DB (write permission required)");
+    forward->len = 0;
+    return 0;
+}
+
+static int run(sqlite3 *db, const char *sql, int readonly, int *changed, int interactive, SqlBuf *forward) {
     if (!strcmp(sql, ".tables"))
         sql = "SELECT name FROM sqlite_schema WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name";
     else if (!strcmp(sql, ".schema"))
         sql = "SELECT sql||';' FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid";
     while (*sql) {
         sqlite3_stmt *stmt = NULL;
+        const char *stmt_start = sql;
         const char *tail;
         int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, &tail);
         if (rc != SQLITE_OK) return error(sqlite3_errmsg(db));
         sql = tail;
         if (!stmt) continue;
-        if (!sqlite3_stmt_readonly(stmt)) {
+        int is_write = !sqlite3_stmt_readonly(stmt);
+        if (is_write) {
             if (readonly) { sqlite3_finalize(stmt); return error("read-only database"); }
             *changed = 1;
         }
@@ -227,6 +288,7 @@ static int run(sqlite3 *db, const char *sql, int readonly, int *changed, int int
         if (result && mode == JSON) puts("]");
         sqlite3_finalize(stmt);
         if (rc != SQLITE_DONE) return error(sqlite3_errmsg(db));
+        if (is_write && forward && sqlbuf_append(forward, stmt_start, (size_t)(tail - stmt_start))) return 1;
     }
     if (!interactive && !sqlite3_get_autocommit(db)) return error("uncommitted transaction at end of input");
     return fflush(stdout) ? error("cannot flush output") : 0;
@@ -246,7 +308,7 @@ static ssize_t read_key(char *c) {
     return n;
 }
 
-static int repl(sqlite3 *db, const char *path, int readonly, int *changed) {
+static int repl(sqlite3 *db, const char *path, const char *exec_path, int readonly, int *changed, SqlBuf *forward) {
     char *sql = malloc(SQL_LIMIT + 1);
     if (!sql) return error("cannot allocate SQL input");
     size_t length = 0;
@@ -273,7 +335,7 @@ static int repl(sqlite3 *db, const char *path, int readonly, int *changed) {
                 while (length && strchr(" \t\n\r", sql[length-1])) sql[--length] = 0;
                 if (!strcmp(sql, ".quit")) break;
                 if (!strcmp(sql, ".tables") || !strcmp(sql, ".schema")) {
-                    run(db, sql, readonly, changed, 1);
+                    run(db, sql, readonly, changed, 1, forward);
                 } else if (!strncmp(sql, ".mode ", 6)) {
                     const char *value = sql + 6;
                     if (!strcmp(value, "list")) mode = LIST;
@@ -289,6 +351,7 @@ static int repl(sqlite3 *db, const char *path, int readonly, int *changed) {
                     if (!target) error("expected a database path");
                     else if (readonly) error("read-only database");
                     else if (!sqlite3_get_autocommit(db)) error("uncommitted transaction");
+                    else if (!sql[5] && exec_path) flush_chronolog_sql(exec_path, forward);
                     else save_image(db, target, 1);
                     sqlite3_free(dest);
                 } else error("unknown command");
@@ -296,7 +359,7 @@ static int repl(sqlite3 *db, const char *path, int readonly, int *changed) {
             } else if (sql[strspn(sql, " \t\r\n")] == 0) {
                 length = 0;
             } else if (sqlite3_complete(sql)) {
-                run(db, sql, readonly, changed, 1);
+                run(db, sql, readonly, changed, 1, forward);
                 length = 0;
             }
         }
@@ -347,14 +410,22 @@ int main(int argc, char **argv) {
         if (!path) return error("invalid path");
     }
     int changed = 0;
+    char *exec_path = chronolog_db_exec_path(path);
+    SqlBuf forward = { NULL, 0, 0 };
+    SqlBuf *fwd = exec_path ? &forward : NULL;
     int failed = path && load_image(db, path, readonly, interactive);
     sqlite3_limit(db, SQLITE_LIMIT_ATTACHED, 0);
     sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, NULL);
-    if (!failed && sql) failed = run(db, sql, readonly, &changed, interactive);
-    if (!failed && interactive) failed = repl(db, path, readonly, &changed);
-    if (!failed && path && changed) failed = save_image(db, path, interactive);
+    if (!failed && sql) failed = run(db, sql, readonly, &changed, interactive, fwd);
+    if (!failed && interactive) failed = repl(db, path, exec_path, readonly, &changed, fwd);
+    if (!failed && path && changed) {
+        if (exec_path) failed = flush_chronolog_sql(exec_path, fwd);
+        else failed = save_image(db, path, interactive);
+    }
     sqlite3_close(db);
+    sqlite3_free(exec_path);
     sqlite3_free(path);
+    free(forward.buf);
     free(input);
     return failed;
 }
