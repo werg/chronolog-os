@@ -1,8 +1,13 @@
 # Configure a Chronolog Wasm sandbox
 
-An `os/dev` topic runs a WASI shell against a log drive mounted at `/mnt`.
-Commands can use immutable packages under `/pkg`, a temporary `/tmp` and
-explicitly bound topics for SQL, Git and resident processes. The examples
+An `os/dev` topic runs a WASI shell against a log drive mounted at `/mnt`
+plus live Chronolog virtual mounts: `/src` (`chronolog/source` Git repo),
+`/db` (`chronolog/sql` database: `/db/schema.sql`, `/db/tables/*.csv`,
+`/db/exec`, and live-mirrored `/db/main.sqlite`), `/www` (`$publications`),
+`/proc` (`chronolog/proc-tree`), and `/sys/topics/*`. Commands can use
+immutable packages under `/pkg`, a temporary `/tmp`, and explicitly bound
+topics for SQL, Git, and resident processes. Unified Desktop pages co-locate
+these topics in one `app` domain (older split setups use `os`). The examples
 below use Node 24 from the root of this repository. The checked-in commands
 work without a Linux image.
 
@@ -171,7 +176,7 @@ console.log(result.stdout)
 | `starter:jq` | JSON filters via jaq. |
 | `starter:tendril-build`, `starter:oxc`, `starter:ast` | Oxc page builds, transforms, diagnostics and outlines. Aliases reuse the binary. |
 | `starter:tree-sitter` | Syntax checks, outlines, queries and capture replacements for Python, Rust, Go, C, JavaScript, TypeScript and JSON. |
-| `starter:sqlite3` | Batch SQL, JSON, CSV, FTS5 and RTree on SQLite files up to 8 MiB. These files live on the drive separately from the log's SQL topic. |
+| `starter:sqlite3` | Batch and interactive SQL, JSON, CSV, FTS5 and RTree. Opening `/db/main.sqlite` (or writing to `/db/exec`) forwards committed transactions directly to the bound `chronolog/sql` topic while discarding rolled-back transactions; opening ordinary `.sqlite` files under `/mnt` operates on drive files up to 8 MiB separately from the SQL topic. |
 | `starter:wasm-tools` | Parse WAT, print and validate core Wasm. |
 | `cas:sha256-…` | An existing WASI package root. Its graph must be available at apply time. |
 
