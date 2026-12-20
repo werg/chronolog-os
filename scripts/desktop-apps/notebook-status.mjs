@@ -84,3 +84,39 @@ export function linkedCell(cells, ref) {
   if (typeof ref === 'string') return cells.find(cell => cell.id === ref) ?? null
   return Number.isSafeInteger(ref) && ref >= 0 ? cells[ref] ?? null : null
 }
+
+/**
+ * When an incoming notebook update contains a freshly run code cell (new `run.operationId` or
+ * higher `execution_count`), return the next cell id to advance the cursor to — matching
+ * `runAndAdvance` across peers without pulling a cursor backward if the user is already further down.
+ * Returns `null` when no code cell was freshly run or the cursor is already past it.
+ */
+export function nextCellAfterFreshRun(prevCells, nextCells, currentSelected) {
+  if (!Array.isArray(nextCells) || nextCells.length === 0) return null
+  const prevById = new Map((Array.isArray(prevCells) ? prevCells : []).map(cell => [cell.id, cell]))
+  let latest = null
+  let latestIndex = -1
+  for (let i = 0; i < nextCells.length; i++) {
+    const cell = nextCells[i]
+    if (cell?.cell_type !== 'code') continue
+    const prev = prevById.get(cell.id)
+    const nextOp = cell.metadata?.chronolog?.run?.operationId ?? null
+    const prevOp = prev?.metadata?.chronolog?.run?.operationId ?? null
+    const nextCount = Number.isInteger(cell.execution_count) ? cell.execution_count : 0
+    const prevCount = Number.isInteger(prev?.execution_count) ? prev.execution_count : 0
+    const fresh = (nextOp && nextOp !== prevOp) || (nextCount > prevCount)
+    if (!fresh) continue
+    const at = Number.isFinite(cell.metadata?.chronolog?.run?.at) ? cell.metadata.chronolog.run.at : 0
+    const bestAt = Number.isFinite(latest?.metadata?.chronolog?.run?.at) ? latest.metadata.chronolog.run.at : 0
+    const bestCount = Number.isInteger(latest?.execution_count) ? latest.execution_count : 0
+    if (!latest || at > bestAt || (at === bestAt && (nextCount > bestCount || (nextCount === bestCount && i > latestIndex)))) {
+      latest = cell
+      latestIndex = i
+    }
+  }
+  if (!latest) return null
+  const selectedIndex = currentSelected ? nextCells.findIndex(cell => cell.id === currentSelected) : -1
+  if (selectedIndex > latestIndex) return null
+  const next = nextCells[latestIndex + 1]
+  return next ? next.id : latest.id
+}

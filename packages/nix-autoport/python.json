@@ -602,7 +602,7 @@
    "lib/python3.13/calendar.py": "519c59b7a52e45f9c8056ed8cc8cede5be4bfa16d2179c1db1b01688ac1935b3",
    "lib/python3.13/chronolog.py": "d2e6cdfeae46a527155af0e434f39420ad74c796beea9f5e11874887481c53aa",
    "lib/python3.13/chronolog_ipython.py": "4d541b8fb7c5f9bc561708e6ba25a44d41c4a58bf84899da205f900ddb92c4a6",
-   "lib/python3.13/chronolog_kernel.py": "a86f2150a799e1b2bfdafabfd520e5df4ce36bf0883479236a23ed0a48f8872f",
+   "lib/python3.13/chronolog_kernel.py": "68f64620ae596f4acf6bfc5dce2ef2adafff0699a8126d66a3449ac45aea8bf4",
    "lib/python3.13/chronolog_pip.py": "6b14cfdb8193c4987477c62f7e4da1b8a21c222fbc23b8c2dc066c31b1db1215",
    "lib/python3.13/chronolog_pytest.py": "61f3e11fbaf00985de8683c925d04be83d0b063409bba2c502fc2bc72e4db670",
    "lib/python3.13/cmd.py": "f591b34e16dc6616da89eb79b650e940d6e8b377a898d353ee26cdfcb4d9a033",
