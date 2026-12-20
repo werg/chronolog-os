@@ -735,6 +735,9 @@ const sites = [
     ['const procTarget = procs === PROCESS_TREE_PREFIX ? procs.slice(0, -1) : procs', 'const procTarget = procs === PROCESS_TREE_PREFIX ? null : procs',
       'proc-tree gains new descriptor after upgradeOs'],
   ]],
+  ['tests/os-upgrade.test.mjs', 'upgradeOs grants job builds only to the process-tree reducer bound at the tree address', 'packages/wasm-os/src/os.mjs', [
+    ['  if (tree && await isProcTreeBinding(app, tree)) {', '  if (tree) {', 'an unrelated program gains no job build'],
+  ]],
   // The OS image root: descriptors name the image, a root is exactly its fields, and a device
   // without the image reads the root node alone and binds it (Tendriller's SHARED_OS_IMAGE.md)
   ['tests/os-image-root.test.mjs', 'an image root names the packages\' image, the shell, the OS descriptor and the job builds, which name the image; the packed files give the same root', osBrowser, [
@@ -924,5 +927,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 331,
+  expected: 332,
 })

@@ -237,3 +237,28 @@ test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bind
   await deliverToProc(g.app, { topic: processTreeTopic('before-up'), pid: 'before-up', kind: 'stdin', data: 'again\n', step: true })
   assert.match((await g.app.query(processTreeTopic('before-up'), { query: 'get', arguments: { pid: 'before-up' } })).stdout, /a:again/)
 })
+
+test('upgradeOs grants job builds only to the process-tree reducer bound at the tree address', { timeout: 120_000 }, async t => {
+  const { putPackageDag } = await import('@chronolog/peer-session/kernel')
+  const { PROCESS_TREE_PREFIX } = await import('../packages/wasm-os/src/jobs.mjs')
+  const g = await openJobOs(t, async cas => ({ echo: await putJobProgram(cas, await echo('a:')) }),
+    { os: { packages: {}, procs: PROCESS_TREE_PREFIX } })
+  const bindings = () => g.app.session.authority.latest().registers.bindings
+  const oldDesc = bindings().get('os/dev').config.jobs.echo
+  // Some other program the owner bound at the template address: never granted the OS's job builds.
+  const module = (await putPackageDag(g.app.cas, {
+    name: 'unrelated/keeper', version: '1.0.0', runtime: 'esm-quickjs',
+    files: { 'index.mjs': 'export default { reduce(state) { return { ok: true, state } }, query(state) { return state } }\n' },
+    exports: { '.': 'index.mjs' }, builtins: [],
+  }, 'public')).ref
+  const bound = await g.app.session.bindTopic({ domain: 'os', topic: 'proc-tree', module, imports: {},
+    config: { derive: { descriptors: [oldDesc] } } })
+  assert.equal(bound.ok, true, bound.code)
+
+  const newDesc = await putJobProgram(g.app.cas, await echo('b:'))
+  const up = await upgradeOs(g.app, { name: 'dev', packages: {}, jobs: { echo: newDesc } })
+  assert.equal(up.upgraded, true, 'the OS itself is still upgraded')
+  assert.equal(bindings().get('os/dev').config.jobs.echo, newDesc)
+  assert.equal(bindings().get('proc-tree').module, module)
+  assert.deepEqual([...bindings().get('proc-tree').config.derive.descriptors], [oldDesc], 'an unrelated program gains no job build')
+})

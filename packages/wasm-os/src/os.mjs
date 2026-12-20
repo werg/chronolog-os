@@ -600,7 +600,9 @@ export async function upgradeOs(app, {
   const procs = config.procs ?? 'procs'
   const procTarget = procs === PROCESS_TREE_PREFIX ? procs.slice(0, -1) : procs
   const tree = bindings()?.get(procTarget)
-  if (tree) {
+  // Only the OS's process-tree reducer (any version: a tree keeps the module it was bound with)
+  // gets job builds; an unrelated program bound at that address is left as it is.
+  if (tree && await isProcTreeBinding(app, tree)) {
     const granted = Array.isArray(tree.config?.derive?.descriptors) ? tree.config.derive.descriptors : []
     const missing = jobDescriptors(config).filter(ref => !granted.includes(ref))
     if (missing.length > 0) {
@@ -611,6 +613,20 @@ export async function upgradeOs(app, {
   }
   if (upgraded) await app.sync()
   return { upgraded, topic, image }
+}
+
+const PROC_TREE_PACKAGE = 'chronolog-os/proc-tree-topic'
+
+/** Whether `binding`'s module is the OS's process-tree reducer package (`putProcTreeProgram`), of any version. */
+async function isProcTreeBinding(app, binding) {
+  const match = typeof binding?.module === 'string' ? /^cas:sha256-([0-9a-f]{64})$/u.exec(binding.module) : null
+  if (match === null) return false
+  let node = await app.cas.get(match[1], 'public')
+  if (node === null) {
+    await fetchNodeAlone(app)(match[1])
+    node = await app.cas.get(match[1], 'public')
+  }
+  try { return node !== null && decodePackageNode(node.bytes).name === PROC_TREE_PACKAGE } catch { return false }
 }
 
 /**
