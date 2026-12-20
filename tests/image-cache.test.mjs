@@ -109,6 +109,41 @@ test('local CAS image pack round-trips multi-node DAGs and rejects tampering, ba
   assert.notEqual(kSrc1, kSrc2, 'os-browser.mjs changes must invalidate the image cache key')
 })
 
+test('saving a pack reads each node of the image once, with its links, and no second walk', async t => {
+  const base = mkdtempSync(join(tmpdir(), 'chronolog-img-cache-once-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const utf8 = text => new TextEncoder().encode(text)
+  // A diamond: two branches share a leaf, which must be read (and packed) once
+  const shared = await cas.put(new Uint8Array(16_384).fill(0x33), [], 'public')
+  const left = await cas.put(utf8('left'), [shared], 'public')
+  const right = await cas.put(utf8('right'), [shared], 'public')
+  const rootHash = await cas.put(utf8('root'), [left, right].sort(), 'public')
+  const reads = new Map()
+  let walks = 0
+  const counted = new Proxy(cas, {
+    get(target, prop) {
+      if (prop === 'reachable') return (...args) => { walks++; return target.reachable(...args) }
+      if (prop === 'getTransferBodies') {
+        return (hashes, ...rest) => {
+          for (const hash of hashes) reads.set(hash, (reads.get(hash) ?? 0) + 1)
+          return target.getTransferBodies(hashes, ...rest)
+        }
+      }
+      const value = Reflect.get(target, prop, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${left}`, jobs: {}, exceptions: null, builds: [] }
+  assert.equal(await saveImageCasPack(counted, '3'.repeat(64), root, { cacheDir: join(base, 'cache') }), true)
+  assert.equal(walks, 0, 'the save walks the image by the links it reads, not in a second pass')
+  assert.deepEqual([...reads.keys()].sort(), [rootHash, left, right, shared].sort())
+  assert.ok([...reads.values()].every(n => n === 1), 'every node of the image is read once')
+  const fresh = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  assert.deepEqual(await loadImageCasPack(fresh, '3'.repeat(64), { cacheDir: join(base, 'cache') }), root)
+  for (const hash of [rootHash, left, right, shared]) assert.notEqual(await fresh.get(hash, 'public'), null, `${hash} packed`)
+})
+
 test('likelyMutatingShellCommand and runOnOs ephemeral smart/never/invalid modes match auto semantics', async t => {
   // Static classifier distinguishes mutating vs read-only commands
   assert.equal(likelyMutatingShellCommand('echo hi > /mnt/out.txt'), true)
