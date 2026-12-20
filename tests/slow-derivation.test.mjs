@@ -2,7 +2,7 @@
 // A computation that outlasts the settlement window is never refused as late. A write's author
 // time is what its signers' window is measured from, so the OS queues the intent at once and runs
 // a long command afterwards (`attest: 'deferred'`, the execution claim recorded as its own fact
-// authored when the run ends), and a submit after a long simulation takes a fresh author time.
+// authored when the run ends), and a submit after a long simulation (a read-only command that wrote) takes a fresh author time.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
@@ -12,7 +12,7 @@ import { quickSettlement, TEST_SLACK_MS } from './helpers.mjs'
 
 const SLOW_MS = TEST_SLACK_MS * 2
 
-async function setup(t) {
+async function setup(t, { claim = true } = {}) {
   // One clock for the service and both devices, which the test moves forward to stand for a long run
   let offset = 0
   const now = () => Date.now() + offset
@@ -31,7 +31,7 @@ async function setup(t) {
   }
   const app = await open(alice)
   await createOs(app, { name: 'dev' })
-  await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
+  if (claim) await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
   const other = await open(bob)
   // Every run of the shell takes SLOW_MS by the shared clock. Meanwhile another device writes and
   // the notary anchors it: its statement is dated past the window of anything authored before
@@ -77,8 +77,11 @@ test('a command that runs longer than the settlement window is accepted', { time
 })
 
 test('a submit after a simulation longer than the window takes a fresh author time', { timeout: 180_000 }, async t => {
-  const { app } = await setup(t)
-  const ran = await runOnOs(app, { name: 'dev', operationId: 'simulated', cmd: 'echo simulated > /mnt/simulated' })
+  // A read-only command runs as a simulation first; an account's first one writes (it creates the
+  // account), so it is submitted after the simulation
+  const { app } = await setup(t, { claim: false })
+  const ran = await runOnOs(app, { name: 'dev', operationId: 'simulated', cmd: 'ls /mnt' })
+  assert.equal(ran.ephemeral, false)
   assert.equal(ran.result?.exitCode, 0, 'a stale simulation time must not be reused: ' + ran.code)
   assert.equal(await finalOutcome(app, 'simulated'), 'accepted', 'a stale simulation time must not be reused')
 })

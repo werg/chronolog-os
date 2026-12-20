@@ -14,7 +14,7 @@ contract:
      (`/pkg/python3`, with IPython and PyPI pure-wheel CAS `libRoot` mounts).
    - Signed `chronolog/registry` package channels, declarative `chronolog.env.json` manifests, O(1)
      `forkComputer`, sleep-at-zero-cost `chronolog/proc-tree` Asyncify daemons, cross-log `pure: true`
-     build caching, and execution-proven auto-ephemeral reads (`ephemeral: 'auto'`).
+     build caching, and submit-first runs with simulated read-only commands (`ephemeral: 'auto'`).
    - See [Agentic Sandbox Guide](AGENTIC_SANDBOX_GUIDE.md).
 2. **Compatibility Tier — Deterministic RV64GC / AArch64 Linux Machines (`vm/<name>`):**
    - Runs unmodified Linux 6.6 + Alpine 3.21 ELF binaries strictly inside Chronolog derivations
@@ -101,20 +101,22 @@ Alongside the RV64 Linux compatibility machine (`vm/<name>`), Chronolog ships tw
    - Declarative `spawn` specifies `lifecycle: 'ephemeral' | 'resident'`, deterministic `halt` policy (`runToCompletion` or bounded `quantum` with `quantumFuel`, `maxFuel`, `fuelPolicy`, `onSuspend`), and per-process `permissions` (`compute`, `deliver`, `signal`, `fork`).
    - Deterministic `deliver` (`stdin` | `message`, with optional same-fact `step: true`) and `signal` (`SIGINT`, `SIGTERM`, `SIGUSR1`, `SIGHUP`, `SIGKILL`) drive incoming information and interrupts into 4 KiB Merkle-paged Asyncify WASI continuations (`ramRoot` + `stackRoot`).
 
-### Execution-Proven Auto-Ephemeral Reads (`ephemeral: 'auto'`)
+### Submit-First Runs and Read-Only Simulations (`ephemeral: 'auto'`)
 
-Interactive shell commands (`ls`, `cat`, `grep`, `git status`, `python3 -c 'print(...)'`, `chronolog sql 'SELECT ...'`) rarely mutate durable state. Instead of brittle command whitelists or regexes, `runOnOs` (and Tendriller's Commons UI & MCP `page_tool_run`) defaults to **`ephemeral: 'auto'`**:
-- Runs the command locally via `app.simulate()` first (~12 ms), with pending attestations suppressed so ephemeral reads never leak claims.
-- Inspects the actual deterministic reducer outputs (`isOsRunModifying`: `driveOutput.commands.length === 0`, `staged.topics` empty, no account/session changes).
-- **Zero modifications:** returns immediately (`{ ephemeral: true, modified: false }`) in ~12–20 ms with **zero log facts written** and no contention with other writers.
-- **Modifying:** promotes cleanly to the shared log (pass `ephemeral: 'never'` when an explicit durable audit trail is required even for read-only runs).
+`runOnOs` (and Tendriller's Commons UI & MCP `page_tool_run`) signs and submits a command at once: no dry run gates it. The submitting device's fold runs it once, and its result is the answer; commit reuses that run (the derivation table keeps an answer by its inputs and read set, so a fold over a drive changed only where the run did not read uses it again). The fact has one signed part, `os/<name> run`; the run returns the topics it wrote, and the fold applies each (`vfs` for drive writes, `db`, `source`, `wm`, ... for staged writes) right after it, in the same atomic write (derived applies, Chronolog `docs/PARALLEL_FOLDS.md`). `writes` is a capability (the domain's standard topics, or the OS policy's `writes`), not an inference from the command text.
+
+With **`ephemeral: 'auto'`** (the default), a command `likelyReadOnlyShellCommand` classifies as read-only (`ls`, `cat`, `grep`, `git status`, no output redirection) runs as `app.simulate()` first:
+- **Zero modifications** (`isOsRunModifying`: no drive commands, no staged topics, no new account, not a root run): returns `{ ephemeral: true, modified: false }` with zero log facts.
+- **Modifying:** submitted under the simulation's operation ID and author time, so the logged write reuses the simulated run.
+
+`ephemeral: 'always'` only simulates; `'never'` submits even a read-only command.
 
 ### Shared-Machine Fast Path (`attest: 'deferred'`)
 
 When several people share one `os/<name>` or RV64 `vm/<name>`, inline attestation (`attest: true`) makes the submitter run the whole command before its intent reaches the log. A slow command then holds back everyone else's, and a concurrent write can leave its read set stale before it is even sent.
 
 With **`attest: 'deferred'`** (the default of `runOnOs`, `runOnMachine` and `bootMachine`; pass `wait: false` to return as soon as the intent is queued):
-1. **Intent first:** `LogApplicationSession.submit({ updates, attest: 'deferred' })` signs the command intent and queues it in the outbox without running it, and `sync()` sends it to the service at once. `runOnOs`'s default `ephemeral: 'auto'` simulates the command before that, once, to decide whether it writes at all; the intent then carries the simulation's author time, so its fold reuses the simulated run (see below). With `ephemeral: 'never'` nothing runs before the submit.
+1. **Intent first:** `LogApplicationSession.submit({ updates, attest: 'deferred' })` signs the command intent and queues it in the outbox without running it, and `sync()` sends it to the service at once. Nothing runs before the submit, except a read-only command's simulation under `ephemeral: 'auto'`; if that one wrote, its intent carries the simulation's author time, so its fold reuses the simulated run (see below).
 2. **One execution, in log order:** every replica folds commands in authored order (`(authorTime, factId)`), wherever they arrive. The submitter's own device runs its command when it folds the intent, as soon as the service has it back (not when it is final), with the local native jets when they are built (on by default in Node, see [JETS.md](JETS.md)). It publishes the execution claim as its own fact (`publishAttestations()`, which `sync()` calls; signed-in guests only for their own `factId`). No worker or agent runs commands for others: each browser runs and attests its own, and any replica whose policy executes runs them itself.
 3. **Zero-Exec Convergence:** A trusting or `claims-only` replica takes the deferred claim and converges without running the command (`tests/os-hardening.test.mjs` counts one execution on the submitter and none on a `claims-only` reader). When offline, `attest: 'deferred'` transparently falls back to normal local folding.
 

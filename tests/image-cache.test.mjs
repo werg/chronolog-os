@@ -16,7 +16,7 @@ import {
   privateImageCacheDir,
   saveImageCasPack,
 } from '../packages/wasm-os/src/image-cache.mjs'
-import { createOs, likelyMutatingShellCommand, PREINSTALLED_DIR, runOnOs, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
+import { createOs, likelyReadOnlyShellCommand, PREINSTALLED_DIR, runOnOs, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 
 test('local CAS image pack round-trips multi-node DAGs and rejects tampering, bad framing, and shared dirs', async t => {
   const base = mkdtempSync(join(tmpdir(), 'chronolog-img-cache-'))
@@ -144,18 +144,17 @@ test('saving a pack reads each node of the image once, with its links, and no se
   for (const hash of [rootHash, left, right, shared]) assert.notEqual(await fresh.get(hash, 'public'), null, `${hash} packed`)
 })
 
-test('likelyMutatingShellCommand and runOnOs ephemeral smart/never/invalid modes match auto semantics', async t => {
-  // Static classifier distinguishes mutating vs read-only commands
-  assert.equal(likelyMutatingShellCommand('echo hi > /mnt/out.txt'), true)
-  assert.equal(likelyMutatingShellCommand('mkdir -p /mnt/work'), true)
-  assert.equal(likelyMutatingShellCommand('git commit -m "init"'), true)
-  assert.equal(likelyMutatingShellCommand('sed -i s/a/b/ /mnt/f'), true)
-  assert.equal(likelyMutatingShellCommand(null, ['rm', '-rf', '/mnt/tmp']), true)
-  assert.equal(likelyMutatingShellCommand('ls -la /mnt'), false)
-  assert.equal(likelyMutatingShellCommand('cat /mnt/out.txt'), false)
-  assert.equal(likelyMutatingShellCommand('git status'), false)
-  assert.equal(likelyMutatingShellCommand('echo ok > /dev/null'), false)
-  assert.equal(likelyMutatingShellCommand(null, ['rg', 'pattern', '/mnt']), false)
+test('runOnOs submits a writing command at once and its write signs the run alone; a read-only one stays a simulation', async t => {
+  // The classifier decides only where a run starts (never what it may write)
+  for (const cmd of ['ls -la /mnt', 'cat /mnt/out.txt', 'git status', 'echo ok > /dev/null', 'grep -r x /mnt 2>&1 | wc -l', 'find /mnt -name "*.txt"']) {
+    assert.equal(likelyReadOnlyShellCommand(cmd), true, cmd)
+  }
+  for (const cmd of ['echo hi > /mnt/out.txt', 'mkdir -p /mnt/work', 'git commit -m "init"', 'sed -i s/a/b/ /mnt/f', 'cat a >> b',
+    'find /mnt -delete', 'ls $(touch /mnt/x)', 'sqlite3 /db/main.sqlite "INSERT INTO t VALUES (1)"', 'python3 -c "print(1)"', '']) {
+    assert.equal(likelyReadOnlyShellCommand(cmd), false, cmd)
+  }
+  assert.equal(likelyReadOnlyShellCommand(null, ['rg', 'pattern', '/mnt']), true)
+  assert.equal(likelyReadOnlyShellCommand(null, ['rm', '-rf', '/mnt/tmp']), false)
 
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
@@ -178,20 +177,25 @@ test('likelyMutatingShellCommand and runOnOs ephemeral smart/never/invalid modes
     'OS_EPHEMERAL_INVALID',
   )
 
-  // First warm read creates/observes state; smart read stays ephemeral
-  const writeSmart = await runOnOs(app, { name: 'dev', cmd: 'echo smart-ok > /mnt/smart.txt', ephemeral: 'smart' })
-  assert.equal(writeSmart.ephemeral, false)
-  assert.equal(writeSmart.modified, true)
-  assert.equal(writeSmart.result?.exitCode, 0)
+  // A writing command is submitted at once: its local fold is the result, and the drive write
+  // applies right after the run (a derived apply) although the write signed no vfs part
+  const write = await runOnOs(app, { name: 'dev', cmd: 'echo first-ok > /mnt/first.txt', operationId: 'os.first' })
+  assert.equal(write.ephemeral, false)
+  assert.equal(write.modified, true)
+  assert.equal(write.result?.exitCode, 0)
+  assert.equal((await app.query('vfs', { query: 'readRange', arguments: { path: '/first.txt', encoding: 'utf8' } }))?.text, 'first-ok\n',
+    'the drive write applies right after the run')
+  assert.equal((await app.query('os/dev', { query: 'result', operationId: 'os.first' }))?.operationId, 'os.first')
 
-  const readSmart = await runOnOs(app, { name: 'dev', cmd: 'cat /mnt/smart.txt', ephemeral: 'smart' })
-  assert.equal(readSmart.ephemeral, true)
-  assert.equal(readSmart.modified, false)
-  assert.equal(readSmart.result?.stdout, 'smart-ok\n')
+  const read = await runOnOs(app, { name: 'dev', cmd: 'cat /mnt/first.txt' })
+  assert.equal(read.ephemeral, true)
+  assert.equal(read.modified, false)
+  assert.equal(read.result?.stdout, 'first-ok\n')
+  // Never logged: no result under its id
+  assert.equal(await app.query('os/dev', { query: 'result', operationId: read.operationId }), null)
 
-  // Warm auto read after committed account produces identical result without extra accountCount query
-  const readAuto = await runOnOs(app, { name: 'dev', cmd: 'cat /mnt/smart.txt', ephemeral: 'auto' })
-  assert.equal(readAuto.ephemeral, true)
-  assert.equal(readAuto.modified, false)
-  assert.equal(readAuto.result?.stdout, 'smart-ok\n')
+  // `never` submits even a read-only command, and the drive is not applied: the run wrote no file
+  const logged = await runOnOs(app, { name: 'dev', cmd: 'cat /mnt/first.txt', ephemeral: 'never' })
+  assert.equal(logged.ephemeral, false)
+  assert.equal(logged.result?.stdout, 'first-ok\n')
 })
