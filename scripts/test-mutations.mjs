@@ -428,7 +428,11 @@ const sites = [
   ]],
   ['tests/desktop-excalidraw.test.mjs', 'a timed-out restore cannot replace a later edit',
     'scripts/desktop-apps/excalidraw-gesture.mjs', [
-      ['restore = null\n          reject', 'reject', 'release must save the edit after a restore times out'],
+      ['waiters.delete(waiter)\n          reject', 'reject', 'release must save the edit after a restore times out'],
+    ]],
+  ['tests/desktop-excalidraw.test.mjs', 'overlapping restores during one gesture each resume once, and one timing out leaves the others',
+    'scripts/desktop-apps/excalidraw-gesture.mjs', [
+      ['for (const waiter of resume) waiter.resume()', 'resume.at(-1).resume()', 'every overlapping restore resumes once'],
     ]],
   ['tests/desktop-chess.test.mjs', 'of two moves made on one position exactly one joins the game; the other is kept for a fork',
     'scripts/desktop-apps/chess-game.mjs', [
@@ -920,5 +924,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 330,
+  expected: 331,
 })
