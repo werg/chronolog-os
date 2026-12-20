@@ -199,3 +199,37 @@ test('foreground exec routes to the root binding and rejects a different signed 
   await deliverToProc(g.app, { topic: processTreeTopic('three'), pid: 'three', kind: 'stdin', data: 'hi\n', step: true })
   assert.match((await get('three')).stdout, /b:hi/)
 })
+
+test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bindings', { timeout: 120_000 }, async t => {
+  const { putProcTreeProgram, deliverToProc } = await import('../packages/wasm-os/src/proc-tree.mjs')
+  const { processTreeTopic, PROCESS_TREE_PREFIX } = await import('../packages/wasm-os/src/jobs.mjs')
+  const g = await openJobOs(t, async cas => ({ echo: await putJobProgram(cas, await echo('a:')) }),
+    { os: { packages: {}, procs: PROCESS_TREE_PREFIX } })
+  const bindings = () => g.app.session.authority.latest().registers.bindings
+  const oldDesc = bindings().get('os/dev').config.jobs.echo
+  const { seedStandardModules } = await import('@chronolog/peer-session/kernel')
+  const module = await putProcTreeProgram(g.app.cas)
+  const std = await seedStandardModules(g.app.cas)
+  const bound = await g.app.session.bindTopic({
+    domain: 'os',
+    topic: 'proc-tree',
+    module,
+    imports: std,
+    config: { instanceCommands: ['spawn', 'applyFrom'], derive: { descriptors: [oldDesc] } },
+  })
+  assert.equal(bound.ok, true, bound.code)
+  await g.exec(['echo'], 'before-up', { procs: PROCESS_TREE_PREFIX })
+  await deliverToProc(g.app, { topic: processTreeTopic('before-up'), pid: 'before-up', kind: 'stdin', data: 'hi\n', step: true })
+  assert.match((await g.app.query(processTreeTopic('before-up'), { query: 'get', arguments: { pid: 'before-up' } })).stdout, /a:hi/)
+
+  const newDesc = await putJobProgram(g.app.cas, await echo('b:'))
+  const up = await upgradeOs(g.app, { name: 'dev', packages: {}, jobs: { echo: newDesc } })
+  assert.equal(up.upgraded, true)
+  const descs = bindings().get('proc-tree')?.config?.derive?.descriptors ?? []
+  assert.ok(descs.includes(oldDesc), 'proc-tree keeps old descriptor for existing jobs')
+  assert.ok(descs.includes(newDesc), 'proc-tree gains new descriptor after upgradeOs')
+
+  await g.exec(['echo'], 'after-up', { procs: PROCESS_TREE_PREFIX })
+  await deliverToProc(g.app, { topic: processTreeTopic('after-up'), pid: 'after-up', kind: 'stdin', data: 'hi\n', step: true })
+  assert.match((await g.app.query(processTreeTopic('after-up'), { query: 'get', arguments: { pid: 'after-up' } })).stdout, /b:hi/)
+})
