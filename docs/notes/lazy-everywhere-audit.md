@@ -194,7 +194,7 @@ No pages read `packages/wasm-os-apps`, `packages/wasm-os-tools`, `packages/core`
 | `scripts/desktop-apps/nethack-checkpoint.mjs:157-178` (generated) | `restore` waits for a fresh game's startup, then restarts from the save | viewers on restore; one NetHack startup | later: needs a restore-pending flag in the Desktop frame protocol and a NetHack rebuild |
 | `os.mjs:99-150`, `preinstalled.mjs`, `clang-image.mjs:38-70`, `jobs.mjs:118-140` | Install reads and stores the whole image (about 143 MiB) | the creator, once per CAS | kept (install only) |
 | `imports.mjs`, `env.mjs`, `python-libs.mjs` | Lock-time downloads and decompression (64 MiB budgets) | the lock author | kept (the result is a demand-paged tree) |
-| `install-built.mjs:49-67`, `wizer-snapshot.mjs` | Compile on install; restore every nonzero page | the person acting | kept (JS memory cannot fault pages in) |
+| `install-built.mjs:49-67`, `tests/wizer-snapshot-fixture.mjs` | Compile on install; restore every nonzero page | the person acting | kept (JS memory cannot fault pages in) |
 | `os.mjs:235-247` `osImageDigest` | Hashes sources and the shell on each owner open | the owner; about 1.3 MB | kept |
 
 Already lazy: `jobs.mjs` (dynamic kernel import), `notebook-kernel.mjs` (the kernel runs on a
