@@ -554,117 +554,64 @@ const markCommittedAccount = (app, topic) => {
 }
 const hasCommittedAccount = (app, topic) => COMMITTED_ACCOUNTS.get(app)?.has(topic) === true
 
-const MUTATING_BINS = new Set([
-  'mkdir', 'rmdir', 'rm', 'mv', 'cp', 'touch', 'chmod', 'chown', 'ln', 'install', 'dd', 'tee',
-  'patch', 'tar', 'unzip', 'zip', 'gzip', 'gunzip', 'xz', 'unxz', 'bzip2', 'bunzip2', 'zstd', 'unzstd', 'lz4', 'brotli',
-  'dos2unix', 'unix2dos', 'make', 'cmake', 'ninja',
-  'cc', 'clang', 'clang++', 'c++', 'gcc', 'g++', 'wcc', 'ld', 'wasm-ld', 'ar', 'ranlib', 'strip', 'objcopy',
+// Programs that only read: a command made of these alone, with no output redirection, is run as
+// a simulation first (never logged). The class decides only where a run starts: one of these that
+// does write is submitted then, and its submit reuses the simulation's run.
+const READ_ONLY_BINS = new Set([
+  'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'stat', 'file', 'du', 'df', 'tree', 'pwd', 'whoami', 'id',
+  'uname', 'date', 'echo', 'printf', 'true', 'false', 'test', '[', 'diff', 'cmp', 'comm', 'cut', 'tr', 'jq',
+  'sha256sum', 'sha1sum', 'md5sum', 'base64', 'realpath', 'readlink', 'basename', 'dirname', 'printenv', 'which',
+  'type', 'nl', 'od', 'hexdump', 'xxd', 'zcat', 'zstdcat', 'column', 'fold', 'expand', 'rev', 'seq', 'less', 'more',
 ])
-const MUTATING_SUBCMDS = {
-  git: new Set(['init', 'clone', 'add', 'rm', 'mv', 'commit', 'checkout', 'switch', 'merge', 'rebase', 'reset', 'cherry-pick', 'revert', 'apply', 'stash', 'tag', 'branch', 'clean', 'config', 'pull', 'fetch']),
-  npm: new Set(['install', 'i', 'ci', 'uninstall', 'update', 'init', 'pkg', 'link', 'unlink', 'prune']),
-  pip: new Set(['install', 'uninstall', 'wheel']),
-  pip3: new Set(['install', 'uninstall', 'wheel']),
-  cargo: new Set(['build', 'check', 'test', 'run', 'init', 'new', 'add', 'remove', 'update', 'clean']),
-  'tendril-build': new Set(['page', 'transpile', 'bundle']),
-  oxc: new Set(['page', 'transpile', 'bundle']),
-  'wasm-tools': new Set(['parse', 'strip']),
-  chronolog: new Set(['pkg', 'preview', 'env']),
-}
-
-const SQL_MUTATING_RE = /\b(?:INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|REPLACE|VACUUM|ATTACH|DETACH)\b|\bPRAGMA\s+[A-Za-z_][A-Za-z0-9_]*\s*=/iu
-
-/**
- * Infer Chronolog topics written by a shell command via the unified POSIX / Plan 9 mounts
- * (`/src/...`, `/db/exec`, `/db/<topic>/exec`, writable `sqlite3 /db/<name>.sqlite`, `/sys/topics/<topic>/ctl`).
- */
-export function inferChronologWriteTopics(cmd = null, argv = null, cwd = null, availableTopics = null) {
-  const found = new Set()
-  const text = Array.isArray(argv) ? argv.map(String).join(' ') : String(cmd ?? '')
-  const available = Array.isArray(availableTopics) ? new Set(availableTopics) : null
-  const add = (topic) => {
-    if (!topic) return
-    if (available && !available.has(topic)) return
-    found.add(topic)
-  }
-  const hasWriteOp = likelyMutatingShellCommand(cmd, argv)
-  const mayWriteControl = hasWriteOp || /\b(?:python3?|node|js)\b/u.test(text)
-  const cwdStr = String(cwd ?? '')
-  // Plan 9 SQL control files: `/db/exec` or `/db/<topic>/exec`
-  if (mayWriteControl) {
-    for (const m of text.matchAll(/(?:^|[\s"'=<>])\/db\/(?:([A-Za-z0-9_.-]+)\/)?exec(?=$|[\s"'|;&])/gu)) {
-      const t = m[1] || (available?.has('db') ? 'db' : available?.has('sql') ? 'sql' : 'db')
-      add(t)
-    }
-  }
-  // Writable SQLite mounts: `sqlite3 /db/main.sqlite "INSERT ..."` or `sqlite3 /db/<topic>.sqlite < seed.sql`
-  const sqliteMutating = /\bsqlite3\b/u.test(text) && (
-    SQL_MUTATING_RE.test(text) || /\s-i\b/u.test(text) || /<<|(?:^|\s)<\s*\S|\|\s*(?:\/pkg\/)?sqlite3\b/u.test(text)
-  )
-  if (sqliteMutating) {
-    const dbNameRe = cwdStr === '/db' || cwdStr.startsWith('/db/')
-      ? /(?:^|[\s"'=<>])(?:\/db\/)?([A-Za-z0-9_.-]+)\.sqlite(?=$|[\s"'|;&])/gu
-      : /(?:^|[\s"'=<>])\/db\/([A-Za-z0-9_.-]+)\.sqlite(?=$|[\s"'|;&])/gu
-    for (const m of text.matchAll(dbNameRe)) {
-      const name = m[1]
-      const t = name === 'main' ? (available?.has('db') ? 'db' : available?.has('sql') ? 'sql' : 'db') : name
-      add(t)
-    }
-  }
-  // Plan 9 topic control files: `/sys/topics/<topic>/ctl`
-  if (mayWriteControl) {
-    for (const m of text.matchAll(/(?:^|[\s"'=<>])\/sys\/topics\/([A-Za-z0-9_./-]+)\/ctl(?=$|[\s"'|;&])/gu)) {
-      add(m[1])
-    }
-  }
-  // Writable `/src` repository edits
-  if (hasWriteOp && (/(?:^|[\s"'=<>])\/src(?:\/|$|[\s"'|;&])/u.test(text) || cwdStr === '/src' || cwdStr.startsWith('/src/'))) {
-    if (available) {
-      if (available.has('source')) add('source')
-      else {
-        const scoped = [...available].find(t => t.startsWith('source/'))
-        if (scoped) add(scoped)
-      }
-    } else {
-      found.add('source')
-    }
-  }
-  return [...found].sort()
+const READ_ONLY_SUBCMDS = {
+  git: new Set(['status', 'log', 'diff', 'show', 'blame', 'ls-files', 'rev-parse', 'describe', 'shortlog', 'grep']),
 }
 
 /**
- * Conservative static hint for whether a shell command is likely to mutate VFS or staged state.
- * Used only when callers explicitly opt into `ephemeral: 'smart'` to skip the simulation preview pass.
+ * Whether a shell command only reads, by its programs (`READ_ONLY_BINS`, `git status|log|...`) and
+ * the absence of output redirection, `find -delete|-exec`, `sed`/`awk` (which can write) and
+ * command substitution. Conservative: anything it does not know is not read-only. It never decides
+ * what a run may write or what its write declares; `runOnOs` only runs a read-only command as a
+ * simulation first.
  */
-export function likelyMutatingShellCommand(cmd = null, argv = null) {
-  if (Array.isArray(argv) && argv.length > 0) {
-    const bin = String(argv[0]).split('/').at(-1)
-    if (MUTATING_BINS.has(bin)) return true
-    if (bin === 'sqlite3' && SQL_MUTATING_RE.test(argv.slice(1).map(String).join(' '))) return true
-    if (bin === 'sed' && argv.some(a => a === '-i' || String(a).startsWith('-i'))) return true
-    const sub = MUTATING_SUBCMDS[bin]
-    if (sub && argv.length > 1 && sub.has(String(argv[1]))) return true
-    return false
+export function likelyReadOnlyShellCommand(cmd = null, argv = null) {
+  const readOnly = tokens => {
+    const bin = String(tokens[0] ?? '').split('/').at(-1)
+    if (READ_ONLY_BINS.has(bin)) return true
+    if (bin === 'find') return !tokens.some(t => /^-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/u.test(t))
+    const sub = READ_ONLY_SUBCMDS[bin]
+    return sub !== undefined && tokens.length > 1 && sub.has(String(tokens[1]))
   }
+  if (Array.isArray(argv) && argv.length > 0) return readOnly(argv.map(String))
   const text = String(cmd ?? '').trim()
-  if (!text) return false
-  // Shell output redirection (`>`, `>>`, `1>`, `2>`, `&>`, `>|`) excluding comparison ops / `/dev/null`.
-  if (/(?:^|[\s\w])(?:[12&]?>[>|]?)\s*(?!\/dev\/null\b|&[12]\b)\S/u.test(text)) return true
-  const first = text.split(/[;&|\n]/u)
-  for (const seg of first) {
-    const tokens = seg.trim().split(/\s+/u).filter(Boolean)
-    if (tokens.length === 0) continue
-    let idx = 0
-    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[idx])) idx++
-    if (idx >= tokens.length) continue
-    const bin = tokens[idx].split('/').at(-1)
-    if (MUTATING_BINS.has(bin)) return true
-    if (bin === 'sqlite3' && SQL_MUTATING_RE.test(seg)) return true
-    if (bin === 'sed' && tokens.slice(idx + 1).some(a => a === '-i' || a.startsWith('-i'))) return true
-    const sub = MUTATING_SUBCMDS[bin]
-    if (sub && tokens[idx + 1] && sub.has(tokens[idx + 1])) return true
+  if (!text || /`|\$\(|<\(|>\(/u.test(text)) return false
+  // Output redirection (`>`, `>>`, `2>`, `&>`, `>|`) anywhere but to /dev/null or another descriptor
+  if (/(?:^|[^<>])(?:[0-9&]?>[>|]?)\s*(?!\/dev\/null\b|&[0-9]\b)\S/u.test(text)) return false
+  for (const segment of text.split(/&&|\|\||[;|\n]/u)) {
+    const tokens = segment.trim().split(/\s+/u).filter(Boolean)
+    let i = 0
+    while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[i])) i++
+    if (i >= tokens.length) {
+      if (tokens.length > 0) return false
+      continue
+    }
+    if (!readOnly(tokens.slice(i))) return false
   }
-  return false
+  return true
+}
+
+/**
+ * What a run may write (`run.writes`): the caller's list, else the topics of the OS's domain it
+ * may stage writes to (its policy's `writes` when it has one, else the standard `db`, `sql`,
+ * `source`, `wm`, `mail` and `sudo` topics). A capability, never a guess from the command text:
+ * the write signs the run alone, and the OS applies only the topics the run did write.
+ */
+async function writeCapability(app, topic, domain, writes) {
+  if (writes !== null) return [...new Set(writes.map(String))].sort()
+  const topics = app.genesis?.domains?.find?.(d => d.domain === domain)?.topics ?? []
+  const environment = await app.query(topic, { query: 'environment' }).catch(() => null)
+  const policy = Array.isArray(environment?.policy?.writes) ? new Set(environment.policy.writes) : null
+  return topics.filter(t => policy !== null ? policy.has(t) : /^(?:db|sql|source|wm|mail|sudo)(?:\/[A-Za-z0-9_.-]+)?$/u.test(t)).sort()
 }
 
 /** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists in `drive`. */
@@ -706,7 +653,7 @@ export function isOsRunModifying(simState, beforeState = null) {
   return false
 }
 
-/** Browser-safe `runOnOs` supporting execution-proven auto-ephemeral reads, `attest: 'deferred'` fast path, and `LogBranch`. */
+/** Browser-safe `runOnOs`: submit-first runs, simulated read-only commands, the `attest: 'deferred'` fast path, and `LogBranch`. */
 export async function runOnOs(app, options = {}) {
   const operationId = options.operationId ?? 'os.' + globalThis.crypto.randomUUID()
   let phase = 'prepare'
@@ -743,15 +690,19 @@ async function runCommand(app, {
   cwd = null,
   env = null,
   accountName = null,
-  writes = [],
+  // What the run may write besides the drive (`run.writes`); by default every topic of the OS's
+  // domain its policy lets a run write. Never inferred from the command text.
+  writes = null,
   maxFuel = null,
   pure = false,
   domain = 'os',
-  drive = 'vfs',
   operationId = null,
   // The session's author clock (this device's time, kept above the newest anchor and its own last
   // write) when the command starts; see submitAuthorTime for the submit after a simulation.
   authorTimeMs = null,
+  // `auto`: a read-only command (`likelyReadOnlyShellCommand`) runs as a simulation and is
+  // submitted only if it wrote; any other is submitted at once (submit-first) and its local fold
+  // is the result. `always`: simulate only. `never`: submit at once.
   ephemeral = 'auto',
   // Queue the intent at once and run the command afterwards, recording the execution claim as its
   // own fact: a command of any length is then never refused as late. `true` runs it before
@@ -761,8 +712,7 @@ async function runCommand(app, {
   wait = true,
 } = {}) {
   const startedAtMs = authorTimeMs ?? app.session?.nextAuthorTime?.(domain) ?? Date.now()
-  if (!['auto', 'always', 'never', 'smart'].includes(ephemeral)) throw new Error(`OS_EPHEMERAL_INVALID:${String(ephemeral)}`)
-  const mode = ephemeral === 'smart' && !pure && likelyMutatingShellCommand(cmd, argv) ? 'never' : ephemeral === 'smart' ? 'auto' : ephemeral
+  if (!['auto', 'always', 'never'].includes(ephemeral)) throw new Error(`OS_EPHEMERAL_INVALID:${String(ephemeral)}`)
   let submitAtMs = startedAtMs
   const topic = osTopic(name)
   const id = operationId ?? `os.${globalThis.crypto.randomUUID()}`
@@ -773,19 +723,16 @@ async function runCommand(app, {
     ...(env !== null ? { env } : {}),
     ...(accountName !== null ? { name: accountName } : {}),
   }
-  const domainTopics = app.genesis?.domains?.find?.(d => d.domain === domain)?.topics ?? null
-  const inferredWrites = inferChronologWriteTopics(cmd, argv, cwd, domainTopics)
-  const effectiveWrites = [...new Set([...writes, ...inferredWrites])]
+  const capability = await writeCapability(app, topic, domain, writes)
   const runInput = {
     command,
-    ...(effectiveWrites.length > 0 ? { writes: effectiveWrites } : {}),
+    ...(capability.length > 0 ? { writes: capability } : {}),
     ...(maxFuel !== null ? { maxFuel } : {}),
     ...(pure ? { pure: true } : {}),
   }
-  const updates = [
-    { topic, command: 'run', input: runInput },
-    ...[drive, ...effectiveWrites].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
-  ]
+  // The run is the write's one signed part: the OS applies the drive and every topic the run
+  // staged writes to right after it (derived applies), so its signed write set is exact.
+  const updates = [{ topic, command: 'run', input: runInput }]
   if (typeof app.sync !== 'function') {
     const preview = await submitOperation(app, { operationId: id, updates })
     if (!preview.accepted) {
@@ -795,23 +742,26 @@ async function runCommand(app, {
     const last = st?.results?.find(r => r.operationId === id) ?? st?.results?.at(-1) ?? null
     return { operationId: last?.operationId ?? id, result: last?.result ?? null, ephemeral: true, modified: isOsRunModifying(st) }
   }
-  if (mode === 'always' || (mode === 'auto' && wait !== false && typeof app.simulate === 'function')) {
-    const skipAccountCount = mode === 'always' || (accountName === null && hasCommittedAccount(app, topic))
+  const simulateFirst = typeof app.simulate === 'function' && (ephemeral === 'always' ||
+    (ephemeral === 'auto' && wait !== false && likelyReadOnlyShellCommand(cmd, argv)))
+  if (simulateFirst) {
+    const skipAccountCount = ephemeral === 'always' || (accountName === null && hasCommittedAccount(app, topic))
     const before = skipAccountCount ? null : await app.query(topic, { query: 'accountCount' })
     const sim = await app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs })
     if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)
     const simState = sim.states?.[topic]
     const allAccepted = Array.isArray(sim.outcomes) && sim.outcomes.length > 0 && sim.outcomes.every(o => o.outcome === 'accepted')
-    const modified = mode !== 'always' && allAccepted && isOsRunModifying(simState, before)
-    if (mode === 'always' || !modified) {
+    const modified = ephemeral !== 'always' && allAccepted && isOsRunModifying(simState, before)
+    if (ephemeral === 'always' || !modified) {
       if (!allAccepted) {
         const reason = refusalReason(sim) ?? 'os:refused'
         return { operationId: id, result: null, code: reason, ephemeral: true, modified: false }
       }
-      if (mode === 'auto' && accountName === null && !modified && before !== null) markCommittedAccount(app, topic)
+      if (accountName === null && before !== null) markCommittedAccount(app, topic)
       const last = Array.isArray(simState?.results) ? simState.results[simState.results.length - 1] : null
       return { operationId: id, result: last?.result ?? null, ephemeral: true, modified: false }
     }
+    // It wrote after all: submitted under the simulation's id and time, so it reuses that run
   }
   const op = await submitOperation(app, { domain, operationId: id, authorTimeMs: submitAtMs, attest, updates })
   if (!wait) return { operationId: id, operation: op, queued: true, ephemeral: false, modified: true }

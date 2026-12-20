@@ -67,8 +67,10 @@ await app.caughtUp()
 await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs' })
 await installStarterPackages(app, { name: 'dev', packages: ['js', 'jq', 'rg', 'fd'] })
 
-// In auto mode read-only commands run ephemerally without a log write, and
-// modifying commands commit atomically with /mnt (chronolog/vfs).
+// A command is submitted at once and its local fold is the result; the run's
+// /mnt writes (chronolog/vfs) and staged topic writes apply in the same write.
+// A read-only command (ls, cat, git status, ...) runs as a simulation first and
+// is logged only if it wrote.
 const res = await runOnOs(app, {
   name: 'dev',
   cmd: 'printf "hello world\\n" > /mnt/hi.txt && rg world /mnt/hi.txt',
@@ -131,8 +133,8 @@ Set either service topic to `null` to omit it. The CLI accepts
   (`sudoView` in `@chronolog/wasm-os/accounts` does the same).
   Bind the OS topic with `createOs(app, { name, sudoTopic: 'sudo' })` to accept
   root runs. Once approved, the requester submits one fact:
-  `[os/<name> run {command: {argv, cwd}}, vfs applyFrom, …applyFrom for declared
-  writes, sudo execute {id}]`, with `argv` and `cwd` exactly as voted. The OS
+  `[os/<name> run {command: {argv, cwd}}, sudo execute {id}]` (the run's drive
+  and staged writes apply right after it), with `argv` and `cwd` exactly as voted. The OS
   topic checks the prior sudo state before running: approved, unused, signed by
   the requester, inside the window, same argv and cwd. The command then sees
   `USER=root`, `UID=0`, `HOME=/root`, `SUDO_USER` and `SUDO_UID`, so `whoami`
@@ -179,8 +181,13 @@ Set either service topic to `null` to omit it. The CLI accepts
   `PYTHON_FUEL` (32 billion, enough for a pip install) per input, as a notebook kernel's cell gets, where the image ships `/pkg/python3`. Bind `procs` with `jobDescriptors(config)` among its
   `derive.descriptors`; query `os/<name> {query: 'jobs'}` for the commands.
 
-All staged actions use the signed operation's `applyFrom` part or roll back
-with the rest of the operation. Route new commands through these topics, not
+All staged actions apply through the target topic's `applyFrom` in the same
+write, or roll back with the rest of the operation. A `run` returns the topics
+it wrote as derived applies (the drive when it wrote files, each topic it
+staged writes to), so its signed write is the run alone; a part the caller
+signs (`<t> applyFrom os/<name>`) takes that topic's place. `writes` is what a
+run may write (by default the domain's `db`, `sql`, `source`, `wm`, `mail` and
+`sudo` topics, or its policy's `writes`), never a guess from the command. Route new commands through these topics, not
 files in `/var/mail`, `/var/spool/sudo`, or `/var/run/bus`. Those files are
 ordinary VFS data. No preexisting log reducer or file is migrated in place.
 

@@ -17,6 +17,8 @@ const stagedTopic = 'packages/wasm-os/src/staged-topic.mjs'
 const services = 'packages/wasm-os/src/os-services-topic.mjs'
 const packageCheck = 'scripts/check-wasm-os-package.mjs'
 const hardening = 'tests/os-hardening.test.mjs'
+const optimisticOsRun = ['tests/optimistic-os.test.mjs', 'runOnOs signs the run alone with the OS\'s write capability, submits a writing command at once, and submits a read-only one that wrote under its simulation\'s id and time']
+const submitFirstRun = ['tests/image-cache.test.mjs', 'runOnOs submits a writing command at once and its write signs the run alone; a read-only one stays a simulation']
 const sudoTest = 'tests/sudo-consensus.test.mjs'
 const autoport = 'packages/nix-autoport/'
 const autoportTest = 'tests/nix-autoport.test.mjs'
@@ -350,13 +352,20 @@ const sites = [
     ['!RESERVED_ENV.has(k)', 'true', 'caller must not inject CHRONOLOG_PACKAGES'],
     ['...sanitizeCallerEnv(command.env),\n        ...state.policy?.env,\n        ...(sudo', '...state.policy?.env,\n        ...sanitizeCallerEnv(command.env),\n        ...(sudo', 'reserved and policy env must not be spoofed'],
   ]],
-  [hardening, 'runOnOs auto simulates and submits a mutating command with one Wasm execution', osBrowser, [
+  [hardening, 'runOnOs submits a mutating command at once, and a read-only one that wrote reuses its simulation: one Wasm execution each', osBrowser, [
     ['app.simulate({ updates, operationId: id, authorTimeMs: startedAtMs })', 'app.simulate({ updates })', 'one shell execution for simulate plus submit'],
   ]],
-  [hardening, 'runOnOs by default runs a mutating command once, and a claims-only replica runs it zero times', osBrowser, [
+  [...optimisticOsRun, osBrowser, [
     ['  if (authorTimeMs === null) submitAtMs = submitAuthorTime(app, domain, startedAtMs)\n    const simState = sim.states?.[topic]',
       '  if (authorTimeMs === null) submitAtMs = app.session.nextAuthorTime(domain) + 1\n    const simState = sim.states?.[topic]',
-      'the default path runs a mutating command once'],
+      'the submit reuses the simulated run'],
+    ['likelyReadOnlyShellCommand(cmd, argv)))', 'true))', 'a writing command is never simulated first'],
+  ]],
+  [...submitFirstRun, osTopic, [
+    ['    ...(applies.length > 0 ? { applies } : {}),\n', '', 'the drive write applies right after the run'],
+  ]],
+  [...submitFirstRun, osBrowser, [
+    ['\\S/u.test(text)) return false', '\\S/u.test(text)) void 0', 'echo hi > /mnt/out.txt'],
   ]],
   [hardening, 'selective user reads preserve an unchanged derivation and invalidate a lookup when that user joins', osTopic, [
     ['delete env.CHRONOLOG_ACCOUNTS', 'env.CHRONOLOG_ACCOUNTS = JSON.stringify(state.accounts)', 'unrelated account addition must preserve the derivation key'],
@@ -963,5 +972,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs', 'tests/wizer-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 344,
+  expected: 347,
 })

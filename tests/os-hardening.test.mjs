@@ -75,18 +75,24 @@ async function commandClaims(app, operationId) {
   return extractClaimAssertions(history.facts[0].fact)
 }
 
-test('runOnOs auto simulates and submits a mutating command with one Wasm execution', async t => {
+test('runOnOs submits a mutating command at once, and a read-only one that wrote reuses its simulation: one Wasm execution each', async t => {
   const { app } = await openSession(t, { topics: ['os/dev', 'vfs'] })
   await createOs(app, { packages: {}, name: 'dev' })
-  await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
   const executions = countShellExecutions(t)
-  // Inline attestation: the claim rides in the command's own fact. An explicit author time is kept
-  // for the submit however long the simulation takes (see submitAuthorTime for the default).
-  const result = await runOnOs(app, { name: 'dev', operationId: 'auto-write', cmd: 'echo once > /mnt/once', attest: true,
+  // A read-only command runs as a simulation first. An account's first command creates its account,
+  // so this one wrote: it is submitted under the simulation's id and time and reuses its run. An
+  // explicit author time is kept for the submit however long the simulation takes (see
+  // submitAuthorTime for the default).
+  const first = await runOnOs(app, { name: 'dev', operationId: 'auto-first', cmd: 'ls /mnt', attest: true,
     authorTimeMs: app.session.nextAuthorTime('os') })
+  assert.equal(first.ephemeral, false)
+  assert.equal(first.modified, true)
+  assert.equal(executions(), 1, 'one shell execution for simulate plus submit')
+  // Inline attestation: the claim rides in the command's own fact
+  const result = await runOnOs(app, { name: 'dev', operationId: 'auto-write', cmd: 'echo once > /mnt/once', attest: true })
   assert.equal(result.modified, true)
   assert.equal(result.result.exitCode, 0, result.result.stderr)
-  assert.equal(executions(), 1, 'one shell execution for simulate plus submit')
+  assert.equal(executions(), 2, 'a mutating command is submitted at once and runs once')
   const claims = await commandClaims(app, 'auto-write')
   assert.equal(claims.length, 1)
   assert.equal(claims[0].runtime, 'wasi-proc-v3')
@@ -94,7 +100,7 @@ test('runOnOs auto simulates and submits a mutating command with one Wasm execut
 
   const preview = await runOnOs(app, { name: 'dev', operationId: 'preview-write', cmd: 'echo ignored > /mnt/preview', ephemeral: 'always' })
   assert.equal(preview.ephemeral, true)
-  assert.equal(executions(), 2)
+  assert.equal(executions(), 3)
   assert.equal(await app.operations.get('preview-write'), null)
   assert.equal(await readFile(app, '/preview'), null)
 })
@@ -105,8 +111,8 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
   const created = await createOs(app, { packages: {}, name: 'dev' })
   await claimOsAccount(app, { name: 'dev', accountName: 'alice' })
   const executions = countShellExecutions(t)
-  // The default path: ephemeral 'auto' simulates, finds a drive write, and queues a deferred intent
-  // at the simulation's author time, whose fold reuses the simulated run (submitAuthorTime)
+  // The default path: a mutating command is a deferred intent queued at once (submit-first), and
+  // this device's fold of it is its one run
   await app.sync()
   // Hold every upload path: small declared content rides inline on submitEntries and skips
   // putContent, so gating putContent alone no longer delays the claim's upload.

@@ -29,6 +29,11 @@
 //! the state's: an upgrade binds the topic again (`upgradeOs` in os.mjs, the log's `bind` right),
 //! which keeps the state, so no command here changes what a run may derive.
 //!
+//! A run's writes beyond this topic (drive files, staged topic writes) apply in the same write as
+//! derived applies: the run returns `applies`, and the fold runs each topic's `applyFrom` this
+//! topic right after it. A caller signs the run alone; `writes` is what the run may write, and
+//! only the topics it did write are applied (Chronolog docs/PARALLEL_FOLDS.md).
+//!
 //! Root by consensus: with `config.sudo` naming the sudo vote topic, a `run` whose fact ends with
 //! `<sudo> execute {id}` runs as root (`USER=root`, `UID=0`, `HOME=/root`) when that request
 //! passed, belongs to the signer, is unused and names this run's exact argv and cwd. A root run
@@ -485,6 +490,16 @@ function runCommand(state, input, tx, ctx) {
 
   const ran = command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }
   const driveCommands = Array.isArray(out.commands) ? out.commands : []
+  // Derived applies (Chronolog docs/PARALLEL_FOLDS.md): the fold runs `<t> applyFrom` this topic
+  // right after the run, for the drive when it wrote files and for each topic it staged writes to.
+  // The signed write is the run alone, so runs that write nothing else never conflict on the drive.
+  // A topic the fact already applies from this one in a signed part is left to that part.
+  const signed = new Set((tx.updates ?? []).slice(tx.updateIndex + 1)
+    .filter(u => u?.input?.command === 'applyFrom' && u.input.arguments?.topic === tx.updates[tx.updateIndex]?.topic).map(u => u.topic))
+  const applies = [
+    ...(driveCommands.length > 0 ? [state.drive] : []),
+    ...Object.keys(staged).filter(t => Array.isArray(staged[t]) && staged[t].length > 0).sort(),
+  ].filter(t => !signed.has(t) && t !== tx.updates?.[tx.updateIndex]?.topic)
   const result = {
     exitCode: out.exitCode,
     stdout: out.stdout ?? '',
@@ -523,6 +538,7 @@ function runCommand(state, input, tx, ctx) {
       driveOutput: { opId: tx.opId, commands: driveCommands },
       staged: { opId: tx.opId, topics: staged },
     },
+    ...(applies.length > 0 ? { applies } : {}),
   }
 }
 
