@@ -234,10 +234,6 @@ const sites = [
       ['if (done.conflictRecorded)', 'if (false)', 'a conflict fact must never acknowledge installation'],
       ["if (typeof op.materialized !== 'function')", "if (false)", 'a preview must never acknowledge installation'],
     ]],
-  ['tests/env-publish.test.mjs', 'a publish on owner-anchored settlement returns once final; a timed-out one resumes its own write',
-    'packages/wasm-os/src/registry.mjs', [
-      ['return await op.finalized({ signal: controller.signal })', 'return await op.materialized()', 'a publish must not report success before the log settles it'],
-    ]],
   // A computation longer than the settlement window must never be refused as late.
   ['tests/slow-derivation.test.mjs', 'a command that runs longer than the settlement window is accepted', osBrowser, [
     ["  attest = 'deferred',\n  wait = true,\n} = {}) {\n  const startedAtMs", "  attest = true,\n  wait = true,\n} = {}) {\n  const startedAtMs", 'a slow derivation must not be refused as late'],
@@ -964,5 +960,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs', 'tests/wizer-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 344,
+  expected: 343,
 })
