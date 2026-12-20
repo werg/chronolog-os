@@ -16,7 +16,7 @@ import { casRef, decodePackageNode, putBlobDag, wasiProcV3BuildKey } from '@chro
 import { buildToolBuilds } from '../scripts/build-tool-builds.mjs'
 import { checkToolBuilds } from '../scripts/check-wasm-os-package.mjs'
 import { imageToolBuildSources, preinstalledPackages, storeImageToolBuilds } from '../packages/wasm-os/src/os.mjs'
-import { saveImageCasPack } from '../packages/wasm-os/src/image-cache.mjs'
+import { loadImageCasPack, saveImageCasPack } from '../packages/wasm-os/src/image-cache.mjs'
 import { CLANG_IMAGE_FORMAT, CLANG_LIMITS } from '../packages/wasm-os/src/clang-image.mjs'
 import { pinnedWasiToolBuilds, TOOL_BUILDS_FORMAT, toolBuildsIndex } from '../packages/wasm-os/src/wasi-package.mjs'
 
@@ -134,4 +134,36 @@ test('an image cache pack is kept when the root pins a build the store does not 
   assert.equal(await saveImageCasPack(cas, '2'.repeat(64), root, { cacheDir }), true,
     'a pinned build the store lacks keeps the pack')
   assert.equal(existsSync(join(cacheDir, `${'2'.repeat(64)}.cimg`)), true)
+})
+
+test('a pack save takes the store\'s own bodies when it exports them, reads nothing else, and the load still verifies each', async t => {
+  const cacheDir = join(base, 'own-cache')
+  t.after(() => rmSync(cacheDir, { recursive: true, force: true }))
+  const cas = newCas()
+  const leaf = await cas.put(utf8('image leaf'), [], 'public')
+  const rootHash = await cas.put(utf8('image root'), [leaf], 'public')
+  // What Chronolog's exportOwnBodies gives: each node as the store holds it (here its canonical bytes)
+  const own = await Promise.all([rootHash, leaf].map(async hash => ({ hash, body: await cas.getRaw(hash, 'public') })))
+  const calls = { export: 0, other: 0 }
+  const exporting = (bodies) => new Proxy(cas, {
+    get(target, prop) {
+      if (prop === 'exportOwnBodies') return async roots => { calls.export++; assert.deepEqual([...roots], [rootHash]); return bodies }
+      if (prop === 'getTransferBodies' || prop === 'reachable' || prop === 'getRaw') return (...args) => { calls.other++; return target[prop](...args) }
+      const value = Reflect.get(target, prop, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${leaf}`, jobs: {}, exceptions: null, builds: [] }
+  assert.equal(await saveImageCasPack(exporting(own), '4'.repeat(64), root, { cacheDir }), true)
+  assert.deepEqual(calls, { export: 1, other: 0 }, 'the save reads the store only through its own-bodies export')
+  const fresh = newCas()
+  assert.deepEqual(await loadImageCasPack(fresh, '4'.repeat(64), { cacheDir }), root)
+  assert.notEqual(await fresh.get(leaf, 'public'), null)
+
+  // An exported body that is not its node (a store altered at rest) is packed as a claim the load refuses
+  const altered = own.map(({ hash, body }) => ({ hash, body: hash === leaf ? utf8('altered at rest') : body }))
+  assert.equal(await saveImageCasPack(exporting(altered), '5'.repeat(64), root, { cacheDir }), true)
+  assert.equal(await loadImageCasPack(newCas(), '5'.repeat(64), { cacheDir }), null, 'the load verifies every exported body')
+  // A node the store does not hold: no pack
+  assert.equal(await saveImageCasPack(exporting(null), '6'.repeat(64), root, { cacheDir }), false)
 })
