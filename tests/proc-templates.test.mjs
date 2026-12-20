@@ -23,7 +23,7 @@ import {
   putWarmSnapshotCatalog,
   readWarmSnapshotCatalog,
   verifyWarmSnapshotParity,
-} from '../packages/wasm-os/src/wizer-snapshot.mjs'
+} from './wizer-snapshot-fixture.mjs'
 
 const shaRef = seed => 'cas:sha256-' + createHash('sha256').update(seed).digest('hex')
 const MARK = '\x1e' + KERNEL_PROTOCOL + ' '

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+// Test support: host-side Wizer-style reactor snapshots (capture, warm admission, catalog,
+// cold/warm parity). No OS path runs them; wizer-snapshot and proc-templates tests exercise them.
 // Reactor snapshots contain guest state only. Callers must supply deterministic,
 // synchronous imports; initialization must not depend on host state surviving it.
 import { createHash } from 'node:crypto'
