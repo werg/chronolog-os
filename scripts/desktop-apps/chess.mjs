@@ -140,19 +140,12 @@ export async function buildChess(tendriller, files) {
   <section class="board-wrap" aria-label="Board"><div id="eval" class="eval" role="img" hidden></div><div id="board" aria-hidden="true"></div><p id="board-text" class="sr-only"></p></section>
   <aside>
     <header><h1>Chess</h1><output id="status" role="status"></output><p id="last-move" class="sr-only" role="status"></p></header>
-    <div id="prompt" class="prompt"><strong></strong><span></span>
-      <em>One position, two futures: Fork this window from its title bar, then play a different line in each copy.</em></div>
-    <div class="players">
-      <label><span class="dot white"></span>White <select id="white-player"><option value="human">Human</option><option value="engine">Stockfish</option></select></label>
-      <label><span class="dot black"></span>Black <select id="black-player"><option value="human">Human</option><option value="engine">Stockfish</option></select></label>
-      <label>Strength <select id="nodes"><option value="20000">Quick · 20,000 nodes</option><option value="100000">Standard · 100,000 nodes</option><option value="400000">Deep · 400,000 nodes</option></select></label>
-    </div>
+    <div id="prompt" class="prompt"><strong></strong><span></span></div>
     <p id="seats" class="seats" hidden></p>
-    <label class="move-entry">Your move <input id="move-entry" autocomplete="off" spellcheck="false" placeholder="e4, Nf3, O-O" aria-describedby="status"></label>
     <div class="actions">
       <button id="engine-move" class="primary" type="button">Engine move</button>
-      <select id="new-game" aria-label="New game"><option value="">New game…</option></select>
       <button id="flip" type="button" title="Turn the board in this window only">Flip</button>
+      <select id="new-game" aria-label="New game"><option value="">New game…</option></select>
     </div>
     <ol id="moves" aria-label="Moves"></ol>
     <div id="proof" class="proof" hidden>
@@ -161,9 +154,22 @@ export async function buildChess(tendriller, files) {
       <span class="detail"></span>
       <div class="verify-row"></div>
     </div>
+    <details class="game-options">
+      <summary>Players, strength &amp; options</summary>
+      <div class="options-body">
+        <div class="players">
+          <label><span class="dot white"></span>White <select id="white-player"><option value="human">Human</option><option value="engine">Stockfish</option></select></label>
+          <label><span class="dot black"></span>Black <select id="black-player"><option value="human">Human</option><option value="engine">Stockfish</option></select></label>
+          <label>Strength <select id="nodes"><option value="20000">Quick · 20,000 nodes</option><option value="100000">Standard · 100,000 nodes</option><option value="400000">Deep · 400,000 nodes</option></select></label>
+        </div>
+        <label class="move-entry">Type move <input id="move-entry" autocomplete="off" spellcheck="false" placeholder="e4, Nf3, O-O" aria-describedby="status"></label>
+        <div class="options-footer">
+          <button id="pgn" type="button">Save PGN</button>
+        </div>
+      </div>
+    </details>
     <footer>
-      <button id="pgn" type="button">Save PGN</button>
-      <details><summary>Source and licenses</summary>
+      <details class="licenses"><summary>Source and licenses</summary>
         <p><button id="engine-source" type="button">Stockfish source</button>
         <button id="engine-network" type="button">Network ${ENGINE.network.name}</button></p>
         <pre id="notices"></pre></details>
@@ -180,48 +186,55 @@ export async function buildChess(tendriller, files) {
 const style = `
 :root{color-scheme:light;--bg:#f4f1ea;--panel:#fffdf8;--ink:#1f2a24;--muted:#5d6b62;--line:#d9d2c3;--accent:#2f6f4f;--light:#eeeed2;--dark:#769656}
 [data-desktop-theme=dark]{color-scheme:dark;--bg:#161b19;--panel:#1e2522;--ink:#e3ebe6;--muted:#9aaba2;--line:#34403b;--accent:#6cc296}
-*{box-sizing:border-box}html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif;overflow:hidden}
-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,320px);height:100dvh}
-.board-wrap{display:grid;place-items:center;padding:14px;min-width:0;min-height:0}
-#board{width:min(100%,calc(100dvh - 28px));aspect-ratio:1}
+*{box-sizing:border-box}[hidden]{display:none!important}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:13.5px/1.45 system-ui,sans-serif;overflow:hidden}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,300px);height:100dvh}
+.board-wrap{display:grid;place-items:center;padding:12px;min-width:0;min-height:0}
+#board{width:min(100%,calc(100dvh - 24px));aspect-ratio:1}
 .cm-chessboard.chronolog .board .square.white{fill:var(--light)}.cm-chessboard.chronolog .board .square.black{fill:var(--dark)}
 .cm-chessboard.chronolog .coordinates .coordinate{fill:#5b6b52;font-size:7px;font-weight:600}
 .cm-chessboard.chronolog .coordinates .coordinate.black{fill:var(--light)}.cm-chessboard.chronolog .coordinates .coordinate.white{fill:var(--dark)}
 .cm-chessboard .markers .marker.marker-square{fill:#f6e05e;opacity:.45}
 .cm-chessboard .markers .marker.marker-circle-danger{stroke:#d33;stroke-width:3px;opacity:.8}
 .thinking #board{filter:saturate(.85)}
-aside{display:flex;flex-direction:column;gap:10px;padding:14px 14px 10px 4px;min-height:0}
-header{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}h1{font-size:17px;margin:0}
-#status{color:var(--muted);font-weight:600}.move-entry{display:flex;align-items:center;gap:.5rem;font-weight:600}.move-entry input{flex:1;min-width:0;font:inherit;padding:.3rem .5rem}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}#status.notice{color:#b5562c}
-.prompt{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:8px 10px;display:grid;gap:3px}
-.prompt em{color:var(--muted);font-size:12.5px}
-.players{display:grid;gap:6px}.players label{display:flex;align-items:center;gap:8px}
-.players select{margin-left:auto;min-width:11.5em}
-.dot{width:12px;height:12px;border-radius:50%;border:1px solid #777}.dot.white{background:#fff}.dot.black{background:#222}
-.actions{display:flex;gap:6px;flex-wrap:wrap}
-button,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:5px 10px;cursor:pointer}
+aside{display:flex;flex-direction:column;gap:8px;padding:12px 12px 10px 4px;min-height:0;overflow-y:auto}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}h1{font-size:16px;margin:0}
+#status{color:var(--ink);font-weight:650;font-size:12.5px;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:2px 9px}
+.move-entry{display:flex;align-items:center;gap:.5rem;font-weight:600;font-size:12.5px}.move-entry input{flex:1;min-width:0;font:inherit;padding:.28rem .5rem;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}#status.notice{color:#b5562c;border-color:#b5562c66}
+.prompt{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;padding:6px 9px;display:grid;gap:2px;font-size:12.5px}
+.prompt strong{font-size:13px}.prompt span{color:var(--muted)}
+.players{display:grid;gap:6px;font-size:12.5px}.players label{display:flex;align-items:center;gap:7px}
+.players select{margin-left:auto;min-width:10.5em;padding:3px 7px;font-size:12.5px}
+.dot{width:10px;height:10px;border-radius:50%;border:1px solid #777;flex:none}.dot.white{background:#fff}.dot.black{background:#222}
+.actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.actions select{flex:1;min-width:96px}
+button,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:5px 9px;cursor:pointer}
 button:hover:not(:disabled),select:hover{border-color:var(--accent)}button:disabled{opacity:.55;cursor:default}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
-#moves{flex:1;min-height:60px;overflow:auto;margin:0;padding:6px;list-style:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;font:13px/1.7 ui-monospace,monospace}
-#moves li{display:grid;grid-template-columns:3.2em 1fr 1fr}#moves .n{color:var(--muted)}
+#moves{flex:1;min-height:96px;overflow:auto;margin:0;padding:6px;list-style:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;font:13px/1.7 ui-monospace,monospace}
+#moves li{display:grid;grid-template-columns:3em 1fr 1fr}#moves .n{color:var(--muted)}
 #moves .m{padding:0 4px;border-radius:4px}#moves .m.last{background:#f6e05e55;font-weight:700}
 .sf{font:600 10px system-ui;margin-left:5px;padding:1px 4px;border-radius:4px;background:#8883;vertical-align:1px;cursor:help}
 .sf.ok,.proof.ok b{color:#1d7a46}.sf.ok{background:#2f9e5c26}.sf.bad,.proof.bad b{color:#b3261e}.sf.bad{background:#b3261e22}
-.proof{display:grid;gap:2px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:12.5px}
+.proof{display:grid;gap:3px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:12px}
 .proof .detail,#verify-progress{color:var(--muted)}.proof-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .analysis{margin:0;font-variant-numeric:tabular-nums}.analysis #pv{font-family:ui-monospace,monospace}#verify-progress{margin:0}
-.verify-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.seats{margin:0;color:var(--muted);font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
-.seats .seat{display:inline-flex;align-items:center;gap:6px}.seats .seat[data-state=mine]{color:var(--ink);font-weight:600}.seats .seat[data-state=idle]{font-style:italic}
+.verify-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.seats{margin:0;color:var(--muted);font-size:12px;display:grid;gap:4px}
+.seats .seat{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;border-radius:7px;background:var(--panel);border:1px solid var(--line)}.seats .seat[data-state=mine]{color:var(--ink);font-weight:600;border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}.seats .seat[data-state=idle]{font-style:italic}
+.game-options{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12.5px}
+.game-options summary{cursor:pointer;color:var(--muted);font-weight:600;user-select:none}
+.game-options[open] summary{margin-bottom:8px;color:var(--ink)}
+.options-body{display:grid;gap:8px}
+.options-footer{display:flex;gap:6px;flex-wrap:wrap}
 .board-wrap:has(.eval:not([hidden])){grid-template-columns:auto minmax(0,1fr);gap:8px}
-.eval{--white:50%;width:12px;align-self:stretch;max-height:calc(100dvh - 28px);border-radius:4px;border:1px solid var(--line);
+.eval{--white:50%;width:10px;align-self:stretch;max-height:calc(100dvh - 24px);border-radius:4px;border:1px solid var(--line);
 background:linear-gradient(to top,#f4f4f4 var(--white),#2b2b2b var(--white))}
-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px}
-details{margin-left:auto}summary{cursor:pointer;color:var(--muted)}
-details[open]{position:fixed;inset:6% 5%;z-index:9;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow:auto;box-shadow:0 10px 40px #0005}
+footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;font-size:12px}
+details.licenses summary{cursor:pointer;color:var(--muted)}
+details.licenses[open]{position:fixed;inset:6% 5%;z-index:9;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow:auto;box-shadow:0 10px 40px #0005}
 pre{white-space:pre-wrap;font-size:11.5px}
 @media (max-width:640px){body{overflow:auto}main{grid-template-columns:1fr;height:auto}
-#board{width:min(100%,92dvh)}aside{padding:4px 12px 12px}#moves{max-height:30dvh}}
+#board{width:min(100%,92dvh)}aside{padding:4px 12px 12px;overflow:visible}#moves{max-height:30dvh}}
 `
 
 export async function writeChess(tendriller, files) {
