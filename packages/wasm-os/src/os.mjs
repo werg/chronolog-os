@@ -596,14 +596,15 @@ export async function upgradeOs(app, {
     await rebind(topic, bound, { module: host.module, imports: host.imports, config })
     upgraded = true
   }
-  // The process tree may run every job build, old and new.
+  // The process tree may run every job build, old and new — including prefix-bound `proc-tree/`.
   const procs = config.procs ?? 'procs'
-  const tree = procs === PROCESS_TREE_PREFIX ? null : bindings()?.get(procs)
+  const procTarget = procs === PROCESS_TREE_PREFIX ? procs.slice(0, -1) : procs
+  const tree = bindings()?.get(procTarget)
   if (tree) {
     const granted = Array.isArray(tree.config?.derive?.descriptors) ? tree.config.derive.descriptors : []
     const missing = jobDescriptors(config).filter(ref => !granted.includes(ref))
     if (missing.length > 0) {
-      await rebind(procs, tree, { module: tree.module, imports: tree.imports,
+      await rebind(procTarget, tree, { module: tree.module, imports: tree.imports,
         config: { ...tree.config, derive: { ...tree.config?.derive, descriptors: [...granted, ...missing] } } })
       upgraded = true
     }
