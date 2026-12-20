@@ -86,17 +86,6 @@ export { createDefaultJetRegistry, ensureDefaultJets } from './jets.mjs'
 // Jets on by default: every session opened after this module loads runs the local native jets
 // (opt out with CHRONOLOG_JETS=0, or per session with `jetRegistry: null`; see jets.mjs)
 await ensureDefaultJets()
-export {
-  captureWarmWasiSnapshot,
-  compileWarmWasiModule,
-  instantiateWarmWasiSnapshot,
-  openOrCaptureWarmSnapshot,
-  putWarmSnapshotCatalog,
-  readWarmSnapshotCatalog,
-  runWarmWasiSnapshot,
-  verifyWarmSnapshotParity,
-  WARM_SNAPSHOT_CATALOG_FORMAT,
-} from './wizer-snapshot.mjs'
 export { imagePackages, PREINSTALLED_FORMAT, PYTHON_IMAGE_FORMAT, pythonImagePackages } from './preinstalled.mjs'
 export {
   execOnOs,

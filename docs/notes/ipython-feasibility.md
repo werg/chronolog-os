@@ -139,7 +139,7 @@ There are two ways to run this as a reducer. Both need the `/pkg` mounts below.
 - **A reactor step in proc-tree** (cleanest). A process declares an init entry
   and a step entry. Each delivery calls the step entry on the restored memory
   and globals. The checkpoint is the Merkle memory pages plus the globals, with
-  no Asyncify stack. `wizer-snapshot.mjs` already restores and commits this
+  no Asyncify stack. `tests/wizer-snapshot-fixture.mjs` already restores and commits this
   state on the host. This is a new execution path in the materializer.
 - **A one-function Asyncify loop** (works with the current continuation
   runtime). Add one function, `init; loop { poll(); PyRun_SimpleString(step) }`,

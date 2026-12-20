@@ -123,15 +123,15 @@ const sites = [
     ['return (await Promise.all(node.links.map(link => holdsDag(cas, link)))).every(Boolean)', 'return true', 'a shell missing a chunk is stored again'],
   ]],
   ['tests/wizer-snapshot.test.mjs', 'initialization is metered and implicit starts cannot run during admission',
-    'packages/wasm-os/src/wizer-snapshot.mjs', [
+    'tests/wizer-snapshot-fixture.mjs', [
       ['fuel.value = BigInt(maxFuel) * OPS_PER_FUEL', 'fuel.value = BigInt(maxFuel) * OPS_PER_FUEL * 2n', 'init cannot overspend its fuel'],
     ]],
   ['tests/wizer-snapshot.test.mjs', 'capture rejects shared memory and init changes outside the restorable state',
-    'packages/wasm-os/src/wizer-snapshot.mjs', [
+    'tests/wizer-snapshot-fixture.mjs', [
       ['before.some((v, j) => table.get(j) !== v)', 'false', 'table contents cannot be silently lost'],
     ]],
   ['tests/wizer-snapshot.test.mjs', 'warm admission rejects corrupted leaves and mismatched code before entry',
-    'packages/wasm-os/src/wizer-snapshot.mjs', [
+    'tests/wizer-snapshot-fixture.mjs', [
       ['computeCasHash(page.bytes) !== hash', 'false', 'corrupted page must not execute'],
       ['source?.wasmHash !== wasmHash', 'false', 'snapshot must agree with the compiled wasm hash'],
     ]],
@@ -895,7 +895,7 @@ const sites = [
       'if (false) {',
       'pool cap must reject excess live templates'],
   ]],
-  ['tests/proc-templates.test.mjs', 'Tier 2 Wizer snapshot catalog auto-reuses snapshots, verifies cold/warm parity, and rejects mismatched wasmHash', 'packages/wasm-os/src/wizer-snapshot.mjs', [
+  ['tests/proc-templates.test.mjs', 'Tier 2 Wizer snapshot catalog auto-reuses snapshots, verifies cold/warm parity, and rejects mismatched wasmHash', 'tests/wizer-snapshot-fixture.mjs', [
     ["if (expectedHash && manifest.wasmHash !== expectedHash) throw new Error('WIZER_WASM_HASH')",
       "if (false) throw new Error('WIZER_WASM_HASH')",
       'WIZER_WASM_HASH'],
@@ -930,7 +930,7 @@ await verifyMutations({
     'scripts/desktop-apps/excalidraw-seed.mjs', notebookPreview, 'experiments/linux-reentry', 'packages/wasm-os/src', 'scripts/build-job-programs.mjs', 'scripts/build-python-image.mjs',
     'packages/wasm-apps/artifacts', 'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck, 'scripts/check-npm-release.mjs',
-    'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
+    'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs', 'tests/wizer-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
   expected: 334,

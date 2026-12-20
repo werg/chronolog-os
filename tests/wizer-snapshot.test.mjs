@@ -5,7 +5,7 @@ import binaryen from 'binaryen'
 import { casRef, computeCasHash, ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/peer-session/kernel'
 import {
   captureWarmWasiSnapshot, compileWarmWasiModule, instantiateWarmWasiSnapshot, runWarmWasiSnapshot,
-} from '../packages/wasm-os/src/os.mjs'
+} from './wizer-snapshot-fixture.mjs'
 
 function compile(wat) {
   const mod = binaryen.parseText(wat)
@@ -78,7 +78,7 @@ test('cold and reopened warm reactors agree on output, globals, growth and every
   compare()
   assert.deepEqual(log, [-1, 123463])
   // Reopen with an empty module cache as well as an empty CAS read cache.
-  const fresh = await import('../packages/wasm-os/src/wizer-snapshot.mjs?reopened')
+  const fresh = await import('./wizer-snapshot-fixture.mjs?reopened')
   for (const run of [fresh.runWarmWasiSnapshot, runWarmWasiSnapshot]) {
     const output = []
     const result = await run(open(store), snapshot.snapshotRef, { imports: host(output) })
