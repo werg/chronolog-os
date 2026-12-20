@@ -727,6 +727,10 @@ const sites = [
     ['  if (bound.config?.image !== image) {', '  if (true) {',
       'an OS already on the image is not bound again'],
   ]],
+  ['tests/os-upgrade.test.mjs', 'upgradeOs grants new job descriptors on prefix-bound proc-tree family bindings', 'packages/wasm-os/src/os.mjs', [
+    ['const procTarget = procs === PROCESS_TREE_PREFIX ? procs.slice(0, -1) : procs', 'const procTarget = procs === PROCESS_TREE_PREFIX ? null : procs',
+      'proc-tree gains new descriptor after upgradeOs'],
+  ]],
   // The OS image root: descriptors name the image, a root is exactly its fields, and a device
   // without the image reads the root node alone and binds it (Tendriller's SHARED_OS_IMAGE.md)
   ['tests/os-image-root.test.mjs', 'an image root names the packages\' image, the shell, the OS descriptor and the job builds, which name the image; the packed files give the same root', osBrowser, [
