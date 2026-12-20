@@ -844,7 +844,7 @@ const sites = [
     ['(remoteLease.incarnation != null && remoteLease.incarnation !== proc.incarnation)', 'false', 'a previous incarnation cannot defer step zero'],
   ]],
   ['tests/notebook-kernel.test.mjs', 'coprocessor reserves the read and stops before stepping a late checkpoint', procCoprocessor, [
-    ["if (stopped) return { action: 'stopped' }", "if (false) return { action: 'stopped' }", 'stop during get prevents a late step'],
+    ["    const proc = await getProc(pid)\n    if (stopped) return { action: 'stopped' }\n", "    const proc = await getProc(pid)\n    if (false) return { action: 'stopped' }\n", 'stop during get prevents a late step'],
     ["if (stopped || stepping) return { action: 'busy' }", "if (stopped) return { action: 'busy' }", 'a second tick must not repeat the checkpoint read'],
   ]],
   ['tests/notebook-kernel.test.mjs', 'createKernelCoprocessor avoids duplicate work via baton leases, takes over on lease expiry, and supports relay mode & attach', procCoprocessor, [
