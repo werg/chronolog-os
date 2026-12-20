@@ -10,7 +10,7 @@
 //! - `installPackage { name, ref, description?, schema? }` (hot-install a CAS Wasm tool; zero reboots!)
 //! - `removePackage { name }`
 //! - `applyEnv { packages, remove, expected, policy?, seeds?, migration? }`
-//! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, maxFuel? }`
+//! - `run { command: { cmd | argv, stdin?, stdinBase64?, cwd?, env?, name? }, writes?, maxFuel?, applyDrive? }`
 //! - `exec { command: { argv, cwd?, env?, name? }, pid, tty: { cols, rows }, permissions?, writes? }`
 //!
 //! `exec` starts a terminal program as a foreground job: a resumable process in the OS's process
@@ -496,8 +496,10 @@ function runCommand(state, input, tx, ctx) {
   // A topic the fact already applies from this one in a signed part is left to that part.
   const signed = new Set((tx.updates ?? []).slice(tx.updateIndex + 1)
     .filter(u => u?.input?.command === 'applyFrom' && u.input.arguments?.topic === tx.updates[tx.updateIndex]?.topic).map(u => u.topic))
+  // `applyDrive: false` leaves the drive as it was (a preview build that reads its outputs from
+  // `driveOutput` and never needs them on the drive); the result still lists them
   const applies = [
-    ...(driveCommands.length > 0 ? [state.drive] : []),
+    ...(input.applyDrive !== false && driveCommands.length > 0 ? [state.drive] : []),
     ...Object.keys(staged).filter(t => Array.isArray(staged[t]) && staged[t].length > 0).sort(),
   ].filter(t => !signed.has(t) && t !== tx.updates?.[tx.updateIndex]?.topic)
   const result = {
