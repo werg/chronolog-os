@@ -4,6 +4,7 @@
  * terminal read or a poll. raise() and kill() of the own process handle them at once. */
 #include <errno.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -20,6 +21,17 @@ static int depth;
  * that leaves by siglongjmp (back to a prompt, say) does not count as running forever. */
 int __chronolog_signal_depth(void) { return depth; }
 void __chronolog_signal_depth_restore(int saved) { depth = saved; }
+
+/* A handler left by a plain longjmp never returns to deliver(). Each running handler's entry is
+ * the address of a local in the deliver() frame that called it; the stack grows down, so code
+ * still inside that handler runs below it. A frame at or above that address means the handler's
+ * frames are gone: it is no longer running. */
+#define TRACKED_DEPTH 16
+static uintptr_t entered[TRACKED_DEPTH];
+
+static void forget_left_handlers(const volatile char *here) {
+  while (depth > 0 && depth <= TRACKED_DEPTH && (uintptr_t)here >= entered[depth - 1]) depth--;
+}
 
 void __SIG_IGN(int sig) { (void)sig; }
 void __SIG_ERR(int sig) { (void)sig; }
@@ -86,6 +98,9 @@ static int deliver(int sig) {
     act->sa_handler = SIG_DFL;
     act->sa_flags &= ~SA_SIGINFO;
   }
+  volatile char frame = 0;
+  forget_left_handlers(&frame);
+  if (depth < TRACKED_DEPTH) entered[depth] = (uintptr_t)&frame;
   depth++;
   if (flags & SA_SIGINFO) {
     siginfo_t info = {.si_signo = sig, .si_code = SI_KERNEL};
@@ -110,6 +125,8 @@ static int deliver_pending(void) {
 }
 
 int __chronolog_signals_dispatch(void) {
+  volatile char frame = 0;
+  forget_left_handlers(&frame);
   if (depth > 8) return 0;
   for (;;) {
     int32_t sig = 0;
