@@ -180,7 +180,7 @@ test('a shared Python prompt forks only a clean template on the same drive', gat
     return proc
   }
   const cold = await start('cold')
-  assert.deepEqual((await g.app.query('procs', {query:'describe',arguments:{}})).templatePrograms, ['python','python3'])
+  assert.deepEqual((await g.app.query('procs', {query:'describe',arguments:{}})).templatePrograms, ['python', 'python3', 'sqlite3', 'js', 'ipython', 'pi'])
   assert.equal(cold.children.length, 1, JSON.stringify({step:cold.step,argv:cold.argv,children:cold.children,reason:cold.waitReason,stdout:cold.stdout}))
   const warm = await start('warm')
   assert.match(warm.parentPid ?? '', /^tpl-/, 'second Python is a real fork')
