@@ -63,13 +63,22 @@ const expected = {
   // pipe2(O_CLOEXEC) ends stay out of a child; closing a descriptor the child lacks succeeds.
   cloexec: 'FD_CLOEXEC: 1 1, 0 0\nfd 5 closed\nfd 7 open\nfd 7 open\ncloses: rc=0 exit=0\n',
   signals: 'handler saw 10\nblocked: got=0 pending=1\nunblocked: got=10\nwrite to closed pipe: -1 EPIPE, SIGPIPE handler=13\n',
+  // An addopen after an adddup2 onto the slot the parent's open lands on; a close-on-exec slot 0;
+  // popen and pclose whose pipe end already sits on the standard slot; tmpnam names whole within
+  // L_tmpnam; a full child table refuses with EAGAIN and loses no child.
+  regress: new RegExp('^' + [
+    'FROM FILE', 'fd \\d+ open', 'fd 0 closed', 'popen with stdout closed: through slot one status=0',
+    'VIA THE STDIN SLOT', 'pclose with stdin closed: 0', 'tmpnam: /tmp/t1\\.0 /tmp/t1\\.1 \\(L_tmpnam=20\\)',
+    'children: 128 spawned, then EAGAIN; reaped 128', '',
+  ].join('\n') + '$', 'u'),
 }
 
 test('pipes, dup2, posix_spawn with file actions, popen, system and signals give exact results', async () => {
   const run = await batch()
   for (const [name, stdout] of Object.entries(expected)) {
     const output = await run(name)
-    assert.equal(output.stdout, stdout, name)
+    if (stdout instanceof RegExp) assert.match(output.stdout, stdout, name)
+    else assert.equal(output.stdout, stdout, name)
     assert.equal(output.exitCode, name === 'signals' ? 128 + 15 : 0, `${name} exit status`)
   }
   // exec replaces the program: the caller's later output never appears, the exit status is the child's.

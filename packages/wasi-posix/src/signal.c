@@ -16,6 +16,11 @@ static struct sigaction actions[MAX_SIGNAL + 1];
 static unsigned long long blocked, pending, interrupting;
 static int depth;
 
+/* How many handlers are running. sigsetjmp saves it and siglongjmp restores it, so a handler
+ * that leaves by siglongjmp (back to a prompt, say) does not count as running forever. */
+int __chronolog_signal_depth(void) { return depth; }
+void __chronolog_signal_depth_restore(int saved) { depth = saved; }
+
 void __SIG_IGN(int sig) { (void)sig; }
 void __SIG_ERR(int sig) { (void)sig; }
 

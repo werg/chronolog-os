@@ -26,8 +26,13 @@ int __chronolog_cloexec_get(int fd) {
   return fd >= 0 && fd < MAX_FDS && (cloexec[fd / 8] >> (fd % 8)) & 1;
 }
 
+/* posix_spawn refuses a child with EAGAIN when the table is full, before the child runs, so a
+ * child's status is never lost: every spawned child stays waitable. */
+int __chronolog_child_room(void) { return child_count < MAX_CHILDREN; }
+
 void __chronolog_child_add(int pid) {
   if (child_count < MAX_CHILDREN) children[child_count++] = pid;
+  else abort(); /* unreachable: spawn checks __chronolog_child_room first, wait re-adds what it took */
 }
 
 int __chronolog_child_known(int pid) {
