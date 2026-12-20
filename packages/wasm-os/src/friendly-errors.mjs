@@ -8,9 +8,13 @@
 // tests/friendly-errors.test.mjs scans this package's sources and the Chronolog bundles it runs
 // on and fails when a code they can surface has no entry here.
 
-/** The ways a failure is shown: a limit, a refusal by rule, missing content, a network failure, a bug. */
+/**
+ * The ways a failure is shown: a limit, a refusal by rule, missing content, a network failure, a
+ * bug, or `pending`: nothing failed, the page waits for something another member brings (show it
+ * as progress, not as an error).
+ */
 export const FAILURE_KINDS = Object.freeze(['limit-time', 'limit-memory', 'limit-size', 'denied', 'not-found', 'invalid',
-  'conflict', 'network', 'unavailable', 'internal'])
+  'conflict', 'network', 'unavailable', 'internal', 'pending'])
 
 // The time limit, as DX19 words it: a program past its CPU limit gets SIGXCPU and exits with
 // 128 + 24. Limits come from the package (`tool.limits`); there is no command to raise them.
@@ -30,6 +34,7 @@ const RELOAD = 'Reload the page to get the current version.'
 const BUG = 'This is a bug in the OS or the app, not something you did. Reload the page; if it keeps happening, report the code below.'
 
 const t = (kind, title, next) => Object.freeze({ kind, title, next })
+const KEY_WAIT = t('pending', 'Waiting for access to older content from another member…', 'It continues by itself once a member who has it is online.')
 const time = t('limit-time', TIME_LIMIT.title, TIME_LIMIT.next)
 const memory = t('limit-memory', MEMORY_LIMIT.title, MEMORY_LIMIT.next)
 const stack = t('limit-memory', 'This program went too deep (too much recursion) and was stopped.', 'Check for a function that calls itself without end, or use a loop.')
@@ -366,6 +371,10 @@ export const ERROR_MESSAGES = Object.freeze({
   LOG_OWNER_UNREACHABLE: network('The workspace worker did not answer in time.', 'Reload the page and try again.'),
   LOG_OWNER_CLOSED: unavailable('The workspace connection closed.', 'Reload the page to reconnect.'),
   FOLD_INTERRUPTED: unavailable('Catching up was interrupted.', 'It continues by itself.'),
+  // A private domain's fold waiting for an older epoch key another member shares (Chronolog's
+  // `key-missing` interruption): a wait, never an error.
+  CONTENT_KEY_MISSING: KEY_WAIT,
+  CONTENT_READER_REQUIRED: KEY_WAIT,
 })
 
 /**
@@ -444,6 +453,8 @@ function reasonText(failure) {
   if (failure == null) return ''
   if (typeof failure === 'string') return failure
   if (typeof failure !== 'object') return String(failure)
+  // A fold interruption (`interruptedFolds`): its reason is structured, not a code
+  if (failure.reason === 'key-missing') return (typeof failure.message === 'string' ? failure.message + ' ' : '') + 'CONTENT_KEY_MISSING'
   // An operation outcome, a refusal (`{ code }`), a run result (`{ reason }`) or an Error with a
   // code. An Error's message is read only for codes: its text never reaches the title. A module
   // refusal's recorded `rejection` (wasi:module_too_complex:...) says more than its class's code.
