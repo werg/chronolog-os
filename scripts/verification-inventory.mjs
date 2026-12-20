@@ -25,7 +25,7 @@ export const groups = {
       'zk-shell',
       'zk-verifier',
       'shell-large-files', 'execd', 'vm-boot-image', 'jets-default', 'notebook-kernel', 'notebook-polish', 'notebook-a11y', 'chess-text', 'desktop-bridge-labels', 'foreground-jobs', 'job-build-isolation', 'python-os-image', 'manifest-limits', 'runaway-interrupt', 'os-upgrade', 'os-image-root', 'lazy-replicas', 'fork-diff', 'machine-timeline', 'machine-timeline-at',
-      'dlopen-jobs', 'exception-jobs', 'eh-terminal-programs', 'provenance', 'friendly-errors', 'stable-codes', 'cc-hints', 'pip-source-builds', 'pip-wheel-links', 'build-compile-budget', 'python-wheelhouse', 'libffi-wasi', 'build-claims', 'clang-image-fetch', 'posix-cloexec', 'operation-plan', 'proc-interactions', 'sandbox-sdk', 'image-cache', 'proc-templates', 'default-coding-tools', 'agent-dx', 'effect-jobs',
+      'dlopen-jobs', 'exception-jobs', 'eh-terminal-programs', 'provenance', 'friendly-errors', 'stable-codes', 'cc-hints', 'pip-source-builds', 'pip-wheel-links', 'build-compile-budget', 'python-wheelhouse', 'libffi-wasi', 'build-claims', 'clang-image-fetch', 'os-image-fetch', 'posix-cloexec', 'operation-plan', 'proc-interactions', 'sandbox-sdk', 'image-cache', 'proc-templates', 'default-coding-tools', 'agent-dx', 'effect-jobs',
     ),
   ],
   chaos: tests('vfs-crdt-chaos'),

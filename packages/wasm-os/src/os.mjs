@@ -148,6 +148,23 @@ function imageDir() {
   }
 }
 export const PREINSTALLED_DIR = imageDir()
+
+// In a checkout the image's files are fetched, not committed: image-files.json indexes them and
+// scripts/fetch-os-image.mjs puts them in place (the npm package carries the files, not the index).
+// Refuse to read an image whose files are not all there, rather than read part of one.
+const fetchedImageDirs = new Set()
+export function requireImageFiles(dir = PREINSTALLED_DIR) {
+  if (fetchedImageDirs.has(dir)) return
+  const indexPath = resolve(dir, 'image-files.json')
+  if (existsSync(indexPath)) {
+    let files
+    try { files = JSON.parse(readFileSync(indexPath, 'utf8')).files } catch { files = null }
+    if (!files || typeof files !== 'object') throw new Error(`OS_IMAGE_INDEX_INVALID:${indexPath}`)
+    const missing = Object.keys(files).find(path => !existsSync(resolve(dir, path)))
+    if (missing !== undefined) throw new Error(`OS_IMAGE_NOT_FETCHED:${missing}: run node scripts/fetch-os-image.mjs`)
+  }
+  fetchedImageDirs.add(dir)
+}
 const imageCache = new WeakMap()
 const cached = (cas, key, load) => {
   let perCas = imageCache.get(cas)
@@ -253,6 +270,7 @@ export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR, 
   return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'eh' : 'base'}:${includeCodingTools ? 'coding' : 'plain'}:${dir}`, async () => {
     const indexPath = resolve(dir, 'preinstalled.json')
     if (!existsSync(indexPath)) throw new Error('PREINSTALLED_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or createOs({ image })')
+    requireImageFiles(dir)
     const readFile = async path => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
     const pythonPath = resolve(dir, 'python.json')
     const clang = installedClangIndex(dir)
@@ -285,6 +303,7 @@ export function preinstalledPython(cas, { dir = PREINSTALLED_DIR } = {}) {
   return cached(cas, `python:${dir}`, async () => {
     const indexPath = resolve(dir, 'python.json')
     if (!existsSync(indexPath)) throw new Error('PYTHON_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or build it (scripts/build-python-image.mjs)')
+    requireImageFiles(dir)
     const index = JSON.parse(readFileSync(indexPath, 'utf8'))
     if (index.format !== PYTHON_IMAGE_FORMAT) throw new Error('PYTHON_IMAGE_INDEX_INVALID')
     const readFile = async path => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
@@ -497,6 +516,8 @@ const chronologVersion = () => kernelVersion ??= JSON.parse(readFileSync(resolve
 // The image's indexes as they are on disk. Each names its files by SHA-256 (a job build by its
 // sidecar's moduleHash), so they stand for the bytes without reading them.
 function imageIndexes() {
+  // The job builds' sidecars below are fetched files: a digest of a partly fetched image would differ.
+  requireImageFiles(PREINSTALLED_DIR)
   const read = name => {
     const path = resolve(PREINSTALLED_DIR, name)
     return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null

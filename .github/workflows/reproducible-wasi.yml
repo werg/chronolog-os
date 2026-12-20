@@ -23,6 +23,10 @@ on:
       - 'packages/wasm-os/*.nix'
       - 'scripts/build-*.mjs'
       - 'scripts/fetch-clang-image.mjs'
+      - 'scripts/fetch-os-image.mjs'
+      - 'scripts/tar.mjs'
+      - 'packages/nix-autoport/image-files.json'
+      - '.github/actions/os-image/**'
       - 'scripts/build-cc.py'
       - 'scripts/package_notices.py'
       - 'tests/specialty*.test.mjs'
@@ -95,6 +99,7 @@ jobs:
         with:
           python-version: '3.13.5'
       - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
       - name: Compare all interactive applications and manifests with their checked-in bytes
         run: node scripts/build-interactive-apps.mjs --check --prebuilt interactive
       - uses: ./.github/actions/wasi-output
@@ -167,6 +172,7 @@ jobs:
           path: python
           if-no-files-found: error
       - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
       - name: Require a byte-identical and complete command set
         run: |
           node scripts/test-strict.mjs tests/reproducible-wasi.test.mjs

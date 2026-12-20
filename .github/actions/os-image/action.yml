@@ -1,0 +1,12 @@
+name: OS image files
+description: Fetch and check the preinstalled image's files (scripts/fetch-os-image.mjs), with the archive cached by its index
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ~/.cache/chronolog-os/os-image
+        key: os-image-${{ hashFiles('**/packages/nix-autoport/image-files.json') }}
+    - shell: bash
+      working-directory: ${{ github.action_path }}/../../..
+      run: node scripts/fetch-os-image.mjs

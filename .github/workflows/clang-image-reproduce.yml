@@ -18,6 +18,7 @@ on:
       - 'packages/wasi-posix/src/**'
       - 'scripts/build-clang-image.mjs'
       - 'scripts/fetch-clang-image.mjs'
+      - 'scripts/tar.mjs'
       - '.github/workflows/clang-image-reproduce.yml'
 
 concurrency:
