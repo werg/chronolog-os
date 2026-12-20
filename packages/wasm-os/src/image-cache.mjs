@@ -239,21 +239,34 @@ export async function saveImageCasPack(cas, key, root, { cacheDir = defaultImage
       if (HEX64.test(h) && await cas.get(h, 'public') !== null) builds.push(h)
     }
     const roots = [root.ref.slice('cas:sha256-'.length), ...builds].filter(h => HEX64.test(h))
-    const reachable = [...await cas.reachable(roots)].sort()
     const nodes = []
     if (typeof cas.getTransferBodies === 'function') {
+      // One read of each node: its stored body, checked against its hash once, with the links read
+      // from those same bytes. A separate walk first (`cas.reachable`) read, hashed and decoded every
+      // node of the image a second time: on a cold miss, one more pass over the whole image (bench-os
+      // create-os-cold: +0.67 GB sha256Sync, +23k store reads).
       const BATCH = 256
-      for (let i = 0; i < reachable.length; i += BATCH) {
-        const slice = reachable.slice(i, i + BATCH)
-        const outcomes = await cas.getTransferBodies(slice, 'deflate-raw')
-        for (let j = 0; j < slice.length; j++) {
-          const outcome = outcomes[j]
-          if (!outcome?.ok || !outcome.value?.body) return false
-          nodes.push({ hash: slice[j], bytes: outcome.value.body })
+      const seen = new Set(roots)
+      let frontier = [...seen]
+      while (frontier.length > 0) {
+        const next = []
+        for (let i = 0; i < frontier.length; i += BATCH) {
+          const slice = frontier.slice(i, i + BATCH)
+          const outcomes = await cas.getTransferBodies(slice, 'deflate-raw', { links: true })
+          for (let j = 0; j < slice.length; j++) {
+            const outcome = outcomes[j]
+            if (!outcome?.ok || !outcome.value?.body) return false
+            nodes.push({ hash: slice[j], bytes: outcome.value.body })
+            for (const link of outcome.value.links ?? []) {
+              if (!seen.has(link)) { seen.add(link); next.push(link) }
+            }
+          }
         }
+        frontier = next
       }
+      nodes.sort((a, b) => a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0)
     } else {
-      for (const hash of reachable) {
+      for (const hash of [...await cas.reachable(roots)].sort()) {
         const raw = await cas.getRaw(hash, 'public')
         if (!raw) return false
         nodes.push({ hash, bytes: raw })
