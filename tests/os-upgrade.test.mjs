@@ -232,4 +232,8 @@ test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bind
   await g.exec(['echo'], 'after-up', { procs: PROCESS_TREE_PREFIX })
   await deliverToProc(g.app, { topic: processTreeTopic('after-up'), pid: 'after-up', kind: 'stdin', data: 'hi\n', step: true })
   assert.match((await g.app.query(processTreeTopic('after-up'), { query: 'get', arguments: { pid: 'after-up' } })).stdout, /b:hi/)
+
+  // A tree instantiated before the template was rebound keeps running on its own (old) build.
+  await deliverToProc(g.app, { topic: processTreeTopic('before-up'), pid: 'before-up', kind: 'stdin', data: 'again\n', step: true })
+  assert.match((await g.app.query(processTreeTopic('before-up'), { query: 'get', arguments: { pid: 'before-up' } })).stdout, /a:again/)
 })
