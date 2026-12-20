@@ -10,23 +10,13 @@ import {
 import '@excalidraw/excalidraw/index.css'
 import { connectLens } from 'chronolog-format-lens'
 import { excalidrawLens } from 'chronolog-excalidraw-lens'
+import { gestureGate } from './excalidraw-gesture.mjs'
 import { seedBackground, seedScene } from './excalidraw-seed.mjs'
 
 const notices = globalThis.chronologExcalidrawNotices ?? ''
 const desktopTheme = () => document.documentElement.dataset.desktopTheme === 'dark' ? 'dark' : 'light'
 const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()))
 let sceneListener = () => {}
-
-function isInteracting(appState) {
-  return Boolean(
-    appState?.newElement
-    || appState?.draggingElement
-    || appState?.resizingElement
-    || appState?.editingTextElement
-    || appState?.editingLinearElement
-    || appState?.selectionElement,
-  )
-}
 
 function downloadNotices() {
   const link = document.createElement('a')
@@ -38,7 +28,7 @@ function downloadNotices() {
 // Register with the Desktop once the default scene font is ready, so text
 // measurement is final before the first checkpoint or restore without eagerly
 // decoding hundreds of unused unicode-range / fallback font faces into RAM.
-async function join(api) {
+async function join(api, signal) {
   await document.fonts.ready
   const eagerFamilies = new Set(['Excalifont'])
   await Promise.allSettled(
@@ -47,9 +37,9 @@ async function join(api) {
       .map(face => face.load()),
   )
   for (let i = 0; i < 3; i++) await frame()
+  if (signal.aborted) return
   globalThis.excalidrawAPI = api
-  let pendingNotify = null
-  let pendingRestore = null
+  let gate
   const applyDoc = doc => {
     if (doc.files?.length) api.addFiles(doc.files)
     const curState = api.getAppState?.() ?? {}
@@ -68,48 +58,18 @@ async function join(api) {
   }
   connectLens(excalidrawLens, {
     serialize: () => ({ elements: api.getSceneElements(), appState: api.getAppState(), files: api.getFiles() }),
-    load(doc) {
-      if (isInteracting(api.getAppState?.())) {
-        // Never yank an in-progress stroke or text edit out from under the user; apply as soon as they release.
-        pendingRestore = doc
-        return
-      }
-      pendingRestore = null
-      applyDoc(doc)
-    },
+    load: applyDoc,
+    waitForGesture: progress => gate.waitForGesture(api.getAppState(), progress),
     subscribe(notify) {
-      sceneListener = (elements, appState, files) => {
-        const mark = [hashElementsVersion(elements), appState.viewBackgroundColor,
-          appState.gridModeEnabled, Object.keys(files ?? {}).length].join('|')
-        if (isInteracting(appState)) {
-          pendingNotify = mark
-          return
-        }
-        if (pendingRestore) {
-          const doc = pendingRestore
-          pendingRestore = null
-          // Preserve any element created/edited locally during the gesture while applying remote state.
-          const localIds = new Set(doc.elements.map(e => e.id))
-          const extra = elements.filter(e => e && !e.isDeleted && !localIds.has(e.id))
-          applyDoc(extra.length ? { ...doc, elements: [...doc.elements, ...extra] } : doc)
-          pendingNotify = null
-          if (extra.length) notify([hashElementsVersion([...doc.elements, ...extra]), appState.viewBackgroundColor,
-            appState.gridModeEnabled, Object.keys(files ?? {}).length].join('|'))
-          return
-        }
-        pendingNotify = null
-        notify(mark)
-      }
-      // Flush deferred gesture notification if pointerup happens without another onChange tick.
-      window.addEventListener('pointerup', () => {
-        queueMicrotask(() => {
-          if (pendingNotify !== null && !isInteracting(api.getAppState?.())) {
-            const mark = pendingNotify
-            pendingNotify = null
-            notify(mark)
-          }
-        })
-      }, { passive: true })
+      gate = gestureGate(() => {
+        const state = api.getAppState()
+        notify([hashElementsVersion(api.getSceneElements()), state.viewBackgroundColor,
+          state.gridModeEnabled, Object.keys(api.getFiles()).length].join('|'))
+      })
+      sceneListener = (_elements, state) => gate.change(state)
+      const release = () => queueMicrotask(() => gate.release(api.getAppState()))
+      window.addEventListener('pointerup', release, { passive: true, signal })
+      window.addEventListener('pointercancel', release, { passive: true, signal })
     },
   })
 }
@@ -122,7 +82,12 @@ function App() {
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-desktop-theme'] })
     return () => observer.disconnect()
   }, [])
-  useEffect(() => { if (api) void join(api) }, [api])
+  useEffect(() => {
+    if (!api) return
+    const controller = new AbortController()
+    void join(api, controller.signal)
+    return () => controller.abort()
+  }, [api])
   return h(Excalidraw, {
     excalidrawAPI: setApi,
     theme,

@@ -27,7 +27,7 @@ async function run({ name, title = '', lang = null, body = [], main = false, the
     parent: { postMessage(message, origin, ports) { port = ports[0] } } }
   window.window = window
   vm.runInNewContext(`(${installDesktopBridge})()`, window)
-  await then(window)
+  await then(window, port)
   if (!port) return { said, root, document }
   port.onmessage = ({ data }) => said.push(data)
   await new Promise(resolve => setTimeout(resolve, 20))
@@ -100,4 +100,13 @@ test('puzzles say each change once: the move, not a bare key, and the status bar
   save = 'MOVE:2:R1,1\nMOVE:2:R2,1\nMOVE:2:L0,0\nSTATEPOS:1:3\n'
   assert.equal(trace.commit({ kind: 'menu', action: 'undo' }), true)
   assert.equal(trace.spoken('COMPLETED!'), 'Undo the last move', 'the same status is not news')
+})
+
+test('a restore with merged local edits schedules one save after acknowledgement', async () => {
+  const { said } = await run({ name: config, then: async (window, port) => {
+    window.chronologDesktop.register({ save() {}, restore: () => ({ localChanges: true }) })
+    port.postMessage({ type: 'restore', id: 1 })
+    await new Promise(resolve => setTimeout(resolve, 220))
+  } })
+  assert.deepEqual(said.filter(m => m.restored || m.type === 'changed').map(m => m.restored || m.type), [true, 'changed'])
 })

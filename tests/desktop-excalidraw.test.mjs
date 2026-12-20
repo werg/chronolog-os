@@ -70,3 +70,54 @@ test('the opening scene uses unique ids and binds arrows to its shapes', () => {
     assert.ok(ids.includes(arrow.start.id) && ids.includes(arrow.end.id), arrow.id)
   }
 })
+
+test('gesture release resumes a restore once even without a final scene change', async () => {
+  const { gestureGate } = await import('../scripts/desktop-apps/excalidraw-gesture.mjs')
+  const applied = []
+  const gate = gestureGate(() => applied.push('edit'))
+  const drawing = { newElement: {} }
+  assert.equal(gate.waitForGesture({}), null)
+  gate.change(drawing)
+  const restored = gate.waitForGesture(drawing).then(() => applied.push('restore'))
+  gate.release({ editingTextElement: {} })
+  await Promise.resolve()
+  assert.deepEqual(applied, [])
+  gate.release({})
+  gate.release({})
+  await restored
+  assert.deepEqual(applied, ['restore'])
+  gate.change(drawing)
+  gate.release({})
+  assert.deepEqual(applied, ['restore', 'edit'])
+})
+
+test('a timed-out restore cannot replace a later edit', async t => {
+  const { gestureGate } = await import('../scripts/desktop-apps/excalidraw-gesture.mjs')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let edits = 0
+  const gate = gestureGate(() => edits++)
+  const moving = { cursorButton: 'down' }
+  gate.change(moving)
+  const wait = gate.waitForGesture(moving)
+  assert.ok(wait)
+  t.mock.timers.tick(25000)
+  await assert.rejects(wait, /Finish the current interaction/)
+  gate.release({ cursorButton: 'up' })
+  assert.equal(edits, 1, 'release must save the edit after a restore times out')
+})
+
+test('two minutes of active text editing keep a restore alive without per-keystroke messages', async t => {
+  const { gestureGate } = await import('../scripts/desktop-apps/excalidraw-gesture.mjs')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const editing = { editingTextElement: {} }
+  let renewals = 0
+  const gate = gestureGate(() => assert.fail('restore owns the final edit'))
+  const wait = gate.waitForGesture(editing, () => renewals++)
+  for (let i = 0; i < 1200; i++) {
+    gate.change(editing)
+    t.mock.timers.tick(100)
+  }
+  gate.release({})
+  await wait
+  assert.ok(renewals >= 4 && renewals <= 12)
+})

@@ -273,6 +273,7 @@ export const ERROR_MESSAGES = Object.freeze({
   'proc:invalid_pid': invalid('That program name is not valid.'),
   'proc:invalid_tty': invalid('The terminal size is not valid.', 'Resize the window and try again.'),
   'proc:invalid_permissions': invalid('Those permissions are not valid.'),
+  'proc:invalid_budget': invalid('The process limits are invalid.', 'Use positive whole numbers for maxQuanta and leaseMs, and zero or more whole milliseconds for relayHandOffMs.'),
   'proc:invalid_fuel': invalid('That limit is not valid.'),
   'proc:invalid_deadline': invalid('That timer is not valid.'),
   'proc:invalid_receipt': invalid('That network answer is not valid.'),

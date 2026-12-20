@@ -600,7 +600,7 @@
    "lib/python3.13/bz2.py": "b217459e4c74ccb3da3a44b51dd335cfddcbe9d3014b3279dda1c1a7ca448c08",
    "lib/python3.13/cProfile.py": "7834ef85dff0d2563a968da9d1a61d9c36687820b47a557fcb8ad577b71aef52",
    "lib/python3.13/calendar.py": "519c59b7a52e45f9c8056ed8cc8cede5be4bfa16d2179c1db1b01688ac1935b3",
-   "lib/python3.13/chronolog.py": "e0535e7fcadf5e4386b5c3c808125d1ddc6d91956fb6f4322c450944c8460c0a",
+   "lib/python3.13/chronolog.py": "d2e6cdfeae46a527155af0e434f39420ad74c796beea9f5e11874887481c53aa",
    "lib/python3.13/chronolog_ipython.py": "4d541b8fb7c5f9bc561708e6ba25a44d41c4a58bf84899da205f900ddb92c4a6",
    "lib/python3.13/chronolog_kernel.py": "a86f2150a799e1b2bfdafabfd520e5df4ce36bf0883479236a23ed0a48f8872f",
    "lib/python3.13/chronolog_pip.py": "6b14cfdb8193c4987477c62f7e4da1b8a21c222fbc23b8c2dc066c31b1db1215",
