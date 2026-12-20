@@ -14,10 +14,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import binaryen from 'binaryen'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
-import { ContentAddressedStore, MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
+import { ContentAddressedStore, MemoryBytesStore, seedStandardModules, wasiProcV3BuildKey } from '@chronolog/peer-session/kernel'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { COMMAND_MEMORY_BYTES, imagePackages, LEAF_COMMAND_FUEL, PREINSTALLED_FORMAT } from '../packages/wasm-os/src/preinstalled.mjs'
-import { putWasiToolPackage, toolLimits } from '../packages/wasm-os/src/wasi-package.mjs'
+import { prebuildWasiToolBuilds, putWasiToolPackage, toolLimits } from '../packages/wasm-os/src/wasi-package.mjs'
 import { quickSettlement } from './helpers.mjs'
 
 const MIB = 1024 * 1024
@@ -65,6 +65,16 @@ test('a package\'s limits are what the kernel admits: memory in whole pages up t
     { maxFuel: 1, cpu: 1 }]) {
     assert.throws(() => toolLimits(bad), /WASI_TOOL_LIMITS_INVALID/u, JSON.stringify(bad))
   }
+})
+
+test('a prebuilt tool build is pinned under its build key, and a program that cannot be built fails loudly', async () => {
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const builds = await prebuildWasiToolBuilds(cas, GROW, { maxMemoryBytes: 64 * MIB })
+  const sourceHash = Buffer.from(await crypto.subtle.digest('SHA-256', GROW)).toString('hex')
+  assert.deepEqual(Object.keys(builds), [wasiProcV3BuildKey(sourceHash, { maxMemoryBytes: 64 * MIB, lowering: 'none' })])
+  assert.match(builds[Object.keys(builds)[0]], /^cas:sha256-[0-9a-f]{64}$/u)
+  // Nearest rejected case: bytes that are no Wasm module never yield a package without its pins.
+  await assert.rejects(prebuildWasiToolBuilds(cas, new Uint8Array([0, 97, 115, 109, 9, 9, 9, 9])), /^Error: WASI_PREBUILD_FAILED:none:[0-9a-f]{64}: /u)
 })
 
 test('the image gives a command its index\'s limits, else 64 MiB and, when it cannot start others, a fuel budget', async () => {
