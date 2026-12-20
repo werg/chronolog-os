@@ -240,7 +240,16 @@ export async function saveImageCasPack(cas, key, root, { cacheDir = defaultImage
     }
     const roots = [root.ref.slice('cas:sha256-'.length), ...builds].filter(h => HEX64.test(h))
     const nodes = []
-    if (typeof cas.getTransferBodies === 'function') {
+    if (typeof cas.exportOwnBodies === 'function') {
+      // The store's own stored bodies, as it holds them, neither hashed nor decoded again: this
+      // process just wrote and checked them, and loadImageCasPack verifies every one against its
+      // hash on import (putManyVerified), so a pack altered on disk is refused and rebuilt.
+      const own = await cas.exportOwnBodies(roots)
+      if (own === null) return false
+      for (const { hash, body } of own) nodes.push({ hash, bytes: body })
+      nodes.sort((a, b) => a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0)
+    } else if (typeof cas.getTransferBodies === 'function') {
+      // Before Chronolog's exportOwnBodies (chronolog 32adff90): delete with the pin bump.
       // One read of each node: its stored body, checked against its hash once, with the links read
       // from those same bytes. A separate walk first (`cas.reachable`) read, hashed and decoded every
       // node of the image a second time: on a cold miss, one more pass over the whole image (bench-os

@@ -37,10 +37,10 @@
             "max": 114
           },
           "sha256Sync.bytes": {
-            "max": 4098098659
+            "max": 2620149508
           },
           "cbor.decode.bytes": {
-            "max": 2445490986
+            "max": 1723745930
           }
         },
         "store": {
@@ -741,7 +741,14 @@
         "finalityWaits": {
           "equal": 0
         },
-        "perf": {},
+        "perf": {
+          "sha256Sync.bytes": {
+            "max": 1398306
+          },
+          "cbor.decode.bytes": {
+            "max": 1466497
+          }
+        },
         "store": {
           "putBytes": {
             "max": 247124789
