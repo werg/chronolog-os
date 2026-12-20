@@ -277,11 +277,12 @@ jobs:
             "${specs[@]}" "$PWD"/vendor/chronolog/chronolog-peer-session-*.tgz "$PWD"/dist/chronolog-wasm-os-nixpkgs-*.tgz
           node --input-type=module -e 'import { checkInstalled } from "./scripts/check-wasm-os-package.mjs"; checkInstalled(process.argv[1])' "$consumer"
 
+  # Runs after publication and registry verification, so a failure cannot block either; it fails
+  # the run so an unrecorded catalog is visible and re-running this job records it.
   record-os:
     needs: [publish-archives, verify-registry]
     runs-on: ubuntu-24.04
     environment: release
-    continue-on-error: true
     permissions:
       contents: read
       id-token: write
