@@ -155,3 +155,14 @@ test('the package ships the toolchain whole: with clang.json, packing needs ever
   writeFileSync(join(out, 'bin', 'extra.wasm'), 'x')
   assert.throws(() => checkClangImage(image), /not the one clang\.json lists/u)
 })
+
+test('a rebuilt Clang index names its first difference from the committed one', async () => {
+  const { firstIndexDifference } = await import('../scripts/build-clang-image.mjs')
+  const committed = { format: CLANG_IMAGE_FORMAT, llvm: '23.1.0', files: { 'bin/cc.wasm': 'a'.repeat(64), 'bin/llvm.wasm': 'b'.repeat(64) } }
+  assert.equal(firstIndexDifference(committed, structuredClone(committed)), 'formatting')
+  assert.equal(firstIndexDifference(committed, { ...committed, llvm: '23.1.1' }), 'llvm committed="23.1.0" rebuilt="23.1.1"')
+  assert.equal(firstIndexDifference(committed, { ...committed, files: { ...committed.files, 'bin/llvm.wasm': 'c'.repeat(64) } }),
+    `files/bin/llvm.wasm committed=${'b'.repeat(64)} rebuilt=${'c'.repeat(64)}`)
+  assert.equal(firstIndexDifference(committed, { ...committed, files: { 'bin/llvm.wasm': 'b'.repeat(64) } }),
+    `files/bin/cc.wasm committed=${'a'.repeat(64)} rebuilt=absent`)
+})
