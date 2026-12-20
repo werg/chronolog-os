@@ -1,4 +1,4 @@
-use crate::http::{chronolog_http, HttpResponse};
+use crate::http::{chronolog_http_with_headers, HttpResponse};
 use base64::Engine as _;
 use flate2::read::GzDecoder;
 use serde_json::{json, Value};
@@ -173,6 +173,70 @@ fn write_json(p: &Path, v: &Value) -> Result<(), String> {
     fs::write(p, format!("{s}\n")).map_err(|e| e.to_string())
 }
 
+const ABBREVIATED_ACCEPT: &str = "application/vnd.npm.install-v1+json";
+
+fn is_exact_semver(range: &str) -> bool {
+    let r = range.trim().strip_prefix('v').unwrap_or(range.trim());
+    if r.is_empty() || r.starts_with(['^', '~', '>', '<', '=']) || r.contains(' ') || r.contains('*') || r.contains('|') {
+        return false;
+    }
+    parse_semver(r).is_some()
+}
+
+fn fetch_version_metadata<F>(
+    name: &str,
+    range: &str,
+    registry: &str,
+    http_fn: &mut F,
+) -> Result<(String, Value), String>
+where
+    F: FnMut(&str, &str, &[(&str, &str)], Option<&[u8]>) -> Result<HttpResponse, String>,
+{
+    let enc_name = name.replace('/', "%2F");
+    let base = registry.trim_end_matches('/');
+    let trimmed = range.trim();
+
+    // Fast path: direct single-version endpoint (`/<pkg>/latest` or `/<pkg>/<exact>`) returns ~3 KiB
+    // instead of the 1–2 MiB full packument, slashing network bytes and WASI JSON parse fuel by ~300x.
+    if trimmed.is_empty() || trimmed == "latest" || is_exact_semver(trimmed) {
+        let tag = if trimmed.is_empty() { "latest" } else { trimmed.strip_prefix('v').unwrap_or(trimmed) };
+        let direct_url = format!("{base}/{enc_name}/{tag}");
+        if let Ok(res) = http_fn(&direct_url, "GET", &[("Accept", "application/json")], None) {
+            if res.status >= 200 && res.status < 300 {
+                if let Ok(vobj) = serde_json::from_slice::<Value>(&res.body) {
+                    if let Some(ver) = vobj.get("version").and_then(Value::as_str) {
+                        if vobj.get("dist").and_then(|d| d.get("tarball")).and_then(Value::as_str).is_some() {
+                            return Ok((ver.to_string(), vobj));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Semver range path: request npm's abbreviated corgi packument (10–20x smaller than full JSON).
+    let url = format!("{base}/{enc_name}");
+    let res = http_fn(&url, "GET", &[("Accept", ABBREVIATED_ACCEPT)], None)?;
+    if res.status < 200 || res.status >= 300 {
+        return Err(format!("NPM_FETCH_FAILED: HTTP {} for {url}", res.status));
+    }
+    let doc: Value = serde_json::from_slice(&res.body).map_err(|e| format!("bad packument: {e}"))?;
+    let versions = doc.get("versions").and_then(Value::as_object)
+        .ok_or_else(|| format!("NPM_NO_VERSIONS: {name}"))?;
+    let chosen_ver = if trimmed == "latest" || trimmed.is_empty() {
+        doc.get("dist-tags").and_then(|t| t.get("latest")).and_then(Value::as_str).map(str::to_string)
+    } else {
+        let mut cands: Vec<((u64, u64, u64), String)> = versions.keys()
+            .filter(|v| satisfies(v, trimmed))
+            .filter_map(|v| parse_semver(v).map(|(a, b, c, _)| ((a, b, c), v.clone())))
+            .collect();
+        cands.sort_by(|x, y| y.0.cmp(&x.0));
+        cands.into_iter().next().map(|(_, v)| v)
+    }.ok_or_else(|| format!("NPM_NO_MATCHING_VERSION: {name}@{range}"))?;
+    let vobj = versions.get(&chosen_ver).cloned().ok_or_else(|| format!("missing version {chosen_ver}"))?;
+    Ok((chosen_ver, vobj))
+}
+
 fn install_tree<F>(
     specs: &[(String, String)],
     cwd: &Path,
@@ -182,36 +246,17 @@ fn install_tree<F>(
     seen: &mut BTreeSet<String>,
 ) -> Result<(), String>
 where
-    F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
+    F: FnMut(&str, &str, &[(&str, &str)], Option<&[u8]>) -> Result<HttpResponse, String>,
 {
     let nm = cwd.join("node_modules");
     let bin_dir = nm.join(".bin");
     for (name, range) in specs {
         if !seen.insert(name.clone()) { continue; }
-        let enc_name = name.replace('/', "%2F");
-        let url = format!("{}/{enc_name}", registry.trim_end_matches('/'));
-        let res = http_fn(&url, "GET", None)?;
-        if res.status < 200 || res.status >= 300 {
-            return Err(format!("NPM_FETCH_FAILED: HTTP {} for {url}", res.status));
-        }
-        let doc: Value = serde_json::from_slice(&res.body).map_err(|e| format!("bad packument: {e}"))?;
-        let versions = doc.get("versions").and_then(Value::as_object)
-            .ok_or_else(|| format!("NPM_NO_VERSIONS: {name}"))?;
-        let chosen_ver = if range == "latest" || range.is_empty() {
-            doc.get("dist-tags").and_then(|t| t.get("latest")).and_then(Value::as_str).map(str::to_string)
-        } else {
-            let mut cands: Vec<((u64, u64, u64), String)> = versions.keys()
-                .filter(|v| satisfies(v, range))
-                .filter_map(|v| parse_semver(v).map(|(a, b, c, _)| ((a, b, c), v.clone())))
-                .collect();
-            cands.sort_by(|x, y| y.0.cmp(&x.0));
-            cands.into_iter().next().map(|(_, v)| v)
-        }.ok_or_else(|| format!("NPM_NO_MATCHING_VERSION: {name}@{range}"))?;
-        let vobj = versions.get(&chosen_ver).ok_or_else(|| format!("missing version {chosen_ver}"))?;
+        let (chosen_ver, vobj) = fetch_version_metadata(name, range, registry, http_fn)?;
         let tarball = vobj.get("dist").and_then(|d| d.get("tarball")).and_then(Value::as_str)
             .ok_or_else(|| format!("missing tarball for {name}@{chosen_ver}"))?;
         let integrity = vobj.get("dist").and_then(|d| d.get("integrity")).and_then(Value::as_str).unwrap_or("");
-        let tgz = http_fn(tarball, "GET", None)?;
+        let tgz = http_fn(tarball, "GET", &[], None)?;
         if tgz.status < 200 || tgz.status >= 300 {
             return Err(format!("NPM_TARBALL_FAILED: HTTP {} for {tarball}", tgz.status));
         }
@@ -249,9 +294,18 @@ where
     Ok(())
 }
 
-pub fn run_npm_with<F, R>(args: &[String], cwd: &Path, mut http_fn: F, mut run_shell: R) -> i32
+pub fn run_npm_with<F, R>(args: &[String], cwd: &Path, mut http_fn: F, run_shell: R) -> i32
 where
     F: FnMut(&str, &str, Option<&[u8]>) -> Result<HttpResponse, String>,
+    R: FnMut(&str, &Path) -> Result<i32, String>,
+{
+    let mut wrapped = |url: &str, method: &str, _hdrs: &[(&str, &str)], body: Option<&[u8]>| http_fn(url, method, body);
+    run_npm_with_headers(args, cwd, &mut wrapped, run_shell)
+}
+
+pub fn run_npm_with_headers<F, R>(args: &[String], cwd: &Path, mut http_fn: F, mut run_shell: R) -> i32
+where
+    F: FnMut(&str, &str, &[(&str, &str)], Option<&[u8]>) -> Result<HttpResponse, String>,
     R: FnMut(&str, &Path) -> Result<i32, String>,
 {
     let cmd = args.first().map(String::as_str).unwrap_or("help");
@@ -392,5 +446,5 @@ pub fn run_npm(args: &[String], cwd: &Path) -> i32 {
         if !r.stderr.is_empty() { let _ = std::io::stderr().write_all(&r.stderr); }
         Ok(r.exit_code)
     };
-    run_npm_with(args, cwd, chronolog_http, run_shell)
+    run_npm_with_headers(args, cwd, chronolog_http_with_headers, run_shell)
 }
