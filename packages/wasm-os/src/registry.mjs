@@ -369,7 +369,8 @@ export async function installMachineCommand(app, { name, ref, drive = 'vfs', dom
 
 /**
  * Run an installed machine command on the shared machine `machine` (`vm/<machine>`), which must be
- * a static rv64 ELF. Extra options go to runOnMachine.
+ * a static rv64 ELF, read from `drive`. The machine runs it from its own drive. Extra options go to
+ * runOnMachine.
  */
 export async function runMachineCommand(app, { machine, name, args = [], runOnMachine, drive = 'vfs', domain = 'os', ...options }) {
   assertMount(name)
@@ -378,5 +379,5 @@ export async function runMachineCommand(app, { machine, name, args = [], runOnMa
   const bytes = typeof head?.base64 === 'string' ? Buffer.from(head.base64, 'base64') : null
   if (!bytes?.length) throw new Error(`MACHINE_COMMAND_NOT_INSTALLED:${name}`)
   assertRv64Elf(bytes, path)
-  return runOnMachine(app, { name: machine, argv: [`/mnt${path}`, ...args.map(String)], drive, domain, ...options })
+  return runOnMachine(app, { name: machine, argv: [`/mnt${path}`, ...args.map(String)], domain, ...options })
 }
