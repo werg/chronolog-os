@@ -104,6 +104,23 @@ def query(topic, request=None):
     return call('log_query', topic, request)
 
 
+def topic_write(topic, command, arguments=None):
+    """Stage a command against any writable topic (e.g. 'wm', 'db', 'source')."""
+    call('topic_write', topic, {'command': command, 'arguments': {} if arguments is None else arguments})
+    return True
+
+
+def source_query(request=None, topic='source'):
+    """Query the page's Git source repository (`chronolog/source`)."""
+    return call('source_query', topic, {'kind': 'summary'} if request is None else request)
+
+
+def source_push(request, topic='source'):
+    """Stage a commit/ref push to the page's Git source repository (`chronolog/source`)."""
+    call('source_push', topic, request)
+    return True
+
+
 def read_file(path):
     with open(path, 'rb') as source:
         return source.read()

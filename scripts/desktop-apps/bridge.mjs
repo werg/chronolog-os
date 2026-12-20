@@ -229,8 +229,11 @@ export function installDesktopBridge() {
     try {
       if (type !== 'save') {
         restoring = true
-        if (type === 'restore') await adapter.restore(bytes)
-        else {
+        if (type === 'restore') {
+          // A gesture completed during restore. Its normal change echo was suppressed.
+          const result = await adapter.restore(bytes, () => send({ type: 'restore-progress', id }))
+          if (result?.localChanges === true) dirty = true
+        } else {
           if (!adapter.perform || !adapter.observe) throw Error('No action interpreter.')
           await adapter.perform(data.command)
         }

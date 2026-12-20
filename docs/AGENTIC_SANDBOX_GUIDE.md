@@ -22,9 +22,11 @@ work without a Linux image.
 | Change the shell, interpreter or job builds | Review the [image update](#update-an-existing-image) separately. |
 
 A private Desktop window is local to its browser. A private page has an
-encrypted log. Shared shell and Python derivations on an encrypted domain
-return `DERIVE_PRIVATE_DOMAIN_UNSUPPORTED` because results and checkpoints
-would be unencrypted. Keep private inputs off public domains.
+encrypted log; shared shell, Python, `/src` Git reads/writes, `/db` SQLite,
+and `tendril-build` derivations all run natively inside private domains with
+outputs and checkpoints sealed in private CAS (never leaking plaintext or
+private hashes to the host). Only public-only continuation chains return
+`DERIVE_PRIVATE_DOMAIN_UNSUPPORTED`. Keep private inputs off public domains.
 
 On a fresh or reopened online device, call `await app.caughtUp()` before
 using a read to decide whether to create a binding or initialize a drive.

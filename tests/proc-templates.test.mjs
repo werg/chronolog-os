@@ -142,7 +142,7 @@ test('Tier 1 Process Template Pool boots once, write-protects templates, forks a
     permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
   })
   assert.equal(first.forkedFromTemplate, true)
-  assert.equal(first.templatePid, pidA.slice(0, 0) ? '' : first.templatePid)
+  assert.equal(first.templatePid, templatePidFor(specA))
   assert.equal(first.proc.tty.cols, 120)
   assert.equal(first.proc.tty.rows, 40)
   assert.equal(first.proc.resized, true)
@@ -150,6 +150,8 @@ test('Tier 1 Process Template Pool boots once, write-protects templates, forks a
   assert.equal(tx.procs.get(first.templatePid).permissions.deliver, 'admins', 'template stays write-protected')
   assert.equal(tx.ops.length, 2, '1 template spawn + 1 atomic fork+setPermissions+resize fact')
   assert.deepEqual(tx.ops[1].map(u => u.command), ['fork', 'setPermissions', 'resize'])
+
+  assert.equal(tx.ops[1].at(-1).input.arguments.signal, false, 'a cooked child should stay asleep')
 
   // Second launch reuses the exact same template with ZERO extra spawns and distinct deterministic reseed
   const second = await pool.forkOrSpawn(specA, {
@@ -179,6 +181,9 @@ test('Tier 1 Process Template Pool boots once, write-protects templates, forks a
   // Guard: maxTemplates pool cap refuses a 3rd distinct template; forkOrSpawn falls back to cold spawn
   const specB = { program: 'pi', descriptorRef: descB, argv: ['pi'], tty: { raw: true } }
   await pool.warm(specB)
+  const tui = await pool.forkOrSpawn(specB, { childPid: 'term-tui', tty: { cols: 120, rows: 40 } })
+  assert.equal(tui.forkedFromTemplate, true)
+  assert.equal(tx.ops.at(-1).at(-1).input.arguments.signal, true, 'a raw child must redraw at the new size')
   const specC = { program: 'sqlite3', descriptorRef: shaRef('sqlite3-v1'), argv: ['sqlite3'] }
   await assert.rejects(() => pool.warm(specC), err => err.code === 'template:pool_full', 'pool cap must reject excess live templates')
   const coldFallback = await pool.forkOrSpawn(specC, { childPid: 'term-3' })
