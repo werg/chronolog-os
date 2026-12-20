@@ -200,6 +200,30 @@ test('foreground exec routes to the root binding and rejects a different signed 
   assert.match((await get('three')).stdout, /b:hi/)
 })
 
+test('a tree keeps seeding warm templates: an ended one leaves the list and the least recently used is forgotten', { timeout: 180_000 }, async t => {
+  const guest = async cas => ({ python: { descriptor: await putJobProgram(cas, await echo('a:', true)),
+    argv: ['/pkg/python3/bin/python3.wasm'], env: { PYTHON_BASIC_REPL: '1' } } })
+  const g = await openJobOs(t, guest)
+  const start = pid => g.exec(['python'], pid, { useTemplate: true })
+  // Each drive state is its own launch profile, so each seeds its own template: more than the 8 kept.
+  const templates = []
+  for (let i = 0; i < 10; i++) {
+    await g.writeFile('/profile.txt', String(i))
+    const cold = await start(`cold-${i}`)
+    assert.equal(cold.parentPid, null, `drive ${i} cold boots`)
+    assert.equal(cold.children.length, 1, `drive ${i} still seeds a template`)
+    templates.push(cold.children[0])
+  }
+  assert.equal((await start('warm-9')).parentPid, templates[9], 'the newest template is kept and used')
+  // Nearest refused case: an ended template is never forked; its profile boots cold and seeds anew.
+  const killed = await (await g.app.submit({ domain: 'os', attest: true, updates: [{ topic: 'procs', command: 'signal',
+    input: { command: 'signal', arguments: { pid: templates[9], signal: 'SIGKILL' } } }] })).materialized()
+  assert.equal(killed.outcome, 'accepted', killed.rejectionCode)
+  const again = await start('again-9')
+  assert.equal(again.parentPid, null, 'an ended template must cold boot')
+  assert.equal(again.children.length, 1, 'an ended template frees its place')
+})
+
 test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bindings', { timeout: 120_000 }, async t => {
   const { putProcTreeProgram, deliverToProc } = await import('../packages/wasm-os/src/proc-tree.mjs')
   const { processTreeTopic, PROCESS_TREE_PREFIX } = await import('../packages/wasm-os/src/jobs.mjs')

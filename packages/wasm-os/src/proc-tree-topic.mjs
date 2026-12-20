@@ -155,9 +155,16 @@ function reduceProc(state, tx, ctx, virtualReceipt = false) {
 // state. Only its list of subsequent forks may grow without invalidating it.
 const templatePrograms = ['python', 'python3', 'sqlite3', 'js', 'ipython', 'pi']
 const protectedRules = { compute: 'admins', deliver: 'admins', signal: 'admins', fork: 'owner' }
+// The usable templates a tree keeps, most recently used last.
+const MAX_TEMPLATES = 8
 function templateDigest(proc) {
   try { return sha256(canonicalJson({ ...proc, children: [] })) }
   catch { return null }
+}
+// A template is usable while its process is live and unchanged since it was taken.
+function usableTemplate(tree, entry) {
+  const proc = procOf(tree, entry?.pid)
+  return liveProc(proc) && templateDigest(proc) === entry.digest
 }
 
 function applyJob(state, tx, ctx, source, input) {
@@ -181,23 +188,23 @@ function applyJob(state, tx, ctx, source, input) {
       (drive?.treeRoot && prollyGet(drive.treeRoot, '/shared/.venv') !== null))) return cold()
   const profile = sha256(canonicalJson({ source, author: tx.author, account: tx.account ?? null,
     spawn: { ...input, pid: null }, drive: drive ?? null, limits: ctx.config?.capabilities ?? null }))
-  const entries = state?.jobTemplates ?? []
-  for (const entry of entries) {
+  // An ended or changed template is dropped from the list, so it never holds a place there.
+  const entries = (state?.jobTemplates ?? []).filter(entry => usableTemplate(state, entry))
+  for (const [i, entry] of entries.entries()) {
     if (entry.profile !== profile) continue
-    const parent = procOf(state, entry.pid)
-    if (!parent || templateDigest(parent) !== entry.digest) continue
-    const fork = run(state, 'fork', { pid: parent.pid, childPid: input.pid })
+    const fork = run(state, 'fork', { pid: entry.pid, childPid: input.pid })
     if (!fork.ok) return cold()
     const result = run(fork.state, 'setPermissions', { pid: input.pid, permissions: input.permissions })
     if (!result.ok) return cold()
-    return { ...result, events: [...fork.events, ...result.events] }
+    return { ...result, state: { ...result.state, jobTemplates: [...entries.slice(0, i), ...entries.slice(i + 1), entry] },
+      events: [...fork.events, ...result.events] }
   }
 
   const result = cold()
   const target = tx.updates[tx.updateIndex].topic
   // Per-PID process tree topics (`proc-tree/<prog>-<uuid>`) never host later independent
   // launches; creating a local `tpl-*` child there leaks an unusable orphan template.
-  if (!result.ok || entries.length >= 8 || result.state.driveOutput || result.state.staged ||
+  if (!result.ok || result.state.driveOutput || result.state.staged ||
       (target.startsWith('proc-tree/') && !target.startsWith('proc-tree/tpl-'))) return result
   const p = procOf(result.state, input.pid)
   if (p?.step !== 1 || p.status !== 'waiting' || (p.waitReason !== 'stdin' && p.waitReason !== 'input') || !p.checkpointRoot ||
@@ -209,7 +216,10 @@ function applyJob(state, tx, ctx, source, input) {
   if (!locked.ok) return result
   const digest = templateDigest(procOf(locked.state, pid))
   if (!digest) return result
-  return { ...locked, state: { ...locked.state, jobTemplates: [...entries, { pid, profile, digest }] },
+  // A full list forgets its least recently used templates. Their processes stay, protected and
+  // waiting: ending one with SIGKILL would end every process forked from it as well.
+  const kept = [...entries.slice(Math.max(0, entries.length - (MAX_TEMPLATES - 1))), { pid, profile, digest }]
+  return { ...locked, state: { ...locked.state, jobTemplates: kept },
     events: [...result.events, ...fork.events, ...locked.events] }
 }
 
