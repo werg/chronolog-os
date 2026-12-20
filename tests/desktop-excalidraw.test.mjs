@@ -106,6 +106,39 @@ test('a timed-out restore cannot replace a later edit', async t => {
   assert.equal(edits, 1, 'release must save the edit after a restore times out')
 })
 
+test('overlapping restores during one gesture each resume once, and one timing out leaves the others', async t => {
+  const { gestureGate } = await import('../scripts/desktop-apps/excalidraw-gesture.mjs')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let edits = 0
+  const gate = gestureGate(() => edits++)
+  const drawing = { newElement: {} }
+  const settled = []
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  const wait = name => gate.waitForGesture(drawing).then(() => settled.push(name), error => settled.push(name + ': ' + error.message))
+  gate.change(drawing)
+  const first = wait('first')
+  t.mock.timers.tick(20000)
+  const second = wait('second')
+  t.mock.timers.tick(5000)
+  await first
+  assert.deepEqual(settled, ['first: Finish the current interaction first.'])
+  gate.release({})
+  await flush()
+  assert.deepEqual(settled, ['first: Finish the current interaction first.', 'second'], 'a timed-out restore must not cancel a later one')
+  await second
+  assert.equal(edits, 0, 'the resumed restore owns the gesture edit')
+
+  gate.change(drawing)
+  const both = [wait('third'), wait('fourth')]
+  gate.release({})
+  await flush()
+  assert.deepEqual(settled.slice(2).sort(), ['fourth', 'third'], 'every overlapping restore resumes once')
+  await Promise.all(both)
+  gate.change(drawing)
+  gate.release({})
+  assert.equal(edits, 1, 'a gesture with no restore waiting saves its edit')
+})
+
 test('two minutes of active text editing keep a restore alive without per-keystroke messages', async t => {
   const { gestureGate } = await import('../scripts/desktop-apps/excalidraw-gesture.mjs')
   t.mock.timers.enable({ apis: ['setTimeout'] })
