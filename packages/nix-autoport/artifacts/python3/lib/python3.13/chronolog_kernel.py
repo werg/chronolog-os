@@ -264,6 +264,22 @@ class Kernel:
         return count, 'ok'
 
 
+_FAST_PRIMITIVES = (int, float, str, bool, bytes, complex)
+
+
+def _is_fast_plain_python(source):
+    """True when `source` has no IPython magics, shell escapes, help queries, or autocall prefixes."""
+    if not source or not source.strip():
+        return True
+    for raw_line in source.splitlines():
+        s = raw_line.strip()
+        if not s or s.startswith('#'):
+            continue
+        if s[0] in ('%', '!', '?', ';', ',', '/') or s.endswith('?'):
+            return False
+    return True
+
+
 class IPythonKernel:
     implementation = 'ipython'
 
@@ -314,7 +330,72 @@ class IPythonKernel:
     def count(self):
         return self.shell.execution_count - 1
 
+    def _run_fast(self, source, outputs):
+        """Fast plain-Python eval bypassing IPython input transformers for routine cells.
+        Returns `(count, status)` on handled cells or `None` to fall back to `shell.run_cell`."""
+        if not _is_fast_plain_python(source):
+            return None
+        callbacks = getattr(getattr(self.shell, 'events', None), 'callbacks', None)
+        if callbacks and (callbacks.get('pre_run_cell') or callbacks.get('pre_execute')):
+            return None
+        count = self.shell.execution_count
+        filename = '<ipython-input-%d>' % count
+        try:
+            tree = ast.parse(source, filename, 'exec')
+        except SyntaxError:
+            # Inline magics (`x = !ls`, `x = %pwd`), top-level `await`, or syntax errors
+            # all fall back to IPython for identical transform & error rendering.
+            return None
+        self.shell.execution_count = count + 1
+        ns = self.shell.user_ns
+        in_list = ns.get('In')
+        if isinstance(in_list, list):
+            in_list.append(source)
+        ns['_iii'] = ns.get('_ii', '')
+        ns['_ii'] = ns.get('_i', '')
+        ns['_i'] = source
+        ns['_i%d' % count] = source
+        linecache.cache[filename] = (len(source), None, source.splitlines(True), filename)
+        last = None
+        if tree.body and isinstance(tree.body[-1], ast.Expr) and not source.rstrip().endswith(';'):
+            last = ast.Expression(tree.body.pop().value)
+        try:
+            if tree.body:
+                exec(compile(tree, filename, 'exec'), ns)
+            if last is not None:
+                value = eval(compile(last, filename, 'eval'), ns)
+                if value is not None:
+                    ns['___'] = ns.get('__')
+                    ns['__'] = ns.get('_')
+                    ns['_'] = value
+                    ns['_%d' % count] = value
+                    out_dict = ns.get('Out')
+                    if isinstance(out_dict, dict):
+                        out_dict[count] = value
+                    if type(value) in _FAST_PRIMITIVES:
+                        outputs.result(count, {'text/plain': repr(value)}, {})
+                    else:
+                        hook = self.shell.displayhook
+                        hook.prompt_count = count
+                        hook(value)
+            post_cbs = callbacks.get('post_run_cell') if callbacks else None
+            if post_cbs:
+                for cb in list(post_cbs):
+                    try:
+                        cb(None)
+                    except TypeError:
+                        cb()
+            elif 'matplotlib.pyplot' in sys.modules:
+                flush_figures(outputs)
+        except BaseException:
+            self.shell.showtraceback()
+            return count, 'error'
+        return count, 'ok'
+
     def run(self, source, outputs):
+        fast = self._run_fast(source, outputs)
+        if fast is not None:
+            return fast
         result = self.shell.run_cell(source, store_history=True, silent=False)
         count = result.execution_count
         return count, 'ok' if result.success else 'error'

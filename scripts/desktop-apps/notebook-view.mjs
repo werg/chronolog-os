@@ -16,7 +16,7 @@ import { connectNotebook, fromIpynb, ipynbLens, ipynbText } from 'chronolog-ipyn
 import { EXPLORE_NOTEBOOK } from 'chronolog-notebook-seed'
 import { inlineOutputs, outputFiles } from '../../packages/wasm-os/src/notebook-outputs.mjs'
 import { notebookPageHtml } from './notebook-publish.mjs'
-import { cellLabel, installResult, linkedCell, outputsLabel, peerActivityText, progressText, size } from './notebook-status.mjs'
+import { cellLabel, installResult, linkedCell, nextCellAfterFreshRun, outputsLabel, peerActivityText, progressText, size } from './notebook-status.mjs'
 
 const notices = globalThis.chronologNotebookNotices ?? ''
 const $ = selector => document.querySelector(selector)
@@ -25,7 +25,7 @@ const escape = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&l
 const sanitize = html => DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form', 'input', 'button'], FORBID_ATTR: ['action'] })
 
 let doc = fromIpynb(EXPLORE_NOTEBOOK)
-let selected = doc.cells[0]?.id ?? null
+let selected = doc.cells.find(cell => cell.cell_type === 'code')?.id ?? doc.cells[0]?.id ?? null
 let notify = () => {}
 let connection = null
 let running = null // { id, stop }
@@ -164,6 +164,16 @@ function renderRun(cell, into) {
   into.append(text, trustBadge(run))
 }
 
+function recordTrust(run, trust) {
+  if (!run?.operationId || !trust || typeof trust !== 'object') return
+  trusted.set(run.operationId, {
+    state: String(trust.state ?? 'unknown'),
+    label: String(trust.label ?? 'Not checked'),
+    tone: typeof trust.tone === 'string' ? trust.tone : null,
+    detail: typeof trust.detail === 'string' ? trust.detail : null,
+  })
+}
+
 // The Desktop's trust badge for the run (UX2's trustBadge, answered by the host): who signed it,
 // whether this window ran it, and what this browser checked. Nothing is claimed until it answers.
 function trustBadge(run) {
@@ -273,15 +283,20 @@ function setDoc(next, { save = true } = {}) {
   if (save) notify()
 }
 
-function commit(id) {
+function commit(id, { save = true } = {}) {
   const view = views.get(id)
   const cell = find(id)
-  if (!view?.editorView || !cell) return
+  if (!view?.editorView || !cell) return false
   const text = view.editorView.state.doc.toString()
-  if (text === cell.source) return
-  setDoc({ ...doc, cells: doc.cells.map(item => item.id === id ? { ...item, source: text } : item) })
+  if (text === cell.source) return false
+  setDoc({ ...doc, cells: doc.cells.map(item => item.id === id ? { ...item, source: text } : item) }, { save })
+  return true
 }
-const commitAll = () => { for (const id of views.keys()) commit(id) }
+const commitAll = ({ save = true } = {}) => {
+  let changed = false
+  for (const id of views.keys()) if (commit(id, { save })) changed = true
+  return changed
+}
 
 function select(id, focus = true) {
   if (!find(id)) return
@@ -295,7 +310,10 @@ function markdownView(cell, view) {
   view.rendered.hidden = view.editing
   view.editor.hidden = !view.editing
   if (!view.editing) {
-    view.rendered.innerHTML = sanitize(marked.parse(cell.source || '*Empty text cell. Double-click to write.*', { async: false }))
+    if (view.lastMarkdownSource !== cell.source) {
+      view.lastMarkdownSource = cell.source
+      view.rendered.innerHTML = sanitize(marked.parse(cell.source || '*Empty text cell. Double-click to write.*', { async: false }))
+    }
     view.editorView?.destroy()
     view.editorView = null
   } else if (!view.editorView) {
@@ -358,15 +376,33 @@ function updateView(cell, view) {
     running?.id === cell.id || queue.includes(cell.id) ? '[*]:' : '[' + (cell.execution_count ?? ' ') + ']:'
   if (cell.cell_type === 'code') {
     const live = liveStreams.get(cell.id)
-    renderOutputs(live ? { outputs: live } : cell, view.outputs)
+    const activeOutputs = live ?? (cell.outputs ?? [])
+    const outputsKey = activeOutputs.length === 0 ? '' : JSON.stringify(activeOutputs)
+    if (view.lastOutputsKey !== outputsKey) {
+      view.lastOutputsKey = outputsKey
+      renderOutputs({ outputs: activeOutputs }, view.outputs)
+    }
     if (live) view.outputs.classList.add('streaming')
     else view.outputs.classList.remove('streaming')
   } else {
     view.outputs.classList.remove('streaming')
-    view.outputs.replaceChildren()
+    if (view.lastOutputsKey !== null) {
+      view.lastOutputsKey = null
+      view.outputs.replaceChildren()
+    }
   }
-  renderRun(cell, view.ran)
-  renderCompare(cell, view.compare)
+  const runMeta = cell.metadata?.chronolog?.run ?? null
+  const trustState = runMeta?.operationId ? (trusted.get(runMeta.operationId) ?? null) : null
+  const runKey = runMeta ? `${runMeta.operationId ?? ''}|${runMeta.by ?? ''}|${runMeta.at ?? ''}|${trustState?.state ?? ''}|${trustState?.label ?? ''}` : ''
+  if (view.lastRunKey !== runKey) {
+    view.lastRunKey = runKey
+    renderRun(cell, view.ran)
+  }
+  const compare = compares.get(cell.id) ?? null
+  if (view.lastCompareRef !== compare) {
+    view.lastCompareRef = compare
+    renderCompare(cell, view.compare)
+  }
   const note = notes.get(cell.id)
   view.note.className = 'note' + (note?.kind ? ' ' + note.kind : '')
   if (note?.kind === 'running' && note.text) {
@@ -455,22 +491,27 @@ function note(id, text, kind = '') {
   if (cell && view) updateView(cell, view)
 }
 
-async function runCell(id, intent = rewound ? 'restore' : 'run', { maxQuanta = 1 } = {}) {
-  commitAll()
-  const cell = find(id)
-  if (!cell) return false
-  if (cell.cell_type === 'markdown') {
+async function runCell(id, intent = rewound ? 'restore' : 'run', { maxQuanta = 1, unsavedEdits: preDirty = false } = {}) {
+  const initialCell = find(id)
+  if (!initialCell) return false
+  if (initialCell.cell_type === 'markdown') {
+    commitAll()
+    const cell = find(id)
     const view = views.get(id)
-    if (view) { view.editing = false; markdownView(cell, view) }
+    if (cell && view) { view.editing = false; markdownView(cell, view) }
     return true
   }
-  if (cell.cell_type !== 'code') return true
+  if (initialCell.cell_type !== 'code') { commitAll(); return true }
+  // Coalesce pending cell edits with the post-run document save so Shift+Enter after typing
+  // triggers one Desktop save instead of two back-to-back notebook serializations.
+  const unsavedEdits = commitAll({ save: false }) || preDirty
   if (running) {
+    if (unsavedEdits) notify()
     if (!queue.includes(id)) queue.push(id)
     render()
     return new Promise(resolve => { queued.set(id, resolve) })
   }
-  return execute(id, intent, { maxQuanta })
+  return execute(id, intent, { maxQuanta, unsavedEdits })
 }
 const queued = new Map()
 
@@ -490,14 +531,21 @@ async function continueSharedKernel() {
       const nextKernel = { ...doc.kernel, ...result.kernel }
       const reply = result.reply
       const cellId = result.cell ?? null
+      recordTrust(result.run, result.trust)
+      const nextCells = reply && cellId
+        ? doc.cells.map(item => item.id === cellId
+          ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount,
+            metadata: { ...item.metadata, chronolog: { ...item.metadata?.chronolog, ...(result.run && { run: result.run }) } } } : item)
+        : doc.cells
+      const isEditing = Boolean(document.activeElement?.closest?.('.cm-editor'))
+      if (!isEditing) {
+        const advanceTo = nextCellAfterFreshRun(doc.cells, nextCells, selected)
+        if (advanceTo) selected = advanceTo
+      }
       setDoc({
         ...doc,
         kernel: nextKernel,
-        ...(reply && cellId ? {
-          cells: doc.cells.map(item => item.id === cellId
-            ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount,
-              metadata: { ...item.metadata, chronolog: { ...item.metadata?.chronolog, ...(result.run && { run: result.run }) } } } : item),
-        } : {}),
+        ...(reply && cellId ? { cells: nextCells } : {}),
       })
     }
     peerStatus = null
@@ -557,7 +605,7 @@ async function refreshKernelStatus() {
   }
 }
 
-async function execute(id, intent, { maxQuanta = 1 } = {}) {
+async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false } = {}) {
   const stop = new AbortController()
   const baseStage = doc.kernel ? 'Running cell…' : 'Starting Python kernel…'
   running = { id, stop, startedAt: Date.now(), stage: baseStage, progressMsg: '' }
@@ -573,6 +621,7 @@ async function execute(id, intent, { maxQuanta = 1 } = {}) {
   render()
   const elapsedTimer = setInterval(paintRunning, 1000)
   let ok = false
+  let renderedDone = false
   try {
     if (!connection) throw Object.assign(Error('This notebook is not open in a Desktop window, so it has no kernel.'), { code: 'kernel:none' })
     const cell = find(id)
@@ -597,20 +646,28 @@ async function execute(id, intent, { maxQuanta = 1 } = {}) {
           }
         },
       })
-    const { reply, kernel, decision, requeued, run, fetches } = result
+    const { reply, kernel, decision, requeued, run, fetches, trust } = result
     rewound = false
+    // Seed trust badge and final note BEFORE setDoc so everything paints in one DOM pass with zero follow-up trust RPC.
+    recordTrust(run, trust)
+    clearInterval(elapsedTimer)
+    liveStreams.delete(id)
+    running = null
+    const installed = installResult(reply.outputs, fetches)
+    let finalNote = ''
+    if (stop.signal.aborted) finalNote = 'The cell finished before the interrupt reached the kernel.'
+    else if (installed) finalNote = installed
+    else if (decision === 'spawn') finalNote = 'Started a kernel for this notebook.'
+    else if (decision === 'fork') finalNote = intent === 'restore' ? 'Restored the kernel to this point.' : 'Forked the kernel for this notebook.'
+    else if (requeued) finalNote = 'Ran on the current kernel, after the runs accepted before it.'
+    if (finalNote) notes.set(id, { text: finalNote, kind: '' }); else notes.delete(id)
     setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id
       ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount,
         metadata: { ...item.metadata, chronolog: { ...item.metadata?.chronolog, ...(run && { run }) } } } : item) })
-    const installed = installResult(reply.outputs, fetches)
-    if (stop.signal.aborted) note(id, 'The cell finished before the interrupt reached the kernel.')
-    else if (installed) note(id, installed)
-    else if (decision === 'spawn') note(id, 'Started a kernel for this notebook.')
-    else if (decision === 'fork') note(id, intent === 'restore' ? 'Restored the kernel to this point.' : 'Forked the kernel for this notebook.')
-    else if (requeued) note(id, 'Ran on the current kernel, after the runs accepted before it.')
-    else note(id, '')
+    renderedDone = true
     ok = reply.status === 'ok'
   } catch (error) {
+    if (unsavedEdits) notify()
     if (error.code === 'kernel:stale') {
       note(id, 'Not run: the kernel moved on.', 'warn')
       banner('The kernel has moved on since this notebook\'s outputs: another run was accepted first, or this is an earlier point.', [
@@ -630,7 +687,7 @@ async function execute(id, intent, { maxQuanta = 1 } = {}) {
     clearInterval(elapsedTimer)
     liveStreams.delete(id)
     running = null
-    render()
+    if (!renderedDone) render()
     queued.get(id)?.(ok)
     queued.delete(id)
     const next = queue.shift()
@@ -703,10 +760,13 @@ async function publish() {
 
 async function runAndAdvance(id) {
   const index = position(id)
+  const cell = find(id)
+  // Coalesce pending source edits before moving focus off the editor so blur does not trigger a separate save.
+  const unsavedEdits = cell?.cell_type === 'code' ? commitAll({ save: false }) : false
   const next = doc.cells[index + 1]
   if (next) select(next.id)
   else insert('code', 1)
-  return runCell(id)
+  return runCell(id, undefined, { unsavedEdits })
 }
 
 async function runAll() {
@@ -783,6 +843,12 @@ function load(next) {
   // next run restores it. A peer's newer run moves forward and clears this.
   if (before && after && before.pid === after.pid) rewound = after.step < before.step || (rewound && after.step === before.step)
   else if (after?.pid !== before?.pid) rewound = false
+  // Advance the selected cell cursor together when a cell was freshly run, without stealing active editor focus.
+  const isEditing = Boolean(document.activeElement?.closest?.('.cm-editor'))
+  if (!isEditing) {
+    const advanceTo = nextCellAfterFreshRun(doc.cells, incoming.cells, selected)
+    if (advanceTo) selected = advanceTo
+  }
   doc = incoming
   render()
   void refreshKernelStatus()
