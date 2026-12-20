@@ -913,8 +913,8 @@ const sites = [
     ['.hash !== build) throw new Error(`TOOL_BUILD_MISMATCH:${key}`)', '.hash !== build) void 0',
       'a build file that is not the indexed build is refused'],
   ]],
-  ['tests/image-cache.test.mjs', 'likelyMutatingShellCommand and runOnOs ephemeral smart/never/invalid modes match auto semantics', osBrowser, [
-    ["if (!['auto', 'always', 'never', 'smart'].includes(ephemeral)) throw new Error(`OS_EPHEMERAL_INVALID:${String(ephemeral)}`)",
+  ['tests/image-cache.test.mjs', 'runOnOs submits a writing command at once and its write signs the run alone; a read-only one stays a simulation', osBrowser, [
+    ["if (!['auto', 'always', 'never'].includes(ephemeral)) throw new Error(`OS_EPHEMERAL_INVALID:${String(ephemeral)}`)",
       'if (false) throw new Error()',
       'OS_EPHEMERAL_INVALID'],
   ]],
