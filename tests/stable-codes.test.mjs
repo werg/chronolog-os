@@ -28,7 +28,7 @@ const { default: os } = await import(`data:text/javascript,${encodeURIComponent(
 const config = osTopicConfig('cas:sha256-' + '1'.repeat(64))
 const ctx = { config, topic: () => ({}) }
 const run = rejected => {
-  answer = { rejected }
+  answer = { output: { rejected }, reads: null }
   const tx = { author: 'a'.repeat(64), opId: 'op-1', operationId: 'o-1', authorTimestampMs: 0, intent: 'run',
     payload: { command: { cmd: 'python3 deep.py' } }, updates: [], updateIndex: 0 }
   return os.reduce(osTopicState(), tx, ctx)
