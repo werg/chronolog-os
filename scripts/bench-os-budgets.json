@@ -61,7 +61,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 58293
+          "max": 49801
         }
       },
       "counters": {
@@ -146,7 +146,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 58293
+          "max": 49801
         }
       },
       "counters": {
@@ -188,7 +188,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 108387
+          "max": 90349
         }
       },
       "counters": {
@@ -230,7 +230,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 129446
+          "max": 98507
         }
       },
       "counters": {
@@ -272,7 +272,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 71401
+          "max": 59676
         }
       },
       "counters": {
@@ -797,7 +797,7 @@
       },
       "usage": {
         "wasmOps": {
-          "max": 58293
+          "max": 49801
         }
       },
       "counters": {
