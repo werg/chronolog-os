@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Browser-safe: the `chronolog-pkg/v1` form of one WASI command.
-import * as kernel from '@chronolog/peer-session/kernel'
-import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
+import { casRef, putBlobDag, putPackageDag, putTreeDag, wasiProcV3Build, wasiProcV3BuildKey } from '@chronolog/peer-session/kernel'
 
 const prebuildMemo = new Map()
 
@@ -14,17 +13,14 @@ async function sha256Hex(bytes) {
  * Pre-instrument a `wasm32-wasip1` binary with `wasiProcV3Build` and store its ready-to-run
  * build blobs in `cas`, returning a `{ [buildKey]: 'cas:sha256-...' }` map for `tool.builds`.
  * Pinned builds are lazy refs (never fetched unless executed) and eliminate cold JS lowering &
- * fuel-metering latency in browsers and workers. Returns `null` if the active Chronolog kernel
- * does not export `wasiProcV3Build` or if the binary fails prebuilding.
+ * fuel-metering latency in browsers and workers. Returns `null` when no lowering could be built
+ * (the run then builds the program itself).
  */
 export async function prebuildWasiToolBuilds(cas, wasmBytes, {
   maxMemoryBytes = 64 * 1024 * 1024,
   lowerings = ['none'],
   minBytes = 0,
 } = {}) {
-  const buildFn = kernel.wasiProcV3Build
-  const keyFn = kernel.wasiProcV3BuildKey
-  if (typeof buildFn !== 'function' || typeof keyFn !== 'function') return null
   if (!(wasmBytes instanceof Uint8Array) || wasmBytes.byteLength < minBytes) return null
   const sourceHash = await sha256Hex(wasmBytes)
   const out = {}
@@ -33,8 +29,8 @@ export async function prebuildWasiToolBuilds(cas, wasmBytes, {
     let entry = prebuildMemo.get(memoKey)
     if (!entry) {
       try {
-        const key = keyFn(sourceHash, { maxMemoryBytes, lowering })
-        const builtBytes = buildFn(wasmBytes, { maxMemoryBytes, lowering })
+        const key = wasiProcV3BuildKey(sourceHash, { maxMemoryBytes, lowering })
+        const builtBytes = wasiProcV3Build(wasmBytes, { maxMemoryBytes, lowering })
         entry = { key, builtBytes }
         if (prebuildMemo.size >= 128) prebuildMemo.delete(prebuildMemo.keys().next().value)
         prebuildMemo.set(memoKey, entry)
