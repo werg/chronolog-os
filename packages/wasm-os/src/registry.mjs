@@ -43,19 +43,18 @@ export async function createPackageRegistry(app, {
   return { topic, domain, module: std['chronolog/registry'] }
 }
 
-/** How long a publish waits for the log to settle its claim on name@version by default. */
-export const REGISTRY_SETTLE_TIMEOUT_MS = 300_000
-
 /**
  * Publish a `wasi-proc-v3` Wasm tool package (`chronolog-pkg/v1`, with optional `libFiles` / `libRoot`
- * and `env`) into a signed `chronolog/registry` channel log in ONE fact.
+ * and `env`) into a signed `chronolog/registry` channel log in ONE fact, without waiting for finality.
  *
- * This is the OS's one genuine transaction on finality. A release claims name@version for every
- * replica and for installers outside this log, and a concurrent claim by another publisher can
- * win the authored order, so a provisional "published" could be withdrawn after others pinned it.
- * The claim is shown at once: `onPending(release)` gets this replica's provisional release as
- * soon as the write folds here (`status: 'pending'`). Only the publish result waits for the
- * log's finality hook (`finalized()`, at most `settleTimeoutMs`) and reports the settled outcome.
+ * The release is usable at once: this replica resolves and installs it while it is pending, and peers
+ * do as soon as they sync. The registry folds every claim on a name in log order, so when two
+ * publishers race for the same name or name@version, the claim earlier in the log wins it on every
+ * replica alike. The returned publication has `status: 'pending'` and a `settlement` promise (also
+ * passed to `onSettled`) that resolves, never rejects (barring a throwing `onSettled`), to how the claim ended:
+ * `{ status: 'confirmed', release }`, `{ status: 'taken', by, release, code }` when another
+ * publisher's claim came first (offer a rename), `{ status: 'refused', code }`, or
+ * `{ status: 'unsettled', error }` when the log could not report it.
  */
 export async function publishRegistryPackage(app, {
   topic = 'packages',
@@ -72,8 +71,7 @@ export async function publishRegistryPackage(app, {
   description = '',
   schema = null,
   runtime = 'wasi-proc-v3',
-  settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS,
-  onPending = null,
+  onSettled = null,
 } = {}) {
   if (!PACKAGE_RUNTIMES.includes(runtime)) throw new Error(`REGISTRY_RUNTIME_INVALID:${runtime}`)
   let resolvedPkgRef = pkgRef
@@ -93,7 +91,7 @@ export async function publishRegistryPackage(app, {
     resolvedPkgRef = stored.ref
   }
   const pkgHash = parseCasRef(resolvedPkgRef)
-  // A retry of the same release (after a timeout, or a restart) continues the original write
+  // A retry of the same release (after a restart) continues the original write
   const op = await submitOperation(app, {
     operationId: publishOperationId({ topic, name, version, pkgRef: resolvedPkgRef }),
     domain,
@@ -115,50 +113,39 @@ export async function publishRegistryPackage(app, {
     }],
     content: drvRef !== null ? [pkgHash, parseCasRef(drvRef)] : [pkgHash],
   })
-  await pendingClaim(app, op, { topic, name, version, onPending })
-  await observeOperation(op, 'caughtUp', () => app.caughtUp())
-  const done = await observeOperation(op, 'finalized', () => settled(op, settleTimeoutMs, `REGISTRY_PUBLISH_NOT_SETTLED:${name}@${version}`))
-  if (done.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${done.rejectionCode ?? 'refused'}`)
-  const resolved = await observeOperation(op, 'readback', () => localRelease(app, { topic, name, version }))
-  if (resolved?.pkgRef !== resolvedPkgRef || resolved.publisher !== app.publicKeyHex) {
-    throw new Error('REGISTRY_RELEASE_MISMATCH:' + name)
-  }
-  return {
-    ...resolved,
-    ref: resolved.pkgRef,
-    publisherKey: resolved.publisher,
-  }
+  return pendingPublication(app, op, { topic, name, version, pkgRef: resolvedPkgRef, onSettled })
 }
 
-/** Show this device's claim as pending once it folds here; a claim refused already fails now. */
-async function pendingClaim(app, op, { topic, name, version, onPending }) {
-  const local = await observeOperation(op)
-  if (local.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${local.rejectionCode ?? 'refused'}`)
-  if (typeof onPending !== 'function') return
-  const release = await localRelease(app, { topic, name, version })
-  if (release) onPending({ ...release, ref: release.pkgRef, publisherKey: release.publisher, status: 'pending' })
-}
+const releaseOf = entry => entry ? { ...entry, ref: entry.pkgRef, publisherKey: entry.publisher } : null
+// Codes the registry gives a claim that another publisher's earlier claim already holds.
+const TAKEN_CODES = new Set(['version_already_exists', 'package_owner_mismatch'])
 
 /**
- * Wait for the log to settle `op` (the generic `finalized()`, whatever settles the log), at most
- * `timeoutMs`. The write stays queued after a timeout; the caller can retry with the same input.
+ * This device's claim as folded here: refused now if this replica refuses it, else the pending
+ * release with its settlement. Nothing here waits for finality.
  */
-export async function settled(op, timeoutMs, code) {
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error('SETTLE_TIMEOUT_INVALID')
-  // A referenced timer, unlike AbortSignal.timeout: an offline CLI publish has nothing else
-  // pending, and the bounded wait must still end with an error instead of an unsettled promise.
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    return await op.finalized({ signal: controller.signal })
-  } catch (err) {
-    if (/ABORTED/u.test(String(err?.message ?? err))) {
-      throw new Error(`${code}: the log did not settle the write within ${timeoutMs} ms`, { cause: err })
-    }
-    throw err
-  } finally {
-    clearTimeout(timer)
-  }
+async function pendingPublication(app, op, { topic, name, version, pkgRef, onSettled }) {
+  const local = await observeOperation(op)
+  if (local.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${local.rejectionCode ?? 'refused'}`)
+  const release = await observeOperation(op, 'readback', () => localRelease(app, { topic, name, version }))
+  if (release?.pkgRef !== pkgRef || release.publisher !== app.publicKeyHex) throw new Error('REGISTRY_RELEASE_MISMATCH:' + name)
+  const settlement = settlePublication(app, op, { topic, name, version }).then(result => {
+    if (typeof onSettled === 'function') onSettled(result)
+    return result
+  })
+  return { ...releaseOf(release), status: 'pending', settlement }
+}
+
+/** How the log settles a publish: the same on every replica, since the registry folds in log order. */
+async function settlePublication(app, op, { topic, name, version }) {
+  let done
+  try { done = await op.finalized() } catch (error) { return { status: 'unsettled', error } }
+  const read = args => app.query(topic, { query: 'resolve', arguments: args }).catch(() => null)
+  if (done.outcome === 'accepted') return { status: 'confirmed', release: releaseOf(await read({ name, version })) }
+  const code = done.rejectionCode ?? 'refused'
+  if (!TAKEN_CODES.has(code)) return { status: 'refused', code }
+  const winner = await read({ name, version }) ?? await read({ name })
+  return { status: 'taken', by: winner?.publisher ?? null, release: releaseOf(winner), code }
 }
 
 /** The stable operation id of this device's publish of one release (`app.operations.get`). */
@@ -167,16 +154,14 @@ export function publishOperationId({ topic, name, version, pkgRef }) {
 }
 
 /**
- * A release this replica already holds may be this device's own earlier publish that did not
- * settle yet (an interrupted run): wait for it, as a new publish would. A release published from
- * elsewhere has no local operation and is taken as found.
+ * A release this replica already holds may be this device's own earlier publish (an interrupted
+ * run): its pending publication, as a new publish would return. A release published from elsewhere
+ * has no local operation; that gives null.
  */
-export async function settleOwnRelease(app, { topic, name, version, pkgRef, settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS, onPending = null }) {
+export async function ownPublication(app, { topic, name, version, pkgRef, onSettled = null }) {
   const op = await app.operations?.get(publishOperationId({ topic, name, version, pkgRef }))
-  if (!op) return
-  await pendingClaim(app, op, { topic, name, version, onPending })
-  const done = await observeOperation(op, 'finalized', () => settled(op, settleTimeoutMs, `REGISTRY_PUBLISH_NOT_SETTLED:${name}@${version}`))
-  if (done.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${done.rejectionCode ?? 'refused'}`)
+  if (!op) return null
+  return pendingPublication(app, op, { topic, name, version, pkgRef, onSettled })
 }
 
 /** This replica's release of name@version after a sync: settled and provisional writes alike. */
@@ -189,7 +174,7 @@ async function localRelease(app, { topic, name, version }) {
 }
 
 /** Publish a checked-in starter only if its locally reconstructed graph matches the reviewed lock. */
-export async function publishLockedStarter(app, { lock, name, topic = 'packages', settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS, onPending = null }) {
+export async function publishLockedStarter(app, { lock, name, topic = 'packages', onSettled = null }) {
   const item = lock?.packages && Object.hasOwn(lock.packages, name) && lock.packages[name]
   if (typeof name !== 'string' || lock?.format !== 'chronolog-env-lock/v1' || lock.runtime !== 'wasm-os' ||
       typeof item?.source !== 'string' || !item.source.startsWith('starter:')) {
@@ -204,16 +189,24 @@ export async function publishLockedStarter(app, { lock, name, topic = 'packages'
   const domain = app.session.domainOfTopic(topic)
   await app.caughtUp()
   // An existing release, settled or still provisional (an earlier run's own publish), is checked
-  // rather than claimed twice; a new claim shows as pending at once and waits for settlement
+  // rather than claimed twice. A new claim, or this device's own earlier one, is pending until the
+  // log settles it; a release published from this key elsewhere is taken as found.
   const existing = await localRelease(app, { topic, name, version })
+  let publication
   if (existing) {
     if (existing.pkgRef !== ref || existing.runtime !== 'wasi-proc-v3' || existing.publisher !== app.publicKeyHex ||
         existing.drvRef != null || existing.describeSchema != null) throw new Error('REGISTRY_VERSION_CONFLICT:' + name)
-    await settleOwnRelease(app, { topic, name, version, pkgRef: ref, settleTimeoutMs, onPending })
+    publication = await ownPublication(app, { topic, name, version, pkgRef: ref, onSettled })
+    if (!publication) {
+      const found = { status: 'confirmed', release: releaseOf(existing) }
+      if (typeof onSettled === 'function') onSettled(found)
+      publication = { status: 'confirmed', settlement: Promise.resolve(found) }
+    }
   } else {
-    await publishRegistryPackage(app, { topic, domain, name, version, pkgRef: ref, description, settleTimeoutMs, onPending })
+    publication = await publishRegistryPackage(app, { topic, domain, name, version, pkgRef: ref, description, onSettled })
   }
-  return { logId: app.logId, topic, name, version, ref, publisher: app.publicKeyHex, changed: !existing }
+  return { logId: app.logId, topic, name, version, ref, publisher: app.publicKeyHex, changed: !existing,
+    status: publication.status, settlement: publication.settlement }
 }
 
 /** Full-text search a `chronolog/registry` channel via SQLite FTS5. */
@@ -281,20 +274,24 @@ export async function installFromRegistry(targetApp, {
  * `outputRef` (a signed `chronolog-attestation/v1` build statement the reducer verifies). Only
  * attest after an independent rebuild matched; verifyRelease counts these toward a quorum.
  */
-export async function attestBuild(registryApp, { operationId, identity, outputRef, drvRef, runtime, narHash = null, topic = 'packages', domain = 'registry', settleTimeoutMs = REGISTRY_SETTLE_TIMEOUT_MS }) {
+export async function attestBuild(registryApp, { operationId, identity, outputRef, drvRef, runtime, narHash = null, topic = 'packages', domain = 'registry', onSettled = null }) {
   const { signMLDSA65Sync } = await import('@chronolog/peer-session')
   const payload = buildAttestationPayload({ outputRef, drvRef, runtime, narHash })
   const signature = Buffer.from(signMLDSA65Sync(identity.signingSeed, attestationMessage(payload))).toString('hex')
   const op = await submitOperation(registryApp, { domain, operationId, content: [outputRef, drvRef].filter(Boolean).map(parseCasRef), updates: [{ topic, command: 'attest',
     input: { command: 'attest', arguments: { attestation: { payload, signer: identity.publicKeyHex, signature } } } }] })
-  // A refused attestation (bad signature) fails here at once; counting it toward a quorum is a
-  // registry claim other peers must agree on, so that waits for the log to settle it.
+  // A refused attestation (bad signature) fails here at once. An accepted one counts toward a
+  // quorum here at once and on peers once they sync; `settlement` reports whether the log kept it.
   const local = await observeOperation(op)
   if (local.outcome !== 'accepted') throw new Error(`REGISTRY_ATTEST_REFUSED:${local.rejectionCode ?? 'refused'}`)
-  await observeOperation(op, 'sync', () => registryApp.sync())
-  const done = await observeOperation(op, 'finalized', () => settled(op, settleTimeoutMs, 'REGISTRY_ATTEST_NOT_SETTLED'))
-  if (done.outcome !== 'accepted') throw new Error(`REGISTRY_ATTEST_REFUSED:${done.rejectionCode ?? 'refused'}`)
-  return { payload, signer: identity.publicKeyHex }
+  const settlement = op.finalized().then(
+    done => done.outcome === 'accepted' ? { status: 'confirmed' } : { status: 'refused', code: done.rejectionCode ?? 'refused' },
+    error => ({ status: 'unsettled', error }),
+  ).then(result => {
+    if (typeof onSettled === 'function') onSettled(result)
+    return result
+  })
+  return { payload, signer: identity.publicKeyHex, status: 'pending', settlement }
 }
 
 /**

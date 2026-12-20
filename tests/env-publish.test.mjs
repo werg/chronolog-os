@@ -58,7 +58,7 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   await assert.rejects(publish(lock), /REGISTRY_PACKAGE_REVOKED/)
 })
 
-test('a publish on owner-anchored settlement returns once final; a timed-out one resumes its own write', { timeout: 60_000 }, async t => {
+test('a publish returns at once as pending and usable; a re-run continues its own write and the log confirms it', { timeout: 60_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'maintainer' })
   const domain = 'tools'
@@ -79,29 +79,79 @@ test('a publish on owner-anchored settlement returns once final; a timed-out one
   const { ref, version } = lock.packages[name]
   const operationId = publishOperationId({ topic, name, version, pkgRef: ref })
 
-  // Within the settlement window nothing can make the claim on name@version final: a bounded
-  // wait and a clear error, offline or not
-  app.setOnline(false)
-  const submitted = Date.now()
-  // The claim shows at once, as pending, while the publish result waits for finality
-  const pending = []
-  await assert.rejects(publishLockedStarter(app, { name, topic, lock, settleTimeoutMs: 300, onPending: r => pending.push(r) }),
-    /REGISTRY_PUBLISH_NOT_SETTLED:filter@/u, 'a publish must not report success before the log settles it')
-  assert.deepEqual(pending.map(r => [r.status, r.name, r.version, r.ref]), [['pending', name, version, ref]], 'the claim must show as pending at once')
+  // Nothing waits for finality: the publish returns as soon as this device folds the claim, pending,
+  // and the release already resolves here.
+  const settled = []
+  const published = await publishLockedStarter(app, { name, topic, lock, onSettled: result => settled.push(result) })
   const queued = await app.operations.get(operationId)
-  assert.equal((await queued.inspect()).finalized, false)
+  assert.equal((await queued.inspect()).finalized, false, 'a publish must not wait for finality')
+  assert.equal(published.status, 'pending', 'an unsettled claim must show as pending')
+  assert.equal(published.changed, true)
+  const local = await app.query(topic, { query: 'resolve', arguments: { name, version } })
+  assert.equal(local?.pkgRef, ref, 'a pending release must be usable at once')
 
-  // Online again, the same publish continues that write (one fact) and returns only once it is final
+  // Offline, a re-run returns at once as well: it continues the same write (one fact).
+  app.setOnline(false)
+  const again = await publishLockedStarter(app, { name, topic, lock })
+  assert.equal(again.status, 'pending')
+  assert.equal(again.changed, false)
   app.setOnline(true)
-  const result = await publishLockedStarter(app, { name, topic, lock })
-  assert.deepEqual(result, { changed: false, logId: app.logId, publisher: app.publicKeyHex, topic, name, version, ref })
-  assert.equal((await queued.inspect()).finalized, true, 'returned before the release settled')
-  assert.ok(Date.now() - submitted >= TEST_SLACK_MS - 100, 'finality waited for the settlement window')
+  await app.sync()
+  const [first, second] = await Promise.all([published.settlement, again.settlement])
+  assert.equal(first.status, 'confirmed', 'the log must confirm an uncontested claim')
+  assert.equal(second.status, 'confirmed')
+  assert.equal(first.release.pkgRef, ref)
+  assert.deepEqual(settled.map(r => r.status), ['confirmed'], 'onSettled reports the outcome once')
+  assert.equal((await queued.inspect()).finalized, true)
   const final = await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name, version } })
   assert.equal(final.kind, 'final')
   assert.equal(final.value.pkgRef, ref)
   const publishes = app.history({ topics: [topic] }).commands.filter(c => c.parts?.some(p => p.command === 'publish'))
-  assert.equal(publishes.length, 1, 'the retry must not publish a second fact')
+  assert.equal(publishes.length, 1, 'the re-run must not publish a second fact')
+})
+
+test('two publishers racing for one name: the earlier claim in the log wins it on every replica, the other learns who took it', { timeout: 60_000 }, async t => {
+  const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
+  const owner = createLogIdentity({ accountId: 'maintainer' })
+  const rival = createLogIdentity({ accountId: 'rival' })
+  const domain = 'tools'
+  const topic = 'releases'
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner,
+    domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
+  const open = async identity => {
+    const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
+    t.after(() => app.close())
+    await app.sync()
+    return app
+  }
+  const a = await open(owner)
+  await createPackageRegistry(a, { domain, topic })
+  await a.admitMember({ principalHex: rival.publicKeyHex, role: 'writer', accountId: 'rival' })
+  await a.sync()
+  const b = await open(rival)
+  const lockOf = source => lockEnv({ format, packages: { filter: source } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
+  const mine = await lockOf('starter:jq')
+  const theirs = await lockOf('starter:jq')
+  // Neither sees the other's claim: both are pending and usable on their own replica.
+  a.setOnline(false)
+  b.setOnline(false)
+  const claimA = await publishLockedStarter(a, { name: 'filter', topic, lock: mine })
+  const claimB = await publishLockedStarter(b, { name: 'filter', topic, lock: theirs })
+  assert.deepEqual([claimA.status, claimB.status], ['pending', 'pending'])
+  a.setOnline(true)
+  await a.sync()
+  b.setOnline(true)
+  await b.sync()
+  const [outA, outB] = await Promise.all([claimA.settlement, claimB.settlement])
+  const outcomes = [outA.status, outB.status].sort()
+  assert.deepEqual(outcomes, ['confirmed', 'taken'], 'exactly one racing claim must win the name')
+  const [winner, loser] = outA.status === 'confirmed' ? [a, outB] : [b, outA]
+  assert.equal(loser.by, winner.publicKeyHex, 'the losing publisher must learn who took the name')
+  for (const replica of [a, b]) {
+    await replica.sync()
+    const final = await replica.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name: 'filter', version: claimA.version } })
+    assert.equal(final.value.publisher, winner.publicKeyHex, 'every replica must agree on the winner')
+  }
 })
 
 test('an OS log hosted by an anchoring service is notarized by it; without a host key the owners anchor', { timeout: 60_000 }, async t => {
@@ -132,8 +182,9 @@ test('an OS log hosted by an anchoring service is notarized by it; without a hos
   t.after(() => app.close())
   await app.sync()
   const lock = await lockEnv({ format, packages: { filter: 'starter:jq' } }, { cas: new ContentAddressedStore({ store: new MemoryBytesStore() }) })
-  const result = await publishLockedStarter(app, { name: 'filter', topic, lock, settleTimeoutMs: 30_000 })
+  const result = await publishLockedStarter(app, { name: 'filter', topic, lock })
   assert.equal(result.publisher, app.publicKeyHex)
+  assert.equal((await result.settlement).status, 'confirmed')
   const final = await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name: 'filter', version: result.version } })
   assert.equal(final.kind, 'final', 'final with no owner or admin device online')
 })
