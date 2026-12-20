@@ -68,7 +68,7 @@ function hashFileIfExists(hash, label, path) {
 
 /**
  * Deterministic cache key covering every input to `osImageRoot(cas, { exceptions, dir })`:
- * the image manifests (`preinstalled.json`, `python.json`, `jobs.json`, `clang.json`), job file
+ * the image manifests (`preinstalled.json`, `python.json`, `tool-builds.json`, `jobs.json`, `clang.json`), job file
  * stats, `chronolog-shell.wasm`, `os-topic.mjs`, `accounts.mjs`, and the exceptions profile.
  */
 export function computeImageCacheKey({ dir, exceptions, shellWasmPath, osTopicPath, accountsPath }) {
@@ -77,6 +77,7 @@ export function computeImageCacheKey({ dir, exceptions, shellWasmPath, osTopicPa
   hash.update(exceptions === 'wasm-eh-v1' ? 'wasm-eh-v1\0' : 'base\0')
   hashFileIfExists(hash, 'preinstalled', resolve(dir, 'preinstalled.json'))
   hashFileIfExists(hash, 'python', resolve(dir, 'python.json'))
+  hashFileIfExists(hash, 'toolBuilds', resolve(dir, 'tool-builds.json'))
   const jobsBytes = hashFileIfExists(hash, 'jobs', resolve(dir, 'jobs.json'))
   if (jobsBytes) {
     try {
@@ -231,8 +232,13 @@ export async function saveImageCasPack(cas, key, root, { cacheDir = defaultImage
   const file = packPath(dir, key)
   if (existsSync(file) && isPrivateFile(file)) return true
   try {
-    const roots = [root.ref.slice('cas:sha256-'.length), ...(Array.isArray(root.builds) ? root.builds : [])]
-      .filter(h => HEX64.test(h))
+    // A pinned build the store lacks (a prebuilt tool build, which preparation pins without
+    // storing: storeOsImageBuilds) is left out, not a reason to keep no pack.
+    const builds = []
+    for (const h of Array.isArray(root.builds) ? root.builds : []) {
+      if (HEX64.test(h) && await cas.get(h, 'public') !== null) builds.push(h)
+    }
+    const roots = [root.ref.slice('cas:sha256-'.length), ...builds].filter(h => HEX64.test(h))
     const reachable = [...await cas.reachable(roots)].sort()
     const nodes = []
     if (typeof cas.getTransferBodies === 'function') {

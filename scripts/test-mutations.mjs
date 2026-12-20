@@ -874,6 +874,14 @@ const sites = [
       'if (false) return null',
       'group/world-readable cache directory must be refused'],
   ]],
+  ['tests/tool-builds.test.mjs', 'an image cache pack is kept when the root pins a build the store does not hold', 'packages/wasm-os/src/image-cache.mjs', [
+    ["if (HEX64.test(h) && await cas.get(h, 'public') !== null) builds.push(h)", 'if (HEX64.test(h)) builds.push(h)',
+      'a pinned build the store lacks keeps the pack'],
+  ]],
+  ['tests/tool-builds.test.mjs', 'nearest refusals: a build file that is not the indexed build, a missing or extra file, and an index for other bytes pins nothing', 'packages/wasm-os/src/os.mjs', [
+    ['.hash !== build) throw new Error(`TOOL_BUILD_MISMATCH:${key}`)', '.hash !== build) void 0',
+      'a build file that is not the indexed build is refused'],
+  ]],
   ['tests/image-cache.test.mjs', 'likelyMutatingShellCommand and runOnOs ephemeral smart/never/invalid modes match auto semantics', osBrowser, [
     ["if (!['auto', 'always', 'never', 'smart'].includes(ephemeral)) throw new Error(`OS_EPHEMERAL_INVALID:${String(ephemeral)}`)",
       'if (false) throw new Error()',
@@ -931,7 +939,7 @@ await verifyMutations({
     'packages/wasm-apps/artifacts', 'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck, 'scripts/check-npm-release.mjs',
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs', 'tests/wizer-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 334,
+  expected: 336,
 })

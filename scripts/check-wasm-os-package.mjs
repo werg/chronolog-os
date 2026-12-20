@@ -105,6 +105,24 @@ export function checkFetchedImage(dir = imageRoot) {
 }
 
 /**
+ * The package ships the prebuilt tool builds whole: with tool-builds.json (committed), every build
+ * it names must be below artifacts/<dir>/ as the bytes it counts (scripts/build-tool-builds.mjs makes
+ * them), and no other file may sit there, so a pin the image makes names a build hosts can serve.
+ */
+export function checkToolBuilds(dir = imageRoot) {
+  const indexPath = join(dir, 'tool-builds.json')
+  if (!existsSync(indexPath)) return
+  const index = JSON.parse(readFileSync(indexPath, 'utf8'))
+  const out = join(dir, 'artifacts', index.dir)
+  const present = existsSync(out) ? readdirSync(out).sort() : []
+  assert.deepEqual(present, Object.keys(index.programs).map(key => `${key}.wasm`).sort(),
+    'the tool builds in artifacts/ are not the ones tool-builds.json lists: run scripts/build-tool-builds.mjs (or fetch the image) before packing')
+  for (const [key, program] of Object.entries(index.programs)) {
+    assert.equal(readFileSync(join(out, `${key}.wasm`)).byteLength, program.bytes, `tool build drift: ${key}`)
+  }
+}
+
+/**
  * The package ships the Python image whole: with python.json (committed), every file it lists (the
  * interpreter's, each library's, the wheelhouse's and the one-shot builds', which the interpreter
  * package pins by ref) must be in artifacts/<dir>/ with its sha256 (scripts/build-python-image.mjs
@@ -132,7 +150,8 @@ function imageFiles() {
   JSON.parse(readFileSync(join(imageRoot, 'python.json'), 'utf8'))
   // The C/C++ toolchain's index once scripts/build-clang-image.mjs has packed it.
   const clang = existsSync(join(imageRoot, 'clang.json')) ? ['clang.json'] : []
-  const files = ['package.json', 'preinstalled.json', 'python.json', ...clang, ...readdirSync(join(imageRoot, 'artifacts'), { recursive: true, withFileTypes: true })
+  const toolBuilds = existsSync(join(imageRoot, 'tool-builds.json')) ? ['tool-builds.json'] : []
+  const files = ['package.json', 'preinstalled.json', 'python.json', ...clang, ...toolBuilds, ...readdirSync(join(imageRoot, 'artifacts'), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name).slice(imageRoot.length + 1))]
   const jobs = JSON.parse(readFileSync(join(imageRoot, 'jobs.json'), 'utf8'))
   files.push('jobs.json')
@@ -250,6 +269,7 @@ function checkPackages(destination) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   checkArtifactSources()
   checkFetchedImage()
+  checkToolBuilds()
   checkClangImage()
   checkPythonImage()
   const release = process.argv.indexOf('--release-dir')

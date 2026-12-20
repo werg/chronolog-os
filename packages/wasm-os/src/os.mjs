@@ -21,7 +21,7 @@ import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages,
 import { clangImagePackages } from './clang-image.mjs'
 import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 import { STARTER_PACKAGES } from './starter-packages.mjs'
-import { putWasiToolPackage } from './wasi-package.mjs'
+import { pinnedWasiToolBuilds, putWasiToolPackage, toolBuildsIndex } from './wasi-package.mjs'
 export { prebuildWasiToolBuilds, putWasiToolPackage } from './wasi-package.mjs'
 import {
   base64ToBytes,
@@ -220,14 +220,61 @@ function extractZipEntries(zipBytes) {
   return files
 }
 
+// The one-shot builds (lowered and metered, `wasiProcV3Build`) of the image's large coding tools
+// and of Clang are made once, when the image is packed (scripts/build-tool-builds.mjs), never at
+// image preparation. tool-builds.json (committed) names each by its build key with its root; its
+// files (artifacts/tool-builds/) travel with the image's other files. Preparation only pins them
+// (`tool.builds`), so it neither lowers nor stores a build. A host stores them
+// (`storeOsImageBuilds`) and serves them as roots of their own (`osImageRoot` `builds`), and a
+// device's first run of a tool fetches the build it takes instead of making it; it builds one
+// itself only when no one serves it (or the index lacks its key).
+export const TOOL_BUILD_MIN_BYTES = 512 * 1024
+export const TOOL_BUILDS_DIR = 'tool-builds'
+const codingToolLowerings = exceptions => exceptions === 'wasm-eh-v1' ? ['none', 'static'] : ['none']
+const CLANG_LOWERINGS = Object.freeze(['none', 'static'])
+
+/** The image's tool-builds index (tool-builds.json), checked, or null when it has none. */
+function installedToolBuilds(dir) {
+  const path = resolve(dir, 'tool-builds.json')
+  if (!existsSync(path)) return null
+  let index
+  try { index = JSON.parse(readFileSync(path, 'utf8')) } catch { throw new Error('TOOL_BUILDS_INDEX_INVALID') }
+  return toolBuildsIndex(index)
+}
+
+/**
+ * The programs whose builds the image pins, as the pack step builds them: `{ name, bytes,
+ * maxMemoryBytes, lowerings }` for every coding tool of TOOL_BUILD_MIN_BYTES or more and for Clang's
+ * two programs, `lowerings` those of every profile. Reads the tools and the fetched toolchain. The
+ * coding tools are in the preinstalled image's alone (`preinstalledPackages` `includeCodingTools`).
+ */
+export async function imageToolBuildSources({ dir = PREINSTALLED_DIR, includeCodingTools = dir === PREINSTALLED_DIR } = {}) {
+  const out = [], seen = new Set()
+  for (const name of includeCodingTools ? DEFAULT_CODING_STARTERS : []) {
+    const path = STARTER_PACKAGES[name]?.wasmPath
+    if (!path || !existsSync(path) || seen.has(path)) continue
+    seen.add(path)
+    const bytes = new Uint8Array(readFileSync(path))
+    if (bytes.byteLength < TOOL_BUILD_MIN_BYTES) continue
+    out.push({ name, bytes, maxMemoryBytes: commandLimits(bytes).maxMemoryBytes, lowerings: codingToolLowerings('wasm-eh-v1') })
+  }
+  const clang = installedClangIndex(dir)
+  if (clang) {
+    for (const entry of ['bin/cc.wasm', 'bin/llvm.wasm']) {
+      out.push({ name: `clang/${entry}`, bytes: new Uint8Array(readFileSync(resolve(dir, 'artifacts', clang.dir, entry))),
+        maxMemoryBytes: clang.limits?.maxMemoryBytes, lowerings: [...CLANG_LOWERINGS] })
+    }
+  }
+  return out
+}
+
 /**
  * Package the directly-compiled core coding WASI tools (`@chronolog/wasm-os-tools`: js, node, oxc,
- * fd, rg, tree-sitter, wasm-tools, wcc, zk, chronolog-tools) directly into the default OS image.
- * The image pins no builds of them: a tool's first run builds it once, and the session keeps that
- * build (warm across reopen) and claims it for other devices (Chronolog `programBuilds`), so an
- * image preparation neither lowers nor stores every tool up front.
+ * fd, rg, tree-sitter, wasm-tools, wcc, zk, chronolog-tools) directly into the default OS image,
+ * each of TOOL_BUILD_MIN_BYTES or more pinning its prebuilt builds for the profile's lowerings
+ * (`toolBuilds`, the image's tool-builds index): pins only, nothing is built or stored here.
  */
-async function defaultCodingPackages(cas) {
+async function defaultCodingPackages(cas, { exceptions, toolBuilds = null } = {}) {
   const out = {}
   const blobs = new Map()
   const libs = new Map()
@@ -236,7 +283,11 @@ async function defaultCodingPackages(cas) {
     if (!spec?.wasmPath || !existsSync(spec.wasmPath)) continue
     if (!blobs.has(spec.wasmPath)) {
       const bytes = new Uint8Array(readFileSync(spec.wasmPath))
-      blobs.set(spec.wasmPath, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), limits: commandLimits(bytes) })
+      const limits = commandLimits(bytes)
+      const builds = bytes.byteLength >= TOOL_BUILD_MIN_BYTES
+        ? await pinnedWasiToolBuilds(toolBuilds, bytes, { maxMemoryBytes: limits.maxMemoryBytes, lowerings: codingToolLowerings(exceptions) })
+        : null
+      blobs.set(spec.wasmPath, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), limits, builds })
     }
     let libRoot = null
     if (spec.libZipPath && existsSync(spec.libZipPath)) {
@@ -246,10 +297,10 @@ async function defaultCodingPackages(cas) {
       }
       libRoot = libs.get(spec.libZipPath)
     }
-    const { ref, limits } = blobs.get(spec.wasmPath)
+    const { ref, limits, builds } = blobs.get(spec.wasmPath)
     out[name] = (await putWasiToolPackage(cas, {
       name, version: spec.version ?? '0.1.0', wasmRef: ref, binName: name, libRoot,
-      description: spec.description, limits,
+      description: spec.description, limits, builds,
     })).ref
   }
   return out
@@ -263,6 +314,7 @@ export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR, 
     const readFile = async path => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
     const pythonPath = resolve(dir, 'python.json')
     const clang = installedClangIndex(dir)
+    const toolBuilds = installedToolBuilds(dir)
     const pythonPromise = existsSync(pythonPath)
       ? (async () => {
           const index = JSON.parse(readFileSync(pythonPath, 'utf8'))
@@ -274,8 +326,10 @@ export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR, 
         })()
       : Promise.resolve({})
     const [codingPkgs, clangPkgs, pythonPkgs, commands] = await Promise.all([
-      includeCodingTools ? defaultCodingPackages(cas) : Promise.resolve({}),
-      clang ? clangImagePackages(cas, { index: clang, readFile }) : Promise.resolve({}),
+      includeCodingTools ? defaultCodingPackages(cas, { exceptions, toolBuilds }) : Promise.resolve({}),
+      clang ? clangImagePackages(cas, { index: clang, readFile, builds: toolBuilds === null ? null
+        : (bytes, limits) => pinnedWasiToolBuilds(toolBuilds, bytes, { maxMemoryBytes: limits.maxMemoryBytes, lowerings: CLANG_LOWERINGS }) })
+        : Promise.resolve({}),
       pythonPromise,
       imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions, readFile }),
     ])
@@ -367,9 +421,10 @@ const osSources = () => ({ osTopicSource: readFileSync(OS_TOPIC_PATH, 'utf8'), a
  * root's fields and its `ref`. One root names the whole image: a host keeps one copy of it for all
  * its pages, and `createOs({ image: ref })` binds an OS from it on a device without the image.
  * `builds` lists the roots of the builds its packages pin (`tool.builds`: the Python image's
- * one-shot builds): lazy references outside the root's closure, which a host must hold too (as
- * whole roots of their own) for devices to fetch them. `dir` is the image's directory
- * (PREINSTALLED_DIR).
+ * one-shot builds, and the coding tools' and Clang's from tool-builds.json): lazy references
+ * outside the root's closure, which a host must hold too (as whole roots of their own) for devices
+ * to fetch them. The tool builds are pinned, not stored: a host stores them with
+ * `storeOsImageBuilds`. `dir` is the image's directory (PREINSTALLED_DIR).
  */
 export function osImageRoot(cas, { exceptions, dir = PREINSTALLED_DIR, imageCache: useDiskCache = true, cacheDir } = {}) {
   const diskEnabled = useDiskCache !== false && (cacheDir !== undefined ? cacheDir !== null : defaultImageCacheDir() !== null)
@@ -408,6 +463,34 @@ async function pinnedBuildRoots(cas, image) {
     for (const build of Object.values(pkg?.tool?.builds ?? {})) roots.add(build.slice('cas:sha256-'.length))
   }
   return [...roots].sort()
+}
+
+/**
+ * Store in `cas` the prebuilt tool builds the preinstalled image's root pins (`osImageRoot`
+ * `builds`), which image preparation pins without storing: what a host runs before it serves the
+ * root's builds to devices. Reads them from artifacts/tool-builds/ (tool-builds.json). A build `cas`
+ * holds already is not read again; a file that is not the build the index names is refused
+ * (TOOL_BUILD_MISMATCH:<key>). Returns the roots stored.
+ */
+export async function storeOsImageBuilds(cas, { exceptions, dir = PREINSTALLED_DIR, ...options } = {}) {
+  return storeImageToolBuilds(cas, (await osImageRoot(cas, { exceptions, dir, ...options })).builds, { dir })
+}
+
+/** The prebuilt tool builds among `roots` (build roots), stored in `cas` from the image in `dir`: `storeOsImageBuilds`. */
+export async function storeImageToolBuilds(cas, roots, { dir = PREINSTALLED_DIR } = {}) {
+  const index = installedToolBuilds(dir)
+  if (index === null) return []
+  const keyOf = new Map(Object.entries(index.programs).map(([key, program]) => [program.root, key]))
+  const stored = []
+  for (const build of roots) {
+    const key = keyOf.get(build)
+    if (key === undefined || await cas.get(build, 'public') !== null) continue
+    const path = resolve(dir, 'artifacts', index.dir, `${key}.wasm`)
+    if (!existsSync(path)) throw new Error(`TOOL_BUILD_FILE_MISSING:${index.dir}/${key}.wasm`)
+    if ((await putBlobDag(cas, new Uint8Array(readFileSync(path)), 'public')).hash !== build) throw new Error(`TOOL_BUILD_MISMATCH:${key}`)
+    stored.push(build)
+  }
+  return stored
 }
 
 /**
@@ -521,6 +604,7 @@ function imageIndexes() {
   }
   return {
     preinstalled: read('preinstalled.json'), python: read('python.json'), clang: installedClangIndex(PREINSTALLED_DIR), jobs,
+    toolBuilds: read('tool-builds.json'),
     builds: buildManifests,
   }
 }

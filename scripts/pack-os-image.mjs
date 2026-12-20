@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // Pack the preinstalled image's files (packages/nix-autoport/artifacts/ without clang/, and jobs/)
 // into the release archive scripts/fetch-os-image.mjs fetches, and write its index:
-//   node scripts/pack-os-image.mjs [--out <dir>] [--repo werg/chronolog-os]
+//   node scripts/pack-os-image.mjs [--out <dir>] [--repo werg/chronolog-os] [--no-tool-builds]
+// It first makes the coding tools' and Clang's one-shot builds (scripts/build-tool-builds.mjs:
+// artifacts/tool-builds/ and tool-builds.json, which image preparation pins), so the release
+// carries them and no image preparation builds them; --no-tool-builds keeps the ones there.
 // Writes <out>/os-image-<sha12>.tar.zst (default out: dist/) and packages/nix-autoport/image-files.json
 // (every file's sha256 and the archive's name, URL and sha256), then prints the `gh release` command
 // that publishes the archive where the index says it is. Run it after any script that writes the
@@ -12,7 +15,7 @@
 // Needs GNU tar and zstd.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { IMAGE_DIR, OS_IMAGE_FILES_FORMAT, OS_IMAGE_INDEX, isImageFile, readImageIndex } from './fetch-os-image.mjs'
@@ -34,11 +37,19 @@ export function imageFiles(dir = IMAGE_DIR) {
   return out.sort()
 }
 
-function main() {
+async function main() {
   const { values } = parseArgs({ options: {
     out: { type: 'string', default: join(repo, 'dist') },
     repo: { type: 'string', default: 'werg/chronolog-os' },
+    'no-tool-builds': { type: 'boolean', default: false },
   } })
+  if (!values['no-tool-builds']) {
+    const { buildToolBuilds } = await import('./build-tool-builds.mjs')
+    const index = await buildToolBuilds({ log: line => console.log(line) })
+    console.log(`tool builds: ${Object.keys(index.programs).length}; commit packages/nix-autoport/tool-builds.json with image-files.json`)
+  } else if (!existsSync(join(IMAGE_DIR, 'tool-builds.json'))) {
+    console.log('no tool-builds.json: the image pins no tool builds, so its tools build on first use')
+  }
   const paths = imageFiles()
   const files = Object.fromEntries(paths.map(path => [path, sha256(readFileSync(join(IMAGE_DIR, path)))]))
   const tar = execFileSync('tar', ['--format=posix', '--pax-option=delete=atime,delete=ctime', '--mtime=@0',
@@ -64,4 +75,4 @@ function main() {
   console.log(`then check it: node scripts/fetch-os-image.mjs --archive ${url}`)
 }
 
-if (process.argv[1] === import.meta.filename) main()
+if (process.argv[1] === import.meta.filename) await main()
