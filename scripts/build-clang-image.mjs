@@ -53,6 +53,20 @@ export function buildClangImage(tree) {
   return { index, files }
 }
 
+/** The first field or file whose committed and rebuilt values differ, with both, for the CI log. */
+export function firstIndexDifference(committed, rebuilt) {
+  for (const key of new Set([...Object.keys(committed), ...Object.keys(rebuilt)])) {
+    if (key === 'files') continue
+    const [a, b] = [JSON.stringify(committed[key]), JSON.stringify(rebuilt[key])]
+    if (a !== b) return `${key} committed=${a} rebuilt=${b}`
+  }
+  const [a, b] = [committed.files ?? {}, rebuilt.files ?? {}]
+  const paths = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()
+  const path = paths.find(p => a[p] !== b[p])
+  if (path !== undefined) return `files/${path} committed=${a[path] ?? 'absent'} rebuilt=${b[path] ?? 'absent'}`
+  return 'formatting'
+}
+
 async function main() {
   const { values } = parseArgs({ options: { from: { type: 'string' }, check: { type: 'boolean', default: false } } })
   const tree = values.from ? resolve(values.from)
@@ -64,7 +78,8 @@ async function main() {
   const text = JSON.stringify(index, null, 1) + '\n'
   const out = join(root, 'artifacts', DIR)
   if (values.check) {
-    if (readFileSync(join(root, 'clang.json'), 'utf8') !== text) throw new Error('CLANG_IMAGE_INDEX_DRIFT')
+    const committed = readFileSync(join(root, 'clang.json'), 'utf8')
+    if (committed !== text) throw new Error('CLANG_IMAGE_INDEX_DRIFT:' + firstIndexDifference(JSON.parse(committed), index))
     const extra = walk(out).map(path => relative(out, path)).filter(path => !files.has(path))
     if (extra.length) throw new Error(`CLANG_IMAGE_EXTRA_FILE:${extra[0]}`)
     for (const [path, data] of files) {
