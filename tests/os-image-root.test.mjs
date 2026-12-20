@@ -66,6 +66,11 @@ function watched(host, traffic) {
         for (const node of request.body.nodes) { traffic.put.push(node.hash); traffic.putBytes += node.encoded.byteLength }
         return target.putContent(request)
       }
+      // Small fresh diffs ride inline on submitEntries instead of a separate putContent
+      if (prop === 'submitEntries') return async (logId, params) => {
+        for (const node of params.content?.body.nodes ?? []) { traffic.put.push(node.hash); traffic.putBytes += node.encoded.byteLength }
+        return target.submitEntries(logId, params)
+      }
       if (prop === 'getContent') return async (...args) => {
         const got = await target.getContent(...args)
         for (const node of got.nodes) { traffic.got.push(node.hash); traffic.gotBytes += node.encoded.byteLength }
