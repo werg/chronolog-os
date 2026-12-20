@@ -5,6 +5,7 @@ import { seedStandardModules } from '@chronolog/materializer'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { MemoryBytesStore } from '@chronolog/records'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
+import { RESULTS_KEPT } from '../packages/wasm-os/src/accounts.mjs'
 import { quickSettlement } from './helpers.mjs'
 
 async function snapshot(app) {
@@ -76,7 +77,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   const corrected = await run('corrected', command(3))
   assert.equal(corrected.outcome, 'accepted')
   const after = await snapshot(app)
-  assert.equal(after.os.commands, before.os.commands + 1)
+  assert.equal(after.os.results.length, Math.min(before.os.results.length + 1, RESULTS_KEPT))
   assert.equal(after.os.results.at(-1).operationId, 'corrected')
   assert.equal(after.os.results.at(-1).result.exitCode, 0)
   assert.notEqual(after.root, before.root)

@@ -25,6 +25,17 @@ const machine = { format: 'chronolog-machine/v1', snapshot: 'cas:sha256-' + '1'.
 const owner = 'a'.repeat(64)
 const stranger = 'b'.repeat(64)
 const ctxOf = config => ({ config, topic: () => ({}) })
+// The fold's slots (Chronolog `DomainProgram.slots`, the binding's `config.slots`): reduce gets the
+// state without `results`, and its `append` is added after the rest it returns (or kept)
+const fold = (s, r, config) => {
+  const { results = [], ...rest } = s
+  return { ...(r.keep ? rest : r.state), results: [...results, ...(r.append?.results ?? [])].slice(-config.slots.results) }
+}
+const reduceFolded = (s, t, ctx) => {
+  const { results: _results, ...rest } = s
+  const r = vm.reduce(rest, t, ctx)
+  return r.ok ? { ...r, state: fold(s, r, ctx.config) } : r
+}
 const tx = (author, extra = {}) => ({ author, opId: 'op', operationId: 'o', authorTimestampMs: 0, intent: 'run', payload: { command: { cmd: 'id' } }, ...extra })
 
 test('vm topic: a signer runs as its account\'s user (any device), else its key\'s; users are numbered in log order', () => {
@@ -34,10 +45,10 @@ test('vm topic: a signer runs as its account\'s user (any device), else its key\
   const config = vmTopicConfig('cas:sha256-' + '3'.repeat(64))
   calls.length = 0
   let state = vmTopicState(machine)
-  const ran = (s, t) => { const r = vm.reduce(s, t, ctxOf(config)); assert.equal(r.ok, true, r.code); return r.state }
+  const ran = (s, t) => { const r = reduceFolded(s, t, ctxOf(config)); assert.equal(r.ok, true, r.code); return r.state }
   state = ran(state, tx(stranger, { account: 'acct_42', payload: { command: { cmd: 'id', name: 'ada', cwd: '/mnt' } } }))
   assert.deepEqual(calls[0].inputs.command.account, { principal: 'acct_42', user: 'ada', uid: 1001 })
-  assert.deepEqual(state.results.at(-1), { operationId: 'o', session: null, principal: 'acct_42', user: 'ada', command: { cmd: 'id', cwd: '/mnt' }, timeMs: 0, result: { exitCode: 0 }, cycles: 1 })
+  assert.deepEqual(state.results.at(-1), { operationId: 'o', opId: 'op', session: null, principal: 'acct_42', user: 'ada', command: { cmd: 'id', cwd: '/mnt' }, timeMs: 0, result: { exitCode: 0 }, cycles: 1 })
   // Another device of the same account: the same user, whatever name it suggests
   state = ran(state, tx(owner, { account: 'acct_42', payload: { command: { cmd: 'id', name: 'someone' } } }))
   assert.deepEqual(calls[1].inputs.command.account, { principal: 'acct_42', user: 'ada', uid: 1001 })
@@ -98,7 +109,7 @@ test('vm topic: accountsFrom gives a machine another machine\'s users and keeps 
   const ctx = { config, topic: t => (t === 'vm/commons' ? commons : {}) }
   const state = vmTopicState(machine)
   calls.length = 0
-  const r = vm.reduce(state, tx(owner, { account: 'acct_1', payload: { command: { cmd: 'id', name: 'x' } } }), ctx)
+  const r = reduceFolded(state, tx(owner, { account: 'acct_1', payload: { command: { cmd: 'id', name: 'x' } } }), ctx)
   assert.equal(r.ok, true, r.code)
   assert.deepEqual(calls[0].inputs.command.account, { principal: 'acct_1', user: 'grace', uid: 1001 })
   assert.deepEqual(r.state.accounts, {}, 'it keeps no users of its own')
@@ -157,4 +168,36 @@ test('vm topic: a missing ctx.can is denied, never taken as an administrator', (
   assert.equal(vm.reduce(state, promote, admin).ok, true)
   assert.equal(vm.reduce(state, image, { ...admin, can: () => true }).ok, true)
   assert.equal(vm.reduce(state, tx(stranger, { intent: 'image', payload: { machine } }), admin).code, 'vm:admin_only')
+})
+
+test('vm topic: a run signs only itself: what it wrote applies as derived applies, and a run that changes nothing else only appends its result', () => {
+  const config = vmTopicConfig('cas:sha256-' + '3'.repeat(64))
+  assert.deepEqual(config.slots, { results: 32 })
+  const ctx = ctxOf(config)
+  const { results: _results, ...state } = vmTopicState(machine)
+  const first = vm.reduce(state, tx(owner, { account: 'acct_1' }), ctx)
+  assert.equal(first.ok, true, first.code)
+  assert.equal(first.keep, undefined, 'a new user changes the rest of the state')
+  const known = first.state
+  const again = vm.reduce(known, tx(owner, { account: 'acct_1', opId: 'op2' }), ctx)
+  assert.equal(again.keep, true, 'a run that makes no user, keeps no session and stages nothing only appends')
+  assert.equal(again.state, undefined)
+  assert.equal(again.applies, undefined)
+  assert.deepEqual(again.append.results.map(r => r.opId), ['op2'])
+  const derive = globalThis.__vmTopicStubs.derive
+  globalThis.__vmTopicStubs.derive = req => ({ ...derive(req), commands: [{ command: 'writeFile', arguments: { path: '/a', text: 'x' } }], writes: { db: [{ command: 'exec', arguments: { sql: 'x' } }] } })
+  try {
+    const self = { topic: 'vm/dev', input: { command: 'run' } }
+    const wrote = vm.reduce(known, tx(owner, { account: 'acct_1', opId: 'op3', updates: [self], updateIndex: 0, payload: { command: { cmd: 'id' }, writes: ['db'] } }), ctx)
+    assert.equal(wrote.ok, true, wrote.code)
+    assert.deepEqual(wrote.applies, ['vfs', 'db'], 'the drive and each staged topic apply right after the run')
+    assert.deepEqual(wrote.state.driveOutput.opId, 'op3')
+    const signedVfs = { topic: 'vfs', input: { command: 'applyFrom', arguments: { topic: 'vm/dev' } } }
+    const signed = vm.reduce(known, tx(owner, { account: 'acct_1', opId: 'op4', updates: [self, signedVfs], updateIndex: 0, payload: { command: { cmd: 'id' }, writes: ['db'] } }), ctx)
+    assert.deepEqual(signed.applies, ['db'], 'a part the caller signs takes its topic\'s place')
+    const noDrive = vm.reduce(known, tx(owner, { account: 'acct_1', opId: 'op5', updates: [self], updateIndex: 0, payload: { command: { cmd: 'id' }, writes: ['db'], applyDrive: false } }), ctx)
+    assert.deepEqual(noDrive.applies, ['db'], 'applyDrive: false leaves the drive')
+  } finally {
+    globalThis.__vmTopicStubs.derive = derive
+  }
 })

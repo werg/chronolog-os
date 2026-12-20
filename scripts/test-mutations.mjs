@@ -367,6 +367,17 @@ const sites = [
   [...submitFirstRun, osBrowser, [
     ['\\S/u.test(text)) return false', '\\S/u.test(text)) void 0', 'echo hi > /mnt/out.txt'],
   ]],
+  [...submitFirstRun, osBrowser, [
+    ['if (own(simState.driveOutput) && ', 'if (', 'a run that wrote nothing is never logged, whatever an earlier one staged'],
+  ]],
+  [...submitFirstRun, osTopic, [
+    ['input.applyDrive !== false && driveCommands.length > 0', 'driveCommands.length > 0', 'applyDrive: false leaves the drive'],
+  ]],
+  ['tests/vm-topic-access.test.mjs', 'vm topic: a run signs only itself: what it wrote applies as derived applies, and a run that changes nothing else only appends its result',
+    'packages/vm/src/machine-host/vm-topic.mjs', [
+      ['topics.filter(t => t !== self && !signed.has(t))', 'topics.filter(t => t !== self)', 'a part the caller signs takes its topic\'s place'],
+      ['const changes = sessions !== state.sessions ||', 'const changes = true ||', 'a run that makes no user, keeps no session and stages nothing only appends'],
+    ]],
   [hardening, 'selective user reads preserve an unchanged derivation and invalidate a lookup when that user joins', osTopic, [
     ['delete env.CHRONOLOG_ACCOUNTS', 'env.CHRONOLOG_ACCOUNTS = JSON.stringify(state.accounts)', 'unrelated account addition must preserve the derivation key'],
     ['...(!pureMode ? { accounts } : {})', '...{}', 'shell must resolve the account by both UID and name'],
@@ -972,5 +983,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs', 'tests/wizer-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 347,
+  expected: 351,
 })

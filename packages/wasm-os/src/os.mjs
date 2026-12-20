@@ -36,6 +36,8 @@ import {
   installOsHostFromImage,
   isOsRunModifying,
   likelyReadOnlyShellCommand,
+  osWriteCapability,
+  READ_ONLY_COMMANDS,
   OS_IMAGE_ROOT_FORMAT,
   putOsImageRoot,
   readOsImageRoot,
@@ -72,6 +74,8 @@ export {
   installOsHostFromBytes,
   isOsRunModifying,
   likelyReadOnlyShellCommand,
+  osWriteCapability,
+  READ_ONLY_COMMANDS,
   osTopic,
   osTopicConfig,
   osTopicState,
@@ -573,7 +577,7 @@ export async function createOs(app, {
 // builds and the image root, `osImage`; `programs`, the per-command descriptors of older images, which packages' own limits
 // replaced, so an upgrade drops it); every other config key is a setting of the log (owners,
 // accounts, anonymous names, sudo, process tree, fuel ceiling) that an upgrade keeps.
-const IMAGE_KEYS = Object.freeze(['derive', 'programs', 'jobs', 'image', 'osImage'])
+const IMAGE_KEYS = Object.freeze(['derive', 'programs', 'jobs', 'image', 'osImage', 'slots'])
 const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
 

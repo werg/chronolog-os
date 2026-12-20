@@ -29,6 +29,12 @@
 //! the state's: an upgrade binds the topic again (`upgradeOs` in os.mjs, the log's `bind` right),
 //! which keeps the state, so no command here changes what a run may derive.
 //!
+//! `results` is a slot (the binding's `config.slots`, `osTopicConfig`): the fold hands `reduce`
+//! the state without it and keeps the newest RESULTS_KEPT records each command appends. A run that
+//! creates no account, needs no root and stages nothing keeps the rest of the state, so runs on one
+//! OS do not conflict (Chronolog docs/PARALLEL_FOLDS.md). `driveOutput` and `staged` are written
+//! only by a command that stages something; their `opId` names its write.
+//!
 //! A run's writes beyond this topic (drive files, staged topic writes) apply in the same write as
 //! derived applies: the run returns `applies`, and the fold runs each topic's `applyFrom` this
 //! topic right after it. A caller signs the run alone; `writes` is what the run may write, and
@@ -397,22 +403,21 @@ function execCommand(state, input, tx, ctx) {
       ...state,
       accounts,
       nextUid,
-      commands: state.commands + 1,
-      results: [...state.results, {
-        operationId: tx.operationId,
-        // `opId` is this write's id, which the drive stamps on what it wrote; `factId` is the signed
-        // fact that carried it, which history, moment links and evidence name
-        opId: tx.opId,
-        factId: tx.factId,
-        principal,
-        user: account.user,
-        command: { argv: command.argv, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
-        timeMs: tx.authorTimestampMs,
-        result: { exitCode: null, stdout: '', stderr: '', cwd, user: account.user, usage: null, job: { topic: procs, pid: input.pid } },
-      }].slice(-RESULTS_KEPT),
-      driveOutput: null,
       staged: { opId: tx.opId, topics: { [procs]: [{ command: 'spawn', arguments: spawn }] } },
     },
+    // A slot (`config.slots`): the fold keeps the newest RESULTS_KEPT
+    append: { results: [{
+      operationId: tx.operationId,
+      // `opId` is this write's id, which the drive stamps on what it wrote; `factId` is the signed
+      // fact that carried it, which history, moment links and evidence name
+      opId: tx.opId,
+      factId: tx.factId,
+      principal,
+      user: account.user,
+      command: { argv: command.argv, ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) },
+      timeMs: tx.authorTimestampMs,
+      result: { exitCode: null, stdout: '', stderr: '', cwd, user: account.user, usage: null, job: { topic: procs, pid: input.pid } },
+    }] },
   }
 }
 
@@ -514,15 +519,25 @@ function runCommand(state, input, tx, ctx) {
     usage: out.usage ?? null,
     ...runReads(answer.reads),
   }
+  // The run changes the rest of the state only for a new account, root's packages, or what it
+  // stages for this fact (drive commands, topic writes); otherwise it only appends its result, and
+  // runs on this OS commute (`config.slots`: Chronolog docs/PARALLEL_FOLDS.md)
+  // A part the caller signs (`<t> applyFrom os/<name>`) reads them whatever the run wrote
+  const stagesDrive = driveCommands.length > 0 || signed.has(state.drive)
+  const stagesTopics = Object.keys(staged).length > 0 || [...signed].some(t => t !== state.drive)
+  const changes = accounts !== state.accounts || nextUid !== state.nextUid || packages !== state.packages || stagesDrive || stagesTopics
   return {
     ok: true,
-    state: {
+    ...(changes ? { state: {
       ...state,
       accounts,
       nextUid,
       ...(packages !== state.packages ? { packages } : {}),
-      commands: state.commands + 1,
-      results: [...state.results, {
+      // Written only when it stages something: `opId` tells this fact's from an earlier one's
+      ...(stagesDrive ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
+      ...(stagesTopics ? { staged: { opId: tx.opId, topics: staged } } : {}),
+    } } : { keep: true }),
+    append: { results: [{
         operationId: tx.operationId,
         // `opId` is this write's id, which the drive stamps on what it wrote; `factId` is the signed
         // fact that carried it, which history, moment links and evidence name
@@ -536,10 +551,7 @@ function runCommand(state, input, tx, ctx) {
         // The drive paths this run wrote (provenance: which command made a file)
         wrote: wrotePaths(driveCommands),
         result,
-      }].slice(-RESULTS_KEPT),
-      driveOutput: { opId: tx.opId, commands: driveCommands },
-      staged: { opId: tx.opId, topics: staged },
-    },
+      }] },
     ...(applies.length > 0 ? { applies } : {}),
   }
 }
@@ -686,7 +698,6 @@ export default {
       drive: state.drive,
       accounts: state.accounts,
       packages: state.packages,
-      commands: state.commands,
       results: state.results,
     }
   },

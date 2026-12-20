@@ -25,7 +25,7 @@ import {
 import { MerklePageFile, putPackageDag } from '@chronolog/records'
 import { encodeBootBundle, linuxBootArtifacts } from '../../riscv-core/ts/boot.mjs'
 import { REACTOR_WASM_PATH } from '../../riscv-core/ts/reactor.mjs'
-import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig } from '../../wasm-os/src/accounts.mjs'
+import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from '../../wasm-os/src/accounts.mjs'
 import { observeOperation, submitOperation } from '../../wasm-os/src/operation.mjs'
 import { submitAuthorTime } from '../../wasm-os/src/author-time.mjs'
 import { ensureDefaultJets } from '../../wasm-os/src/jets.mjs'
@@ -130,7 +130,7 @@ export function installMachineHost(cas) {
 /** The `vm/<name>` topic's state as a binding starts it: `machine` (`chronolog-machine/v1`) is the image; null until `boot` makes one. */
 export function vmTopicState(machine, { drive = 'vfs' } = {}) {
   if (machine !== null && machine?.format !== 'chronolog-machine/v1') throw new Error('VM_MACHINE_INVALID')
-  return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: FIRST_UID, sessions: {}, commands: 0, results: [], driveOutput: null, staged: null }
+  return { format: 'chronolog-vm/v2', drive, image: machine, accounts: {}, nextUid: FIRST_UID, sessions: {}, results: [], driveOutput: null, staged: null }
 }
 
 /**
@@ -146,6 +146,8 @@ export function vmTopicConfig(descriptor, { owners = null, claimedAccounts = fal
   const anonMode = normalizeAnonymousNamesConfig(anonymousNames, 'VM_ANONYMOUS_NAMES_INVALID')
   return {
     derive: { descriptors: [descriptor] },
+    // Runs append their results to a slot the fold keeps (vm-topic.mjs)
+    slots: { results: RESULTS_KEPT },
     ...(normalizedOwners !== null ? { owners: normalizedOwners } : {}),
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
     ...(anonMode !== 'generated' ? { anonymousNames: anonMode } : {}),
@@ -381,8 +383,11 @@ export async function claimMachineAccount(app, { name, user, domain = 'os' }) {
 export function isMachineRunModifying(simState, beforeState = null, { session = null } = {}) {
   if (session !== null) return true
   if (!simState || typeof simState !== 'object') return false
-  if (Array.isArray(simState.driveOutput?.commands) && simState.driveOutput.commands.length > 0) return true
-  if (simState.staged?.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
+  // What the run staged names its write (`opId`): an earlier command's stays in the state
+  const opId = simState.results?.at?.(-1)?.opId
+  const own = staged => staged?.opId === opId
+  if (own(simState.driveOutput) && Array.isArray(simState.driveOutput.commands) && simState.driveOutput.commands.length > 0) return true
+  if (own(simState.staged) && simState.staged.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
   const beforeAccounts = typeof beforeState?.count === 'number'
     ? beforeState.count
     : beforeState && typeof beforeState.accounts === 'object' && beforeState.accounts !== null
@@ -415,7 +420,7 @@ export function isMachineRunModifying(simState, beforeState = null, { session = 
  * - `ephemeral`: `'never'` (default for heavy RV64 VMs), `'auto'` (simulate first and skip log
  *   write when proven non-modifying), or `'always'`.
  */
-export async function runOnMachine(app, { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, writes = [], domain = 'os', drive = 'vfs', operationId = null, authorTimeMs = null, attest = 'deferred', wait = true, ephemeral = 'never' }) {
+export async function runOnMachine(app, { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, writes = [], domain = 'os', operationId = null, authorTimeMs = null, attest = 'deferred', wait = true, ephemeral = 'never' }) {
   const topic = machineTopic(name)
   const startedAtMs = authorTimeMs ?? app.session?.nextAuthorTime?.(domain) ?? Date.now()
   let submitAtMs = startedAtMs
@@ -429,10 +434,9 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
     ...(accountName !== null ? { name: accountName } : {}),
   }
   const runInput = { command, ...(session !== null ? { session } : {}), ...(requires !== null ? { requires } : {}), ...(maxCycles !== null ? { maxCycles } : {}), ...(writes.length > 0 ? { writes } : {}) }
-  const updates = [
-    { topic, command: 'run', input: runInput },
-    ...[drive, ...writes].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
-  ]
+  // One signed part: the machine applies the drive and the topics the run wrote right after it
+  // (derived applies, as an OS run does)
+  const updates = [{ topic, command: 'run', input: runInput }]
 
   if (ephemeral === 'always' || (ephemeral === 'auto' && wait !== false && session === null && typeof app.simulate === 'function')) {
     const before = ephemeral === 'always' ? null : await app.query(topic, { query: 'accountCount' }).catch(() => null)
@@ -469,7 +473,6 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
   const written = await observeOperation(identity, 'submit', () => app.session.authorCommand({
     domain, topic, command: 'run', commandId: id, authorTimeMs: submitAtMs, attest,
     input: runInput,
-    more: [drive, ...writes].map(t => ({ topic: t, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } })),
   }))
   if (!wait) return { operationId: id, factId: written.factId, queued: true, ephemeral: false, modified: true }
   await observeOperation(identity, 'caughtUp', () => app.caughtUp())
