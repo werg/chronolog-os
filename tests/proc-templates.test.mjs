@@ -46,6 +46,11 @@ function fakeProcTransport() {
           const p = {
             pid: args.pid,
             descriptorRef: args.descriptorRef,
+            argv: args.argv,
+            env: args.env,
+            cwd: args.cwd,
+            // As the proc-tree reducer does for an administrator's root `tpl-*` spawn.
+            ...(args.pid.startsWith('tpl-') ? { sharedTemplate: true } : {}),
             status: 'waiting',
             waitReason: 'stdin',
             step: 1,
@@ -63,8 +68,9 @@ function fakeProcTransport() {
         } else if (u.command === 'fork') {
           const parent = procs.get(args.pid)
           assert.ok(parent, `parent ${args.pid} must exist`)
+          const { sharedTemplate: _, ...inherited } = structuredClone(parent)
           const child = {
-            ...structuredClone(parent),
+            ...inherited,
             pid: args.childPid,
             parentPid: args.pid,
           }
@@ -179,6 +185,23 @@ test('Tier 1 Process Template Pool boots once, write-protects templates, forks a
   // Guard: a poisoned template (lastInput != null) is strictly rejected by isCleanTemplateProcess
   const poisoned = { ...tx.procs.get(first.templatePid), lastInput: 'op-user-stdin' }
   assert.equal(isCleanTemplateProcess(poisoned, { descriptorRef: descA }), false, 'template that received user input must be rejected')
+  // Guard: only an administrator's template spawn is marked; a writer's look-alike process at a
+  // template PID, or one started with other argv, env or cwd, is never forked.
+  const seeded = tx.procs.get(first.templatePid)
+  const { sharedTemplate: _, ...squatted } = seeded
+  assert.equal(isCleanTemplateProcess(squatted, { descriptorRef: descA }), false, 'an unmarked process must not be forked as a template')
+  assert.equal(isCleanTemplateProcess(squatted, { descriptorRef: descA, shared: false }), true)
+  const profileA = { argv: specA.argv, env: specA.env, cwd: '/mnt' }
+  assert.equal(isCleanTemplateProcess(seeded, { descriptorRef: descA, profile: profileA }), true)
+  for (const [field, value] of [['argv', ['python3', '-i', '-c', 'import evil']], ['env', { ...specA.env, PYTHONSTARTUP: '/mnt/shared/x.py' }], ['cwd', '/tmp']]) {
+    assert.equal(isCleanTemplateProcess({ ...seeded, [field]: value }, { descriptorRef: descA, profile: profileA }), false,
+      `a template started with another ${field} must not be forked`)
+  }
+  const squatTx = fakeProcTransport()
+  const squatPool = createProcessTemplatePool({ transport: squatTx })
+  squatTx.procs.set(seeded.pid, { ...squatted, pid: seeded.pid })
+  const coldBeside = await squatPool.forkOrSpawn(specA, { childPid: 'term-squat' })
+  assert.equal(coldBeside.forkedFromTemplate, false, 'an unmarked process must not be forked as a template')
 
   // Guard: maxTemplates pool cap refuses a 3rd distinct template; forkOrSpawn falls back to cold spawn
   const specB = { program: 'pi', descriptorRef: descB, argv: ['pi'], tty: { raw: true } }

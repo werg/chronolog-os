@@ -24,7 +24,8 @@ import { coprocessBackupDelayMs, createProcessCoprocessor, processLiveStatus } f
 export const KERNEL_PROTOCOL = 'chronolog-kernel/1'
 export const KERNEL_MODULE = 'chronolog_kernel'
 export const KERNEL_ARGS = Object.freeze([PYTHON_EXECUTABLE, '-u', '-m', KERNEL_MODULE])
-export const KERNEL_TEMPLATE_PID = 'nb-template-ready'
+// Template PIDs start with `tpl-`: only those can be booted, and marked, as shared templates.
+export const KERNEL_TEMPLATE_PID = 'tpl-python-kernel'
 export const KERNEL_LIMITS = Object.freeze({ source: 32 * 1024, reply: 256 * 1024, startQuanta: 8 })
 // Fuel is the process tree's unit. A cell that needs more stops and is refused. A cell gets what a
 // line of the python job gets (PYTHON_FUEL), which also covers the kernel's start.
@@ -139,6 +140,12 @@ export function isCleanKernelTemplate(proc, descriptorRef = null) {
   const frames = parseKernelFrames(proc.stdout ?? proc.stdoutDelta)
   if (frames.length === 0 || frames.at(-1)?.type !== 'ready') return false
   return !frames.some(frame => frame.type === 'execute_reply' || frame.type === 'refused')
+}
+
+/** The argv, env and cwd a kernel spawned by `kernelUpdates.spawn` with `env` starts with. */
+export function kernelTemplateProfile(env = {}) {
+  const { argv, env: bootEnv, cwd } = kernelUpdates.spawn({ pid: KERNEL_TEMPLATE_PID, descriptorRef: 'cas:sha256-', env })[0].input.arguments
+  return { argv, env: bootEnv, cwd }
 }
 
 /**
@@ -440,6 +447,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
   const isCleanKernelTpl = proc => isCleanTemplateProcess(proc, {
     descriptorRef,
     readyCheck: p => isCleanKernelTemplate(p, descriptorRef),
+    profile: kernelTemplateProfile(env),
   })
 
   async function start(pid, updates, signal = null) {
@@ -483,8 +491,13 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
     if (typeof activeTplPid === 'string' && activeTplPid) {
       let tpl = await transport.get(activeTplPid)
       if (!tpl && autoSeedTemplate) {
-        await warmTemplate(activeTplPid, signal)
-        tpl = await transport.get(activeTplPid)
+        try {
+          await warmTemplate(activeTplPid, signal)
+          tpl = await transport.get(activeTplPid)
+        } catch (error) {
+          // Only an administrator boots a shared template: anyone else starts a kernel cold.
+          if (error?.reason !== 'proc:template_admin_required') throw error
+        }
       }
       if (isCleanKernelTpl(tpl)) {
         const ready = kernelReady(tpl)
@@ -959,7 +972,10 @@ export async function ensureWarmNotebookKernel(app, {
   const tplPid = `tpl-python-kernel-${resolved.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)}`
   const topic = processTreeTopic(tplPid)
   const tplPerms = normalizeTemplatePermissions(permissions)
-  const isClean = proc => isCleanKernelTemplate(proc, resolved) && proc.lastInput == null && !proc.inbox?.length
+  // Only a kernel an administrator booted as a template with the kernel's own argv, env and cwd is
+  // reused or has its permissions reconciled; any other process at this PID is never approved.
+  const isClean = proc => isCleanTemplateProcess(proc, { descriptorRef: resolved, profile: kernelTemplateProfile(),
+    readyCheck: p => isCleanKernelTemplate(p, resolved) }) && proc.lastInput == null && !proc.inbox?.length
   const request = { query: 'get', arguments: { pid: tplPid, history: 'refs' } }
   const apply = async updates => {
     const op = await submitOperation(app, { domain, operationId: `kernel.prewarm.${globalThis.crypto.randomUUID()}`, attest: true, updates })

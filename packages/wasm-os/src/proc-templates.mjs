@@ -114,8 +114,32 @@ export function shouldUseTemplate(program, { policy = 'auto', programs = DEFAULT
  * - has NEVER received any delivered user input (`lastInput == null` and empty inbox), and
  * - satisfies optional program-specific `readyCheck(proc)` (e.g. `isCleanKernelTemplate`).
  */
-export function isCleanTemplateProcess(proc, { descriptorRef = null, readyCheck = null } = {}) {
+/** Canonical sorted `[key, value]` pairs of an environment, as template PIDs hash it. */
+function canonicalEnv(env) {
+  return JSON.stringify(Object.entries(record(env) ? env : {})
+    .filter(([, v]) => v !== undefined && v !== null)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => [String(k), String(v)]))
+}
+
+/** Whether `proc` was started with exactly `argv`, `env` and `cwd`. */
+export function templateProfileMatches(proc, { argv = [], env = {}, cwd = '/mnt' } = {}) {
+  return record(proc) && Array.isArray(proc.argv) &&
+    JSON.stringify(proc.argv.map(String)) === JSON.stringify((Array.isArray(argv) ? argv : []).map(String)) &&
+    canonicalEnv(proc.env) === canonicalEnv(env) && proc.cwd === String(cwd ?? '/mnt')
+}
+
+/**
+ * Whether `proc` is a clean shared template to fork: waiting for input, untouched since boot and,
+ * unless `shared: false`, booted by an administrator through a template spawn (the proc-tree
+ * reducer marks only those `sharedTemplate`, from the program's own start). With `profile`, it must
+ * also have started with exactly that `argv`, `env` and `cwd`. Any writer can create other
+ * processes, so a fork from an unmarked one could run someone else's startup code.
+ */
+export function isCleanTemplateProcess(proc, { descriptorRef = null, readyCheck = null, profile = null, shared = true } = {}) {
   if (!record(proc) || !waitingForInput(proc)) return false
+  if (shared && proc.sharedTemplate !== true) return false
+  if (profile && !templateProfileMatches(proc, profile)) return false
   if (typeof descriptorRef === 'string' && proc.descriptorRef !== descriptorRef) return false
   if (proc.lastInput !== undefined && proc.lastInput !== null) return false
   if (Array.isArray(proc.inbox) && proc.inbox.length > 0) return false
@@ -140,6 +164,14 @@ export function sameTemplatePermissions(left, right) {
   if (!record(left) || !record(right)) return false
   return ['compute', 'deliver', 'signal', 'fork'].every(action =>
     JSON.stringify(left[action] ?? null) === JSON.stringify(right[action] ?? null))
+}
+
+/** The argv and env of the interactive CPython REPL template for an OS's `python3` job. */
+export function pythonReplProfile(pyJob = null) {
+  return {
+    argv: Array.isArray(pyJob?.argv) && pyJob.argv.length > 0 ? [...pyJob.argv] : [PYTHON_EXECUTABLE],
+    env: { ...pythonEnv(), ...(record(pyJob?.env) ? pyJob.env : {}) },
+  }
 }
 
 /** Deterministic shared template PID for an interactive CPython REPL built from `descriptorRef`. */
@@ -311,53 +343,59 @@ export async function findWarmProcessTemplate({
   member = null,
   readyCheck = null,
   queryOnDemand = true,
+  osTopic = 'os/desktop',
 } = {}) {
   const base = String(program ?? '').split('/').at(-1)
   const isPythonRepl = base === 'python' || base === 'python3'
   const effectiveReady = readyCheck ?? (isPythonRepl
     ? p => typeof p?.stdout === 'string' && p.stdout.endsWith('>>> ')
     : null)
+  // Each candidate PID with the exact argv, env and cwd its template was booted with.
   const candidates = []
   if (typeof descriptorRef === 'string' && CAS_REF_RE.test(descriptorRef)) {
     if (isPythonRepl) {
       const pyPid = pythonReplTemplatePid(descriptorRef)
-      if (pyPid) candidates.push(pyPid)
+      const pyJob = session?.authority?.latest?.()?.registers?.bindings?.get(osTopic)?.config?.jobs?.python3
+      if (pyPid) candidates.push({ pid: pyPid, profile: { ...pythonReplProfile(record(pyJob) ? pyJob : null), cwd } })
     }
     const resolvedArgv = Array.isArray(argv) && argv.length > 0 ? argv : [base || 'proc']
+    const resolvedEnv = record(env) ? env : {}
     const genericPid = templatePidFor({
       program: base || 'proc',
       descriptorRef,
       argv: resolvedArgv,
-      env: record(env) ? env : {},
+      env: resolvedEnv,
       cwd,
       tty,
       packages: record(packages) ? packages : null,
       ...(Number.isSafeInteger(maxFuel) ? { maxFuel, quantumFuel: quantumFuel ?? maxFuel } : {}),
     })
-    if (!candidates.includes(genericPid)) candidates.push(genericPid)
+    if (!candidates.some(c => c.pid === genericPid)) {
+      candidates.push({ pid: genericPid, profile: { argv: resolvedArgv, env: resolvedEnv, cwd } })
+    }
   }
 
-  const accepts = proc =>
-    isCleanTemplateProcess(proc, { descriptorRef, readyCheck: effectiveReady }) &&
+  const accepts = (proc, profile) =>
+    isCleanTemplateProcess(proc, { descriptorRef, readyCheck: effectiveReady, profile }) &&
     Number.isSafeInteger(proc?.step) &&
     CAS_REF_RE.test(proc?.checkpointRoot ?? '') &&
     memberCanForkTemplate(proc, member)
 
   // 1. Check already-materialized trees first (zero RPCs).
   if (record(trees)) {
-    for (const pid of candidates) {
+    for (const { pid, profile } of candidates) {
       const topic = processTreeTopic(pid)
       const proc = trees[topic]?.[pid]
-      if (accepts(proc)) return { topic, pid, proc }
+      if (accepts(proc, profile)) return { topic, pid, proc }
     }
   }
 
   // 2. Lazily query deterministic template topic(s) on demand when not in snapshot.
   if (queryOnDemand && typeof session?.query === 'function') {
-    for (const pid of candidates) {
+    for (const { pid, profile } of candidates) {
       const topic = processTreeTopic(pid)
       const proc = await queryOptionalTopic(session, topic, { query: 'get', arguments: { pid, history: 'refs' } })
-      if (accepts(proc)) return { topic, pid, proc }
+      if (accepts(proc, profile)) return { topic, pid, proc }
     }
   }
   return null
@@ -397,7 +435,7 @@ export function createProcessTemplatePool({
         status: proc.status ?? null,
         step: proc.step ?? null,
         checkpointRoot: proc.checkpointRoot ?? null,
-        clean: isCleanTemplateProcess(proc),
+        clean: isCleanTemplateProcess(proc, { shared: false }),
       }))
   }
 
@@ -415,10 +453,12 @@ export function createProcessTemplatePool({
   }
 
   /** Ensure a clean booted template exists for `spec`, returning its PID and checkpoint basis. */
+  const profileOf = spec => ({ argv: spec.argv ?? [], env: spec.env ?? {}, cwd: spec.cwd ?? '/mnt' })
+
   async function warm(spec, { signal = null } = {}) {
     const pid = spec.templatePid ?? templatePidFor(spec)
     const existing = await transport.get(pid)
-    if (isCleanTemplateProcess(existing, { descriptorRef: spec.descriptorRef, readyCheck: spec.readyCheck })) {
+    if (isCleanTemplateProcess(existing, { descriptorRef: spec.descriptorRef, readyCheck: spec.readyCheck, profile: profileOf(spec) })) {
       return {
         pid,
         proc: existing,
@@ -448,7 +488,7 @@ export function createProcessTemplatePool({
       packages: spec.packages ?? null,
     })
     const proc = await runToReady(pid, updates, { readyCheck: spec.readyCheck, signal })
-    if (!isCleanTemplateProcess(proc, { descriptorRef: spec.descriptorRef, readyCheck: spec.readyCheck })) {
+    if (!isCleanTemplateProcess(proc, { descriptorRef: spec.descriptorRef, readyCheck: spec.readyCheck, profile: profileOf(spec) })) {
       throw templateError('start_failed', `Template ${pid} did not reach a clean ready state.`)
     }
     return {
@@ -487,11 +527,13 @@ export function createProcessTemplatePool({
           const warmed = await warm(spec, { signal })
           tpl = warmed.proc
         } catch (err) {
-          if (err?.code === 'template:pool_full' || err?.code === 'template:dirty') tpl = null
+          // Only an administrator boots a shared template: anyone else launches cold.
+          if (err?.code === 'template:pool_full' || err?.code === 'template:dirty' ||
+              (err?.code === 'template:refused' && err.reason === 'proc:template_admin_required')) tpl = null
           else throw err
         }
       }
-      if (isCleanTemplateProcess(tpl, { descriptorRef: spec.descriptorRef, readyCheck: spec.readyCheck })) {
+      if (isCleanTemplateProcess(tpl, { descriptorRef: spec.descriptorRef, readyCheck: spec.readyCheck, profile: profileOf(spec) })) {
         const updates = templateForkUpdates({
           topic,
           templatePid: tplPid,
@@ -664,7 +706,10 @@ export async function ensureWarmProcessTemplate(app, {
       })
   const topic = processTreeTopic(tplPid)
   const tplPerms = normalizeTemplatePermissions(permissions)
-  const isClean = proc => isCleanTemplateProcess(proc, { descriptorRef: resolved, readyCheck })
+  // Only a template booted by an administrator with exactly this argv, env and cwd is reused or has
+  // its permissions reconciled; any other process at this PID is reported, never approved.
+  const isClean = proc => isCleanTemplateProcess(proc, { descriptorRef: resolved, readyCheck,
+    profile: { argv: resolvedArgv, env: resolvedEnv, cwd } })
   const request = { query: 'get', arguments: { pid: tplPid, ...(includeHistory ? {} : { history: 'refs' }) } }
   const apply = async updates => {
     const op = await submitOperation(app, {
@@ -690,7 +735,8 @@ export async function ensureWarmProcessTemplate(app, {
     return { pid: tplPid, topic, step: existing.step ?? null, reused: true, ready: true }
   }
   if (existing && existing.status !== 'exited' && existing.status !== 'killed') {
-    return { pid: tplPid, topic, step: existing.step ?? null, reused: false, skipped: 'dirty' }
+    const foreign = isCleanTemplateProcess(existing, { descriptorRef: resolved, readyCheck, shared: false })
+    return { pid: tplPid, topic, step: existing.step ?? null, reused: false, skipped: foreign ? 'foreign' : 'dirty' }
   }
   let proc = await apply(templateSpawnUpdates({
     topic,
@@ -730,8 +776,7 @@ export async function ensureWarmPythonRepl(app, {
   if (typeof resolved !== 'string' || !CAS_REF_RE.test(resolved)) {
     return { pid: null, skipped: 'no_python_job' }
   }
-  const env = { ...pythonEnv(), ...(record(pyJob?.env) ? pyJob.env : {}) }
-  const argv = Array.isArray(pyJob?.argv) && pyJob.argv.length > 0 ? [...pyJob.argv] : [PYTHON_EXECUTABLE]
+  const { argv, env } = pythonReplProfile(record(pyJob) ? pyJob : null)
   return ensureWarmProcessTemplate(app, {
     domain,
     osTopic,

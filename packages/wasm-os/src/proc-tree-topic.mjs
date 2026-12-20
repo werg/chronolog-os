@@ -97,15 +97,28 @@ function virtualHttpAction(state, tx, ctx) {
     virtualHttp: { ...records, [pid]: { ...record, status: 'completed', receiptDigest: sha256(data) } } } }
 }
 
+// A shared warm template is a root process whose PID starts with `tpl-`: every member forks it,
+// so only an administrator boots one, and from the program's own start, never from a checkpoint,
+// memory or output the caller supplies. Such a process carries `sharedTemplate: true`, which
+// nothing else sets and a fork does not inherit; template finders fork only marked processes.
+const TEMPLATE_PID_PREFIX = 'tpl-'
+const TEMPLATE_SEEDS = ['initialCheckpointRoot', 'initialRamRoot', 'initialStdout', 'initialFrame', 'checkpointRoot', 'ramRoot']
+
 // The pinned component's general data-write gate includes admitted guests.
 // A process's explicit 'writers' permission is narrower than data admission.
 function reduceProc(state, tx, ctx, virtualReceipt = false) {
   const { action, pid, parentPid, step, signal, immediate } = tx.payload
+  const rootSpawn = action === 'spawn' && !(typeof parentPid === 'string' && parentPid.length > 0)
   // Use the signed target on both direct and staged spawns. Descendants
   // are admitted by the component only when their parent is in this tree.
-  if (action === 'spawn' && !(typeof parentPid === 'string' && parentPid.length > 0)) {
+  if (rootSpawn) {
     const target = tx.updates[tx.updateIndex].topic
     if (target.startsWith('proc-tree/') && (typeof pid !== 'string' || target !== 'proc-tree/' + pid)) return refuse('wrong_tree')
+  }
+  const templateSpawn = rootSpawn && typeof pid === 'string' && pid.startsWith(TEMPLATE_PID_PREFIX)
+  if (templateSpawn) {
+    if (!ctx.can('administrator', tx.author)) return refuse('template_admin_required')
+    if (TEMPLATE_SEEDS.some(key => tx.payload[key] !== undefined && tx.payload[key] !== null)) return refuse('template_seeded')
   }
   if (!virtualReceipt && action === 'deliver' && tx.payload.kind === 'message' && virtualEffect(procOf(state, pid))) {
     // Both direct and staged messages must use the same receipt boundary.
@@ -138,12 +151,21 @@ function reduceProc(state, tx, ctx, virtualReceipt = false) {
   const result = procTreeComponent.reduce(state, tx, ctx)
   if (!result.ok) return result
   let claims = state?.virtualHttp
+  let procs = result.state.procs
+  if (templateSpawn && procOf(result.state, pid)) {
+    procs = { ...procs, [pid]: { ...procs[pid], sharedTemplate: true } }
+  }
   if (action === 'fork') {
     const childPid = result.events?.find(event => event.type === 'proc.forked')?.payload?.childPid
     const inherited = virtualEffect(procOf(result.state, childPid))
     if (inherited) claims = { ...claims, [childPid]: { ...inherited, status: 'inherited' } }
+    const child = procOf(result.state, childPid)
+    if (child && Object.hasOwn(child, 'sharedTemplate')) {
+      const { sharedTemplate: _, ...unmarked } = child
+      procs = { ...procs, [childPid]: unmarked }
+    }
   }
-  return { ...result, state: { ...result.state,
+  return { ...result, state: { ...result.state, procs,
     ...(state?.watchCursors ? { watchCursors: state.watchCursors } : {}),
     ...(state?.jobTemplates ? { jobTemplates: state.jobTemplates } : {}),
     ...(claims ? { virtualHttp: claims } : {}),

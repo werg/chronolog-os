@@ -66,6 +66,19 @@ const sites = [
   ['tests/proc-interactions.test.mjs', 'incomplete notebook preview cannot authorize a multi-update fork', notebook, [
     ['outcomes.length !== updates.length || deniedAt >= 0', 'deniedAt >= 0', 'a partial preview must not be signed'],
   ]],
+  [hardening, 'only an administrator boots a shared tpl-* template, from its own start, and only it carries the template mark', procTopic, [
+    ["if (!ctx.can('administrator', tx.author)) return refuse('template_admin_required')", '', 'a writer must not occupy a shared template PID'],
+    ["if (TEMPLATE_SEEDS.some(key => tx.payload[key] !== undefined && tx.payload[key] !== null)) return refuse('template_seeded')", '',
+      'a template must boot from its program, not from supplied output or state'],
+    ["if (child && Object.hasOwn(child, 'sharedTemplate')) {", 'if (false) {', 'a fork must not inherit the template mark'],
+  ]],
+  ['tests/proc-interactions.test.mjs', 'findWarmProcessTemplate discovers warm templates for any program on demand and warmTemplateForkUpdates appends caller updates', 'packages/wasm-os/src/proc-templates.mjs', [
+    ['if (shared && proc.sharedTemplate !== true) return false', '', 'a template that is not the one booted for this launch must not be forked (unmarked)'],
+    ['if (profile && !templateProfileMatches(proc, profile)) return false', '', 'a template that is not the one booted for this launch must not be forked (argv)'],
+  ]],
+  ['tests/proc-interactions.test.mjs', 'template warm-up never approves a process it did not boot, and a refused seed launches cold', notebook, [
+    ["if (error?.reason !== 'proc:template_admin_required') throw error", 'throw error', 'a refused template seed must launch the kernel cold'],
+  ]],
   ['tests/proc-interactions.test.mjs', 'prewarm reports only the process observed after permission reconciliation', 'packages/wasm-os/src/proc-templates.mjs', [
     ['return isClean(proc) && sameTemplatePermissions(proc.permissions, permissions)', 'return true', 'a stale template must not be reported as reused'],
   ]],
@@ -941,5 +954,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs', 'tests/wizer-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 336,
+  expected: 342,
 })
