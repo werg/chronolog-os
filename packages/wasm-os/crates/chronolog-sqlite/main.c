@@ -198,17 +198,32 @@ static void row(sqlite3_stmt *stmt, int heading) {
     else fputs(mode == CSV ? "\r\n" : "\n", stdout);
 }
 
+/* The forwarded writes mirror SQLite's transaction: `txn_start` is where the open transaction's
+ * writes begin, and each open savepoint remembers where its writes begin, so ROLLBACK TO drops
+ * exactly what SQLite drops, RELEASE keeps it, and a transaction SQLite rolls back (a ROLLBACK
+ * statement, or an error such as INSERT OR ROLLBACK or RAISE(ROLLBACK)) forwards nothing. */
+#define SAVEPOINT_MAX 64
+#define SAVEPOINT_NAME 128
+
+typedef struct {
+    char name[SAVEPOINT_NAME];
+    size_t offset;
+} Savepoint;
+
 typedef struct {
     char *buf;
     size_t len;
     size_t cap;
     size_t txn_start;
+    Savepoint savepoints[SAVEPOINT_MAX];
+    int depth;
 } SqlBuf;
 
-static int sql_starts_with_rollback(const char *s, size_t n) {
-    size_t i = 0;
+enum { TX_OTHER, TX_SAVEPOINT, TX_RELEASE, TX_ROLLBACK, TX_ROLLBACK_TO, TX_BAD_NAME };
+
+static size_t sql_skip(const char *s, size_t i, size_t n) {
     while (i < n) {
-        while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n')) ++i;
+        if (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n' || s[i] == '\f' || s[i] == '\v') { ++i; continue; }
         if (i + 1 < n && s[i] == '-' && s[i + 1] == '-') {
             i += 2;
             while (i < n && s[i] != '\n') ++i;
@@ -217,23 +232,120 @@ static int sql_starts_with_rollback(const char *s, size_t n) {
         if (i + 1 < n && s[i] == '/' && s[i + 1] == '*') {
             i += 2;
             while (i + 1 < n && !(s[i] == '*' && s[i + 1] == '/')) ++i;
-            if (i + 1 < n) i += 2;
+            i = i + 1 < n ? i + 2 : n;
             continue;
         }
         break;
     }
-    if (n - i < 8) return 0;
-    const char *kw = "rollback";
-    for (size_t k = 0; k < 8; ++k) {
-        char c = s[i + k];
-        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-        if (c != kw[k]) return 0;
+    return i;
+}
+
+static int sql_ident_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$' ||
+        (unsigned char)c >= 0x80;
+}
+
+static char sql_lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c; }
+
+/* Match keyword `kw` (lowercase) at the next token; on a match move `*i` past it. */
+static int sql_keyword(const char *s, size_t *i, size_t n, const char *kw) {
+    size_t at = sql_skip(s, *i, n), k = 0;
+    while (kw[k]) {
+        if (at + k >= n || sql_lower(s[at + k]) != kw[k]) return 0;
+        ++k;
     }
-    if (n - i > 8) {
-        char next = s[i + 8];
-        if ((next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') || (next >= '0' && next <= '9') || next == '_') return 0;
-    }
+    if (at + k < n && sql_ident_char(s[at + k])) return 0;
+    *i = at + k;
     return 1;
+}
+
+/* Read a savepoint name (bare or quoted with "", [], `` or ''), ASCII-lowercased as SQLite compares
+ * them. Returns 0 for no name and -1 for a name too long to track. */
+static int sql_name(const char *s, size_t *i, size_t n, char *out) {
+    size_t at = sql_skip(s, *i, n), len = 0;
+    if (at >= n) return 0;
+    char open = s[at], close = open == '[' ? ']' : open;
+    if (open == '"' || open == '[' || open == '`' || open == '\'') {
+        ++at;
+        for (;;) {
+            if (at >= n) return 0;
+            if (s[at] == close) {
+                if (close != ']' && at + 1 < n && s[at + 1] == close) ++at;
+                else break;
+            }
+            if (len + 1 >= SAVEPOINT_NAME) return -1;
+            out[len++] = sql_lower(s[at++]);
+        }
+        ++at;
+    } else {
+        while (at < n && sql_ident_char(s[at])) {
+            if (len + 1 >= SAVEPOINT_NAME) return -1;
+            out[len++] = sql_lower(s[at++]);
+        }
+        if (len == 0) return 0;
+    }
+    out[len] = 0;
+    *i = at;
+    return 1;
+}
+
+/* What a statement does to the transaction: SAVEPOINT, RELEASE, ROLLBACK or ROLLBACK TO (`name`). */
+static int sql_tx_kind(const char *s, size_t n, char *name) {
+    size_t i = 0;
+    int got;
+    if (sql_keyword(s, &i, n, "savepoint")) {
+        got = sql_name(s, &i, n, name);
+        return got < 0 ? TX_BAD_NAME : got ? TX_SAVEPOINT : TX_OTHER;
+    }
+    if (sql_keyword(s, &i, n, "release")) {
+        sql_keyword(s, &i, n, "savepoint");
+        got = sql_name(s, &i, n, name);
+        return got < 0 ? TX_BAD_NAME : got ? TX_RELEASE : TX_OTHER;
+    }
+    if (sql_keyword(s, &i, n, "rollback")) {
+        sql_keyword(s, &i, n, "transaction");
+        if (!sql_keyword(s, &i, n, "to")) return TX_ROLLBACK;
+        sql_keyword(s, &i, n, "savepoint");
+        got = sql_name(s, &i, n, name);
+        return got < 0 ? TX_BAD_NAME : got ? TX_ROLLBACK_TO : TX_OTHER;
+    }
+    return TX_OTHER;
+}
+
+/* The innermost open savepoint called `name`, or -1. */
+static int savepoint_find(const SqlBuf *b, const char *name) {
+    for (int k = b->depth - 1; k >= 0; --k) if (!strcmp(b->savepoints[k].name, name)) return k;
+    return -1;
+}
+
+static void sqlbuf_truncate(SqlBuf *b, size_t len, int *changed) {
+    b->len = len;
+    if (b->buf) b->buf[len] = 0;
+    if (len == 0) *changed = 0;
+}
+
+/* SQLite rolled the open transaction back: none of its writes are forwarded. */
+static void sqlbuf_discard_txn(SqlBuf *b, int *changed) {
+    sqlbuf_truncate(b, b->txn_start, changed);
+    b->depth = 0;
+}
+
+/* Bring the forwarded writes in line with the transaction after a statement ran (`ok`) or failed. */
+static void sqlbuf_track(SqlBuf *b, int was_auto, int now_auto, int ok, int kind, const char *name, size_t before, int *changed) {
+    if (!was_auto && now_auto && (!ok || kind == TX_ROLLBACK)) { sqlbuf_discard_txn(b, changed); return; }
+    if (now_auto) { b->depth = 0; return; }
+    if (!ok) return;
+    if (kind == TX_SAVEPOINT) {
+        strcpy(b->savepoints[b->depth].name, name);
+        b->savepoints[b->depth++].offset = before;
+        return;
+    }
+    int k = kind == TX_RELEASE || kind == TX_ROLLBACK_TO ? savepoint_find(b, name) : -1;
+    if (k < 0) return;
+    if (kind == TX_RELEASE) { b->depth = k; return; }
+    /* ROLLBACK TO keeps the savepoint itself open */
+    sqlbuf_truncate(b, b->savepoints[k].offset, changed);
+    b->depth = k + 1;
 }
 
 static int sqlbuf_append(SqlBuf *b, const char *s, size_t n) {
@@ -304,6 +416,14 @@ static int run(sqlite3 *db, const char *sql, int readonly, int *changed, int int
         if (!stmt) continue;
         int was_auto = sqlite3_get_autocommit(db);
         int is_write = !sqlite3_stmt_readonly(stmt);
+        char name[SAVEPOINT_NAME];
+        size_t stmt_len = (size_t)(tail - stmt_start);
+        int kind = forward ? sql_tx_kind(stmt_start, stmt_len, name) : TX_OTHER;
+        if (kind == TX_BAD_NAME) { sqlite3_finalize(stmt); return error("savepoint name too long for Chronolog DB"); }
+        if (kind == TX_SAVEPOINT && forward->depth == SAVEPOINT_MAX) {
+            sqlite3_finalize(stmt);
+            return error("savepoints nested too deep for Chronolog DB");
+        }
         if (is_write) {
             if (readonly) { sqlite3_finalize(stmt); return error("read-only database"); }
             *changed = 1;
@@ -320,16 +440,17 @@ static int run(sqlite3 *db, const char *sql, int readonly, int *changed, int int
         }
         if (result && mode == JSON) puts("]");
         sqlite3_finalize(stmt);
-        if (rc != SQLITE_DONE) return error(sqlite3_errmsg(db));
+        int now_auto = sqlite3_get_autocommit(db);
+        if (rc != SQLITE_DONE) {
+            /* An error may have rolled the whole transaction back (INSERT OR ROLLBACK, RAISE(ROLLBACK)) */
+            if (forward) sqlbuf_track(forward, was_auto, now_auto, 0, kind, name, forward->len, changed);
+            return error(sqlite3_errmsg(db));
+        }
         if (forward) {
-            int now_auto = sqlite3_get_autocommit(db);
-            if (was_auto && !now_auto) forward->txn_start = forward->len;
-            if (is_write && sqlbuf_append(forward, stmt_start, (size_t)(tail - stmt_start))) return 1;
-            if (!was_auto && now_auto && sql_starts_with_rollback(stmt_start, (size_t)(tail - stmt_start))) {
-                forward->len = forward->txn_start;
-                if (forward->buf) forward->buf[forward->len] = 0;
-                if (forward->len == 0) *changed = 0;
-            }
+            size_t before = forward->len;
+            if (was_auto && !now_auto) { forward->txn_start = before; forward->depth = 0; }
+            if (is_write && sqlbuf_append(forward, stmt_start, stmt_len)) return 1;
+            sqlbuf_track(forward, was_auto, now_auto, 1, kind, name, before, changed);
         }
     }
     if (!interactive && !sqlite3_get_autocommit(db)) return error("uncommitted transaction at end of input");
@@ -455,7 +576,7 @@ int main(int argc, char **argv) {
     }
     int changed = 0;
     char *exec_path = chronolog_db_exec_path(path);
-    SqlBuf forward = { NULL, 0, 0, 0 };
+    SqlBuf forward = { 0 };
     SqlBuf *fwd = exec_path ? &forward : NULL;
     int failed = path && load_image(db, path, readonly, interactive);
     sqlite3_limit(db, SQLITE_LIMIT_ATTACHED, 0);
