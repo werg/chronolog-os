@@ -176,7 +176,7 @@ on open).
 
 ## Chronolog OS outside the Desktop
 
-No pages read `packages/wasm-os-apps`, `packages/wasm-os-tools`, `packages/core`, `packages/specialty`, `lib/` or `dist/` at runtime: they are artifacts or build tools. Sandbox directories, SQLite-CAS readers and format lenses live in Tendriller (`tools/cli/lib/sandbox-directory-build.mjs`, `session/sandbox-build.mjs`, `shared/helpers/format-lens.mjs`); nothing eager turned up there beyond the build-time work. The only "tape" here is emport's input tape.
+No pages read `packages/wasm-os-apps`, `packages/wasm-os-tools`, `packages/core`, `packages/specialty`, `lib/` or `dist/` at runtime: they are artifacts or build tools. Sandbox directories, SQLite-CAS readers and format lenses live in Tendriller (`tools/cli/lib/sandbox-build.mjs`, `session/sandbox-build.mjs`, `shared/helpers/format-lens.mjs`); nothing eager turned up there beyond the build-time work. The only "tape" here is emport's input tape.
 
 | Where | What happens | Who pays, size | Status |
 |---|---|---|---|
