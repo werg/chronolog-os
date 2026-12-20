@@ -123,11 +123,19 @@ export async function runCli(args, { openSession } = {}) {
     if (publishing) {
       const channel = owner?.channels && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
       if (!channel) throw new Error('ENV_CHANNEL_MISSING:' + values.channel)
-      // The claim is visible at once; the command returns when the log settles it.
-      return await publishLockedStarter(channel.app ?? channel, {
+      // The release is usable at once. The command shows it as pending, then how the log settled
+      // the claim: confirmed, or the name taken by an earlier claim from another publisher.
+      const { settlement, status, ...published } = await publishLockedStarter(channel.app ?? channel, {
         lock: await json(values.lock), name: values.name, topic: channel.topic,
-        onPending: release => process.stderr.write(`pending: ${release.name}@${release.version} claimed; waiting for the log to settle it\n`),
       })
+      if (status === 'pending') process.stderr.write(`pending: ${published.name}@${published.version} is published here; the log has yet to settle the claim\n`)
+      const settled = await settlement
+      if (settled.status === 'taken') {
+        throw new Error(`REGISTRY_NAME_TAKEN:${published.name}@${published.version}: taken by ${settled.by ?? 'another publisher'}, ` +
+          'whose claim came first; publish it under another name (--name)')
+      }
+      if (settled.status !== 'confirmed') throw new Error(`REGISTRY_PUBLISH_${settled.status.toUpperCase()}:${settled.code ?? settled.error?.message ?? ''}`)
+      return published
     }
     if (action === 'diff' || action === 'apply') {
       if (!owner?.app) throw new Error('ENV_SESSION_REQUIRED')

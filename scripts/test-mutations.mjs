@@ -275,9 +275,16 @@ const sites = [
     ['const result = await observeOperation(op)', 'const result = await op.finalized()', 'a delivery must not wait for finality'],
     ['if (!row?.receipt) {', 'if (true) {', 'a refused delivery must not fetch again'],
   ]],
-  ['tests/env-publish.test.mjs', 'a publish on owner-anchored settlement returns once final; a timed-out one resumes its own write',
+  ['tests/env-publish.test.mjs', 'a publish returns at once as pending and usable; a re-run continues its own write and the log confirms it',
     'packages/wasm-os/src/registry.mjs', [
-      ['if (release) onPending(', 'if (false) onPending(', 'the claim must show as pending at once'],
+      ["return pendingPublication(app, op, { topic, name, version, pkgRef: resolvedPkgRef, onSettled })",
+        "const pending = await pendingPublication(app, op, { topic, name, version, pkgRef: resolvedPkgRef, onSettled }); await pending.settlement; return pending",
+        'a publish must not wait for finality'],
+    ]],
+  ['tests/env-publish.test.mjs', 'two publishers racing for one name: the earlier claim in the log wins it on every replica, the other learns who took it',
+    'packages/wasm-os/src/registry.mjs', [
+      ["return { status: 'taken', by: winner?.publisher ?? null, release: releaseOf(winner), code }",
+        "return { status: 'taken', by: null, release: releaseOf(winner), code }", 'the losing publisher must learn who took the name'],
     ]],
   ['tests/python-libs.test.mjs', 'putPythonLibrary locks loadable Wasm PIC members and rejects native wheels',
     'packages/wasm-os/src/python-libs.mjs', [
@@ -957,5 +964,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs', 'tests/wizer-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 343,
+  expected: 344,
 })

@@ -74,11 +74,19 @@ if (import.meta.main) {
       throw new Error('CORE_DESTINATION_UNTRUSTED')
     }
     const releases = await assemble(app.cas, values)
-    const { locks, published } = await publishCore(app, { topic, releases, mirror, selected })
+    const { locks, published, status, settlement } = await publishCore(app, { topic, releases, mirror, selected })
     await mkdir(values.out, { recursive: true })
     for (const [preset, lock] of Object.entries(locks)) {
       await writeFile(join(values.out, preset + '.json'), JSON.stringify(lock, null, 2) + '\n')
     }
-    console.log(JSON.stringify({ local: !values.session, logId: app.logId, published, presets: selected }))
+    console.log(JSON.stringify({ local: !values.session, logId: app.logId, published, presets: selected, status }))
+    // The releases are usable already; report how the log settles them before the session closes.
+    const lost = (await settlement).filter(result => result.status !== 'confirmed')
+    for (const { name, version, status: outcome, by, code } of lost) {
+      console.error(outcome === 'taken'
+        ? `${name}@${version}: the name is taken by ${by ?? 'another publisher'}, whose claim came first; publish it under another name`
+        : `${name}@${version}: ${outcome}${code ? ' (' + code + ')' : ''}`)
+    }
+    if (lost.length) process.exitCode = 1
   } finally { await host.close?.() }
 }

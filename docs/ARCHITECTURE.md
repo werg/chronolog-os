@@ -127,27 +127,26 @@ No service orders an OS log. Every replica folds a domain in authored order (`(a
 
 Finality is a separate feature that an app hooks into for the few transactions that need global agreement. The hooks are Chronolog's: `op.finalized()`, `app.whenFinal(domain)`, `session.factStatus(domain, factId)` and `session.queryFinal(...)`, which reads only the final prefix (effect release uses it). No OS operation calls them by default.
 
-The OS uses the hook for one transaction: claiming a registry release. A release claims `name@version` for every replica and for installers outside the log, and another publisher's concurrent claim can come first in authored order. A claim reported as published before it is final could be withdrawn after someone pinned it. So `publishRegistryPackage` shows the claim at once, as pending, and returns only when it is final. The Core locks signed from those releases are exported the same way:
+A registry release does not wait for it either. A release claims `name@version` for every replica and for installers outside the log, and another publisher may claim the same name concurrently. The registry folds every claim in log order, so the earlier claim wins the name on every replica alike, with no coordinator. `publishRegistryPackage` returns as soon as this device folds the claim: the release is `pending` and already resolves and installs here, and on peers once they sync. Its `settlement` (or `onSettled`) reports in the background how the log settled it: `confirmed`, or `taken` with the publisher whose earlier claim won, so the UI can offer a rename. Core locks and build attestations work the same way:
 
 ```js
-// Genuine transaction: a registry name claim others will pin. Not a pattern for ordinary writes.
 const op = await app.submit({ domain: 'registry', operationId, updates: [publish], content: [pkgHash] })
-const local = await op.materialized()            // this device's fold: show the claim now
+const local = await op.materialized()            // this device's fold: usable now
 if (local.outcome !== 'accepted') throw new Error('REGISTRY_PUBLISH_REFUSED:' + local.rejectionCode)
-onPending({ name, version, status: 'pending' })
-const final = await op.finalized({ signal })     // global agreement, bounded by settleTimeoutMs
+const settlement = op.finalized()                // reported later, never awaited before returning
+  .then(done => done.outcome === 'accepted' ? 'confirmed' : 'taken')
 ```
 
 Who signs the anchor statements that make a cut final is the domain's settlement policy. Create a log (or a domain) that hosts an OS with `settlement: osSettlement(host.info())` (`@chronolog/wasm-os` or `/browser`):
 
 | Host | Policy | Meaning |
 | --- | --- | --- |
-| Offers an anchor key (`info.anchorKeyHex`, e.g. a Tendriller page service) | `notaryPolicy(anchorKeyHex)`, window 2 min, statements at most every 10 s | The host's time notary is trusted for finality. It anchors alone, only when the log changed, so a registry claim never waits for the owner to be online |
-| No anchor key (self-hosted, serverless) | `OWNER_SETTLEMENT`: owner and admin devices, majority, window 2 min, every 10 s | No service is trusted. A registry claim stays pending while too few admin devices are online |
+| Offers an anchor key (`info.anchorKeyHex`, e.g. a Tendriller page service) | `notaryPolicy(anchorKeyHex)`, window 2 min, statements at most every 10 s | The host's time notary is trusted for finality. It anchors alone, only when the log changed, so a registry claim settles without the owner online |
+| No anchor key (self-hosted, serverless) | `OWNER_SETTLEMENT`: owner and admin devices, majority, window 2 min, every 10 s | No service is trusted. A registry claim stays pending, and usable, while too few admin devices are online |
 
 The log never depends on the notary: order is authored, every OS operation runs without finality, and a log created with `OWNER_SETTLEMENT` runs with no service at all. The window (`OS_SETTLEMENT_WINDOW_MS`, 2 minutes) is how late a write may reach the signers and still be accepted, generous for flaky networks and short offline spells. It also bounds backdating: a sudo vote (120 s period) can be dated at most one window before it reached the notary. Chronolog's own default is 10 minutes.
 
-The trial registry in `packages/core/release.mjs` and the OS scripts use `osSettlement` with their in-process service. Tests use a 2.5 s window anchored by that service (`tests/helpers.mjs`). `tests/optimistic-os.test.mjs` runs installs, deferred commands, SQL writes and process steps on a log whose only signer never anchors, and the HTTP and driver tests do the same for gateway deliveries and watches; mutations that reintroduce a finality wait fail them. `tests/env-publish.test.mjs` checks the registry claim under both policies.
+The trial registry in `packages/core/release.mjs` and the OS scripts use `osSettlement` with their in-process service. Tests use a 2.5 s window anchored by that service (`tests/helpers.mjs`). `tests/optimistic-os.test.mjs` runs installs, deferred commands, SQL writes and process steps on a log whose only signer never anchors, and the HTTP and driver tests do the same for gateway deliveries and watches; mutations that reintroduce a finality wait fail them. `tests/env-publish.test.mjs` checks that a registry claim returns pending and usable at once, settles under both policies, and that of two racing claims the earlier wins on every replica.
 
 ---
 

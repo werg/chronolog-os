@@ -22,8 +22,10 @@ async function checkpointedRegistry(t) {
   t.after(() => app.close())
   await app.sync()
   await createPackageRegistry(app, { topic: 'packages', domain })
-  await publishRegistryPackage(app, { topic: 'packages', domain, name: 'filter', version: '1.0.0',
+  const published = await publishRegistryPackage(app, { topic: 'packages', domain, name: 'filter', version: '1.0.0',
     wasmBytes: readStarterPackageBytes('filter'), binName: 'filter', description: 'Counts lines, words and bytes' })
+  // The checkpoint covers final state: let the log settle the release first.
+  assert.equal((await published.settlement).status, 'confirmed')
   const [checkpoint] = await app.publishCheckpoint(domain)
   assert.ok(checkpoint, 'the registry domain has a checkpoint')
   const device = await open()

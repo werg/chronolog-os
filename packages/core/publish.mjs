@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { decodePackageNode, parseCasRef } from '@chronolog/peer-session/kernel'
-import { publishRegistryPackage, settleOwnRelease } from '../wasm-os/src/registry.mjs'
+import { ownPublication, publishRegistryPackage } from '../wasm-os/src/registry.mjs'
 import { signCoreLock } from '../wasm-os/src/core.mjs'
 import { releaseRevoked } from '../wasm-os/src/release-trust.mjs'
 import { pythonLibraries } from './python.mjs'
@@ -72,20 +72,22 @@ export async function publishCore(app, { releases, mirror, topic = 'packages', s
     const pkg = raw && decodePackageNode(raw.bytes)
     if (pkg?.runtime !== 'wasi-proc-v3' || pkg.name !== name || pkg.version !== version) throw new Error('CORE_WRONG_PACKAGE:' + name)
     // This replica's view after the sync: a release it already holds (settled, or an earlier
-    // run's own provisional publish) is checked, not published again. A new publish waits for the
-    // log to settle its claim (publishRegistryPackage)
+    // run's own provisional publish) is checked, not published again. A new publish is pending
+    // until the log settles its claim (publishRegistryPackage)
     const entry = await app.query(topic, { query: 'resolve', arguments: { name, version } })
     if (!entry) pending.push({ name, version, pkgRef: ref, description: pkg.tool?.description ?? '' })
     else if (entry.pkgRef !== ref || releaseRevoked(entry) || entry.publisher !== app.publicKeyHex) throw new Error('CORE_VERSION_CONFLICT:' + name)
-    else settling.push(() => settleOwnRelease(app, { topic, name, version, pkgRef: ref }))
+    else settling.push(() => ownPublication(app, { topic, name, version, pkgRef: ref }))
   }
   if (mirror) await mirrorPackages(app.cas, mirror, Object.values(releases).map(p => p.ref))
-  // Submit every release at once and wait for their settlement together (and for this device's
-  // own earlier publishes still settling), not once per package
-  const results = await Promise.allSettled([...settling.map(settle => settle()), ...pending.map(item => publishRegistryPackage(app, { ...item, domain, topic }))])
+  // Submit every release at once. None waits for finality: the locks name releases that resolve
+  // here already, and `settlement` reports, per release, how the log settled its claim.
+  const results = await Promise.allSettled([...settling.map(own => own()), ...pending.map(item => publishRegistryPackage(app, { ...item, domain, topic }))])
   const failed = results.find(r => r.status === 'rejected')
   if (failed) throw failed.reason
   const locks = {}
   for (const [preset, versions] of plans) locks[preset] = await signCoreLock(app, { preset, versions, topic })
-  return { locks, published: pending.map(p => p.name) }
+  const claims = results.map(r => r.value).filter(Boolean)
+  const settlement = Promise.all(claims.map(claim => claim.settlement.then(result => ({ name: claim.name, version: claim.version, ...result }))))
+  return { locks, published: pending.map(p => p.name), status: claims.length ? 'pending' : 'confirmed', settlement }
 }
