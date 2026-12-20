@@ -13,8 +13,9 @@ async function sha256Hex(bytes) {
  * Pre-instrument a `wasm32-wasip1` binary with `wasiProcV3Build` and store its ready-to-run
  * build blobs in `cas`, returning a `{ [buildKey]: 'cas:sha256-...' }` map for `tool.builds`.
  * Pinned builds are lazy refs (never fetched unless executed) and eliminate cold JS lowering &
- * fuel-metering latency in browsers and workers. Returns `null` when no lowering could be built
- * (the run then builds the program itself).
+ * fuel-metering latency in browsers and workers. Throws `WASI_PREBUILD_FAILED:<lowering>:<sha256>`
+ * when a lowering cannot be built; returns `null` only for no bytes, bytes under `minBytes` or no
+ * lowerings.
  */
 export async function prebuildWasiToolBuilds(cas, wasmBytes, {
   maxMemoryBytes = 64 * 1024 * 1024,
@@ -28,15 +29,16 @@ export async function prebuildWasiToolBuilds(cas, wasmBytes, {
     const memoKey = `${sourceHash}:${maxMemoryBytes}:${lowering}`
     let entry = prebuildMemo.get(memoKey)
     if (!entry) {
-      try {
-        const key = wasiProcV3BuildKey(sourceHash, { maxMemoryBytes, lowering })
-        const builtBytes = wasiProcV3Build(wasmBytes, { maxMemoryBytes, lowering })
-        entry = { key, builtBytes }
-        if (prebuildMemo.size >= 128) prebuildMemo.delete(prebuildMemo.keys().next().value)
-        prebuildMemo.set(memoKey, entry)
-      } catch {
-        continue
+      let builtBytes
+      // A build the run would make the same way: a failure here is the program failing to run, so
+      // it surfaces now instead of leaving the package's pins to depend on where it was built.
+      try { builtBytes = wasiProcV3Build(wasmBytes, { maxMemoryBytes, lowering }) }
+      catch (cause) {
+        throw new Error(`WASI_PREBUILD_FAILED:${lowering}:${sourceHash}: ${cause?.message ?? cause}`, { cause })
       }
+      entry = { key: wasiProcV3BuildKey(sourceHash, { maxMemoryBytes, lowering }), builtBytes }
+      if (prebuildMemo.size >= 128) prebuildMemo.delete(prebuildMemo.keys().next().value)
+      prebuildMemo.set(memoKey, entry)
     }
     const { hash } = await putBlobDag(cas, entry.builtBytes, 'public')
     out[entry.key] = casRef(hash)
