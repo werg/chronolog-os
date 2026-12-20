@@ -721,7 +721,7 @@ const sites = [
       'Expected values to be strictly deep-equal'],
   ]],
   ['tests/os-upgrade.test.mjs', 'template reuse requires the original protected boot and launch profile', procTopic, [
-    ['!parent || templateDigest(parent) !== entry.digest', '!parent', 'dirty template must cold boot'],
+    ['return liveProc(proc) && templateDigest(proc) === entry.digest', 'return liveProc(proc)', 'dirty template must cold boot'],
     ['drive: drive ?? null, limits:', 'drive: null, limits:', 'changed drive must cold boot'],
     ["prollyGet(drive.treeRoot, '/shared/.venv') !== null", 'false', 'custom user sites must never seed a template'],
   ]],
@@ -730,6 +730,12 @@ const sites = [
       'the process tree keeps the old job build'],
     ['  if (bound.config?.image !== image) {', '  if (true) {',
       'an OS already on the image is not bound again'],
+  ]],
+  ['tests/os-upgrade.test.mjs', 'a tree keeps seeding warm templates: an ended one leaves the list and the least recently used is forgotten', procTopic, [
+    ['  const kept = [...entries.slice(Math.max(0, entries.length - (MAX_TEMPLATES - 1))), { pid, profile, digest }]',
+      '  if (entries.length >= MAX_TEMPLATES) return result\n  const kept = [...entries, { pid, profile, digest }]', 'drive 8 still seeds a template'],
+    ['  const entries = (state?.jobTemplates ?? []).filter(entry => usableTemplate(state, entry))', '  const entries = state?.jobTemplates ?? []',
+      'an ended template frees its place'],
   ]],
   ['tests/os-upgrade.test.mjs', 'upgradeOs grants new job descriptors on prefix-bound proc-tree family bindings', 'packages/wasm-os/src/os.mjs', [
     ['const procTarget = procs === PROCESS_TREE_PREFIX ? procs.slice(0, -1) : procs', 'const procTarget = procs === PROCESS_TREE_PREFIX ? null : procs',
@@ -927,5 +933,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 332,
+  expected: 334,
 })
