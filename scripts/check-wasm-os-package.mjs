@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { validateWasiAbi } from './validate-wasi-abi.mjs'
+import { isImageFile } from './fetch-os-image.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const tools = ['chronolog-tools', 'fd', 'jq', 'js', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
@@ -81,6 +82,25 @@ export function checkClangImage(dir = imageRoot) {
   assert.deepEqual(present, Object.keys(index.files).sort(), 'the toolchain in artifacts/ is not the one clang.json lists: fetch it again')
   for (const [path, digest] of Object.entries(index.files)) {
     assert.equal(createHash('sha256').update(readFileSync(join(out, path))).digest('hex'), digest, `toolchain file drift: ${path}`)
+  }
+}
+
+/**
+ * The package ships the image's fetched files whole: with image-files.json (committed), every file
+ * it lists must be below the image with its sha256 (scripts/fetch-os-image.mjs puts them there; they
+ * are not committed), and no other file may sit where they go, so the package is the indexed image.
+ */
+export function checkFetchedImage(dir = imageRoot) {
+  const indexPath = join(dir, 'image-files.json')
+  if (!existsSync(indexPath)) return
+  const index = JSON.parse(readFileSync(indexPath, 'utf8'))
+  const present = ['artifacts', 'jobs'].flatMap(top => existsSync(join(dir, top))
+    ? readdirSync(join(dir, top), { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
+      .map(entry => join(entry.parentPath, entry.name).slice(dir.length + 1))
+    : []).filter(isImageFile).sort()
+  assert.deepEqual(present, Object.keys(index.files).sort(), 'the image files are not the ones image-files.json lists: run scripts/fetch-os-image.mjs before packing')
+  for (const [path, digest] of Object.entries(index.files)) {
+    assert.equal(createHash('sha256').update(readFileSync(join(dir, path))).digest('hex'), digest, `image file drift: ${path}`)
   }
 }
 
@@ -229,6 +249,7 @@ function checkPackages(destination) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   checkArtifactSources()
+  checkFetchedImage()
   checkClangImage()
   checkPythonImage()
   const release = process.argv.indexOf('--release-dir')

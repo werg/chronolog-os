@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fetchOsImage, IMAGE_DIR, readImageIndex } from './fetch-os-image.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const [checkout, revision = 'HEAD'] = process.argv.slice(2)
@@ -21,6 +22,12 @@ const node = (...args) => execFileSync(process.execPath, args, {
 try {
   const paths = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' })
   for (const path of paths.split('\0').filter(Boolean)) cpSync(join(root, path), join(work, path))
+  // The image's files are fetched, not tracked (scripts/fetch-os-image.mjs): copy them as indexed.
+  await fetchOsImage()
+  const image = readImageIndex()
+  for (const path of Object.keys(image?.files ?? {})) {
+    cpSync(join(IMAGE_DIR, path), join(work, 'packages/nix-autoport', path))
+  }
   // The conflict marker check uses the Git index. Index just the copied inputs,
   // before the comparison build creates any dependencies or generated files.
   execFileSync('git', ['init', '-q'], { cwd: work })

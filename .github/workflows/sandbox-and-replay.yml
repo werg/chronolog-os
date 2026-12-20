@@ -19,6 +19,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
       - run: npm run chronolog:check
       # The image's C/C++ toolchain is not committed: fetch the archive clang.json names, checked by
       # its sha256 and file by file (fails until CLANG_IMAGE_ARCHIVE is pinned). With no clang.json
@@ -51,6 +52,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
       - run: npm run chronolog:check
       - name: Build the native and WASI interpreters and the Wasm reactor
         working-directory: packages/riscv-core
@@ -96,6 +98,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
       - uses: actions/download-artifact@v4
         with:
           name: rv64-engines
@@ -141,6 +144,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
       - run: node scripts/fetch-clang-image.mjs
       - name: Build the Wasm reactor and the Cranelift native addon
         run: |
@@ -172,6 +176,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
       - run: rustup target add wasm32-unknown-unknown
       - run: npm run build:riscv-jet
       - run: npm run build --prefix packages/wasi-jet
