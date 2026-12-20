@@ -39,9 +39,15 @@
 //!   (`query { query: 'result', operationId }`: the fact's `commandId`).
 //!   Inside, the command reads the log as its fact sees it (`chronolog query`, `chronolog sql`:
 //!   see `log-port.mjs`); what it read is part of its claim. It writes the drive, and the SQL
-//!   topics it declares (`writes: ['db', 'db/<name>']`): their writes are staged here (`staged`) and
-//!   the fact's `applyFrom` part on each applies them, so the command and all its writes are one
-//!   atomic fact. A write to a topic it did not declare rejects it (`vm:undeclared_write`).
+//!   topics it may (`writes: ['db', 'db/<name>']`): their writes are staged here (`staged`) and the
+//!   run returns the topics it wrote as derived applies (the drive when it wrote files, each
+//!   staged topic), which the fold applies right after it, so the command and all its writes are
+//!   one atomic write with one signed part (a part the caller signs, `<t> applyFrom vm/<name>`,
+//!   takes its topic's place; `applyDrive: false` leaves the drive). A write to a topic it may not
+//!   write rejects it (`vm:undeclared_write`). `results` is a slot (`config.slots`): a run that
+//!   makes no user, keeps no session and stages nothing only appends its result, so runs on one
+//!   machine do not conflict; `driveOutput` and `staged` are written only by a command that
+//!   stages something, and their `opId` names its write.
 //! - `boot { bundle, ramSize?, profile?, maxCycles? }`: make the image by booting Linux in a derivation
 //!   (`bundle`: a `cas:sha256-` page file of firmware, kernel, initrd and arguments; see the machine
 //!   host's `bootImage`). The image is replaced and every session ends. An administrator's
@@ -162,21 +168,48 @@ function run(state, input, tx, ctx) {
   if (undeclared !== undefined) return { ok: false, code: 'vm:undeclared_write', detail: undeclared }
   const sessions = session === null ? state.sessions : { ...state.sessions, [session]: { machine: out.machine, step: (current?.step ?? 0) + 1, owner: current?.owner ?? principal } }
   const ran = { ...(command.argv !== undefined ? { argv: command.argv } : { cmd: command.cmd }), ...(command.cwd !== undefined ? { cwd: command.cwd } : {}) }
+  const driveCommands = Array.isArray(out.commands) ? out.commands : []
+  const stagedTopics = Object.keys(staged).filter(t => Array.isArray(staged[t]) && staged[t].length > 0).sort()
+  // Written only when it stages something, or a part the caller signs (`<t> applyFrom vm/<name>`)
+  // reads it: `opId` tells this fact's from an earlier one's
+  const signed = signedApplies(tx)
+  const stagesDrive = driveCommands.length > 0 || signed.has(state.drive)
+  const stagesTopics = Object.keys(staged).length > 0 || [...signed].some(t => t !== state.drive)
+  const changes = sessions !== state.sessions || (shared === null && (accounts !== state.accounts || nextUid !== state.nextUid)) ||
+    stagesDrive || stagesTopics
   return {
     ok: true,
-    state: {
+    ...(changes ? { state: {
       ...state,
       ...(shared === null ? { accounts, nextUid } : {}),
       sessions,
-      commands: state.commands + 1,
-      results: [...state.results, {
-        operationId: tx.operationId, session, principal, user: account.user, command: ran, timeMs: tx.authorTimestampMs,
-        result: out.result, cycles: out.cycles,
-      }].slice(-RESULTS_KEPT),
-      driveOutput: { opId: tx.opId, commands: out.commands },
-      staged: { opId: tx.opId, topics: staged },
-    },
+      ...(stagesDrive ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
+      ...(stagesTopics ? { staged: { opId: tx.opId, topics: staged } } : {}),
+    } } : { keep: true }),
+    append: { results: [{
+      operationId: tx.operationId, opId: tx.opId, session, principal, user: account.user, command: ran, timeMs: tx.authorTimestampMs,
+      result: out.result, cycles: out.cycles,
+    }] },
+    ...appliesOf(tx, [...(input.applyDrive !== false && driveCommands.length > 0 ? [state.drive] : []), ...stagedTopics]),
   }
+}
+
+/** The topics the fact applies from this one in a signed part after it. */
+function signedApplies(tx) {
+  const self = tx.updates?.[tx.updateIndex]?.topic
+  return new Set((tx.updates ?? []).slice(tx.updateIndex + 1)
+    .filter(u => u?.input?.command === 'applyFrom' && u.input.arguments?.topic === self).map(u => u.topic))
+}
+
+/**
+ * Derived applies (Chronolog docs/PARALLEL_FOLDS.md): the topics the fold runs `applyFrom` this
+ * topic on right after the part, less those the fact applies from it in a signed part after it.
+ */
+function appliesOf(tx, topics) {
+  const self = tx.updates?.[tx.updateIndex]?.topic
+  const signed = signedApplies(tx)
+  const applies = topics.filter(t => t !== self && !signed.has(t))
+  return applies.length > 0 ? { applies } : {}
 }
 
 const CAS_REF_RE = /^cas:sha256-[0-9a-f]{64}$/
@@ -197,20 +230,19 @@ function boot(state, input, tx, ctx) {
     context: { drive: ctx.topic(state.drive), users: [] },
   })
   if (out.rejected !== undefined) return { ok: false, code: `vm:${out.rejected}`, detail: String(out.console ?? '').slice(-400) }
+  const driveCommands = Array.isArray(out.commands) ? out.commands : []
   return {
     ok: true,
     state: {
       ...state,
       image: out.machine,
       sessions: {},
-      commands: state.commands + 1,
-      results: [...state.results, {
-        operationId: tx.operationId, session: null, principal: signerPrincipal(tx), user: 'root', command: { boot: input.bundle }, timeMs: tx.authorTimestampMs,
-        result: out.result, cycles: out.cycles,
-      }].slice(-RESULTS_KEPT),
-      driveOutput: { opId: tx.opId, commands: out.commands },
-      staged: null,
+      ...(driveCommands.length > 0 ? { driveOutput: { opId: tx.opId, commands: driveCommands } } : {}),
     },
+    append: { results: [{
+      operationId: tx.operationId, opId: tx.opId, session: null, principal: signerPrincipal(tx), user: 'root', command: { boot: input.bundle }, timeMs: tx.authorTimestampMs,
+      result: out.result, cycles: out.cycles,
+    }] },
   }
 }
 

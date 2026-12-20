@@ -105,7 +105,7 @@ test('exec refuses a program with no job build, a fact that does not apply the s
     input: { command: { argv: ['nano'] }, pid: 'alone', tty: TTY } }] })).materialized()
   assert.equal(alone.rejectionCode, 'os:exec_unapplied', 'an exec whose spawn is not applied in its fact is refused')
   await g.app.sync()
-  assert.equal((await g.app.query('os/dev', null)).commands, before.commands, 'a refused exec records nothing')
+  assert.deepEqual((await g.app.query('os/dev', null)).results, before.results, 'a refused exec records nothing')
   assert.equal(await g.proc('ls-1'), null)
   assert.equal(await g.proc('alone'), null)
   // A job given writes may stage them (`chronolog.execute`), and its files still apply.
@@ -114,10 +114,11 @@ test('exec refuses a program with no job build, a fact that does not apply the s
   assert.equal((await g.exec(['nano'], 'plain')).capabilities?.topicWrites, undefined, 'a job without writes keeps the tree ceiling')
   // A retried exec with the same operation ID is the same operation: one process, one record.
   const once = await g.exec(['nano'], 'retry', { operationId: 'exec.retry' })
-  const records = (await g.app.query('os/dev', null)).commands
+  const records = (await g.app.query('os/dev', null)).results.filter(r => r.operationId === 'exec.retry').length
+  assert.equal(records, 1)
   const again = await g.exec(['nano'], 'retry', { operationId: 'exec.retry' })
   assert.equal(again.stateRoot, once.stateRoot)
-  assert.equal((await g.app.query('os/dev', null)).commands, records, 'a retried exec runs once')
+  assert.equal((await g.app.query('os/dev', null)).results.filter(r => r.operationId === 'exec.retry').length, records, 'a retried exec runs once')
   // The spawn of an exec is applied only from an OS topic's staged writes.
   const direct = await (await g.app.submit({ domain: 'os', updates: [{ topic: 'procs', command: 'applyFrom',
     input: { command: 'applyFrom', arguments: { topic: 'vfs' } } }] })).materialized()

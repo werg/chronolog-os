@@ -17,10 +17,11 @@ import {
   WASI_PROC_V3_DESCRIPTOR_FORMAT,
   WASI_PROC_V3_PROFILE,
 } from '@chronolog/peer-session/kernel'
-import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig } from './accounts.mjs'
+import { FIRST_UID, normalizeAnonymousNamesConfig, normalizeOwnersConfig, RESULTS_KEPT } from './accounts.mjs'
 import { putWasiToolPackage } from './wasi-package.mjs'
+import READ_ONLY_COMMANDS from './read-only-commands.mjs'
 
-export { submitAuthorTime, base64ToBytes }
+export { submitAuthorTime, base64ToBytes, READ_ONLY_COMMANDS }
 export { openSandbox, normalizeDrivePath, toGuestPath } from './sandbox.mjs'
 export {
   classifyEffectCommand,
@@ -140,7 +141,6 @@ export function osTopicState({ drive = 'vfs', packages = {} } = {}) {
     accounts: {},
     nextUid: FIRST_UID,
     packages,
-    commands: 0,
     results: [],
     driveOutput: null,
     staged: null,
@@ -162,6 +162,8 @@ export function osTopicConfig(descriptor, {
   const anonMode = normalizeAnonymousNamesConfig(anonymousNames, 'OS_ANONYMOUS_NAMES_INVALID')
   return {
     derive: { descriptors: [descriptor] },
+    // Runs append their results to a slot the fold keeps (os-topic.mjs)
+    slots: { results: RESULTS_KEPT },
     ...(maxFuel !== DEFAULT_MAX_FUEL ? { maxFuel } : {}),
     ...(normalizedOwners !== null ? { owners: normalizedOwners } : {}),
     ...(claimedAccounts ? { accounts: 'claimed' } : {}),
@@ -554,33 +556,19 @@ const markCommittedAccount = (app, topic) => {
 }
 const hasCommittedAccount = (app, topic) => COMMITTED_ACCOUNTS.get(app)?.has(topic) === true
 
-// Programs that only read: a command made of these alone, with no output redirection, is run as
-// a simulation first (never logged). The class decides only where a run starts: one of these that
-// does write is submitted then, and its submit reuses the simulation's run.
-const READ_ONLY_BINS = new Set([
-  'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'stat', 'file', 'du', 'df', 'tree', 'pwd', 'whoami', 'id',
-  'uname', 'date', 'echo', 'printf', 'true', 'false', 'test', '[', 'diff', 'cmp', 'comm', 'cut', 'tr', 'jq',
-  'sha256sum', 'sha1sum', 'md5sum', 'base64', 'realpath', 'readlink', 'basename', 'dirname', 'printenv', 'which',
-  'type', 'nl', 'od', 'hexdump', 'xxd', 'zcat', 'zstdcat', 'column', 'fold', 'expand', 'rev', 'seq', 'less', 'more',
-])
-const READ_ONLY_SUBCMDS = {
-  git: new Set(['status', 'log', 'diff', 'show', 'blame', 'ls-files', 'rev-parse', 'describe', 'shortlog', 'grep']),
-}
-
 /**
- * Whether a shell command only reads, by its programs (`READ_ONLY_BINS`, `git status|log|...`) and
- * the absence of output redirection, `find -delete|-exec`, `sed`/`awk` (which can write) and
- * command substitution. Conservative: anything it does not know is not read-only. It never decides
- * what a run may write or what its write declares; `runOnOs` only runs a read-only command as a
- * simulation first.
+ * Whether a shell command only reads, by its programs (`read-only-commands.mjs`: plain data
+ * clients can read too) and the absence of output redirection, `find -delete|-exec` and command
+ * substitution. Conservative: anything it does not know is not read-only. It never decides what a
+ * run may write; `runOnOs` only runs a read-only command as a simulation first.
  */
-export function likelyReadOnlyShellCommand(cmd = null, argv = null) {
+export function likelyReadOnlyShellCommand(cmd = null, argv = null, commands = READ_ONLY_COMMANDS) {
   const readOnly = tokens => {
     const bin = String(tokens[0] ?? '').split('/').at(-1)
-    if (READ_ONLY_BINS.has(bin)) return true
-    if (bin === 'find') return !tokens.some(t => /^-(?:delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/u.test(t))
-    const sub = READ_ONLY_SUBCMDS[bin]
-    return sub !== undefined && tokens.length > 1 && sub.has(String(tokens[1]))
+    if (commands.programs.includes(bin)) return true
+    if (bin === 'find') return !tokens.some(t => commands.findWrites.includes(t))
+    const sub = Object.hasOwn(commands.subcommands, bin) ? commands.subcommands[bin] : undefined
+    return sub !== undefined && tokens.length > 1 && sub.includes(String(tokens[1]))
   }
   if (Array.isArray(argv) && argv.length > 0) return readOnly(argv.map(String))
   const text = String(cmd ?? '').trim()
@@ -600,18 +588,30 @@ export function likelyReadOnlyShellCommand(cmd = null, argv = null) {
   return true
 }
 
+const STANDARD_WRITES = new RegExp(READ_ONLY_COMMANDS.standardWrites, 'u')
+
 /**
- * What a run may write (`run.writes`): the caller's list, else the topics of the OS's domain it
- * may stage writes to (its policy's `writes` when it has one, else the standard `db`, `sql`,
- * `source`, `wm`, `mail` and `sudo` topics). A capability, never a guess from the command text:
- * the write signs the run alone, and the OS applies only the topics the run did write.
+ * What a run on `topic` may write (`run.writes`): the caller's list, else the topics of the OS's
+ * domain it may stage writes to (its policy's `writes` when it has one, else the standard `db`,
+ * `sql`, `source`, `wm`, `mail` and `sudo` topics). A capability, never a guess from the command
+ * text: the write signs the run alone, and the OS applies only the topics the run did write.
+ *
+ * It is the upper bound of what the write touches besides the drive, so it is also what this
+ * device checks before submitting: a member is never offered a topic it may not write (the fold
+ * would refuse the run's apply to it, `UNAUTHORIZED_WRITE`). A guest's standing depends on the
+ * credential its write carries, so the fold alone decides it.
  */
-async function writeCapability(app, topic, domain, writes) {
-  if (writes !== null) return [...new Set(writes.map(String))].sort()
+export async function osWriteCapability(app, topic, domain = 'os', writes = null) {
+  const authority = app.session?.authority
+  const me = app.publicKeyHex ?? app.session?.identity?.publicKeyHex
+  const joined = typeof app.isReader === 'function' && app.isReader()
+  const mayWrite = t => !joined || typeof authority?.can !== 'function' || typeof me !== 'string' ||
+    authority.can(me, 'write', t, Number.MAX_SAFE_INTEGER)
+  if (writes !== null) return [...new Set(writes.map(String))].filter(mayWrite).sort()
   const topics = app.genesis?.domains?.find?.(d => d.domain === domain)?.topics ?? []
   const environment = await app.query(topic, { query: 'environment' }).catch(() => null)
   const policy = Array.isArray(environment?.policy?.writes) ? new Set(environment.policy.writes) : null
-  return topics.filter(t => policy !== null ? policy.has(t) : /^(?:db|sql|source|wm|mail|sudo)(?:\/[A-Za-z0-9_.-]+)?$/u.test(t)).sort()
+  return topics.filter(t => (policy !== null ? policy.has(t) : STANDARD_WRITES.test(t)) && mayWrite(t)).sort()
 }
 
 /** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists in `drive`. */
@@ -637,8 +637,11 @@ export async function claimOsAccount(app, { name, accountName, operationId, doma
  */
 export function isOsRunModifying(simState, beforeState = null) {
   if (!simState || typeof simState !== 'object') return false
-  if (Array.isArray(simState.driveOutput?.commands) && simState.driveOutput.commands.length > 0) return true
-  if (simState.staged?.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
+  // What the run staged names its write (`opId`): an earlier command's stays in the state
+  const opId = simState.results?.at?.(-1)?.opId
+  const own = staged => staged?.opId === opId
+  if (own(simState.driveOutput) && Array.isArray(simState.driveOutput.commands) && simState.driveOutput.commands.length > 0) return true
+  if (own(simState.staged) && simState.staged.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
   // A root run always commits: it consumes its sudo approval even when it changes nothing else.
   if (typeof simState.results?.at?.(-1)?.sudo === 'string') return true
   const beforeAccounts = typeof beforeState?.count === 'number'
@@ -723,7 +726,7 @@ async function runCommand(app, {
     ...(env !== null ? { env } : {}),
     ...(accountName !== null ? { name: accountName } : {}),
   }
-  const capability = await writeCapability(app, topic, domain, writes)
+  const capability = await osWriteCapability(app, topic, domain, writes)
   const runInput = {
     command,
     ...(capability.length > 0 ? { writes: capability } : {}),

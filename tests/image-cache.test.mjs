@@ -188,7 +188,7 @@ test('runOnOs submits a writing command at once and its write signs the run alon
   assert.equal((await app.query('os/dev', { query: 'result', operationId: 'os.first' }))?.operationId, 'os.first')
 
   const read = await runOnOs(app, { name: 'dev', cmd: 'cat /mnt/first.txt' })
-  assert.equal(read.ephemeral, true)
+  assert.equal(read.ephemeral, true, 'a run that wrote nothing is never logged, whatever an earlier one staged')
   assert.equal(read.modified, false)
   assert.equal(read.result?.stdout, 'first-ok\n')
   // Never logged: no result under its id
@@ -198,4 +198,17 @@ test('runOnOs submits a writing command at once and its write signs the run alon
   const logged = await runOnOs(app, { name: 'dev', cmd: 'cat /mnt/first.txt', ephemeral: 'never' })
   assert.equal(logged.ephemeral, false)
   assert.equal(logged.result?.stdout, 'first-ok\n')
+
+  // `applyDrive: false` leaves the drive as it was; the result still names what the run wrote
+  const kept = await (await app.submit({ domain: 'os', operationId: 'os.kept', updates: [{ topic: 'os/dev', command: 'run',
+    input: { command: { cmd: 'echo kept > /mnt/kept.txt' }, applyDrive: false } }] })).materialized()
+  assert.equal(kept.outcome, 'accepted', kept.rejectionCode)
+  const keptResult = await app.query('os/dev', { query: 'result', operationId: 'os.kept' })
+  assert.equal(keptResult?.result?.exitCode, 0)
+  assert.ok(keptResult.wrote.some(p => p.endsWith('kept.txt')), 'the run wrote the file')
+  assert.equal((await app.query('vfs', { query: 'readRange', arguments: { path: '/kept.txt', encoding: 'utf8' } }).catch(() => null))?.text, undefined,
+    'applyDrive: false leaves the drive')
+  // The nearest applied case: the same command without it writes the file
+  await runOnOs(app, { name: 'dev', cmd: 'echo kept > /mnt/kept.txt' })
+  assert.equal((await app.query('vfs', { query: 'readRange', arguments: { path: '/kept.txt', encoding: 'utf8' } }))?.text, 'kept\n')
 })
