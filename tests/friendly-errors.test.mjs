@@ -87,6 +87,22 @@ test('codes a visitor meets have an entry of their own', () => {
   assert.deepEqual(family, [])
 })
 
+test('a fold waiting for an older private key reads as a friendly wait; another interruption does not', () => {
+  const wait = /^Waiting for access to older content from another member/u
+  // The structured interruption (`interruptedFolds`), and its message as an error carries it
+  const folded = explainFailure({ domain: 'notes', reason: 'key-missing', missing: [], key: { group: 'g', epoch: 2 },
+    message: 'FOLD_INTERRUPTED: waiting for the key of group g epoch 2 (PRIVATE_CONTENT_GET:CONTENT_KEY_MISSING)' })
+  assert.equal(folded.kind, 'pending')
+  assert.match(folded.title, wait)
+  assert.equal(folded.code, 'CONTENT_KEY_MISSING')
+  assert.equal(explainFailure(new Error('FOLD_INTERRUPTED: host fault: PRIVATE_CONTENT_SEAL:CONTENT_KEY_MISSING (before fact ab)')).kind, 'pending')
+  assert.equal(explainFailure({ reason: 'key-missing', missing: [] }).kind, 'pending')
+  // Nearest other: a host fault is still an interruption, not a wait for a member
+  const fault = explainFailure({ reason: 'host-fault', missing: [], message: 'FOLD_INTERRUPTED: host fault: PRIVATE_CONTENT_GET:CONTENT_CLOSED' })
+  assert.equal(fault.code, 'FOLD_INTERRUPTED')
+  assert.equal(fault.kind, 'unavailable')
+})
+
 test('a concurrent edit and a malformed check give different guidance', () => {
   assert.equal(explainFailure('OS_EXEC_REFUSED:proc:state_moved').kind, 'conflict')
   assert.equal(explainFailure('proc:wrong_tree').kind, 'conflict')
