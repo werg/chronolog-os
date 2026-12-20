@@ -108,11 +108,15 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
   // The default path: ephemeral 'auto' simulates, finds a drive write, and queues a deferred intent
   // at the simulation's author time, whose fold reuses the simulated run (submitAuthorTime)
   await app.sync()
-  const upload = host.putContent.bind(host)
+  // Hold every upload path: small declared content rides inline on submitEntries and skips
+  // putContent, so gating putContent alone no longer delays the claim's upload.
   const release = Promise.withResolvers()
-  host.putContent = async (...args) => {
-    await release.promise
-    return upload(...args)
+  const uploads = ['putContent', 'submitEntries'].map(method => [method, host[method]])
+  for (const [method, upload] of uploads) {
+    host[method] = async (...args) => {
+      await release.promise
+      return upload.apply(host, args)
+    }
   }
   const run = runOnOs(app, { name: 'dev', operationId: 'default-write', cmd: 'echo default > /mnt/default' })
   let result
@@ -120,7 +124,7 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
     result = await promptly(run, 'the deferred command reports its result before uploading its execution claim', 15_000)
   } finally {
     release.resolve()
-    host.putContent = upload
+    for (const [method, upload] of uploads) host[method] = upload
   }
   assert.equal(result.modified, true)
   assert.equal(result.result?.exitCode, 0, result.result?.stderr ?? result.code)
