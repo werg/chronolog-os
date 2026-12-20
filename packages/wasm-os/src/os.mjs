@@ -21,7 +21,7 @@ import { commandLimits, imagePackages, PYTHON_IMAGE_FORMAT, pythonImagePackages,
 import { clangImagePackages } from './clang-image.mjs'
 import { PROCESS_TREE_PREFIX, processTreeTopic, imageJobs, putJobProgram, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from './jobs.mjs'
 import { STARTER_PACKAGES } from './starter-packages.mjs'
-import { prebuildWasiToolBuilds, putWasiToolPackage } from './wasi-package.mjs'
+import { putWasiToolPackage } from './wasi-package.mjs'
 export { prebuildWasiToolBuilds, putWasiToolPackage } from './wasi-package.mjs'
 import {
   base64ToBytes,
@@ -214,29 +214,23 @@ function extractZipEntries(zipBytes) {
   return files
 }
 
-const PREBUILD_MIN_BYTES = 512 * 1024
-
 /**
  * Package the directly-compiled core coding WASI tools (`@chronolog/wasm-os-tools`: js, node, oxc,
  * fd, rg, tree-sitter, wasm-tools, wcc, zk, chronolog-tools) directly into the default OS image.
- * Heavy binaries (>= 512 KiB) automatically pin pre-instrumented `tool.builds` when supported by
- * the active Chronolog kernel, eliminating cold JS lowering/metering overhead on first execution.
+ * The image pins no builds of them: a tool's first run builds it once, and the session keeps that
+ * build (warm across reopen) and claims it for other devices (Chronolog `programBuilds`), so an
+ * image preparation neither lowers nor stores every tool up front.
  */
-async function defaultCodingPackages(cas, { exceptions = null, prebuild = true } = {}) {
+async function defaultCodingPackages(cas) {
   const out = {}
   const blobs = new Map()
   const libs = new Map()
-  const lowerings = exceptions === 'wasm-eh-v1' ? ['none', 'static'] : ['none']
   for (const name of DEFAULT_CODING_STARTERS) {
     const spec = STARTER_PACKAGES[name]
     if (!spec?.wasmPath || !existsSync(spec.wasmPath)) continue
     if (!blobs.has(spec.wasmPath)) {
       const bytes = new Uint8Array(readFileSync(spec.wasmPath))
-      const limits = commandLimits(bytes)
-      const builds = prebuild && bytes.byteLength >= PREBUILD_MIN_BYTES
-        ? await prebuildWasiToolBuilds(cas, bytes, { maxMemoryBytes: limits.maxMemoryBytes, lowerings })
-        : null
-      blobs.set(spec.wasmPath, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), limits, builds })
+      blobs.set(spec.wasmPath, { ref: casRef((await putBlobDag(cas, bytes, 'public')).hash), limits: commandLimits(bytes) })
     }
     let libRoot = null
     if (spec.libZipPath && existsSync(spec.libZipPath)) {
@@ -246,17 +240,17 @@ async function defaultCodingPackages(cas, { exceptions = null, prebuild = true }
       }
       libRoot = libs.get(spec.libZipPath)
     }
-    const { ref, limits, builds } = blobs.get(spec.wasmPath)
+    const { ref, limits } = blobs.get(spec.wasmPath)
     out[name] = (await putWasiToolPackage(cas, {
       name, version: spec.version ?? '0.1.0', wasmRef: ref, binName: name, libRoot,
-      description: spec.description, limits, builds,
+      description: spec.description, limits,
     })).ref
   }
   return out
 }
 
-export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR, includeCodingTools = dir === PREINSTALLED_DIR, prebuild = true } = {}) {
-  return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'eh' : 'base'}:${includeCodingTools ? 'coding' : 'plain'}:${prebuild ? 'pre' : 'raw'}:${dir}`, async () => {
+export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR, includeCodingTools = dir === PREINSTALLED_DIR } = {}) {
+  return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'eh' : 'base'}:${includeCodingTools ? 'coding' : 'plain'}:${dir}`, async () => {
     const indexPath = resolve(dir, 'preinstalled.json')
     if (!existsSync(indexPath)) throw new Error('PREINSTALLED_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or createOs({ image })')
     const readFile = async path => new Uint8Array(readFileSync(resolve(dir, 'artifacts', path)))
@@ -273,8 +267,8 @@ export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR, 
         })()
       : Promise.resolve({})
     const [codingPkgs, clangPkgs, pythonPkgs, commands] = await Promise.all([
-      includeCodingTools ? defaultCodingPackages(cas, { exceptions, prebuild }) : Promise.resolve({}),
-      clang ? clangImagePackages(cas, { index: clang, readFile, prebuild }) : Promise.resolve({}),
+      includeCodingTools ? defaultCodingPackages(cas) : Promise.resolve({}),
+      clang ? clangImagePackages(cas, { index: clang, readFile }) : Promise.resolve({}),
       pythonPromise,
       imagePackages(cas, { index: JSON.parse(readFileSync(indexPath, 'utf8')), exceptions, readFile }),
     ])
