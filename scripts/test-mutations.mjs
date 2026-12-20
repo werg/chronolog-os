@@ -920,5 +920,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 329,
+  expected: 330,
 })
