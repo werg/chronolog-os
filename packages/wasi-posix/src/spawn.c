@@ -151,6 +151,8 @@ static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_fil
   char path[PATH_MAX];
   int rc = __chronolog_command_path(command, path, sizeof path);
   if (rc) return rc;
+  /* Every child stays waitable: refuse one the child table cannot hold, before it runs. */
+  if (!__chronolog_child_room()) return EAGAIN;
   if (attr) {
     int flags = attr->__flags;
     sigset_t empty;
@@ -180,6 +182,14 @@ static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_fil
   int capacity = (fa ? fa->__count * 2 : 0) + 1024 + 2;
   if (!(actions = malloc((size_t)capacity * sizeof *actions))) { rc = ENOMEM; goto done; }
   strcpy(dir, cwd);
+  /* A file opened for the child waits in a slot above every descriptor an action names, so no
+   * earlier action can replace it before it is moved into place. */
+  int above = 3;
+  for (int i = 0; fa && i < fa->__count; i++) {
+    const struct __chronolog_spawn_action *a = &fa->__actions[i];
+    if (a->kind != FA_CHDIR && a->fd >= above) above = a->fd + 1;
+    if (a->kind == FA_DUP2 && a->newfd >= above) above = a->newfd + 1;
+  }
   for (int i = 0; fa && i < fa->__count; i++) {
     const struct __chronolog_spawn_action *a = &fa->__actions[i];
     if (a->kind == FA_CLOSE) {
@@ -199,20 +209,23 @@ static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_fil
       char full[PATH_MAX];
       if (open_count == 64) { rc = EMFILE; goto done; }
       if ((rc = resolve(dir, a->path, full, sizeof full))) goto done;
-      int fd = open(full, a->oflag, a->mode);
-      if (fd < 0) { rc = errno; goto done; }
+      int first = open(full, a->oflag, a->mode);
+      if (first < 0) { rc = errno; goto done; }
+      int fd = fcntl(first, F_DUPFD, above);
+      int saved = errno;
+      close(first);
+      if (fd < 0) { rc = saved; goto done; }
       opened[open_count++] = fd;
-      if (fd != a->fd) {
-        actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_DUP2, fd, a->fd};
-        actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CLOSE, fd, 0};
-        child_set(state, fd, 0);
-      }
+      actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_DUP2, fd, a->fd};
+      actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_CLOSE, fd, 0};
+      child_set(state, fd, 0);
       child_set(state, a->fd, 1);
     }
   }
   /* Close-on-exec descriptors do not reach the child, unless an action already closed them.
-   * Preopened directories always do. */
-  for (int fd = 3; fd < TRACKED_FDS && count < capacity - 2; fd++) {
+   * Preopened directories always do. A standard slot counts too: with stdin closed,
+   * pipe2(O_CLOEXEC) can return descriptor 0. */
+  for (int fd = 0; fd < TRACKED_FDS && count < capacity - 2; fd++) {
     if (!__chronolog_cloexec_get(fd) || state[fd] == FD_CLOSED || is_preopen(fd)) continue;
     int target = 0;
     for (int i = 0; i < count; i++) if (actions[i].op == CHRONOLOG_ACTION_DUP2 && actions[i].b == fd) target = 1;

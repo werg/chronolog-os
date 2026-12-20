@@ -72,7 +72,9 @@ the parent's descriptor table. That makes the following exact, not approximate:
 
 - `waitpid` returns the child's status at once. `WNOHANG` finds no running child, and stop or
   continue reports never occur. `waitpid(-1)`/`wait` reap children in spawn order; a PID that is
-  not an unreaped child is `ECHILD`.
+  not an unreaped child is `ECHILD`. A process holds at most 128 unreaped children: past that
+  `posix_spawn` (and `popen`, `system`) fails with `EAGAIN` before the child runs, so no child is
+  ever dropped from `wait`.
 - A pipe holds up to 4 MiB, so a child can write its whole output before the parent reads it.
   A child that reads from a pipe sees EOF only if the parent closed its write end before the spawn.
 - Pipe ends never wait: an empty pipe answers `EAGAIN` while a writer remains, and `O_NONBLOCK` is
@@ -83,8 +85,9 @@ the parent's descriptor table. That makes the following exact, not approximate:
 - `exec*` runs the new program as a child with the same descriptors and environment, then exits
   with its status (signal deaths as 128 + signal), skipping `atexit` handlers and stdio flushing
   as exec would. The new image has the child's PID, not the caller's. A failed exec returns -1.
-- `posix_spawn_file_actions_addopen` opens the file in the parent and moves it into the child's
-  slot; `addchdir_np` sets the child's starting directory. Close-on-exec descriptors
+- `posix_spawn_file_actions_addopen` opens the file in the parent, in a slot above every
+  descriptor the actions name, and moves it into the child's slot, so the actions apply in their
+  order; `addchdir_np` sets the child's starting directory. Close-on-exec descriptors
   (`FD_CLOEXEC`, `F_DUPFD_CLOEXEC`, `pipe2` and `dup3` with `O_CLOEXEC`) are closed in the child.
   `O_CLOEXEC` is a flag of its own here (wasi-libc's is 0); `open` ignores it. A close action for a
   descriptor the child does not have (never open, or closed by an earlier action) succeeds, as in
@@ -116,8 +119,10 @@ Dispositions, masks and pending sets are per process and live in its memory.
   (`si_signo` and `si_code` are set). `sigprocmask`, `pthread_sigmask`, `sigpending` and
   `siginterrupt` work on the process's own state. There are no timers (`alarm`, `setitimer`),
   real-time signal queues or `sigsuspend`.
-- `sigsetjmp`/`siglongjmp` keep the mask in the `jmp_buf` when `savemask` is nonzero. They use
-  wasi-libc's `setjmp`, so callers compile with `-mllvm -wasm-enable-sjlj`, as for `setjmp`.
+- `sigsetjmp`/`siglongjmp` keep the mask in the `jmp_buf` when `savemask` is nonzero, and a
+  handler left by `siglongjmp` counts as ended (host signals keep arriving however often a
+  handler jumps back to a prompt). They use wasi-libc's `setjmp`, so callers compile with
+  `-mllvm -wasm-enable-sjlj`, as for `setjmp`.
 
 ## Terminal
 
@@ -147,7 +152,8 @@ input and output from then on.
 `getpid` and `getppid` are the runtime's PIDs (the first process is 1, its children 2 and up).
 `getpgrp`/`getpgid` equal the PID. `getlogin` returns `LOGNAME` or `USER` (the OS sets `USER` to
 the account running the command), else fails with `ENXIO`. `tmpnam` names a file in `P_tmpdir`
-(`/tmp`) from the PID and a counter, skipping names that exist. The working directory comes from `PWD` at startup, and
+(`/tmp`) from the PID and a counter in base 36, skipping names that exist; a name always fits
+wasi-libc's `L_tmpnam` (20). The working directory comes from `PWD` at startup, and
 `posix_spawn` passes the caller's directory to the child as both its starting directory and `PWD`.
 
 ## File permissions

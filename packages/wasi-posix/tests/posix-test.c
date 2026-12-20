@@ -278,6 +278,67 @@ int main(int argc, char **argv) {
     printf("sigaction(SIGKILL): %d %s\n", sigaction(SIGKILL, &(struct sigaction){0}, NULL), errno == EINVAL ? "EINVAL" : strerror(errno));
     return 0;
   }
+  if (!strcmp(c, "regress")) {
+    int status;
+    /* addopen into slot 0 after an adddup2 onto the slot the parent's open lands on. */
+    int seed = open("/tmp/in.txt", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    check(seed >= 0 && write(seed, "from file\n", 10) == 10 && close(seed) == 0, "seed");
+    int next = open("/tmp/in.txt", O_RDONLY);
+    check(next > 2 && close(next) == 0, "next slot");
+    char nbuf[8];
+    snprintf(nbuf, sizeof nbuf, "%d", next);
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, 1, next);
+    posix_spawn_file_actions_addopen(&fa, 0, "/tmp/in.txt", O_RDONLY, 0);
+    char *upper[] = {"child", "upper", NULL}, *slot[] = {"child", "fd", nbuf, NULL};
+    fflush(stdout);
+    check(run(upper, &fa, &status) == 0 && run(slot, &fa, &status) == 0, "spawn addopen");
+    posix_spawn_file_actions_destroy(&fa);
+    /* A close-on-exec descriptor in a standard slot stays out of the child. */
+    int in = dup(0), ce[2];
+    check(in > 2 && pipe(ce) == 0 && dup3(ce[0], 0, O_CLOEXEC) == 0, "close-on-exec slot 0");
+    char *fd0[] = {"child", "fd", "0", NULL};
+    fflush(stdout);
+    check(run(fd0, NULL, &status) == 0, "spawn fd 0");
+    close(ce[0]);
+    close(ce[1]);
+    check(dup2(in, 0) == 0 && close(in) == 0, "restore stdin");
+    /* popen with stdout closed (its read end lands on 1) and with stdin closed (its pipe on 0). */
+    int out = dup(1);
+    check(out > 2 && close(1) == 0, "close stdout");
+    FILE *r = popen("echo through slot one", "r");
+    char line[64] = {0};
+    int got_line = r && fgets(line, sizeof line, r) != NULL;
+    int rstatus = r ? pclose(r) : -1;
+    check(dup2(out, 1) == 1 && close(out) == 0, "restore stdout");
+    printf("popen with stdout closed: %s status=%d\n", got_line ? strtok(line, "\n") : "(nothing)", rstatus);
+    in = dup(0);
+    check(in > 2 && close(0) == 0, "close stdin");
+    FILE *w = popen("child upper", "w");
+    check(w != NULL, "popen w");
+    fputs("via the stdin slot\n", w);
+    fflush(stdout);
+    int wstatus = pclose(w);
+    check(dup2(in, 0) == 0 && close(in) == 0, "restore stdin");
+    printf("pclose with stdin closed: %d\n", wstatus);
+    /* tmpnam names fit wasi-libc's L_tmpnam whole. */
+    char t1[L_tmpnam], t2[L_tmpnam];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    check(tmpnam(t1) && tmpnam(t2), "tmpnam");
+#pragma clang diagnostic pop
+    printf("tmpnam: %s %s (L_tmpnam=%d)\n", t1, t2, L_tmpnam);
+    /* A full child table refuses the next spawn before it runs; every spawned child is reaped. */
+    char *exit0[] = {"child", "exit", "0", NULL};
+    int spawned = 0, rc = 0;
+    pid_t pid;
+    while (!(rc = posix_spawn(&pid, "/pkg/child", NULL, NULL, exit0, environ))) spawned++;
+    int reaped = 0;
+    while (wait(&status) > 0) reaped++;
+    printf("children: %d spawned, then %s; reaped %d\n", spawned, rc == EAGAIN ? "EAGAIN" : strerror(rc), reaped);
+    return 0;
+  }
   if (!strcmp(c, "signals")) {
     struct sigaction sa = {0};
     sa.sa_handler = on_signal;

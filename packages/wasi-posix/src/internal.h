@@ -31,6 +31,7 @@ int32_t __chronolog_ext_sig_next(int32_t *signo) CHRONOLOG_EXT(sig_next);
 int32_t __chronolog_ext_proc_ids(int32_t ids[2]) CHRONOLOG_EXT(proc_ids);
 
 /* Children the process has spawned and not yet reaped (process.c). */
+int __chronolog_child_room(void);   /* 0 when posix_spawn must refuse with EAGAIN */
 void __chronolog_child_add(int pid);
 int __chronolog_child_take(int pid);   /* pid > 0: 1 if it was ours; pid <= 0: any child pid or 0 */
 int __chronolog_child_known(int pid);
