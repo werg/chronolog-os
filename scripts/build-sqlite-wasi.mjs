@@ -14,7 +14,7 @@ const digest = 'd1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214
 const zig = process.env.ZIG || 'zig'
 const check = process.argv.includes('--check')
 const zigVer = execFileSync(zig, ['version'], { encoding: 'utf8' }).trim()
-if (!/^0\.14\./.test(zigVer)) throw new Error(`Expected Zig 0.14.x (got ${zigVer})`)
+if (zigVer !== '0.14.1') throw new Error(`Expected Zig 0.14.1 (got ${zigVer})`)
 mkdirSync(cache, { recursive: true })
 if (!existsSync(zip)) execFileSync('curl', ['-fsSL', '--retry', '2', 'https://www.sqlite.org/2026/' + family + '.zip', '-o', zip])
 if (createHash('sha3-256').update(readFileSync(zip)).digest('hex') !== digest) throw new Error('SQLite archive checksum mismatch')
