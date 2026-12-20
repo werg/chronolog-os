@@ -46,6 +46,40 @@ export async function prebuildWasiToolBuilds(cas, wasmBytes, {
   return Object.keys(out).length > 0 ? out : null
 }
 
+/** The index of the tool builds made at pack time (tool-builds.json, scripts/build-tool-builds.mjs). */
+export const TOOL_BUILDS_FORMAT = 'chronolog-os-tool-builds/v1'
+const HEX64 = /^[0-9a-f]{64}$/u
+
+/** `index` checked as a tool-builds index (TOOL_BUILDS_INDEX_INVALID otherwise), or null for none. */
+export function toolBuildsIndex(index) {
+  if (index === null || index === undefined) return null
+  if (index?.format !== TOOL_BUILDS_FORMAT || !/^[a-z0-9-]+$/u.test(index.dir ?? '') || typeof index.programs !== 'object' ||
+      index.programs === null || Array.isArray(index.programs) ||
+      Object.entries(index.programs).some(([key, program]) => !HEX64.test(key) || !HEX64.test(program?.root ?? ''))) {
+    throw new Error('TOOL_BUILDS_INDEX_INVALID')
+  }
+  return index
+}
+
+/**
+ * The pins of the builds of `wasmBytes` that `index` (a tool-builds index) holds for these limits
+ * and lowerings, as `tool.builds` takes them (`{ [buildKey]: 'cas:sha256-<root>' }`), or null for
+ * none. Pins only: nothing is built or stored. A run takes its build by key and fetches only that
+ * one (from the host or peers, which hold the image's builds); a key the index lacks, or a build
+ * no one serves, is built on the device as before. A key names the source's SHA-256, its memory
+ * and its lowering, so an index made for other bytes or limits pins nothing.
+ */
+export async function pinnedWasiToolBuilds(index, wasmBytes, { maxMemoryBytes, lowerings }) {
+  if (toolBuildsIndex(index) === null) return null
+  const sourceHash = await sha256Hex(wasmBytes)
+  const out = {}
+  for (const lowering of lowerings) {
+    const key = wasiProcV3BuildKey(sourceHash, { maxMemoryBytes, lowering })
+    if (Object.hasOwn(index.programs, key)) out[key] = casRef(index.programs[key].root)
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
+
 const PAGE = 65536
 const MAX_MEMORY = 4 * 1024 * 1024 * 1024
 
