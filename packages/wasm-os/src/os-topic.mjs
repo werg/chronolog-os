@@ -467,9 +467,8 @@ function runCommand(state, input, tx, ctx) {
     },
     context: { drive: ctx.topic(state.drive), ...(!pureMode ? { accounts } : {}) },
   })
-  // `{ output, reads }`; a Chronolog before 152a19b4 ignores `reads` and answers the output alone
-  const asked = answer !== null && typeof answer === 'object' && Object.hasOwn(answer, 'output') && Object.hasOwn(answer, 'reads')
-  const out = asked ? answer.output : answer
+  // With `reads: true` derive answers `{ output, reads }` (reads null when nothing was looked up)
+  const out = answer.output
   if (out.rejected !== undefined) return { ok: false, code: `os:${runnerCode(out.rejected)}` }
 
   const staged = out.writes && typeof out.writes === 'object' ? { ...out.writes } : {}
@@ -496,7 +495,7 @@ function runCommand(state, input, tx, ctx) {
     cwd: typeof out.cwd === 'string' && out.cwd.startsWith('/') ? out.cwd : cwd,
     user,
     usage: out.usage ?? null,
-    ...(asked ? runReads(answer.reads) : {}),
+    ...runReads(answer.reads),
   }
   return {
     ok: true,
