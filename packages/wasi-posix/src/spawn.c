@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <wasi/api.h>
 #include "internal.h"
@@ -74,18 +75,24 @@ int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *fa, int fd, int
 
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *restrict fa, int fd, const char *restrict path, int oflag, mode_t mode) {
   if (fd < 0) return EBADF;
+  if (!path) return EINVAL;
   return add(fa, (struct __chronolog_spawn_action){.kind = FA_OPEN, .fd = fd, .oflag = oflag, .mode = mode}, path);
 }
 
 int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *restrict fa, const char *restrict path) {
+  if (!path) return EINVAL;
   return add(fa, (struct __chronolog_spawn_action){.kind = FA_CHDIR}, path);
 }
 
-/* Join `path` onto the directory `base` and remove "." and ".." components. */
-static int resolve(const char *base, const char *path, char *out, size_t cap) {
-  char joined[PATH_MAX * 2];
-  size_t n = (size_t)snprintf(joined, sizeof joined, "%s/%s", path[0] == '/' ? "" : base, path);
-  if (n >= sizeof joined) return ENAMETOOLONG;
+/* A spawn's path buffers, on the heap: a child may be spawned from deep in a program's stack (a
+ * signal handler, a nested popen), where these would take about 28 KiB. */
+struct paths { char path[PATH_MAX], cwd[PATH_MAX], dir[PATH_MAX], next[PATH_MAX], pwd[PATH_MAX + 5], joined[PATH_MAX * 2]; };
+
+/* Join `path` onto the directory `base` and remove "." and ".." components, using `joined`
+ * (PATH_MAX * 2 bytes) as scratch space. */
+static int resolve(const char *base, const char *path, char *out, size_t cap, char *joined) {
+  size_t n = (size_t)snprintf(joined, PATH_MAX * 2, "%s/%s", path[0] == '/' ? "" : base, path);
+  if (n >= PATH_MAX * 2) return ENAMETOOLONG;
   size_t len = 0;
   out[0] = '\0';
   for (char *save = NULL, *part = strtok_r(joined, "/", &save); part; part = strtok_r(NULL, "/", &save)) {
@@ -146,10 +153,10 @@ static void child_set(unsigned char *state, int fd, int open) {
   if (fd >= 0 && fd < TRACKED_FDS) state[fd] = open ? FD_OPEN : FD_CLOSED;
 }
 
-static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_file_actions_t *fa,
-                 const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[]) {
-  char path[PATH_MAX];
-  int rc = __chronolog_command_path(command, path, sizeof path);
+static int spawn_in(struct paths *p, pid_t *restrict pid, const char *command, const posix_spawn_file_actions_t *fa,
+                    const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[]) {
+  char *path = p->path;
+  int rc = __chronolog_command_path(command, path, sizeof p->path);
   if (rc) return rc;
   /* Every child stays waitable: refuse one the child table cannot hold, before it runs. */
   if (!__chronolog_child_room()) return EAGAIN;
@@ -169,9 +176,9 @@ static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_fil
    * an earlier action) is no error: such a close is left out of the actions the host runs. */
   static unsigned char state[TRACKED_FDS];
   memset(state, FD_UNKNOWN, sizeof state);
-  char cwd[PATH_MAX], dir[PATH_MAX];
+  char *cwd = p->cwd, *dir = p->dir;
   rc = 0;
-  if (!getcwd(cwd, sizeof cwd)) { rc = errno; goto done; }
+  if (!getcwd(cwd, sizeof p->cwd)) { rc = errno; goto done; }
   for (char *const *a = argv; *a; a++) if ((rc = append(&args, *a, strlen(*a) + 1))) goto done;
   /* PWD names the child's starting directory, set below. */
   for (char *const *e = envp ? envp : environ; e && *e; e++) {
@@ -201,15 +208,18 @@ static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_fil
       child_set(state, a->newfd, 1);
     }
     else if (a->kind == FA_CHDIR) {
-      char next[PATH_MAX];
-      if ((rc = resolve(dir, a->path, next, sizeof next))) goto done;
-      strcpy(dir, next);
+      /* As the child's chdir would: the directory must exist and be one. */
+      struct stat st;
+      if ((rc = resolve(dir, a->path, p->next, sizeof p->next, p->joined))) goto done;
+      if (!a->path[0]) { rc = ENOENT; goto done; }
+      if (stat(p->next, &st) != 0) { rc = errno; goto done; }
+      if (!S_ISDIR(st.st_mode)) { rc = ENOTDIR; goto done; }
+      strcpy(dir, p->next);
     } else {
       /* Open in this process, move the description to the child's slot, close the extra slot. */
-      char full[PATH_MAX];
       if (open_count == 64) { rc = EMFILE; goto done; }
-      if ((rc = resolve(dir, a->path, full, sizeof full))) goto done;
-      int first = open(full, a->oflag, a->mode);
+      if ((rc = resolve(dir, a->path, p->next, sizeof p->next, p->joined))) goto done;
+      int first = open(p->next, a->oflag, a->mode);
       if (first < 0) { rc = errno; goto done; }
       int fd = fcntl(first, F_DUPFD, above);
       int saved = errno;
@@ -234,14 +244,12 @@ static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_fil
   /* A program file's relative path starts from the child's directory, as when the child of
    * glibc's or musl's posix_spawn runs its chdir actions before execve. The host takes it absolute. */
   if (strncmp(path, "/pkg/", 5) || strchr(path + 5, '/')) {
-    char full[PATH_MAX];
-    if ((rc = resolve(dir, path, full, sizeof full))) goto done;
-    strcpy(path, full);
+    if ((rc = resolve(dir, path, p->next, sizeof p->next, p->joined))) goto done;
+    strcpy(path, p->next);
   }
   {
-    char pwd[PATH_MAX + 5];
-    int n = snprintf(pwd, sizeof pwd, "PWD=%s", dir);
-    if ((rc = append(&env, pwd, (size_t)n + 1))) goto done;
+    int n = snprintf(p->pwd, sizeof p->pwd, "PWD=%s", dir);
+    if ((rc = append(&env, p->pwd, (size_t)n + 1))) goto done;
   }
   if (args.len > 65536 || env.len > 65536) { rc = E2BIG; goto done; }
   actions[count++] = (struct chronolog_action){CHRONOLOG_ACTION_ENV, (int32_t)env.data, (int32_t)env.len};
@@ -257,6 +265,15 @@ done:
   free(args.data);
   free(env.data);
   free(actions);
+  return rc;
+}
+
+static int spawn(pid_t *restrict pid, const char *command, const posix_spawn_file_actions_t *fa,
+                 const posix_spawnattr_t *restrict attr, char *const argv[], char *const envp[]) {
+  struct paths *p = malloc(sizeof *p);
+  if (!p) return ENOMEM;
+  int rc = spawn_in(p, pid, command, fa, attr, argv, envp);
+  free(p);
   return rc;
 }
 

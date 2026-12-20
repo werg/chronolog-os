@@ -87,7 +87,8 @@ the parent's descriptor table. That makes the following exact, not approximate:
   as exec would. The new image has the child's PID, not the caller's. A failed exec returns -1.
 - `posix_spawn_file_actions_addopen` opens the file in the parent, in a slot above every
   descriptor the actions name, and moves it into the child's slot, so the actions apply in their
-  order; `addchdir_np` sets the child's starting directory. Close-on-exec descriptors
+  order; `addchdir_np` sets the child's starting directory, which must exist and be a directory
+  when the spawn runs (else `ENOENT` or `ENOTDIR`, as the child's chdir would fail). Close-on-exec descriptors
   (`FD_CLOEXEC`, `F_DUPFD_CLOEXEC`, `pipe2` and `dup3` with `O_CLOEXEC`) are closed in the child.
   `O_CLOEXEC` is a flag of its own here (wasi-libc's is 0); `open` ignores it. A close action for a
   descriptor the child does not have (never open, or closed by an earlier action) succeeds, as in
@@ -121,7 +122,9 @@ Dispositions, masks and pending sets are per process and live in its memory.
   real-time signal queues or `sigsuspend`.
 - `sigsetjmp`/`siglongjmp` keep the mask in the `jmp_buf` when `savemask` is nonzero, and a
   handler left by `siglongjmp` counts as ended (host signals keep arriving however often a
-  handler jumps back to a prompt). They use wasi-libc's `setjmp`, so callers compile with
+  handler jumps back to a prompt). A handler left by a plain `longjmp` counts as ended once
+  the program delivers a signal again from a frame at or above the one that ran it; `longjmp`
+  leaves the signal blocked, as on Linux. They use wasi-libc's `setjmp`, so callers compile with
   `-mllvm -wasm-enable-sjlj`, as for `setjmp`.
 
 ## Terminal

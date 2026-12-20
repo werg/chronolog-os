@@ -265,6 +265,20 @@ int main(int argc, char **argv) {
     rc = posix_spawn(&pid, "tmp/script", &root, NULL, argv0, environ);
     printf("spawn text file after chdir: %s\n", rc == ENOEXEC ? "ENOEXEC" : strerror(rc));
     posix_spawn_file_actions_destroy(&root);
+    /* A chdir action names a directory that must exist, as the child's chdir would require. */
+    char *exit0dir[] = {"child", "exit", "0", NULL};
+    posix_spawn_file_actions_t nowhere;
+    posix_spawn_file_actions_init(&nowhere);
+    posix_spawn_file_actions_addchdir_np(&nowhere, "/tmp/no-such-dir");
+    rc = posix_spawn(&pid, "/pkg/child", &nowhere, NULL, exit0dir, environ);
+    printf("spawn chdir missing: %s\n", rc == ENOENT ? "ENOENT" : strerror(rc));
+    posix_spawn_file_actions_destroy(&nowhere);
+    posix_spawn_file_actions_init(&nowhere);
+    posix_spawn_file_actions_addchdir_np(&nowhere, "/tmp/script");
+    rc = posix_spawn(&pid, "/pkg/child", &nowhere, NULL, exit0dir, environ);
+    printf("spawn chdir file: %s\n", rc == ENOTDIR ? "ENOTDIR" : strerror(rc));
+    printf("addchdir NULL: %s\n", posix_spawn_file_actions_addchdir_np(&nowhere, NULL) == EINVAL ? "EINVAL" : "accepted");
+    posix_spawn_file_actions_destroy(&nowhere);
     char *exit0[] = {"child", "exit", "0", NULL};
     check(posix_spawn(&pid, "/pkg/child", NULL, NULL, exit0, environ) == 0, "spawn");
     check(waitpid(pid, &status, 0) == pid, "wait");
