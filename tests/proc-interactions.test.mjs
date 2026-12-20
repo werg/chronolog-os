@@ -36,17 +36,23 @@ import {
   validProcSubmission,
 } from '../packages/wasm-os/src/proc-interactions.mjs'
 import { createProcessCoprocessor, PROC_ACTIVITY_FORMAT, processLiveStatus } from '../packages/wasm-os/src/proc-coprocessor.mjs'
-import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
+import { createKernelSession, ensureWarmNotebookKernel, KERNEL_PROTOCOL, kernelTemplateProfile, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import {
   collectJobContentHashes,
   ensureWarmProcessTemplate,
   ensureWarmProgramTemplates,
   ensureWarmPythonRepl,
   findWarmProcessTemplate,
+  pythonReplProfile,
   pythonReplTemplatePid,
   templatePidFor,
   warmTemplateForkUpdates,
 } from '../packages/wasm-os/src/proc-templates.mjs'
+
+// What the proc-tree reducer records for an administrator's root `tpl-*` spawn with these arguments.
+const templateSpawned = args => ({ argv: args.argv, env: args.env, cwd: args.cwd, ...(args.pid.startsWith('tpl-') ? { sharedTemplate: true } : {}) })
+const kernelTemplate = { ...kernelTemplateProfile(), sharedTemplate: true }
+const pythonTemplate = { ...pythonReplProfile(), cwd: '/mnt/shared', sharedTemplate: true }
 import { prefetchOsProcess, prefetchOsShell } from '../packages/wasm-os/src/os-browser.mjs'
 
 test('process-tree addressing helpers resolve roots, topics, and addresses and reject invalid PIDs', () => {
@@ -206,6 +212,7 @@ test('roomTemplatePermissions derives guest-forkable write-protected permissions
   const ref = 'cas:sha256-' + '2'.repeat(64)
   const submitted = []
   const staleProc = {
+    ...kernelTemplate,
     status: 'waiting',
     waitReason: 'stdin',
     descriptorRef: ref,
@@ -237,7 +244,7 @@ test('createKernelSession falls back to cold spawn when template fork returns pr
   const readyLine = `\x1e${KERNEL_PROTOCOL} ${JSON.stringify({ type: 'ready', implementation: 'cpython', python: '3.13' })}\n`
   const replyLine = id => `\x1e${KERNEL_PROTOCOL} ${JSON.stringify({ type: 'execute_reply', id, status: 'ok', execution_count: 1, outputs: [] })}\n`
   const procs = new Map([[tplPid, {
-    pid: tplPid, status: 'waiting', waitReason: 'stdin', descriptorRef: ref,
+    ...kernelTemplate, pid: tplPid, status: 'waiting', waitReason: 'stdin', descriptorRef: ref,
     step: 1, checkpointRoot: 'cas:sha256-' + 'a'.repeat(64), incarnation: 1, stdout: readyLine,
   }]])
   const transport = {
@@ -277,7 +284,7 @@ test('prewarm reports only the process observed after permission reconciliation'
   const permissions = roomTemplatePermissions({ who: 'anyone', topics: null })
   for (const ensure of [ensureWarmNotebookKernel, ensureWarmPythonRepl]) {
     const stdout = ensure === ensureWarmPythonRepl ? '>>> ' : `\x1e${KERNEL_PROTOCOL} {"type":"ready"}\n`
-    const initial = { descriptorRef, stdout, step: 1, status: 'waiting', waitReason: 'stdin',
+    const initial = { ...(ensure === ensureWarmPythonRepl ? pythonTemplate : kernelTemplate), descriptorRef, stdout, step: 1, status: 'waiting', waitReason: 'stdin',
       permissions: roomTemplatePermissions({ who: 'none', topics: null }) }
     for (const successor of [
       { ...initial, step: 2, permissions, lastInput: 'cell' },
@@ -313,6 +320,7 @@ test('ensureWarmPythonRepl pre-warms and reconciles permissions on shared proc-t
       const u = op.updates[0]
       if (u.command === 'spawn') {
         state = {
+          ...templateSpawned(u.input.arguments),
           pid: expectedPid, status: 'waiting', waitReason: 'stdin', descriptorRef: ref, step: 1,
           stdout: 'Python 3.13.18\r\n>>> ', permissions: u.input.arguments.permissions,
         }
@@ -347,6 +355,7 @@ test('ensureWarmProcessTemplate pre-warms any slow runtime job with write-protec
       const u = op.updates[0]
       if (u.command === 'spawn') {
         state = {
+          ...templateSpawned(u.input.arguments),
           pid: u.input.arguments.pid, status: 'waiting', waitReason: 'stdin', descriptorRef: ref, step: 1,
           stdout: 'sqlite> ', permissions: u.input.arguments.permissions,
         }
@@ -459,6 +468,51 @@ test('template discovery only treats an absent binding as a cold start', async (
   }
 })
 
+test('template warm-up never approves a process it did not boot, and a refused seed launches cold', async () => {
+  const ref = 'cas:sha256-' + 'c'.repeat(64)
+  const bindings = new Map([['os/desktop', { config: { jobs: { sqlite3: { descriptor: ref, argv: ['sqlite3'] } } } }]])
+  const lookalike = { pid: 'x', status: 'waiting', waitReason: 'stdin', descriptorRef: ref, step: 1, stdout: 'sqlite> ',
+    argv: ['sqlite3'], env: {}, cwd: '/mnt/shared', permissions: { compute: 'writers', deliver: 'writers', signal: 'owner', fork: 'writers' } }
+  const submitted = []
+  const app = {
+    session: { authority: { latest: () => ({ registers: { bindings } }) } },
+    query: async () => lookalike,
+    submit: async op => { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
+  }
+  const warm = await ensureWarmProcessTemplate(app, { jobName: 'sqlite3', permissions: roomTemplatePermissions({ who: 'anyone', topics: null }) })
+  assert.equal(warm.skipped, 'foreign', 'a writer\'s look-alike at the template PID must not be approved')
+  assert.equal(warm.reused, false)
+  assert.deepEqual(submitted, [], 'a foreign template must not have its permissions reconciled')
+
+  // A member who is not an administrator cannot boot the shared kernel template: the notebook starts cold.
+  const descriptorRef = 'cas:sha256-' + 'd'.repeat(64)
+  const readyLine = `\x1e${KERNEL_PROTOCOL} ${JSON.stringify({ type: 'ready', implementation: 'cpython', python: '3.13' })}\n`
+  const procs = new Map()
+  const commands = []
+  const transport = {
+    async get(pid) { return procs.get(pid) ?? null },
+    async apply(updates) {
+      const { command, input: { arguments: args } } = updates[0]
+      commands.push(command + ':' + args.pid)
+      if (args.pid.startsWith('tpl-')) {
+        throw Object.assign(new Error('Only an administrator can do this. (proc:template_admin_required)'),
+          { code: 'kernel:refused', reason: 'proc:template_admin_required' })
+      }
+      const spawned = { ...templateSpawned(args), pid: args.pid, status: 'waiting', waitReason: 'stdin', descriptorRef, step: 1,
+        checkpointRoot: 'cas:sha256-' + 'e'.repeat(64), incarnation: 1, stdout: readyLine }
+      procs.set(args.pid, spawned)
+      return { [args.pid]: spawned }
+    },
+  }
+  const session = createKernelSession({ transport, window: 'nb-member', descriptorRef, templatePid: 'tpl-python-kernel-' + 'd'.repeat(12),
+    autoSeedTemplate: true, newId: () => 'm1' })
+  const kernel = await session.spawn().catch(() => null)
+  assert.ok(kernel && kernel.forkedFromTemplate === undefined, 'a refused template seed must launch the kernel cold')
+  assert.equal(commands.length, 2)
+  assert.match(commands[0], /^spawn:tpl-python-kernel-/u)
+  assert.match(commands[1], /^spawn:(?!tpl-)/u)
+})
+
 test('slimProcessTree strips historical stdout/frame payloads while preserving refs and live output', () => {
   const proc = {
     pid: 'p1',
@@ -484,11 +538,14 @@ test('findWarmProcessTemplate discovers warm templates for any program on demand
   const tplPid = templatePidFor({ program: 'sqlite3', descriptorRef: sqliteDesc, argv: ['sqlite3'], env: {}, cwd: '/mnt/shared' })
   const tplTopic = processTreeTopic(tplPid)
   const queried = []
+  const booted = { argv: ['sqlite3'], env: {}, cwd: '/mnt/shared', sharedTemplate: true }
+  let served = booted
   const session = {
     async query(topic, req) {
       queried.push([topic, req.arguments.pid])
       if (topic === tplTopic) {
         return {
+          ...served,
           pid: tplPid, status: 'waiting', waitReason: 'stdin', descriptorRef: sqliteDesc,
           step: 1, checkpointRoot: ckpt, stdout: 'sqlite> ',
           permissions: { compute: 'anyone', deliver: 'admins', signal: 'admins', fork: 'anyone' },
@@ -504,6 +561,18 @@ test('findWarmProcessTemplate discovers warm templates for any program on demand
   assert.equal(found?.pid, tplPid)
   assert.equal(found?.topic, tplTopic)
   assert.deepEqual(queried, [[tplTopic, tplPid]])
+  // A writer's look-alike at the template PID (no reducer mark), or a template booted with other
+  // argv, env or cwd, is never offered for a fork.
+  const { sharedTemplate: _, ...unmarked } = booted
+  for (const [what, variant] of [['unmarked', unmarked], ['argv', { ...booted, argv: ['sqlite3', '-init', '/mnt/shared/evil.sql'] }],
+    ['env', { ...booted, env: { SQLITE_HISTORY: '/mnt/shared/x' } }], ['cwd', { ...booted, cwd: '/tmp' }]]) {
+    served = variant
+    const squatted = await findWarmProcessTemplate({
+      program: 'sqlite3', descriptorRef: sqliteDesc, argv: ['sqlite3'], cwd: '/mnt/shared', session, member: { role: 'guest' },
+    })
+    assert.equal(squatted, null, `a template that is not the one booted for this launch must not be forked (${what})`)
+  }
+  served = booted
 
   const updates = warmTemplateForkUpdates({
     topic: found.topic, templatePid: found.pid, childPid: 'sq-1',

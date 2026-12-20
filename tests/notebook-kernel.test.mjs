@@ -63,7 +63,10 @@ function stubTree() {
     const proc = state.get(args.pid)
     if (command === 'spawn') {
       assert.deepEqual(args.args, KERNEL_ARGS)
-      const fresh = { pid: args.pid, permissions: args.permissions, descriptorRef: args.descriptorRef, incarnation: 1, step: -1, stdout: '', vars: {}, count: 0, history: [], halt: args.halt }
+      const fresh = { pid: args.pid, permissions: args.permissions, descriptorRef: args.descriptorRef, argv: args.argv, env: args.env, cwd: args.cwd,
+        // As the proc-tree reducer does for an administrator's root `tpl-*` spawn.
+        ...(args.pid.startsWith('tpl-') ? { sharedTemplate: true } : {}),
+        incarnation: 1, step: -1, stdout: '', vars: {}, count: 0, history: [], halt: args.halt }
       settle(fresh, frame({ type: 'ready', implementation: 'stub', python: '3.13.17', execution_count: 0 }))
       state.set(args.pid, fresh)
     } else if (command === 'deliver') {
@@ -127,7 +130,8 @@ function stubTree() {
     } else if (command === 'fork') {
       const from = proc.history.findLast(item => item.step === args.fromStep && item.checkpointRoot === args.fromCheckpointRoot)
       if (!from) throw Error('proc:unknown_checkpoint')
-      const child = { ...proc, pid: args.childPid, vars: { ...from.vars }, count: from.count, step: from.step,
+      const { sharedTemplate: _, ...inherited } = proc
+      const child = { ...inherited, pid: args.childPid, vars: { ...from.vars }, count: from.count, step: from.step,
         checkpointRoot: from.checkpointRoot, history: [from], stdoutDelta: '',
         status: from.step === proc.step ? proc.status : 'yielded', waitReason: from.step === proc.step ? proc.waitReason : null }
       state.set(args.childPid, child)

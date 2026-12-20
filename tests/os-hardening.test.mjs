@@ -403,6 +403,37 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
   assert.equal((await signalProc(app, { pid: 'private', signal: 'SIGKILL' })).status, 'killed')
 })
 
+test('only an administrator boots a shared tpl-* template, from its own start, and only it carries the template mark', async t => {
+  const fixture = await openSession(t, { topics: ['os/dev', 'vfs', 'procs'] })
+  const { app, host, genesis, creator } = fixture
+  await createOs(app, { packages: {}, name: 'dev' })
+  const bound = await bindProcTree(app, { allowPublicWrite: true, programs: [
+    { name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 },
+  ] })
+  const memberId = createLogIdentity({ accountId: 'template-squatter' })
+  await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: memberId.publicKeyHex, role: 'writer' })
+  await app.sync()
+  const member = await openPeer(t, fixture, memberId)
+  const halt = { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 }
+  const spawn = (peer, pid, extra = {}) => submitUpdates(peer, [update('procs', 'spawn', {
+    pid, descriptorRef: bound.programs.canvas.descriptorRef, halt, runFirstQuantum: false, ...extra })])
+  const get = pid => app.query('procs', { query: 'get', arguments: { pid } })
+
+  assert.equal((await spawn(member, 'tpl-python-repl-squat')).rejectionCode, 'proc:template_admin_required',
+    'a writer must not occupy a shared template PID')
+  assert.equal((await spawn(member, 'own-shell')).outcome, 'accepted', 'a writer still spawns ordinary processes')
+  assert.equal((await spawn(app, 'tpl-seeded', { initialStdout: '>>> ' })).rejectionCode, 'proc:template_seeded',
+    'a template must boot from its program, not from supplied output or state')
+  assert.equal((await spawn(app, 'tpl-canvas')).outcome, 'accepted')
+  await app.sync()
+  assert.equal((await get('tpl-canvas')).sharedTemplate, true, 'an administrator\'s template spawn is marked')
+  assert.equal((await get('own-shell')).sharedTemplate, undefined)
+  const { forkProc } = await import('../packages/wasm-os/src/proc-tree.mjs')
+  await forkProc(app, { pid: 'tpl-canvas', childPid: 'canvas-copy' })
+  await app.sync()
+  assert.equal((await get('canvas-copy')).sharedTemplate, undefined, 'a fork must not inherit the template mark')
+})
+
 test('a precompiled program binds with the memory it was compiled for, and a smaller descriptor cap is refused', async t => {
   const { app } = await openSession(t, { topics: ['procs', 'procs-explicit'] })
   const { default: binaryen } = await import('binaryen')
