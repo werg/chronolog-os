@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # The C test programs of tests/wasi-posix.test.mjs, built against libchronolog-posix (and ncurses).
-# Refresh the committed copies with: node scripts/build-wasi-posix-fixtures.mjs
+# Refresh the committed copies: nix build .#wasi-posix-tests, copy result/*.wasm into
+# packages/wasi-posix/artifacts and regenerate its SHA256SUMS (sha256sum *.wasm).
 { pkgs, posix, ncurses }:
 let
   inherit (pkgs) lib;
