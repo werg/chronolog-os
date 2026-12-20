@@ -866,14 +866,26 @@ function trackPrefetch(handle, signal) {
 export function prefetchOsProcess(app, { descriptorRef, checkpointRoot, ramRoot, priority = 'explicit', signal } = {}) {
   signal?.throwIfAborted()
   const descriptor = toCasRef(descriptorRef)
-  const refs = new Set([descriptor, toCasRef(checkpointRoot), toCasRef(ramRoot)])
+  const ckpt = toCasRef(checkpointRoot)
+  const ram = toCasRef(ramRoot)
+  const refs = new Set([descriptor, ckpt, ram])
   refs.delete(null)
   const rank = prefetchPriority(priority)
   let queued = 0
   if (descriptor && typeof app?.prefetchWasiDescriptor === 'function') {
-    trackPrefetch(app.prefetchWasiDescriptor({ descriptorRef: descriptor, priority: rank }), signal)
+    // Pass checkpointRoot / ramRoot alongside descriptorRef so Chronolog downloads the Wasm
+    // program (+ off-thread compile) and checkpoint memoryRoot/metaRefs IN PARALLEL in one job.
+    const descTarget = {
+      descriptorRef: descriptor,
+      ...(ckpt ? { checkpointRoot: ckpt } : {}),
+      ...(ram && ram !== ckpt ? { ramRoot: ram } : {}),
+      priority: rank,
+    }
+    trackPrefetch(app.prefetchWasiDescriptor(descTarget), signal)
     refs.delete(descriptor)
-    queued++
+    if (ckpt) refs.delete(ckpt)
+    if (ram) refs.delete(ram)
+    queued += 1 + (ckpt ? 1 : 0) + (ram && ram !== ckpt ? 1 : 0)
   }
   if (refs.size && typeof app?.prefetch === 'function') {
     signal?.throwIfAborted()

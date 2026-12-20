@@ -13,8 +13,10 @@ import {
   isCleanTemplateProcess,
   normalizeTemplatePermissions,
   shouldUseTemplate,
+  templateForkUpdates,
   templatePidFor,
 } from '../packages/wasm-os/src/proc-templates.mjs'
+import { prefetchOsProcess } from '../packages/wasm-os/src/os-browser.mjs'
 import { createKernelSession, KERNEL_PROTOCOL } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import {
   openOrCaptureWarmSnapshot,
@@ -300,4 +302,45 @@ test('Tier 2 Wizer snapshot catalog auto-reuses snapshots, verifies cold/warm pa
   const loaded = await readWarmSnapshotCatalog(cas, catalogRef)
   assert.equal(loaded.demo.snapshotRef, first.snapshotRef)
   await assert.rejects(() => putWarmSnapshotCatalog(cas, { bad: { snapshotRef: 'bad', wasmHash: 'bad' } }), /WIZER_CATALOG_INVALID/)
+})
+
+test('templateForkUpdates supports atomic initialInput delivery and prefetchOsProcess bundles checkpointRoot into prefetchWasiDescriptor', () => {
+  const updates = templateForkUpdates({
+    topic: 'proc-tree/tpl-python3',
+    templatePid: 'tpl-python3',
+    fromStep: 1,
+    fromCheckpointRoot: `cas:sha256-${'a'.repeat(64)}`,
+    childPid: 'py-child-1',
+    permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' },
+    initialInput: 'print(42)\n',
+  })
+  assert.deepEqual(updates.map(u => u.command), ['fork', 'setPermissions', 'deliver'])
+  assert.deepEqual(updates[2].input.arguments, { pid: 'py-child-1', kind: 'stdin', data: 'print(42)\n', step: true })
+
+  const custom = templateForkUpdates({
+    templatePid: 'tpl-python3',
+    childPid: 'py-child-2',
+    initialInput: { kind: 'stdin', data: 'x = 1\n', step: false },
+  })
+  assert.deepEqual(custom.map(u => u.command), ['fork', 'deliver'])
+  assert.equal(custom[1].input.arguments.step, false)
+
+  const descriptorRef = `cas:sha256-${'1'.repeat(64)}`
+  const checkpointRoot = `cas:sha256-${'2'.repeat(64)}`
+  const ramRoot = `cas:sha256-${'3'.repeat(64)}`
+  const calls = []
+  const app = {
+    prefetchWasiDescriptor(target) { calls.push(['wasi', target]) },
+    prefetch(refs, opts) { calls.push(['raw', refs, opts]) },
+  }
+  assert.equal(prefetchOsProcess(app, { descriptorRef, checkpointRoot, ramRoot: checkpointRoot, priority: 'high' }).queued, 2)
+  assert.deepEqual(calls, [['wasi', { descriptorRef, checkpointRoot, priority: 'active' }]])
+
+  calls.length = 0
+  assert.equal(prefetchOsProcess(app, { descriptorRef, checkpointRoot, ramRoot, priority: 'idle' }).queued, 3)
+  assert.deepEqual(calls, [['wasi', { descriptorRef, checkpointRoot, ramRoot, priority: 'idle' }]])
+
+  calls.length = 0
+  assert.equal(prefetchOsProcess(app, { checkpointRoot, priority: 'high' }).queued, 1)
+  assert.deepEqual(calls, [['raw', [checkpointRoot], { priority: 'active' }]])
 })

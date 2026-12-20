@@ -110,6 +110,7 @@ export const ERROR_MESSAGES = Object.freeze({
   'proc:deliver_denied': denied('You cannot type into this program.', 'Open your own copy (fork it), or ask the person who started it.'),
   'proc:signal_denied': denied('You cannot stop this program.', 'Ask the person who started it.'),
   'proc:fork_denied': denied('You cannot copy this program.', 'Ask the person who started it.'),
+  'proc:template_admin_required': denied('Only a room administrator can boot a shared warm template.', 'Your workspace will start a fresh instance instead.'),
   'proc:resize_denied': denied('You cannot resize this program’s terminal.', 'Ask the person who started it.'),
   'proc:not_owner': denied('Only the person who started this program can do that.', 'Ask them, or open your own copy.'),
   'proc:path_denied': denied('This program may not use that file.', 'Use a file in your home folder or /mnt/shared.'),

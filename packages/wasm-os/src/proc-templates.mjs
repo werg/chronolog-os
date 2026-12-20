@@ -192,7 +192,8 @@ export function templateSpawnUpdates({
 
 /**
  * Build an atomic single-fact O(1) CoW fork from a clean template with post-fork personalization:
- * `fork` -> optional `setPermissions` (restore interactive deliver rights for child) -> optional `resize` (SIGWINCH).
+ * `fork` -> optional `setPermissions` (restore interactive deliver rights for child) -> optional
+ * `resize` (SIGWINCH) -> optional `initialInput` (`deliver` with `step: true` in the same fact).
  */
 export function templateForkUpdates({
   topic = 'procs',
@@ -202,6 +203,7 @@ export function templateForkUpdates({
   childPid,
   permissions = null,
   tty = null,
+  initialInput = null,
 }) {
   if (!PID_RE.test(templatePid ?? '') || !PID_RE.test(childPid ?? '')) {
     throw templateError('invalid_pid', 'Invalid template or child process id.')
@@ -220,6 +222,16 @@ export function templateForkUpdates({
     // zero wasted post-fork SIGWINCH quanta.
     updates.push(procUpdate(topic, 'resize', { pid: childPid, cols: tty.cols, rows: tty.rows, signal: Boolean(tty.raw) }))
   }
+  if (typeof initialInput === 'string' && initialInput.length > 0) {
+    updates.push(procUpdate(topic, 'deliver', { pid: childPid, kind: 'stdin', data: initialInput, step: true }))
+  } else if (record(initialInput) && typeof initialInput.data === 'string' && initialInput.data.length > 0) {
+    updates.push(procUpdate(topic, 'deliver', {
+      pid: childPid,
+      kind: typeof initialInput.kind === 'string' ? initialInput.kind : 'stdin',
+      data: initialInput.data,
+      step: initialInput.step !== false,
+    }))
+  }
   return updates
 }
 
@@ -235,6 +247,7 @@ export function warmTemplateForkUpdates({
   childPid,
   permissions = null,
   tty = null,
+  initialInput = null,
   extraUpdates = [],
 }) {
   const updates = templateForkUpdates({
@@ -245,6 +258,7 @@ export function warmTemplateForkUpdates({
     childPid,
     permissions,
     tty,
+    initialInput,
   })
   if (Array.isArray(extraUpdates) && extraUpdates.length > 0) updates.push(...extraUpdates)
   return updates

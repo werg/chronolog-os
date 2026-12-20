@@ -269,7 +269,7 @@ test('createKernelSession falls back to cold spawn when template fork returns pr
   const res = await session.execute({ cell: 'cell-1', source: '1 + 1' })
   assert.equal(res.reply.status, 'ok')
   assert.equal(res.kernel.forkedFromTemplate ?? false, false)
-  assert.deepEqual(seen.slice(0, 2), [['fork', 'setPermissions'], ['spawn']])
+  assert.deepEqual(seen.slice(0, 2), [['fork', 'setPermissions', 'deliver'], ['spawn']])
 })
 
 test('prewarm reports only the process observed after permission reconciliation', async () => {
@@ -576,8 +576,8 @@ test('describeOsProgram, prefetchOsProcess, and prefetchOsShell generalize OS pr
 
   const procRes = prefetchOsProcess(app, { descriptorRef: shellDesc, checkpointRoot: ckpt, priority: 'high' })
   assert.equal(procRes.queued, 2)
-  assert.deepEqual(calls[4], ['prefetchWasi', { descriptorRef: shellDesc, priority: 'active' }])
-  assert.deepEqual(calls[5], ['prefetch', [ckpt], { priority: 'active' }])
+  assert.deepEqual(calls[4], ['prefetchWasi', { descriptorRef: shellDesc, checkpointRoot: ckpt, priority: 'active' }])
+  assert.equal(calls.length, 5)
 })
 
 test('generalized POSIX TTY discipline and VFS flush apply uniformly across all REPLs and raw TUIs', () => {
@@ -655,7 +655,7 @@ test('relay ignores leases for a replaced process', async () => {
   } finally { runner.stop() }
 })
 
-test('process prefetch deduplicates roots and cancels both queues', () => {
+test('process prefetch deduplicates roots and cancels queued prefetch handles', () => {
   const signal = new AbortController()
   const ref = digit => 'cas:sha256-' + digit.repeat(64)
   let cancelled = 0
@@ -665,6 +665,6 @@ test('process prefetch deduplicates roots and cancels both queues', () => {
   const app = { prefetch: queue, prefetchWasiDescriptor: queue }
   assert.equal(prefetchOsProcess(app, options).queued, 2)
   signal.abort()
-  assert.equal(cancelled, 2)
+  assert.equal(cancelled, 1)
   assert.throws(() => prefetchOsProcess(app, options), { name: 'AbortError' })
 })

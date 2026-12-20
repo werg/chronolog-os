@@ -572,7 +572,7 @@ test('warm kernel ready-checkpoint template forks in O(1) and rejects mismatched
   assert.equal(forks, 1, 'first notebook forked from template in O(1)')
   assert.equal(first.kernel.forkedFromTemplate, true)
   assert.equal(tree.procs.get(KERNEL_TEMPLATE_PID).permissions.deliver, 'admins', 'explicit template must stay protected')
-  assert.deepEqual(tree.commits.find(c => c.includes('fork')), ['fork', 'setPermissions'], 'child permissions must be restored atomically')
+  assert.deepEqual(tree.commits.find(c => c.includes('fork')), ['fork', 'setPermissions', 'deliver'], 'child permissions and initial cell execute atomically in one fact')
   assert.equal(tree.procs.get(first.kernel.pid).permissions.deliver, 'writers', 'fork must accept the same input as a fresh kernel')
   assert.equal(text(first.reply), '10')
 

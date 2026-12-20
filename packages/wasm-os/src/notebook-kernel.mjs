@@ -396,6 +396,13 @@ export const kernelUpdates = {
     if (CHECKPOINT.test(from.checkpointRoot ?? '')) args.fromCheckpointRoot = from.checkpointRoot
     return [procUpdate(topic, 'fork', args)]
   },
+  /** Atomic single-fact O(1) fork + optional permissions + initial cell delivery & step. */
+  forkAndExecute({ topic = 'procs', from, childPid, permissions = null, line }) {
+    const updates = kernelUpdates.fork({ topic, from, childPid })
+    if (record(permissions)) updates.push(procUpdate(topic, 'setPermissions', { pid: childPid, permissions }))
+    updates.push(procUpdate(topic, 'deliver', { pid: childPid, kind: 'stdin', data: line, step: true }))
+    return updates
+  },
   // End a kernel for good: SIGKILL makes the process `killed`, and it runs no more cells.
   end({ topic = 'procs', pid }) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
@@ -647,24 +654,110 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
     if (choice.decision === 'stale') throw refusal('stale', choice.reason, { head: live })
     let basis = choice.basis
     let kernel = named
-    if (choice.decision === 'spawn') kernel = basis = await spawn(signal)
-    else if (choice.decision === 'fork') kernel = basis = await fork(choice.from, false, signal)
-    const reseed = typeof kernel?.reseed === 'string' ? kernel.reseed : null
-    const wireLine = reseed ? encodeKernelRequest({ id: requestId, cell, source, stream: Boolean(stream), reseed }) : line
-    if (reseed && kernel) {
-      const { reseed: _consumed, ...rest } = kernel
-      kernel = rest
-    }
     let previewed
-    const procs = await transport.apply(kernelUpdates.execute({ topic, pid: basis.pid, line: wireLine }), {
-      expected: basis,
-      signal,
-      check(projected) {
-        const proc = projected?.[basis.pid]
-        if (maxQuanta > 1 && proc?.status === 'yielded') previewed = YIELDED_PENDING
-        else previewed = kernelPending(proc) ? HTTP_PENDING : kernelReply(proc, requestId, { cellFuel, cell })
-      },
-    })
+    let procs = null
+    const checkProjected = pid => projected => {
+      const proc = projected?.[pid]
+      if (maxQuanta > 1 && proc?.status === 'yielded') previewed = YIELDED_PENDING
+      else previewed = kernelPending(proc) ? HTTP_PENDING : kernelReply(proc, requestId, { cellFuel, cell })
+    }
+    const isTemplateForkRefusal = error => {
+      if (typeof error?.templateForkRefused === 'boolean') return error.templateForkRefused
+      const reason = error?.reason ?? error?.code
+      return error?.code === 'kernel:refused' &&
+        ['proc:fork_denied', 'proc:not_found', 'proc:unknown_pid', 'proc:unknown_checkpoint'].includes(reason)
+    }
+
+    if (choice.decision === 'spawn') {
+      // Fast path: when a clean pre-booted template exists, fork + personalize permissions +
+      // deliver & execute the first cell in ONE atomic fact (eliminating 1 full RTT + intermediate
+      // checkpoint). Falls back cleanly to cold spawn if the template fork itself is refused.
+      const activeTplPid = resolveTemplatePid()
+      if (typeof activeTplPid === 'string' && activeTplPid) {
+        let tpl = await transport.get(activeTplPid)
+        if (!tpl && autoSeedTemplate) {
+          try {
+            await warmTemplate(activeTplPid, signal)
+            tpl = await transport.get(activeTplPid)
+          } catch (error) {
+            if (error?.reason !== 'proc:template_admin_required') throw error
+          }
+        }
+        if (isCleanKernelTpl(tpl)) {
+          if (signal?.aborted) throw interrupted()
+          const ready = kernelReady(tpl)
+          const tplBasis = kernelBasis(tpl, activeTplPid)
+          const childPid = pidFor()
+          const reseed = deterministicForkSeed(childPid, tplBasis.checkpointRoot ?? '')
+          const wireLine = encodeKernelRequest({ id: requestId, cell, source, stream: Boolean(stream), reseed })
+          try {
+            procs = await transport.apply(
+              kernelUpdates.forkAndExecute({
+                topic,
+                from: tplBasis,
+                childPid,
+                permissions: { ...kernelPermissions, ...permissions },
+                line: wireLine,
+              }),
+              { signal, check: checkProjected(childPid) },
+            )
+            basis = { pid: childPid, incarnation: tplBasis.incarnation, step: tplBasis.step, checkpointRoot: tplBasis.checkpointRoot }
+            kernel = {
+              ...basis, window, ...ready, count: 0,
+              forkedFrom: { pid: activeTplPid, step: tplBasis.step },
+              forkedFromTemplate: true,
+              templatePid: activeTplPid,
+            }
+          } catch (error) {
+            if (!isTemplateForkRefusal(error)) throw error
+            previewed = undefined
+            procs = null
+          }
+        }
+      }
+      if (!procs) {
+        // Cold spawn (skipping template re-check since we already attempted it above)
+        if (signal?.aborted) throw interrupted()
+        const pid = pidFor()
+        const proc = await start(pid, kernelUpdates.spawn({ topic, pid, descriptorRef, cellFuel, quantumFuel, env, ...(permissions && { permissions }) }), signal)
+        const ready = kernelReady(proc)
+        if (!ready) throw refusal('start', 'The kernel did not start. ' + String(proc?.stderr ?? '').trim().split('\n').at(-1))
+        kernel = basis = { ...kernelBasis(proc, pid), window, ...ready, count: 0 }
+      }
+    } else if (choice.decision === 'fork') {
+      // Forking an existing waiting kernel (notebook fork / rewind) also combines fork + first cell
+      // into one atomic fact whenever the source state is already waiting for input.
+      if (head && waitingForInput(head)) {
+        if (signal?.aborted) throw interrupted()
+        const childPid = pidFor()
+        procs = await transport.apply(
+          kernelUpdates.forkAndExecute({ topic, from: choice.from, childPid, line }),
+          { signal, check: checkProjected(childPid) },
+        )
+        basis = { pid: childPid, incarnation: choice.from.incarnation ?? null, step: choice.from.step ?? null, checkpointRoot: choice.from.checkpointRoot ?? null }
+        kernel = {
+          ...basis, window,
+          implementation: choice.from.implementation, python: choice.from.python,
+          count: choice.from.count ?? 0,
+          forkedFrom: { pid: choice.from.pid, step: choice.from.step },
+        }
+      } else {
+        kernel = basis = await fork(choice.from, false, signal)
+      }
+    }
+    if (!procs) {
+      const reseed = typeof kernel?.reseed === 'string' ? kernel.reseed : null
+      const wireLine = reseed ? encodeKernelRequest({ id: requestId, cell, source, stream: Boolean(stream), reseed }) : line
+      if (reseed && kernel) {
+        const { reseed: _consumed, ...rest } = kernel
+        kernel = rest
+      }
+      procs = await transport.apply(kernelUpdates.execute({ topic, pid: basis.pid, line: wireLine }), {
+        expected: basis,
+        signal,
+        check: checkProjected(basis.pid),
+      })
+    }
     // The committed state answers; a transport that returns its preview gives
     // the same state, since the run executes with the same operation inputs.
     let after = procs?.[basis.pid] ?? await transport.get(basis.pid)
