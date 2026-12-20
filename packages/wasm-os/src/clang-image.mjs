@@ -10,7 +10,7 @@
 // Neither program uses Wasm exceptions, so both run in an OS without the wasm-eh-v1 profile. A C++
 // program they build does use them, and runs where the profile is on (or as a job, which lowers them).
 import { casRef, putBlobDag, putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
-import { prebuildWasiToolBuilds, toolLimits } from './wasi-package.mjs'
+import { toolLimits } from './wasi-package.mjs'
 
 export const CLANG_IMAGE_FORMAT = 'chronolog-os-clang-image/v1'
 // The driver compiles C++ as c++, g++ or clang++ (or with --driver-mode=g++).
@@ -35,7 +35,7 @@ export const CLANG_IMAGE_ARCHIVE = Object.freeze({
  * Store the toolchain in `cas` and return `{ command: pkgRef }` for CC_COMMANDS and LLVM_COMMANDS.
  * `readFile(path)` returns the bytes of a path below the artifacts directory (`clang/bin/cc.wasm`).
  */
-export async function clangImagePackages(cas, { index, readFile, prebuild = false } = {}) {
+export async function clangImagePackages(cas, { index, readFile } = {}) {
   if (index?.format !== CLANG_IMAGE_FORMAT || typeof index.dir !== 'string' || typeof index.files !== 'object' ||
       !index.files['bin/cc.wasm'] || !index.files['bin/llvm.wasm']) {
     throw new Error('CLANG_IMAGE_INDEX_INVALID')
@@ -57,21 +57,12 @@ export async function clangImagePackages(cas, { index, readFile, prebuild = fals
     const libRoot = (await putTreeDag(store, Object.fromEntries(libEntries), 'public')).ref
     const version = String(index.llvm)
     const program = async (name, entry, commands, tool) => {
-      const bytes = await read(entry)
-      const { hash } = await putBlobDag(store, bytes, 'public')
-      const builds = prebuild
-        ? await prebuildWasiToolBuilds(store, bytes, { maxMemoryBytes: limits.maxMemoryBytes, lowerings: ['none', 'static'] })
-        : null
+      const { hash } = await putBlobDag(store, await read(entry), 'public')
       const ref = (await putPackageDag(store, {
         name, version, runtime: 'wasi-proc-v3',
         fileRefs: { [entry]: casRef(hash) },
         wasm: { entry, abi: 'wasi-proc-v3' },
-        tool: {
-          bin: Object.fromEntries(commands.map(command => [command, entry])),
-          ...tool,
-          limits,
-          ...(builds ? { builds } : {}),
-        },
+        tool: { bin: Object.fromEntries(commands.map(command => [command, entry])), ...tool, limits },
       }, 'public')).ref
       return Object.fromEntries(commands.map(command => [command, ref]))
     }

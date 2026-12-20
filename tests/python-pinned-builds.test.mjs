@@ -40,19 +40,13 @@ const held = async (cas, root) => (await cas.get(root, 'public')) !== null
 test('the image\'s builds are on the host, named by its root for a host to hold, but in no closure of the image', gate, async t => {
   const { hostCas, imageNodes, root } = await imageOs(t)
   assert.ok(programs().some(([, p]) => p.lowering === 'side'), 'no extension module build')
-  // The root names them for a host to hold beside it, sorted and once each. Since the default
-  // coding tools pin pre-instrumented builds too (os.mjs defaultCodingPackages), the Python image's
-  // builds are a subset of the root's, and every build the root names obeys the same rule.
-  assert.deepEqual(root.builds, [...new Set(root.builds)].sort())
-  const named = new Set(root.builds)
+  // The root names them for a host to hold beside it. They are the only builds it pins: the coding
+  // tools and Clang are built on first use, then kept and claimed (os.mjs defaultCodingPackages),
+  // so preparing an image neither lowers nor stores them.
+  assert.deepEqual(root.builds, [...new Set(programs().map(([, p]) => p.root))].sort(), 'the image pins only the Python image\'s builds')
   for (const [key, program] of programs()) {
-    assert.ok(named.has(program.root), `${key}: ${program.source} not named by the root`)
     assert.ok(await held(hostCas, program.root), `${key}: ${program.source} not stored`)
     assert.ok(!imageNodes.has(program.root), `${key}: ${program.source} in the image's closure`)
-  }
-  for (const build of root.builds) {
-    assert.ok(await held(hostCas, build), `pinned build ${build} not stored`)
-    assert.ok(!imageNodes.has(build), `pinned build ${build} in the image's closure`)
   }
 })
 
