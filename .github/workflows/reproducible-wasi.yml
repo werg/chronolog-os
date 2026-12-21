@@ -29,6 +29,16 @@ on:
       - '.github/actions/os-image/**'
       - 'scripts/build-cc.py'
       - 'scripts/package_notices.py'
+      - 'tests/specialty*.test.mjs'
+      - 'tests/core-*.test.mjs'
+      - 'tests/python-extension-jobs.test.mjs'
+      - 'tests/python-wheels-runtime.test.mjs'
+      - 'tests/python-pip-drive.test.mjs'
+      - 'tests/fixtures/python-extension/**'
+      - 'tests/python-sdist-build.test.mjs'
+      - 'tests/fixtures/python-sdist/**'
+      - 'packages/nix-autoport/clang/**'
+      - 'packages/nix-autoport/python/**'
       - 'scripts/verify-wasi-builds.mjs'
       - 'scripts/test-strict.mjs'
       - 'scripts/verification-inventory.mjs'
@@ -109,8 +119,8 @@ jobs:
             python/SHA256SUMS
           if-no-files-found: error
 
-  # Runs in parallel with `build` and `verify` on ubuntu-24.04; caches a verified pass
-  # keyed on its exact Nix, OS-runtime, Chronolog and test inputs (bypassed on workflow_dispatch).
+  # Runs in parallel with `build` and `verify` on ubuntu-24.04 (not duplicated on ubuntu-22.04
+  # and never blocking `verify`); Nix outputs are cached by `wasi-output`.
   python-dynamic:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -130,43 +140,16 @@ jobs:
       - uses: ./.github/actions/wasi-output
         with:
           package: extension
-      - id: pass-key
-        run: |
-          set -euo pipefail
-          digest=$(
-            {
-              cat "$RUNNER_TEMP/wasi/autoport.python.image.dynamic/hash"
-              cat "$RUNNER_TEMP/wasi/autoport.python.wheelhouse/hash"
-              cat "$RUNNER_TEMP/wasi/extension/hash"
-              find packages/wasm-os/src packages/wasm-os/artifacts vendor/chronolog scripts tests/python-extension-jobs.test.mjs tests/python-wheels-runtime.test.mjs tests/python-pip-drive.test.mjs -type f 2>/dev/null | sort | xargs sha256sum
-              sha256sum package-lock.json packages/nix-autoport/image-files.json packages/nix-autoport/python.json
-            } | sha256sum | cut -d' ' -f1
-          )
-          echo "key=python-dynamic-pass-v1-$digest" >> "$GITHUB_OUTPUT"
-      - id: pass-cache
-        if: github.event_name != 'workflow_dispatch'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: .cache/python-dynamic-pass
-          key: ${{ steps.pass-key.outputs.key }}
-      - if: steps.pass-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - if: steps.pass-cache.outputs.cache-hit != 'true'
-        run: npm ci --ignore-scripts
-      - if: steps.pass-cache.outputs.cache-hit != 'true'
-        uses: ./.github/actions/os-image
+      - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
       - name: Import a C extension in a CPython job on the dynamic interpreter, run the wheelhouse's numpy, pandas, scipy and matplotlib, and %pip install numpy onto the drive
-        if: steps.pass-cache.outputs.cache-hit != 'true'
-        run: |
-          node scripts/test-strict.mjs --group python-dynamic
-          mkdir -p .cache/python-dynamic-pass
-          echo "${{ steps.pass-key.outputs.key }}" > .cache/python-dynamic-pass/verified
+        run: node scripts/test-strict.mjs --group python-dynamic
 
-  # Runs in parallel with `build`, `verify`, and `python-dynamic` on ubuntu-24.04; caches a
-  # verified pass keyed on its exact Nix, Clang, OS-runtime, Chronolog and test inputs.
+  # Runs in parallel with `build`, `verify`, and `python-dynamic` on ubuntu-24.04.
   python-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -183,41 +166,17 @@ jobs:
       - uses: ./.github/actions/wasi-output
         with:
           package: autoport.python.wheelhouse
-      - id: pass-key
-        run: |
-          set -euo pipefail
-          digest=$(
-            {
-              cat "$RUNNER_TEMP/wasi/autoport.python.image.dynamic/hash"
-              cat "$RUNNER_TEMP/wasi/autoport.python.wheelhouse/hash"
-              find packages/wasm-os/src packages/wasm-os/artifacts vendor/chronolog scripts tests/python-sdist-build.test.mjs tests/fixtures/python-sdist -type f 2>/dev/null | sort | xargs sha256sum
-              sha256sum package-lock.json packages/nix-autoport/image-files.json packages/nix-autoport/python.json packages/nix-autoport/clang.json
-            } | sha256sum | cut -d' ' -f1
-          )
-          echo "key=python-build-pass-v1-$digest" >> "$GITHUB_OUTPUT"
-      - id: pass-cache
-        if: github.event_name != 'workflow_dispatch'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: .cache/python-build-pass
-          key: ${{ steps.pass-key.outputs.key }}
-      - if: steps.pass-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - if: steps.pass-cache.outputs.cache-hit != 'true'
-        run: npm ci --ignore-scripts
-      - if: steps.pass-cache.outputs.cache-hit != 'true'
-        uses: ./.github/actions/os-image
+      - run: npm ci --ignore-scripts
+      - uses: ./.github/actions/os-image
       - name: Build a C extension from its sdist with pip in the OS (the dynamic interpreter, its wheelhouse and the image's Clang)
-        if: steps.pass-cache.outputs.cache-hit != 'true'
         run: |
           node scripts/build-python-image.mjs --from "$PYTHON_DYNAMIC_IMAGE" --wheelhouse "$PYTHON_WHEELHOUSE"
           node scripts/fetch-clang-image.mjs
           node scripts/test-strict.mjs --group python-build
-          mkdir -p .cache/python-build-pass
-          echo "${{ steps.pass-key.outputs.key }}" > .cache/python-build-pass/verified
 
   verify:
     needs: build
