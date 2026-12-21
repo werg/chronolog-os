@@ -58,8 +58,8 @@ test('nextCellAfterFreshRun advances cursor past freshly run cells without pulli
     metadata: {}, ...(run && { run }),
   })
   const base = [mk('intro', 'markdown'), mk('c1'), mk('c2'), mk('c3')]
-  const afterC1 = [mk('intro', 'markdown'), mk('c1', 'code', 1, { operationId: 'op1', at: 100 }), mk('c2'), mk('c3')]
-  const afterC2 = [mk('intro', 'markdown'), mk('c1', 'code', 1, { operationId: 'op1', at: 100 }), mk('c2', 'code', 2, { operationId: 'op2', at: 200 }), mk('c3')]
+  const afterC1 = [mk('intro', 'markdown'), mk('c1', 'code', 1, { pid: 'nb-w-1', request: 'r1', at: 100 }), mk('c2'), mk('c3')]
+  const afterC2 = [mk('intro', 'markdown'), mk('c1', 'code', 1, { pid: 'nb-w-1', request: 'r1', at: 100 }), mk('c2', 'code', 2, { pid: 'nb-w-1', request: 'r2', at: 200 }), mk('c3')]
   // Cursor sitting on c1 (or earlier intro) advances to c2 when c1 is freshly run
   assert.equal(nextCellAfterFreshRun(base, afterC1, 'c1'), 'c2')
   assert.equal(nextCellAfterFreshRun(base, afterC1, 'intro'), 'c2')
@@ -70,10 +70,10 @@ test('nextCellAfterFreshRun advances cursor past freshly run cells without pulli
   // Multi-cell catchup advances to the cell after the latest freshly run cell
   assert.equal(nextCellAfterFreshRun(base, afterC2, 'c1'), 'c3')
   // Fresh run of the final cell stays on that cell (does not invent an id)
-  const afterC3 = [mk('intro', 'markdown'), mk('c1', 'code', 1, { operationId: 'op1', at: 100 }), mk('c2', 'code', 2, { operationId: 'op2', at: 200 }), mk('c3', 'code', 3, { operationId: 'op3', at: 300 })]
+  const afterC3 = [mk('intro', 'markdown'), mk('c1', 'code', 1, { pid: 'nb-w-1', request: 'r1', at: 100 }), mk('c2', 'code', 2, { pid: 'nb-w-1', request: 'r2', at: 200 }), mk('c3', 'code', 3, { pid: 'nb-w-1', request: 'r3', at: 300 })]
   assert.equal(nextCellAfterFreshRun(afterC2, afterC3, 'c3'), 'c3')
-  // A run on a forked kernel can count lower: the cell's run record (cell.run) has a new operation id
-  const ranOn = [mk('intro', 'markdown'), mk('c1', 'code', 3, { operationId: 'op1', at: 100 }), mk('c2'), mk('c3')]
-  const forked = [mk('intro', 'markdown'), mk('c1', 'code', 1, { operationId: 'op9', at: 400 }), mk('c2'), mk('c3')]
-  assert.equal(nextCellAfterFreshRun(ranOn, forked, 'c1'), 'c2', 'a run with a new operation id is fresh whatever its count')
+  // A run on a forked kernel can count lower: the cell's run record (cell.run) names a new request
+  const ranOn = [mk('intro', 'markdown'), mk('c1', 'code', 3, { pid: 'nb-w-1', request: 'r1', at: 100 }), mk('c2'), mk('c3')]
+  const forked = [mk('intro', 'markdown'), mk('c1', 'code', 1, { pid: 'nb-w-1', request: 'r9', at: 400 }), mk('c2'), mk('c3')]
+  assert.equal(nextCellAfterFreshRun(ranOn, forked, 'c1'), 'c2', 'a run with a new request is fresh whatever its count')
 })

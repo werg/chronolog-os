@@ -18,10 +18,11 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { connectNotebook, fromIpynb, ipynbLens, ipynbText, sourceStamp } from 'chronolog-ipynb-lens'
 import { EXPLORE_NOTEBOOK } from 'chronolog-notebook-seed'
-import { inlineOutputs, outputFiles } from '../../packages/wasm-os/src/notebook-outputs.mjs'
+import { inlineOutputs, outputFiles, sha256Hex } from '../../packages/wasm-os/src/notebook-outputs.mjs'
+import { replyText } from '../../packages/wasm-os/src/kernel-runs.mjs'
 import { notebookPageHtml } from './notebook-publish.mjs'
 import { PREVIEW_HEIGHT, PREVIEW_WIDTH, drawPreview, plotUrl, previewModel } from './notebook-preview.mjs'
-import { cellLabel, editorLabel, installResult, kernelLine, keyboardScroll, linkedCell, nextCellAfterFreshRun, outputsLabel, peerActivityText, progressText, size, trustMark } from './notebook-status.mjs'
+import { cellLabel, editorLabel, installResult, kernelLine, keyboardScroll, linkedCell, nextCellAfterFreshRun, outputsLabel, peerActivityText, progressText, size, trustEpochOf, trustMark, TRUST_WAITING } from './notebook-status.mjs'
 import { highlightSpecs } from './notebook-theme.mjs'
 
 const notices = globalThis.chronologNotebookNotices ?? ''
@@ -50,7 +51,9 @@ const views = new Map()
 const notes = new Map() // id -> { text, kind } shown under a cell, never saved
 const liveStreams = new Map() // id -> [{ output_type: 'stream', name, text }] live streaming output while running
 const stored = new Map() // sha256 -> a stored output's value, read once from the drive
-const trusted = new Map() // operation id -> { state, label } from the Desktop, asked once
+const trusted = new Map() // trustKey(cell) -> { state, label } from the Desktop, asked per run, outputs and source, and again when its trustEpoch moves
+const asked = new Map() // trust key -> the latest ask for it: only its answer is kept
+let trustEpoch = 0 // the Desktop's last trustEpoch (what its browser checked changed when it moves)
 let revealed = null // the cell a link just opened, marked for a moment
 const compares = new Map() // id -> { label, outputs, error } from a run as of an earlier time, never saved
 // Re-run a cell against the kernel as it was this long ago.
@@ -164,22 +167,45 @@ function outputNodes(outputs) {
   return box
 }
 
-// Who ran the cell and when (the document's record), with what the Desktop could check of it.
-function renderRun(cell, into) {
 // A run names the source it executed (run.of): outputs of an earlier source are kept and say so.
 const staleRun = cell => cell.cell_type === 'code' && typeof cell.run?.of === 'string' && cell.run.of !== sourceStamp(cell.source)
-// The run record a cell keeps: the Desktop's record and the source it ran, when known.
+// The run record a cell keeps: which run it shows (its kernel and request, the process tree's
+// record of it: kernel-runs.mjs), when, and the source it ran, when known. Who ran it is never the
+// document's word: the Desktop reads it from the run's signed record.
 const runRecord = (run, source) => ({ ...(run ?? {}), ...(typeof source === 'string' && { of: sourceStamp(source) }) })
+const namesRun = run => typeof run?.pid === 'string' && typeof run?.request === 'string'
 
+// The trust answer's key: the run, and what the cell shows now (its outputs and source)
+const outputStamps = new WeakMap()
+function trustKey(cell) {
+  const run = cell?.run
+  if (!namesRun(run)) return null
+  const outputs = cell.outputs ?? []
+  let stamp = outputStamps.get(outputs)
+  if (stamp === undefined) outputStamps.set(outputs, stamp = sourceStamp(JSON.stringify(outputs)))
+  return `${run.pid}|${run.request}|${stamp}|${sourceStamp(cell.source)}`
+}
+
+// What the Desktop compares with the run's record: sha256 of the cell's outputs, its stored plots
+// read back in (null when one cannot be read), and of its source.
+const sha = text => sha256Hex(new TextEncoder().encode(text))
+async function runDigests(cell) {
+  const outputs = await inlineOutputs(cell.outputs ?? [], readStored)
+  const complete = outputs.every(output => outputFiles(output).length === 0)
+  return { outputs: complete ? await sha(replyText(outputs)) : null, source: await sha(String(cell.source ?? '')) }
+}
+
+// When the cell ran, with who signed the run and whether its output is what the run printed.
+function renderRun(cell, into) {
   into.replaceChildren()
   const run = cell.run
   if (cell.cell_type !== 'code' || !run) return
-  if (run.by) {
+  if (namesRun(run)) {
     const when = Number.isFinite(run.at) ? new Date(run.at) : null
     const text = document.createElement('span')
-    text.textContent = 'Ran by ' + run.by + (when ? ' · ' + when.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '')
+    text.textContent = 'Ran' + (when ? ' ' + when.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '')
     if (when) text.title = when.toISOString()
-    into.append(text, trustBadge(run))
+    into.append(text, trustBadge(cell))
   }
   if (staleRun(cell)) {
     const stale = document.createElement('span')
@@ -227,14 +253,28 @@ function resolveConflict(id, keep) {
   setDoc({ ...doc, cells })
 }
 
-function recordTrust(run, trust) {
-  if (!run?.operationId || !trust || typeof trust !== 'object') return
-  trusted.set(run.operationId, {
+function recordTrust(cell, trust) {
+  const key = trustKey(cell)
+  if (!key || !trust || typeof trust !== 'object') return
+  trusted.set(key, {
     state: String(trust.state ?? 'unknown'),
     label: String(trust.label ?? 'Not checked'),
     tone: typeof trust.tone === 'string' ? trust.tone : null,
     detail: typeof trust.detail === 'string' ? trust.detail : null,
+    // who signed the run, as the Desktop read it from the run's record (a published page names them)
+    signer: typeof trust.signer === 'string' && trust.signer ? trust.signer : null,
   })
+}
+
+// The cells whose run the Desktop read, and whose output is the run's: who signed each.
+function runSigners() {
+  /** @type {Record<string, string>} */
+  const signers = {}
+  for (const cell of doc.cells) {
+    const known = trusted.get(trustKey(cell))
+    if (known?.signer && known.state !== 'differs') signers[cell.id] = known.signer
+  }
+  return signers
 }
 
 // A quiet badge (trustMark) shows a mark; its tooltip and accessible name keep the same words.
@@ -254,26 +294,35 @@ function paintTrust(badge, /** @type {{ state?: any, label?: any, tone?: any, de
   badge.replaceChildren(mark, words)
 }
 
-// The Desktop's trust badge for the run (UX2's trustBadge, answered by the host): who signed it,
-// whether this window ran it, and what this browser checked. Nothing is claimed until it answers.
-function trustBadge(run) {
+// The Desktop's trust badge for the cell's run (UX2's trustBadge, answered by the host from the
+// run's record): who signed it, whether this window ran it, what this browser checked, and whether
+// the cell shows what the run printed. Nothing is claimed until it answers.
+function trustBadge(cell) {
   const badge = document.createElement('span')
   badge.className = 'trust'
-  const known = trusted.get(run.operationId)
+  const key = trustKey(cell)
+  const known = key ? trusted.get(key) : null
   if (known) {
     paintTrust(badge, known)
-  } else if (connection && typeof run.operationId === 'string') {
-    paintTrust(badge, { state: 'checking', label: 'Checking…' })
-    trusted.set(run.operationId, { state: 'checking', label: 'Checking…' })
-    connection.kernel({ op: 'trust', operationId: run.operationId, by: run.by }).then(
-      answer => { trusted.set(run.operationId, { state: String(answer?.state ?? 'unknown'), label: String(answer?.label ?? 'Not checked'),
-        tone: typeof answer?.tone === 'string' ? answer.tone : null, detail: typeof answer?.detail === 'string' ? answer.detail : null }) },
-      () => { trusted.set(run.operationId, { state: 'unknown', label: 'Not checked' }) },
-    ).finally(render)
+  } else if (connection && key) {
+    paintTrust(badge, TRUST_WAITING)
+    askTrust(cell, key)
   } else {
     paintTrust(badge, { state: 'unknown', label: 'Not checked' })
   }
   return badge
+}
+
+// Ask the Desktop for the cell's badge (again with `again`, which drops the answer of an ask still out).
+function askTrust(cell, key, again = false) {
+  if (asked.has(key) && !again) return
+  const ask = {}
+  asked.set(key, ask)
+  const latest = () => asked.get(key) === ask
+  runDigests(cell).then(digests => connection.kernel({ op: 'trust', pid: cell.run.pid, request: cell.run.request, ...digests })).then(
+    answer => { if (latest()) recordTrust(cell, answer) },
+    () => { if (latest()) trusted.set(key, { state: 'unknown', label: 'Not checked' }) },
+  ).finally(() => { if (latest()) asked.delete(key); render() })
 }
 
 function renderCompare(cell, into) {
@@ -561,19 +610,20 @@ function updateView(cell, view) {
     }
   }
   const runMeta = cell.run ?? null
-  const trustState = runMeta?.operationId ? (trusted.get(runMeta.operationId) ?? null) : null
-  const runKey = runMeta ? `${runMeta.operationId ?? ''}|${runMeta.by ?? ''}|${runMeta.at ?? ''}|${trustState?.state ?? ''}|${trustState?.label ?? ''}|${staleRun(cell)}` : ''
+  const key = trustKey(cell)
+  const trustState = key ? (trusted.get(key) ?? null) : null
+  const runKey = runMeta ? `${key ?? ''}|${runMeta.at ?? ''}|${trustState?.state ?? ''}|${trustState?.label ?? ''}|${staleRun(cell)}` : ''
   if (view.lastRunKey !== runKey) {
     view.lastRunKey = runKey
     renderRun(cell, view.ran)
   }
-  const compare = compares.get(cell.id) ?? null
-  if (view.lastCompareRef !== compare) {
   const conflictKey = cell.conflict ? cell.conflict.of + '|' + position(cell.conflict.of) : ''
   if (view.lastConflictKey !== conflictKey) {
     view.lastConflictKey = conflictKey
     renderConflict(cell, view.conflict)
   }
+  const compare = compares.get(cell.id) ?? null
+  if (view.lastCompareRef !== compare) {
     view.lastCompareRef = compare
     renderCompare(cell, view.compare)
   }
@@ -786,11 +836,12 @@ async function continueSharedKernel() {
       const nextKernel = { ...doc.kernel, ...result.kernel }
       const reply = result.reply
       const cellId = result.cell ?? null
-      recordTrust(result.run, result.trust)
       const nextCells = reply && cellId
         ? doc.cells.map(item => item.id === cellId
           ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount, run: runRecord(result.run, null) } : item)
         : doc.cells
+      const ran = cellId ? nextCells.find(item => item.id === cellId) : null
+      if (ran) recordTrust(ran, result.trust)
       const isEditing = Boolean(document.activeElement?.closest?.('.cm-editor'))
       if (!isEditing) {
         const advanceTo = nextCellAfterFreshRun(doc.cells, nextCells, selected)
@@ -824,6 +875,10 @@ function applyLiveStreams(cellId, streams) {
 }
 
 function applyKernelStatus(status) {
+  // What the Desktop's browser checked changed: each badge held is asked for again, and stays as it was until it answers
+  const epoch = trustEpochOf(status, trustEpoch)
+  trustEpoch = epoch.epoch
+  if (epoch.moved && connection) for (const cell of doc.cells) { const key = trustKey(cell); if (key && trusted.has(key)) askTrust(cell, key, true) }
   const prevRemote = remoteRunner()
   const prevRemoteCell = prevRemote?.cell ?? null
   peerStatus = status ?? null
@@ -881,14 +936,14 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
   const startCell = find(id)
   const startedKernel = doc.kernel
   const startedSource = startCell?.source ?? ''
-  const startedOpId = startCell?.run?.operationId ?? null
+  const startedRun = startCell?.run?.request ?? null
   const startedExecCount = startCell?.execution_count ?? null
   const peerRanSameCell = () => {
     const cur = find(id)
     if (!cur || cur.source !== startedSource) return null
-    const opId = cur.run?.operationId ?? null
-    if (opId && opId !== startedOpId) return cur.run ?? { by: 'another peer' }
-    if (cur.execution_count !== startedExecCount && cur.execution_count != null) return cur.run ?? { by: 'another peer' }
+    const ran = cur.run?.request ?? null
+    if (ran && ran !== startedRun) return cur.run
+    if (cur.execution_count !== startedExecCount && cur.execution_count != null) return cur.run ?? {}
     return null
   }
   clearTimeout(peerDrainTimer)
@@ -942,27 +997,28 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
       const already = peerRanSameCell()
       if (already) {
         if (unsavedEdits) notify()
-        note(id, already.by ? `Ran by ${already.by}.` : '')
+        note(id, 'Another run of this cell came first.')
         ok = true
       } else if (!autoRetried) {
         note(id, 'Another run started the kernel first — running on it…', 'running')
         retryOnLatest = { intent: 'run', maxQuanta }
       } else {
         rewound = false
-        recordTrust(run, trust)
+        const ranCell = item => ({ ...item, outputs: reply.outputs, execution_count: reply.executionCount, run: runRecord(run, request.source) })
+        if (find(id)) recordTrust(ranCell(find(id)), trust)
         clearInterval(elapsedTimer)
         liveStreams.delete(id)
         running = null
         notes.delete(id)
-        setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id
-          ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount, run: runRecord(run, request.source) } : item) })
+        setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id ? ranCell(item) : item) })
         renderedDone = true
         ok = reply.status === 'ok'
       }
     } else {
       rewound = false
       // Seed trust badge and final note BEFORE setDoc so everything paints in one DOM pass with zero follow-up trust RPC.
-      recordTrust(run, trust)
+      const ranCell = item => ({ ...item, outputs: reply.outputs, execution_count: reply.executionCount, run: runRecord(run, request.source) })
+      if (find(id)) recordTrust(ranCell(find(id)), trust)
       clearInterval(elapsedTimer)
       liveStreams.delete(id)
       running = null
@@ -975,8 +1031,7 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
       else if (installed) finalNote = installed
       else if (requeued) finalNote = 'Ran on the current kernel, after the runs accepted before it.'
       if (finalNote) notes.set(id, { text: finalNote, kind: '' }); else notes.delete(id)
-      setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id
-        ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount, run: runRecord(run, request.source) } : item) })
+      setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id ? ranCell(item) : item) })
       renderedDone = true
       ok = reply.status === 'ok'
     }
@@ -990,7 +1045,7 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
         }
         const already = peerRanSameCell()
         if (already) {
-          note(id, already.by ? `Ran by ${already.by}.` : '')
+          note(id, 'Another run of this cell came first.')
           ok = true
         } else if (!autoRetried) {
           const synced = Boolean(doc.kernel && (!error.head || (doc.kernel.pid === error.head.pid && doc.kernel.step >= error.head.step)))
@@ -1070,28 +1125,30 @@ async function runAsOf(id) {
   render()
 }
 
+// A stored plot's bytes, read once from the drive (inlineOutputs' `read`), or null.
+async function readStored(path) {
+  const found = doc.cells.flatMap(item => item.outputs ?? []).flatMap(outputFiles).find(([, ref]) => ref.path === path)
+  if (!found) return null
+  const [mime, ref] = found
+  let value = stored.get(ref.sha256)
+  if (value === undefined && connection) value = (await connection.kernel({ op: 'output', mime, ...ref }).catch(() => ({}))).value
+  if (typeof value !== 'string') return null
+  stored.set(ref.sha256, value)
+  return mime === 'image/svg+xml' ? new TextEncoder().encode(value) : Uint8Array.from(atob(value), c => c.charCodeAt(0))
+}
+
 // The notebook with its stored plots read back in, for a file that leaves the Desktop.
 async function withStoredOutputs() {
   commitAll()
-  const read = async path => {
-    const found = doc.cells.flatMap(item => item.outputs ?? []).flatMap(outputFiles).find(([, ref]) => ref.path === path)
-    if (!found) return null
-    const [mime, ref] = found
-    let value = stored.get(ref.sha256)
-    if (value === undefined && connection) value = (await connection.kernel({ op: 'output', mime, ...ref }).catch(() => ({}))).value
-    if (typeof value !== 'string') return null
-    stored.set(ref.sha256, value)
-    return mime === 'image/svg+xml' ? new TextEncoder().encode(value) : Uint8Array.from(atob(value), c => c.charCodeAt(0))
-  }
   const cells = []
-  for (const cell of doc.cells) cells.push(cell.outputs ? { ...cell, outputs: await inlineOutputs(cell.outputs, read) } : cell)
+  for (const cell of doc.cells) cells.push(cell.outputs ? { ...cell, outputs: await inlineOutputs(cell.outputs, readStored) } : cell)
   return { ...doc, cells }
 }
 
 // A static page of the notebook, plots included, downloaded as one HTML file.
 async function publish() {
   const html = notebookPageHtml(await withStoredOutputs(), {
-    title: 'Explore the notebook', publishedAt: Date.now(),
+    title: 'Explore the notebook', publishedAt: Date.now(), signers: runSigners(),
     markdown: text => marked.parse(text, { async: false }), sanitize,
   })
   download('explore.html', html, 'text/html')

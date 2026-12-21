@@ -588,12 +588,30 @@ export const sites = [
   ['tests/notebook-polish.test.mjs', 'the save picture is the last cell that ran with its output, or its plot', notebookPreview, [
     ['item.execution_count > last.execution_count ? item : last', 'item', 'the highest execution count, not the last cell in the page'],
   ]],
-  // A cell's run record is top-level in the ipynb lens document (cell.run), merged with its outputs as one group
+  // A cell's run record is top-level in the ipynb lens document (cell.run) and names its run (pid, request);
+  // who ran it is read from the run's record (kernel-runs.mjs), never from the document
   ['tests/notebook-polish.test.mjs', 'a published page shows the cells and their outputs and runs nothing', 'scripts/desktop-apps/notebook-publish.mjs', [
-    ['    const run = cell.run\n', '    const run = cell.metadata?.chronolog?.run\n', "the cell's run record names who ran it"],
+    ["    const signer = Object.hasOwn(signers, cell.id) && typeof signers[cell.id] === 'string' ? signers[cell.id] : null\n",
+      "    const signer = run?.by ?? null\n", "the signer the Desktop read from the run's record names who ran it"],
   ]],
   ['tests/desktop-notebook.test.mjs', 'nextCellAfterFreshRun advances cursor past freshly run cells without pulling a further-down cursor backward', 'scripts/desktop-apps/notebook-status.mjs', [
-    ['    const nextOp = cell.run?.operationId ?? null', '    const nextOp = cell.metadata?.chronolog?.run?.operationId ?? null', 'a run with a new operation id is fresh whatever its count'],
+    ['    const nextOp = cell.run?.request ?? null', '    const nextOp = cell.run?.operationId ?? null', 'a run with a new request is fresh whatever its count'],
+  ]],
+  // The kernel run ledger: each run's fact, signer and reply digest, recorded by the process tree
+  ['tests/notebook-run-ledger.test.mjs', 'the process tree records each cell run: its fact, signer, source and reply digest, from the signed facts alone', procTopic, [
+    ['  if (noted !== target) procs = { ...procs, [pid]: noted }\n', '', "the run's own fact and signer, and the digest of the reply it printed"],
+  ]],
+  ['tests/notebook-run-ledger.test.mjs', 'the process tree records each cell run: its fact, signer, source and reply digest, from the signed facts alone', 'packages/wasm-os/src/kernel-runs.mjs', [
+    ['fact: tx.factId ?? tx.opId,', 'fact: tx.opId,', "the run's own fact and signer, and the digest of the reply it printed"],
+    ["      if (request.op !== 'execute' || !runId(request.id) || !cellId(request.cell) || typeof request.source !== 'string') continue\n",
+      "      if (request.op !== 'execute' || !runId(request.id) || typeof request.source !== 'string') continue\n", 'a request with an invalid cell is no run'],
+  ]],
+  ['tests/notebook-run-ledger.test.mjs', "a cell's outputs compare with its run's digest: an honest run matches, stored plots included; a forged output does not", 'packages/wasm-os/src/kernel-runs.mjs', [
+    ["  if (data['text/plain'] === 'Image') delete data['text/plain']\n", '', "an honest cell's outputs match its run"],
+  ]],
+  ['tests/notebook-run-ledger.test.mjs', 'the ledger keeps the newest runs only, and a reply printed before the request is not taken', 'packages/wasm-os/src/kernel-runs.mjs', [
+    ["typeof proc.stdoutDelta === 'string' && proc.deltaOp === tx.opId", "typeof proc.stdoutDelta === 'string'", "a reply another write printed is not this run's"],
+    ['kernelRuns: runs.slice(-KERNEL_RUNS_KEPT)', 'kernelRuns: runs', 'a process keeps at most KERNEL_RUNS_KEPT runs'],
   ]],
   ['tests/notebook-polish.test.mjs', 'a cell link opens at its cell, and a cell asks the Desktop for its link', 'scripts/desktop-apps/bridge.mjs', [
     ["(await adapter.reveal(cell)) === true", 'true', 'the Desktop hears whether the cell exists'],

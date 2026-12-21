@@ -109,7 +109,7 @@ export function linkedCell(cells, ref) {
 }
 
 /**
- * When an incoming notebook update contains a freshly run code cell (new `run.operationId` or
+ * When an incoming notebook update contains a freshly run code cell (a new `run.request` or
  * higher `execution_count`), return the next cell id to advance the cursor to — matching
  * `runAndAdvance` across peers without pulling a cursor backward if the user is already further down.
  * Returns `null` when no code cell was freshly run or the cursor is already past it.
@@ -123,8 +123,8 @@ export function nextCellAfterFreshRun(prevCells, nextCells, currentSelected) {
     const cell = nextCells[i]
     if (cell?.cell_type !== 'code') continue
     const prev = prevById.get(cell.id)
-    const nextOp = cell.run?.operationId ?? null
-    const prevOp = prev?.run?.operationId ?? null
+    const nextOp = cell.run?.request ?? null
+    const prevOp = prev?.run?.request ?? null
     const nextCount = Number.isInteger(cell.execution_count) ? cell.execution_count : 0
     const prevCount = Number.isInteger(prev?.execution_count) ? prev.execution_count : 0
     const fresh = (nextOp && nextOp !== prevOp) || (nextCount > prevCount)
@@ -146,7 +146,25 @@ export function nextCellAfterFreshRun(prevCells, nextCells, currentSelected) {
 
 // Ordinary provenance is quiet: a small mark whose tooltip and accessible name carry the badge's words.
 // What deserves a look (not checked, overturned, refused, any warning tone) keeps its words on screen.
-const QUIET_TRUST = { 'ran-here': '✓', checked: '✓', proved: '✓', checking: '…', pending: '◌' }
+const QUIET_TRUST = { 'ran-here': '✓', checked: '✓', proved: '✓', checking: '…', waiting: '…', pending: '◌' }
+/**
+ * What a run's badge shows until the Desktop answers: that this window waits for it, never that a
+ * check is under way (`checking` is the Desktop's own word for a Verify that is running).
+ */
+export const TRUST_WAITING = Object.freeze({ state: 'waiting', label: 'Waiting for the Desktop…' })
+
+/**
+ * The Desktop's trust epoch after `status` (its pushed kernel status), and whether it moved: it moves when
+ * what the Desktop's browser has checked changed, so the badges this window holds are asked for again.
+ * It never goes back, and a status without one (an older Desktop) moves nothing.
+ * @param {{ trustEpoch?: any } | null | undefined} status
+ * @param {number} epoch the last one seen
+ * @returns {{ epoch: number, moved: boolean }}
+ */
+export function trustEpochOf(status, epoch) {
+  const next = status?.trustEpoch
+  return Number.isSafeInteger(next) && next > epoch ? { epoch: next, moved: true } : { epoch, moved: false }
+}
 /** The mark a run's trust badge shows instead of its words, or null when the words stay visible. */
 export function trustMark(/** @type {{ state?: any, tone?: any }} */ { state, tone = null } = {}) {
   return Object.hasOwn(QUIET_TRUST, state) && tone !== 'warn' && tone !== 'danger' ? QUIET_TRUST[state] : null
