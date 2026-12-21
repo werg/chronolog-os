@@ -34,8 +34,12 @@ let peerStatus = null // live shared kernel status from Desktop ({ state, canCon
 let peers = [] // active peers in this notebook window from Desktop presence
 let statusUnsupported = false
 let continuing = false
+let peerElapsedTimer = null
+let peerDrainTimer = null
+const docWaiters = new Set()
 const MULTI_STEP_QUANTA = 8
 const queue = []
+const peerQueuedNotes = new Set() // cell ids whose note is a transient peer-queue status
 const views = new Map()
 const notes = new Map() // id -> { text, kind } shown under a cell, never saved
 const liveStreams = new Map() // id -> [{ output_type: 'stream', name, text }] live streaming output while running
@@ -346,6 +350,52 @@ function cellView(cell) {
   return view
 }
 
+function remoteRunner() {
+  const r = peerStatus?.running
+  return r && !r.mine && typeof r.by === 'string' ? r : null
+}
+
+function remoteRunningFor(cellId) {
+  const r = remoteRunner()
+  return r && r.cell === cellId && running?.id !== cellId ? r : null
+}
+
+function waitForDocUpdate(timeoutMs = 1200) {
+  return new Promise(resolve => {
+    const onUpdate = () => { clearTimeout(timer); docWaiters.delete(onUpdate); resolve(true) }
+    const timer = setTimeout(() => { docWaiters.delete(onUpdate); resolve(false) }, timeoutMs)
+    docWaiters.add(onUpdate)
+  })
+}
+
+function syncPeerElapsedTimer() {
+  const r = remoteRunner()
+  if (r && !peerElapsedTimer) {
+    peerElapsedTimer = setInterval(() => {
+      const cur = remoteRunner()
+      if (!cur) { clearInterval(peerElapsedTimer); peerElapsedTimer = null; return }
+      if (cur.cell) {
+        const c = find(cur.cell), v = views.get(cur.cell)
+        if (c && v) updateView(c, v)
+      }
+      renderKernel()
+    }, 1000)
+  } else if (!r && peerElapsedTimer) {
+    clearInterval(peerElapsedTimer)
+    peerElapsedTimer = null
+  }
+}
+
+function drainQueueIfIdle() {
+  if (running || continuing || remoteRunner() || queue.length === 0) return
+  clearTimeout(peerDrainTimer)
+  peerDrainTimer = null
+  const next = queue.shift()
+  if (!next) return
+  if (peerQueuedNotes.delete(next)) notes.delete(next)
+  void execute(next, rewound ? 'restore' : 'run')
+}
+
 function updateView(cell, view) {
   if (view.type !== cell.cell_type) {
     view.editorView?.destroy()
@@ -353,13 +403,17 @@ function updateView(cell, view) {
     view.type = cell.cell_type
     view.editing = false
   }
-  view.el.className = 'cell ' + cell.cell_type + (cell.id === selected ? ' selected' : '') + (running?.id === cell.id ? ' running' : '') +
-    (queue.includes(cell.id) ? ' queued' : '') + (cell.id === revealed ? ' revealed' : '')
+  const isLocalRunning = running?.id === cell.id
+  const remoteRun = remoteRunningFor(cell.id)
+  const isRunning = isLocalRunning || Boolean(remoteRun)
+  const isQueued = queue.includes(cell.id)
+  view.el.className = 'cell ' + cell.cell_type + (cell.id === selected ? ' selected' : '') + (isRunning ? ' running' : '') +
+    (remoteRun ? ' peer-running' : '') + (isQueued ? ' queued' : '') + (cell.id === revealed ? ' revealed' : '')
   view.el.dataset.cellNumber = String(position(cell.id) + 1)
   // Named for screen readers; the [n]: prompt is visual only
   const number = position(cell.id) + 1
-  view.el.setAttribute('aria-label', cellLabel(cell, number, { running: running?.id === cell.id, queued: queue.includes(cell.id) }))
-  view.el.setAttribute('aria-busy', String(running?.id === cell.id))
+  view.el.setAttribute('aria-label', cellLabel(cell, number, { running: isRunning, queued: isQueued }))
+  view.el.setAttribute('aria-busy', String(isRunning))
   view.prompt.setAttribute('aria-hidden', 'true')
   view.outputs.setAttribute('role', 'group')
   view.outputs.setAttribute('aria-label', outputsLabel(number, cell.outputs?.length ?? 0))
@@ -373,7 +427,7 @@ function updateView(cell, view) {
     }
   }
   view.prompt.textContent = cell.cell_type !== 'code' ? '' :
-    running?.id === cell.id || queue.includes(cell.id) ? '[*]:' : '[' + (cell.execution_count ?? ' ') + ']:'
+    isRunning || isQueued ? '[*]:' : '[' + (cell.execution_count ?? ' ') + ']:'
   if (cell.cell_type === 'code') {
     const live = liveStreams.get(cell.id)
     const activeOutputs = live ?? (cell.outputs ?? [])
@@ -403,12 +457,22 @@ function updateView(cell, view) {
     view.lastCompareRef = compare
     renderCompare(cell, view.compare)
   }
-  const note = notes.get(cell.id)
-  view.note.className = 'note' + (note?.kind ? ' ' + note.kind : '')
-  if (note?.kind === 'running' && note.text) {
-    view.note.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>' + escape(note.text) + '</span>'
+  const cellNote = notes.get(cell.id)
+  if (cellNote) {
+    view.note.className = 'note' + (cellNote.kind ? ' ' + cellNote.kind : '')
+    if (cellNote.kind === 'running' && cellNote.text) {
+      view.note.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>' + escape(cellNote.text) + '</span>'
+    } else {
+      view.note.textContent = cellNote.text ?? ''
+    }
+  } else if (remoteRun) {
+    const elapsed = Number.isFinite(remoteRun.at) ? formatElapsed(remoteRun.at) : ''
+    const verb = remoteRun.starting ? 'is starting Python & running this cell…' : 'is running this cell…'
+    view.note.className = 'note running'
+    view.note.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>' + escape(`${remoteRun.by} ${verb}${elapsed}`) + '</span>'
   } else {
-    view.note.textContent = note?.text ?? ''
+    view.note.className = 'note'
+    view.note.textContent = ''
   }
 }
 
@@ -439,7 +503,8 @@ function renderKernel() {
   const activity = peerActivityText(peerStatus, doc.cells)
   const viewerNames = peers.map(p => p?.label).filter(Boolean)
   const viewerText = viewerNames.length ? ' · with ' + viewerNames.slice(0, 3).join(', ') + (viewerNames.length > 3 ? ` +${viewerNames.length - 3}` : '') : ''
-  const isBusy = Boolean(running || continuing)
+  const remoteBusy = Boolean(remoteRunner() || peerStatus?.coprocessing)
+  const isBusy = Boolean(running || continuing || remoteBusy)
   line.classList.toggle('running', isBusy)
   let text = ''
   if (running) {
@@ -466,7 +531,7 @@ function renderKernel() {
   } else {
     line.textContent = text
   }
-  $('[data-act="interrupt"]').disabled = !running
+  $('[data-act="interrupt"]').disabled = !(running || queue.length > 0)
 }
 
 function banner(text, actions = []) {
@@ -491,6 +556,19 @@ function note(id, text, kind = '') {
   if (cell && view) updateView(cell, view)
 }
 
+function enqueueCell(id) {
+  if (!queue.includes(id)) queue.push(id)
+  return new Promise(resolve => {
+    const prev = queued.get(id)
+    queued.set(id, ok => { prev?.(ok); resolve(ok) })
+  })
+}
+
+function clearPeerQueuedNotes() {
+  for (const id of peerQueuedNotes) notes.delete(id)
+  peerQueuedNotes.clear()
+}
+
 async function runCell(id, intent = rewound ? 'restore' : 'run', { maxQuanta = 1, unsavedEdits: preDirty = false } = {}) {
   const initialCell = find(id)
   if (!initialCell) return false
@@ -507,9 +585,26 @@ async function runCell(id, intent = rewound ? 'restore' : 'run', { maxQuanta = 1
   const unsavedEdits = commitAll({ save: false }) || preDirty
   if (running) {
     if (unsavedEdits) notify()
-    if (!queue.includes(id)) queue.push(id)
+    const pending = enqueueCell(id)
     render()
-    return new Promise(resolve => { queued.set(id, resolve) })
+    return pending
+  }
+  // If another peer is visibly running a cell right now, avoid a colliding Wasm execution:
+  // wait for the same cell to finish, or queue a different cell to run on the updated kernel.
+  const peer = remoteRunner()
+  if (peer && intent === 'run') {
+    if (unsavedEdits) notify()
+    if (peer.cell === id) {
+      const view = views.get(id)
+      if (view) updateView(initialCell, view)
+      renderKernel()
+      return true
+    }
+    const pending = enqueueCell(id)
+    peerQueuedNotes.add(id)
+    note(id, `Queued — waiting for ${peer.by} to finish…`)
+    render()
+    return pending
   }
   return execute(id, intent, { maxQuanta, unsavedEdits })
 }
@@ -570,7 +665,12 @@ function applyLiveStreams(cellId, streams) {
 }
 
 function applyKernelStatus(status) {
+  const prevRemote = remoteRunner()
+  const prevRemoteCell = prevRemote?.cell ?? null
   peerStatus = status ?? null
+  const nextRemote = remoteRunner()
+  const nextRemoteCell = nextRemote?.cell ?? null
+  syncPeerElapsedTimer()
   if (status?.streams?.length && status.activeCell) {
     applyLiveStreams(status.activeCell, status.streams)
   } else if (!running && (status?.state === 'idle' || status?.state === 'ended')) {
@@ -579,7 +679,18 @@ function applyKernelStatus(status) {
       render()
     }
   }
+  // Update affected cell views immediately when a peer starts, switches, or finishes a cell run.
+  for (const cellId of new Set([prevRemoteCell, nextRemoteCell].filter(Boolean))) {
+    const cell = find(cellId), view = views.get(cellId)
+    if (cell && view) updateView(cell, view)
+  }
   renderKernel()
+  // When a peer finishes running, wait briefly for their notebook checkpoint to land via load(),
+  // then automatically run any cells this user queued behind them.
+  if (prevRemote && !nextRemote && !running && !continuing && queue.length > 0) {
+    clearTimeout(peerDrainTimer)
+    peerDrainTimer = setTimeout(() => { peerDrainTimer = null; drainQueueIfIdle() }, 650)
+  }
   if (running || continuing) return
   if (status?.coprocessing) {
     banner('')
@@ -605,11 +716,28 @@ async function refreshKernelStatus() {
   }
 }
 
-async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false } = {}) {
+async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRetried = false } = {}) {
   const stop = new AbortController()
   const baseStage = doc.kernel ? 'Running cell…' : 'Starting Python kernel…'
+  const startCell = find(id)
+  const startedKernel = doc.kernel
+  const startedSource = startCell?.source ?? ''
+  const startedOpId = startCell?.metadata?.chronolog?.run?.operationId ?? null
+  const startedExecCount = startCell?.execution_count ?? null
+  const peerRanSameCell = () => {
+    const cur = find(id)
+    if (!cur || cur.source !== startedSource) return null
+    const opId = cur.metadata?.chronolog?.run?.operationId ?? null
+    if (opId && opId !== startedOpId) return cur.metadata?.chronolog?.run ?? { by: 'another peer' }
+    if (cur.execution_count !== startedExecCount && cur.execution_count != null) return cur.metadata?.chronolog?.run ?? { by: 'another peer' }
+    return null
+  }
+  clearTimeout(peerDrainTimer)
+  peerDrainTimer = null
+  peerQueuedNotes.delete(id)
   running = { id, stop, startedAt: Date.now(), stage: baseStage, progressMsg: '' }
   peerStatus = null
+  syncPeerElapsedTimer()
   const paintRunning = () => {
     if (!running || running.id !== id) return
     const msg = running.progressMsg || running.stage
@@ -622,6 +750,7 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false } = {})
   const elapsedTimer = setInterval(paintRunning, 1000)
   let ok = false
   let renderedDone = false
+  let retryOnLatest = null // { intent, maxQuanta }
   try {
     if (!connection) throw Object.assign(Error('This notebook is not open in a Desktop window, so it has no kernel.'), { code: 'kernel:none' })
     const cell = find(id)
@@ -647,33 +776,81 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false } = {})
         },
       })
     const { reply, kernel, decision, requeued, run, fetches, trust } = result
-    rewound = false
-    // Seed trust badge and final note BEFORE setDoc so everything paints in one DOM pass with zero follow-up trust RPC.
-    recordTrust(run, trust)
-    clearInterval(elapsedTimer)
-    liveStreams.delete(id)
-    running = null
-    const installed = installResult(reply.outputs, fetches)
-    let finalNote = ''
-    if (stop.signal.aborted) finalNote = 'The cell finished before the interrupt reached the kernel.'
-    else if (installed) finalNote = installed
-    else if (decision === 'spawn') finalNote = 'Started a kernel for this notebook.'
-    else if (decision === 'fork') finalNote = intent === 'restore' ? 'Restored the kernel to this point.' : 'Forked the kernel for this notebook.'
-    else if (requeued) finalNote = 'Ran on the current kernel, after the runs accepted before it.'
-    if (finalNote) notes.set(id, { text: finalNote, kind: '' }); else notes.delete(id)
-    setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id
-      ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount,
-        metadata: { ...item.metadata, chronolog: { ...item.metadata?.chronolog, ...(run && { run }) } } } : item) })
-    renderedDone = true
-    ok = reply.status === 'ok'
+    // Simultaneous first run: another peer initialized the shared kernel while we were starting.
+    // Keep the peer's kernel instead of overwriting doc.kernel with a competing PID.
+    if (!startedKernel && doc.kernel && kernel?.pid && doc.kernel.pid !== kernel.pid) {
+      const already = peerRanSameCell()
+      if (already) {
+        if (unsavedEdits) notify()
+        note(id, already.by ? `Ran by ${already.by}.` : '')
+        ok = true
+      } else if (!autoRetried) {
+        note(id, 'Another run started the kernel first — running on it…', 'running')
+        retryOnLatest = { intent: 'run', maxQuanta }
+      } else {
+        rewound = false
+        recordTrust(run, trust)
+        clearInterval(elapsedTimer)
+        liveStreams.delete(id)
+        running = null
+        notes.delete(id)
+        setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id
+          ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount,
+            metadata: { ...item.metadata, chronolog: { ...item.metadata?.chronolog, ...(run && { run }) } } } : item) })
+        renderedDone = true
+        ok = reply.status === 'ok'
+      }
+    } else {
+      rewound = false
+      // Seed trust badge and final note BEFORE setDoc so everything paints in one DOM pass with zero follow-up trust RPC.
+      recordTrust(run, trust)
+      clearInterval(elapsedTimer)
+      liveStreams.delete(id)
+      running = null
+      const installed = installResult(reply.outputs, fetches)
+      let finalNote = ''
+      if (stop.signal.aborted) finalNote = 'The cell finished before the interrupt reached the kernel.'
+      else if (installed) finalNote = installed
+      else if (decision === 'spawn') finalNote = 'Started a kernel for this notebook.'
+      else if (decision === 'fork') finalNote = intent === 'restore' ? 'Restored the kernel to this point.' : 'Forked the kernel for this notebook.'
+      else if (requeued) finalNote = 'Ran on the current kernel, after the runs accepted before it.'
+      if (finalNote) notes.set(id, { text: finalNote, kind: '' }); else notes.delete(id)
+      setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id
+        ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount,
+          metadata: { ...item.metadata, chronolog: { ...item.metadata?.chronolog, ...(run && { run }) } } } : item) })
+      renderedDone = true
+      ok = reply.status === 'ok'
+    }
   } catch (error) {
     if (unsavedEdits) notify()
     if (error.code === 'kernel:stale') {
-      note(id, 'Not run: the kernel moved on.', 'warn')
-      banner('The kernel has moved on since this notebook\'s outputs: another run was accepted first, or this is an earlier point.', [
-        ['Run anyway on the current kernel', () => void runCell(id, 'run-anyway')],
-        ['Restore the kernel to this point', () => void runCell(id, 'restore')],
-      ])
+      if (!rewound && intent === 'run' && !stop.signal.aborted) {
+        // Wait briefly for the winning peer's notebook checkpoint to arrive so we don't save on a stale doc.
+        if (doc.kernel?.step === startedKernel?.step && doc.kernel?.pid === startedKernel?.pid) {
+          await waitForDocUpdate(1200)
+        }
+        const already = peerRanSameCell()
+        if (already) {
+          note(id, already.by ? `Ran by ${already.by}.` : '')
+          ok = true
+        } else if (!autoRetried) {
+          const synced = Boolean(doc.kernel && (!error.head || (doc.kernel.pid === error.head.pid && doc.kernel.step >= error.head.step)))
+          note(id, 'Another run finished first — running on the latest kernel…', 'running')
+          retryOnLatest = { intent: synced ? 'run' : 'run-anyway', maxQuanta }
+        } else {
+          note(id, 'Not run: the kernel moved on.', 'warn')
+          banner('The kernel has moved on since this notebook\'s outputs: another run was accepted first, or this is an earlier point.', [
+            ['Run anyway on the current kernel', () => void runCell(id, 'run-anyway')],
+            ['Restore the kernel to this point', () => void runCell(id, 'restore')],
+          ])
+        }
+      } else {
+        note(id, 'Not run: the kernel moved on.', 'warn')
+        banner('The kernel has moved on since this notebook\'s outputs: another run was accepted first, or this is an earlier point.', [
+          ['Run anyway on the current kernel', () => void runCell(id, 'run-anyway')],
+          ['Restore the kernel to this point', () => void runCell(id, 'restore')],
+        ])
+      }
     } else if (error.code === 'kernel:budget') {
       note(id, error.message, 'warn')
       banner('This cell needs more than one fuel step. Run it cooperatively so its progress checkpoints for peers.', [
@@ -687,11 +864,14 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false } = {})
     clearInterval(elapsedTimer)
     liveStreams.delete(id)
     running = null
-    if (!renderedDone) render()
-    queued.get(id)?.(ok)
-    queued.delete(id)
-    const next = queue.shift()
-    if (next) void execute(next, rewound ? 'restore' : 'run')
+    if (retryOnLatest && !stop.signal.aborted) {
+      ok = await execute(id, retryOnLatest.intent, { maxQuanta: retryOnLatest.maxQuanta, unsavedEdits, autoRetried: true })
+    } else {
+      if (!renderedDone) render()
+      queued.get(id)?.(ok)
+      queued.delete(id)
+      drainQueueIfIdle()
+    }
   }
   return ok
 }
@@ -778,9 +958,13 @@ async function runAll() {
 }
 
 function interrupt() {
-  if (!running) return
+  if (!running && queue.length === 0) return
+  clearTimeout(peerDrainTimer)
+  peerDrainTimer = null
   queue.length = 0
+  clearPeerQueuedNotes()
   for (const [id, resolve] of queued) { resolve(false); queued.delete(id) }
+  if (!running) { render(); return }
   note(running.id, 'Interrupting…', 'warn')
   running.stop.abort()
 }
@@ -814,8 +998,13 @@ function move(delta) {
 function remove() {
   if (!selected || running?.id === selected) return
   commitAll()
-  const index = position(selected)
-  const cells = doc.cells.filter(cell => cell.id !== selected)
+  const removedId = selected
+  const qIndex = queue.indexOf(removedId)
+  if (qIndex >= 0) queue.splice(qIndex, 1)
+  if (peerQueuedNotes.delete(removedId)) notes.delete(removedId)
+  if (queued.has(removedId)) { queued.get(removedId)?.(false); queued.delete(removedId) }
+  const index = position(removedId)
+  const cells = doc.cells.filter(cell => cell.id !== removedId)
   selected = cells[Math.min(index, cells.length - 1)]?.id ?? null
   setDoc({ ...doc, cells })
 }
@@ -841,6 +1030,7 @@ function load(next) {
   const before = doc.kernel, after = incoming.kernel
   // Choosing an earlier point names an older state of the same kernel: the
   // next run restores it. A peer's newer run moves forward and clears this.
+  const kernelMoved = Boolean(after && (!before || after.pid !== before.pid || after.step !== before.step))
   if (before && after && before.pid === after.pid) rewound = after.step < before.step || (rewound && after.step === before.step)
   else if (after?.pid !== before?.pid) rewound = false
   // Advance the selected cell cursor together when a cell was freshly run, without stealing active editor focus.
@@ -849,9 +1039,15 @@ function load(next) {
     const advanceTo = nextCellAfterFreshRun(doc.cells, incoming.cells, selected)
     if (advanceTo) selected = advanceTo
   }
+  if (kernelMoved && peerStatus?.running && !peerStatus.running.mine) {
+    peerStatus = { ...peerStatus, running: null }
+    syncPeerElapsedTimer()
+  }
   doc = incoming
+  for (const fn of [...docWaiters]) fn()
   render()
   void refreshKernelStatus()
+  if (kernelMoved) drainQueueIfIdle()
 }
 
 function bind() {
