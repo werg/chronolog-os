@@ -52,7 +52,7 @@ export async function compileReplProgram(name, options = {}) {
   if (!memoryMiB) throw new RangeError(`Unknown REPL program: ${name}`)
   const source = readStarterPackageBytes(name)
   const { default: binaryen } = await import('binaryen')
-  const module = binaryen.readBinary(source)
+  const module = binaryen.readBinary(/** @type {Uint8Array} */ (source)) // a name in REPL_MEMORY_MIB is a shipped package
   let compatible
   try {
     // The pinned continuation host exposes a smaller ABI than one-shot WASI.
@@ -66,8 +66,8 @@ export async function compileReplProgram(name, options = {}) {
     const imports = Array.from({ length: module.getNumFunctions() }, (_, i) =>
       binaryen.getFunctionInfo(module.getFunctionByIndex(i)))
     for (const { module: namespace, base, name, params, results } of imports) {
-      const wasi = namespace === 'wasi_snapshot_preview1' && unavailableWasi.has(base)
-      const proc = namespace === 'chronolog_proc' && unavailableProc.has(base)
+      const wasi = namespace === 'wasi_snapshot_preview1' && unavailableWasi.has(base ?? '')
+      const proc = namespace === 'chronolog_proc' && unavailableProc.has(base ?? '')
       if (!wasi && !proc) continue
       if (results !== binaryen.i32) throw new Error(`Unexpected REPL import signature: ${base}`)
       module.removeFunction(name)

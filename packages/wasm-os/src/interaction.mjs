@@ -334,7 +334,7 @@ function learnCondition(row, classes, minSamples) {
     consider([atom])
     for (const other of list.slice(i + 1)) consider([atom, other])
   }
-  return best?.when ?? null
+  return /** @type {null | { when: any[], cover: number }} */ (best)?.when ?? null // `consider` assigns it
 }
 
 /**
@@ -406,6 +406,8 @@ export async function profileCommutation(/** @type {ProfileCommutationOptions} *
     if (classifyAction(classes, value)?.index !== index) throw Error('profile: generator left its class')
     return value
   }
+  // command() returns only values of the class it was asked for
+  const argsOf = value => /** @type {{ args: any[] }} */ (classifyAction(classes, value)).args
   const rows = new Map()
   for (let a = 0; a < classes.length; a++) for (let b = a; b < classes.length; b++)
     rows.set(a * 64 + b, { a, b, same:[], differ:[], identical:0, skipped:0, counterexample:null })
@@ -422,7 +424,7 @@ export async function profileCommutation(/** @type {ProfileCommutationOptions} *
       for (let t = 0; t < samples; t++) {
         const x = command(row.a, rand, t), y = command(row.b, rand, t)
         if (text(x) === text(y)) { row.identical++; continue }
-        const args = [classifyAction(classes, x).args, classifyAction(classes, y).args]
+        const args = [argsOf(x), argsOf(y)]
         let report
         try { report = await run({ checkpoint, actions:[x, y], swap:true }) }
         catch (e) {
@@ -469,6 +471,7 @@ export function reportCard(/** @type {ReportCardOptions} */ { build, profile, re
   const usable = profile?.format === commutationFormat && profile.build === build &&
     validClasses(profile.classes) && Array.isArray(profile.pairs)
   const name = i => profile.classes[i].name
+  /** @type {Record<string, string[]>} */
   const groups = { commute:[], depends:[], order:[], unknown:[] }
   let merges = merge
   for (const row of usable ? profile.pairs : []) {

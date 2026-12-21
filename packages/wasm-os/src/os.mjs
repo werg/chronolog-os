@@ -1008,7 +1008,7 @@ export async function serveOsPreview(app, /** @type {{ name?: string, drive?: st
       }
     }
   })
-  await new Promise((resolveListen, rejectListen) => {
+  await new Promise(/** @type {(resolve: (value?: any) => void, reject: (reason?: any) => void) => void} */ (resolveListen, rejectListen) => {
     server.once('error', rejectListen)
     server.listen(port, host, () => resolveListen())
   })
@@ -1018,6 +1018,6 @@ export async function serveOsPreview(app, /** @type {{ name?: string, drive?: st
     host,
     port: actualPort,
     url: `http://${host}:${actualPort}`,
-    close: () => new Promise(done => { server.close(() => done()); server.closeAllConnections?.() }),
+    close: () => new Promise(/** @type {(done: (value?: any) => void) => void} */ done => { server.close(() => done()); server.closeAllConnections?.() }),
   }
 }

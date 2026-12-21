@@ -11,6 +11,7 @@ const maxNpmAttempts = 128
 /** @param {string | Uint8Array} bytes @param {string} [algo] @param {'hex' | 'base64' | 'base64url'} [format] */
 const hash = (bytes, algo = 'sha256', format = 'hex') => createHash(algo).update(bytes).digest(format)
 
+/** @param {string} url @param {typeof fetch} fetchFn @param {number} [limit] @param {RequestInit} [init] */
 export async function download(url, fetchFn, limit = maxSize, init = undefined) {
   const response = await fetchFn(url, { ...init, redirect: 'error' })
   if (!response.ok) throw new Error('IMPORT_HTTP_' + response.status)

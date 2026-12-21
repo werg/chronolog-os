@@ -118,7 +118,7 @@ export async function pythonLibraryFiles(name, spec, fetchFn, precompile) {
   let compiler = null
   if (precompile) {
     const sources = Object.entries(files)
-      .filter(([path]) => path.endsWith('.py') && !path.split('/').includes('tests') && !path.split('/').at(-1).startsWith('test_'))
+      .filter(([path]) => path.endsWith('.py') && !path.split('/').includes('tests') && !path.split('/').at(-1)?.startsWith('test_'))
       .map(([path, data]) => [path, data.toString('base64')])
     const child = spawnSync('python3.13', ['-I', '-S', '-B', '-c', compile], {
       input: JSON.stringify({ name, files: Object.fromEntries(sources) }), maxBuffer: 64 * 1024 * 1024, timeout: 120_000,

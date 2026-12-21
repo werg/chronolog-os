@@ -161,7 +161,7 @@ export async function proveProcess(/** @type {ProveProcessOptions} */ {
     executables: recorded.invocation.executables, output: recorded.output, reads: recorded.observed,
     ...(proof.jet === undefined ? {} : { jet: proof.jet }),
   })
-  return { bundle: await wasiProcessProofBundle(cas, certificate), stats: JSON.parse(stdout.trim().split('\n').at(-1)) }
+  return { bundle: await wasiProcessProofBundle(cas, certificate), stats: JSON.parse(stdout.trim().split('\n').at(-1) ?? '') }
 }
 
 /** Parse a bundle and load its blobs into a fresh store, checking each against its reference. */

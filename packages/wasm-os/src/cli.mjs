@@ -121,7 +121,7 @@ export async function runCli(args, /** @type {{ openSession?: any }} */ { openSe
   let store
   try {
     if (publishing) {
-      const channel = owner?.channels && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
+      const channel = owner?.channels && typeof values.channel === 'string' && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
       if (!channel) throw new Error('ENV_CHANNEL_MISSING:' + values.channel)
       // The release is usable at once. The command shows it as pending, then how the log settled
       // the claim: confirmed, or the name taken by an earlier claim from another publisher.
@@ -167,7 +167,7 @@ export async function runCli(args, /** @type {{ openSession?: any }} */ { openSe
     await mkdir(dirname(resolve(values.store)), { recursive: true })
     store = await NativeBytesStore.open(resolve(values.store))
     const cas = new ContentAddressedStore({ store })
-    const manifest = importing ? { format: 'chronolog-env/v1', packages: { [values.name]: spec } } : await json(values.manifest)
+    const manifest = importing ? { format: 'chronolog-env/v1', packages: { [String(values.name)]: spec } } : await json(values.manifest)
     const { corePreset, requireCore, ...local } = manifest
     const configured = owner?.core
     if (!importing && configured?.requiredPreset !== undefined && corePreset !== configured.requiredPreset) {
@@ -218,7 +218,7 @@ async function nixPackage(action, attrs, values, openSession) {
     openSession = (await import(pathToFileURL(resolve(values.session)).href)).openSession
     const owner = await openSession?.()
     try {
-      const channel = owner?.channels && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
+      const channel = owner?.channels && typeof values.channel === 'string' && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
       if (!channel) throw new Error('ENV_CHANNEL_MISSING:' + values.channel)
       const identity = owner.builderIdentity ?? owner.identity
       if (!identity?.signingSeed) throw new Error('BUILDER_IDENTITY_REQUIRED')
@@ -233,7 +233,7 @@ async function nixPackage(action, attrs, values, openSession) {
   if (values.session) openSession = (await import(pathToFileURL(resolve(values.session)).href)).openSession
   const owner = values.channel ? await openSession?.() : null
   try {
-    const channel = owner?.channels && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
+    const channel = owner?.channels && typeof values.channel === 'string' && Object.hasOwn(owner.channels, values.channel) && owner.channels[values.channel]
     if (values.channel && !channel) throw new Error('ENV_CHANNEL_MISSING:' + values.channel)
     await (row.target === 'wasi' ? pipeline.smokeRows([row]) : pipeline.smokeRv64Rows([row]))
     if (!channel) return { ...row, built: undefined }

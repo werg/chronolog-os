@@ -256,13 +256,15 @@ export async function applyEnv(app, options = {}) {
     onProgress?.({ phase: 'transfer', count: refs.length })
     await ensurePackages(app.cas, refs, sourceCas)
     options.signal?.throwIfAborted()
-    onProgress?.({ phase: 'submit', operationId: task.id, installed: installed.length, removed: remove.length })
-    const op = await submitOperation(app, { domain, operationId: task.id, updates, content: refs.map(parseCasRef) })
+    // diffEnv makes the task whenever the environment changed
+    const { id: taskId } = /** @type {NonNullable<typeof task>} */ (task)
+    onProgress?.({ phase: 'submit', operationId: taskId, installed: installed.length, removed: remove.length })
+    const op = await submitOperation(app, { domain, operationId: taskId, updates, content: refs.map(parseCasRef) })
     // The environment is installed once the write folds here; a preview cannot acknowledge it.
     // A later refusal (a late write) is an ordinary rejection the next read shows, not a wait.
     if (typeof op.materialized !== 'function') throw new Error('ENV_WRITE_REQUIRED')
     const done = await observeOperation(op)
-    if (done.conflictRecorded) throw new Error('ENV_APPLY_CONFLICT:' + task.id)
+    if (done.conflictRecorded) throw new Error('ENV_APPLY_CONFLICT:' + taskId)
     if (done.outcome !== 'accepted') {
       throw new Error('ENV_APPLY_REFUSED:' + (done.rejectionCode ?? done.outcomes?.[0]?.reason ?? 'refused'))
     }
