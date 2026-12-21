@@ -5,129 +5,81 @@
 <h1 align="center">Chronolog OS</h1>
 
 <p align="center">
-  <strong>A UNIX computer you can share, rewind and fork.</strong><br/>
-  Run a process in one browser. Pick it up in another. Keep both futures.
+  <strong>A UNIX-like computer in your browser that you can rewind, fork and share.</strong>
 </p>
 
 <p align="center">
-  <a href="docs/DESKTOP_APPS.md"><strong>Use the Desktop</strong></a>
+  <a href="https://chronolog-os.tendriller.site/"><strong>Open the live demo</strong></a>
   &nbsp;&bull;&nbsp;
-  <a href="docs/TERMINAL.md"><strong>Open a terminal</strong></a>
+  <a href="docs/DESKTOP_APPS.md">Desktop apps</a>
   &nbsp;&bull;&nbsp;
-  <a href="docs/AGENTIC_SANDBOX_GUIDE.md"><strong>Configure a sandbox</strong></a>
+  <a href="docs/GUIDE.md">Guide</a>
   &nbsp;&bull;&nbsp;
-  <a href="docs/GUIDE.md"><strong>Guide &rarr;</strong></a>
+  <a href="docs/ARCHITECTURE.md">Architecture</a>
   &nbsp;&bull;&nbsp;
-  <a href="docs/ARCHITECTURE.md"><strong>Architecture &rarr;</strong></a>
-  &nbsp;&bull;&nbsp;
-  <a href="docs/images/chronolog-icon.png">Project icon</a>
+  <a href="https://tendriller.dev/">Build with Tendriller</a>
 </p>
 
 ---
 
-Imagine a program waiting for its next line of input. You want to try one answer. A friend wants to try another. **Fork the waiting process.** Both copies start with the same memory and call stack, right down to the read that was waiting for you. Each copy can take a different input. Neither of you needs to reconstruct the session from a transcript.
+Chronolog OS is a UNIX-like operating system that runs on WebAssembly in a browser or in Node. It has a shell, files, processes, terminal programs, Python and a C compiler.
 
-Chronolog OS brings that idea to a shared desktop. Its shell and interactive processes run as WebAssembly (Wasm) in a browser or Node. A separate emulator runs unmodified Linux when you need the full kernel. Both use [Chronolog](https://github.com/werg/chronolog) to give computation a history.
+Every program runs as a **process reducer**: a deterministic function that takes the current state and the next input from a shared [Chronolog](https://github.com/werg/chronolog) log and returns the next state. The log is the computer's history. So you can:
 
-On the shared Desktop you can:
-
-- **Play a multiplayer Doom clone (Freedoom): real-time co-op, peer to peer.** Up to 4 players, no server: every browser runs the game. Rewind the match, verify it, or take over from any sealed moment.
-- Fork a running program while it waits for input, and keep both futures.
-- Play chess against Stockfish and re-run any engine move in your own browser to check it, or draw on a Game of Life board together.
+- **Rewind** any window to an earlier moment.
+- **Fork** a running program, even while it waits for input, and keep both futures.
+- **Share** a live computer peer to peer between browsers and coding agents. Each browser runs the programs itself; no server runs them for you.
+- **Check** the history. Another browser can replay a recorded step and compare the result.
 
 ## Try a Desktop
 
-Open the live **[Chronolog OS Demo](https://chronolog-os.tendriller.site/)** (no account needed). To create your own Desktop page from a registered Tendriller workspace, follow the [Desktop setup guide](https://github.com/werg/tendriller/blob/main/docs/WASM_OS_INTEGRATION.md).
+Open the **[Chronolog OS demo](https://chronolog-os.tendriller.site/)**. No account is needed: anyone with the link can use it. On the Desktop you can:
 
-1. Open **[the replay walkthrough](https://chronolog-os.tendriller.site/?demo=replay#fifteen=9.13.11)** (or append `?demo=replay#fifteen=9.13.11` to any Desktop root URL). Look at the end of the URL. **`9.13.11` is the game so far.** Your browser runs the three moves against the bundled starting board.
-2. If the timeline is hidden, open **History**. Select **Slide 9 left**, then **Fork** in the window's title bar. Try a different move. Choose **Latest** in the original window to compare the two boards.
-3. Return to the **[Desktop root](https://chronolog-os.tendriller.site/)**. Sign in and invite another member through the page’s sharing controls. Open a shared app together, or start **Freedoom**, take a seat and choose **Invite friends** to play co-op in real time. The **Private Sandbox** gives you a place to experiment without changing the room.
+- Play **Freedoom**, a Doom clone, in real-time co-op with up to 4 players. Every browser runs the game. Verify the match, rewind it, or take over from an earlier moment.
+- Use a shared **terminal** (shell, `nano`, Python) and a **notebook** whose kernel is a CPython process.
+- Play **chess** against Stockfish and re-run any engine move in your own browser to check it.
+- Draw together in **Excalidraw** or on a **Game of Life** board.
 
-The puzzle gives you a small, inspectable example of a larger question. **What information would another computer need to continue from here?**
+**Rewind and fork in one minute:**
 
-## How a UNIX process becomes a CRDT
+1. Open **[the replay link](https://chronolog-os.tendriller.site/?demo=replay#/fifteen=9.13.11)**. The end of the URL, `9.13.11`, is a game of Fifteen so far: three slides. Your browser replays them on the bundled starting board.
+2. Open **History**, select **Slide 9 left**, then choose **Fork** in the window's title bar. Make a different move in the copy. Choose **Latest** in the original window to compare the two boards.
+3. Go back to the **[Desktop](https://chronolog-os.tendriller.site/)** and invite someone: **Share** in a shared window's title bar, or **Invite people** under the **Shared VM** chip at the top, gives a link and a QR code. Or open **Freedoom** and choose **Invite friends**.
 
-A conflict-free replicated data type (CRDT) lets replicas converge after receiving updates in different orders. A UNIX process poses a puzzle for that model. Typing `cd src` and then `pwd` gives a different answer if you swap the commands.
+To make your own Desktop page, follow Tendriller's [Desktop setup guide](https://github.com/werg/tendriller/blob/main/docs/WASM_OS_INTEGRATION.md). To use a Desktop from a terminal or connect an agent, see [Use a Desktop from your terminal](docs/TERMINAL.md) and [Configure a sandbox](docs/AGENTIC_SANDBOX_GUIDE.md). [Desktop apps](docs/DESKTOP_APPS.md) describes every app and what each one guarantees.
 
-Chronolog puts the merge at the level of **signed facts**. Each operation has an identity. Replicas can exchange missing facts and recognize a duplicate. A program pinned to the log specifies how to order and interpret them. In Chronolog’s default chronological order, a late fact can change an earlier step. A replica restores a prior state and replays the affected work. Logs can also select other ordering rules.
+## How it works
 
-**The whole process is the CRDT.** Its replicated representation consists of the accepted history and the rules that fold it, including refusals. The shell, editor or game inside that fold can be completely sequential. A saved heap speeds up resuming the fold. Combining two heaps would lose the order that gave the bytes their meaning.
+**Programs.** The shell is written in Rust and compiled to `wasm32-wasip1`. Programs get files, clocks and input through a [deterministic POSIX interface](docs/CPOSIX.md). A command sees the shared drive at `/mnt` and installed programs at `/pkg`. Time and randomness come from the operation being replayed, so a replay sees the same values.
 
-The [operation program](docs/SHARED_INTERACTIONS.md#the-operation-program) follows a change from the first preview to a settled receipt. It describes what survives disconnection, what two authors can merge and what a new replica can check.
+**Suspend, fork, resume.** Interactive programs are compiled with Binaryen's Asyncify, so their call stack can be saved. A process runs in bounded steps. At each pause the runtime saves the stack and stores memory as a tree of 4 KiB content-addressed pages. A fork shares every unchanged page, which keeps forking cheap even for a large process. Whoever supplies the next input resumes the process in their own browser. You can close the tab: nothing runs while everyone is away, and the next participant continues from the last checkpoint.
+
+**One step, one result.** An accepted step can advance a process, write files and apply SQL changes together. A call to an outside service goes through a recorded request and response, so a replay reuses the answer and never sends the request twice.
+
+**How a sequential process becomes shareable.** Replicas of a CRDT (conflict-free replicated data type) converge even when they receive updates in different orders. A shell doesn't work that way: `cd src` then `pwd` differs from the reverse. Chronolog merges at the level of signed operations instead. Each operation has an identity, and a program pinned to the log decides how to order and apply them. The replicated object is the accepted history plus the rules that fold it, so the program inside can stay entirely sequential.
 
 | What happens | What the replicas agree on |
 | --- | --- |
-| Two people submit different commands | The selected order determines which state each command sees. |
-| Two workers resume the same waiting process | A resume names the branch, process incarnation, checkpoint and step. Once one consumes that step, the other cannot commit a second result against it. |
-| You deliberately fork before answering | Both branches initially reference the same saved pages. Each branch can advance independently, allocating new pages as it writes. |
-| Someone edits a file while a command is running | A recorded read tells the runtime whether the old computation still applies. An unrelated edit can leave it reusable. A changed dependency can require recomputation. |
+| Two people submit different commands | The log's order decides which state each command sees. |
+| Two workers resume the same waiting process | A resume names the branch, checkpoint and step. Once one commits that step, the other cannot commit a second result. |
+| You fork before answering | Both branches start from the same saved pages and then advance independently. |
+| Someone edits a file while a command runs | The command's recorded reads show whether its result still holds. An unrelated edit leaves it valid; a changed dependency means re-running it. |
 
-**Convergence includes agreeing on a refusal.** A fork is how you keep two incompatible outcomes on purpose. See [process reducers](docs/PROCESS_REDUCERS.md) and [the rules for shared interactions](docs/SHARED_INTERACTIONS.md).
+Agreeing on a refusal is part of converging. A fork is how you keep two incompatible outcomes on purpose. Read more in [process reducers](docs/PROCESS_REDUCERS.md), [shared interactions](docs/SHARED_INTERACTIONS.md) (including [the operation program](docs/SHARED_INTERACTIONS.md#the-operation-program)) and [collaboration without an app-specific adapter](docs/GENERIC_INTERACTIONS.md).
 
-## What counts as a meaningful operation?
+**Checking the history.** Apps record different evidence: previews that give others instant feedback, operations that say what someone meant to do, checkpoints that let a newcomer resume without replaying everything, and receipts for what was accepted or refused. In Fifteen, a slide is the 11-byte operation `["slide",9]`; a second copy replays it and must reach the same board. [Mandelbrot Explorer](examples/portable/mandelbrot.json) can run two actions in both orders on [disposable copies](docs/GENERIC_INTERACTIONS.md#replaying-a-process-on-a-disposable-copy) to see whether they commute, and ships a [commutation profile](docs/PORTABLE_APPS.md#commutation-profiles) measured at build time. [Zero-knowledge process proofs](docs/ZK_PROCESSES.md) let someone check a command's output without re-running it.
 
-In Fifteen, a pointer gesture becomes `["slide",9]`. That is **11 bytes** of JSON. A second game instance can try the move and compare the resulting board. The displayed save in this example was about 12.5 KiB. The 11 bytes describe the move alone. Shared play also carries checkpoint data and metadata.
-
-Different applications need different evidence. A drawing tool can preview a stroke immediately and commit its geometry when you lift the pen. A terminal may need the exact input bytes, working directory and suspended program. Two identical prompts can conceal different futures.
-
-- **Previews** give other people immediate feedback. They can expire or be replaced without committing a write.
-- **Operations** describe what someone meant to do and which state they saw.
-- **Checkpoints** let a new participant resume without replaying the entire history.
-- **Receipts** record what was accepted, refused or consumed. Replaying a historical answer must never send a second external request.
-
-Fifteen checks each saved move on two disposable copies. One replays the move from the previous board. The other opens the saved board. Both then try Undo, Redo and an illegal tile, and their observations must match after each step. A deterministic process can be checked more deeply, including memory, output, reads, writes and metered work. [Desktop apps](docs/DESKTOP_APPS.md) describes the guarantee for each app.
-
-**Can two actions trade places?** Install [Mandelbrot Explorer](examples/portable/mandelbrot.json) under **Workspace apps**. Zoom, reset, then choose **Compare orders**. The browser forks the same checkpoint twice and runs both orders. Two zooms agree. A zoom and reset disagree. The package also ships a [commutation profile](docs/PORTABLE_APPS.md#commutation-profiles) measured when it was built, so a delayed zoom crosses other zooms without a live comparison. No fractal-specific merge rule is involved.
-
-When two people act at once, **Settings → When my edits conflict** decides what your browser does with the input that lost the race. **Ask me to review** moves it across the intervening edits only if it commutes at every checkpoint, and otherwise holds it for you to fork or discard. **Apply them in order**, the demo's default, applies it once on the latest state even when order matters. [How each choice works, and how to wrap an ordinary offline form](docs/GENERIC_INTERACTIONS.md).
-
-**Undo is a test of the past.** Rotate two different tiles in the Net puzzle. Either order can leave the same board, yet Undo can reveal which tile moved last. That is why comparisons run follow-up actions after the pair. [What a replay on a disposable copy checks](docs/GENERIC_INTERACTIONS.md#replaying-a-process-on-a-disposable-copy).
-
-## From source code to a process you can rewind
-
-**Compile.** The Rust shell targets `wasm32-wasip1`. Its WASI host supplies files, clocks and input through a [defined UNIX interface](docs/CPOSIX.md). A command sees the shared drive at `/mnt` and immutable programs at `/pkg`. The time and randomness available to a replay come from the operation’s context.
-
-**Suspend.** For interactive programs, Chronolog's resumable compiler (`compileWasmContinuation`) uses Binaryen’s Asyncify transformation to capture the call stack. A process runs in bounded steps. At a yield, the runtime saves its continuation and references linear memory as a tree of 4 KiB pages. Unchanged pages keep their hashes. This is what makes a fork cheap even when the process has a large heap.
-
-**Resume.** A participant supplies the next input. The reducer checks the saved predecessor, runs the next step and stages its effects. One accepted operation can advance the process, update files and apply declared SQL changes together. An external service call goes through a separate request and recorded result so replay can use the answer already obtained.
-
-## Build a command, then share it
-
-There are two places a build can happen. They share a useful distinction. **The recipe identifies what you asked for. The output hash identifies what you got.**
-
-### With Nix on a development machine
-
-The [flake](flake.nix) and [lock file](flake.lock) pin Nixpkgs and the Rust overlay. The WASI port builder takes a pinned source, cross-compiles it, optimizes the module and checks its imports. Try the CommonMark reference implementation on Linux with Node 24 and Nix flakes enabled.
-
-```sh
-nix build .#wasi.cmark
-node scripts/validate-wasi-abi.mjs --verify "$(readlink -f result)"
-cat result/drv.json result/pkg.json
-```
-
-Ask a second builder to run the same pinned recipe. Compare `drvHash` and `outputSha256` in both copies of `drv.json`. The manifest also tells you what the program needs from its host. The [port catalog and trust policies](docs/NIX_DERIVATION_ARCHITECTURE.md) explain how to add a command and decide whose builds to accept.
-
-### Inside the shared computer
-
-The Desktop's window manager can also accept a build made inside the room. WAT needs `/pkg/wasm-tools` and C also needs `/pkg/wcc`. With them installed, the kit's `compileAppInSandbox` turns C or WebAssembly text into a portable app as one Chronolog derivation, and `publishCompiledRoomApp` installs it. The build records source, compiler and validator references, output digest and usage. Someone else can inspect the receipt, install the package or reproduce the work. Execution permission is a separate decision. The Desktop has no build window; call these helpers from code.
-
-A trusted room can accept a signed result and save every other laptop the cost of recompiling. A stricter replica can execute the derivation itself. A signature identifies the author of a claim. Independent execution checks the computation.
-
-## Where the computer lives
+### The layers
 
 | Layer | Responsibility |
 | --- | --- |
-| [Chronolog](https://github.com/werg/chronolog) | Replicates signed facts and content-addressed data. Pinned programs interpret changes across files, SQLite, source trees and processes. Membership and evidence policies govern who can act and which results a replica accepts. |
-| **Chronolog OS** | Supplies the shell, process scheduler, continuations, filesystem interface, compiler tools and Linux emulator. |
-| [Tendriller](https://tendriller.dev/) | Publishes the Desktop as a shareable web page, connects participants to its log and supplies sign-in, discovery, synchronization, windows and chat. Browsers run the apps and render their own views. |
+| [Chronolog](https://github.com/werg/chronolog) | Replicates signed operations and content-addressed data. Programs pinned to a log interpret changes to files, SQLite, source trees and processes. Membership and evidence policies decide who can act and which results a replica accepts. |
+| **Chronolog OS** (this repo) | The shell, process scheduler, continuations, filesystem interface, compiler tools and Linux emulator. |
+| [Tendriller](https://tendriller.dev/) | Publishes a Desktop as a shareable web page and connects its participants: sign-in, discovery, sync, windows and chat. Browsers run the apps and render their own views. |
 
-You can close the tab that ran a step. A later participant with access to the retained history and data can resume from a checkpoint. Nothing runs while everybody is away: the next participant to act resumes the computation.
+### Linux when you need it
 
-## Linux compatibility and a thank-you
-
-Credit to the [Unkernel project](https://github.com/pithings/unkernel) for showing how far a real Linux kernel compiled to WebAssembly can take a browser computer. Unkernel takes on the challenge of running Linux and its software efficiently inside Wasm. Chronolog OS asks a complementary question. **How can two people share the history of a running program and disagree about what happens next?**
-
-The implementations take different routes. The Desktop’s usual path runs WASI commands directly. For Linux compatibility, Chronolog OS emulates a RISC-V 64 or ARM64 machine running Linux 6.6 and Alpine 3.21. Its `vm/<name>` checkpoint covers the devices, memory pages and 9P drive state. An administrator boots the image once. A signed command restores the image or a named session, runs as its signer’s Linux user and commits the resulting drive and declared SQL writes together.
+Most commands run directly as WASI programs. For full Linux compatibility, Chronolog OS emulates a RISC-V 64 or ARM64 machine running Linux 6.6 and Alpine 3.21, still inside a reducer. A `vm/<name>` checkpoint covers the devices, memory pages and 9P drive state. An administrator boots the image once. Each signed command restores the image or a named session, runs as its signer's Linux user, and commits the resulting drive and SQL writes together.
 
 ```js
 import { createMachine, runOnMachine } from './packages/vm/src/machines.mjs'
@@ -137,77 +89,100 @@ const r = await runOnMachine(app, { name: 'commons', cmd: 'uname -a; ls /mnt' })
 r.result // { exitCode, stdout, stderr, user }
 ```
 
-## Verification
+Thanks to the [Unkernel project](https://github.com/pithings/unkernel), which showed how far a real Linux kernel compiled to WebAssembly can take a browser computer. Unkernel focuses on running Linux efficiently inside Wasm. Chronolog OS asks a complementary question: how can two people share the history of a running program and disagree about what happens next?
 
-Use Node 24 and run `npm ci --ignore-scripts` followed by `npm test`. The
-[verification guide](docs/VERIFICATION.md) maps changes to the additional
-engine, Linux, cross-repository and reproducible build checks.
+## Build your own
 
-## Wasm sandbox
+- **Pages and apps:** [Tendriller](https://tendriller.dev/) ([source](https://github.com/werg/tendriller)) turns a Chronolog log into a shareable web page, and every Tendriller page includes a Chronolog OS sandbox by default. Start with [Build your first Tendriller application](https://github.com/werg/tendriller/blob/main/docs/BUILD_AN_APP.md).
+- **The runtime:** [Chronolog](https://github.com/werg/chronolog) ([docs](https://werg.github.io/chronolog/)) provides the log, reducers and derivations that Chronolog OS runs on.
+- **Portable Wasm apps:** [install an app into a running Desktop](docs/PORTABLE_APPS.md).
+- **Commands and packages:** [content-addressed builds](docs/NIX_DERIVATION_ARCHITECTURE.md) cover the Nix port catalog, nixpkgs conversion, and compiling C (`/pkg/wcc`) or WebAssembly text (`/pkg/wasm-tools`) inside a Desktop and installing the result as an app.
 
-For a shell, package installs and a log drive without building Linux, see the
-[Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md). Run `npm ci --ignore-scripts`
-and `npm run test:portable` to exercise the checked-in commands.
+## Develop
 
-## Packages from nixpkgs
+You need Node 24, npm and Git. WASI builds need Nix with flakes; Linux images need Docker; the emulator and Rust packages need a Rust toolchain.
 
-The [curated base](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs)
-has a 32 MiB budget. Available commands depend on the execution profile.
-The full `@chronolog/wasm-os-nixpkgs` distribution also carries the image's
-CPython and job programs. For example, `scripts/build-job-programs.mjs`
-builds resumable terminal programs for nano, sqlite3 and bc. Check the
-[shipping packages](packages/wasm-os/README.md) and the [environment lock](docs/AGENTIC_SANDBOX_GUIDE.md)
-when choosing tools. Installing a wheel on the drive, updating a compiler
-package and rebinding the OS image change different parts of the environment.
+```sh
+npm ci --ignore-scripts
+npm test               # same as npm run verify
+npm run test:rust      # for Rust changes
+```
 
-The converter in [`packages/nix-autoport`](packages/nix-autoport) checks
-whether an attribute can become a WASI command or a static RISC-V machine command, builds it
-unmodified with one overlay, validates and smoke-runs the result, and publishes it to a signed
-registry log that pages install from. In a sample of 10 packages, 6 build, validate and run as plain WASI;
-linked against libchronolog-posix (target `wasi-posix`), all 11 of a sample of 11 programs
-that use processes, pipes or terminals do.
-See [packages from nixpkgs](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs).
+`npm test` fetches the OS image, checks the test inventory and the vendored Chronolog packages, then runs the models, portable tests, VFS chaos suite and source mutations. The test runner treats a skipped test as a failure. For a focused rerun, use `node scripts/test-strict.mjs <test file>` or `--group <name>`.
+
+Before you change behavior, read [AGENTS.md](AGENTS.md) and the [verification guide](docs/VERIFICATION.md). They list what must stay identical across execution paths and which checks each kind of change needs. Register new test files in [`scripts/verification-inventory.mjs`](scripts/verification-inventory.mjs) and fill in the [pull request template](.github/pull_request_template.md) with the commands you ran and their results.
+
+**Chronolog pin.** The `@chronolog/*` packages are vendored as tarballs in `vendor/chronolog/`. [`vendor/chronolog/PIN.json`](vendor/chronolog/PIN.json) records their version, SHA-256 and source commit. `npm run chronolog:check` validates them. `npm run verify:upstream` tests a different Chronolog revision without changing the pin.
+
+### Wasm sandbox
+
+For a shell, package installs and a log drive without building Linux, see the [Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md). `npm run test:portable` exercises the checked-in commands. The [`@chronolog/wasm-os` README](packages/wasm-os/README.md) lists the shipping packages.
+
+### Build a WASI command with Nix
+
+The [flake](flake.nix) and [lock file](flake.lock) pin Nixpkgs and the Rust overlay. A port builder takes a pinned source, cross-compiles it, optimizes the module and checks its imports. For example, the CommonMark reference implementation:
+
+```sh
+nix build .#wasi.cmark
+node scripts/validate-wasi-abi.mjs --verify "$(readlink -f result)"
+cat result/drv.json result/pkg.json
+```
+
+The recipe hash (`drvHash`) identifies what you asked for; the output hash (`outputSha256`) identifies what you got. Run the same recipe on a second machine and compare both values in `drv.json`. `pkg.json` says what the program needs from its host.
+
+### Convert packages from nixpkgs
+
+[`packages/nix-autoport`](packages/nix-autoport) checks whether a nixpkgs attribute can become a WASI command or a static RISC-V machine command. It builds the package unmodified, validates it, smoke-runs it and publishes it to a signed registry log that pages install from. Programs that use processes, pipes or terminals link against `libchronolog-posix` ([POSIX programs on Chronolog OS](docs/POSIX_ON_WASM.md)).
 
 ```sh
 node scripts/nix-autoport.mjs check gawk          # verdict and reasons, eval only
 node scripts/nix-autoport.mjs convert figlet      # build, validate, smoke-run, package
 ```
 
-## Linux quickstart
+The [curated base image](docs/NIX_DERIVATION_ARCHITECTURE.md#packages-from-nixpkgs) has a 32 MiB budget and lists measured coverage. The full `@chronolog/wasm-os-nixpkgs` package also carries the image's CPython, its C toolchain and the job builds of terminal programs such as `nano`, `sqlite3` and `bc` (`scripts/build-job-programs.mjs`). See [Python wheels](docs/PYTHON_WHEELS.md) for numpy, pandas, scipy and matplotlib.
+
+### Build the Linux machine
 
 ```bash
-npm install
+npm ci --ignore-scripts
 npm run build:builder-image        # once: cross toolchains (Docker)
 npm run build:linux:riscv64        # artifacts/linux/{fw_jump.bin,Image}
 npm run build:alpine:riscv64       # artifacts/linux/alpine-riscv64-initramfs.cpio
 npm run build:riscv                # the emulator reactor (wasm32)
-node --test tests/vm-derive.test.mjs tests/machine-host-sandbox.test.mjs
+node scripts/test-strict.mjs tests/vm-derive.test.mjs tests/machine-host-sandbox.test.mjs
 ```
 
-`aarch64`: `npm run build:linux:arm64 && npm run build:alpine:arm64`, then `linuxBootBundle({ arch: 'arm64' })`.
-`npm run test:arm64` runs the A64 core's unit tests; `npm run difftest:arm64` compares it to qemu
-one instruction at a time.
+For ARM64, run `npm run build:linux:arm64 && npm run build:alpine:arm64`, then boot with `linuxBootBundle({ arch: 'arm64' })`. `npm run test:arm64` runs the A64 core's unit tests, and `npm run difftest:arm64` compares it with QEMU one instruction at a time.
 
 ## Repository layout
 
 | Package | What it does |
 | :--- | :--- |
-| [`packages/wasm-os`](packages/wasm-os) | Chronolog-native Wasm OS (`os/<name>` on `wasi-proc-v3`): Rust shell + coreutils + `chronolog` CLI + CAS-native `git`, zero boot, hot `/pkg/<name>` install, and `chronolog-tool/v1`. |
-| [`packages/riscv-core`](packages/riscv-core) | The deterministic RV64GC and ARMv8-A cores and devices, compiled to the canonical emulator reactor (`reactor/`, wasm32) plus optional native Cranelift N-API jet (`jet/`). `ts/boot.mjs` packs a kernel, initramfs and boot arguments into a boot bundle; `ts/reactor.mjs` loads the reactor in Node. |
-| [`packages/vm`](packages/vm) | Compatibility shared Linux machines: the `vm/<name>` topic reducer (`machine-host/vm-topic.mjs`), the device host that runs inside the derivation (9P server over the drive, `chronolog-execd` conversation, control files answered from the log), the host API (`machines.mjs`) and the host helpers for the log's SQL topics (`db.mjs`). |
-| [`packages/linux-image`](packages/linux-image) | Reproducible Linux 6.6.75 and Alpine 3.21 rootfs builds, `chronolog-execd`, and the guest `chronolog` command (`sql`, `query`, `utc`, `nscd`). |
+| [`packages/wasm-os`](packages/wasm-os) | `@chronolog/wasm-os`: the Wasm OS reducer (`os/<name>` on `wasi-proc-v3`), the Rust shell and coreutils, the `chronolog` CLI, a content-addressed `git`, `/pkg/<name>` installs and browser and Node host APIs. |
+| [`packages/wasm-os-tools`](packages/wasm-os-tools), [`packages/wasm-os-apps`](packages/wasm-os-apps) | Optional prebuilt WASI tools and resumable (Asyncify) apps. |
+| [`packages/nix-autoport`](packages/nix-autoport) | `@chronolog/wasm-os-nixpkgs`: commands converted from nixpkgs, CPython, the C/C++ toolchain and terminal-program builds. |
+| [`packages/wasi-posix`](packages/wasi-posix) | `libchronolog-posix`, for programs that use processes, pipes or terminals. |
+| [`packages/riscv-core`](packages/riscv-core) | Deterministic RV64GC and ARMv8-A cores and devices, compiled to the emulator reactor (`reactor/`, wasm32), plus an optional native Cranelift jet (`jet/`). |
+| [`packages/vm`](packages/vm) | Shared Linux machines: the `vm/<name>` reducer, the device host (9P drive, `chronolog-execd`), the host API (`machines.mjs`) and SQL helpers (`db.mjs`). |
+| [`packages/linux-image`](packages/linux-image) | Reproducible Linux 6.6.75 and Alpine 3.21 builds, `chronolog-execd`, and the guest `chronolog` command (`sql`, `query`, `utc`, `nscd`). |
 
 ## Documentation
 
-- [Nix-style content-addressed dev environment & attested Wasm builds](docs/NIX_DERIVATION_ARCHITECTURE.md) covers automatic nixpkgs conversion (check, convert, validate, publish, install), `npm`/`pip`/`cargo` FOD vendoring, in-sandbox C (`/pkg/wcc`) & WAT (`/pkg/wasm-tools`) compilation, encrypted web publishers, and publishing a compiled app to a room.
-- [Replay and fork GUI interactions in Chronolog Desktop](docs/DESKTOP_APPS.md) with Fifteen, the puzzle collection, NetHack and Freedoom multiplayer co-op.
-- [Install portable Wasm apps](docs/PORTABLE_APPS.md) with a standalone Mandelbrot explorer.
-- [How shared interactions work](docs/SHARED_INTERACTIONS.md) covers provisional input, checkpoints, replay and live signals for shared windows.
-- [Python wheels](docs/PYTHON_WHEELS.md): numpy, pandas, scipy and matplotlib as wheels for the OS's one CPython, the offline wheelhouse, shared OpenBLAS, and how extensions load.
+**Using a Desktop**
+- [Desktop apps](docs/DESKTOP_APPS.md): every app, sharing, history and what each window can restore.
+- [Use a Desktop from your terminal](docs/TERMINAL.md).
+- [Guide](docs/GUIDE.md): shared machines, users and homes, sessions, and the log from inside a command (`chronolog sql`, `chronolog query`).
+- [Install portable Wasm apps](docs/PORTABLE_APPS.md) and [collaborate without an app-specific adapter](docs/GENERIC_INTERACTIONS.md).
 
-- **[`docs/PROCESS_REDUCERS.md`](docs/PROCESS_REDUCERS.md)**: Wasm OS (`os/<name>`), resumable Merkle-paged continuations (`proc/<id>`), O(1) CoW fork, unified `chronolog-tool/v1`, and RV64 compatibility VM (`vm/<name>`).
-- **[`docs/CPOSIX.md`](docs/CPOSIX.md)**: `cposix/v1` deterministic Chronolog-native POSIX semantics.
-- **[`docs/ZK_PROCESSES.md`](docs/ZK_PROCESSES.md)**: zero-knowledge process proofs: `chronolog zk prove` on the owner's host (reference or jet), `zk verify` anywhere.
-- **[`docs/JETS.md`](docs/JETS.md)**: `JetRegistry`, `chronolog-jet-manifest/v1`, differential quarantine, and native jets (Cranelift RV64GC, crypto, zlib, VFS, SQLite).
-- **[`docs/GUIDE.md`](docs/GUIDE.md)**: shared machines, users and homes, sessions, and the log from inside a command (`chronolog sql`, `chronolog query`).
-- **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**: the machine platform, checkpoints, and how a command becomes one attested fact.
+**How it works**
+- [Architecture](docs/ARCHITECTURE.md): the machine platform, checkpoints, and how a command becomes one attested fact.
+- [Process reducers](docs/PROCESS_REDUCERS.md): the Wasm OS, resumable continuations, copy-on-write fork, `chronolog-tool/v1` and the Linux machine.
+- [Shared interactions](docs/SHARED_INTERACTIONS.md): previews, checkpoints, replay and live signals.
+- [`cposix/v1`](docs/CPOSIX.md): deterministic POSIX semantics.
+- [Zero-knowledge process proofs](docs/ZK_PROCESSES.md) and [jets](docs/JETS.md) (optional native accelerators checked against the Wasm original).
+
+**Building and packaging**
+- [Content-addressed builds](docs/NIX_DERIVATION_ARCHITECTURE.md), [POSIX programs](docs/POSIX_ON_WASM.md) and [Python wheels](docs/PYTHON_WHEELS.md).
+- [Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md), [verification guide](docs/VERIFICATION.md) and [performance harness](docs/PERFORMANCE.md).
+
+Project icon: [`docs/images/chronolog-icon.png`](docs/images/chronolog-icon.png).
