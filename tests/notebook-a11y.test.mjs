@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { cellLabel, outputsLabel } from '../scripts/desktop-apps/notebook-status.mjs'
+import { cellLabel, outputsLabel, peerActivityText } from '../scripts/desktop-apps/notebook-status.mjs'
 
 test('a cell is named by its kind, number, run count and state', () => {
   const code = { cell_type: 'code', execution_count: 4, outputs: [] }
@@ -20,9 +20,19 @@ test('a cell is named by its kind, number, run count and state', () => {
   assert.equal(outputsLabel(2, 0), 'Output of cell 2, none yet')
 })
 
+test('peerActivityText distinguishes remote peer runs, Python startup, and self runs', () => {
+  const cells = [{ id: 'c1' }, { id: 'c2' }]
+  assert.equal(peerActivityText({ running: { by: 'Ada', cell: 'c2' } }, cells), 'Ada is running cell 2…')
+  assert.equal(peerActivityText({ running: { by: 'Ada', cell: 'c1', starting: true } }, cells), 'Ada is starting Python & running cell 1…')
+  assert.equal(peerActivityText({ running: { by: 'Ada', cell: 'missing' } }, cells), 'Ada is running a cell…')
+  // Own run is never reported as remote peer activity.
+  assert.equal(peerActivityText({ running: { by: 'Me', cell: 'c1', mine: true } }, cells), '')
+  assert.equal(peerActivityText({ coprocessing: { by: 'Bob' }, step: 4 }, cells), 'coprocessing at state 4 (Bob)…')
+})
+
 test('the cell view labels cells and outputs, and hides the visual [n]: prompt', () => {
   const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
-  assert.match(view, /view\.el\.setAttribute\('aria-label', cellLabel\(cell, number, \{ running: running\?\.id === cell\.id, queued: queue\.includes\(cell\.id\) \}\)\)/)
+  assert.match(view, /view\.el\.setAttribute\('aria-label', cellLabel\(cell, number, \{ running: isRunning, queued: isQueued \}\)\)/)
   assert.match(view, /view\.outputs\.setAttribute\('aria-label', outputsLabel\(number, /)
   assert.match(view, /view\.prompt\.setAttribute\('aria-hidden', 'true'\)/)
 })

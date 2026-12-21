@@ -37,10 +37,12 @@ export function peerActivityText(status, cells = []) {
       ? `coprocessing at state ${status.step} (${by})…`
       : `coprocessing (${by})…`
   }
-  if (status.running && typeof status.running.by === 'string') {
+  if (status.running && !status.running.mine && typeof status.running.by === 'string') {
     const index = Array.isArray(cells) ? cells.findIndex(c => c.id === status.running.cell) : -1
     const which = index >= 0 ? `cell ${index + 1}` : 'a cell'
-    return `${status.running.by} is running ${which}…`
+    return status.running.starting
+      ? `${status.running.by} is starting Python & running ${which}…`
+      : `${status.running.by} is running ${which}…`
   }
   if (status.state === 'yielded') {
     return Number.isSafeInteger(status.step)
