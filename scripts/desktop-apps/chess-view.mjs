@@ -86,7 +86,8 @@ let base = state, pending = [], described = {}
 let revision = 0, savedRevision = 0, generation = 0
 let thinking = false, autoplay = false, notice = '', noticeTimer
 let orientation = COLOR.white
-// Local, per-browser knowledge of engine moves. Never part of the document.
+// Local, per-browser knowledge of engine moves, by chess.checkKey (the line, the settings and the
+// analysis that were checked). Never part of the document.
 const checks = new Map()
 
 const board = new Chessboard($('#board'), {
@@ -155,7 +156,7 @@ async function think({ auto = false } = {}) {
     if (token !== generation || chess.view(state).position !== from) return
     thinking = false
     played = local({ type: 'engine', uci: found.uci, nodes, hash: chess.ENGINE.hash, ...found.analysis }, { trigger: false })
-    if (played) checks.set(chess.view(state).position, { status: 'here' })
+    if (played) checks.set(chess.checkKey(chess.view(state).position, state.moves.at(-1)), { status: 'here' })
   } catch (error) {
     if (token === generation) say(error.message)
   } finally {
@@ -319,7 +320,7 @@ function render(animate = false) {
       cell.title = (move.engine ? 'Stockfish, run by ' : 'Played by ') + authors[i]
     }
     if (move.engine) {
-      const [kind, text, b] = verificationText(checks.get(ids[i + 1]), move, authors[i])
+      const [kind, text, b] = verificationText(checks.get(chess.checkKey(ids[i + 1], move)), move, authors[i])
       const mark = document.createElement('span')
       mark.className = 'sf ' + kind
       mark.dataset.trust = b.state
@@ -340,7 +341,7 @@ function render(animate = false) {
   let canVerify = false
   if (lastEngine !== undefined) {
     const move = state.moves[lastEngine]
-    const [kind, text, b] = verificationText(checks.get(ids[lastEngine + 1]), move, authors[lastEngine])
+    const [kind, text, b] = verificationText(checks.get(chess.checkKey(ids[lastEngine + 1], move)), move, authors[lastEngine])
     proof.className = 'proof ' + kind
     proof.dataset.trust = b.state
     proof.querySelector('b').textContent = 'Engine: ' + move.san
@@ -438,7 +439,7 @@ verifyButton.hidden = true
 async function verifyRecent() {
   const token = generation
   const authors = chess.moveAuthors(state, history)
-  const todo = chess.engineMoves(state).filter(item => !checks.has(item.id) && item.move.engine.build === chess.engineBuild)
+  const todo = chess.engineMoves(state).filter(item => !checks.has(item.key) && item.move.engine.build === chess.engineBuild)
     .reverse().slice(0, 6)
   const signer = [...new Set(todo.map(item => authors[item.index]).filter(Boolean))].join(' and ') || null
   verifyButton.disabled = true
@@ -450,18 +451,18 @@ async function verifyRecent() {
       let verified = 0, overturned = 0
       for (const item of todo) {
         if (token !== generation) break
-        checks.set(item.id, { status: 'checking' })
+        checks.set(item.key, { status: 'checking' })
         render()
         try {
           const found = await search(item.request)
           let san = found.uci
           try { san = chess.playMove({ ...state, moves: state.moves.slice(0, item.index) }, found.uci).moves.at(-1).san } catch { /* raw */ }
           const status = chess.compareSearch(item.move, found)
-          checks.set(item.id, status === 'reproduced' ? { status } : { status, found: san })
+          checks.set(item.key, status === 'reproduced' ? { status } : { status, found: san })
           if (status === 'reproduced') verified++
           else { overturned++; differs ??= { move: item.move.san, found: san, same: found.uci === item.move.uci } }
         } catch (error) {
-          checks.delete(item.id)
+          checks.delete(item.key)
           throw error
         } finally { if (token === generation) render() }
       }
@@ -513,7 +514,7 @@ globalThis.chronologDesktop?.register({
     const ids = chess.lineIds(next.start, next.moves)
     if (command.slice(2).some(step => step.startsWith('e:')))
       for (let i = before.moves.length; i < next.moves.length; i++)
-        if (next.moves[i].engine) checks.set(ids[i + 1], { status: 'reproduced' })
+        if (next.moves[i].engine) checks.set(chess.checkKey(ids[i + 1], next.moves[i]), { status: 'reproduced' })
     reset(next)
   },
   // Who signed each saved step, and who else is in the window (the Desktop's bridge)

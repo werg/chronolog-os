@@ -509,10 +509,19 @@ export function bestMove(line) {
   return match[1]
 }
 
-// Engine moves recorded by the pinned engine and re-runnable here.
+// What this browser's check of an engine move vouches for: the line (its position id and the move),
+// the engine build and settings the move was made with, and the analysis it signed. A line's id is
+// only the position and the move, so a check kept under it alone would also vouch for the same line
+// searched again with other settings, which reports another analysis that nothing here ran.
+export function checkKey(id, move) {
+  const { build, nodes, hash, depth, score, pv } = move.engine
+  return JSON.stringify([id, move.uci, build, nodes, hash, depth ?? null, score ?? null, pv ?? null])
+}
+
+// Engine moves recorded by the pinned engine and re-runnable here. `key` names this browser's check.
 export function engineMoves(state) {
   const ids = lineIds(state.start, state.moves)
-  return state.moves.flatMap((move, i) => move.engine ? [{ index: i, id: ids[i + 1], move,
+  return state.moves.flatMap((move, i) => move.engine ? [{ index: i, id: ids[i + 1], key: checkKey(ids[i + 1], move), move,
     request: { start: state.start, moves: state.moves.slice(0, i).map(m => m.uci), nodes: move.engine.nodes, hash: move.engine.hash } }] : [])
 }
 
