@@ -57,9 +57,9 @@ test('the image\'s Python puts the libraries its environment names on its path, 
 /** A log with an OS `dev` and its drive. */
 async function openOs(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'dev' })
+  const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: identity,
+    creator: identity, creatorAccountId: 'dev',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({

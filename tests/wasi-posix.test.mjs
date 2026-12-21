@@ -106,11 +106,11 @@ test('bad descriptors, non-children, missing programs and non-terminals are reje
 })
 
 async function terminalLog(t) {
-  const alice = createLogIdentity({ accountId: 'alice-posix' })
+  const alice = createLogIdentity()
   const store = new MemoryBytesStore()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: alice, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['procs'] }],
+    creator: alice, creatorAccountId: 'alice-posix', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['procs'] }],
   })
   const open = async () => {
     const app = await LogApplicationSession.open({

@@ -376,7 +376,7 @@ test('signed proc actions enforce writer and owner rules and ignore forged VFS b
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 2_000_000, quantumFuel: 2_000_000 } })
   }
   const get = pid => app.query('procs', { query: 'get', arguments: { pid } })
-  const memberId = createLogIdentity({ accountId: 'process-writer' })
+  const memberId = createLogIdentity()
   await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: memberId.publicKeyHex, role: 'writer' })
   await openGuestWrites(app)
   await app.sync()
@@ -422,7 +422,7 @@ test('only an administrator boots a shared tpl-* template, from its own start, a
   const bound = await bindProcTree(app, { allowPublicWrite: true, programs: [
     { name: 'canvas', compiledProgram: await canvasFixtureProgram(), maxFuel: 2_000_000 },
   ] })
-  const memberId = createLogIdentity({ accountId: 'template-squatter' })
+  const memberId = createLogIdentity()
   await admitPrincipal(host, genesis.logId, { admitter: creator, principalHex: memberId.publicKeyHex, role: 'writer' })
   await app.sync()
   const member = await openPeer(t, fixture, memberId)

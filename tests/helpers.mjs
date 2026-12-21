@@ -66,9 +66,9 @@ export async function promptly(promise, witness, ms = 60_000) {
 
 export async function createOsTestSession(/** @type {{ host?: any, identity?: any, genesis?: any }} */ { host: existingHost, identity: existingIdentity, genesis: existingGenesis } = {}) {
   const host = existingHost ?? new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = existingIdentity ?? createLogIdentity({ accountId: 'alice' })
+  const identity = existingIdentity ?? createLogIdentity()
   const genesis = existingGenesis ?? await createLog(host, { finality: quickSettlement(host),
-    creator: identity,
+    creator: identity, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: TEST_TOPICS }],
   })
   const app = await LogApplicationSession.open({

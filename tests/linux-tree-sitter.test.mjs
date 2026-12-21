@@ -10,9 +10,9 @@ import { quickSettlement } from './helpers.mjs'
 
 test('Tree-sitter syntax, outlines, exact capture ranges and structural source edits', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'builder' })
+  const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: identity,
+    creator: identity, creatorAccountId: 'builder',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({

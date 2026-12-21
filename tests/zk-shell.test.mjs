@@ -16,9 +16,9 @@ const bundle = readFileSync(new URL('fixtures/zk/pipeline.reference.bundle.json'
 
 test('zk verify in the shell answers on every replica holding the verifier and on no other', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'owner' })
+  const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: identity, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
+    creator: identity, creatorAccountId: 'owner', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const open = async (who, derive) => {
     const app = await LogApplicationSession.open({ genesis, identity: who, host, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false, derive })
@@ -53,12 +53,12 @@ test('zk verify in the shell answers on every replica holding the verifier and o
   assert.match(JSON.stringify(await readVerdict(app)), /verified \{/u)
 
   // Another executing replica with the verifier folds the same state.
-  const peer = await open(createLogIdentity({ accountId: 'peer' }), { policy: { mode: 'execute' }, ...zkDeriveOptions() })
+  const peer = await open(createLogIdentity(), { policy: { mode: 'execute' }, ...zkDeriveOptions() })
   assert.equal(peer.session.interruptedFolds.size, 0, JSON.stringify([...peer.session.interruptedFolds.values()]))
   assert.deepEqual(await peer.query('os/dev', null), state)
   assert.deepEqual(await readVerdict(peer), await readVerdict(app))
   // One without it stops at the verifying command instead of folding another verdict.
-  const bare = await open(createLogIdentity({ accountId: 'bare' }), { policy: { mode: 'execute' } })
+  const bare = await open(createLogIdentity(), { policy: { mode: 'execute' } })
   const stopped = bare.session.interruptedFolds.get('os')
   assert.equal(stopped?.reason, 'host-fault')
   assert.match(stopped.message, /the pinned process-proof verifier is not loaded/u)

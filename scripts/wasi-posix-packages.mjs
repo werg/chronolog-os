@@ -85,9 +85,9 @@ if (terminalCases.some(c => existsSync(join(dir, c.needs + '.wasm')))) {
   for (const c of terminalCases) {
     const path = join(dir, c.needs + '.wasm')
     if (!existsSync(path)) { console.log(`SKIP ${c.name}: not built`); continue }
-    const identity = createLogIdentity({ accountId: 'posix-packages' })
+    const identity = createLogIdentity()
     const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-    const genesis = await createLog(host, { creator: identity, finality: osSettlement(host.info()),
+    const genesis = await createLog(host, { creator: identity, creatorAccountId: 'posix-packages', finality: osSettlement(host.info()),
       domains: [{ domain: 'os', isDefaultDomain: true, topics: ['procs'] }] })
     const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
       derive: { policy: { mode: 'execute' }, attest: false } })

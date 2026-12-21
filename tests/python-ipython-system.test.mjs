@@ -20,8 +20,8 @@ test('!cmd in IPython runs through subprocess: its output joins the cell and _ex
   skip: needs, timeout: 600_000,
 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const alice = createLogIdentity({ accountId: 'alice' })
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice,
+  const alice = createLogIdentity()
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
   const app = await LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     derive: { policy: { mode: 'execute' }, attest: true } })

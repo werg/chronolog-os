@@ -11,9 +11,9 @@ import { quickSettlement } from './helpers.mjs'
 
 test('install exactly the reviewed /mnt bytes as a public WASI package in one fact', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'builder' })
+  const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: identity,
+    creator: identity, creatorAccountId: 'builder',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
@@ -74,9 +74,9 @@ test('install exactly the reviewed /mnt bytes as a public WASI package in one fa
 
 test('install a module larger than a run records inline, which the drive keeps by reference', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'builder' })
+  const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: identity, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
+    creator: identity, creatorAccountId: 'builder', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     derive: { policy: { mode: 'execute' }, attest: false } })
@@ -109,9 +109,9 @@ test('install a module larger than a run records inline, which the drive keeps b
 // path) and chronolog-shell.wasm rebuilt from crates/chronolog-shell (scripts/build-wasm-tools.mjs).
 test('a command named c++ installs and runs, and the shell runs a program file by its path as POSIX shells do', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'builder' })
+  const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: identity, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
+    creator: identity, creatorAccountId: 'builder', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
     derive: { policy: { mode: 'execute' }, attest: false } })
@@ -182,9 +182,9 @@ test('a private environment cannot export its build into a public package DAG', 
 
 test('install-built admits standardized exceptions only with an explicit OS profile and private tags', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'builder' })
+  const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: identity,
+    creator: identity, creatorAccountId: 'builder',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'os/eh'] }],
   })
   const store = new MemoryBytesStore()

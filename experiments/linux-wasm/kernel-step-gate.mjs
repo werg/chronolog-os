@@ -38,9 +38,9 @@ const config = await automaticUserConfiguration(prepared, work, execution,
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 const cas = store()
 const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-const identity = createLogIdentity({ accountId: 'operator' })
+const identity = createLogIdentity()
 const domain = 'os', topic = 'linux'
-const genesis = await createLog(host, { creator: identity,
+const genesis = await createLog(host, { creator: identity, creatorAccountId: 'operator',
   domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
 const install = cas => installLinuxStep(cas, config, { logId: genesis.logId, topic, quantumFuel: 900_000_000, maxSteps: 3 })
 const machine = await install(cas)
@@ -120,7 +120,7 @@ try {
   const coldSandbox = /** @type {any} */ (new QuickJsSandbox()) // as above
   try {
     const cold = new LogSession({ logId: genesis.logId, host, domains: genesis.domains,
-      identity: createLogIdentity({ accountId: 'reader' }), modules: { cas: store(), sandbox: coldSandbox,
+      identity: createLogIdentity(), modules: { cas: store(), sandbox: coldSandbox,
         derive: { policy: { mode: 'execute' }, continuationRunners: {
           [machine.descriptor]: async (...args) => {
             const output = await verifier.continuationRunners[machine.descriptor](...args)

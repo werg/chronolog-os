@@ -17,9 +17,9 @@ async function setup(t, { claim = true } = {}) {
   let offset = 0
   const now = () => Date.now() + offset
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), now })
-  const alice = createLogIdentity({ accountId: 'alice' })
-  const bob = createLogIdentity({ accountId: 'bob' })
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice,
+  const alice = createLogIdentity()
+  const bob = createLogIdentity()
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
   const open = async identity => {

@@ -14,11 +14,11 @@ import { ownedTempDir } from './temp-dir.mjs'
 
 test('publish reproduces a reviewed starter in a signed channel and refuses drift, conflicts and revocations', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'maintainer' })
+  const identity = createLogIdentity()
   const domain = 'tools'
   const topic = 'releases'
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: identity,
+    creator: identity, creatorAccountId: 'maintainer',
     domains: [{ domain, isDefaultDomain: true, topics: [topic] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
@@ -60,13 +60,13 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
 
 test('a publish returns at once as pending and usable; a re-run continues its own write and the log confirms it', { timeout: 60_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'maintainer' })
+  const identity = createLogIdentity()
   const domain = 'tools'
   const topic = 'releases'
   // The serverless alternative: the owner's own device signs (no service key), with the test window.
   const settlement = osSettlement(null, { slackMs: TEST_SLACK_MS, intervalMs: 0 })
   const genesis = await createLog(host, { finality: settlement,
-    creator: identity,
+    creator: identity, creatorAccountId: 'maintainer',
     domains: [{ domain, isDefaultDomain: true, topics: [topic] }],
   })
   // The policy is a bag of signers, never `'none'`, here
@@ -113,11 +113,11 @@ test('a publish returns at once as pending and usable; a re-run continues its ow
 
 test('two publishers racing for one name: the earlier claim in the log wins it on every replica, the other learns who took it', { timeout: 60_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const owner = createLogIdentity({ accountId: 'maintainer' })
-  const rival = createLogIdentity({ accountId: 'rival' })
+  const owner = createLogIdentity()
+  const rival = createLogIdentity()
   const domain = 'tools'
   const topic = 'releases'
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner,
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: owner, creatorAccountId: 'maintainer',
     domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
   const open = async identity => {
     const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
@@ -167,12 +167,12 @@ test('an OS log hosted by an anchoring service is notarized by it; without a hos
 
   // Finality does not wait for the owner: with the owner's device closed, a writer's release
   // becomes final from the service's anchors alone.
-  const owner = createLogIdentity({ accountId: 'maintainer' })
-  const writer = createLogIdentity({ accountId: 'writer' })
+  const owner = createLogIdentity()
+  const writer = createLogIdentity()
   const domain = 'tools'
   const topic = 'releases'
   const genesis = await createLog(host, { finality: osSettlement(host.info(), { slackMs: TEST_SLACK_MS, intervalMs: 0 }),
-    creator: owner, domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
+    creator: owner, creatorAccountId: 'maintainer', domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
   const ownerApp = await LogApplicationSession.open({ genesis, identity: owner, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   await ownerApp.sync()
   await createPackageRegistry(ownerApp, { domain, topic })

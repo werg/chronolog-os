@@ -47,8 +47,8 @@ export function pythonJobProgram() {
  */
 export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, factFuel?: any }} */ { os: osOptions = { packages: {} }, factFuel } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'alice' })
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
+  const identity = createLogIdentity()
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'alice',
     domains: [{ domain: 'os', ...(factFuel === undefined ? {} : { factFuel }), isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs'] }] })
   const open = derive => LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(),
     syncIntervalMs: 0, builtins: osBuiltins(), derive })

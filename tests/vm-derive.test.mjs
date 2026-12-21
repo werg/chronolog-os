@@ -43,8 +43,8 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
 
     // The log: a drive and a machine in one domain
     const { host } = await createOsTestSession()
-    const alice = createLogIdentity({ accountId: 'alice' })
-    const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'db', 'vm/dev'] }] })
+    const alice = createLogIdentity()
+    const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'db', 'vm/dev'] }] })
     const session = async (identity, policy, attest = false) => {
       const { sandbox: sb, counter } = countingSandbox(sandbox)
       const s = new LogSession({ logId: genesis.logId, identity, host, domains: genesis.domains, modules: { cas, sandbox: sb, derive: { policy, attest } } })
@@ -99,8 +99,8 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     await submitter.s.syncWithHost()
 
     // 2. A replica that trusts the submitter takes the output; one that trusts nobody runs it
-    const truster = await session(createLogIdentity({ accountId: 'bob' }), { mode: 'trust', trustedSigners: new Set([Buffer.from(alice.publicKey).toString('hex')]), threshold: 1 })
-    const executor = await session(createLogIdentity({ accountId: 'carol' }), { mode: 'execute' })
+    const truster = await session(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([Buffer.from(alice.publicKey).toString('hex')]), threshold: 1 })
+    const executor = await session(createLogIdentity(), { mode: 'execute' })
     assert.equal(truster.counter.runs, 0, 'the trusting replica ran nothing')
     assert.equal(executor.counter.runs, 2, 'the executing replica ran the boot and the command')
     for (const r of [truster, executor]) {
@@ -189,13 +189,13 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
 
     // 8. A replica that runs nothing (claims-only, trusting an attester): a stale claim makes it
     //    wait, not decide; the attester's sync publishes the claim for the command as ordered
-    const erin = createLogIdentity({ accountId: 'erin' })
+    const erin = createLogIdentity()
     // An attestation is a fact of the log: its signer writes here
     assert.equal((await submitter.s.submitAuthority([{ relation: 'admit', principalHex: Buffer.from(erin.publicKey).toString('hex'), accountId: 'erin' }])).ok, true)
     await submitter.s.syncWithHost()
     const attester = await session(erin, { mode: 'execute' }, true)
     await attester.s.syncWithHost() // what it ran for others while catching up, attested
-    const reader = await session(createLogIdentity({ accountId: 'dave' }), { mode: 'claims-only', trustedSigners: new Set([Buffer.from(alice.publicKey).toString('hex'), Buffer.from(erin.publicKey).toString('hex')]), threshold: 1 })
+    const reader = await session(createLogIdentity(), { mode: 'claims-only', trustedSigners: new Set([Buffer.from(alice.publicKey).toString('hex'), Buffer.from(erin.publicKey).toString('hex')]), threshold: 1 })
     assert.equal(reader.counter.runs, 0, 'a claims-only replica never runs a machine')
     assert.deepEqual(await vm(reader.s), await vm(executor.s), 'every earlier command was attested')
     await other.s.syncWithHost()
@@ -221,8 +221,8 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     //    are numbered in log order, and a home is its user's on the drive: Linux itself refuses a
     //    write into someone else's
     const hexOf = id => Buffer.from(id.publicKey).toString('hex')
-    const bobId = createLogIdentity({ accountId: 'bob' })
-    const laptopId = createLogIdentity({ accountId: 'alice' })
+    const bobId = createLogIdentity()
+    const laptopId = createLogIdentity()
     assert.equal((await submitter.s.submitAuthority([
       { relation: 'admit', principalHex: hexOf(bobId), accountId: 'bob' },
       { relation: 'admit', principalHex: hexOf(laptopId), accountId: 'alice' },
@@ -314,8 +314,8 @@ test('createMachine: a second machine with a boot key this device booted starts 
     },
   })
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const alice = createLogIdentity({ accountId: 'alice' })
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'vm/a', 'vm/b'] }] })
+  const alice = createLogIdentity()
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'vm/a', 'vm/b'] }] })
   const app = await LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0, sandbox: counted, derive: { policy: { mode: 'execute' }, attest: true } })
   try {
     await app.sync()

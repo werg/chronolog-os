@@ -135,9 +135,9 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
   timeout: 60_000,
 }, async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const alice = createLogIdentity({ accountId: 'alice' })
+  const alice = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: alice,
+    creator: alice, creatorAccountId: 'alice',
     domains: [{
       domain: 'os',
       isDefaultDomain: true,
@@ -253,9 +253,9 @@ test('Unlock 2: sleep-at-zero-cost resident WASI+Asyncify daemon driven by creat
   timeout: 60_000,
 }, async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const alice = createLogIdentity({ accountId: 'alice' })
+  const alice = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: alice,
+    creator: alice, creatorAccountId: 'alice',
     domains: [{
       domain: 'os',
       isDefaultDomain: true,
@@ -340,9 +340,9 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
 
   // 1. Standalone Package Registry Log published by Alice
   const regHost = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const alice = createLogIdentity({ accountId: 'alice' })
+  const alice = createLogIdentity()
   const regGenesis = await createLog(regHost, { finality: quickSettlement(regHost),
-    creator: alice,
+    creator: alice, creatorAccountId: 'alice',
     domains: [{ domain: 'registry', isDefaultDomain: true, topics: ['packages'] }],
   })
   const regApp = await LogApplicationSession.open({
@@ -356,9 +356,9 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
   // Helper: spin up a completely independent user workspace log (separate host, identity, CAS, logId)
   const openWorkspace = async (accountId) => {
     const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-    const id = createLogIdentity({ accountId })
+    const id = createLogIdentity()
     const genesis = await createLog(host, { finality: quickSettlement(host),
-      creator: id,
+      creator: id, creatorAccountId: accountId,
       domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
     })
     const app = await LogApplicationSession.open({

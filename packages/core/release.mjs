@@ -15,12 +15,12 @@ import { presets, publishCore } from './publish.mjs'
 import { expectedFiles } from '../../scripts/verify-wasi-builds.mjs'
 
 async function localRegistry() {
-  const identity = createLogIdentity({ accountId: 'test-publisher' })
+  const identity = createLogIdentity()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   // The in-process service anchors the trial registry as its notary.
   const genesis = await createLog(host, {
     finality: osSettlement(host.info()),
-    creator: identity,
+    creator: identity, creatorAccountId: 'test-publisher',
     domains: [{ domain: 'registry', isDefaultDomain: true, topics: ['packages'] }],
   })
   const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(), syncIntervalMs: 0 })

@@ -27,9 +27,9 @@ async function hostRead(app, path) {
 
 test('shell commands write and read 300 KB and 5 MB files, the same on every replica', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const owner = createLogIdentity({ accountId: 'owner' })
+  const owner = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: owner, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
+    creator: owner, creatorAccountId: 'owner', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const open = async (identity, derive, store = new MemoryBytesStore()) => {
     const app = await LogApplicationSession.open({ genesis, identity, host, store, syncIntervalMs: 0, prefetch: false, derive })
@@ -87,13 +87,13 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
   const state = await app.query('os/dev', null)
   assert.equal(sha256(await hostRead(app, '/copy.txt')), sha256(five))
 
-  const executing = await open(createLogIdentity({ accountId: 'peer' }), { policy: { mode: 'execute' } })
-  const trusting = await open(createLogIdentity({ accountId: 'reader' }),
+  const executing = await open(createLogIdentity(), { policy: { mode: 'execute' } })
+  const trusting = await open(createLogIdentity(),
     { policy: { mode: 'claims-only', trustedSigners: new Set([Buffer.from(owner.publicKey).toString('hex')]), threshold: 1 } })
   const store = new MemoryBytesStore()
-  const first = await open(createLogIdentity({ accountId: 'restored' }), { policy: { mode: 'execute' } }, store)
+  const first = await open(createLogIdentity(), { policy: { mode: 'execute' } }, store)
   await first.close()
-  const restored = await open(createLogIdentity({ accountId: 'restored' }), { policy: { mode: 'execute' } }, store)
+  const restored = await open(createLogIdentity(), { policy: { mode: 'execute' } }, store)
   for (const [label, peer] of /** @type {[string, typeof app][]} */ ([['executing', executing], ['trusting', trusting], ['restored', restored]])) {
     assert.equal(peer.session.interruptedFolds.size, 0, `${label}: ${JSON.stringify([...peer.session.interruptedFolds.values()])}`)
     assert.deepEqual(await peer.query('os/dev', null), state, label)
@@ -104,9 +104,9 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
 
 test('readDriveFile reads a paged or by-reference file whole and refuses one that is not what was expected', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const owner = createLogIdentity({ accountId: 'owner' })
+  const owner = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: owner, domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs'] }],
+    creator: owner, creatorAccountId: 'owner', domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs'] }],
   })
   const app = await LogApplicationSession.open({ genesis, identity: owner, host, store: new MemoryBytesStore(), syncIntervalMs: 0, prefetch: false })
   t.after(() => app.close())
