@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { installDesktopBridge } from './bridge.mjs'
 import { ENGINE, embeddedNetwork } from './chess-game.mjs'
+import { templateDirs } from './layout.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, '../..')
@@ -243,7 +244,7 @@ pre{white-space:pre-wrap;font-size:11.5px}
 export async function writeChess(tendriller, files) {
   const { page, packages } = await buildChess(tendriller, files)
   // The page's external assets directory: build.mjs pins what is there by sha256 (desktop-assets.mjs)
-  const destination = join(tendriller, 'docs/tutorial/templates/desktop-assets')
+  const destination = templateDirs(tendriller).external
   const digest = sha256(page)
   const data = gzipSync(page, { level: 9 }).toString('base64')
   const maximumAsset = 8 * 1024 * 1024, pieceLength = 3 * 1024 * 1024

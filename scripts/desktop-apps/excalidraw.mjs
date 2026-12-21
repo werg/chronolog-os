@@ -3,7 +3,7 @@
 //   node scripts/desktop-apps/excalidraw.mjs [../tendriller]
 // Installs the locked inputs in artifacts/desktop, bundles React, Excalidraw,
 // its fonts and the format lens with esbuild, and writes excalidraw.json (plus
-// excalidraw-N.json parts when large) into the Desktop template.
+// excalidraw-N.json parts when large) into the template's external assets directory.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -13,6 +13,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { gzipSync } from 'node:zlib'
 import { installDesktopBridge } from './bridge.mjs'
+import { templateDirs } from './layout.mjs'
 
 const here = import.meta.dirname
 const inputs = join(here, 'excalidraw')
@@ -187,9 +188,11 @@ async function notices(staging, inputsUsed, fonts) {
   return { text: sections.join('\n'), packages: packages.size }
 }
 
-export async function buildExcalidraw(tendriller, artifacts = resolve(here, '../../artifacts/desktop')) {
+// The bundle goes to the page's external assets directory (templateDirs): Tendriller's build pins what
+// is there by sha256, and a bundle written beside the page's modules is never loaded.
+export async function buildExcalidraw(tendriller, artifacts = resolve(here, '../../artifacts/desktop'),
+  destination = templateDirs(tendriller).external) {
   const helpers = join(tendriller, 'docs/tutorial/shared/helpers')
-  const destination = join(tendriller, 'docs/tutorial/templates/desktop')
   await mkdir(artifacts, { recursive: true })
   const staging = await mkdtemp(join(artifacts, '.excalidraw-'))
   try {
