@@ -18,6 +18,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { installDesktopBridge } from './bridge.mjs'
 import { packDocument, packageNotice } from './excalidraw.mjs'
+import { syntaxVariables } from './notebook-theme.mjs'
 
 const here = import.meta.dirname
 const inputs = join(here, 'notebook')
@@ -28,7 +29,8 @@ const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').rep
 
 const style = `
 :root{color-scheme:light dark;--bg:light-dark(#fdfdfb,#14191b);--fg:light-dark(#1d2327,#e3e7ea);--muted:light-dark(#5d6870,#97a3ab);
---line:light-dark(#dfe3e6,#2c3438);--panel:light-dark(#f3f5f6,#1b2226);--accent:#2f6fd0;--warn:light-dark(#8a5a00,#e3b45a);--error:light-dark(#b3261e,#f28b82)}
+--line:light-dark(#dfe3e6,#2c3438);--panel:light-dark(#f3f5f6,#1b2226);--accent:#2f6fd0;--warn:light-dark(#8a5a00,#e3b45a);--error:light-dark(#b3261e,#f28b82);
+${syntaxVariables()}}
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
 body{display:flex;flex-direction:column}
 #toolbar{display:flex;gap:4px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--panel)}
@@ -79,7 +81,8 @@ body{display:flex;flex-direction:column}
 .stored{padding:10px;border:1px dashed var(--line);border-radius:4px;font-size:12px;color:var(--muted)}.stored img{display:block}
 /* A cell's own actions float on its top edge while it is hovered, selected or focused */
 .cell{position:relative}.cell-tools{position:absolute;z-index:2;top:-11px;right:8px;display:flex;gap:2px;padding:1px;border:1px solid var(--line);border-radius:7px;background:var(--bg);opacity:0;transition:opacity .12s}
-.cell-tools button,.cell-tools select{font-size:11.5px;padding:0 6px;min-height:22px;border-color:transparent;color:var(--muted)}
+/* Each control is at least 24px square (WCAG 2.5.8; axe: target-size) */
+.cell-tools button,.cell-tools select{font-size:11.5px;padding:0 6px;min-height:24px;min-width:24px;border-color:transparent;color:var(--muted)}
 .cell-tools button:hover:not(:disabled),.cell-tools select:hover{color:var(--fg)}.cell-tools [hidden]{display:none}
 .cell:hover>.cell-tools,.cell.selected>.cell-tools,.cell-tools:focus-within{opacity:1}
 .cell.revealed{outline:3px solid #e0a800;outline-offset:2px}@media (prefers-reduced-motion:no-preference){.cell.revealed{transition:outline-color .4s}}

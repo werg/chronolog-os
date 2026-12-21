@@ -5,10 +5,11 @@
 // runs it as one operation of that process. This file is the editor and the
 // output renderer: CodeMirror for cells, marked for Markdown, DOMPurify for
 // any HTML a notebook carries.
-import { EditorState } from '@codemirror/state'
+import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, keymap, drawSelection, highlightSpecialChars } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { bracketMatching, defaultHighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
+import { HighlightStyle, bracketMatching, indentOnInput, syntaxHighlighting } from '@codemirror/language'
+import { tags } from '@lezer/highlight'
 import { python } from '@codemirror/lang-python'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -17,7 +18,8 @@ import { EXPLORE_NOTEBOOK } from 'chronolog-notebook-seed'
 import { inlineOutputs, outputFiles } from '../../packages/wasm-os/src/notebook-outputs.mjs'
 import { notebookPageHtml } from './notebook-publish.mjs'
 import { PREVIEW_HEIGHT, PREVIEW_WIDTH, drawPreview, plotUrl, previewModel } from './notebook-preview.mjs'
-import { cellLabel, installResult, kernelLine, linkedCell, nextCellAfterFreshRun, outputsLabel, peerActivityText, progressText, size, trustMark } from './notebook-status.mjs'
+import { cellLabel, editorLabel, installResult, kernelLine, keyboardScroll, linkedCell, nextCellAfterFreshRun, outputsLabel, peerActivityText, progressText, size, trustMark } from './notebook-status.mjs'
+import { highlightSpecs } from './notebook-theme.mjs'
 
 const notices = globalThis.chronologNotebookNotices ?? ''
 const $ = selector => document.querySelector(selector)
@@ -260,18 +262,34 @@ function renderOutputs(cell, into) {
   }
 }
 
+// Code colours: CSS variables with a light and a dark value, each 4.5:1 on the editor (notebook-theme.mjs)
+const codeColours = HighlightStyle.define(highlightSpecs(tags))
+// An editor is a text box with a name ("Cell 3 code"), and it is focusable itself: its scroller scrolls
+// sideways on a long line, and a scrolling region must be reachable from the keyboard (axe: aria-input-field-name,
+// scrollable-region-focusable). The cell's number changes as cells move, so the name sits in a compartment.
+const editorNaming = label => EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' })
+function nameEditor(cell, view, number) {
+  const label = editorLabel(cell, number)
+  if (!view.editorView || view.editorName === label) return
+  view.editorName = label
+  view.editorView.dispatch({ effects: view.naming.reconfigure(editorNaming(label)) })
+}
+
 // Each cell's editor keeps its text until the cell is left, run or idle;
 // only then does the shared document change.
 function editorFor(cell, view) {
   let idle
   const commitSoon = () => { clearTimeout(idle); idle = setTimeout(() => commit(cell.id), 900) }
+  view.naming = new Compartment()
+  view.editorName = editorLabel(cell, position(cell.id) + 1)
   return new EditorView({
     parent: view.editor,
     state: EditorState.create({
       doc: cell.source,
       extensions: [
+        view.naming.of(editorNaming(view.editorName)),
         history(), drawSelection(), highlightSpecialChars(), indentOnInput(), bracketMatching(),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        syntaxHighlighting(codeColours),
         ...(cell.cell_type === 'code' ? [python()] : [EditorView.lineWrapping]),
         keymap.of([
           { key: 'Shift-Enter', run: () => { void runAndAdvance(cell.id); return true } },
@@ -466,6 +484,7 @@ function updateView(cell, view) {
       view.editorView.dispatch({ changes: { from: 0, to: view.editorView.state.doc.length, insert: cell.source } })
     }
   }
+  nameEditor(cell, view, number)
   view.prompt.textContent = cell.cell_type !== 'code' ? '' :
     isRunning || isQueued ? '[*]:' : '[' + (cell.execution_count ?? ' ') + ']:'
   if (cell.cell_type === 'code') {
@@ -529,6 +548,14 @@ function render() {
   })
   if (!find(selected)) selected = doc.cells[0]?.id ?? null
   renderKernel()
+  scrollableOutputs()
+}
+
+// A rich output wider than its cell (a table) scrolls sideways: a keyboard reaches it only if it can take focus
+function scrollableOutputs() {
+  for (const [id, view] of views) {
+    for (const box of view.outputs.querySelectorAll('.rich')) keyboardScroll(box, outputsLabel(position(id) + 1, 1) + ', scrollable')
+  }
 }
 
 function formatElapsed(startedAt) {
@@ -1263,6 +1290,8 @@ connection = connectNotebook({
   },
   kernelStatus: applyKernelStatus,
 })
+// A narrower window can make an output scroll, a wider one stop it
+if (typeof ResizeObserver === 'function') new ResizeObserver(() => scrollableOutputs()).observe($('#cells'))
 if (!connection) banner('This notebook is not open in a Desktop window. You can read and edit it, but not run it.')
 // Comparisons a closed tab or a crash left running end now; this window has none open yet.
 // Live updates arrive via push `kernelStatus` messages from Desktop (no polling loop).

@@ -80,6 +80,27 @@ export function cellLabel(cell, number, { running = false, queued = false } = {}
 }
 export const outputsLabel = (number, count) => 'Output of cell ' + number + (count ? '' : ', none yet')
 
+/** The name of a cell's editor (axe: aria-input-field-name), by what it holds: "Cell 3 code", "Cell 3 text". */
+export const editorLabel = (cell, number) =>
+  'Cell ' + number + (cell.cell_type === 'code' ? ' code' : cell.cell_type === 'markdown' ? ' text' : ' raw text')
+
+/**
+ * A scrolling box a keyboard can reach (axe: scrollable-region-focusable; WCAG 2.1.1): while its content
+ * overflows it takes focus (tabindex 0) and a name, so arrow keys scroll it; while it fits it is neither,
+ * so a plain output adds no tab stop. Returns whether it scrolls.
+ */
+export function keyboardScroll(box, name) {
+  const scrolls = box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1
+  if (scrolls) {
+    box.setAttribute('tabindex', '0')
+    box.setAttribute('role', 'group')
+    box.setAttribute('aria-label', name)
+  } else {
+    for (const attribute of ['tabindex', 'role', 'aria-label']) box.removeAttribute(attribute)
+  }
+  return scrolls
+}
+
 /** The cell a link names: its id, or its 0-based position. Null when the notebook has no such cell. */
 export function linkedCell(cells, ref) {
   if (!Array.isArray(cells)) return null

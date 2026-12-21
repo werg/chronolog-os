@@ -7,6 +7,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import * as chess from '../scripts/desktop-apps/chess-game.mjs'
+import { style } from '../scripts/desktop-apps/chess.mjs'
+import { contrast, declarations } from './contrast.mjs'
 
 const play = (state, ...moves) => moves.reduce((s, uci) => chess.playMove(s, uci), state)
 const engineMove = (state, uci, nodes = 100000) => chess.playMove(state, uci, { nodes, hash: 16 })
@@ -352,4 +354,43 @@ test('move identities are SHA-256 chains over the whole line', () => {
   assert.equal(chess.view(a).fen, chess.view(b).fen)
   assert.notEqual(chess.view(a).position, chess.view(b).position)
   assert.equal(chess.view(a).ids[0], chess.view(b).ids[0])
+})
+
+// axe-core's color-contrast (serious, WCAG 1.4.3) found white text on the dark theme's light-green accent
+// (2.1:1) on #engine-move. Every text colour the window sets keeps 4.5:1 on what it sits on, in both themes.
+test('the Chess window\'s text keeps 4.5:1 on its surfaces in the light and dark themes', () => {
+  const light = declarations(style.match(/:root\{([^}]*)\}/u)[1])
+  const dark = { ...light, ...declarations(style.match(/\[data-desktop-theme=dark\]\{([^}]*)\}/u)[1]) }
+  const rule = (selector, property) => {
+    const at = style.indexOf(selector + '{')
+    assert.notEqual(at, -1, 'a rule for ' + selector)
+    return style.slice(at + selector.length + 1, style.indexOf('}', at)).match(new RegExp('(?:^|;)' + property + ':([^;]+)'))?.[1]
+  }
+  // `var(--x)` or a colour, in a theme
+  const value = (text, theme) => {
+    const name = text?.match(/^var\((--[\w-]+)\)$/u)?.[1]
+    return name ? theme[name] : text
+  }
+  const checks = [
+    // text colour rule · background it sits on (a rule's, or a surface), the tint over the panel if any
+    ['the Engine move button text keeps 4.5:1 on its accent', rule('button.primary', 'color'), rule('button.primary', 'background')],
+    ['the page\'s text keeps 4.5:1 on the page', 'var(--ink)', 'var(--bg)'],
+    ['the page\'s text keeps 4.5:1 on a panel', 'var(--ink)', 'var(--panel)'],
+    ['muted text keeps 4.5:1 on a panel', 'var(--muted)', 'var(--panel)'],
+    ['muted text keeps 4.5:1 on the page', 'var(--muted)', 'var(--bg)'],
+    ['the status notice keeps 4.5:1 on its pill', rule('#status.notice', 'color'), 'var(--panel)'],
+    ['an engine move\'s "ok" badge keeps 4.5:1 on its tint', rule('.sf.ok,.proof.ok b', 'color'), rule('.sf.ok', 'background'), 'var(--panel)'],
+    ['an engine move\'s "bad" badge keeps 4.5:1 on its tint', rule('.sf.bad,.proof.bad b', 'color'), rule('.sf.bad', 'background'), 'var(--panel)'],
+    ['the proof\'s "ok" word keeps 4.5:1 on its panel', rule('.sf.ok,.proof.ok b', 'color'), 'var(--panel)'],
+    ['the proof\'s "bad" word keeps 4.5:1 on its panel', rule('.sf.bad,.proof.bad b', 'color'), 'var(--panel)'],
+    ['the latest move keeps 4.5:1 on its highlight', 'var(--ink)', rule('#moves .m.last', 'background'), 'var(--panel)'],
+  ]
+  for (const [name, foreground, background, backdrop] of checks) {
+    for (const [theme, colours] of [['light', light], ['dark', dark]]) {
+      const ratio = contrast(value(foreground, colours), value(background, colours), backdrop && value(backdrop, colours))
+      assert.ok(ratio >= 4.5, `${name}: ${ratio.toFixed(2)}:1 in the ${theme} theme`)
+    }
+  }
+  // The button uses the accent's own text colour, not a fixed white
+  assert.equal(rule('button.primary', 'color'), 'var(--on-accent)')
 })
