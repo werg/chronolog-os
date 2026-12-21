@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The Notebook inside a Desktop window. The document is a Jupyter notebook
-// shared through the ipynb format lens (cells keyed by id); each run goes to
+// shared through the ipynb format lens: cells keyed by id and placed by order
+// keys, merged cell by cell (and line by line within a cell) by every peer the
+// same way. A same-place edit of one cell keeps both versions; the other one is a
+// cell marked `conflict` this view offers to keep or discard. Each run goes to
 // the window's kernel process through the Desktop (notebook-host.mjs), which
 // runs it as one operation of that process. This file is the editor and the
 // output renderer: CodeMirror for cells, marked for Markdown, DOMPurify for
@@ -13,7 +16,7 @@ import { tags } from '@lezer/highlight'
 import { python } from '@codemirror/lang-python'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { connectNotebook, fromIpynb, ipynbLens, ipynbText } from 'chronolog-ipynb-lens'
+import { connectNotebook, fromIpynb, ipynbLens, ipynbText, sourceStamp } from 'chronolog-ipynb-lens'
 import { EXPLORE_NOTEBOOK } from 'chronolog-notebook-seed'
 import { inlineOutputs, outputFiles } from '../../packages/wasm-os/src/notebook-outputs.mjs'
 import { notebookPageHtml } from './notebook-publish.mjs'
@@ -161,14 +164,65 @@ function outputNodes(outputs) {
 
 // Who ran the cell and when (the document's record), with what the Desktop could check of it.
 function renderRun(cell, into) {
+// A run names the source it executed (run.of): outputs of an earlier source are kept and say so.
+const staleRun = cell => cell.cell_type === 'code' && typeof cell.run?.of === 'string' && cell.run.of !== sourceStamp(cell.source)
+// The run record a cell keeps: the Desktop's record and the source it ran, when known.
+const runRecord = (run, source) => ({ ...(run ?? {}), ...(typeof source === 'string' && { of: sourceStamp(source) }) })
+
   into.replaceChildren()
-  const run = cell.metadata?.chronolog?.run
-  if (cell.cell_type !== 'code' || !run?.by) return
-  const when = Number.isFinite(run.at) ? new Date(run.at) : null
+  const run = cell.run
+  if (cell.cell_type !== 'code' || !run) return
+  if (run.by) {
+    const when = Number.isFinite(run.at) ? new Date(run.at) : null
+    const text = document.createElement('span')
+    text.textContent = 'Ran by ' + run.by + (when ? ' · ' + when.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '')
+    if (when) text.title = when.toISOString()
+    into.append(text, trustBadge(run))
+  }
+  if (staleRun(cell)) {
+    const stale = document.createElement('span')
+    stale.className = 'trust stale'
+    stale.dataset.tone = 'warn'
+    stale.textContent = 'Output of an earlier version of this cell'
+    into.append(stale)
+  }
+}
+
+// A cell kept beside another because both were edited in the same place at once: keep this one
+// (it replaces the other) or discard it.
+function renderConflict(cell, into) {
+  into.replaceChildren()
+  into.hidden = !cell.conflict
+  if (!cell.conflict) return
+  const other = position(cell.conflict.of) + 1
   const text = document.createElement('span')
-  text.textContent = 'Ran by ' + run.by + (when ? ' · ' + when.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '')
-  if (when) text.title = when.toISOString()
-  into.append(text, trustBadge(run))
+  text.textContent = other
+    ? `Edited at the same time as cell ${other}: both versions are kept.`
+    : 'Edited at the same time as a cell since deleted: this version is kept.'
+  const keep = document.createElement('button')
+  keep.type = 'button'
+  keep.textContent = other ? 'Keep this version' : 'Keep'
+  keep.onclick = () => resolveConflict(cell.id, true)
+  into.append(text, keep)
+  if (other) {
+    const discard = document.createElement('button')
+    discard.type = 'button'
+    discard.textContent = 'Discard this version'
+    discard.onclick = () => resolveConflict(cell.id, false)
+    into.append(discard)
+  }
+}
+
+function resolveConflict(id, keep) {
+  const cell = find(id)
+  if (!cell?.conflict || running?.id === id || running?.id === cell.conflict.of) return
+  commitAll()
+  const { conflict, ...kept } = find(id)
+  const cells = keep
+    ? doc.cells.filter(item => item.id !== conflict.of).map(item => item.id === id ? kept : item)
+    : doc.cells.filter(item => item.id !== id)
+  selected = keep || !find(conflict.of) ? id : conflict.of
+  setDoc({ ...doc, cells })
 }
 
 function recordTrust(run, trust) {
@@ -362,7 +416,7 @@ function cellView(cell) {
   el.tabIndex = -1
   el.dataset.id = cell.id
   el.innerHTML = '<div class="prompt"></div><div class="body"><div class="editor"></div><div class="rendered"></div>' +
-    '<div class="ran"></div><div class="outputs"></div><div class="note" role="status"></div><div class="compare"></div></div>' +
+    '<div class="conflict" role="status" hidden></div><div class="ran"></div><div class="outputs"></div><div class="note" role="status"></div><div class="compare"></div></div>' +
     '<div class="cell-tools" role="toolbar" aria-label="Cell actions">' +
     '<button type="button" data-cell="up" title="Move cell up" aria-label="Move cell up">↑</button>' +
     '<button type="button" data-cell="down" title="Move cell down" aria-label="Move cell down">↓</button>' +
@@ -372,7 +426,7 @@ function cellView(cell) {
   const tools = el.querySelector('.cell-tools')
   const view = { el, prompt: el.querySelector('.prompt'), editor: el.querySelector('.editor'),
     rendered: el.querySelector('.rendered'), outputs: el.querySelector('.outputs'), note: el.querySelector('.note'),
-    ran: el.querySelector('.ran'), compare: el.querySelector('.compare'),
+    ran: el.querySelector('.ran'), compare: el.querySelector('.compare'), conflict: el.querySelector('.conflict'),
     tool: name => tools.querySelector(`[data-cell="${name}"]`),
     editing: false, editorView: null, type: cell.cell_type }
   // The cell's own actions act on it; pressing one does not move focus into its editor
@@ -504,15 +558,20 @@ function updateView(cell, view) {
       view.outputs.replaceChildren()
     }
   }
-  const runMeta = cell.metadata?.chronolog?.run ?? null
+  const runMeta = cell.run ?? null
   const trustState = runMeta?.operationId ? (trusted.get(runMeta.operationId) ?? null) : null
-  const runKey = runMeta ? `${runMeta.operationId ?? ''}|${runMeta.by ?? ''}|${runMeta.at ?? ''}|${trustState?.state ?? ''}|${trustState?.label ?? ''}` : ''
+  const runKey = runMeta ? `${runMeta.operationId ?? ''}|${runMeta.by ?? ''}|${runMeta.at ?? ''}|${trustState?.state ?? ''}|${trustState?.label ?? ''}|${staleRun(cell)}` : ''
   if (view.lastRunKey !== runKey) {
     view.lastRunKey = runKey
     renderRun(cell, view.ran)
   }
   const compare = compares.get(cell.id) ?? null
   if (view.lastCompareRef !== compare) {
+  const conflictKey = cell.conflict ? cell.conflict.of + '|' + position(cell.conflict.of) : ''
+  if (view.lastConflictKey !== conflictKey) {
+    view.lastConflictKey = conflictKey
+    renderConflict(cell, view.conflict)
+  }
     view.lastCompareRef = compare
     renderCompare(cell, view.compare)
   }
@@ -728,8 +787,7 @@ async function continueSharedKernel() {
       recordTrust(result.run, result.trust)
       const nextCells = reply && cellId
         ? doc.cells.map(item => item.id === cellId
-          ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount,
-            metadata: { ...item.metadata, chronolog: { ...item.metadata?.chronolog, ...(result.run && { run: result.run }) } } } : item)
+          ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount, run: runRecord(result.run, null) } : item)
         : doc.cells
       const isEditing = Boolean(document.activeElement?.closest?.('.cm-editor'))
       if (!isEditing) {
@@ -821,14 +879,14 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
   const startCell = find(id)
   const startedKernel = doc.kernel
   const startedSource = startCell?.source ?? ''
-  const startedOpId = startCell?.metadata?.chronolog?.run?.operationId ?? null
+  const startedOpId = startCell?.run?.operationId ?? null
   const startedExecCount = startCell?.execution_count ?? null
   const peerRanSameCell = () => {
     const cur = find(id)
     if (!cur || cur.source !== startedSource) return null
-    const opId = cur.metadata?.chronolog?.run?.operationId ?? null
-    if (opId && opId !== startedOpId) return cur.metadata?.chronolog?.run ?? { by: 'another peer' }
-    if (cur.execution_count !== startedExecCount && cur.execution_count != null) return cur.metadata?.chronolog?.run ?? { by: 'another peer' }
+    const opId = cur.run?.operationId ?? null
+    if (opId && opId !== startedOpId) return cur.run ?? { by: 'another peer' }
+    if (cur.execution_count !== startedExecCount && cur.execution_count != null) return cur.run ?? { by: 'another peer' }
     return null
   }
   clearTimeout(peerDrainTimer)
@@ -895,8 +953,7 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
         running = null
         notes.delete(id)
         setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id
-          ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount,
-            metadata: { ...item.metadata, chronolog: { ...item.metadata?.chronolog, ...(run && { run }) } } } : item) })
+          ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount, run: runRecord(run, request.source) } : item) })
         renderedDone = true
         ok = reply.status === 'ok'
       }
@@ -917,8 +974,7 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
       else if (requeued) finalNote = 'Ran on the current kernel, after the runs accepted before it.'
       if (finalNote) notes.set(id, { text: finalNote, kind: '' }); else notes.delete(id)
       setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id
-        ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount,
-          metadata: { ...item.metadata, chronolog: { ...item.metadata?.chronolog, ...(run && { run }) } } } : item) })
+        ? { ...item, outputs: reply.outputs, execution_count: reply.executionCount, run: runRecord(run, request.source) } : item) })
       renderedDone = true
       ok = reply.status === 'ok'
     }
@@ -1091,7 +1147,8 @@ function move(delta) {
   const target = index + delta
   if (index < 0 || target < 0 || target >= doc.cells.length) return
   const cells = [...doc.cells]
-  const [cell] = cells.splice(index, 1)
+  // The moved cell alone takes a new order key, between its new neighbours (the lens places it)
+  const [{ order, ...cell }] = cells.splice(index, 1)
   cells.splice(target, 0, cell)
   setDoc({ ...doc, cells })
 }

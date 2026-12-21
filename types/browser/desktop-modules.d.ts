@@ -18,7 +18,6 @@ declare module 'chronolog-ipynb-lens' {
   export function fromIpynb(input: unknown): any
   export const ipynbLens: { document(doc: any): any; [member: string]: any }
   export function ipynbText(doc: any): string
-  export function sourceStamp(source: string): string
 }
 declare module 'chronolog-notebook-seed' {
   export const EXPLORE_NOTEBOOK: any

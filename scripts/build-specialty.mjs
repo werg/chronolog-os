@@ -28,7 +28,6 @@ const sources = process.env.CHRONOLOG_CARGO_VENDOR
   ? [resolve(process.env.CHRONOLOG_CARGO_VENDOR)]
   : readdirSync(registry).sort().map(name => resolve(registry, name))
 const rustflags = [...sources.map(path => `--remap-path-prefix=${path}=/cargo/src`), `--remap-path-prefix=${cwd}=/workspace`]
-/** @type {NodeJS.ProcessEnv} */
 const env = { ...process.env, CARGO_ENCODED_RUSTFLAGS: rustflags.join('\x1f'), SOURCE_DATE_EPOCH: '1' }
 const targetDir = resolve(cwd, env.CARGO_TARGET_DIR ?? 'target')
 if (!check) mkdirSync(dir, { recursive: true })

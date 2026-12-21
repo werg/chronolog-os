@@ -59,7 +59,7 @@ export async function portableProcess(doc, { maxCost = 100_000 } = {}) {
         async apply([action, x, y]) {
           const memory = new WebAssembly.Memory({ initial:1, maximum:1 })
           new Uint8Array(memory.buffer).set(state)
-          const { exports } = /** @type {{ exports: any }} */ (await WebAssembly.instantiate(module, { env:{ memory } }))
+          const { exports } = await WebAssembly.instantiate(module, { env:{ memory } })
           exports.step(action, x, y)
           state = new Uint8Array(memory.buffer.slice(0, length))
           return { rest:true, effects:[], cost:1 }
@@ -110,7 +110,7 @@ async function main(argv) {
   const [target, ...rest] = argv
   if (!target) throw Error('Expected a package.json or a driver module.')
   if (target.endsWith('.mjs')) {
-    const { driver } = await import(pathToFileURL(resolve(target)).href)
+    const { driver } = await import(pathToFileURL(resolve(target)))
     const setup = await driver(rest)
     try {
       const profile = await profileCommutation({ ...setup, ...options })

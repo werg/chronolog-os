@@ -98,7 +98,7 @@ export function checkVerdicts(sites, verdicts) {
  * mutations need; `check.mutation(context, { from, to, witness })` runs one and returns its
  * outcome (`detected`; anything else, or no outcome, fails). Returns the number detected.
  */
-export async function runLedger(sites, check, /** @type {(...progress: any[]) => void} */ log = () => {}) {
+export async function runLedger(sites, check, log = () => {}) {
   declaredSites(sites)
   const verdicts = []
   for (const [s, [file, name, path, mutations]] of sites.entries()) {

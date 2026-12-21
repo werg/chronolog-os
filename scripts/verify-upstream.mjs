@@ -35,7 +35,7 @@ try {
     { cwd: work, input: paths })
   node('scripts/chronolog-pin.mjs', '--from-local', repo, '--rev', sha)
   node('scripts/chronolog-pin.mjs', '--check')
-  const pin = JSON.parse(readFileSync(join(work, 'vendor/chronolog/PIN.json'), 'utf8'))
+  const pin = JSON.parse(readFileSync(join(work, 'vendor/chronolog/PIN.json')))
   assert.equal(pin.source, sha)
   console.log('Testing freshly built Chronolog packages at', sha)
   node('scripts/verify-models.mjs')

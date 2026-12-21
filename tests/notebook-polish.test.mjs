@@ -282,7 +282,7 @@ test('a published page shows the cells and their outputs and runs nothing', () =
     cells: [
       { id: 'a', cell_type: 'markdown', source: '# Sales <script>x</script>' },
       { id: 'b', cell_type: 'code', source: 'print("<b>")', execution_count: 3,
-        metadata: { chronolog: { run: { by: 'Ana', at: Date.UTC(2026, 11, 14, 9, 30) } } },
+        run: { by: 'Ana', at: Date.UTC(2026, 11, 14, 9, 30) },
         outputs: [
           { output_type: 'stream', name: 'stdout', text: '\x1b[31m<b>\x1b[0m\n' },
           { output_type: 'display_data', data: { 'image/png': 'aGk=', 'text/plain': '<Figure 1>' }, metadata: {} },
@@ -298,7 +298,7 @@ test('a published page shows the cells and their outputs and runs nothing', () =
   assert.doesNotMatch(page, /<script/u, 'nothing on the page runs')
   assert.ok(page.includes('A snapshot published 2026-12-14 10:00 UTC by Ana.'))
   assert.ok(page.includes('kernel process nb-w-1 at state 7'))
-  assert.ok(page.includes('[3] · ran by Ana at 2026-12-14 09:30 UTC'))
+  assert.ok(page.includes('[3] · ran by Ana at 2026-12-14 09:30 UTC'), 'the cell\'s run record names who ran it')
   assert.ok(page.includes('print(&quot;&lt;b&gt;&quot;)'), 'sources are escaped')
   assert.ok(page.includes('<pre class="stdout">&lt;b&gt;\n</pre>'), 'terminal colors are dropped and text is escaped')
   assert.ok(page.includes('src="data:image/png;base64,aGk="'))

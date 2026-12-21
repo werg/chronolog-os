@@ -16,10 +16,6 @@ const preview1 = new Set(`args_get args_sizes_get environ_get environ_sizes_get 
   sock_accept sock_recv sock_send sock_shutdown`.split(/\s+/u))
 
 // Inspect only: instantiating an untrusted module could execute a start section.
-/**
- * @param {BufferSource} bytes
- * @param {readonly string[]} [allow] `module.name` of the extension imports this program may use
- */
 export function validateWasiAbi(bytes, allow = []) {
   const mod = new WebAssembly.Module(bytes)
   for (const [name, kind] of [['_start', 'function'], ['memory', 'memory']]) {
@@ -68,7 +64,6 @@ export async function wasiPackageFiles(bytes, /** @type {WasiPackageFilesOptions
   const entry = `bin/${name}.wasm`
   const files = { [entry]: bytes }
   // Use the canonical CAS chunking and tree encoders, without persisting a second copy.
-  /** @type {any} only `put` is read: it hashes and keeps nothing */
   const cas = { put: computeCasHash }
   const tool = { bin: { [name]: entry } }
   if (Object.keys(libFiles).length) {

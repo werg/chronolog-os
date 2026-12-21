@@ -123,14 +123,14 @@ export function nextCellAfterFreshRun(prevCells, nextCells, currentSelected) {
     const cell = nextCells[i]
     if (cell?.cell_type !== 'code') continue
     const prev = prevById.get(cell.id)
-    const nextOp = cell.metadata?.chronolog?.run?.operationId ?? null
-    const prevOp = prev?.metadata?.chronolog?.run?.operationId ?? null
+    const nextOp = cell.run?.operationId ?? null
+    const prevOp = prev?.run?.operationId ?? null
     const nextCount = Number.isInteger(cell.execution_count) ? cell.execution_count : 0
     const prevCount = Number.isInteger(prev?.execution_count) ? prev.execution_count : 0
     const fresh = (nextOp && nextOp !== prevOp) || (nextCount > prevCount)
     if (!fresh) continue
-    const at = Number.isFinite(cell.metadata?.chronolog?.run?.at) ? cell.metadata.chronolog.run.at : 0
-    const bestAt = Number.isFinite(latest?.metadata?.chronolog?.run?.at) ? latest.metadata.chronolog.run.at : 0
+    const at = Number.isFinite(cell.run?.at) ? cell.run.at : 0
+    const bestAt = Number.isFinite(latest?.run?.at) ? latest.run.at : 0
     const bestCount = Number.isInteger(latest?.execution_count) ? latest.execution_count : 0
     if (!latest || at > bestAt || (at === bestAt && (nextCount > bestCount || (nextCount === bestCount && i > latestIndex)))) {
       latest = cell
