@@ -238,7 +238,7 @@ function verificationText(entry, move, signer) {
   if (move.engine.build !== chess.engineBuild) return ['other', 'Recorded by another engine build, so this browser cannot run it again. ' + params, b]
   switch (entry?.status) {
     case 'here': return ['here', 'Played in this browser. Other browsers can re-run the search to check it. ' + params, b]
-    case 'reproduced': return ['ok', 'Verified in this browser: the same search found the same move and analysis. ' + params, b]
+    case 'reproduced': return ['ok', `Verified in this browser: ${chess.reproducedText(move)}. ` + params, b]
     case 'differs': return ['bad', `Not reproduced here: the same search plays ${entry.found}. The game keeps the signed move. ` + params, b]
     case 'checking': return ['wait', 'Re-running the search to check this move… ' + params, b]
     default: return ['signed', `Played in ${signer ? signer + '’s' : 'another'} browser and signed there. Verify re-runs the search here. ` + params, b]

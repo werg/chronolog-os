@@ -590,6 +590,14 @@ export function seatGate(seats, turn) {
 
 // What this browser's re-run of a recorded engine move found: 'reproduced' when the same search
 // plays the same move and, if one was recorded, reports the same analysis; else 'differs'.
+/**
+ * What a reproduced check of an engine move found: the move, and its analysis only when one was
+ * signed with it (`compareSearch` compares the analysis only then).
+ */
+export function reproducedText(move) {
+  return move.engine?.depth === undefined ? 'the same search found the same move' : 'the same search found the same move and analysis'
+}
+
 export function compareSearch(move, answer) {
   const found = typeof answer === 'string' ? answer : answer?.uci
   if (found !== move.uci) return 'differs'
