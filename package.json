@@ -45,7 +45,7 @@
     "verify:inventory": "node scripts/verification-inventory.mjs",
     "check:docs": "node scripts/check-doc-links.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.browser.json",
-    "verify": "node scripts/fetch-os-image.mjs && npm run verify:inventory && npm run chronolog:check && npm run check:wasm-apps && node scripts/check-wasm-os-package.mjs && npm run test:models && npm run test:portable && npm run test:chaos && npm run test:mutations",
+    "verify": "npm run typecheck && node scripts/fetch-os-image.mjs && npm run verify:inventory && npm run chronolog:check && npm run check:wasm-apps && node scripts/check-wasm-os-package.mjs && npm run test:models && npm run test:portable && npm run test:chaos && npm run test:mutations",
     "verify:upstream": "node scripts/private-tmp.mjs node scripts/verify-upstream.mjs",
     "bench:os": "node scripts/private-tmp.mjs node scripts/bench-os.mjs",
     "bench:os:check": "node scripts/private-tmp.mjs node scripts/bench-os.mjs --check default"

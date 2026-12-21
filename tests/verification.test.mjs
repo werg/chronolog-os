@@ -54,15 +54,16 @@ test('CI inventory rejects missing engines, push-only steps and incomplete PR tr
   const load = name => parse(readFileSync(resolve(import.meta.dirname, '../.github/workflows/' + name + '.yml'), 'utf8'))
   const ci = ['os-verification', 'sandbox-and-replay', 'linux-wasm', 'linux-wasm-reentry', 'reproducible-wasi'].map(load)
   checkWorkflows(ci)
-  for (const change of [
+  for (const change of /** @type {((workflows: any[]) => void)[]} */ ([
     ([os]) => { os.jobs.obligations.if = "github.event_name == 'push'" },
+    ([os]) => { os.jobs.obligations.steps = os.jobs.obligations.steps.filter(step => step.run !== 'npm run typecheck') },
     ([os]) => { os.jobs.compatibility['continue-on-error'] = true },
     ([, wasm]) => { delete wasm.jobs['arm64-differential'] },
     ([, wasm]) => { wasm.jobs['riscv-replay'].if = '${{ false }}' },
     ([,, linux]) => { delete linux.on.pull_request },
     ([,,, reentry]) => { reentry.on.pull_request.paths = ['docs/**'] },
     ([,,,, builds]) => { builds.on.pull_request.paths = ['flake.nix'] },
-  ]) {
+  ])) {
     const modified = structuredClone(ci)
     change(modified)
     assert.throws(() => checkWorkflows(modified), /Missing required PR command/)

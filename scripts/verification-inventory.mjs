@@ -49,6 +49,10 @@ export const groups = {
   specialty: ['packages/specialty/test.mjs', ...tests('specialty', 'specialty-cc')],
 }
 
+/**
+ * @param {readonly string[]} files every file of the repository
+ * @param {Record<string, readonly string[]>} [suites] the registered test files by group
+ */
 export function checkInventory(files, suites = groups) {
   const registered = Object.values(suites).flat()
   assert.equal(new Set(registered).size, registered.length, 'duplicate test registration')
@@ -87,7 +91,7 @@ export function checkWorkflows(workflows) {
   }
   for (const [name, files] of Object.entries(groups)) expect('node scripts/test-strict.mjs --group ' + name, files)
   for (const command of [
-    'npm run verify:inventory', 'npm run check:docs', 'npm run test:models', 'npm run test:mutations', 'npm run test:rust',
+    'npm run typecheck', 'npm run verify:inventory', 'npm run check:docs', 'npm run test:models', 'npm run test:mutations', 'npm run test:rust',
     'npm run verify:upstream -- ../chronolog', 'npm run chronolog:check', 'node scripts/verify-riscv-isa.mjs',
     'node scripts/test-riscv-mutations.mjs', 'npm run bench:os:check',
   ]) expect(command)
