@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { cellLabel, editorLabel, kernelLine, keyboardScroll, outputsLabel, peerActivityText, trustMark } from '../scripts/desktop-apps/notebook-status.mjs'
+import { cellLabel, editorLabel, kernelLine, keyboardScroll, outputsLabel, peerActivityText, trustEpochOf, trustMark, TRUST_WAITING } from '../scripts/desktop-apps/notebook-status.mjs'
 import { notebookPage } from '../scripts/desktop-apps/notebook.mjs'
 import { SYNTAX, SYNTAX_TAGS, highlightSpecs } from '../scripts/desktop-apps/notebook-theme.mjs'
 import { contrast, declarations } from './contrast.mjs'
@@ -91,6 +91,26 @@ test('ordinary provenance is a quiet mark; not checked, overturned and warnings 
   const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
   assert.match(view, /badge\.title = detail \? label \+ ' · ' \+ detail : label/)
   assert.match(view, /words\.className = 'sr'\s+words\.textContent = label/)
+})
+
+test("a run's badge says it waits for the Desktop, never that a check is under way, and is asked for again when the Desktop's epoch moves", () => {
+  assert.deepEqual({ ...TRUST_WAITING }, { state: 'waiting', label: 'Waiting for the Desktop…' }, 'the placeholder says what is happening')
+  assert.notEqual(TRUST_WAITING.state, 'checking', 'checking is the Desktop\'s word for a Verify that is running')
+  assert.doesNotMatch(TRUST_WAITING.label, /check/iu, 'no check is implied while nothing was asked of one')
+  assert.equal(trustMark(TRUST_WAITING), '…', 'the wait is a quiet mark that keeps its words')
+  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
+  assert.doesNotMatch(view, /Checking…/u, 'the view claims no check of its own')
+  assert.match(view, /paintTrust\(badge, TRUST_WAITING\)\s+askTrust\(cell, key\)/u, 'a badge not yet answered shows the wait and asks')
+
+  // The Desktop pushes an epoch in its kernel status; it moves when what its browser checked changed
+  assert.deepEqual(trustEpochOf({ trustEpoch: 3 }, 2), { epoch: 3, moved: true }, 'a higher epoch is news')
+  assert.deepEqual(trustEpochOf({ trustEpoch: 3 }, 3), { epoch: 3, moved: false }, 'the same epoch is no news')
+  assert.deepEqual(trustEpochOf({ trustEpoch: 1 }, 3), { epoch: 3, moved: false }, 'an epoch never goes back')
+  for (const status of [null, undefined, {}, { trustEpoch: '9' }, { trustEpoch: 1.5 }, { trustEpoch: null }])
+    assert.deepEqual(trustEpochOf(status, 0), { epoch: 0, moved: false }, 'a status that carries no epoch moves nothing: ' + JSON.stringify(status))
+  // A moved epoch asks again for every badge held, and only the latest ask for a badge is kept
+  assert.match(view, /if \(epoch\.moved && connection\) for \(const cell of doc\.cells\) \{[^}]*askTrust\(cell, key, true\)/u, 'a moved epoch asks again for the badges held')
+  assert.match(view, /const latest = \(\) => asked\.get\(key\) === ask[\s\S]*if \(latest\(\)\) recordTrust\(cell, answer\)/u, "an older ask's answer is dropped")
 })
 
 test("each cell's own actions have names, and the touch layout keeps them on the selected cell", async () => {
