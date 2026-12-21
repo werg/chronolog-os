@@ -140,14 +140,14 @@ const SYNTH_UTC = '/chronolog/utc'
 const SYNTH_DIR_INO = 0x7000_0000_0000_0001n
 const SYNTH_UTC_INO = 0x7000_0000_0000_0002n
 const SYNTH_USERS = '/chronolog/users'
-const SYNTH_DIRS = new Map([
+const SYNTH_DIRS = new Map(/** @type {[string, { ino: bigint, children: string[] }][]} */ ([
   [SYNTH_DIR, { ino: SYNTH_DIR_INO, children: [...Object.keys(CONTROL_FILES), 'users', 'utc'].sort() }],
   ...Object.entries(CONTROL_FILES).map(([dir, names], i) => [`${SYNTH_DIR}/${dir}`, { ino: 0x7000_0000_0000_0100n + BigInt(i), children: names }]),
   [SYNTH_USERS, { ino: 0x7000_0000_0000_0003n, children: ['name', 'uid'] }],
   // Users are looked up one by one, never listed: a listing would depend on all of them
   [`${SYNTH_USERS}/name`, { ino: 0x7000_0000_0000_0004n, children: [] }],
   [`${SYNTH_USERS}/uid`, { ino: 0x7000_0000_0000_0005n, children: [] }],
-])
+]))
 const USER_FILE_INO = 0x7100_0000_0000_0000n
 const CONTROL_INO = 0x7200_0000_0000_0000n
 const controlIno = path => CONTROL_INO + BigInt([...path].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7))

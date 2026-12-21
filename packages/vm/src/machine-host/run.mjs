@@ -114,6 +114,7 @@ export function runCommand(/** @type {RunCommandOptions} */ { machine, drive, us
   const code = server.flush()
   if (code !== null) return { rejected: `drive:${code}`, cycles: (last?.cycles ?? start) - start, users: server.users.reads }
   const final = calls[calls.length - 1]
+  /** @type {{ exitCode: any, stdout: string, stderr: string, user?: string }} */
   let result
   if (final.error) result = { exitCode: 125, stdout: '', stderr: `chronolog: ${final.error.message}\n` }
   else if (!final.answer?.ok) result = { exitCode: 125, stdout: '', stderr: `chronolog: ${final.answer?.error ?? 'failed'}\n` }

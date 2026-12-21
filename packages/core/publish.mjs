@@ -87,7 +87,7 @@ export async function publishCore(app, /** @type {{ releases?: any, mirror?: any
   if (failed) throw failed.reason
   const locks = {}
   for (const [preset, versions] of plans) locks[preset] = await signCoreLock(app, { preset, versions, topic })
-  const claims = results.map(r => r.value).filter(Boolean)
+  const claims = /** @type {PromiseFulfilledResult<any>[]} */ (results).map(r => r.value).filter(Boolean) // a rejection threw above
   const settlement = Promise.all(claims.map(claim => claim.settlement.then(result => ({ name: claim.name, version: claim.version, ...result }))))
   return { locks, published: pending.map(p => p.name), status: claims.length ? 'pending' : 'confirmed', settlement }
 }

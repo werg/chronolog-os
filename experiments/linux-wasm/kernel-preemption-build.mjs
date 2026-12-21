@@ -12,11 +12,11 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const lockBytes = readFileSync(join(here, 'preemption-source-lock.json'))
-const lock = JSON.parse(lockBytes)
+const lock = JSON.parse(lockBytes.toString('utf8'))
 const baseLockBytes = readFileSync(join(here, lock.baseSourceLock))
-const baseLock = JSON.parse(baseLockBytes)
+const baseLock = JSON.parse(baseLockBytes.toString('utf8'))
 const descriptor = readFileSync(join(root, 'packages/wasm-apps/toolchain.json'))
-const toolchain = JSON.parse(descriptor)
+const toolchain = JSON.parse(descriptor.toString('utf8'))
 const patchPath = join(here, lock.patch.file)
 const patch = readFileSync(patchPath)
 let work, sdkArchive, sourceCache
@@ -178,7 +178,7 @@ assert.ok(WebAssembly.Module.exports(module).some(item => item.name === lock.abi
   'Built kernel lacks the interrupt_user function export')
 const sections = readFileSync(join(build, 'arch/wasm/sections.json'))
 const initramfs = readFileSync(join(build, 'usr/initramfs_inc_data'))
-for (const [name, bytes] of [['.linux.sections', sections], ['.linux.initramfs', initramfs]]) {
+for (const [name, bytes] of /** @type {[string, Buffer][]} */ ([['.linux.sections', sections], ['.linux.initramfs', initramfs]])) {
   const embedded = WebAssembly.Module.customSections(module, name)
   assert.equal(embedded.length, 1, `Missing/duplicate kernel custom section ${name}`)
   assert.equal(sha256(new Uint8Array(embedded[0])), sha256(bytes), `${name} differs from its generated input`)

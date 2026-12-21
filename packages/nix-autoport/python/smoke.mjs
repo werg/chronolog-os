@@ -83,7 +83,7 @@ async function putShell(cas) {
 }
 
 export async function smokeImage(dir, { cases = null, memoryMiB = 256, maxFuel = 20_000_000_000 } = {}) {
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 512 * 1024 * 1024 })
+  const cas = /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 512 * 1024 * 1024 })) // each vendored package declares its own copy of the class
   const image = await putPythonImage(cas, dir)
   const have = new Set(image.manifest.packages.map(p => p.attr))
   const chosen = Object.entries(CASES).filter(([name, c]) => (cases ? cases.includes(name) : true) && c.needs.every(n => have.has(n)))
@@ -98,7 +98,9 @@ export async function smokeImage(dir, { cases = null, memoryMiB = 256, maxFuel =
         ...(image.exceptions ? { exceptions: image.exceptions } : {}),
       },
     })
+    /** @type {{ output?: any, usage?: any, error?: string }} */
     const first = await run().catch(error => ({ error: String(error?.message ?? error) }))
+    /** @type {{ output?: any, usage?: any, error?: string }} */
     const second = await run().catch(error => ({ error: String(error?.message ?? error) }))
     const out = first.output ?? {}
     report.cases[name] = {

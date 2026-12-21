@@ -65,7 +65,7 @@ async function compile() {
   function invoke(args) {
     const wasi = new WASI({ version: 'preview1', returnOnExit: true, args, env: { PWD: '/mnt' },
       preopens: { '/mnt': work, '/sdk': sysroot } })
-    assert.equal(wasi.start(new WebAssembly.Instance(llvm, wasi.getImportObject())), 0, args[0] + ' failed')
+    assert.equal(wasi.start(new WebAssembly.Instance(llvm, /** @type {WebAssembly.Imports} */ (wasi.getImportObject()))), 0, args[0] + ' failed')
   }
   invoke(['clang', '-cc1', '-triple', 'wasm32-unknown-wasip1', '-emit-obj', '-disable-free',
     '-Os', '-std=c11', '-Wall', '-Wextra', '-Werror', '-resource-dir', '/sdk', '-isysroot', '/sdk',

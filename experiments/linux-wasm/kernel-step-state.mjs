@@ -12,6 +12,7 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const encoder = new TextEncoder()
 const decode = bytes => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
 
+/** @returns {Generator<[string, Uint8Array]>} */
 function * split(text) {
   // Only generated, canonical JSON is packed. No JSON decoding of an
   // unadmitted guest image is necessary to hydrate it later.

@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
 const lock = JSON.parse(readFileSync(join(here, 'source-lock.json'), 'utf8'))
 const descriptor = readFileSync(join(root, 'packages/wasm-apps/toolchain.json'))
-const toolchain = JSON.parse(descriptor)
+const toolchain = JSON.parse(descriptor.toString('utf8'))
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 let work, sdk
 let jobs = 8
@@ -127,7 +127,7 @@ const artifact = readFileSync(join(build, 'vmlinux.wasm'))
 const module = new WebAssembly.Module(artifact)
 const sections = readFileSync(join(build, 'arch/wasm/sections.json'))
 const initramfs = readFileSync(join(build, 'usr/initramfs_inc_data'))
-for (const [name, bytes] of [['.linux.sections', sections], ['.linux.initramfs', initramfs]]) {
+for (const [name, bytes] of /** @type {[string, Buffer][]} */ ([['.linux.sections', sections], ['.linux.initramfs', initramfs]])) {
   const embedded = WebAssembly.Module.customSections(module, name)
   assert.equal(embedded.length, 1, `Missing/duplicate kernel custom section ${name}`)
   assert.equal(sha256(new Uint8Array(embedded[0])), sha256(bytes), `${name} differs from its generated input`)

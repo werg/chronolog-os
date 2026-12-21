@@ -11,7 +11,7 @@ function fixture(t, name, sources = {}) {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   for (const [file, source] of Object.entries(sources)) writeFileSync(resolve(dir, file), source)
   const mod = new WebAssembly.Module(readFileSync(new URL('./artifacts/' + name + '.wasm', import.meta.url)))
-  return (args, input = '', status = 0) => {
+  return (/** @type {string[]} */ args, /** @type {string | Buffer} */ input = '', status = 0) => {
     const files = ['stdin', 'stdout', 'stderr'].map(n => resolve(dir, n))
     writeFileSync(files[0], input)
     const fds = files.map((file, i) => openSync(file, i === 0 ? 'r' : 'w'))
@@ -26,7 +26,7 @@ function fixture(t, name, sources = {}) {
         env: { PWD: '/mnt' },
         stdin: fds[0], stdout: fds[1], stderr: fds[2],
       })
-      result = wasi.start(new WebAssembly.Instance(mod, wasi.getImportObject()))
+      result = wasi.start(new WebAssembly.Instance(mod, /** @type {WebAssembly.Imports} */ (wasi.getImportObject())))
     } finally {
       fds.forEach(fd => closeSync(fd))
     }
@@ -64,12 +64,12 @@ test('ruff formats, diagnoses and sorts imports', t => {
 
 test('biome formats JS, TS, JSON and CSS and rejects lint and syntax errors', t => {
   const run = fixture(t, 'biome')
-  for (const [file, source, pattern] of [
+  for (const [file, source, pattern] of /** @type {[string, string, RegExp][]} */ ([
     ['a.js', 'const n=1', /const n = 1;/u],
     ['a.ts', 'let n:number=1', /let n: number = 1;/u],
     ['a.json', '{"n":1}', /"n": 1/u],
     ['a.css', 'a{color:red}', /color: red/u],
-  ]) {
+  ])) {
     const args = ['format', '--stdin-file-path', file]
     const formatted = run(args, source)
     assert.match(formatted.toString(), pattern)

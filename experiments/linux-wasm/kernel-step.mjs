@@ -85,8 +85,8 @@ export async function bindLinuxPrefix(cas, /** @type {BindLinuxPrefixOptions} */
   const incarnation = sha(initial)
   const bytes = manifestBytes({ format: codec, logId, topic, initial: incarnation, quantumFuel, maxSteps, limits, refs })
   const program = casRef(await cas.put(bytes, Object.values(refs).map(ref => parseCasRef(ref)), 'public'))
-  const expected = { format: CONTINUATION_DESCRIPTOR_FORMAT, profile: CONTINUATION_PROFILE, program,
-    maxFuel: limits.maxFuel, maxMemoryBytes: limits.maxMemoryBytes }
+  const expected = /** @satisfies {Parameters<typeof putContinuationDescriptor>[1]} */ ({ format: CONTINUATION_DESCRIPTOR_FORMAT, profile: CONTINUATION_PROFILE, program,
+    maxFuel: limits.maxFuel, maxMemoryBytes: limits.maxMemoryBytes })
   const descriptor = await putContinuationDescriptor(cas, expected)
   const seed = await putLinuxState(cas, descriptor, initial)
   const pkg = await putPackageDag(cas, {
@@ -94,12 +94,12 @@ export async function bindLinuxPrefix(cas, /** @type {BindLinuxPrefixOptions} */
     files: { 'index.mjs': read('kernel-step-topic.mjs').toString('utf8') },
     exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive'],
   }, 'public')
-  const definition = { format: CONTINUATION_DEFINITION_FORMAT, logId, topic, incarnation,
+  const definition = /** @satisfies {import('@chronolog/materializer').ContinuationDefinition} */ ({ format: CONTINUATION_DEFINITION_FORMAT, logId, topic, incarnation,
     revision: pkg.ref, fn: descriptor, inputs: [{ name: 'program', ref: program }], quantumWork: quantumFuel,
-    clock: { epochNanoseconds: String(epochNs), nanosecondsPerWorkUnit: '1' } }
+    clock: { epochNanoseconds: String(epochNs), nanosecondsPerWorkUnit: '1' } })
   const definitionRef = await putContinuationDefinition(cas, definition)
-  const boot = { format: CONTINUATION_SEED_FORMAT, definition: definitionRef, sequence: 0,
-    stateRef: seed, status: 'runnable', authorityRef: program }
+  const boot = /** @satisfies {import('@chronolog/materializer').ContinuationSeed} */ ({ format: CONTINUATION_SEED_FORMAT, definition: definitionRef, sequence: 0,
+    stateRef: seed, status: 'runnable', authorityRef: program })
   const seedRef = await putContinuationSeed(cas, boot)
   const acceptSeed = async candidate => canonicalJson(candidate) === canonicalJson(boot)
   const runner = async (store, actual, inputs) => {
@@ -151,9 +151,11 @@ export async function bindLinuxPrefix(cas, /** @type {BindLinuxPrefixOptions} */
         config: { logId, seed, maxSteps, requests, derive: { descriptors: [descriptor] } } }
     } finally { sandbox.dispose() }
   }
+  // `walk(steps)` answers the final state ref; `walk()` answers the binding to bind the topic with
   const verifyPrefix = async steps => {
     assert.ok(Array.isArray(steps) && steps.length > 0 && steps.length <= maxSteps)
-    return walk(steps)
+    return /** @type {string} */ (await walk(steps))
   }
-  return { descriptor, seed, continuationRunners, planBinding: () => walk(), verifyPrefix }
+  const planBinding = async () => /** @type {{ module: string, imports: {}, config: any }} */ (await walk())
+  return { descriptor, seed, continuationRunners, planBinding, verifyPrefix }
 }

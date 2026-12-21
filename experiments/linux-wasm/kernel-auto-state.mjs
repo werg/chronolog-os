@@ -223,6 +223,7 @@ function verifyHistory(snapshot, /** @type {{ execution?: any, boot?: any, maxTa
     live.add(memoryId)
     return { imageId: images++, memoryId, entry: { kind: 'start' } }
   }
+  /** @returns {bigint} */
   const time = () => boot.clock.epochNs + clockReads * boot.clock.incrementPerReadNs + advanceNs
   const hostCall = (item, state) => {
     const { args: a, name, value } = item
@@ -398,7 +399,7 @@ function verifyHistory(snapshot, /** @type {{ execution?: any, boot?: any, maxTa
         fields('pending', 'completion', 'result')
         check(state.wait && same(item.pending, state.wait), 'WAIT_RETURN')
         if (!state.completion) {
-          const deadline = state.wait.deadlineNs
+          const deadline = /** @type {bigint} */ (state.wait.deadlineNs)
           check(deadline !== null, 'WAIT_TIMEOUT')
           if (deadline > time()) advanceNs += deadline - time()
           state.completion = { kind: 'timeout', token: state.wait.token, nowNs: time() }

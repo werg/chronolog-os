@@ -39,6 +39,7 @@ assert.ok(['prepare', 'execute'].includes(options['--child']))
 if (options['--child'] === 'execute' && typeof global.gc !== 'function') process.exit(await stage('execute', 300_000))
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 let phase = 'offline native metering and Asyncify transform'
+/** @type {{ summary(): any } | undefined} */
 let machine
 try {
   const prepared = await prepareAutomaticUserProbe(work, options['--binaryen'], options['--compiler'], {

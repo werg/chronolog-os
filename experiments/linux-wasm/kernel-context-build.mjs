@@ -50,6 +50,7 @@ const normalized = {
   SOURCE_DATE_EPOCH: '0', KBUILD_BUILD_TIMESTAMP: '1970-01-01T00:00:00Z', KBUILD_BUILD_USER: 'chronolog',
   KBUILD_BUILD_HOST: 'chronolog', KBUILD_BUILD_VERSION: '1', LC_ALL: 'C', TZ: 'UTC',
 }
+/** @type {Record<string, string>} */
 const env = { ...normalized, PATH: process.env.PATH, TMPDIR: work, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
 function run(command, args, log) {
   const result = spawnSync(command, args, { env, encoding: 'utf8', timeout: 900_000, maxBuffer: 64 * 1024 * 1024 })

@@ -80,7 +80,7 @@ const coldStep = async (configuration, name, allowance) => {
 
 try {
   const buildBytes = await readFile(join(work, 'private-preemption-fixture-result.json'))
-  const build = JSON.parse(buildBytes)
+  const build = JSON.parse(buildBytes.toString('utf8'))
   assert.equal(build.format, 'chronolog-linux-private-preemption-fixture/v1')
   assert.equal(build.user.privateMemory, true)
   assert.equal(build.user.endlessParent, true)

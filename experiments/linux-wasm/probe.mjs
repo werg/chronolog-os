@@ -109,7 +109,7 @@ assert.equal(sha256(readFileSync(builtins)), lock.probeCompiler.builtins.sha256,
 let kernelEvidence = { origin: 'upstream-published-artifact', ...lock.bootArtifact }
 if (builtKernel) {
   const recordBytes = readFileSync(join(work, 'kernel-result.json'))
-  const record = JSON.parse(recordBytes)
+  const record = JSON.parse(recordBytes.toString('utf8'))
   assert.equal(record.format, 'chronolog-linux-wasm-kernel-build/v1', 'Unexpected kernel build record')
   assert.deepEqual(record.source, lock.sources.tomblKernel, 'Built kernel source pin mismatch')
   assert.equal(record.sourceLockSha256, sha256(readFileSync(join(here, 'source-lock.json'))), 'Rebuild kernel after source-lock changes')

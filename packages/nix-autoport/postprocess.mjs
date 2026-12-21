@@ -124,6 +124,7 @@ export function sortExecutables(binDir, target) {
   const entries = existsSync(binDir) ? readdirSync(binDir).sort() : []
   const want = target === 'wasi' ? 'wasm' : 'elf'
   const candidates = []
+  /** @type {{ name: string, reason: string, interpreter?: string, detail?: string }[]} */
   const dropped = []
   for (const name of entries) {
     const path = join(binDir, name)
@@ -178,6 +179,7 @@ export function main(argv) {
   const primary = candidates.length ? primaryName(candidates.map(c => c.name), { pname, attr }) : null
   const prefix = target === 'wasi' ? `/pkg/${primary}/lib` : `/mnt/pkg/${primary}/lib`
 
+  /** @type {Record<string, any>[]} entries of autoport.json: a converted binary or an alias of one */
   const binaries = []
   const byDigest = new Map()
   const unresolvedRefs = new Set()

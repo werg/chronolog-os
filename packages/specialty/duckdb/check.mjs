@@ -41,14 +41,14 @@ export async function checkWasi(bytes, /** @type {{ jetRegistry?: any }} */ { je
   const module = new WebAssembly.Module(bytes)
   assert.ok(WebAssembly.Module.imports(module).every(i => i.module === 'wasi_snapshot_preview1' && i.kind === 'function'))
   assert.ok(WebAssembly.Module.exports(module).some(e => e.name === '_start' && e.kind === 'function'))
-  assert.ok(WebAssembly.Module.exports(module).every(e => e.kind !== 'tag'))
+  assert.ok(WebAssembly.Module.exports(module).every(e => /** @type {string} */ (e.kind) !== 'tag')) // `tag` (exception handling) is not in the DOM lib's ImportExportKind
   instrumentWasmModule(lowerWasmExceptions(bytes), { allowWasiImports: true, memoryMaxBytes: maxMemoryBytes })
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const pkg = await putWasiToolPackage(cas, { name: 'duckdb', wasmBytes: bytes })
   const shell = readFileSync(new URL('../../wasm-os/artifacts/chronolog-shell.wasm', import.meta.url))
   const program = casRef((await putBlobDag(cas, shell, 'public')).hash)
-  const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', exceptions: 'wasm-eh-v1', program,
-    packages: { duckdb: pkg.ref }, maxFuel: 5_000_000_000, maxMemoryBytes }
+  const descriptor = /** @satisfies {Parameters<typeof executeWasiProcV3>[0]['descriptor']} */ ({ format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', exceptions: 'wasm-eh-v1', program,
+    packages: { duckdb: pkg.ref }, maxFuel: 5_000_000_000, maxMemoryBytes })
   // Exercise the package in the guest shell against an invocation-local /mnt overlay.
   const setup = Object.entries(fixtures).map(([name, data]) =>
     'printf %s ' + data.toString('base64') + ' | base64 -d > /mnt/' + name)

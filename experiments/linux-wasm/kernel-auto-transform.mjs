@@ -55,7 +55,7 @@ async function bindPreemptionFixture(work, source, fixture) {
   }
   const buildRecord = await readFile(join(work, 'preemption-kernel-result.json'))
   assert.equal(hash(buildRecord), build.kernelBuildResultSha256, 'Changed logical-preemption kernel build record')
-  const kernelBuild = JSON.parse(buildRecord)
+  const kernelBuild = JSON.parse(buildRecord.toString('utf8'))
   assert.equal(kernelBuild.format, 'chronolog-linux-wasm-preemption-kernel-build/v1')
   assert.deepEqual(kernelBuild, build.kernelBuild, 'Fixture and kernel provenance disagree')
   assert.equal(hash(JSON.stringify(sorted(semanticKernelBuild(kernelBuild)))), preemptionKernelBuildHash,
@@ -72,12 +72,12 @@ async function bindPreemptionFixture(work, source, fixture) {
   }
   await readSource(privateMemory ? 'experiments/linux-wasm/kernel-private-preemption-fixture.mjs' : 'experiments/linux-wasm/kernel-preemption-fixture.mjs', build.recipeSha256)
   await readSource(privateMemory ? 'experiments/linux-wasm/private-preemption-probe.c' : 'experiments/linux-wasm/preemption-probe.c', build.user.sourceSha256)
-  const sourceLock = JSON.parse(await readSource('experiments/linux-wasm/preemption-source-lock.json', build.sourceLockSha256))
+  const sourceLock = JSON.parse((await readSource('experiments/linux-wasm/preemption-source-lock.json', build.sourceLockSha256)).toString('utf8'))
   assert.equal(sourceLock.format, 'chronolog-linux-wasm-preemption-source/v1')
   assert.equal(sourceLock.baseSourceLock, 'source-lock.json')
   assert.equal(sourceLock.patch.file, 'preemption-kernel.patch')
   const provenance = kernelBuild.sourceProvenance
-  const baseLock = JSON.parse(await readSource('experiments/linux-wasm/source-lock.json', sourceLock.baseSourceLockSha256))
+  const baseLock = JSON.parse((await readSource('experiments/linux-wasm/source-lock.json', sourceLock.baseSourceLockSha256)).toString('utf8'))
   await readSource('experiments/linux-wasm/preemption-kernel.patch', sourceLock.patch.sha256)
   await readSource('experiments/linux-wasm/kernel-preemption-build.mjs', provenance.recipeSha256)
   assert.deepEqual(provenance, {
@@ -97,7 +97,7 @@ async function bindPreemptionFixture(work, source, fixture) {
   assert.equal(kernelBuild.configuration.name, sourceLock.configuration.base)
   assert.equal(kernelBuild.configuration.localVersion, sourceLock.configuration.localVersion)
   assert.equal(kernelBuild.configuration.userContextTrackingQualified, sourceLock.configuration.userContextTrackingQualified)
-  const toolchain = JSON.parse(await readSource('packages/wasm-apps/toolchain.json', kernelBuild.toolchain.descriptorSha256))
+  const toolchain = JSON.parse((await readSource('packages/wasm-apps/toolchain.json', kernelBuild.toolchain.descriptorSha256)).toString('utf8'))
   assert.equal(kernelBuild.toolchain.descriptorSha256, baseLock.probeCompiler.descriptorSha256)
   assert.equal(kernelBuild.toolchain.archiveSha256, toolchain.archive.sha256)
   assert.equal(kernelBuild.toolchain.compilerSha256, toolchain.compilerSha256)
@@ -106,7 +106,7 @@ async function bindPreemptionFixture(work, source, fixture) {
   assert.equal(build.linkerSha256, toolchain.linkerSha256)
   // The fixture helper consumes the published observation too. Its added WAT
   // inventory is evidence, while its complete build semantics must still match.
-  const published = JSON.parse(await readSource('experiments/linux-wasm/preemption-kernel-observed-result.json'))
+  const published = JSON.parse((await readSource('experiments/linux-wasm/preemption-kernel-observed-result.json')).toString('utf8'))
   const { generatedWatAudit, ...publishedBuild } = published
   assert.deepEqual(semanticKernelBuild(publishedBuild), semanticKernelBuild(kernelBuild))
   return { name: fixture, userInitializerAddress: privateMemory ? 1048 : 1052, interruptAbi: sourceLock.abi,

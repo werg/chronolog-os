@@ -26,10 +26,10 @@ const location = relative(root, work)
 assert.ok(location === '..' || location.startsWith(`..${sep}`), 'Generated fixtures belong outside the repository')
 
 const sourceLockBytes = readFileSync(join(here, 'preemption-source-lock.json'))
-const sourceLock = JSON.parse(sourceLockBytes)
+const sourceLock = JSON.parse(sourceLockBytes.toString('utf8'))
 const kernelBuildBytes = readFileSync(join(work, 'preemption-kernel-result.json'))
-const kernelBuild = JSON.parse(kernelBuildBytes)
-const published = JSON.parse(readFileSync(join(here, 'preemption-kernel-observed-result.json')))
+const kernelBuild = JSON.parse(kernelBuildBytes.toString('utf8'))
+const published = JSON.parse(readFileSync(join(here, 'preemption-kernel-observed-result.json'), 'utf8'))
 // The published observation appends a WAT inventory that is deliberately not
 // part of the builder's output record or a runtime qualification claim.
 const { generatedWatAudit, ...publishedBuild } = published
@@ -50,7 +50,7 @@ assert.ok(WebAssembly.Module.exports(new WebAssembly.Module(kernelBytes))
   .some(entry => entry.name === sourceLock.abi.interruptExport && entry.kind === 'function'))
 
 const descriptor = readFileSync(join(root, 'packages/wasm-apps/toolchain.json'))
-const toolchain = JSON.parse(descriptor)
+const toolchain = JSON.parse(descriptor.toString('utf8'))
 assert.equal(hash(descriptor), kernelBuild.toolchain.descriptorSha256)
 assert.equal(hash(readFileSync(join(sdk, toolchain.compiler))), toolchain.compilerSha256)
 assert.equal(hash(readFileSync(join(sdk, toolchain.linker))), toolchain.linkerSha256)
@@ -71,10 +71,10 @@ const userModule = new WebAssembly.Module(userBytes)
 assert.deepEqual(WebAssembly.Module.imports(userModule), [
   { module: 'env', name: 'memory', kind: 'memory' }, { module: 'linux', name: 'syscall', kind: 'function' },
 ])
-const stateAddress = new WebAssembly.Instance(userModule, {
+const stateAddress = /** @type {any} */ (new WebAssembly.Instance(userModule, {
   env: { memory: new WebAssembly.Memory({ initial: 2, maximum: 256, shared: true }) },
   linux: { syscall: () => { throw new Error('Probe initializer must not invoke a syscall') } },
-}).exports.probe_state_address()
+})).exports.probe_state_address()
 assert.equal(stateAddress, 1024)
 const parts = []
 let inode = 1

@@ -27,6 +27,7 @@ export function checkPageEvidence(recorded, current) {
 // and any running git invocations in one process group owned by this deadline.
 export async function runGate(args, timeout = 1_200_000, /** @type {{ preparedMessage?: any }} */ { preparedMessage } = {}) {
   const grouped = process.platform !== 'win32'
+  /** @type {import('node:child_process').StdioOptions} */
   const stdio = preparedMessage ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit'
   const child = spawn(process.execPath, args, { detached: grouped, stdio })
   let expired = false
@@ -93,7 +94,7 @@ export async function checkedCompiler(options, work) {
 export async function checkedContextKernel(work, fixture) {
   const bytes = await readFile(join(work, 'context-kernel-result.json'))
   assert.equal(hash(bytes), fixture.buildSha256, 'Context kernel record changed after preparation')
-  return JSON.parse(bytes)
+  return JSON.parse(bytes.toString('utf8'))
 }
 
 export async function publishObservation(output, text) {
