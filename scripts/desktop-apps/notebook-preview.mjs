@@ -16,7 +16,7 @@ const lines = (value, count) => text(value).replace(/\s+$/u, '').split('\n').sli
  * cell has run, `{ kind: 'plot', count, mime, value }` when that cell drew an image (`stored(sha256)`
  * gives a stored plot's value if this window has read it), or `{ kind: 'cell', count, source, output, error }`.
  */
-export function previewModel(doc, stored = () => undefined) {
+export function previewModel(doc, /** @type {(sha256: string) => any} */ stored = () => undefined) {
   const ran = (doc?.cells ?? []).filter(cell => cell.cell_type === 'code' && Number.isSafeInteger(cell.execution_count))
   if (ran.length === 0) return null
   const cell = ran.reduce((last, item) => item.execution_count > last.execution_count ? item : last)

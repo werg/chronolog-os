@@ -9,3 +9,11 @@ declare const doomWasm: Record<string, any>
 declare function emscriptenCapture(options: Record<string, any>): any
 /** life-engine-runtime.mjs: the engine's Wasm bytes (life-engine.wat), base64. */
 declare const lifeWasm: string
+
+// Properties a page's scripts put on its window.
+interface Window {
+  /** The Desktop bridge's API (scripts/desktop-apps/bridge.mjs), or a stand-in a test sets up. */
+  chronologDesktop: any
+  /** The checkpoint adapter profile-puzzle.mjs registers in the page it measures. */
+  profileAdapter: any
+}

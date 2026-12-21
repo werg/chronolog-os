@@ -12,6 +12,17 @@
 //   frame(context) -> { width, height, rgba } | null  the presented picture
 // and a build-time profile with the same import names (provides), imports
 // its configuration never reaches (disable) and an inline-JavaScript rule (asm).
+/**
+ * @typedef {object} EmportAdapter
+ * @property {string} name
+ * @property {Record<string, string>} env
+ * @property {(context?: any) => Record<string, any>} moduleOptions
+ * @property {Record<string, (context: any) => (...args: any[]) => any>} imports
+ * @property {(context?: any) => any} save
+ * @property {(state: any, context: any) => void} restore
+ * @property {(context?: any) => { width: number, height: number, rgba: any } | null} frame
+ */
+/** @returns {EmportAdapter} */
 export function sdl2Adapter(/** @type {{ canvas?: any, width?: number, height?: number }} */ { canvas, width = 640, height = 480 } = {}) {
   let shown = null
   if (!canvas) {

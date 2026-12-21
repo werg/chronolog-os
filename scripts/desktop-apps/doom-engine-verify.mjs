@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib'
 
 const [modulePath = fileURLToPath(new URL('../../artifacts/desktop/doom-engine/engine.mjs', import.meta.url)),
   wadPath = fileURLToPath(new URL('../../artifacts/desktop/doom-data/freedoom2.wad', import.meta.url))] = process.argv.slice(2)
-const { createEngine, ticRate, width, height } = await import(pathToFileURL(resolve(modulePath)))
+const { createEngine, ticRate, width, height } = await import(pathToFileURL(resolve(modulePath)).href)
 const wad = await readFile(wadPath)
 const create = seat => createEngine({ wad, seat })
 const left = await create(0)

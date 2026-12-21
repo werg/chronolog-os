@@ -67,6 +67,7 @@ const exact = {
 }
 const byName = new Map(Object.entries(exact).flatMap(([category, names]) => names.map(name => [name, category])))
 const html5Events = /^emscripten_set_(keypress|keydown|keyup|click|mousedown|mouseup|dblclick|mousemove|wheel|resize|scroll|blur|focus|focusin|focusout|mouseenter|mouseleave|mouseover|mouseout|touchstart|touchend|touchmove|touchcancel|gamepadconnected|gamepaddisconnected|pointerlockchange|pointerlockerror|fullscreenchange|visibilitychange|beforeunload|orientationchange|devicemotion|deviceorientation|batterychargingchange|batterylevelchange|webglcontextlost|webglcontextrestored)_callback_on_thread$/
+/** @type {[RegExp, string][]} */
 const rules = [
   [/^invoke_/, 'pure'],
   [/^(__cxa_|_Unwind_)/, 'pure'],
@@ -188,6 +189,7 @@ export function classifyModule(/** @type {{ wasm?: any, glue?: string, adapters?
     blockers.push('a mutable reference or vector global cannot be checkpointed')
   }
   const plan = {}
+  /** @type {{ name: string, category: string, action: string, reason: string, signature?: string }[]} */
   const imports = []
   const real = importNames(glue)
   for (const entry of parsed.imports.filter(({ kind }) => kind === 'function')) {

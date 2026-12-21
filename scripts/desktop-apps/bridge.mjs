@@ -25,7 +25,7 @@ export function installDesktopBridge() {
     if (!root.getAttribute('lang')) root.setAttribute('lang', 'en')
     if (!document.title.trim() && typeof config.title === 'string') document.title = config.title.slice(0, 100)
     if (body && !document.querySelector('main, [role="main"]')) {
-      const parts = [...body.children].filter(el => el !== speech && !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) &&
+      const parts = /** @type {HTMLElement[]} */ ([...body.children]).filter(el => el !== speech && !/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(el.tagName) &&
         !el.hidden && el.getAttribute('aria-hidden') !== 'true')
       if (parts.length === 1 && !parts[0].getAttribute('role')) parts[0].setAttribute('role', 'main')
     }
@@ -268,7 +268,7 @@ export function installDesktopBridge() {
   else watchTitle()
   addEventListener('pointerdown', e => { pointers.add(e.pointerId); send({type: 'focus'}) }, true)
   for (const event of ['pointerup','pointercancel','lostpointercapture']) {
-    addEventListener(event, e => pointers.delete(e.pointerId), true)
+    addEventListener(event, (/** @type {PointerEvent} */ e) => pointers.delete(e.pointerId), true)
   }
   addEventListener('compositionstart', () => { composing = true }, true)
   addEventListener('compositionend', () => { composing = false }, true)
