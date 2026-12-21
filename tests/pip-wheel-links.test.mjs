@@ -8,10 +8,10 @@
 // tests/python-pip-drive.test.mjs (group python-dynamic) installs numpy with the real call.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { ownedTempDir } from './temp-dir.mjs'
 
 const SOURCE = readFileSync(new URL('../packages/wasm-os/src/chronolog_pip.py', import.meta.url), 'utf8')
 const PIP_LIB = new URL('../packages/nix-autoport/artifacts/python-libs/pip/lib', import.meta.url).pathname
@@ -98,7 +98,7 @@ print(json.dumps({'calls': calls, 'installed': installed, 'rewritten': rewritten
 const dirs = []
 test.after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }) })
 function probe(mode) {
-  const root = mkdtempSync(join(tmpdir(), 'pip-links-'))
+  const root = ownedTempDir('pip-links-')
   dirs.push(root)
   writeFileSync(join(root, 'chronolog_pip.py'), SOURCE)
   writeFileSync(join(root, 'chronolog.py'), 'import sys\n\n\nclass ChronologError(RuntimeError):\n    pass\n\n\n'
@@ -169,7 +169,7 @@ print(json.dumps({'status': status, 'compile': os.environ.get('PIP_COMPILE'), 'p
 `
 
 function installWithCli(env = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'pip-compile-'))
+  const root = ownedTempDir('pip-compile-')
   dirs.push(root)
   writeFileSync(join(root, 'chronolog_pip.py'), SOURCE)
   // Only what the run needs: none of the host's own PIP_* settings.

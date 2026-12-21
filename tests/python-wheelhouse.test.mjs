@@ -8,10 +8,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { ownedTempDir } from './temp-dir.mjs'
 
 const SCRIPT = new URL('../packages/nix-autoport/python/wheelhouse.py', import.meta.url).pathname
 const dirs = []
@@ -68,7 +68,7 @@ const hasPython313 = spawnSync('python3.13', ['-c', 'import packaging'], { encod
 
 test('each installed source file of a wheel gets hash-based bytecode in the wheel and its RECORD; the same inputs give the same bytes', () => {
   assert.ok(hasPython313, 'python3.13 with packaging on PATH (the builder\'s Python)')
-  const root = mkdtempSync(join(tmpdir(), 'wheelhouse-'))
+  const root = ownedTempDir('wheelhouse-')
   dirs.push(root)
   const run = build(root, 'a')
   const compiled = { magic: true, flags: 1, hash: true }
@@ -95,7 +95,7 @@ test('each installed source file of a wheel gets hash-based bytecode in the whee
 
 test('nearest refusals: a source that does not compile, and a builder that is not CPython 3.13', () => {
   assert.ok(hasPython313, 'python3.13 with packaging on PATH (the builder\'s Python)')
-  const root = mkdtempSync(join(tmpdir(), 'wheelhouse-'))
+  const root = ownedTempDir('wheelhouse-')
   dirs.push(root)
   assert.match(build(root, 'bad', 'def broken(:\n').error, /^WHEELHOUSE_COMPILE:demo-1\.0-py3-none-any\.whl:demo\/__init__\.py: /u)
   const other = ['python3.14', 'python3.12', 'python3'].find(py =>

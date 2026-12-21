@@ -2,15 +2,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { checkNpmRelease } from '../scripts/check-npm-release.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 test('allow new npm versions and byte-identical retries before publishing to Core and GHCR', async t => {
-  const cwd = mkdtempSync(join(tmpdir(), 'core-npm-'))
-  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const cwd = tempDir(t, 'core-npm-')
   const archive = join(cwd, 'candidate.tgz')
   const pkg = { name: '@chronolog/wasm-os', version: '0.2.1-rc.1' }
   mkdirSync(join(cwd, 'package'))
@@ -53,8 +52,7 @@ test('the OS release workflow qualifies the complete four-package set before dis
 
 test('distribution retains only the consumer-tested bytes and rejects a partial or changed set', async t => {
   const { retainArchives } = await import('../scripts/check-wasm-os-package.mjs')
-  const cwd = mkdtempSync(join(tmpdir(), 'os-distribution-'))
-  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const cwd = tempDir(t, 'os-distribution-')
   const packs = ['core.tgz', 'image.tgz'].map(filename => {
     writeFileSync(join(cwd, filename), filename)
     return { filename, integrity: 'sha512-' + createHash('sha512').update(filename).digest('base64') }

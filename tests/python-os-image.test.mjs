@@ -9,8 +9,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { join } from 'node:path'
 import { ContentAddressedStore, MemoryBytesStore, computeBlobDagHash, decodePackageNode, decodeTreeNode, parseCasRef, readBlobDag } from '@chronolog/records'
@@ -22,6 +21,7 @@ import { buildPythonImage, imageSlot, readWheelhouse } from '../scripts/build-py
 import { librariesPth, PYTHON_DRIVERS } from '../packages/wasm-os/src/cpython.mjs'
 import { extractZipEntries } from '../packages/wasm-os/src/env.mjs'
 import { checkPythonImage } from '../scripts/check-wasm-os-package.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -51,8 +51,7 @@ const PROVENANCE = Object.freeze({ kind: 'cpython-source-build',
   posix: '/nix/store/dddd-chronolog-posix-wasi-sdk-0.1.0', zlib: '/nix/store/eeee-chronolog-zlib-wasi-1.3.2' })
 
 function imageDir(t, wasm, { exceptions = null, linking = { mode: 'static' }, source = PROVENANCE } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'python-image-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'python-image-')
   mkdirSync(join(dir, 'bin'))
   mkdirSync(join(dir, 'lib/python3.13/site-packages/numpy'), { recursive: true })
   writeFileSync(join(dir, 'bin/python3.wasm'), wasm)
@@ -132,8 +131,7 @@ test('the index mounts one interpreter as python3, python and py and each librar
   const demo = await pkgNode(cas, map.demo)
   assert.ok(demo.tool.libRoot)
   // A wheelhouse is DX12's directory as it is, at /pkg/wheels, where pip looks first.
-  const dir = mkdtempSync(join(tmpdir(), 'wheelhouse-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wheelhouse-')
   const wheel = 'demo-1.0-cp313-cp313-wasi_0_0_0_wasm32.whl'
   const house = { [wheel]: 'wheel bytes', [`${wheel}.metadata`]: 'Metadata-Version: 2.1\nName: demo\nVersion: 1.0\n',
     'simple/index.html': '<a href="demo/">demo</a>', 'simple/demo/index.html': `<a href="../../${wheel}#sha256=${sha256('wheel bytes')}">${wheel}</a>` }
@@ -236,8 +234,7 @@ test('the index names each one-shot build next to its source\'s digest, and the 
 
 test('the package ships the Python image whole: packing needs every file python.json lists, the builds\' included, with its sha256', async t => {
   const { index, files } = await buildPythonImage({ from: imageDir(t, await interpreter({ exported: true })), libraryNames: [], builds: true })
-  const image = mkdtempSync(join(tmpdir(), 'python-package-'))
-  t.after(() => rmSync(image, { recursive: true, force: true }))
+  const image = tempDir(t, 'python-package-')
   checkPythonImage(image) // no python.json: nothing to ship
   writeFileSync(join(image, 'python.json'), JSON.stringify(index))
   for (const [path, bytes] of files) {

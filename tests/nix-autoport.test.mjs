@@ -3,8 +3,7 @@
 // failure triage, the source scanner, bin/ sorting, store path rewriting and output validation.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { classify, scanSourceTree } from '../packages/nix-autoport/check.mjs'
@@ -12,6 +11,7 @@ import { buildFailure, failedDrvPath, symbolCategory, validateOutput } from '../
 import { rewriteStorePaths, sortExecutables, wasmSections } from '../packages/nix-autoport/postprocess.mjs'
 import { staticElf } from './nix-autoport-fixtures/elf.mjs'
 import { wasmEhGuest } from './wasm-eh-fixture.mjs'
+import { ownedTempDir, tempDir } from './temp-dir.mjs'
 
 const facts = JSON.parse(readFileSync(new URL('./nix-autoport-fixtures/check-facts.json', import.meta.url), 'utf8')).attrs
 const verdictOf = (attr, extra = {}) => classify({ attr, ...facts[attr], ...extra })
@@ -87,7 +87,7 @@ error: builder for '/nix/store/7ibks2h0xpy2j98brlxi4f29f0x0qab9-ncurses-static-w
 })
 
 test('the source scanner counts program call sites, not tests or gnulib replacements', () => {
-  const root = mkdtempSync(join(tmpdir(), 'autoport-scan-'))
+  const root = ownedTempDir('autoport-scan-')
   try {
     const put = (path, text) => { mkdirSync(join(root, path, '..'), { recursive: true }); writeFileSync(join(root, path), text) }
     put('pkg-1.0/src/main.c', '#include <setjmp.h>\nint main(void) { if (fork() == 0) return 0; /* popen( in a comment */ jmp_buf b; return setjmp(b); }\n')
@@ -130,7 +130,7 @@ const MODULES = {
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
 function outputDir(files, { target = 'wasi', exceptions = {} } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'autoport-out-'))
+  const dir = ownedTempDir('autoport-out-')
   mkdirSync(join(dir, 'bin'))
   const binaries = []
   for (const [name, bytes] of Object.entries(files)) {
@@ -179,8 +179,7 @@ test('validation admits a Preview 1 command and either exception form under its 
 })
 
 test('conversion drops scripts from bin/ and rewrites carried store paths at equal length', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'autoport-bin-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'autoport-bin-')
   writeFileSync(join(dir, 'figlet'), MODULES.good)
   writeFileSync(join(dir, 'figlist'), '#!/nix/store/0000000000000000000000000000000a-bash-5.3/bin/sh\nls\n')
   writeFileSync(join(dir, 'README'), 'not a program\n')

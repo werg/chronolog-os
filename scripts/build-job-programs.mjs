@@ -22,12 +22,12 @@
 // command or job program with a function over Chronolog's compile budget fails the build
 // (JOBS_PROGRAM_TOO_COMPLEX), since every run would refuse it as wasi:module_too_complex.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { compileWasmContinuation, WASM_COMPILE_BUDGET, wasmCompileCost } from '@chronolog/peer-session/kernel'
 import { IPYTHON_LIBS, JOBS_FORMAT, PYTHON_EXECUTABLE, PYTHON_FUEL, pythonEnv } from '../packages/wasm-os/src/jobs.mjs'
+import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const root = resolve(import.meta.dirname, '../packages/nix-autoport')
 export const TERMINAL_INTERPRETERS = Object.freeze(['bc'])
@@ -108,7 +108,7 @@ export async function buildJobProgram(bytes, { stackMemoryBytes = JOB_STACK_BYTE
  * binaryen heap: `{ wasm, manifest }`, the same bytes and manifest as building it here.
  */
 export function buildJobProgramIsolated(path, { stackMemoryBytes = JOB_STACK_BYTES } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'job-program-'))
+  const dir = ownedTempDir('job-program-')
   try {
     const out = join(dir, 'program')
     const child = spawnSync(process.execPath, [...process.execArgv, import.meta.filename, '--one', path, String(stackMemoryBytes), out],

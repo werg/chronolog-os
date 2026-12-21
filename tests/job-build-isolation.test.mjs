@@ -4,11 +4,11 @@
 // fails fails the build.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import binaryen from 'binaryen'
 import { buildJobProgram, buildJobProgramIsolated } from '../scripts/build-job-programs.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 const module = binaryen.parseText(`(module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
   (memory (export "memory") 1)
@@ -17,8 +17,7 @@ const LOOP = module.emitBinary()
 module.dispose()
 
 test('a job program built in its own process is the one built in-process, and a failed child fails the build', { timeout: 120_000 }, async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'job-isolation-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'job-isolation-')
   const path = join(dir, 'loop.wasm')
   writeFileSync(path, LOOP)
   const { bytes, ...manifest } = await buildJobProgram(new Uint8Array(LOOP), { stackMemoryBytes: 128 * 1024 })

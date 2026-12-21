@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { tmpdir } from 'node:os'
 import { checkQueries, checkWasi, fixtures } from './check.mjs'
+import { ownedTempDir } from '../../../scripts/owned-temp-dir.mjs'
 
 const artifacts = resolve(import.meta.dirname, '../artifacts')
 const [mode, archive, digest] = process.argv.slice(2)
@@ -90,7 +90,7 @@ if (qualifying) {
   process.exit(0)
 }
 
-const work = mkdtempSync(join(tmpdir(), 'chronolog-duckdb-'))
+const work = ownedTempDir('chronolog-duckdb-')
 try {
   copyFileSync(join(import.meta.dirname, 'main.c'), join(work, 'main.c'))
   fetchInput(process.env.DUCKDB_HEADER, 'https://raw.githubusercontent.com/duckdb/duckdb/v1.4.4/src/include/duckdb.h',

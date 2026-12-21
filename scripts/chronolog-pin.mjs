@@ -18,11 +18,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { gunzipSync } from 'node:zlib'
+import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const VENDOR = join(ROOT, 'vendor', 'chronolog')
@@ -90,7 +90,7 @@ function buildFromLocal(chronologDir, { rev, allowDirty }) {
     return { dir: repo, cleanup: () => {} }
   }
   const commit = run('git', ['rev-parse', '--verify', `${rev}^{commit}`], { cwd: repo }).trim()
-  const wt = mkdtempSync(join(tmpdir(), 'chronolog-pin-'))
+  const wt = ownedTempDir('chronolog-pin-')
   run('git', ['worktree', 'add', '--detach', wt, commit], { cwd: repo })
   const cleanup = () => {
     try { run('git', ['worktree', 'remove', '--force', wt], { cwd: repo }) } catch { rmSync(wt, { recursive: true, force: true }) }
@@ -216,7 +216,7 @@ async function main() {
   }
   let sources = {}
   if (values['from-npm']) {
-    const tmp = mkdtempSync(join(tmpdir(), 'chronolog-npm-'))
+    const tmp = ownedTempDir('chronolog-npm-')
     try {
       for (const name of Object.keys(PACKAGES)) {
         const file = run('npm', ['pack', `${name}@${values['from-npm']}`, '--silent'], { cwd: tmp }).trim().split('\n').pop()

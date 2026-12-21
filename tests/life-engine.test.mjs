@@ -2,12 +2,12 @@
 // The shared Life engine against a plain JavaScript model of the same rules, its
 // save/restore contract, and the cost of re-simulating ticks during a rollback.
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { board, buildLifeEngine } from '../scripts/desktop-apps/life-engine-build.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 const glider = [[1, 0], [2, 1], [0, 2], [1, 2], [2, 2]]
 const pulsar = [[2, 0], [3, 0], [4, 0], [8, 0], [9, 0], [10, 0], [0, 2], [5, 2], [7, 2], [12, 2], [0, 3], [5, 3], [7, 3],
@@ -97,8 +97,7 @@ function random(seed) {
 }
 
 async function engineModule(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'chronolog-life-'))
-  t.after(() => rm(directory, { recursive: true, force: true }))
+  const directory = tempDir(t, 'chronolog-life-')
   const built = await buildLifeEngine(directory)
   const life = await import(pathToFileURL(join(directory, 'life-engine.mjs')))
   const digest = JSON.parse(await readFile(join(directory, 'life-engine.json'), 'utf8')).digest

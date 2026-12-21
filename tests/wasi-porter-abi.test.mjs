@@ -2,8 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import binaryen from 'binaryen'
@@ -11,6 +10,7 @@ import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/peer-session
 import { putWasiToolPackage } from '../packages/wasm-os/src/registry.mjs'
 import { validateWasiAbi, wasiPackageFiles } from '../scripts/validate-wasi-abi.mjs'
 import { assertCleanWasm } from '../scripts/check-wasm-os-package.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 function guest({ host, name, start = '_start', memory = 'memory' } = {}) {
   const mod = binaryen.parseText(`(module
@@ -51,8 +51,7 @@ test('packaged starter commands must pass the same ABI gate as ported tools', ()
 })
 
 test('package, derivation and read-only library match the canonical CAS DAG and verify after reopening', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'wasi-porter-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wasi-porter-')
   const path = join(dir, 'tool.wasm')
   writeFileSync(path, valid)
   const lib = join(dir, 'library')

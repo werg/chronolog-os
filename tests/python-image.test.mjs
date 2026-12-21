@@ -8,8 +8,7 @@
 // tests/nix-autoport-fixtures/pyext-side.so is a side module from pyext-cc in side mode: a C
 // extension `spam` (PyInit_spam, setjmp/longjmp, long double arithmetic) linked -shared.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { FLAGS, definedGlobals, exceptionProfile, initSymbol, localizeExtension, readLinking, rewriteObject, symbols } from '../packages/nix-autoport/python/pyext-object.mjs'
@@ -17,6 +16,7 @@ import { expandResponseFiles, linkPlan } from '../packages/nix-autoport/python/p
 import { collect, extensionModule } from '../packages/nix-autoport/python/collect.mjs'
 import { dynamicMainProblems, exportNames, inittab } from '../packages/nix-autoport/python/image.mjs'
 import { missingExports, mistyped, sideModuleInfo, unresolved, wheelName } from '../packages/nix-autoport/python/wheel.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 const fixture = new Uint8Array(readFileSync(new URL('./nix-autoport-fixtures/pyext-mod.o', import.meta.url)))
 const defined = bytes => symbols(bytes).filter(s => !(s.flags & FLAGS.undefined) && s.name)
@@ -89,8 +89,7 @@ test('extension files map to dotted module names', () => {
 })
 
 test('collecting a wheel: objects out, init renamed, tests and RECORD dropped, duplicates refused', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'pyext-collect-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'pyext-collect-')
   const root = join(dir, 'wheel')
   const put = (rel, data) => { mkdirSync(join(root, rel, '..'), { recursive: true }); writeFileSync(join(root, rel), data) }
   put('pkg/__init__.py', 'from .mod import *\n')

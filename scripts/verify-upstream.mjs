@@ -3,10 +3,10 @@
 // Include tracked working tree edits so local checks can run before a commit.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fetchOsImage, IMAGE_DIR, readImageIndex } from './fetch-os-image.mjs'
+import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const [checkout, revision = 'HEAD'] = process.argv.slice(2)
@@ -15,7 +15,7 @@ const repo = resolve(checkout)
 const sha = execFileSync('git', ['rev-parse', '--verify', '--end-of-options', revision + '^{commit}'],
   { cwd: repo, encoding: 'utf8' }).trim()
 assert.match(sha, /^[a-f0-9]{40}$/)
-const work = mkdtempSync(join(tmpdir(), 'chronolog-os-compat-'))
+const work = ownedTempDir('chronolog-os-compat-')
 const node = (...args) => execFileSync(process.execPath, args, {
   cwd: work, stdio: 'inherit', env: { ...process.env, npm_config_ignore_scripts: 'true' },
 })

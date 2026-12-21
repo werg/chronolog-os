@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { expectedFiles, starter, verifyWasiBuilds } from '../scripts/verify-wasi-builds.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 const artifacts = resolve(import.meta.dirname, '../packages/wasm-os-tools/artifacts')
 const core = resolve(import.meta.dirname, '../packages/wasm-os/artifacts')
@@ -20,8 +20,7 @@ function commandImporting(module, name) {
 }
 
 test('two builders must supply identical complete WASI command sets', t => {
-  const tmp = mkdtempSync(resolve(tmpdir(), 'wasi-repro-'))
-  t.after(() => rmSync(tmp, { recursive: true, force: true }))
+  const tmp = tempDir(t, 'wasi-repro-')
   const [a, b, output] = ['a', 'b', 'verified'].map(n => resolve(tmp, n))
   for (const dir of [a, b]) {
     mkdirSync(dir)
@@ -78,8 +77,7 @@ test('the comparison job stages exactly the independently built starter commands
 })
 
 test('runner-local WASI reuse follows the selected derivation, rejects damaged hits and discards partial restores', t => {
-  const cwd = mkdtempSync(resolve(tmpdir(), 'wasi-output-'))
-  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const cwd = tempDir(t, 'wasi-output-')
   const action = '.github/actions/wasi-output/output.sh'
   mkdirSync(resolve(cwd, '.github/actions/wasi-output'), { recursive: true })
   copyFileSync(resolve(import.meta.dirname, '..', action), resolve(cwd, action))

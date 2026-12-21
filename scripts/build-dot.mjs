@@ -3,11 +3,11 @@
 // No JavaScript imports, Python interpreter or native graphviz on the guest.
 import binaryen from 'binaryen'
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const url = 'https://github.com/pablormier/wasi-graphviz/releases/download/v0.1.7/graphviz.wasm'
 const hash = '8669ed553e371ca1e5c0f20864235d8998493f3a7182e8d0efd36f12e614d352'
@@ -15,7 +15,7 @@ function loadEngine(args) {
   if (args[0] === '--from-source') {
     if (args.length !== 3) throw new Error('Expected Graphviz and wasi-graphviz source archives')
     const script = fileURLToPath(new URL('../packages/specialty/graphviz.py', import.meta.url))
-    const dir = mkdtempSync(join(tmpdir(), 'chronolog-graphviz-'))
+    const dir = ownedTempDir('chronolog-graphviz-')
     try {
       execFileSync('python3', [script, args[1], args[2], dir], { stdio: 'inherit' })
       return readFileSync(join(dir, 'graphviz.wasm'))

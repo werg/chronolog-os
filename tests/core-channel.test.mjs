@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/peer-session/kernel'
@@ -12,6 +11,7 @@ import { putWasiToolPackage, createPackageRegistry } from '../packages/wasm-os/s
 import { resolveCoreLock, verifyCoreLock } from '../packages/wasm-os/src/core.mjs'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { quickSettlement } from './helpers.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 test('Core signs exact preset locks, mirrors shared nodes once and checks trust and revocation', { timeout: 90000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -85,8 +85,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
   const changed = structuredClone(locks.web)
   delete changed.lock.packages.jq
   assert.throws(() => verifyCoreLock(changed, core), /UNTRUSTED/)
-  const dir = await mkdtemp(join(tmpdir(), 'core-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'core-')
   const args = ['--manifest', join(dir, 'env'), '--lock', join(dir, 'lock'), '--store', join(dir, 'cas')]
   await runCli(['env', 'init', '--preset', 'web', '--channel', 'core', ...args])
   await assert.rejects(runCli(['env', 'lock', ...args]), /CORE_CHANNEL_REQUIRED/)

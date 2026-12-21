@@ -3,12 +3,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { validateWasiAbi } from './validate-wasi-abi.mjs'
 import { isImageFile } from './fetch-os-image.mjs'
+import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const tools = ['chronolog-tools', 'fd', 'jq', 'js', 'rg', 'sqlite3', 'tendril-build', 'tree-sitter', 'wasm-tools', 'wcc', 'zk']
@@ -210,7 +210,7 @@ export function checkInstalled(cwd) {
 function checkPackages(destination) {
   const pin = JSON.parse(readFileSync(join(root, 'vendor/chronolog/PIN.json'), 'utf8'))
   const peer = resolve(root, 'vendor/chronolog', pin.packages['@chronolog/peer-session'].file)
-  const cwd = mkdtempSync(join(tmpdir(), 'wasm-os-consumer-'))
+  const cwd = ownedTempDir('wasm-os-consumer-')
   try {
     const packs = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', cwd,
       ...Object.keys(packageArtifacts).map(name => `./packages/${name}`), './packages/nix-autoport',

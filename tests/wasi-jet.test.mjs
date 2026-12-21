@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { registerJets } from '../packages/wasi-jet/index.mjs'
 import * as k from '@chronolog/peer-session/kernel'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 const native = new URL('../packages/wasi-jet/wasmtime-' + process.platform + '-' + process.arch + '.node', import.meta.url)
 test('Cranelift executes a real shell, reuses compiled code and agrees on output, reads and fuel', {
@@ -60,11 +61,8 @@ test('a second Node process reuses a private Wasmtime artifact and rechecks cano
   skip: !existsSync(native) && 'build the local jet first', timeout: 120000,
 }, async t => {
   const { execFileSync } = await import('node:child_process')
-  const { mkdtempSync, rmSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  const dir = mkdtempSync(join(tmpdir(), 'chronolog-wasmtime-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'chronolog-wasmtime-')
   const code = `
     import { createRequire } from 'node:module'
     import { readFileSync } from 'node:fs'
@@ -97,11 +95,9 @@ test('default registry creates a private cache and reuses it across Node restart
   skip: !existsSync(native) && 'build the local jet first', timeout: 120000,
 }, async t => {
   const { execFileSync } = await import('node:child_process')
-  const { mkdtempSync, rmSync, statSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
+  const { statSync } = await import('node:fs')
   const { join } = await import('node:path')
-  const dir = mkdtempSync(join(tmpdir(), 'chronolog-jet-default-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'chronolog-jet-default-')
   const cache = join(dir, 'chronolog-os', 'wasi-jet')
   // CHRONOLOG_JETS=0: this checks createDefaultJetRegistry alone, not the default the host API installs
   const env = { ...process.env, XDG_CACHE_HOME: dir, CHRONOLOG_JETS: '0' }
@@ -144,11 +140,9 @@ test('a session opened after the Node host API loads runs the shell on the nativ
   skip: !existsSync(native) && 'build the local jet first', timeout: 600_000,
 }, async t => {
   const { execFileSync } = await import('node:child_process')
-  const { mkdtempSync, rmSync, statSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
+  const { statSync } = await import('node:fs')
   const { join } = await import('node:path')
-  const dir = mkdtempSync(join(tmpdir(), 'chronolog-jet-session-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'chronolog-jet-session-')
   const env = { ...process.env, XDG_CACHE_HOME: dir }
   for (const key of ['CHRONOLOG_JETS', 'CHRONOLOG_WASI_JET', 'CHRONOLOG_WASI_JET_CACHE', 'CHRONOLOG_WASI_CACHE_DIR', 'CHRONOLOG_WASI_PROGRAMS', 'CHRONOLOG_JET_MODULES']) delete env[key]
   const code = `

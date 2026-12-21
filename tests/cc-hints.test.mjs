@@ -7,14 +7,13 @@
 // are checked in the OS by tests/clang.test.mjs (the clang group).
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { tempDir } from './temp-dir.mjs'
 
 const DRIVER = new URL('../packages/nix-autoport/clang/driver.c', import.meta.url).pathname
-const dir = mkdtempSync(join(tmpdir(), 'cc-hints-'))
-test.after(() => rmSync(dir, { recursive: true, force: true }))
+const dir = tempDir(test, 'cc-hints-')
 
 // The stand-in for /pkg/llvm: records each call's arguments, and answers a `-###` plan, a -cc1
 // compile and a link with what the environment says.

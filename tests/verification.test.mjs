@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parse } from 'yaml'
 import { checkInventory, checkUpstreamRevisions, checkWorkflows } from '../scripts/verification-inventory.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 test('verification rejects unregistered, deleted and multiply registered suites', () => {
   const files = ['tests/a.test.mjs', 'packages/nested/test.mjs', 'scripts/setup.mjs']
@@ -18,8 +18,7 @@ test('verification rejects unregistered, deleted and multiply registered suites'
 })
 
 test('the strict runner requires real passes from every file and rejects skips and todos', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'os-runner-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'os-runner-')
   const write = (name, source) => {
     const file = join(dir, name + '.test.mjs')
     writeFileSync(file, "import test from 'node:test'\n" + source)

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 import { execFile as execFileCallback } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { adaptNethackCheckpoints } from './nethack-checkpoint.mjs'
+import { ownedTempDir } from '../owned-temp-dir.mjs'
 
 const execFile = promisify(execFileCallback)
 const frontend = 'ce394bbc4686d07db14fdacc6f14ab559e85acb4'
@@ -26,7 +26,7 @@ async function download(dir, name, url, expected) {
 }
 
 export async function build(out) {
-  const work = await mkdtemp(join(tmpdir(), 'chronolog-desktop-nethack-'))
+  const work = ownedTempDir('chronolog-desktop-nethack-')
   try {
     const frontendArchive = await download(work, 'nethackweb.tar.gz', frontendUrl, 'b6b7bd1fa6a7183bd72e862fde1ae821dd72d94b18e57c78b2a891bcb5cc618b')
     const engineArchive = await download(work, 'nethack-source.tar.gz', engineUrl, '3c59f27de318c50196c5a341f3b1485b7a10ac24022934e09865ea74f70fd288')

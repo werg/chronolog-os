@@ -5,8 +5,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { gzipSync, zstdCompressSync } from 'node:zlib'
@@ -15,10 +14,10 @@ import { installClangImage, readTar, unpackClangImage } from '../scripts/fetch-c
 import { preinstalledPackages } from '../packages/wasm-os/src/os.mjs'
 import { checkClangImage } from '../scripts/check-wasm-os-package.mjs'
 import { CLANG_IMAGE_ARCHIVE, CLANG_IMAGE_FORMAT, CLANG_LIMITS } from '../packages/wasm-os/src/clang-image.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 const SCRIPT = new URL('../scripts/fetch-clang-image.mjs', import.meta.url).pathname
-const dir = mkdtempSync(join(tmpdir(), 'clang-image-fetch-'))
-test.after(() => rmSync(dir, { recursive: true, force: true }))
+const dir = tempDir(test, 'clang-image-fetch-')
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const utf8 = text => new TextEncoder().encode(text)
 

@@ -4,10 +4,9 @@
 // The guest side of the same rules is checked in machine-host-sandbox (linux group).
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import test from 'node:test'
+import { tempDir } from './temp-dir.mjs'
 
 const EXECD = resolve(import.meta.dirname, '../packages/linux-image/src/chronolog-execd.py')
 
@@ -68,8 +67,7 @@ print(json.dumps(out))
 `
 
 function scenario(t) {
-  const etc = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'execd-etc-'))
-  t.after(() => rmSync(etc, { recursive: true, force: true }))
+  const etc = tempDir(t, 'execd-etc-')
   return JSON.parse(execFileSync('python3', ['-I', '-B', '-c', SCENARIO, EXECD, etc], { encoding: 'utf8' }))
 }
 

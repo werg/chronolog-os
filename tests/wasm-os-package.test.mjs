@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertCleanWasm } from '../scripts/check-wasm-os-package.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 // A valid empty Wasm module with a custom section. The fixture contains no real secrets.
 function wasmWithMarker(text) {
@@ -26,8 +26,7 @@ test('artifact verification rejects builder env and credential-shaped bytes with
 })
 
 test('WASI builds reuse only matching optimized bytes and --check always runs Binaryen', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'wasm-tools-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'wasm-tools-')
   const script = join(dir, 'scripts/build-wasm-tools.mjs')
   const optimizer = join(dir, 'node_modules/binaryen')
   const release = join(dir, 'target/wasm32-wasip1/release')

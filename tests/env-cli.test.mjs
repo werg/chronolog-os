@@ -2,19 +2,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import { gzipSync } from 'node:zlib'
 import { pack } from 'tar-stream'
 import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog/records'
 import { runCli } from '../packages/wasm-os/src/cli.mjs'
 import { ENV_MANIFEST_FORMAT as format, ENV_PRESETS, lockEnv, importLibraryTreeToCas } from '../packages/wasm-os/src/env.mjs'
+import { ownedTempDir } from './temp-dir.mjs'
 
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 
 test('CLI creates a durable package cache, never overwrites init and closes after the write folds', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'chronolog-test-'))
+  const dir = ownedTempDir('chronolog-test-')
   t.after(() => rm(dir, { force: true, recursive: true }))
   const args = ['--manifest', join(dir, 'manifest'), '--lock', join(dir, 'lock'), '--store', join(dir, 'cache')]
   const init = ['env', 'init', '--preset', 'minimal', ...args]
@@ -42,7 +42,7 @@ test('CLI creates a durable package cache, never overwrites init and closes afte
 })
 
 test('CLI records an execution policy without changing unconfigured presets', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'chronolog-policies-'))
+  const dir = ownedTempDir('chronolog-policies-')
   t.after(() => rm(dir, { force: true, recursive: true }))
   const path = join(dir, 'manifest')
   const args = ['--manifest', path, '--lock', join(dir, 'lock'), '--store', join(dir, 'cache')]
@@ -121,7 +121,7 @@ test('inferred library paths retain the configured environment and ceilings', as
 })
 
 test('host-only OCI routes preserve content and lock provenance for both import and lock', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'chronolog-mirror-'))
+  const dir = ownedTempDir('chronolog-mirror-')
   t.after(() => rm(dir, { force: true, recursive: true }))
   const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex')
   const wasm = Buffer.from('0061736d01000000', 'hex')
