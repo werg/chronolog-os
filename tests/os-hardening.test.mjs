@@ -34,7 +34,7 @@ async function openSession(t, { topics = ['os/dev', 'vfs', 'db', 'source', 'proc
   return { app, host, genesis, creator, store }
 }
 
-async function openPeer(t, /** @type {{ host?: any, genesis?: any }} */ { host, genesis }, identity = createLogIdentity(), derive = { policy: { mode: 'execute' } }, store = new MemoryBytesStore()) {
+async function openPeer(t, /** @type {{ host?: any, genesis?: any }} */ { host, genesis }, identity = createLogIdentity(), /** @type {NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>} */ derive = { policy: { mode: 'execute' } }, store = new MemoryBytesStore()) {
   const app = await LogApplicationSession.open({ genesis, host, identity, store,
     syncIntervalMs: 0, prefetch: false, derive })
   t.after(() => app.close())
@@ -52,7 +52,8 @@ const readFile = (app, path) => app.query('vfs', { query: 'readRange', arguments
 /** WASI programs run, on the portable engine (an instance) or on a native jet (its own count). */
 function countShellExecutions(t) {
   const Instance = WebAssembly.Instance
-  const jetRuns = () => (getDefaultJetRegistry()?.list() ?? [])
+  // a jet may report `stats()`, which the jet type does not declare
+  const jetRuns = () => (getDefaultJetRegistry()?.list() ?? []).map(jet => /** @type {any} */ (jet))
     .filter(jet => jet.profileId === 'wasi-proc-v3' && typeof jet.stats === 'function')
     .reduce((sum, jet) => sum + jet.stats().instances, 0)
   const jetBefore = jetRuns()
@@ -171,7 +172,8 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
   await app.sync()
   const guest = await openPeer(t, fixture)
   const sandbox = new QuickJsSandbox()
-  const binding = app.session.authority.latest().registers.bindings.get(topic)
+  const binding = /** @type {any} */ (app.session.authority.latest().registers.bindings.get(topic)) // its config is a JSON value
+  const cas = /** @type {any} */ (app.cas) // each vendored package declares its own copy of the store class
   const before = await app.query(topic, null)
   const driveBefore = await app.query('vfs', null)
   await claimOsAccount(guest, { name: 'dev', accountName: 'newcomer' })
@@ -183,18 +185,19 @@ test('selective user reads preserve an unchanged derivation and invalidate a loo
   // Compare identical signed intent, time and input at the two cuts. The public derivation
   // key excludes context; the local execution memo also names the cut's context hash.
   const claims = new DerivationClaimIndex()
-  const invoke = async (state, drive, cmd, policy = { mode: 'execute' }) => {
+  const invoke = async (state, drive, cmd, /** @type {any} */ policy = { mode: 'execute' }) => {
+    /** @type {any} */
     let answer
-    const derive = new DerivationTable({ cas: app.cas, sandbox, allowed: new Set([descriptor]),
+    const derive = new DerivationTable({ cas, sandbox, allowed: new Set([descriptor]),
       policy, onUse: a => { answer = a }, claims: key => claims.claims(key) })
     const result = await sandbox.invoke({ moduleSpecifier: binding.module, exportName: 'default',
       imports: binding.imports, config: binding.config, builtins: DEFAULT_PROGRAM_BUILTINS, derive, method: 'reduce', state, logId: genesis.logId,
       topics: { vfs: drive }, payload: { command: { cmd } }, tx: { intent: 'run',
         author: creator.publicKeyHex, operationId: 'account-lookup', opId: 'a'.repeat(64), authorTimestampMs: 42 },
-      cas: app.cas, casPartition: 'public', publicOnly: false, readOnly: false, executionState: null,
+      cas, casPartition: 'public', publicOnly: false, readOnly: false, executionState: null,
       maxMemoryBytes: 32 * 1024 * 1024, maxFuel: 5_000_000,
     })
-    assert.equal(result.ok, true, result.detail ?? result.code)
+    assert.equal(result.ok, true, result.ok === false ? result.detail ?? result.code : undefined)
     assert.ok(answer, 'shell derivation must be invoked')
     return answer
   }
@@ -229,7 +232,7 @@ test('native OS VFS policy checks direct and staged home/system writes', async t
   const fixture = await openSession(t, { topics: ['os/dev', 'vfs'] })
   const { app } = fixture
   const os = await createOs(app, { packages: {}, name: 'dev', anonymousNames: 'allow', drivePolicy: { maxFileBytes: 16 } })
-  const policy = app.session.authority.latest().registers.bindings.get('vfs')
+  const policy = /** @type {any} */ (app.session.authority.latest().registers.bindings.get('vfs')) // its config is a JSON value
   assert.equal(policy.builtins['chronolog:blob'], 'blob@2')
   await assert.rejects(bindOsVfs(app, { accountsTopic: os.topic }), /OS_VFS_ALREADY_BOUND/)
   for (const reserved of ['guest', 'mail', 'www-data']) {

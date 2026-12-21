@@ -78,15 +78,16 @@ test('RV64 resumes instruction, load and store misses with exactly the remaining
 
 test('a vsock push must answer a status: a void answer is refused, a missing page is retryable', () => {
   const { vsockPushRx, _deviceResult } = PortableReactorMachine.prototype
+  let last // the machine `push` made last
   const machine = answer => ({
     missingHash: null,
-    x: { cm_vsock_push: () => { machine.last.missingHash = 'ab'.repeat(32); return answer } },
+    x: { cm_vsock_push: () => { last.missingHash = 'ab'.repeat(32); return answer } },
     _withInput: (bytes, fn) => fn(0, bytes.byteLength),
     _deviceResult,
   })
   const push = answer => {
     const m = machine(answer)
-    machine.last = m
+    last = m
     return vsockPushRx.call(m, new Uint8Array([1, 2, 3]))
   }
   assert.equal(push(0), undefined)

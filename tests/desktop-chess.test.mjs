@@ -172,12 +172,12 @@ test('an engine move carries the search\'s depth, score and line, and replays on
   const search = answer => async () => answer
   const next = await chess.performCommand(position, command, { search: search({ uci: 'd7d5', analysis }) })
   assert.deepEqual(next.moves.at(-1).engine, { build: chess.engineBuild, nodes: 20000, hash: 16, ...analysis })
-  for (const [name, other, message] of [
+  for (const [name, other, message] of /** @type {[string, any, RegExp][]} */ ([
     ['another score', { ...analysis, score: 'cp-35' }, /analysis here differs: depth 14, −0\.35, d7d5 e4d5 c6a5, not depth 14, −0\.34/],
     ['another depth', { ...analysis, depth: 13 }, /analysis here differs/],
     ['another line', { ...analysis, pv: ['d7d5', 'e4d5', 'f6d5'] }, /analysis here differs/],
     ['no analysis at all', null, /analysis here differs: no analysis/],
-  ]) await assert.rejects(chess.performCommand(position, command, { search: search({ uci: 'd7d5', analysis: other }) }), message, name)
+  ])) await assert.rejects(chess.performCommand(position, command, { search: search({ uci: 'd7d5', analysis: other }) }), message, name)
   await assert.rejects(chess.performCommand(position, command, { search: search({ uci: 'f8c5', analysis }) }),
     /The engine plays Bc5 here, not d5\./, 'the move is still checked first')
 

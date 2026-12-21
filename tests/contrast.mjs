@@ -19,6 +19,7 @@ export function over(color, backdrop) {
 }
 
 const linear = value => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+/** @type {(rgb: number[]) => number} */
 const luminance = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 
 /** The contrast ratio of `foreground` text on `background` (either may be translucent over `backdrop`). */

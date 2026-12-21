@@ -24,8 +24,9 @@ test('an operation snapshots immutable intent and rejects lossy inputs and ambig
   const intent = { value: [1] }
   const task = operation({ id: 'm', scope: 'a', basis: null, intent })
   intent.value.push(2)
-  assert.deepEqual(task.intent.value, [1])
-  assert.equal(Object.isFrozen(task.intent.value), true)
+  const kept = /** @type {any} */ (task.intent) // plain JSON of any shape
+  assert.deepEqual(kept.value, [1])
+  assert.equal(Object.isFrozen(kept.value), true)
   assert.equal(task.format, 'chronolog/operation/v1')
   for (const bad of [undefined, NaN, Infinity, new Date(), new Array(2)]) {
     assert.throws(() => operation({ ...task, intent: bad }), TypeError)
@@ -51,7 +52,7 @@ test('a plan orders dependencies, invalidates descendants and rejects cycles and
 
 test('a status tells provisional acceptance from settlement and checks the requested identity', () => {
   const task = op('x')
-  const receipt = { operationId: task.id, applicationId: task.scope, finalized: false, excluded: false, materialized: { outcome: 'accepted' } }
+  const receipt = { operationId: task.id, applicationId: task.scope, finalized: false, excluded: false, materialized: { outcome: /** @type {'accepted'} */ ('accepted') } }
   assert.equal(operationStatus(task, null), 'unknown')
   assert.equal(operationStatus(task, { ...receipt, materialized: null }), 'pending')
   assert.equal(operationStatus(task, receipt), 'provisional')
@@ -64,7 +65,7 @@ test('a status tells provisional acceptance from settlement and checks the reque
 test('a recorded conflict cannot release an effect, even at finality', () => {
   const identity = { scope: 'app', id: 'save', author: 'alice', opId: 'original' }
   const receipt = { applicationId: 'app', operationId: 'save', author: 'alice', opId: 'original', excluded: false,
-    finalized: true, materialized: { outcome: 'accepted', conflictRecorded: true } }
+    finalized: true, materialized: { outcome: /** @type {'accepted'} */ ('accepted'), conflictRecorded: true } }
   assert.equal(operationStatus(identity, receipt), 'conflicted')
   assert.equal(operationStatus(identity, { ...receipt, author: 'bob' }), 'unknown')
   assert.equal(operationStatus(identity, { ...receipt, opId: 'other' }), 'unknown')

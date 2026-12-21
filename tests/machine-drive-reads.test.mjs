@@ -64,7 +64,8 @@ export default {
 `
 
 async function harness(t) {
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  // Each vendored package declares its own copy of the class
+  const cas = /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore() }))
   const sandbox = new QuickJsSandbox()
   t.after(() => sandbox.dispose())
   const imports = await seedStandardModules(cas)
@@ -76,7 +77,8 @@ async function harness(t) {
     files, exports: { '.': 'index.mjs' }, builtins: ['chronolog:crypto'] }, 'public')
   const base = { imports: { ...imports, 'test/drive': pkg.ref }, builtins: DEFAULT_RUNTIME_MANIFEST.builtins,
     moduleSpecifier: 'test/drive', exportName: 'default', logId: null, topics: {}, executionState: null,
-    publicOnly: true, cas, casPartition: 'public', maxMemoryBytes: 256 * 1024 * 1024, maxFuel: 1_000_000_000 }
+    publicOnly: true, cas, casPartition: /** @type {const} */ ('public'), maxMemoryBytes: 256 * 1024 * 1024, maxFuel: 1_000_000_000 }
+  /** @type {(method: 'derive' | 'query', state: any, payload: any) => Promise<any>} */ // the reducer's value is open JSON
   const invoke = async (method, state, payload) => {
     const result = await sandbox.invoke({ ...base, method, state, payload, readOnly: method === 'query' })
     assert.equal(result.ok, true, JSON.stringify(result))

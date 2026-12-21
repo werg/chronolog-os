@@ -26,6 +26,9 @@ export const pythonImageMissing = !existsSync(PYTHON_IMAGE_INDEX) &&
 export const pythonJobMissing = pythonImageMissing || (!existsSync(PYTHON_JOB_PROGRAM + '.wasm') &&
   'build the job programs: node scripts/build-job-programs.mjs')
 
+/** The config of the `os/dev` binding (JSON: its `jobs`, its `derive` descriptors), as a log session reads it. */
+export const osDevConfig = app => /** @type {any} */ (app.session.authority.latest().registers.bindings.get('os/dev').config)
+
 /** /pkg/python3, py, python and the image's libraries (IPython's and pip), from the committed image. */
 export async function imagePythonPackages(cas) {
   return (await preinstalledPython(cas)).packages
@@ -95,7 +98,8 @@ export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, 
   const submitStep = async (pid, updates, operationId) => {
     const preview = await app.simulate({ updates, operationId })
     assert.ok(preview.outcomes.every(o => o.outcome === 'accepted'), JSON.stringify(preview.outcomes))
-    if (preview.states?.procs?.driveOutput?.commands?.length) {
+    // A topic's state is open JSON
+    if (/** @type {any} */ (preview.states)?.procs?.driveOutput?.commands?.length) {
       updates.push({ topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'procs' } } })
     }
     const done = await (await app.submit({ operationId, attest: true, updates })).materialized()

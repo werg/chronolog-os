@@ -9,7 +9,7 @@ import {
 
 function compile(wat) {
   const mod = binaryen.parseText(wat)
-  try { return mod.emitBinary() } finally { mod.dispose() }
+  try { return /** @type {Uint8Array<ArrayBuffer>} */ (mod.emitBinary()) } finally { mod.dispose() }
 }
 
 const wasmBytes = compile(`(module
@@ -54,7 +54,7 @@ function coldRoot(memory) {
 
 test('cold and reopened warm reactors agree on output, globals, growth and every memory byte', async () => {
   const store = new MemoryBytesStore(), log = [], coldLog = []
-  const cold = new WebAssembly.Instance(new WebAssembly.Module(wasmBytes), host(coldLog)).exports
+  const cold = /** @type {Record<string, any>} */ (new WebAssembly.Instance(new WebAssembly.Module(wasmBytes), host(coldLog)).exports)
   cold._initialize()
   const snapshot = await captureWarmWasiSnapshot(open(store), { wasmBytes, imports: host(log) })
   assert.deepEqual(log, [-1])

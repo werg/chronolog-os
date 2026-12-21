@@ -25,6 +25,7 @@ const program = (attr, name) => {
   return { ...manifest, bytes }
 }
 // Each job descriptor pins `packages`, the image's /pkg mounts.
+/** @type {(t: any, jobPrograms: Record<string, any>, packages?: (cas: any) => Promise<Record<string, string>>) => Promise<any>} */
 const openJobOs = (t, jobPrograms, packages = async () => ({})) => openOs(t, async cas => {
   const jobs = {}
   for (const [name, compiled] of Object.entries(jobPrograms)) jobs[name] = await putJobProgram(cas, compiled, { packages: await packages(cas) })

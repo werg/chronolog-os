@@ -64,6 +64,7 @@ const line = (opening, extra = []) => {
   const state = chess.newGame(opening)
   return { start: state.start, moves: [...state.moves.map(m => m.uci), ...extra] }
 }
+/** @type {[name: string, request: { start: string, moves: string[] }, nodes: number][]} */
 const positions = [
   ['two-knights', line('two-knights'), 100000],
   ['two-knights', line('two-knights'), 20000],

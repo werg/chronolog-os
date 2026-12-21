@@ -154,7 +154,7 @@ test('Unlock 1 & structured cwd: forkComputer forks VFS, SQL, Git source, and li
   })
   try {
     await app.sync()
-    const std = await seedStandardModules(app.cas)
+    const std = await seedStandardModules(/** @type {any} */ (app.cas)) // each vendored package declares its own copy of the class
     assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
     assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'db', module: std['chronolog/sql'], imports: std })).ok, true)
     assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std })).ok, true)
@@ -370,7 +370,7 @@ test('Unlock 4: 1-fact CAS package registry log installs signed /pkg tool across
       derive: { policy: { mode: 'execute' }, attest: false },
     })
     await app.sync()
-    const std = await seedStandardModules(app.cas)
+    const std = await seedStandardModules(/** @type {any} */ (app.cas)) // each vendored package declares its own copy of the class
     assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
     await app.sync()
     await createOs(app, { name: 'dev', domain: 'os', drive: 'vfs', packages: {} })

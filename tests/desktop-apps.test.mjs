@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { once } from 'node:events'
 import { buildSelection, buildApp } from '../scripts/desktop-apps/build.mjs'
 import { ownedTempDir, tempDir } from './temp-dir.mjs'
 
@@ -61,7 +62,6 @@ function fakeDocument(root = {}) {
 test('desktop bridge copies the selected view and survives a rejected restore', async t => {
   const { installDesktopBridge } = await import('../scripts/desktop-apps/bridge.mjs')
   const { runInNewContext } = await import('node:vm')
-  const { once } = await import('node:events')
   const config = { protocol:'chronolog-desktop/1', branch:'branch', token:'nonce', origin:'https://desktop.example' }
   const window = {name:JSON.stringify(config)}
   let peer
@@ -102,9 +102,9 @@ test('desktop bridge copies the selected view and survives a rejected restore', 
 test('a notebook sends kernel runs through the bridge and gets the reply, the refusal or an abort', async t => {
   const { installDesktopBridge } = await import('../scripts/desktop-apps/bridge.mjs')
   const { runInNewContext } = await import('node:vm')
-  const { once } = await import('node:events')
   const config = { protocol:'chronolog-desktop/1', branch:'branch', token:'nonce', origin:'https://desktop.example' }
   const window = {name:JSON.stringify(config)}
+  /** @type {MessagePort} */ // the bridge's port, set when it posts to its parent
   let peer
   const parent = {postMessage(message, origin, ports) { peer = ports[0] }}
   runInNewContext('(' + installDesktopBridge + ')()', {
@@ -146,7 +146,8 @@ test('fresh Wasm checkpoint grows memory and restores mutable globals only after
   assert.deepEqual(globals.map(([, type]) => type), ['i32','i64'])
   const mod = new WebAssembly.Module(binary)
   const make = () => {
-    const ex = new WebAssembly.Instance(mod).exports
+    // Globals are read by computed names, so the exports are open
+    const ex = /** @type {any} */ (new WebAssembly.Instance(mod).exports)
     let view
     function refresh() { view = new Uint8Array(ex.memory.buffer) }
     refresh()
@@ -173,7 +174,6 @@ test('fresh Wasm checkpoint grows memory and restores mutable globals only after
 test('settled observations verify compact commands and reject divergence or unfinished input', async t => {
   const { installDesktopBridge } = await import('../scripts/desktop-apps/bridge.mjs')
   const { runInNewContext } = await import('node:vm')
-  const { once } = await import('node:events')
   const config = {protocol:'chronolog-desktop/1', branch:'demo', token:'test', origin:'https://demo.example'}
   let peer, joint = 0, probes = 0, id = 0
   const window = {name:JSON.stringify(config)}
@@ -211,9 +211,11 @@ test('settled observations verify compact commands and reject divergence or unfi
 test('appearance messages change only presentation even while a checkpoint is in flight', async t => {
   const { installDesktopBridge } = await import('../scripts/desktop-apps/bridge.mjs')
   const { runInNewContext } = await import('node:vm')
-  const { once } = await import('node:events')
   const config = {protocol:'chronolog-desktop/1', branch:'theme', token:'test', origin:'https://demo.example',theme:'dark'}
-  let peer, finish
+  /** @type {MessagePort} */ // the bridge's port, set when it posts to its parent
+  let peer
+  /** @type {(bytes: Uint8Array) => void} */
+  let finish
   const root = {dataset:{},style:{}}
   const window = {name:JSON.stringify(config)}
   runInNewContext('(' + installDesktopBridge + ')()', {

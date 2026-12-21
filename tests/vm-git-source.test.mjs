@@ -48,7 +48,7 @@ test('vm/<name> + chronolog/source: git commit, push, and clone run inside a der
   const submitter = await open(alice, { mode: 'execute' }, true)
   const truster = await open(bob, { mode: 'trust', trustedSigners: new Set([alice.publicKeyHex]), threshold: 1 }, false)
   try {
-    const std = await seedStandardModules(submitter.cas)
+    const std = await seedStandardModules(/** @type {any} */ (submitter.cas)) // each vendored package declares its own copy of the class
     assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
     assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std })).ok, true)
     await submitter.sync()

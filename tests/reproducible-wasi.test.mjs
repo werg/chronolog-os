@@ -36,7 +36,7 @@ test('two builders must supply identical complete WASI command sets', t => {
   const bytes = readFileSync(archive)
   bytes[bytes.length - 1] ^= 1
   writeFileSync(archive, bytes)
-  assert.throws(verify, error => {
+  assert.throws(verify, (/** @type {any} */ error) => {
     assert.match(error.message, /Non-reproducible output ruff.wasm at byte offset \d+/)
     assert.ok(error.message.includes('Non-reproducible output wcc.lib.zip at byte offset ' + (bytes.length - 1)))
     assert.equal(error.message.match(/\d+ bytes  sha256=[0-9a-f]{64}/g)?.length, 4)

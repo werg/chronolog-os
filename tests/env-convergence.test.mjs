@@ -103,6 +103,7 @@ test('environment operations preserve complete mount records and require a signe
   assert.deepEqual(merged.conflicts, ['/packages/core'], 'mount metadata must stay bound to its content')
   assert.deepEqual(merged.value.packages, { ...theirs.packages, mine: pkg('d') })
   assert.deepEqual(mergeLocks(base, mine, base), { value: mine, conflicts: [] })
+  /** @type {any} */ // a stub session: `submit` answers a preview first, then a recorded conflict
   const app = {
     query: async () => ({ envRevision: 7, packages: base.packages }),
     submit: async (/** @type {{ operationId?: any }} */ { operationId }) => {

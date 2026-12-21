@@ -16,7 +16,12 @@ const root = tempDir(test, 'os-image-fetch-')
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const utf8 = text => new TextEncoder().encode(text)
 
-/** A ustar archive of `[path, bytes, mode]` (short paths only). */
+/** @typedef {[path: string, data: Uint8Array, mode: number]} ImageFile */
+
+/**
+ * A ustar archive of `[path, bytes, mode]` (short paths only).
+ * @param {ImageFile[]} entries
+ */
 function tar(entries) {
   const blocks = []
   for (const [path, data, mode] of entries) {
@@ -32,6 +37,7 @@ function tar(entries) {
   return Buffer.concat(blocks)
 }
 
+/** @type {ImageFile[]} */
 const FILES = [
   ['artifacts/hello/bin/hello', utf8('\0asm hello'), 0o755],
   ['artifacts/hello/share/README', utf8('hello\n'), 0o644],
@@ -84,7 +90,7 @@ test('a checked archive installs every indexed file, keeps modes, and is served 
 test('a changed file or archive is refused and leaves the installed files as they were', async () => {
   const { dir, archivePath, cacheDir } = image('refuse')
   await fetchOsImage({ dir, archive: archivePath, cacheDir })
-  const tampered = FILES.map(([path, data, mode]) => [path, path.endsWith('README') ? utf8('HELLO\n') : data, mode])
+  const tampered = FILES.map(([path, data, mode]) => /** @type {ImageFile} */ ([path, path.endsWith('README') ? utf8('HELLO\n') : data, mode]))
   const forged = image('forged', tampered)
   // The forged archive is pinned by its own index, so only the per-file digests can refuse it.
   const index = JSON.parse(readFileSync(join(dir, 'image-files.json'), 'utf8'))

@@ -23,7 +23,7 @@ import { quickSettlement } from './helpers.mjs'
 const TTY = Object.freeze({ cols: 80, rows: 24 })
 // The Desktop's derive policy (Tendriller `derive: 'submitters'`): take any signer's claim, attest
 // what this device runs itself.
-const DESKTOP = Object.freeze({ policy: { mode: 'trust', trustedSigners: '*', threshold: 1 }, attest: true })
+const DESKTOP = Object.freeze({ policy: { mode: /** @type {const} */ ('trust'), trustedSigners: /** @type {const} */ ('*'), threshold: 1 }, attest: true })
 const MARK = '\x1echronolog-kernel/1 '
 const FILLER = { from: 4 * 65536, to: 20 * 65536 }
 
@@ -164,7 +164,8 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   await bindOsTopic(a, 'vfs', { accountsTopic: 'os/dev' })
   const kernelRef = await putJobProgram(a.cas, await buildJobProgram(stubKernelWasm()))
   await createOs(a, { name: 'dev', packages: {}, jobs: { kern: kernelRef } })
-  const osConfig = a.session.authority.latest().registers.bindings.get('os/dev').config
+  // A binding's config is JSON
+  const osConfig = /** @type {any} */ (a.session.authority.latest().registers.bindings.get('os/dev').config)
   await bindProcTree(a, { descriptors: jobDescriptors(osConfig) })
   await a.sync()
 
@@ -240,7 +241,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   // The nearest refusal: a run against a kernel state that moved on is refused before B runs or
   // fetches anything.
   const stale = await countInstances(() => assert.rejects(kernelOf(b).execute({ named: { ...named, step: named.step - 1 }, cell: 'walk', source: 'walk' }),
-    error => error.code === 'kernel:stale'))
+    (/** @type {any} */ error) => error.code === 'kernel:stale'))
   assert.deepEqual(guests(stale.made), [], 'a stale run executes nothing')
   assert.equal(counted.fetched.nodes.size, beforeOpen, 'a stale run fetches nothing')
 

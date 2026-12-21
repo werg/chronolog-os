@@ -229,6 +229,8 @@ test('an installed executable can retire only its own nested calls and acknowled
   Object.assign(main, { status: 'returned', pending: null, suspendedInstances: [], preemption: null, interrupts: [],
     replacement: null, userBoundary: null })
   state.memories.push(memory('user:1'), memory('user:2'))
+  // events of every kind are appended below
+  /** @type {any[]} */
   const trace = frames.map(frame => ({ kind: 'frame-enter', frame: structuredClone(frame), taskId: 0, work: 5n }))
   trace.splice(2, 0, { kind: 'preemption-acknowledge', taskId: 0, eventId: 1n, boundary: 'signal', work: 5n })
   trace.push({ kind: 'image-installed', taskId: 0, oldImageId: 1, imageId: 2, memoryId: 'user:2', work: 5n })

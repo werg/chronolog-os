@@ -36,6 +36,7 @@ test('a mirrored CPython command runs with its digest-pinned stdlib and no host 
       return new Response(value)
     },
   })
+  /** @type {{ output: any }} */ // open JSON, read by field
   const { output } = await executeWasiProcV3({
     cas, partition: 'public', context: {},
     descriptor: {

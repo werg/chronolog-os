@@ -48,7 +48,7 @@ function testMeter(policy, prior) {
 }
 
 const meter = process.env.CHRONOLOG_WORK_METER
-const createMeter = meter ? (await import(pathToFileURL(meter))).createContinuationWorkMeter : testMeter
+const createMeter = meter ? (await import(pathToFileURL(meter).href)).createContinuationWorkMeter : testMeter
 const implementationSha256 = createHash('sha256').update(meter ? await readFile(meter) : String(testMeter)).digest('hex')
 const maximum = 10_000_000
 const prepare = reentryFixtureCompiler(binaryen)

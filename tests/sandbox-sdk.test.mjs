@@ -77,7 +77,7 @@ test('openSandbox provides zero-turn inspect, safe fs read/write/edit/search, an
   await sb.fs.write('/proj/app.js', 'const value = 100\nconsole.log(value)\n')
   await assert.rejects(
     () => sb.fs.write('/proj/app.js', 'stale', { expectedVersion: stBefore.version }),
-    err => String(err.code).startsWith('SANDBOX_WRITE_REFUSED:'),
+    (/** @type {any} */ err) => String(err.code).startsWith('SANDBOX_WRITE_REFUSED:'),
     'stale expectedVersion must be refused',
   )
 
@@ -162,7 +162,7 @@ test('sandbox.try runs speculative O(1) forks with exact diff, auto-discard on e
 })
 
 test('sandbox.agentTools exposes ready-to-use coding agent tools including fork-and-test', async () => {
-  const { app } = await createOsTestSession({ topics: ['vfs', 'os/dev'] })
+  const { app } = await createOsTestSession()
   await createOs(app, { name: 'dev', packages: {} })
   const sb = await openSandbox(app, { name: 'dev' })
   const tools = new Map(sb.agentTools().map(t => [t.name, t]))
@@ -189,7 +189,7 @@ test('ENV_PRESETS.coding, progress hooks, and abbreviated npm packument negotiat
   }
 
   // lockEnv & applyEnv emit structured progress events
-  const { app } = await createOsTestSession({ topics: ['vfs', 'os/dev'] })
+  const { app } = await createOsTestSession()
   await createOs(app, { name: 'dev', packages: {} })
   const lockEvents = []
   const lock = await lockEnv(ENV_PRESETS.minimal, { cas: app.cas, onProgress: e => lockEvents.push(e) })
@@ -237,11 +237,11 @@ test('createSandbox integrates with the default OS and sandbox.kernel supports m
   assert.equal(openSandboxFromOs, openSandbox, '@chronolog/wasm-os re-exports openSandbox')
   assert.equal(openSandboxFromBrowser, openSandbox, '@chronolog/wasm-os/browser re-exports openSandbox')
 
-  const { app } = await createOsTestSession({ topics: ['vfs', 'os/dev'] })
+  const { app } = await createOsTestSession()
   // Reject unknown preset cleanly
   await assert.rejects(
     createSandbox(app, { name: 'dev', packages: {}, preset: 'nonexistent' }),
-    error => error.code === 'SANDBOX_UNKNOWN_PRESET',
+    (/** @type {any} */ error) => error.code === 'SANDBOX_UNKNOWN_PRESET',
     'SANDBOX_UNKNOWN_PRESET',
   )
 
@@ -323,7 +323,7 @@ test('createSandbox integrates with the default OS and sandbox.kernel supports m
 })
 
 test('sandbox.fs.applyPatch, sandbox.fs.symbols, and sandbox.propose support atomic patching and reviewable proposals', async () => {
-  const { app } = await createOsTestSession({ topics: ['vfs', 'os/dev'] })
+  const { app } = await createOsTestSession()
   const sb = await createSandbox(app, { name: 'dev', packages: {} })
   await sb.fs.write('/mnt/src/math.js', 'export function add(a, b) {\n  return a + b\n}\nexport class Calc {}\n')
   await sb.fs.write('/mnt/src/helper.py', 'class Model:\n    def score(self, x):\n        return x\n\ndef train(data):\n    return data\n')
@@ -352,7 +352,7 @@ test('sandbox.fs.applyPatch, sandbox.fs.symbols, and sandbox.propose support ato
   // Nearest rejection: stale/mismatched context refuses cleanly with SANDBOX_PATCH_FAILED
   await assert.rejects(
     sb.fs.applyPatch(patch),
-    error => error.code === 'SANDBOX_PATCH_FAILED',
+    (/** @type {any} */ error) => error.code === 'SANDBOX_PATCH_FAILED',
     'SANDBOX_PATCH_FAILED',
   )
 
@@ -379,10 +379,10 @@ test('sandbox.fs.applyPatch, sandbox.fs.symbols, and sandbox.propose support ato
 
 test('headless agents can distinguish failed reads from absence and inspect background errors', async () => {
   const failure = Object.assign(new Error('drive offline'), { code: 'OFFLINE' })
-  const app = {
+  const app = /** @type {{ status: any, query: (...args: any[]) => Promise<any> }} */ ({ // a stand-in app: only what the sandbox reads
     status: { syncError: 'link lost', lastPrefetchError: 'bad block', contentPublishError: 'upload refused' },
     async query() { throw failure },
-  }
+  })
   const sb = await openSandbox(app)
   const tools = new Map(sb.agentTools().map(t => [t.name, t]))
   for (const read of [() => sb.fs.exists('/a'), () => sb.fs.list(), () => sb.leases.list(),
@@ -429,7 +429,7 @@ test('agent writes expose the actual atomic refusal and retain their retry id', 
     async query() { return null },
   })
   await assert.rejects(sb.fs.write('/work/a', 'a', { mkdirp: true, operationId: 'retry-1' }),
-    error => error.reason === 'vfs:path_locked' && error.operationId === 'retry-1')
+    (/** @type {any} */ error) => error.reason === 'vfs:path_locked' && error.operationId === 'retry-1')
 })
 
 test('uncertain sandbox writes expose the same retry id at every stage', async () => {

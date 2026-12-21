@@ -21,7 +21,7 @@ import { PYTHON_FUEL, PYTHON_USER_BASE, pythonEnv, putJobProgram } from '../pack
 import { createEgressGateway } from '../packages/wasm-os/src/http.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { pythonJobs } from '../scripts/build-job-programs.mjs'
-import { imagePythonPackages, openJobOs, pythonImageMissing } from './job-helpers.mjs'
+import { imagePythonPackages, openJobOs, osDevConfig, pythonImageMissing } from './job-helpers.mjs'
 
 // --- Fixture wheels: stored zip files with a RECORD, as a build backend writes them. ---
 function zip(entries) {
@@ -47,6 +47,7 @@ function zip(entries) {
   return new Uint8Array(Buffer.concat([...local, ...central, end]))
 }
 const recordHash = data => 'sha256=' + createHash('sha256').update(data).digest('base64url')
+/** @returns {[string, Uint8Array<ArrayBuffer>]} the wheel's file name and its bytes */
 function wheel(name, version, tag) {
   const info = `${name}-${version}.dist-info`
   const files = [
@@ -72,7 +73,7 @@ async function python(cas, packages, source) {
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3, packages,
       maxMemoryBytes: 256 * 1024 * 1024, maxFuel: PYTHON_FUEL },
   })
-  const out = result.output ?? result
+  const out = /** @type {import('./helpers.mjs').WasiRunOutput} */ (result.output ?? result)
   return { exitCode: out.exitCode, stdout: out.stdout ?? '', stderr: out.stderr ?? '', commands: out.commands ?? [] }
 }
 
@@ -247,7 +248,7 @@ test('pip install in a job fetches from PyPI through the owner\'s receipts; pip 
 test('%pip in a notebook kernel waits for the receipts, the next cell imports it, a fork sees it, and a trusting replica agrees (needs DX14d)', deviceGate, async t => {
   if (!await hasDeviceHttp()) return t.skip(DX14D)
   const g = await pipOs(t)
-  const descriptorRef = g.app.session.authority.latest().registers.bindings.get('os/dev').config.jobs.python.descriptor
+  const descriptorRef = osDevConfig(g.app).jobs.python.descriptor
   const transport = procTreeKernelTransport(g.app, { simulate: input => g.app.simulate(input) })
   const kernel = window => createKernelSession({ transport, window, descriptorRef })
   const text = reply => reply.outputs.map(out => out.text ?? out.data?.['text/plain'] ?? out.evalue).join('')

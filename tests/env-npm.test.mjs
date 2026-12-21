@@ -22,8 +22,9 @@ async function registry(releases) {
     tar.entry({ name: 'package/package.json' }, JSON.stringify({ name, version, dependencies, ...options }))
     tar.entry({ name: 'package/index.mjs' }, code)
     tar.finalize()
+    /** @type {Buffer[]} */
     const chunks = []
-    for await (const chunk of tar) chunks.push(chunk)
+    for await (const chunk of tar) chunks.push(/** @type {Buffer} */ (chunk))
     const bytes = gzipSync(Buffer.concat(chunks))
     const url = 'https://registry.npmjs.org/' + encodeURIComponent(name)
     const tarball = url + '/-/' + version + '.tgz'

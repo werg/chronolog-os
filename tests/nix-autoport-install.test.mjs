@@ -220,6 +220,7 @@ test('a static rv64 release installs into the drive for reducer machines, never 
   assert.equal((await query({ query: 'stat', arguments: { path: '/pkg/hello/bin/hello' } })).mode & 0o777, 0o755, 'the command is executable on the drive')
   await assert.rejects(runMachineCommand(app, { machine: 'dev', name: 'missing', runOnMachine: () => assert.fail('must not run') }),
     /MACHINE_COMMAND_NOT_INSTALLED:missing/u)
+  /** @type {any} */
   let ran = null
   await runMachineCommand(app, { machine: 'dev', name: 'hello', args: ['--version'], runOnMachine: (_, options) => { ran = options } })
   assert.deepEqual([ran.name, ran.argv], ['dev', ['/mnt/pkg/hello/bin/hello', '--version']], 'the machine runs the drive copy through /mnt')

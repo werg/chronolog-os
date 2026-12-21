@@ -16,6 +16,8 @@ import {
   verifyProcessProof, verifyProcessProofInProcess, ZK_PROOF_FORMAT, ZK_VERIFIER_SHA256, ZK_VERIFY_FUEL, ZK_WASM_SHA256, zkVerifierWasm,
 } from '../packages/wasm-os/src/zk.mjs'
 
+/** A store typed `any`: each vendored package declares its own copy of the class. */
+const newCas = () => /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore() }))
 const fixture = name => readFileSync(new URL(`fixtures/zk/${name}`, import.meta.url), 'utf8')
 const reference = JSON.parse(fixture('pipeline.reference.bundle.json'))
 const jet = JSON.parse(fixture('notes.jet.bundle.json'))
@@ -37,12 +39,13 @@ test('the zk command and the verifier are the builds the vendored Chronolog pins
 
 test('zk is a starter package and refuses to prove inside the sandbox with a clear message', async () => {
   assert.equal(STARTER_PACKAGES.zk.name, 'zk')
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const cas = newCas()
   const program = casRef((await putBlobDag(cas, readStarterPackageBytes('zk'), 'public')).hash)
-  const { output } = await executeWasiProcV3({
+  const { output: recorded } = await executeWasiProcV3({
     cas, partition: 'public', context: {}, inputs: { args: ['zk', 'prove', '--', 'filter', '--count'] },
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel: 10_000_000, maxMemoryBytes: 64 * 1024 * 1024 },
   })
+  const output = /** @type {import('./helpers.mjs').WasiRunOutput} */ (recorded)
   assert.equal(output.exitCode, 69)
   assert.match(output.stderr, /never in a reducer, the shell or a browser/u)
   assert.match(output.stderr, /chronolog zk prove/u)
@@ -67,7 +70,7 @@ test('a changed output, journal or receipt is refused', async () => {
   // A consistent bundle around a changed receipt: the verifier itself refuses it.
   const receipt = Buffer.from(reference.blobs[receiptRef], 'base64')
   receipt[receipt.length - 9] ^= 1
-  const ref = casRef((await putBlobDag(new ContentAddressedStore({ store: new MemoryBytesStore() }), new Uint8Array(receipt), 'public')).hash)
+  const ref = casRef((await putBlobDag(newCas(), new Uint8Array(receipt), 'public')).hash)
   const blobs = { ...reference.blobs, [ref]: receipt.toString('base64') }
   delete blobs[receiptRef]
   const flipped = { certificate: { ...reference.certificate, proof: { ...reference.certificate.proof, receiptRef: ref } }, blobs }
@@ -98,7 +101,7 @@ test('the filter proof was made from the committed stdin, so it can be proved ag
   // `chronolog zk prove --jet --stdin tests/fixtures/zk/filter-count.stdin.txt -- filter --count`
   const journal = Buffer.from(filter.blobs[filter.certificate.proof.journalRef], 'base64').toString('utf8')
   const run = async stdin => {
-    const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+    const cas = newCas()
     const program = casRef((await putBlobDag(cas, readStarterPackageBytes('filter'), 'public')).hash)
     return runWasiProcessForProof({
       cas, partition: 'public', context: {},
@@ -110,7 +113,7 @@ test('the filter proof was made from the committed stdin, so it can be proved ag
   assert.equal((await run(stdin)).journal, journal)
   // Another stdin with the same counts is another statement.
   const other = await run(Buffer.from(stdin.toString('utf8').replace('alpha', 'omega')))
-  assert.equal(other.output.stdout, '{"bytes":36,"lines":3,"words":6}\n')
+  assert.equal(/** @type {import('./helpers.mjs').WasiRunOutput} */ (other.output).stdout, '{"bytes":36,"lines":3,"words":6}\n')
   assert.notEqual(JSON.parse(other.journal).input, JSON.parse(journal).input)
 })
 

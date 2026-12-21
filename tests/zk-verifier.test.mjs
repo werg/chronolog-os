@@ -34,7 +34,7 @@ test('a page loads the process-proof verifier only when a derivation first asks,
 test('the Node session options give a loader, not the verifier read at open', async () => {
   const { zkDeriveOptions, loadZkVerifier, ZK_VERIFIER_SHA256 } = await import('../packages/wasm-os/src/zk.mjs')
   const { processProofs } = zkDeriveOptions({ trustedJetImages: ['a'] })
-  assert.ok(processProofs.verifierWasm === undefined, 'no bytes at open')
+  assert.ok(/** @type {any} */ (processProofs).verifierWasm === undefined, 'no bytes at open') // the option the loader replaced
   assert.equal(processProofs.loadVerifier, loadZkVerifier)
   assert.deepEqual([...processProofs.trustedJetImages], ['a'])
   const bytes = await processProofs.loadVerifier()

@@ -25,7 +25,7 @@ import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { PYTHON_IMAGE_FORMAT, pythonImagePackages } from '../packages/wasm-os/src/preinstalled.mjs'
 import { buildJobProgram, PYTHON_JOB_STACK_BYTES } from '../scripts/build-job-programs.mjs'
 import { imageSlot, readWheelhouse } from '../scripts/build-python-image.mjs'
-import { openJobOs } from './job-helpers.mjs'
+import { openJobOs, osDevConfig } from './job-helpers.mjs'
 
 const imageDir = process.env.PYTHON_DYNAMIC_IMAGE
 const wheelhouseDir = process.env.PYTHON_WHEELHOUSE
@@ -88,7 +88,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   }] })).materialized()
   assert.equal(seeded.outcome, 'accepted')
   await g.app.sync()
-  const descriptorRef = g.app.session.authority.latest().registers.bindings.get('os/dev').config.jobs.python.descriptor
+  const descriptorRef = osDevConfig(g.app).jobs.python.descriptor
   const kernel = (app, window) => createKernelSession({
     transport: procTreeKernelTransport(app, { simulate: input => app.simulate(input) }), window, descriptorRef, cellFuel: CELL_FUEL,
   })

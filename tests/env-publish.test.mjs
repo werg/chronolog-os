@@ -50,7 +50,7 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   }, { channels, cas: newCas() })
   assert.equal(installed.packages.filter.ref, ref)
   await assert.rejects(publish(await prepare('starter:js')), /REGISTRY_VERSION_CONFLICT/)
-  const op = await app.submit({ domain, updates: [{
+  const op = await app.submit({ updates: [{
     topic, command: 'revoke', input: { command: 'revoke', arguments: { name, version } },
   }] })
   await app.sync()
@@ -69,7 +69,8 @@ test('a publish returns at once as pending and usable; a re-run continues its ow
     creator: identity,
     domains: [{ domain, isDefaultDomain: true, topics: [topic] }],
   })
-  assert.deepEqual(genesis.authorityFinality.policy.signers, { roles: ['owner', 'admin'] }, 'no service signs for this log')
+  // The policy is a bag of signers, never `'none'`, here
+  assert.deepEqual(/** @type {any} */ (genesis.authorityFinality.policy).signers, { roles: ['owner', 'admin'] }, 'no service signs for this log')
   const app = await LogApplicationSession.open({ genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   t.after(() => app.close())
   await app.sync()
@@ -103,7 +104,7 @@ test('a publish returns at once as pending and usable; a re-run continues its ow
   assert.equal(first.release.pkgRef, ref)
   assert.deepEqual(settled.map(r => r.status), ['confirmed'], 'onSettled reports the outcome once')
   assert.equal((await queued.inspect()).finalized, true)
-  const final = await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name, version } })
+  const final = /** @type {{ kind: string, value: any }} */ (await app.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name, version } }))
   assert.equal(final.kind, 'final')
   assert.equal(final.value.pkgRef, ref)
   const publishes = app.history({ topics: [topic] }).commands.filter(c => c.parts?.some(p => p.command === 'publish'))
@@ -149,7 +150,7 @@ test('two publishers racing for one name: the earlier claim in the log wins it o
   assert.equal(loser.by, winner.publicKeyHex, 'the losing publisher must learn who took the name')
   for (const replica of [a, b]) {
     await replica.sync()
-    const final = await replica.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name: 'filter', version: claimA.version } })
+    const final = /** @type {{ kind: string, value: any }} */ (await replica.session.queryFinal(domain, topic, { query: 'resolve', arguments: { name: 'filter', version: claimA.version } }))
     assert.equal(final.value.publisher, winner.publicKeyHex, 'every replica must agree on the winner')
   }
 })

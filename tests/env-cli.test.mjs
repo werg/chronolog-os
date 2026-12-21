@@ -21,7 +21,7 @@ test('CLI creates a durable package cache, never overwrites init and closes afte
   await runCli(init)
   await assert.rejects(runCli(init), /EEXIST/)
   const lock = await runCli(['env', 'lock', ...args])
-  assert.deepEqual(JSON.parse(await readFile(join(dir, 'lock'))), lock)
+  assert.deepEqual(JSON.parse(await readFile(join(dir, 'lock'), 'utf8')), lock)
   let closed = false
   const cas = store()
   const owner = {
@@ -53,7 +53,7 @@ test('CLI records an execution policy without changing unconfigured presets', as
   await assert.rejects(runCli([...init, '--trust-policy', 'local-only']), /Unknown option '--trust-policy'/)
   await assert.rejects(runCli([...init, '--execution-policy', 'remote']), /EINVAL/)
   await runCli([...init, '--execution-policy', 'linux-arm64'])
-  assert.deepEqual(JSON.parse(await readFile(path)), { ...ENV_PRESETS.minimal, executionBackend: 'linux-arm64' })
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { ...ENV_PRESETS.minimal, executionBackend: 'linux-arm64' })
   const lock = await runCli(['env', 'lock', ...args])
   assert.equal(lock.policy.env.CHRONOLOG_EXECUTION_BACKEND, 'linux-arm64')
 })
@@ -94,8 +94,9 @@ test('npm chooses compatible stable releases, verifies tarball SRI and ignores s
   tar.entry({ name: 'package/package.json' }, JSON.stringify({ name, version, scripts: { install: 'exit 1' } }))
   tar.entry({ name: 'package/index.mjs' }, 'export default 42')
   tar.finalize()
+  /** @type {Buffer[]} */
   const parts = []
-  for await (const chunk of tar) parts.push(chunk)
+  for await (const chunk of tar) parts.push(/** @type {Buffer} */ (chunk))
   const archive = gzipSync(Buffer.concat(parts))
   const dist = { tarball: 'https://registry.npmjs.org/lib.tgz', integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64') }
   const fetchFn = async url => url === dist.tarball ? new Response(archive) : Response.json({ versions: { [version]: { dist }, '2.0.0': {} } })
@@ -134,6 +135,7 @@ test('host-only OCI routes preserve content and lock provenance for both import 
   const direct = await lockEnv(manifest, { cas: store(), fetchFn: reply })
   const base = 'https://mirror.example:8443/v2/cache/team/tool'
   const requests = []
+  /** @type {{ repository: string, fetchFn: (url: string, init?: any) => Response | Promise<Response> }} */
   const route = {
     repository: 'mirror.example:8443/cache/team/tool',
     fetchFn: async (url, init) => {

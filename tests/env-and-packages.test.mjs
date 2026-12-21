@@ -323,7 +323,7 @@ EOF
     const tree = await readPreviewTree(app, { branch: 'review-1' })
     assert.match(tree.treeRoot, /^cas:sha256-[a-f0-9]{64}$/u)
     assert.equal(Buffer.from(tree.files['index.html']).toString(), index.result.stdout)
-    const queryOnly = { query: (...args) => app.query(...args) }
+    const queryOnly = { query: (/** @type {[string, any?]} */ ...args) => app.query(...args) }
     assert.equal((await readPreviewTree(queryOnly, { branch: 'review-1' })).treeRoot, tree.treeRoot)
     await runOnOs(app, { name: 'dev', cmd: 'echo changed > /mnt/.chronolog/preview-output/review-1/index.html' })
     await assert.rejects(readPreviewTree(app, { branch: 'review-1' }), /PREVIEW_FILE_CHANGED/u)

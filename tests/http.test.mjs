@@ -51,6 +51,7 @@ async function setup(t, { settlement = null } = {}) {
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
+  /** @param {any} identity @param {'execute' | 'trust'} [mode] */
   const open = async (identity, mode = 'execute') => {
     const app = await LogApplicationSession.open({
       genesis, identity, host, store: new MemoryBytesStore(), syncIntervalMs: 0,
@@ -130,7 +131,7 @@ test('an approved request resumes the owner\'s process with a receipt every repl
   // Bob's process waits for bob, untouched.
   assert.equal((await get('bobs')).status, 'waiting')
   // Executing and trusting replicas that start from nothing read the same process.
-  for (const mode of ['execute', 'trust']) {
+  for (const mode of /** @type {('execute' | 'trust')[]} */ (['execute', 'trust'])) {
     const cold = await open(createLogIdentity(), mode)
     assert.deepEqual(await cold.query('procs', { query: 'get', arguments: { pid: 'reader' } }), done)
   }

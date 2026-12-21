@@ -29,9 +29,11 @@ const LOOP = `
  * Step an arithmetic loop hot enough to JIT (16,384 iterations) on the reactor, through the native
  * jet (`native`) or the canonical Wasm reactor. Returns the reducer's result (checkpoint, stop and
  * usage), how often the jet opened a machine and how many instructions its JIT retired.
+ * @returns {Promise<{ result: any, opens: number, jitted: number }>} `result` is a reducer's open JSON answer
  */
 export async function runRiscv({ native = true } = {}) {
-  const cas = new MachineCas({ store: new MachineBytes() })
+  // Each vendored package declares its own copy of the class: the sandbox's `cas` option is the materializer's
+  const cas = /** @type {any} */ (new MachineCas({ store: new MachineBytes() }))
   const put = bytes => cas.put(bytes, [], 'public')
   const emulator = await put(readFileSync(REACTOR_WASM_PATH))
   const module = await put(new TextEncoder().encode(LOOP))
@@ -106,11 +108,14 @@ export function helloWasm() {
 export async function helloSetup() {
   const cas = new k.ContentAddressedStore({ store: new k.MemoryBytesStore() })
   const { hash } = await k.putBlobDag(cas, helloWasm(), 'public')
-  const descriptor = { format: k.WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: k.casRef(hash), maxMemoryBytes: 2 * 1024 * 1024, maxFuel: 1_000_000 }
-  return { hash, options: { cas, descriptor, inputs: { args: ['hello'] }, context: {}, partition: 'public' } }
+  const descriptor = { format: k.WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: k.WASI_PROC_V3_PROFILE, program: k.casRef(hash), maxMemoryBytes: 2 * 1024 * 1024, maxFuel: 1_000_000 }
+  return { hash, options: { cas, descriptor, inputs: { args: ['hello'] }, context: {}, partition: /** @type {const} */ ('public') } }
 }
 
-/** Run the hello world through the Wasmtime jet (`jet`) or canonically: its output and reads, and the jet's instance count. */
+/**
+ * Run the hello world through the Wasmtime jet (`jet`) or canonically: its output and reads, and the jet's instance count.
+ * @returns {Promise<{ result: any, instances: number }>} `result` is the run's open JSON output
+ */
 export async function runWasiHello({ jet = true } = {}) {
   const { hash, options } = await helloSetup()
   const jetRegistry = new k.JetRegistry()
@@ -139,6 +144,8 @@ export async function holdWasiSlots(/** @type {{ sab?: any, hold?: any, onHeld?:
   const registry = new k.JetRegistry()
   registry.register({
     jetId: 'slot-holder', version: '1', profileId: 'wasi-proc-v3', programHash: hash,
+    // It answers with a bare value: the holder only keeps slots busy, its usage is never read
+    /** @returns {Promise<any>} */
     async invoke(/** @type {{ runWithEngine?: any }} */ { runWithEngine }) {
       return {
         value: await runWithEngine((bytes, imports, engineHash) => {
