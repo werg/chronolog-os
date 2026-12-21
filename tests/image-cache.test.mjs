@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Content-keyed local CAS image pack cache & warm-shell fast-path guards.
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -12,8 +12,10 @@ import {
   decodeImageCasPack,
   encodeImageCasPack,
   IMAGE_CAS_PACK_FORMAT,
+  imageCacheMaxBytes,
   loadImageCasPack,
   privateImageCacheDir,
+  pruneImageCache,
   saveImageCasPack,
 } from '../packages/wasm-os/src/image-cache.mjs'
 import { createOs, likelyReadOnlyShellCommand, PREINSTALLED_DIR, runOnOs, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
@@ -149,6 +151,63 @@ test('saving a pack reads each node of the image once, with its links, and no se
   const fresh = new ContentAddressedStore({ store: new MemoryBytesStore() })
   assert.deepEqual(await loadImageCasPack(fresh, '3'.repeat(64), { cacheDir: join(base, 'cache') }), root)
   for (const hash of [rootHash, left, right, shared]) assert.notEqual(await fresh.get(hash, 'public'), null, `${hash} packed`)
+})
+
+test('the cache keeps the most recently used packs within its budget; a hit or a repeat save marks a pack as used', async t => {
+  const base = mkdtempSync(join(tmpdir(), 'chronolog-img-cache-lru-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const dir = privateImageCacheDir(join(base, 'cache'))
+  const at = minutesAgo => new Date(Date.now() - minutesAgo * 60_000)
+  const pack = (key, size, minutesAgo) => {
+    const file = join(dir, `${key.repeat(64)}.cimg`)
+    writeFileSync(file, new Uint8Array(size), { mode: 0o600 })
+    utimesSync(file, at(minutesAgo), at(minutesAgo))
+    return file
+  }
+  const names = () => readdirSync(dir).sort()
+  // The pack just written stays even when it alone is over the budget
+  const only = pack('0', 100, 0)
+  const removed = pruneImageCache(dir, { maxBytes: 10, keep: only })
+  assert.ok(existsSync(only), 'the pack just written is never evicted')
+  assert.deepEqual(removed, [])
+  rmSync(only)
+  const a = pack('a', 100, 40)
+  pack('b', 100, 30)
+  pack('c', 100, 20)
+  const d = pack('d', 100, 10)
+  writeFileSync(join(dir, 'x.cimg.1.2.tmp'), 'killed save', { mode: 0o600 })
+  utimesSync(join(dir, 'x.cimg.1.2.tmp'), at(120), at(120))
+  writeFileSync(join(dir, 'y.cimg.3.4.tmp'), 'save under way', { mode: 0o600 })
+  writeFileSync(join(dir, 'notes.txt'), 'not a pack', { mode: 0o600 })
+
+  // A budget for two packs, the one just written included: the two least recently used go, and a stale temporary
+  assert.deepEqual(pruneImageCache(dir, { maxBytes: 200, keep: d }).sort(), [`${'a'.repeat(64)}.cimg`, `${'b'.repeat(64)}.cimg`, 'x.cimg.1.2.tmp'],
+    'the least recently used packs go first')
+  assert.deepEqual(names(), [`${'c'.repeat(64)}.cimg`, `${'d'.repeat(64)}.cimg`, 'notes.txt', 'y.cimg.3.4.tmp'])
+  // Over the budget with the pack just written alone: every other pack goes
+  assert.deepEqual(pruneImageCache(dir, { maxBytes: 50, keep: d }), [`${'c'.repeat(64)}.cimg`])
+  assert.ok(existsSync(d))
+
+  // A real pack: a hit marks it as used, so a newer unused pack goes before it
+  const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
+  const leaf = await cas.put(new TextEncoder().encode('leaf'), [], 'public')
+  const rootHash = await cas.put(new TextEncoder().encode('root'), [leaf], 'public')
+  const root = { ref: `cas:sha256-${rootHash}`, image: `cas:sha256-${leaf}`, jobs: {}, exceptions: null, builds: [] }
+  const real = join(dir, `${'e'.repeat(64)}.cimg`)
+  assert.equal(await saveImageCasPack(cas, 'e'.repeat(64), root, { cacheDir: dir }), true)
+  utimesSync(real, at(60), at(60))
+  assert.deepEqual(await loadImageCasPack(new ContentAddressedStore({ store: new MemoryBytesStore() }), 'e'.repeat(64), { cacheDir: dir }), root)
+  assert.ok(Date.now() - statSync(real).mtimeMs < 60_000, 'a hit marks its pack as used')
+  utimesSync(real, at(60), at(60))
+  assert.equal(await saveImageCasPack(cas, 'e'.repeat(64), root, { cacheDir: dir }), true)
+  assert.ok(Date.now() - statSync(real).mtimeMs < 60_000, 'a repeat save marks its pack as used')
+  pack('f', 100, 30)
+  pruneImageCache(dir, { maxBytes: statSync(real).size + 100, keep: d })
+  assert.ok(existsSync(real) && !existsSync(join(dir, `${'f'.repeat(64)}.cimg`)), 'the pack read last outlives an older unused one')
+
+  assert.equal(imageCacheMaxBytes({}), 8 * 1024 ** 3)
+  assert.equal(imageCacheMaxBytes({ CHRONOLOG_IMAGE_CACHE_MAX_BYTES: '1000' }), 1000)
+  assert.equal(imageCacheMaxBytes({ CHRONOLOG_IMAGE_CACHE_MAX_BYTES: '-1' }), 8 * 1024 ** 3, 'a budget that is not a byte count is ignored')
 })
 
 test('runOnOs submits a writing command at once and its write signs the run alone; a read-only one stays a simulation', async t => {

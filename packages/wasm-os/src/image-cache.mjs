@@ -8,9 +8,13 @@
 //!
 //! Opt out with `CHRONOLOG_IMAGE_CACHE=0`, or set a custom private directory with
 //! `CHRONOLOG_IMAGE_CACHE=/path/to/dir`.
+//!
+//! The directory is bounded: a hit marks its pack as used, and each save evicts the least recently
+//! used packs past `CHRONOLOG_IMAGE_CACHE_MAX_BYTES` (default 8 GiB). Keys cover sources and file
+//! times, so every rebuild and mutation copy writes a new pack; unbounded, they filled the disk.
 
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { STARTER_PACKAGES } from './starter-packages.mjs'
@@ -19,6 +23,52 @@ import { optionalArtifactPath } from './optional-artifacts.mjs'
 export const IMAGE_CAS_PACK_FORMAT = 'chronolog-image-cas-pack/v1'
 const MAGIC = Buffer.from('CIMG1\0\0\0', 'ascii')
 const HEX64 = /^[0-9a-f]{64}$/u
+const PACK_NAME = /^[0-9a-f]{64}\.cimg$/u
+const STALE_TMP_MS = 60 * 60 * 1000
+const DEFAULT_MAX_BYTES = 8 * 1024 ** 3
+
+/** The cache's byte budget: `CHRONOLOG_IMAGE_CACHE_MAX_BYTES`, else 8 GiB. */
+export function imageCacheMaxBytes(env = process.env) {
+  const value = Number(env.CHRONOLOG_IMAGE_CACHE_MAX_BYTES)
+  return Number.isSafeInteger(value) && value >= 0 ? value : DEFAULT_MAX_BYTES
+}
+
+/**
+ * Evict the least recently used packs of `dir` until the rest fit `maxBytes`, never `keep` (the
+ * pack just written), and remove temporary files a killed save left over an hour ago. Returns the
+ * names removed.
+ */
+export function pruneImageCache(dir, { maxBytes = imageCacheMaxBytes(), keep = null, now = Date.now() } = {}) {
+  const removed = []
+  const packs = []
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name)
+    let stat
+    try { stat = lstatSync(path) } catch { continue }
+    if (!stat.isFile()) continue
+    if (name.endsWith('.tmp') && now - stat.mtimeMs > STALE_TMP_MS) {
+      try { unlinkSync(path); removed.push(name) } catch {}
+    } else if (PACK_NAME.test(name)) {
+      packs.push({ name, path, size: stat.size, used: stat.mtimeMs })
+    }
+  }
+  packs.sort((a, b) => b.used - a.used)
+  const kept = keep ? packs.find(pack => pack.path === keep)?.size ?? 0 : 0
+  let budget = maxBytes - kept
+  for (const pack of packs) {
+    if (pack.path === keep) continue
+    // Strictly least recently used: once a pack does not fit, it and every older one go
+    if (pack.size <= budget) { budget -= pack.size; continue }
+    budget = -1
+    try { unlinkSync(pack.path); removed.push(pack.name) } catch {}
+  }
+  return removed
+}
+
+function markUsed(file) {
+  const now = new Date()
+  try { utimesSync(file, now, now) } catch {}
+}
 
 /** Default private directory for cached OS image CAS packs. */
 export function defaultImageCacheDir() {
@@ -214,6 +264,7 @@ export async function loadImageCasPack(cas, key, { cacheDir = defaultImageCacheD
       for (const item of items) await cas.putRaw(item.hash, item.bytes, 'public')
     }
     if (!await cas.ensureLoaded(rootHash, 'public')) return null
+    markUsed(file)
     return meta.root
   } catch {
     // Corrupted or tampered cache entry: unlink best-effort and fall back to cold build.
@@ -230,7 +281,7 @@ export async function saveImageCasPack(cas, key, root, { cacheDir = defaultImage
   const dir = privateImageCacheDir(cacheDir)
   if (dir === null || typeof root?.ref !== 'string') return false
   const file = packPath(dir, key)
-  if (existsSync(file) && isPrivateFile(file)) return true
+  if (existsSync(file) && isPrivateFile(file)) { markUsed(file); return true }
   try {
     // A pinned build the store lacks (a prebuilt tool build, which preparation pins without
     // storing: storeOsImageBuilds) is left out, not a reason to keep no pack.
@@ -239,52 +290,18 @@ export async function saveImageCasPack(cas, key, root, { cacheDir = defaultImage
       if (HEX64.test(h) && await cas.get(h, 'public') !== null) builds.push(h)
     }
     const roots = [root.ref.slice('cas:sha256-'.length), ...builds].filter(h => HEX64.test(h))
-    const nodes = []
-    if (typeof cas.exportOwnBodies === 'function') {
-      // The store's own stored bodies, as it holds them, neither hashed nor decoded again: this
-      // process just wrote and checked them, and loadImageCasPack verifies every one against its
-      // hash on import (putManyVerified), so a pack altered on disk is refused and rebuilt.
-      const own = await cas.exportOwnBodies(roots)
-      if (own === null) return false
-      for (const { hash, body } of own) nodes.push({ hash, bytes: body })
-      nodes.sort((a, b) => a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0)
-    } else if (typeof cas.getTransferBodies === 'function') {
-      // Before Chronolog's exportOwnBodies (chronolog 32adff90): delete with the pin bump.
-      // One read of each node: its stored body, checked against its hash once, with the links read
-      // from those same bytes. A separate walk first (`cas.reachable`) read, hashed and decoded every
-      // node of the image a second time: on a cold miss, one more pass over the whole image (bench-os
-      // create-os-cold: +0.67 GB sha256Sync, +23k store reads).
-      const BATCH = 256
-      const seen = new Set(roots)
-      let frontier = [...seen]
-      while (frontier.length > 0) {
-        const next = []
-        for (let i = 0; i < frontier.length; i += BATCH) {
-          const slice = frontier.slice(i, i + BATCH)
-          const outcomes = await cas.getTransferBodies(slice, 'deflate-raw', { links: true })
-          for (let j = 0; j < slice.length; j++) {
-            const outcome = outcomes[j]
-            if (!outcome?.ok || !outcome.value?.body) return false
-            nodes.push({ hash: slice[j], bytes: outcome.value.body })
-            for (const link of outcome.value.links ?? []) {
-              if (!seen.has(link)) { seen.add(link); next.push(link) }
-            }
-          }
-        }
-        frontier = next
-      }
-      nodes.sort((a, b) => a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0)
-    } else {
-      for (const hash of [...await cas.reachable(roots)].sort()) {
-        const raw = await cas.getRaw(hash, 'public')
-        if (!raw) return false
-        nodes.push({ hash, bytes: raw })
-      }
-    }
+    // The store's own stored bodies, as it holds them, neither hashed nor decoded again: this
+    // process just wrote and checked them, and loadImageCasPack verifies every one against its
+    // hash on import (putManyVerified), so a pack altered on disk is refused and rebuilt.
+    const own = await cas.exportOwnBodies(roots)
+    if (own === null) return false
+    const nodes = own.map(({ hash, body }) => ({ hash, bytes: body }))
+    nodes.sort((a, b) => a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0)
     const packed = encodeImageCasPack({ format: IMAGE_CAS_PACK_FORMAT, key, root }, nodes)
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
     writeFileSync(tmp, packed, { mode: 0o600 })
     renameSync(tmp, file)
+    pruneImageCache(dir, { keep: file })
     return true
   } catch {
     return false
