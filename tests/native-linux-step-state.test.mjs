@@ -64,7 +64,7 @@ test('signed Linux runTo prefixes replay independently from boot under the curre
     domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
   const install = cas => bindLinuxPrefix(cas, { logId, topic, initial: '{"step":0}', epochNs: 0n,
     quantumFuel: 17, maxSteps: 3, limits: { maxFuel: 1000, maxMemoryBytes: page }, refs: {},
-    advance({ text }, sequence) {
+    advance(/** @type {{ text?: any }} */ { text }, sequence) {
       assert.equal(JSON.parse(text).step + 1, sequence)
       return { text: JSON.stringify({ step: sequence }), status: 'runnable' }
     } })

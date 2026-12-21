@@ -110,7 +110,7 @@ export function fontNotice(families, ofl) {
     lines.map(line => '- ' + line).join('\n') + '\n\n' + ofl.trim() + '\n'
 }
 
-export function excalidrawPage({ script, css, notices }) {
+export function excalidrawPage(/** @type {{ script?: any, css?: any, notices?: any }} */ { script, css, notices }) {
   if (/["'`]\.\/fonts\//.test(script)) throw Error('A font still points to a network path.')
   const style = css.replace(/<\/style/gi, '<\\/style')
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">

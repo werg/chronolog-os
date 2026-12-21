@@ -28,7 +28,7 @@ test('CLI creates a durable package cache, never overwrites init and closes afte
     openSession: async () => ({
       app: {
         query: async () => ({ envRevision: 0, packages: {} }), cas,
-        submit: async ({ content }) => {
+        submit: async (/** @type {{ content?: any }} */ { content }) => {
           assert.deepEqual(content, [parseCasRef(lock.packages.jq.ref)])
           assert.ok(await cas.get(content[0]))
           return { materialized: async () => { assert.equal(closed, false); return { outcome: 'accepted' } } }
@@ -67,7 +67,7 @@ test('resolve unrevoked range with provenance and count each trusted auditor onc
   let syncs = 0
   const app = {
     logId: 'log:core', cas, sync: async () => { syncs++ },
-    query: async (topic, { query, arguments: { name, version } }) => {
+    query: async (topic, /** @type {{ query?: any, arguments?: any }} */ { query, arguments: { name, version } }) => {
       if (query === 'versions') return ['1.0.0', '1.10.0', '1.2.9', '1.9.0', '2.0.0'].map(v =>
         ({ version: v, runtime, name, pkgRef: ref, drvRef, revoked: v === '1.10.0' }))
       return { name, version, publisher: 'p', runtime, pkgRef: ref, drvRef, attestations: [audit, audit] }
@@ -171,7 +171,7 @@ test('channel ranges recheck the selected package and derivation across registry
   const manifest = { format, packages: { lib: 'core:lib@^1' } }
   const lock = entry => lockEnv(manifest, {
     cas: store(),
-    channels: { core: { cas, query: async (topic, { query, arguments: args }) => {
+    channels: { core: { cas, query: async (topic, /** @type {{ query?: any, arguments?: any }} */ { query, arguments: args }) => {
       if (query === 'versions') return versions.filter(v => v > args.after).slice(0, args.limit)
         .map(version => ({ ...release, version, revoked: false }))
       assert.equal(args.version, release.version)

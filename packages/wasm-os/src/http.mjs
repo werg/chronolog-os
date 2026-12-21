@@ -105,11 +105,23 @@ async function readBounded(body, length, maxBytes) {
 const crossOriginRefusal = error => error instanceof TypeError
 
 /**
+ * @typedef {object} PerformOptions
+ * @property {any} [url]
+ * @property {any} [method]
+ * @property {any} [request]
+ * @property {any} [body]
+ * @property {any} [auth]
+ * @property {any} [fetchFn]
+ * @property {any} [relay]
+ * @property {any} [maxBytes]
+ * @property {any} [signal]
+ */
+/**
  * Perform one approved request: direct first, then the relay only when the
  * direct fetch failed with the browser's cross-origin/network `TypeError`.
  * Returns `{ via, status, contentType, bytes }` or throws an `HttpFailure`.
  */
-async function perform({ url, method, request, body, auth, fetchFn, relay, maxBytes, signal }) {
+async function perform(/** @type {PerformOptions} */ { url, method, request, body, auth, fetchFn, relay, maxBytes, signal }) {
   const headers = auth?.headers ?? new Headers()
   // Every write carries a non-safelisted content type, so the browser asks the
   // origin first (CORS preflight). A refused preflight means the write was not
@@ -148,12 +160,27 @@ async function perform({ url, method, request, body, auth, fetchFn, relay, maxBy
 }
 
 /**
+ * @typedef {object} ReleaseHttpRequestOptions
+ * @property {any} [approve]
+ * @property {any} [program]
+ * @property {any} [pid]
+ * @property {any} [fetchFn]
+ * @property {any} [relay]
+ * @property {any} [credentials]
+ * @property {Record<string, any>} [contentOptions]
+ * @property {any} [maxBytes]
+ * @property {any} [timeoutMs]
+ * @property {any} [now]
+ * @property {any} [signal]
+ * @property {any} [onDispatch]
+ */
+/**
  * Release one request for its owner. `approve({ origin, request, program, pid })`
  * resolves to `'once'`, `'origin'` (remembered for that origin) or `'denied'`.
  * Always resolves to a receipt: a refusal or failed fetch is an error receipt
  * that ends the guest's wait instead of leaving it pending.
  */
-export async function releaseHttpRequest(app, request, {
+export async function releaseHttpRequest(app, request, /** @type {ReleaseHttpRequestOptions} */ {
   approve, program = null, pid = null, fetchFn = globalThis.fetch, relay = null, credentials = new Map(),
   contentOptions = { visibility: 'public' }, maxBytes = HTTP_LIMITS.responseBytes, timeoutMs = HTTP_LIMITS.timeoutMs,
   now = Date.now, signal: outer = null, onDispatch = null,
@@ -209,7 +236,7 @@ export async function releaseHttpRequest(app, request, {
 }
 
 /** Resolve a receipt's response bytes and check them against its digest. */
-export async function readHttpBody(app, receipt, { maxBytes = HTTP_LIMITS.responseBytes, signal } = {}) {
+export async function readHttpBody(app, receipt, /** @type {{ maxBytes?: any, signal?: any }} */ { maxBytes = HTTP_LIMITS.responseBytes, signal } = {}) {
   if (receipt?.error !== undefined) throw new Error('HTTP_NO_RESPONSE:' + receipt.error)
   const ref = receipt.bodyRef
   if (ref && (!casRefPattern.test(ref) || ref !== 'cas:sha256-' + (receipt.content?.hash ?? receipt.content?.id))) {
@@ -221,11 +248,19 @@ export async function readHttpBody(app, receipt, { maxBytes = HTTP_LIMITS.respon
 }
 
 /**
+ * @typedef {object} VerifyHttpResponseFileOptions
+ * @property {any} [request]
+ * @property {any} [requestEntry]
+ * @property {any} [responseEntry]
+ * @property {any} [receipt]
+ * @property {any} [logId]
+ */
+/**
  * Check a response file written by the gateway: the drive entry's `createdBy`
  * (set by the VFS reducer from the signed fact) must be the receipt's signer
  * and the device that staged the request.
  */
-export async function verifyHttpResponseFile({ request, requestEntry, responseEntry, receipt, logId }) {
+export async function verifyHttpResponseFile(/** @type {VerifyHttpResponseFileOptions} */ { request, requestEntry, responseEntry, receipt, logId }) {
   return Boolean(receipt && requestEntry && responseEntry && receipt.format === HTTP_RECEIPT_FORMAT && receipt.logId === logId &&
     receipt.id === request?.id && receipt.signer === responseEntry.createdBy && receipt.signer === requestEntry.createdBy &&
     receipt.requestDigest === await httpRequestDigest(request) && receipt.origin === httpRequestOrigin(request.url))
@@ -240,6 +275,7 @@ export function memoryHttpJournal() {
 const withLock = (name, fn) => globalThis.navigator?.locks?.request
   ? globalThis.navigator.locks.request('chronolog-http:' + name, fn) : fn()
 
+/** @typedef {{ owner?: any; approve?: any; procTopic?: string; driveTopic?: string; domain?: any; watchFiles?: boolean; journal?: any; onError?: any; onReceipt?: any; programOf?: any; submitOptions?: Record<string, any>; [key: string]: any }} CreateEgressGatewayOptions */
 /**
  * Release this owner's requests as they appear, without polling. `owner` is the
  * account id the process tree records as `proc.owner` (a device key for a device
@@ -255,7 +291,7 @@ const withLock = (name, fn) => globalThis.navigator?.locks?.request
  * instead of being sent twice. A delivery that loses its fence is dropped.
  * `submitOptions` is spread into each submission (a page passes `{ attest: true }`).
  */
-export function createEgressGateway(app, {
+export function createEgressGateway(app, /** @type {CreateEgressGatewayOptions} */ {
   owner, approve, procTopic = 'procs', driveTopic = 'vfs', domain = null, watchFiles = true,
   journal = memoryHttpJournal(), onError = null, onReceipt = null, programOf = proc => proc.argv?.[0] ?? proc.pid,
   submitOptions = {},

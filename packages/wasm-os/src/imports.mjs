@@ -29,7 +29,7 @@ export function validMember(name) {
     name.split('/').every(part => part && part !== '.' && part !== '..' && part !== '__proto__')
 }
 
-export async function importNpmTarballToCas(cas, { name, version, archive, integrity }) {
+export async function importNpmTarballToCas(cas, /** @type {{ name?: any, version?: any, archive?: any, integrity?: any }} */ { name, version, archive, integrity }) {
   const match = /^(sha512|sha256)-([a-zA-Z0-9+/]+=*)$/u.exec(integrity)
   if (!match || hash(archive, match[1], 'base64') !== match[2]) throw new Error('NPM_INTEGRITY_MISMATCH')
   const tar = extract()

@@ -45,7 +45,7 @@ test('a CPython job imports a C extension written after it started, waits inside
   assert.match(plain(started.stdout), /Python 3\.13[\s\S]*>>> $/u)
 
   const put = async (path, bytes) => {
-    const done = await (await g.app.submit({ domain: 'os', attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
+    const done = await (await g.app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
       input: { command: 'writeFile', arguments: { path, base64: Buffer.from(bytes).toString('base64') } } }] })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode)
     await g.app.sync()

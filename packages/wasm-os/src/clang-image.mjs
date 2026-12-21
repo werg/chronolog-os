@@ -37,7 +37,7 @@ export const CLANG_IMAGE_ARCHIVE = Object.freeze({
  * `builds(bytes, limits)` gives the pins of a program's prebuilt builds (`tool.builds`, made at pack
  * time: os.mjs `imageToolBuilds`), or null for none: pins only, the build bytes are not stored here.
  */
-export async function clangImagePackages(cas, { index, readFile, builds = null } = {}) {
+export async function clangImagePackages(cas, /** @type {{ index?: any, readFile?: any, builds?: any }} */ { index, readFile, builds = null } = {}) {
   if (index?.format !== CLANG_IMAGE_FORMAT || typeof index.dir !== 'string' || typeof index.files !== 'object' ||
       !index.files['bin/cc.wasm'] || !index.files['bin/llvm.wasm']) {
     throw new Error('CLANG_IMAGE_INDEX_INVALID')

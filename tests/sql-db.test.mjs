@@ -148,8 +148,8 @@ test('persistent text splices preserve independent edits and require explicit ov
 test('SQL retains the simulation identity after an uncertain submission', async () => {
   const submitted = []
   const app = {
-    async simulate({ operationId }) { return { operationId: operationId ?? 'sim.db', outcomes: [{ outcome: 'accepted' }] } },
-    async submit({ operationId }) {
+    async simulate(/** @type {{ operationId?: any }} */ { operationId }) { return { operationId: operationId ?? 'sim.db', outcomes: [{ outcome: 'accepted' }] } },
+    async submit(/** @type {{ operationId?: any }} */ { operationId }) {
       submitted.push(operationId)
       if (submitted.length === 1) throw Error('reply lost')
       return { async materialized() { return { outcome: 'accepted', opId: 'original' } } }

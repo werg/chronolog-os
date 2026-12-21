@@ -8,7 +8,16 @@ import { exposeWasmGlobals } from './wasm.mjs'
 
 // runtimes: self-contained adapter factories embedded by source text.
 // profiles: their build-time classification rules.
-export function captureModule({ glue, wasm, name = 'capturedModule', runtimes = [], profiles = [], allowTraps = false }) {
+/**
+ * @typedef {object} CaptureModuleOptions
+ * @property {any} [glue]
+ * @property {any} [wasm]
+ * @property {string} [name]
+ * @property {any[]} [runtimes]
+ * @property {any[]} [profiles]
+ * @property {boolean} [allowTraps]
+ */
+export function captureModule(/** @type {CaptureModuleOptions} */ { glue, wasm, name = 'capturedModule', runtimes = [], profiles = [], allowTraps = false }) {
   if (typeof glue !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(name)) throw new Error('emport: invalid glue or module name')
   const { binary, globals } = exposeWasmGlobals(wasm)
   const report = classifyModule({ wasm: binary, glue, adapters: profiles })

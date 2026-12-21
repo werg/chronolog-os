@@ -28,8 +28,8 @@ function testMeter(policy, prior) {
   const quantum = () => used.kernel + used.user + used.host
   return {
     task, snapshot: () => ({ ...structuredClone(state), cumulativeFuelUsed: String(state.cumulativeFuelUsed) }),
-    beginTransition({ quantumFuel }) { used = zero(); limit = quantumFuel },
-    debit({ kind, units, taskId }) {
+    beginTransition(/** @type {{ quantumFuel?: any }} */ { quantumFuel }) { used = zero(); limit = quantumFuel },
+    debit(/** @type {{ kind?: any, units?: any, taskId?: any }} */ { kind, units, taskId }) {
       used[kind] += units; state.byKind[kind] += units; state.cumulativeFuelUsed += units
       if (kind === 'user') {
         const row = state.tasks[taskId] ??= { id: taskId, userFuelUsed: 0, completedSlices: 0, sliceFuelUsed: 0 }

@@ -4,7 +4,15 @@
 // time only decides when the next frame runs, never what it computes.
 // Lazy: a restored point shows as saved (its author ran it). Frames run here
 // again only after local input.
-export async function runCapturedPage({ capture, factory, canvas, label, frameMs = 1000 / 60 }) {
+/**
+ * @typedef {object} RunCapturedPageOptions
+ * @property {any} [capture]
+ * @property {any} [factory]
+ * @property {any} [canvas]
+ * @property {any} [label]
+ * @property {any} [frameMs]
+ */
+export async function runCapturedPage(/** @type {RunCapturedPageOptions} */ { capture, factory, canvas, label, frameMs = 1000 / 60 }) {
   const queue = []
   let paused = false
   // Input wakes a paused program; frames then continue from the restored one.

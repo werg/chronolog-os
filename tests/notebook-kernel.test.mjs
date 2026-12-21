@@ -59,7 +59,7 @@ function stubTree() {
     proc.checkpointRoot = root([proc.pid, proc.step, proc.vars, proc.count])
     proc.history = [...proc.history, { step: proc.step, checkpointRoot: proc.checkpointRoot, vars: { ...proc.vars }, count: proc.count }].slice(-64)
   }
-  function apply(state, { command, input: { arguments: args } }) {
+  function apply(state, /** @type {{ command?: any, input?: any }} */ { command, input: { arguments: args } }) {
     const proc = state.get(args.pid)
     if (command === 'spawn') {
       assert.deepEqual(args.args, KERNEL_ARGS)
@@ -151,7 +151,7 @@ function stubTree() {
   }
   const transport = {
     async get(pid) { return procs.has(pid) ? snapshot(procs.get(pid)) : null },
-    async apply(updates, { check, expected, signal }) {
+    async apply(updates, /** @type {{ check?: any, expected?: any, signal?: any }} */ { check, expected, signal }) {
       if (signal?.aborted) throw Object.assign(Error('interrupted'), { code: 'kernel:interrupted' })
       const draft = new Map(procs)
       if (expected && root([expected.step, expected.checkpointRoot]) !== root([draft.get(expected.pid)?.step, draft.get(expected.pid)?.checkpointRoot]))
@@ -305,7 +305,7 @@ test('the process tree transport previews first and signs only an accepted run',
   const submitted = []
   const proc = { status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 }
   const app = {
-    async query(topic, { arguments: { pid } }) { return { ...proc, pid } },
+    async query(topic, /** @type {{ arguments?: any }} */ { arguments: { pid } }) { return { ...proc, pid } },
     async submit(op) { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
   }
   const simulate = async () => ({ outcomes: [{ outcome: 'accepted' }], states: { procs: { procs: { k: { ...proc, status: 'yielded' } } } } })
@@ -350,7 +350,7 @@ test('the process tree transport applies the files a cell writes in the cell\'s 
   const submitted = []
   const proc = { status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1 }
   const app = {
-    async query(topic, { arguments: { pid } }) { return { ...proc, pid } },
+    async query(topic, /** @type {{ arguments?: any }} */ { arguments: { pid } }) { return { ...proc, pid } },
     async submit(op) { submitted.push(op); return { materialized: async () => ({ outcome: 'accepted' }) } },
   }
   const staged = { procs: { k: proc }, drive: 'files', driveOutput: { opId: 'o', commands: [{ command: 'writeFile', arguments: { path: '/shared/x' } }] } }

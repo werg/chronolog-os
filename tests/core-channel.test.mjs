@@ -102,7 +102,7 @@ test('Core signs exact preset locks, mirrors shared nodes once and checks trust 
     openSession: () => ({ app, core: { ...core, requiredPreset: 'web' } }),
   }), /CORE_GRAPH_CHANGED/)
   await writeFile(join(dir, 'lock'), JSON.stringify(actual))
-  const op = await app.submit({ domain: 'registry', updates: [{
+  const op = await app.submit({ updates: [{
     topic: 'packages', command: 'revoke', input: { command: 'revoke', arguments: { name: 'js', version: '1.0.0' } },
   }] })
   await app.sync()

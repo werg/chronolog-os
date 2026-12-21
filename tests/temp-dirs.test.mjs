@@ -18,7 +18,7 @@ const ownedModule = new URL('../scripts/owned-temp-dir.mjs', import.meta.url).hr
 const helperModule = new URL('./temp-dir.mjs', import.meta.url).href
 
 /** Runs `node <args>` with TMPDIR set to `tmp` (and no run around it); resolves its exit code, signal and output. */
-function run(tmp, args, { onOutput } = {}) {
+function run(tmp, args, /** @type {{ onOutput?: any }} */ { onOutput } = {}) {
   return new Promise((resolveRun, reject) => {
     const env = { ...process.env, TMPDIR: tmp }
     for (const name of ['NODE_COMPILE_CACHE', 'OUTER_TMPDIR', 'NODE_TEST_CONTEXT']) delete env[name]

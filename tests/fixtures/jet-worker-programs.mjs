@@ -124,7 +124,7 @@ export async function runWasiHello({ jet = true } = {}) {
  * instance from inside the previous one, and the innermost blocks on `flag` (an Int32Array over a
  * SharedArrayBuffer) until it is set, after `onHeld(level)`. Every instance takes a pooled slot.
  */
-export async function holdWasiSlots({ sab, hold, onHeld }) {
+export async function holdWasiSlots(/** @type {{ sab?: any, hold?: any, onHeld?: any }} */ { sab, hold, onHeld }) {
   const { hash, options } = await helloSetup()
   const [wasmtime] = registerJets(new k.JetRegistry(), { programHashes: [hash] })
   let instantiate
@@ -139,7 +139,7 @@ export async function holdWasiSlots({ sab, hold, onHeld }) {
   const registry = new k.JetRegistry()
   registry.register({
     jetId: 'slot-holder', version: '1', profileId: 'wasi-proc-v3', programHash: hash,
-    async invoke({ runWithEngine }) {
+    async invoke(/** @type {{ runWithEngine?: any }} */ { runWithEngine }) {
       return {
         value: await runWithEngine((bytes, imports, engineHash) => {
           const nest = level => ({

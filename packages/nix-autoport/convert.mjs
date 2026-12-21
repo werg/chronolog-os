@@ -74,7 +74,7 @@ export function failedDrvPath(text) {
 }
 
 /** `nix build` an autoport output; `rebuild` repeats the build and fails if the bytes differ. */
-export async function build(attr, target, { flake = '.', cwd, timeoutMs = 1_800_000, rebuild = false } = {}) {
+export async function build(attr, target, /** @type {{ flake?: string, cwd?: any, timeoutMs?: number, rebuild?: boolean }} */ { flake = '.', cwd, timeoutMs = 1_800_000, rebuild = false } = {}) {
   const t0 = performance.now()
   const installable = `${flake}#autoport.${target}.${attr}`
   const res = await nix(['build', '--no-link', '--json', ...(rebuild ? ['--rebuild'] : []), installable], { cwd, timeoutMs })

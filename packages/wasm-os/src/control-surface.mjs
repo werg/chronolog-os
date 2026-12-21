@@ -4,7 +4,7 @@
  * Observe and replay bounded browser form interactions. This function can be
  * serialized into a sandboxed renderer without imports.
  */
-export function createControlSurface({ root = document, onAction, settleMs = 80 } = {}) {
+export function createControlSurface(/** @type {{ root?: any, onAction?: any, settleMs?: number }} */ { root = document, onAction, settleMs = 80 } = {}) {
   const format = 'tendriller-control-surface/v1';
   const limit = 128 * 1024;
   const maxControls = 192;

@@ -199,8 +199,17 @@ async function restoreMemory(cas, memory, root, pageCount) {
   return previous
 }
 
+/**
+ * @typedef {object} CaptureWarmWasiSnapshotOptions
+ * @property {any} [wasmBytes]
+ * @property {string} [initExport]
+ * @property {string} [memoryExport]
+ * @property {Record<string, any>} [imports]
+ * @property {number} [maxFuel]
+ * @property {string} [partition]
+ */
 /** maxFuel is in Chronolog fuel units (10,000 instrumented Wasm ops each). */
-export async function captureWarmWasiSnapshot(cas, {
+export async function captureWarmWasiSnapshot(cas, /** @type {CaptureWarmWasiSnapshotOptions} */ {
   wasmBytes, initExport = '_initialize', memoryExport = 'memory', imports = {}, maxFuel = 500_000, partition = 'private',
 }) {
   if (!Number.isSafeInteger(maxFuel) || maxFuel <= 0 || BigInt(maxFuel) * OPS_PER_FUEL >= 2n ** 63n) throw new Error('WIZER_INVALID_FUEL')
@@ -229,7 +238,7 @@ export async function captureWarmWasiSnapshot(cas, {
   return { snapshotRef, memoryRoot, pageCount, globals, wasmHash }
 }
 
-async function hydrate(cas, snapshotRef, { imports = {}, compiledModule } = {}) {
+async function hydrate(cas, snapshotRef, /** @type {{ imports?: Record<string, any>, compiledModule?: any }} */ { imports = {}, compiledModule } = {}) {
   const manifest = await readIndex(cas, parseCasRef(snapshotRef), m => [m.wasmRoot, m.memoryRoot])
   const { wasmRoot, wasmHash, memoryExport, memoryRoot, pageCount, globals } = manifest
   if (manifest.format !== FORMAT || !isHash(wasmHash) || !Array.isArray(globals)) throw new Error('WIZER_INVALID_MANIFEST')
@@ -255,8 +264,14 @@ export async function instantiateWarmWasiSnapshot(cas, snapshotRef, options) {
   return (await hydrate(cas, snapshotRef, options)).instance
 }
 
+/**
+ * @typedef {object} RunWarmWasiSnapshotOptions
+ * @property {string} [entryExport]
+ * @property {Record<string, any>} [imports]
+ * @property {any} [compiledModule]
+ */
 /** changedPages lists zero-based 4 KiB indices, including newly grown pages. */
-export async function runWarmWasiSnapshot(cas, snapshotRef, { entryExport = '_start', imports = {}, compiledModule } = {}) {
+export async function runWarmWasiSnapshot(cas, snapshotRef, /** @type {RunWarmWasiSnapshotOptions} */ { entryExport = '_start', imports = {}, compiledModule } = {}) {
   const exit = new Error('WASI_PROC_EXIT')
   let exitCode = 0
   const wasi = { ...imports.wasi_snapshot_preview1, proc_exit(code) {
@@ -275,10 +290,20 @@ export async function runWarmWasiSnapshot(cas, snapshotRef, { entryExport = '_st
 }
 
 /**
+ * @typedef {object} OpenOrCaptureWarmSnapshotOptions
+ * @property {any} [wasmBytes]
+ * @property {any} [snapshotRef]
+ * @property {string} [initExport]
+ * @property {string} [memoryExport]
+ * @property {Record<string, any>} [imports]
+ * @property {number} [maxFuel]
+ * @property {string} [partition]
+ */
+/**
  * Tier 2 automatic snapshot reuse: reuse a verified `snapshotRef` or per-CAS cached pre-initialized
  * snapshot when present (0 init fuel), otherwise capture once and memoize for all subsequent calls.
  */
-export async function openOrCaptureWarmSnapshot(cas, {
+export async function openOrCaptureWarmSnapshot(cas, /** @type {OpenOrCaptureWarmSnapshotOptions} */ {
   wasmBytes, snapshotRef = null, initExport = '_initialize', memoryExport = 'memory', imports = {}, maxFuel = 500_000, partition = 'private',
 }) {
   const bytes = wasmBytes ? copyWasm(wasmBytes) : null
@@ -348,10 +373,20 @@ export async function readWarmSnapshotCatalog(cas, ref) {
 }
 
 /**
+ * @typedef {object} VerifyWarmSnapshotParityOptions
+ * @property {any} [wasmBytes]
+ * @property {any} [snapshotRef]
+ * @property {string} [initExport]
+ * @property {string} [entryExport]
+ * @property {string} [memoryExport]
+ * @property {any} [makeImports]
+ * @property {number} [maxFuel]
+ */
+/**
  * Verify strict bit-for-bit parity between cold initialization (`initExport` + `entryExport`) and
  * Tier 2 pre-initialized snapshot execution (`runWarmWasiSnapshot`).
  */
-export async function verifyWarmSnapshotParity(cas, {
+export async function verifyWarmSnapshotParity(cas, /** @type {VerifyWarmSnapshotParityOptions} */ {
   wasmBytes, snapshotRef, initExport = '_initialize', entryExport = '_start', memoryExport = 'memory',
   makeImports = () => ({}), maxFuel = 500_000,
 }) {

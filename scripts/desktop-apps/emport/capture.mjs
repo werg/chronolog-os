@@ -350,7 +350,7 @@ export function emscriptenCapture(config = {}) {
   }
   const held = code => host.held.includes(code)
   const modifier = prefix => held(prefix + 'Left') || held(prefix + 'Right')
-  function keyEvent(type, { key, code, keyCode: legacy, location, charCode = 0, repeat = false }) {
+  function keyEvent(type, /** @type {{ key?: any, code?: any, keyCode?: any, location?: any, charCode?: number, repeat?: boolean }} */ { key, code, keyCode: legacy, location, charCode = 0, repeat = false }) {
     dispatch(type, 160, (p, v) => {
       v.setFloat64(p, host.frame * frameMs, true)
       v.setUint32(p + 8, location, true)

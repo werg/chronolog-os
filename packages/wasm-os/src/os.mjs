@@ -278,7 +278,7 @@ export async function imageToolBuildSources({ dir = PREINSTALLED_DIR, includeCod
  * each of TOOL_BUILD_MIN_BYTES or more pinning its prebuilt builds for the profile's lowerings
  * (`toolBuilds`, the image's tool-builds index): pins only, nothing is built or stored here.
  */
-async function defaultCodingPackages(cas, { exceptions, toolBuilds = null } = {}) {
+async function defaultCodingPackages(cas, /** @type {{ exceptions?: any, toolBuilds?: any }} */ { exceptions, toolBuilds = null } = {}) {
   const out = {}
   const blobs = new Map()
   const libs = new Map()
@@ -310,7 +310,7 @@ async function defaultCodingPackages(cas, { exceptions, toolBuilds = null } = {}
   return out
 }
 
-export function preinstalledPackages(cas, { exceptions, dir = PREINSTALLED_DIR, includeCodingTools = dir === PREINSTALLED_DIR } = {}) {
+export function preinstalledPackages(cas, /** @type {{ exceptions?: any, dir?: any, includeCodingTools?: any }} */ { exceptions, dir = PREINSTALLED_DIR, includeCodingTools = dir === PREINSTALLED_DIR } = {}) {
   return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'eh' : 'base'}:${includeCodingTools ? 'coding' : 'plain'}:${dir}`, async () => {
     const indexPath = resolve(dir, 'preinstalled.json')
     if (!existsSync(indexPath)) throw new Error('PREINSTALLED_IMAGE_MISSING: npm install @chronolog/wasm-os-nixpkgs, or createOs({ image })')
@@ -379,7 +379,7 @@ export async function preinstalledPythonRelease(cas, { name = 'cpython', dir = P
 }
 
 /** The image's packages as one node (Chronolog's `putWasiImage`): what its descriptors name. */
-export function preinstalledImage(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
+export function preinstalledImage(cas, /** @type {{ exceptions?: any, dir?: any }} */ { exceptions, dir = PREINSTALLED_DIR } = {}) {
   return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'image-eh' : 'image'}:${dir}`,
     async () => putWasiImage(cas, await preinstalledPackages(cas, { exceptions, dir })))
 }
@@ -389,7 +389,7 @@ export function preinstalledImage(cas, { exceptions, dir = PREINSTALLED_DIR } = 
  * stored in `cas`, as `{ command: descriptorRef }`. Each descriptor names the image
  * (`preinstalledImage`) that the OS's one-shot runs mount. Empty until they are built.
  */
-export function preinstalledJobs(cas, { exceptions, dir = PREINSTALLED_DIR } = {}) {
+export function preinstalledJobs(cas, /** @type {{ exceptions?: any, dir?: any }} */ { exceptions, dir = PREINSTALLED_DIR } = {}) {
   return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'jobs-eh' : 'jobs'}:${dir}`, async () => {
     const indexPath = resolve(dir, 'jobs.json')
     if (!existsSync(indexPath)) return {}
@@ -430,7 +430,7 @@ const osSources = () => ({ osTopicSource: readFileSync(OS_TOPIC_PATH, 'utf8'), a
  * to fetch them. The tool builds are pinned, not stored: a host stores them with
  * `storeOsImageBuilds`. `dir` is the image's directory (PREINSTALLED_DIR).
  */
-export function osImageRoot(cas, { exceptions, dir = PREINSTALLED_DIR, imageCache: useDiskCache = true, cacheDir } = {}) {
+export function osImageRoot(cas, /** @type {{ exceptions?: any, dir?: any, imageCache?: boolean, cacheDir?: any }} */ { exceptions, dir = PREINSTALLED_DIR, imageCache: useDiskCache = true, cacheDir } = {}) {
   const diskEnabled = useDiskCache !== false && (cacheDir !== undefined ? cacheDir !== null : defaultImageCacheDir() !== null)
   const suffix = exceptions === 'wasm-eh-v1' ? 'eh' : 'base'
   return cached(cas, `${exceptions === 'wasm-eh-v1' ? 'root-eh' : 'root'}:${dir}`, async () => {
@@ -476,7 +476,7 @@ async function pinnedBuildRoots(cas, image) {
  * holds already is not read again; a file that is not the build the index names is refused
  * (TOOL_BUILD_MISMATCH:<key>). Returns the roots stored.
  */
-export async function storeOsImageBuilds(cas, { exceptions, dir = PREINSTALLED_DIR, ...options } = {}) {
+export async function storeOsImageBuilds(cas, /** @type {{ exceptions?: any, dir?: any, [key: string]: any }} */ { exceptions, dir = PREINSTALLED_DIR, ...options } = {}) {
   return storeImageToolBuilds(cas, (await osImageRoot(cas, { exceptions, dir, ...options })).builds, { dir })
 }
 
@@ -498,13 +498,21 @@ export async function storeImageToolBuilds(cas, roots, { dir = PREINSTALLED_DIR 
 }
 
 /**
+ * @typedef {object} InstallOsHostOptions
+ * @property {any} [packages]
+ * @property {any} [shellWasmBytes]
+ * @property {any} [exceptions]
+ * @property {any} [maxFuel]
+ * @property {any} [maxMemoryBytes]
+ */
+/**
  * Install `chronolog-shell.wasm`, its `wasi-proc-v3` descriptor, and the `os/<name>` reducer
  * package into `cas`. By default the descriptor names the preinstalled image (`osImageRoot`: the
  * nixpkgs conversions, Python and Clang as `/pkg/<name>`) and the host carries its job builds and
  * root (`osImage`); pass `packages` to pin a package map of your own instead (`{}` for a bare
  * image), with no image jobs.
  */
-export async function installOsHost(cas, { packages, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes } = {}) {
+export async function installOsHost(cas, /** @type {InstallOsHostOptions} */ { packages, shellWasmBytes = null, exceptions, maxFuel, maxMemoryBytes } = {}) {
   const useCache = packages === undefined && shellWasmBytes === null && exceptions === undefined && maxFuel === undefined &&
     maxMemoryBytes === undefined
   if (useCache) {
@@ -525,6 +533,26 @@ export async function installOsHost(cas, { packages, shellWasmBytes = null, exce
 }
 
 /**
+ * @typedef {object} CreateOsOptions
+ * @property {any} [name]
+ * @property {string} [domain]
+ * @property {string} [drive]
+ * @property {any} [owners]
+ * @property {boolean} [claimedAccounts]
+ * @property {string} [anonymousNames]
+ * @property {any} [drivePolicy]
+ * @property {any} [packages]
+ * @property {any} [shellWasmBytes]
+ * @property {any} [image]
+ * @property {any} [exceptions]
+ * @property {any} [maxFuel]
+ * @property {any} [maxMemoryBytes]
+ * @property {any} [sudoTopic]
+ * @property {Record<string, any>} [jobs]
+ * @property {string} [procs]
+ * @property {any} [alsoBind]
+ */
+/**
  * Bind an instant, zero-boot Wasm OS topic `os/<name>` into `domain` alongside `drive` (`vfs`).
  * Its terminal programs are the image's job builds plus `jobs` (`{ command: descriptorRef |
  * { descriptor, argv?, maxFuel? } }`; null removes one). Bind the process tree `procs` with
@@ -540,7 +568,7 @@ export async function installOsHost(cas, { packages, shellWasmBytes = null, exce
  * the OS, given its binding's config: a process tree whose descriptors are `jobDescriptors(config)`.
  * The callback may return a promise for the parameters.
  */
-export async function createOs(app, {
+export async function createOs(app, /** @type {CreateOsOptions} */ {
   name,
   domain = 'os',
   drive = 'vfs',
@@ -614,6 +642,16 @@ function imageIndexes() {
 }
 
 /**
+ * @typedef {object} OsImageDigestOptions
+ * @property {any} [packages]
+ * @property {any} [shellWasmBytes]
+ * @property {any} [image]
+ * @property {any} [exceptions]
+ * @property {any} [maxFuel]
+ * @property {any} [maxMemoryBytes]
+ * @property {Record<string, any>} [jobs]
+ */
+/**
  * The `image` digest (`{ query: 'image' }` on `os/<name>`) of an OS that `createOs` or `upgradeOs`
  * binds with these options: the SHA-256 of what decides its packages, descriptors and reducer (the
  * image's indexes, the shell, the OS sources, the Chronolog version and the options). It reads the
@@ -621,7 +659,7 @@ function imageIndexes() {
  * device checks it on every open. Equal options on equal files give equal digests everywhere. With
  * `image` (an OS image root ref) the root stands for the image, the shell and the indexes.
  */
-export function osImageDigest({ packages, shellWasmBytes = null, image = null, exceptions, maxFuel, maxMemoryBytes, jobs = {} } = {}) {
+export function osImageDigest(/** @type {OsImageDigestOptions} */ { packages, shellWasmBytes = null, image = null, exceptions, maxFuel, maxMemoryBytes, jobs = {} } = {}) {
   return sha256(canonical({
     format: 'chronolog-os-image/v1',
     chronolog: chronologVersion(),
@@ -636,6 +674,17 @@ export function osImageDigest({ packages, shellWasmBytes = null, image = null, e
 }
 
 /**
+ * @typedef {object} UpgradeOsOptions
+ * @property {any} [name]
+ * @property {string} [domain]
+ * @property {any} [packages]
+ * @property {any} [shellWasmBytes]
+ * @property {any} [image]
+ * @property {any} [exceptions]
+ * @property {any} [maxMemoryBytes]
+ * @property {Record<string, any>} [jobs]
+ */
+/**
  * Bring a bound `os/<name>` to the image this build ships: the same options as `createOs` give the
  * OS reducer, descriptors, job builds and program limits, and the topic is bound again with them in
  * one authority fact. The topic keeps its state (accounts, installed packages, results) and its
@@ -648,7 +697,7 @@ export function osImageDigest({ packages, shellWasmBytes = null, image = null, e
  * uses the new job builds. Returns `{ upgraded: false }` when the binding already matches, and
  * submits nothing then.
  */
-export async function upgradeOs(app, {
+export async function upgradeOs(app, /** @type {UpgradeOsOptions} */ {
   name,
   domain = 'os',
   packages,
@@ -726,7 +775,7 @@ async function isProcTreeBinding(app, binding) {
  * tree retains its own binding across OS upgrades. Never rebind an occupied
  * address on a retry or grant new descriptors to an unrelated program.
  */
-export async function bindJobTree(app, { name, rootPid, domain = 'os' }) {
+export async function bindJobTree(app, /** @type {{ name?: any, rootPid?: any, domain?: string }} */ { name, rootPid, domain = 'os' }) {
   const { bindProcTree } = await import('./proc-tree.mjs')
   const topic = processTreeTopic(rootPid)
   const bindings = app.session.authority.latest().registers.bindings
@@ -770,10 +819,21 @@ export function prepareOsServiceBindings(app, { name = 'dev', accountsTopic = os
 }
 
 /**
+ * @typedef {object} InstallOsPackageOptions
+ * @property {any} [name]
+ * @property {any} [pkgName]
+ * @property {any} [operationId]
+ * @property {any} [wasmBytes]
+ * @property {any} [ref]
+ * @property {any} [description]
+ * @property {any} [schema]
+ * @property {string} [domain]
+ */
+/**
  * Hot-install a raw `.wasm` binary (or `chronolog-pkg/v1` ref) as `/pkg/<pkgName>` on `os/<name>`.
  * Zero reboots, zero topic rebinds, immediately available across all replicas.
  */
-export async function installOsPackage(app, {
+export async function installOsPackage(app, /** @type {InstallOsPackageOptions} */ {
   name,
   pkgName,
   operationId,
@@ -811,12 +871,12 @@ export async function installOsPackage(app, {
   return { name: pkgName, ref: pkgRef }
 }
 
-export async function osResult(app, { name, operationId }) {
+export async function osResult(app, /** @type {{ name?: any, operationId?: any }} */ { name, operationId }) {
   return app.query(osTopic(name), { query: 'result', operationId })
 }
 
 /** Query the unified `chronolog-tool/v1` contract descriptor for `os/<name>`. */
-export async function describeOs(app, { name }) {
+export async function describeOs(app, /** @type {{ name?: any }} */ { name }) {
   return app.query(osTopic(name), { query: 'describe' })
 }
 

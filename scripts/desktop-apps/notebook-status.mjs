@@ -148,7 +148,7 @@ export function nextCellAfterFreshRun(prevCells, nextCells, currentSelected) {
 // What deserves a look (not checked, overturned, refused, any warning tone) keeps its words on screen.
 const QUIET_TRUST = { 'ran-here': '✓', checked: '✓', proved: '✓', checking: '…', pending: '◌' }
 /** The mark a run's trust badge shows instead of its words, or null when the words stay visible. */
-export function trustMark({ state, tone = null } = {}) {
+export function trustMark(/** @type {{ state?: any, tone?: any }} */ { state, tone = null } = {}) {
   return Object.hasOwn(QUIET_TRUST, state) && tone !== 'warn' && tone !== 'danger' ? QUIET_TRUST[state] : null
 }
 

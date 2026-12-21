@@ -12,7 +12,7 @@
 //   frame(context) -> { width, height, rgba } | null  the presented picture
 // and a build-time profile with the same import names (provides), imports
 // its configuration never reaches (disable) and an inline-JavaScript rule (asm).
-export function sdl2Adapter({ canvas, width = 640, height = 480 } = {}) {
+export function sdl2Adapter(/** @type {{ canvas?: any, width?: number, height?: number }} */ { canvas, width = 640, height = 480 } = {}) {
   let shown = null
   if (!canvas) {
     // Headless canvas for workers, tests and replay experiments.

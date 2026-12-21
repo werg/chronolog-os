@@ -70,7 +70,7 @@ test('one signed environment fact, stale diffs, idempotence and multi-topic roll
   assert.equal((await applyEnv(counted, { lock, sourceCas })).changed, false)
   assert.equal(submits, 1)
   assert.equal((await run('cat work/first')).result.stdout, 'edited\n')
-  const stale = await app.submit({ domain: 'os', updates: before.updates.slice(0, 1) })
+  const stale = await app.submit({ updates: before.updates.slice(0, 1) })
   assert.notEqual((await stale.materialized()).outcome, 'accepted')
   const smaller = { ...lock, packages: { jq: lock.packages.jq } }
   assert.equal((await diffEnv(app, { lock: smaller })).changed, false)
@@ -105,7 +105,7 @@ test('environment operations preserve complete mount records and require a signe
   assert.deepEqual(mergeLocks(base, mine, base), { value: mine, conflicts: [] })
   const app = {
     query: async () => ({ envRevision: 7, packages: base.packages }),
-    submit: async ({ operationId }) => {
+    submit: async (/** @type {{ operationId?: any }} */ { operationId }) => {
       assert.equal(operationId, 'edit-policy')
       // A preview: accepted, but nothing was written
       return { accepted: true, outcomes: [{ outcome: 'accepted' }] }

@@ -160,7 +160,21 @@ export function exportNames(nmLines, replacementArchive) {
   return { names: [...names].sort(), dropped: [...dropped].sort() }
 }
 
-export function buildImage({ cpython, sdk, exts, out, work, name, entry = null, ldflags = [], optimize = false, dynamic = false, provenance = null }) {
+/**
+ * @typedef {object} BuildImageOptions
+ * @property {any} [cpython]
+ * @property {any} [sdk]
+ * @property {any} [exts]
+ * @property {any} [out]
+ * @property {any} [work]
+ * @property {any} [name]
+ * @property {any} [entry]
+ * @property {any[]} [ldflags]
+ * @property {boolean} [optimize]
+ * @property {boolean} [dynamic]
+ * @property {any} [provenance]
+ */
+export function buildImage(/** @type {BuildImageOptions} */ { cpython, sdk, exts, out, work, name, entry = null, ldflags = [], optimize = false, dynamic = false, provenance = null }) {
   mkdirSync(work, { recursive: true })
   if (dynamic && exts.length) throw new Error('IMAGE_DYNAMIC_EXTS: a dynamic interpreter loads extensions from wheels')
   const pyexts = exts.map(dir => ({ dir, ...JSON.parse(readFileSync(join(dir, 'pyext.json'), 'utf8')) }))

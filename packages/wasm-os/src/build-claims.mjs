@@ -70,7 +70,7 @@ function inputOf(read) {
  * `result.reads`) and
  * `output` (the one file it wrote, absolute). The caller turns it into a key with Chronolog's `buildKey`.
  */
-export async function ccBuildSpec({ argv, cwd, image, reads, output }) {
+export async function ccBuildSpec(/** @type {{ argv?: any, cwd?: any, image?: any, reads?: any, output?: any }} */ { argv, cwd, image, reads, output }) {
   const command = typeof argv?.[0] === 'string' ? argv[0].split('/').pop() : null
   if (!CC_COMMANDS.includes(command) || command === 'ld') return null
   if (typeof cwd !== 'string' || !cwd.startsWith('/') || typeof image !== 'string' || !image) return null

@@ -24,7 +24,7 @@ export function isArm64Profile(profile) {
  * Encode a BOOT_LINUX bundle `[fw_len][img_len][initrd_len][args_len][fw][img][initrd][args]`
  * (little-endian u32 lengths). AArch64 needs no firmware.
  */
-export function encodeBootBundle({ fwJump = new Uint8Array(0), kernelImage, initrd = new Uint8Array(0), bootargs }) {
+export function encodeBootBundle(/** @type {{ fwJump?: any, kernelImage?: any, initrd?: any, bootargs?: any }} */ { fwJump = new Uint8Array(0), kernelImage, initrd = new Uint8Array(0), bootargs }) {
   const argsBytes = new TextEncoder().encode(bootargs)
   const out = new Uint8Array(16 + fwJump.byteLength + kernelImage.byteLength + initrd.byteLength + argsBytes.byteLength)
   const dv = new DataView(out.buffer)

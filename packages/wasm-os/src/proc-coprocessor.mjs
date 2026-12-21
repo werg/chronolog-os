@@ -65,9 +65,29 @@ export function processLiveStatus(proc, { deviceKey = null } = {}) {
 }
 
 /**
+ * @typedef {object} CreateProcessCoprocessorOptions
+ * @property {any} [getProc]
+ * @property {any} [stepProc]
+ * @property {any} [pid]
+ * @property {any} [peerId]
+ * @property {string} [by]
+ * @property {any} [signals]
+ * @property {any} [signalTopic]
+ * @property {any} [signalFormat]
+ * @property {number} [maxQuanta]
+ * @property {number} [leaseMs]
+ * @property {string} [mode]
+ * @property {number} [relayHandOffMs]
+ * @property {any} [now]
+ * @property {any} [onStatus]
+ * @property {any} [onError]
+ * @property {any} [isStaleError]
+ * @property {any} [isAbortedError]
+ */
+/**
  * Deterministic cross-peer coprocessor for any shared `chronolog/proc-tree` process.
  */
-export function createProcessCoprocessor({
+export function createProcessCoprocessor(/** @type {CreateProcessCoprocessorOptions} */ {
   getProc,
   stepProc,
   pid,

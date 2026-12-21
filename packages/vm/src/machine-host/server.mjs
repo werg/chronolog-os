@@ -158,7 +158,7 @@ export class NinePServer {
    * `users`: the machine's users (`[{ principal, user, uid }]`), looked up through a `UserTable`.
    * `log`: the command's way to the log (a `LogPort`; by default one with no log).
    */
-  constructor({ drive, timeMs, state = null, users = [], log = null }) {
+  constructor(/** @type {{ drive?: any, timeMs?: any, state?: any, users?: any[], log?: any }} */ { drive, timeMs, state = null, users = [], log = null }) {
     this.drive = drive
     this.log = log ?? new LogPort({ digest: s => s })
     this.users = new UserTable(users)

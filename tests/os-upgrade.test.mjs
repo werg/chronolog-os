@@ -163,11 +163,11 @@ test('template reuse requires the original protected boot and launch profile', {
   const guestWarm = await launch('guest-warm')
   assert.equal(guestWarm.parentPid, guestCold.children[0])
   assert.equal(guestWarm.permissions.deliver, 'anyone')
-  const refused = await (await other.submit({ domain: 'os', updates: [{ topic: 'procs', command: 'deliver',
+  const refused = await (await other.submit({ updates: [{ topic: 'procs', command: 'deliver',
     input: { command: 'deliver', arguments: { pid: guestWarm.parentPid, kind: 'stdin', data: 'n=1\r', step: true } } }] })).materialized()
   assert.equal(refused.rejectionCode, 'proc:deliver_denied', 'guest must not be able to type into its template')
   await g.app.sync()
-  const made = await (await g.app.submit({domain:'os', updates: ['/shared', '/shared/.venv'].map(path => ({
+  const made = await (await g.app.submit({ updates: ['/shared', '/shared/.venv'].map(path => ({
     topic:'vfs', command:'mkdir', input:{command:'mkdir', arguments:{path}},
   }))})).materialized()
   assert.equal(made.outcome, 'accepted', made.rejectionCode)
@@ -216,7 +216,7 @@ test('a tree keeps seeding warm templates: an ended one leaves the list and the 
   }
   assert.equal((await start('warm-9')).parentPid, templates[9], 'the newest template is kept and used')
   // Nearest refused case: an ended template is never forked; its profile boots cold and seeds anew.
-  const killed = await (await g.app.submit({ domain: 'os', attest: true, updates: [{ topic: 'procs', command: 'signal',
+  const killed = await (await g.app.submit({ attest: true, updates: [{ topic: 'procs', command: 'signal',
     input: { command: 'signal', arguments: { pid: templates[9], signal: 'SIGKILL' } } }] })).materialized()
   assert.equal(killed.outcome, 'accepted', killed.rejectionCode)
   const again = await start('again-9')

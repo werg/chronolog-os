@@ -35,7 +35,7 @@ async function localRegistry() {
   return { app, mirror, close: () => app.close() }
 }
 
-export async function assemble(cas, { verified, python, version }) {
+export async function assemble(cas, /** @type {{ verified?: any, python?: any, version?: any }} */ { verified, python, version }) {
   if (!/^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?$/u.test(version)) throw new Error('CORE_VERSION_REQUIRED')
   const manifest = (await readFile(join(verified, 'SHA256SUMS'), 'utf8')).trim().split('\n')
   if (manifest.length !== expectedFiles.length) throw new Error('CORE_INCOMPLETE_SET')

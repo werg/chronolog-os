@@ -120,7 +120,7 @@ export function addAccount(state, principal, name, systemNames, codePrefix, { al
  * Anonymous guests are restricted to generated friendly `anon-<adj>-<noun>` names by default
  * unless the topic binding sets `anonymousNames: 'allow'` (e.g. a public free-for-all OS demo).
  */
-export function claimAccount(state, tx, ctx, requestedName, { systemNames, codePrefix, sha256 }) {
+export function claimAccount(state, tx, ctx, requestedName, /** @type {{ systemNames?: any, codePrefix?: any, sha256?: any }} */ { systemNames, codePrefix, sha256 }) {
   const principal = signerPrincipal(tx, sha256)
   const restricted = isAnonymousGuest(tx) && ctx.config?.anonymousNames !== 'allow'
   if (restricted) {
@@ -142,7 +142,7 @@ export function claimAccount(state, tx, ctx, requestedName, { systemNames, codeP
  * Anonymous guests ignore `suggestedName` and receive a deterministic `anon-<adj>-<noun>` name
  * unless the topic binding opts in with `anonymousNames: 'allow'`.
  */
-export function resolveAccountForRun(state, tx, ctx, suggestedName, { systemNames, codePrefix, sha256, shared = null }) {
+export function resolveAccountForRun(state, tx, ctx, suggestedName, /** @type {{ systemNames?: any, codePrefix?: any, sha256?: any, shared?: any }} */ { systemNames, codePrefix, sha256, shared = null }) {
   const principal = signerPrincipal(tx, sha256)
   let { accounts, nextUid } = shared ?? state
   if (accounts[principal] === undefined) {

@@ -17,7 +17,7 @@ header{border-bottom:1px solid #8884;margin-bottom:14px;padding-bottom:8px}heade
 .stderr,.error{background:#d4433322;border-radius:4px;padding:2px 6px}.out img{max-width:100%;background:#fff;border-radius:4px}
 .missing{color:#888;font-style:italic}table{border-collapse:collapse}td,th{border:1px solid #8884;padding:2px 8px}`
 
-function output(item, { sanitize }) {
+function output(item, /** @type {{ sanitize?: any }} */ { sanitize }) {
   if (item.output_type === 'stream') return `<div class="out"><pre class="${item.name === 'stderr' ? 'stderr' : 'stdout'}">${plain(lines(item.text))}</pre></div>`
   if (item.output_type === 'error') {
     const trace = Array.isArray(item.traceback) && item.traceback.length ? item.traceback.join('\n') : `${item.ename}: ${item.evalue}`
@@ -37,12 +37,20 @@ function output(item, { sanitize }) {
 }
 
 /**
+ * @typedef {object} NotebookPageHtmlOptions
+ * @property {string} [title]
+ * @property {any} [publishedAt]
+ * @property {any} [by]
+ * @property {any} [markdown]
+ * @property {any} [sanitize]
+ */
+/**
  * The page for `doc` ({ cells, kernel }). Stored plots must be read back into the outputs first
  * (notebook-outputs inlineOutputs). `markdown(text)` renders a text cell and `sanitize(html)`
  * cleans any HTML, both as the notebook itself does; `title`, `publishedAt` (ms) and `by` (a
  * display name) go in the header.
  */
-export function notebookPageHtml(doc, { title = 'Notebook', publishedAt, by = null, markdown, sanitize }) {
+export function notebookPageHtml(doc, /** @type {NotebookPageHtmlOptions} */ { title = 'Notebook', publishedAt, by = null, markdown, sanitize }) {
   const cells = (doc.cells ?? []).map(cell => {
     if (cell.cell_type === 'markdown') return `<section class="cell text">${sanitize(markdown(lines(cell.source)))}</section>`
     if (cell.cell_type !== 'code') return `<section class="cell"><pre class="source">${plain(lines(cell.source))}</pre></section>`

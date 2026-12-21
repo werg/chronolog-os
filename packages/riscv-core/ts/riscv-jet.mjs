@@ -48,7 +48,7 @@ export function createRiscvMachineJet(emulatorHash, { addonPath = RISCV_JET_NODE
       module: import.meta.url, export: 'registerRiscvMachineJet', workerSafe: true,
       args: [programHash, { version, ...(addonPath === RISCV_JET_NODE_PATH ? {} : { addonPath }) }],
     },
-    invoke({ pages }) {
+    invoke(/** @type {{ pages?: any }} */ { pages }) {
       const handle = addon.create(pages)
       let closed = false
       const toU8 = buf => new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)

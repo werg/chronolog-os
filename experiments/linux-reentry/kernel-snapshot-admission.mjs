@@ -45,11 +45,18 @@ export function nativeSnapshotLimits(execution, supplied = {}) {
 }
 
 /**
+ * @typedef {object} ParseBoundedNativeSnapshotOptions
+ * @property {any} [maxBytes]
+ * @property {any} [maxNodes]
+ * @property {any} [maxDepth]
+ * @property {number} [maxCounterBytes]
+ */
+/**
  * Preflight the JSON grammar before JSON.parse allocates objects or a BigInt
  * reviver runs. Bound nesting, nodes and object widths; reject duplicate decoded
  * keys (including escaped aliases). No recursive operation sees unbounded depth.
  */
-export function parseBoundedNativeSnapshot(text, {
+export function parseBoundedNativeSnapshot(text, /** @type {ParseBoundedNativeSnapshotOptions} */ {
   maxBytes, maxNodes, maxDepth, maxCounterBytes = 32,
 }) {
   requireValue(typeof text === 'string', 'encoding')
@@ -150,7 +157,7 @@ function base64(value, expectedBytes, maximumBytes, label) {
 // Rebuild image ownership from allocation order. A task can lose its own
 // image on exec or exit without releasing memory still held by a shared clone.
 // No guest bytes or task-supplied reference counts are used for this check.
-function verifyImageLifetimes({ main, tasks, host }) {
+function verifyImageLifetimes(/** @type {{ main?: any, tasks?: any, host?: any }} */ { main, tasks, host }) {
   const state = () => ({ user: null, pending: null, replacement: null, staging: null,
     halted: false, execCount: null, boundary: null })
   const owners = [state()]
@@ -341,6 +348,15 @@ function verifyControlHistory(saved, limits) {
 }
 
 /**
+ * @typedef {object} AdmitAutomaticMachineSnapshotOptions
+ * @property {any} [format]
+ * @property {any} [binding]
+ * @property {any} [programs]
+ * @property {any} [boot]
+ * @property {any} [execution]
+ * @property {Record<string, any>} [limits]
+ */
+/**
  * Validate everything before the caller allocates Wasm memory, constructs an
  * instance, normalizes passive segments or invokes a host import. `programs`,
  * boot, binding and limits must come from the host-qualified pinned descriptor,
@@ -349,7 +365,7 @@ function verifyControlHistory(saved, limits) {
  * refused, not silently dropped. Arbitrary Wasm tables/references/EH/segments are
  * outside this contract and require another qualified compiler/adapter profile.
  */
-export function admitAutomaticMachineSnapshot(text, {
+export function admitAutomaticMachineSnapshot(text, /** @type {AdmitAutomaticMachineSnapshotOptions} */ {
   format, binding, programs, boot, execution = null, limits: suppliedLimits = {},
 }) {
   const limits = nativeSnapshotLimits(execution, suppliedLimits)

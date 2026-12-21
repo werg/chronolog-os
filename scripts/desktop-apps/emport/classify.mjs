@@ -167,7 +167,7 @@ export function classifyAsm(body, adapters = []) {
 // Adapter profiles: { name, provides: [import names], keep: [[RegExp, reason]],
 // disable: [[RegExp, reason]], asm(body) }. keep marks an application's own
 // JavaScript library; disable marks imports the adapter configuration avoids.
-export function classifyModule({ wasm, glue = '', adapters = [] }) {
+export function classifyModule(/** @type {{ wasm?: any, glue?: string, adapters?: any[] }} */ { wasm, glue = '', adapters = [] }) {
   const parsed = parseWasm(wasm)
   const blockers = []
   const fields = exportNames(glue)

@@ -101,7 +101,7 @@ export function elfInfo(bytes) {
  * slashes to the same length, so string literals keep their size. Returns the new bytes, the
  * rewrites, and store paths that remain referenced.
  */
-export function rewriteStorePaths(bytes, { ownPaths, carried, prefix }) {
+export function rewriteStorePaths(bytes, /** @type {{ ownPaths?: any, carried?: any, prefix?: any }} */ { ownPaths, carried, prefix }) {
   const out = Buffer.from(bytes)
   const text = out.toString('latin1')
   const rewritten = new Set()
@@ -141,7 +141,7 @@ export function sortExecutables(binDir, target) {
   return { candidates, dropped }
 }
 
-function primaryName(names, { pname, attr }) {
+function primaryName(names, /** @type {{ pname?: any, attr?: any }} */ { pname, attr }) {
   const last = attr.split('.').at(-1)
   return [pname, attr, last].find(n => names.includes(n)) ?? [...names].sort()[0]
 }

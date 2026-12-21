@@ -38,7 +38,7 @@ test('canonical audit catches a one-bit fuel divergence and quarantines the engi
   const jetId = 'test-drift'
   jetRegistry.register({
     jetId, programHash: hash, version: '1', profileId: 'wasi-proc-v3',
-    async invoke({ runWithEngine }) {
+    async invoke(/** @type {{ runWithEngine?: any }} */ { runWithEngine }) {
       calls++
       const value = structuredClone(await runWithEngine())
       value.output.usage.wasmOps ^= 1

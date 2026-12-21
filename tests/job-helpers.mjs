@@ -42,7 +42,7 @@ export function pythonJobProgram() {
  * (`packages: {}`); `{}` binds the preinstalled image with its job builds, and `{ exceptions:
  * 'wasm-eh-v1' }` that image's exceptions profile.
  */
-export async function openJobOs(t, jobs, { os: osOptions = { packages: {} }, factFuel } = {}) {
+export async function openJobOs(t, jobs, /** @type {{ os?: Record<string, any>, factFuel?: any }} */ { os: osOptions = { packages: {} }, factFuel } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = createLogIdentity({ accountId: 'alice' })
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
@@ -98,7 +98,7 @@ export async function openJobOs(t, jobs, { os: osOptions = { packages: {} }, fac
     if (preview.states?.procs?.driveOutput?.commands?.length) {
       updates.push({ topic: 'vfs', command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'procs' } } })
     }
-    const done = await (await app.submit({ domain: 'os', operationId, attest: true, updates })).materialized()
+    const done = await (await app.submit({ operationId, attest: true, updates })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode)
     await app.sync()
     return proc(pid)
@@ -108,7 +108,7 @@ export async function openJobOs(t, jobs, { os: osOptions = { packages: {} }, fac
   const exec = (argv, pid, extra = {}) => execOnOs(app, { name: 'dev', argv, pid, tty: TTY, cwd: '/mnt', ...extra })
   const file = (path, session = app) => session.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })
   const writeFile = async (path, text) => {
-    const done = await (await app.submit({ domain: 'os', attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
+    const done = await (await app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
       input: { command: 'writeFile', arguments: { path, text } } }] })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode)
     await app.sync()

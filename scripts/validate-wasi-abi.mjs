@@ -47,7 +47,15 @@ function filesUnder(dir, prefix = '') {
   return files
 }
 
-export async function wasiPackageFiles(bytes, { name, version, recipe, allow = [], libFiles = {} }) {
+/**
+ * @typedef {object} WasiPackageFilesOptions
+ * @property {any} [name]
+ * @property {any} [version]
+ * @property {any} [recipe]
+ * @property {any[]} [allow]
+ * @property {Record<string, any>} [libFiles]
+ */
+export async function wasiPackageFiles(bytes, /** @type {WasiPackageFilesOptions} */ { name, version, recipe, allow = [], libFiles = {} }) {
   if (typeof name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/u.test(name) ||
       typeof version !== 'string' || !version || typeof recipe !== 'string' || !recipe) {
     throw new Error('Expected --name, --version and --recipe (pinned build identity)')

@@ -275,7 +275,19 @@ function applyEnvironment(state, input, tx, ctx) {
 }
 
 // Layer order: caller env (lowest, reserved keys stripped) < admin policy.env < system identity & package map (highest).
-function commandEnv(state, { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure }) {
+/**
+ * @typedef {object} CommandEnvOptions
+ * @property {any} [command]
+ * @property {any} [cwd]
+ * @property {any} [pkgRefs]
+ * @property {any} [account]
+ * @property {any} [principal]
+ * @property {any} [tx]
+ * @property {any} [sudo]
+ * @property {any} [self]
+ * @property {any} [pure]
+ */
+function commandEnv(state, /** @type {CommandEnvOptions} */ { command, cwd, pkgRefs, account, principal, tx, sudo, self, pure }) {
   const hasDynamicPkgs = Object.keys(pkgRefs).length > 0
   const env = pure
     ? {

@@ -45,7 +45,7 @@ export function extensionModule(rel) {
  * Lay out the unpacked wheel `root` into `out`. `.data/purelib` and `.data/platlib` merge into the
  * tree; scripts, headers and data outside the package, test directories and RECORD are dropped.
  */
-export function collect(root, out, { pname, version, attr }) {
+export function collect(root, out, /** @type {{ pname?: any, version?: any, attr?: any }} */ { pname, version, attr }) {
   const site = join(out, 'site')
   mkdirSync(site, { recursive: true })
   mkdirSync(join(out, 'ext'), { recursive: true })

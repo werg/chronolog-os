@@ -50,7 +50,7 @@ export async function mirrorPackages(cas, mirror, refs) {
   return queue.size
 }
 
-export async function publishCore(app, { releases, mirror, topic = 'packages', selected = Object.keys(presets) }) {
+export async function publishCore(app, /** @type {{ releases?: any, mirror?: any, topic?: string, selected?: any }} */ { releases, mirror, topic = 'packages', selected = Object.keys(presets) }) {
   const domain = app.session.domainOfTopic(topic)
   if (!app.session.domains.some(d => d.domain === domain && d.privacy?.content === 'public')) throw new Error('CORE_PUBLIC_LOG_REQUIRED')
   const plans = new Map()

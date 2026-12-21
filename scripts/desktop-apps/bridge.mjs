@@ -173,7 +173,7 @@ export function installDesktopBridge() {
         send({ type: 'seat', slot, join })
       })
     },
-    kernel(request, { signal, onProgress } = {}) {
+    kernel(request, /** @type {{ signal?: any, onProgress?: any }} */ { signal, onProgress } = {}) {
       const id = 'kernel-' + ++kernelSequence
       return new Promise((resolve, reject) => {
         kernelCalls.set(id, { resolve, reject, onProgress })
@@ -185,7 +185,7 @@ export function installDesktopBridge() {
       })
     },
   })
-  port.onmessage = async ({ data }) => {
+  port.onmessage = async (/** @type {{ data?: any }} */ { data }) => {
     const { id, type, bytes } = data
     if (type === 'appearance') return appearance(data.theme)
     if (type === 'seat-done') {

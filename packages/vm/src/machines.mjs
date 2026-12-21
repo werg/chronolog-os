@@ -156,6 +156,19 @@ export function vmTopicConfig(descriptor, { owners = null, claimedAccounts = fal
 }
 
 /**
+ * @typedef {object} CreateMachineOptions
+ * @property {any} [name]
+ * @property {any} [boot]
+ * @property {any} [ramSize]
+ * @property {string} [domain]
+ * @property {string} [drive]
+ * @property {any} [owners]
+ * @property {boolean} [claimedAccounts]
+ * @property {string} [anonymousNames]
+ * @property {any} [accountsFrom]
+ * @property {boolean} [reuseImage]
+ */
+/**
  * Bind the shared machine `name` and make its image: the topic lives in the drive's domain
  * (`domain`, `drive`), so a command and its drive writes are one atomic fact; then a `boot` command
  * (an administrator's) boots `boot` (`linuxBootBundle()` by default) in a derivation this device
@@ -167,7 +180,7 @@ export function vmTopicConfig(descriptor, { owners = null, claimedAccounts = fal
  * of booting again (`reuseImage: false` always boots). See `findBootImage` for what is trusted.
  * Returns `{ topic, state, bootedFrom: 'boot' | 'image' }`.
  */
-export async function createMachine(app, { name, boot = null, ramSize = 256 * 1024 * 1024, domain = 'os', drive = 'vfs', owners = null, claimedAccounts = false, anonymousNames = 'generated', accountsFrom = null, reuseImage = true }) {
+export async function createMachine(app, /** @type {CreateMachineOptions} */ { name, boot = null, ramSize = 256 * 1024 * 1024, domain = 'os', drive = 'vfs', owners = null, claimedAccounts = false, anonymousNames = 'generated', accountsFrom = null, reuseImage = true }) {
   const topic = machineTopic(name)
   const { descriptor, module, imports } = await installMachineHost(app.cas)
   const bound = await app.session.bindTopic({
@@ -188,7 +201,7 @@ export async function createMachine(app, { name, boot = null, ramSize = 256 * 10
  * command, an administrator's. Every replica folds it as the administrator's choice of image, as it
  * folds `promote`; the fact names the machine's pages, so a replica can fetch them.
  */
-export async function setMachineImage(app, { name, machine, domain = 'os', operationId }) {
+export async function setMachineImage(app, /** @type {{ name?: any, machine?: any, domain?: string, operationId?: any }} */ { name, machine, domain = 'os', operationId }) {
   const topic = machineTopic(name)
   const op = await submitOperation(app, {
     domain, operationId,
@@ -220,6 +233,14 @@ const BOOT_KEY_FIELDS = ['descriptor', 'emulator', 'bundle', 'ramSize', 'profile
 const bootImages = new Map()
 
 /**
+ * @typedef {object} BootImageKeyOptions
+ * @property {any} [descriptor]
+ * @property {any} [emulator]
+ * @property {any} [bundle]
+ * @property {any} [ramSize]
+ * @property {any} [profile]
+ */
+/**
  * The key of a booted image: what the `boot` derivation's machine depends on apart from the moment
  * it ran. That is the machine host (`descriptor`, which pins the emulator, the host package and the
  * limits), the emulator, the boot bundle, the RAM size and the profile. A boot looks up no user,
@@ -227,7 +248,7 @@ const bootImages = new Map()
  * moment does: the guest sets its clock from the boot's author time, and a reused image keeps the
  * clock of the boot that made it (every command starts at its image's boot time).
  */
-export function bootImageKey({ descriptor, emulator, bundle, ramSize, profile }) {
+export function bootImageKey(/** @type {BootImageKeyOptions} */ { descriptor, emulator, bundle, ramSize, profile }) {
   for (const ref of [descriptor, bundle]) if (typeof ref !== 'string' || !CAS_REF_RE.test(ref)) throw new Error('VM_BOOT_KEY_INVALID')
   if (typeof emulator !== 'string' || !/^[0-9a-f]{64}$/u.test(emulator) || !Number.isSafeInteger(ramSize) || ![1, 2, 3].includes(profile)) throw new Error('VM_BOOT_KEY_INVALID')
   return createHash('sha256').update(JSON.stringify(['chronolog-vm-boot-key/v1', descriptor, emulator, bundle, ramSize, profile])).digest('hex')
@@ -253,7 +274,7 @@ function imageIndexDir() {
  * fields and the machine, linking the machine's pages), indexed under `bootImageKey(key)` in this
  * process and in the private on-disk index. `bootMachine` calls it after this device folded its own boot.
  */
-export async function rememberBootImage(cas, key, { machine, operationId = null, timeMs = null }) {
+export async function rememberBootImage(cas, key, /** @type {{ machine?: any, operationId?: any, timeMs?: any }} */ { machine, operationId = null, timeMs = null }) {
   const id = bootImageKey(key)
   const record = { format: BOOT_IMAGE_FORMAT, ...Object.fromEntries(BOOT_KEY_FIELDS.map(f => [f, key[f]])), machine, operationId, timeMs }
   const hash = await cas.put(new TextEncoder().encode(JSON.stringify(record)), machineRoots(machine), 'public')
@@ -307,7 +328,7 @@ export async function findBootImage(cas, key) {
 }
 
 /** The boot key of booting `boot` (`linuxBootBundle()` by default) with `ramSize` in `app`'s store. */
-async function bootKeyFor(app, { boot, ramSize }) {
+async function bootKeyFor(app, /** @type {{ boot?: any, ramSize?: any }} */ { boot, ramSize }) {
   const { descriptor, emulator } = await installMachineHost(app.cas)
   let bundle, profile
   if (boot === null) {
@@ -330,6 +351,14 @@ async function bootKeyFor(app, { boot, ramSize }) {
 }
 
 /**
+ * @typedef {object} BootMachineOptions
+ * @property {any} [name]
+ * @property {any} [operationId]
+ * @property {any} [boot]
+ * @property {any} [ramSize]
+ * @property {any} [maxCycles]
+ */
+/**
  * Make (or remake) the shared machine `name`'s image by booting `boot` (`{ bytes, profile }`, as
  * `linuxBootBundle` gives it) in a derivation. Every session ends. An administrator's.
  *
@@ -339,11 +368,19 @@ async function bootKeyFor(app, { boot, ramSize }) {
  * fact would carry an author time a whole boot old and its signers would refuse it as late.
  * Once this device folded its boot, it remembers the image (`rememberBootImage`).
  */
-export async function bootMachine(app, { name, operationId, boot = null, ramSize = 256 * 1024 * 1024, maxCycles = null }) {
+export async function bootMachine(app, /** @type {BootMachineOptions} */ { name, operationId, boot = null, ramSize = 256 * 1024 * 1024, maxCycles = null }) {
   return bootPrepared(app, { name, operationId, ramSize, maxCycles, prepared: await bootKeyFor(app, { boot, ramSize }) })
 }
 
-async function bootPrepared(app, { name, operationId = `vm.boot.${globalThis.crypto.randomUUID()}`, ramSize, maxCycles, prepared: { key, bundle, profile } }) {
+/**
+ * @typedef {object} BootPreparedOptions
+ * @property {any} [name]
+ * @property {string} [operationId]
+ * @property {any} [ramSize]
+ * @property {any} [maxCycles]
+ * @property {any} [prepared]
+ */
+async function bootPrepared(app, /** @type {BootPreparedOptions} */ { name, operationId = `vm.boot.${globalThis.crypto.randomUUID()}`, ramSize, maxCycles, prepared: { key, bundle, profile } }) {
   const topic = machineTopic(name)
   const op = await submitOperation(app, {
     operationId,
@@ -368,7 +405,7 @@ async function bootPrepared(app, { name, operationId = `vm.boot.${globalThis.cry
  * else its key): the same user on every device of that account. Returns `{ user, uid }`, or throws
  * `VM_ACCOUNT_REFUSED:<code>` (`vm:name_taken`, `vm:already_has_account`, `vm:invalid_name`...).
  */
-export async function claimMachineAccount(app, { name, user, domain = 'os' }) {
+export async function claimMachineAccount(app, /** @type {{ name?: any, user?: any, domain?: string }} */ { name, user, domain = 'os' }) {
   const topic = machineTopic(name)
   const written = await app.session.authorCommand({ domain, topic, command: 'account', input: { name: user } })
   if (written.provisionalOutcome?.status !== 'accepted') throw new Error(`VM_ACCOUNT_REFUSED:${written.provisionalOutcome?.reason ?? 'refused'}`)
@@ -401,6 +438,27 @@ export function isMachineRunModifying(simState, beforeState = null, { session = 
 }
 
 /**
+ * @typedef {object} RunOnMachineOptions
+ * @property {any} [name]
+ * @property {any} [cmd]
+ * @property {any} [argv]
+ * @property {any} [stdin]
+ * @property {any} [cwd]
+ * @property {any} [env]
+ * @property {any} [timeoutMs]
+ * @property {any} [accountName]
+ * @property {any} [session]
+ * @property {any} [requires]
+ * @property {any} [maxCycles]
+ * @property {any[]} [writes]
+ * @property {string} [domain]
+ * @property {any} [operationId]
+ * @property {any} [authorTimeMs]
+ * @property {string} [attest]
+ * @property {boolean} [wait]
+ * @property {string} [ephemeral]
+ */
+/**
  * Run a command on the shared machine `name` as this device's member.
  *
  * Interactive & shared-VM options:
@@ -420,7 +478,7 @@ export function isMachineRunModifying(simState, beforeState = null, { session = 
  * - `ephemeral`: `'never'` (default for heavy RV64 VMs), `'auto'` (simulate first and skip log
  *   write when proven non-modifying), or `'always'`.
  */
-export async function runOnMachine(app, { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, writes = [], domain = 'os', operationId = null, authorTimeMs = null, attest = 'deferred', wait = true, ephemeral = 'never' }) {
+export async function runOnMachine(app, /** @type {RunOnMachineOptions} */ { name, cmd = null, argv = null, stdin = null, cwd = null, env = null, timeoutMs = null, accountName = null, session = null, requires = null, maxCycles = null, writes = [], domain = 'os', operationId = null, authorTimeMs = null, attest = 'deferred', wait = true, ephemeral = 'never' }) {
   const topic = machineTopic(name)
   const startedAtMs = authorTimeMs ?? app.session?.nextAuthorTime?.(domain) ?? Date.now()
   let submitAtMs = startedAtMs
@@ -482,6 +540,6 @@ export async function runOnMachine(app, { name, cmd = null, argv = null, stdin =
 }
 
 /** A recent command's settled result on the shared machine `name`, or null (refused, or no longer kept). */
-export async function machineResult(app, { name, operationId }) {
+export async function machineResult(app, /** @type {{ name?: any, operationId?: any }} */ { name, operationId }) {
   return app.query(machineTopic(name), { query: 'result', operationId })
 }

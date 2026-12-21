@@ -191,12 +191,12 @@ function recordingPresent({ pageRoot = true, refuse = null } = {}) {
   const sent = []
   const app = {
     query: async (topic, input) => (input?.query === 'tree' ? { entries: [] } : null),
-    simulate: async ({ updates }) => {
+    simulate: async (/** @type {{ updates?: any }} */ { updates }) => {
       const args = updates[0].input.arguments
       const rejected = pageRoot && args.pageRoot !== undefined && args.base64 !== undefined
       return { outcomes: [{ topic: 'vfs', command: 'writeFile', outcome: rejected ? 'rejected' : 'accepted', reason: rejected ? 'vfs:invalid_ref' : null, fuel: 0 }], states: {} }
     },
-    submit: async ({ operationId, updates }) => {
+    submit: async (/** @type {{ operationId?: any, updates?: any }} */ { operationId, updates }) => {
       const files = updates.filter(u => u.input.command === 'writeFile').map(u => u.input.arguments)
       sent.push({ operationId, forms: files.map(a => (a.pageRoot !== undefined ? 'pages' : 'bytes')), files })
       const byRef = files.some(a => a.pageRoot !== undefined)

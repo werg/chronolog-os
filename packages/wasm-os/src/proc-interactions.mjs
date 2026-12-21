@@ -15,7 +15,7 @@ export const procBasis = proc => ({
 
 // Only a draft anchored to the displayed process needs this condition.
 // Ordinary stream input stays appendable across other process activity.
-export const expectedProcess = ({ stateRoot, incarnation }) => ({ stateRoot, incarnation })
+export const expectedProcess = (/** @type {{ stateRoot?: any, incarnation?: any }} */ { stateRoot, incarnation }) => ({ stateRoot, incarnation })
 
 export const sameProcBasis = (left, right) => Object.keys(left).every(key => left[key] === right[key])
 const success = result => result?.outcome === 'accepted'
@@ -67,7 +67,7 @@ export function guardSave(commands, expected, reads) {
   return { topic: 'vfs', command: 'assertReads', input: { command: 'assertReads', arguments: { basedOnReads } } }
 }
 
-export function guardProcessInput(updates, { pid, proc, topic }) {
+export function guardProcessInput(updates, /** @type {{ pid?: any, proc?: any, topic?: any }} */ { pid, proc, topic }) {
   const first = updates.findIndex(u => u.command === 'deliver' || u.command === 'interact')
   return updates.map((u, i) => {
     const args = u.input.arguments
@@ -122,7 +122,23 @@ function assertPreview(result, count) {
 
 // All terminal front ends (browser or CLI) prepare the same signed input.
 // Presentation and persistence are client concerns. Only the reducer decides whether it lands.
-export async function prepareProcessSubmission({
+/**
+ * @typedef {object} PrepareProcessSubmissionOptions
+ * @property {any} [pid]
+ * @property {string} [topic]
+ * @property {any} [proc]
+ * @property {any} [updates]
+ * @property {any} [operationId]
+ * @property {any} [authorTimeMs]
+ * @property {any} [simulate]
+ * @property {boolean} [effectFree]
+ * @property {boolean} [selectProcess]
+ * @property {boolean} [guardInput]
+ * @property {boolean} [conditional]
+ * @property {any} [expectedReads]
+ * @property {any} [reads]
+ */
+export async function prepareProcessSubmission(/** @type {PrepareProcessSubmissionOptions} */ {
   pid, topic = 'procs', proc, updates, operationId, authorTimeMs,
   simulate, effectFree = false, selectProcess = false, guardInput = false,
   conditional = false, expectedReads, reads,
@@ -172,7 +188,25 @@ export async function prepareProcessSubmission({
   return { submission, preview: next, displayable }
 }
 
-export async function planProcOperation({
+/**
+ * @typedef {object} PlanProcOperationOptions
+ * @property {any} [id]
+ * @property {any} [scope]
+ * @property {any} [pid]
+ * @property {string} [topic]
+ * @property {any} [expected]
+ * @property {any} [updates]
+ * @property {any} [authorTimeMs]
+ * @property {any} [ordered]
+ * @property {any} [read]
+ * @property {any} [simulate]
+ * @property {any[]} [dependsOn]
+ * @property {boolean} [effectFree]
+ * @property {boolean} [includePreview]
+ * @property {boolean} [conditional]
+ * @property {any} [expectedReads]
+ */
+export async function planProcOperation(/** @type {PlanProcOperationOptions} */ {
   id, scope, pid, topic = 'procs', expected, updates, authorTimeMs,
   ordered, read, simulate, dependsOn = [], effectFree = false, includePreview = false,
   conditional = false, expectedReads,
@@ -328,10 +362,21 @@ export function terminalPreviewBarrier(proc) {
 }
 
 /**
+ * @typedef {object} TerminalJobUpdatesOptions
+ * @property {any} [topic]
+ * @property {string} [procTopic]
+ * @property {any} [pid]
+ * @property {any} [argv]
+ * @property {any} [cwd]
+ * @property {any} [tty]
+ * @property {any} [permissions]
+ * @property {any[]} [extraUpdates]
+ */
+/**
  * Build the OS updates (`os/<name> exec` + `<procTopic> applyFrom`) to spawn a foreground job.
  * Callers with a window manager or other co-committed topics may pass `extraUpdates`.
  */
-export function terminalJobUpdates({ topic, procTopic = 'procs', pid, argv, cwd, tty, permissions, extraUpdates = [] }) {
+export function terminalJobUpdates(/** @type {TerminalJobUpdatesOptions} */ { topic, procTopic = 'procs', pid, argv, cwd, tty, permissions, extraUpdates = [] }) {
   const input = { command: { argv, cwd }, pid, tty }
   if (permissions) input.permissions = permissions
   const updates = [

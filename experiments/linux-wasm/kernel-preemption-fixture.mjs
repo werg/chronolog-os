@@ -33,7 +33,7 @@ const published = JSON.parse(readFileSync(join(here, 'preemption-kernel-observed
 // The published observation appends a WAT inventory that is deliberately not
 // part of the builder's output record or a runtime qualification claim.
 const { generatedWatAudit, ...publishedBuild } = published
-const semanticBuild = ({ hostCompilerVersion, makeVersion, ...record }) => record
+const semanticBuild = (/** @type {{ hostCompilerVersion?: any, makeVersion?: any, [key: string]: any }} */ { hostCompilerVersion, makeVersion, ...record }) => record
 assert.equal(kernelBuild.format, 'chronolog-linux-wasm-preemption-kernel-build/v1')
 assert.deepEqual(semanticBuild(kernelBuild), semanticBuild(publishedBuild),
   'Reviewed kernel source/configuration/tool/output identity changed')

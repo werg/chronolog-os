@@ -193,9 +193,21 @@ async function putBlobOnce(cas, bytes) {
   return putBlobDag(cas, bytes, 'public')
 }
 
-const validLimits = ({ maxFuel, maxMemoryBytes } = {}) => Number.isSafeInteger(maxFuel) && maxFuel >= 1 &&
+const validLimits = (/** @type {{ maxFuel?: any, maxMemoryBytes?: any }} */ { maxFuel, maxMemoryBytes } = {}) => Number.isSafeInteger(maxFuel) && maxFuel >= 1 &&
   Number.isSafeInteger(maxMemoryBytes) && maxMemoryBytes >= 65536 && maxMemoryBytes <= 4 * 1024 ** 3 && maxMemoryBytes % 65536 === 0
 
+/**
+ * @typedef {object} InstallOsHostFromBytesOptions
+ * @property {any} [shellWasmBytes]
+ * @property {any} [shell]
+ * @property {any} [osTopicSource]
+ * @property {any} [accountsSource]
+ * @property {any} [packages]
+ * @property {any} [image]
+ * @property {any} [exceptions]
+ * @property {any} [maxFuel]
+ * @property {any} [maxMemoryBytes]
+ */
 /**
  * Store the OS's shell, descriptor and reducer in `cas`. The shell (its bytes: `shellRef`) is the
  * package `sh` with SHELL_LIMITS, the run's program and /pkg/sh. `maxFuel` and `maxMemoryBytes` are the
@@ -204,7 +216,7 @@ const validLimits = ({ maxFuel, maxMemoryBytes } = {}) => Number.isSafeInteger(m
  * instead of pinning each: the descriptor stays one node, and a run fetches only what it reads.
  * `shell` is the shell's stored package (an OS image root's), in place of `shellWasmBytes`.
  */
-export async function installOsHostFromBytes(cas, { shellWasmBytes = null, shell = null, osTopicSource, accountsSource = null,
+export async function installOsHostFromBytes(cas, /** @type {InstallOsHostFromBytesOptions} */ { shellWasmBytes = null, shell = null, osTopicSource, accountsSource = null,
   packages = null, image = null, exceptions, maxFuel = DEFAULT_MAX_FUEL, maxMemoryBytes = DEFAULT_MAX_MEMORY }) {
   if (!validLimits({ maxFuel, maxMemoryBytes })) throw new Error('OS_INVALID_LIMITS')
   if (exceptions !== undefined && exceptions !== WASI_PROC_V3_EXCEPTIONS_V1) {
@@ -269,8 +281,16 @@ function validOsImageRoot(value) {
 }
 const rootLinks = root => [...new Set([root.image, root.shell, root.descriptor, ...jobRefs(root.jobs)].map(r => CAS_REF.exec(r)[1]))].sort()
 
+/**
+ * @typedef {object} PutOsImageRootOptions
+ * @property {any} [image]
+ * @property {any} [shell]
+ * @property {any} [descriptor]
+ * @property {Record<string, any>} [jobs]
+ * @property {any} [exceptions]
+ */
 /** Store an OS image root (`OS_IMAGE_ROOT_FORMAT`); returns its ref. */
-export async function putOsImageRoot(cas, { image, shell, descriptor, jobs = {}, exceptions = null }) {
+export async function putOsImageRoot(cas, /** @type {PutOsImageRootOptions} */ { image, shell, descriptor, jobs = {}, exceptions = null }) {
   const root = validOsImageRoot({ format: OS_IMAGE_ROOT_FORMAT, image, shell, descriptor, jobs, exceptions: exceptions ?? null })
   return casRef(await cas.put(TEXT_ENCODER.encode(sortedJson(root)), rootLinks(root), 'public'))
 }
@@ -298,15 +318,31 @@ export function base64ToUtf8(b64) {
   return TEXT_DECODER.decode(base64ToBytes(b64))
 }
 
-export function osVfsPolicy(accountsTopic, { homePrefix = '/home', adminPaths = ['/system'], lockedPaths, maxFileBytes } = {}) {
+/**
+ * @typedef {object} OsVfsPolicyOptions
+ * @property {string} [homePrefix]
+ * @property {any[]} [adminPaths]
+ * @property {any} [lockedPaths]
+ * @property {any} [maxFileBytes]
+ */
+export function osVfsPolicy(accountsTopic, /** @type {OsVfsPolicyOptions} */ { homePrefix = '/home', adminPaths = ['/system'], lockedPaths, maxFileBytes } = {}) {
   return { accountsTopic, homePrefix, adminPaths,
     ...(lockedPaths !== undefined ? { lockedPaths } : {}),
     ...(maxFileBytes !== undefined ? { maxFileBytes } : {}),
   }
 }
 
+/**
+ * @typedef {object} BindOsVfsOptions
+ * @property {any} [accountsTopic]
+ * @property {string} [drive]
+ * @property {string} [domain]
+ * @property {any} [policy]
+ * @property {any} [imports]
+ * @property {boolean} [sync]
+ */
 /** Bind a drive with native path policy. Use only for a new drive, not to migrate a live binding. */
-export async function bindOsVfs(app, { accountsTopic, drive = 'vfs', domain = 'os', policy, imports, sync = true } = {}) {
+export async function bindOsVfs(app, /** @type {BindOsVfsOptions} */ { accountsTopic, drive = 'vfs', domain = 'os', policy, imports, sync = true } = {}) {
   imports ??= await seedStandardModules(app.cas)
   const bound = await app.session.bindTopic(osVfsBinding(app, { accountsTopic, drive, domain, policy, imports }))
   if (!bound.ok) throw new Error(`OS_VFS_BIND_REFUSED:${drive}:${bound.code ?? 'refused'}`)
@@ -314,8 +350,16 @@ export async function bindOsVfs(app, { accountsTopic, drive = 'vfs', domain = 'o
   return drive
 }
 
+/**
+ * @typedef {object} OsVfsBindingOptions
+ * @property {any} [accountsTopic]
+ * @property {any} [drive]
+ * @property {any} [domain]
+ * @property {any} [policy]
+ * @property {any} [imports]
+ */
 /** The `bindTopic` parameters of an OS drive (`bindOsVfs`), checked as it checks them. */
-function osVfsBinding(app, { accountsTopic, drive, domain, policy, imports }) {
+function osVfsBinding(app, /** @type {OsVfsBindingOptions} */ { accountsTopic, drive, domain, policy, imports }) {
   if (app.session.authority?.latest().registers.bindings.has(drive)) throw new Error(`OS_VFS_ALREADY_BOUND:${drive}`)
   if (app.session.domainOfTopic(drive) !== domain || app.session.domainOfTopic(accountsTopic) !== domain) {
     throw new Error('OS_VFS_DOMAIN_MISMATCH')
@@ -338,7 +382,7 @@ function osTopicModule(topic) {
  * (bindOsVfs), `db`/`db/<name>` to `chronolog/sql`, `source`/`source/<name>` to `chronolog/source`.
  * Returns false for a topic that is none of these.
  */
-export async function bindOsTopic(app, topic, { accountsTopic, domain = 'os', imports, sync = true } = {}) {
+export async function bindOsTopic(app, topic, /** @type {{ accountsTopic?: any, domain?: string, imports?: any, sync?: boolean }} */ { accountsTopic, domain = 'os', imports, sync = true } = {}) {
   const module = osTopicModule(topic)
   if (module === null) return false
   imports ??= await seedStandardModules(app.cas)
@@ -372,10 +416,23 @@ export async function bindOsServicesFromBytes(app, options = {}) {
 }
 
 /**
+ * @typedef {object} PrepareOsServiceBindingsFromBytesOptions
+ * @property {any} [accountsTopic]
+ * @property {string} [domain]
+ * @property {string} [mail]
+ * @property {string} [sudo]
+ * @property {number} [minQuorum]
+ * @property {string} [voters]
+ * @property {boolean} [pendingAccounts]
+ * @property {any} [servicesSource]
+ * @property {any} [accountsSource]
+ * @property {any} [stagedTopicSource]
+ */
+/**
  * Prepare binding parameters for the OS's `alsoBind` callback. Set `pendingAccounts` when the
  * same batch introduces the accounts topic in this domain.
  */
-export async function prepareOsServiceBindingsFromBytes(app, {
+export async function prepareOsServiceBindingsFromBytes(app, /** @type {PrepareOsServiceBindingsFromBytesOptions} */ {
   accountsTopic, domain = 'os', mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in', pendingAccounts = false,
   servicesSource, accountsSource, stagedTopicSource,
 } = {}) {
@@ -393,12 +450,23 @@ export async function prepareOsServiceBindingsFromBytes(app, {
 }
 
 /**
+ * @typedef {object} UpgradeOsServicesFromBytesOptions
+ * @property {any} [accountsTopic]
+ * @property {string} [mail]
+ * @property {string} [sudo]
+ * @property {number} [minQuorum]
+ * @property {string} [voters]
+ * @property {any} [servicesSource]
+ * @property {any} [accountsSource]
+ * @property {any} [stagedTopicSource]
+ */
+/**
  * Bring a log's bound mail ledger and sudo vote to these sources and rules, keeping their state, so
  * a log bound before a fix gets it. A topic is bound again (needs `bind`) only when its module,
  * imports or config differ; a topic that is not bound is left alone. Returns the topics bound
  * again, and submits nothing when none differ.
  */
-export async function upgradeOsServicesFromBytes(app, {
+export async function upgradeOsServicesFromBytes(app, /** @type {UpgradeOsServicesFromBytesOptions} */ {
   accountsTopic, mail = 'mail', sudo = 'sudo', minQuorum = 1, voters = 'signed-in', servicesSource, accountsSource, stagedTopicSource,
 } = {}) {
   checkSudoRules({ minQuorum, voters })
@@ -420,19 +488,19 @@ export async function upgradeOsServicesFromBytes(app, {
   return { upgraded }
 }
 
-function checkSudoRules({ minQuorum, voters }) {
+function checkSudoRules(/** @type {{ minQuorum?: any, voters?: any }} */ { minQuorum, voters }) {
   if (!Number.isSafeInteger(minQuorum) || minQuorum < 1 || minQuorum > 64) throw new Error('OS_SUDO_MIN_QUORUM_INVALID')
   if (!['members', 'signed-in', 'anyone'].includes(voters)) throw new Error('OS_SUDO_VOTERS_INVALID')
 }
 
-const osServiceConfig = (exportName, { accountsTopic, minQuorum, voters }) => exportName === 'sudo'
+const osServiceConfig = (exportName, /** @type {{ accountsTopic?: any, minQuorum?: any, voters?: any }} */ { accountsTopic, minQuorum, voters }) => exportName === 'sudo'
   ? { accountsTopic, ...(minQuorum !== 1 ? { minQuorum } : {}), ...(voters !== 'signed-in' ? { voters } : {}) }
   : { accountsTopic }
 
 const canonicalJson = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v)
 
-async function putOsServices(app, { servicesSource, accountsSource, stagedTopicSource }) {
+async function putOsServices(app, /** @type {{ servicesSource?: any, accountsSource?: any, stagedTopicSource?: any }} */ { servicesSource, accountsSource, stagedTopicSource }) {
   const imports = await seedStandardModules(app.cas)
   const { ref: module } = await putPackageDag(app.cas, {
     name: 'chronolog-os/services-topic', version: '1.0.0', runtime: 'esm-quickjs',
@@ -443,11 +511,24 @@ async function putOsServices(app, { servicesSource, accountsSource, stagedTopicS
 }
 
 /**
+ * @typedef {object} BindInstalledOsOptions
+ * @property {any} [topic]
+ * @property {any} [drive]
+ * @property {any} [domain]
+ * @property {any} [drivePolicy]
+ * @property {any} [descriptor]
+ * @property {any} [module]
+ * @property {any} [imports]
+ * @property {any} [shellRef]
+ * @property {any} [config]
+ * @property {any} [alsoBind]
+ */
+/**
  * Bind an installed OS topic, its drive when the drive is in its domain and not bound yet, and the
  * topics `alsoBind(config)` names (`bindTopic` parameters, given the OS binding's config: its job
  * descriptors for a process tree), in one authority fact.
  */
-export async function bindInstalledOs(app, { topic, drive, domain, drivePolicy, descriptor, module, imports, shellRef, config, alsoBind = null }) {
+export async function bindInstalledOs(app, /** @type {BindInstalledOsOptions} */ { topic, drive, domain, drivePolicy, descriptor, module, imports, shellRef, config, alsoBind = null }) {
   const binds = [{ code: 'OS_BIND_REFUSED', params: { domain, topic, module, imports, config, initialState: osTopicState({ drive }) } }]
   // A page can supply its own drive program and policy in the same fact.
   // Never synthesize a second binding or silently discard a requested policy.
@@ -469,8 +550,26 @@ export async function bindInstalledOs(app, { topic, drive, domain, drivePolicy, 
   return { topic, descriptor, shellRef, state: await app.query(topic, null) }
 }
 
+/**
+ * @typedef {object} CreateOsFromBytesOptions
+ * @property {any} [name]
+ * @property {any} [shellWasmBytes]
+ * @property {any} [osTopicSource]
+ * @property {any} [accountsSource]
+ * @property {string} [domain]
+ * @property {string} [drive]
+ * @property {any} [owners]
+ * @property {boolean} [claimedAccounts]
+ * @property {string} [anonymousNames]
+ * @property {any} [drivePolicy]
+ * @property {any} [packages]
+ * @property {any} [exceptions]
+ * @property {any} [maxFuel]
+ * @property {any} [maxMemoryBytes]
+ * @property {any} [sudoTopic]
+ */
 /** Browser-safe `createOs` using pre-fetched `chronolog-shell.wasm` bytes and `os-topic.mjs` source. */
-export async function createOsFromBytes(app, {
+export async function createOsFromBytes(app, /** @type {CreateOsFromBytesOptions} */ {
   name,
   shellWasmBytes,
   osTopicSource,
@@ -495,6 +594,27 @@ export async function createOsFromBytes(app, {
 }
 
 /**
+ * @typedef {object} CreateOsFromImageOptions
+ * @property {any} [name]
+ * @property {any} [image]
+ * @property {any} [osTopicSource]
+ * @property {any} [accountsSource]
+ * @property {string} [domain]
+ * @property {string} [drive]
+ * @property {any} [owners]
+ * @property {boolean} [claimedAccounts]
+ * @property {string} [anonymousNames]
+ * @property {any} [drivePolicy]
+ * @property {any} [exceptions]
+ * @property {any} [maxFuel]
+ * @property {any} [maxMemoryBytes]
+ * @property {any} [sudoTopic]
+ * @property {Record<string, any>} [jobs]
+ * @property {string} [procs]
+ * @property {any} [imageDigest]
+ * @property {any} [alsoBind]
+ */
+/**
  * Create `os/<name>` from an OS image root (`putOsImageRoot`) the device need not hold: it reads
  * the root node alone (from the log's host or a peer, by hash) and binds the root's descriptor and
  * job builds, naming the root in the binding (`config.osImage`). Nothing of the image is stored or
@@ -503,7 +623,7 @@ export async function createOsFromBytes(app, {
  * give the OS its own descriptor, one small node over the same image. `imageDigest` is the
  * binding's `image` (os.mjs `osImageDigest`).
  */
-export async function createOsFromImage(app, {
+export async function createOsFromImage(app, /** @type {CreateOsFromImageOptions} */ {
   name,
   image,
   osTopicSource,
@@ -535,10 +655,20 @@ export async function createOsFromImage(app, {
 export const fetchNodeAlone = app => hash => app.session.fetchContent([hash], undefined, { links: false })
 
 /**
+ * @typedef {object} InstallOsHostFromImageOptions
+ * @property {any} [image]
+ * @property {any} [fetchNode]
+ * @property {any} [osTopicSource]
+ * @property {any} [accountsSource]
+ * @property {any} [exceptions]
+ * @property {any} [maxFuel]
+ * @property {any} [maxMemoryBytes]
+ */
+/**
  * `installOsHostFromBytes` from an OS image root: the root's shell, image and exceptions profile,
  * and its job builds (`jobs`). With the root's limits the descriptor is the root's own.
  */
-export async function installOsHostFromImage(cas, { image, fetchNode = null, osTopicSource, accountsSource = null, exceptions,
+export async function installOsHostFromImage(cas, /** @type {InstallOsHostFromImageOptions} */ { image, fetchNode = null, osTopicSource, accountsSource = null, exceptions,
   maxFuel, maxMemoryBytes }) {
   const root = await readOsImageRoot(cas, image, { fetchNode })
   if (exceptions !== undefined && exceptions !== root.exceptions) throw new Error('OS_IMAGE_EXCEPTIONS_MISMATCH')
@@ -626,8 +756,16 @@ export async function osWriteCapability(app, topic, domain = 'os', writes = null
   return topics.filter(t => (policy !== null ? policy.has(t) : STANDARD_WRITES.test(t)) && mayWrite(t)).sort()
 }
 
+/**
+ * @typedef {object} ClaimOsAccountOptions
+ * @property {any} [name]
+ * @property {any} [accountName]
+ * @property {any} [operationId]
+ * @property {string} [domain]
+ * @property {string} [drive]
+ */
 /** Claim a named Unix account on `os/<name>` and ensure `/mnt/home/<name>` exists in `drive`. */
-export async function claimOsAccount(app, { name, accountName, operationId, domain = 'os', drive = 'vfs' } = {}) {
+export async function claimOsAccount(app, /** @type {ClaimOsAccountOptions} */ { name, accountName, operationId, domain = 'os', drive = 'vfs' } = {}) {
   const topic = osTopic(name)
   const op = await submitOperation(app, {
     domain, operationId,
@@ -697,7 +835,26 @@ async function withStreams(app, run) {
   return { ...run, result: { ...result, ...streams } }
 }
 
-async function runCommand(app, {
+/**
+ * @typedef {object} RunCommandOptions
+ * @property {any} [name]
+ * @property {any} [cmd]
+ * @property {any} [argv]
+ * @property {any} [stdin]
+ * @property {any} [cwd]
+ * @property {any} [env]
+ * @property {any} [accountName]
+ * @property {any} [writes]
+ * @property {any} [maxFuel]
+ * @property {boolean} [pure]
+ * @property {string} [domain]
+ * @property {any} [operationId]
+ * @property {any} [authorTimeMs]
+ * @property {string} [ephemeral]
+ * @property {string} [attest]
+ * @property {boolean} [wait]
+ */
+async function runCommand(app, /** @type {RunCommandOptions} */ {
   name,
   cmd = null,
   argv = null,
@@ -827,8 +984,16 @@ function trackPrefetch(handle, signal) {
   handle.onRelease?.(() => signal.removeEventListener('abort', cancel))
 }
 
+/**
+ * @typedef {object} PrefetchOsProcessOptions
+ * @property {any} [descriptorRef]
+ * @property {any} [checkpointRoot]
+ * @property {any} [ramRoot]
+ * @property {string} [priority]
+ * @property {any} [signal]
+ */
 /** Queue the unique process roots supported by this attachment. */
-export function prefetchOsProcess(app, { descriptorRef, checkpointRoot, ramRoot, priority = 'explicit', signal } = {}) {
+export function prefetchOsProcess(app, /** @type {PrefetchOsProcessOptions} */ { descriptorRef, checkpointRoot, ramRoot, priority = 'explicit', signal } = {}) {
   signal?.throwIfAborted()
   const descriptor = toCasRef(descriptorRef)
   const ckpt = toCasRef(checkpointRoot)
@@ -876,7 +1041,15 @@ export async function prefetchOsShell(app, { warmCompute = false, ...options } =
   return { ...content.value, workerWarmed: worker.value }
 }
 
-async function prefetchShellContent(app, {
+/**
+ * @typedef {object} PrefetchShellContentOptions
+ * @property {string} [osTopic]
+ * @property {string} [vfsTopic]
+ * @property {any[]} [driveDirs]
+ * @property {string} [priority]
+ * @property {any} [signal]
+ */
+async function prefetchShellContent(app, /** @type {PrefetchShellContentOptions} */ {
   osTopic = 'os/desktop',
   vfsTopic = 'vfs',
   driveDirs = ['/', '/shared'],
@@ -924,9 +1097,18 @@ async function prefetchShellContent(app, {
 }
 
 /**
+ * @typedef {object} InstallWasiToolPackageOptions
+ * @property {any} [name]
+ * @property {any} [bytes]
+ * @property {string} [description]
+ * @property {string} [osTopic]
+ * @property {string} [domain]
+ * @property {string} [operationId]
+ */
+/**
  * Package and install a standalone `wasi-proc-v3` binary tool onto an OS topic (`installPackage`).
  */
-export async function installWasiToolPackage(app, {
+export async function installWasiToolPackage(app, /** @type {InstallWasiToolPackageOptions} */ {
   name,
   bytes,
   description = '',

@@ -308,13 +308,21 @@ export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL, pack
 }
 
 /**
+ * @typedef {object} ImageJobsOptions
+ * @property {any} [index]
+ * @property {any} [readFile]
+ * @property {any} [maxFuel]
+ * @property {Record<string, any>} [packages]
+ * @property {any} [image]
+ */
+/**
  * Store an index's job programs (`chronolog-os-jobs/v1`) and return the OS `jobs` map: `{ command:
  * descriptorRef }`, or `{ descriptor, argv, env, maxFuel }` for an entry that sets them (a launcher
  * such as `ipython`). An entry whose `requires` names a package missing from `packages` is left out.
  * `readFile(path)` returns the bytes of a file the index names. With `image` (the image of
  * `packages`), each descriptor names the image instead of pinning `packages`.
  */
-export async function imageJobs(cas, { index, readFile, maxFuel = JOB_MAX_FUEL, packages = {}, image = null }) {
+export async function imageJobs(cas, /** @type {ImageJobsOptions} */ { index, readFile, maxFuel = JOB_MAX_FUEL, packages = {}, image = null }) {
   if (index?.format !== JOBS_FORMAT || !index.programs || typeof index.programs !== 'object') throw new Error('JOBS_INDEX_INVALID')
   const out = {}
   const stored = new Map()
@@ -340,6 +348,23 @@ export async function imageJobs(cas, { index, readFile, maxFuel = JOB_MAX_FUEL, 
 }
 
 /**
+ * @typedef {object} ExecOnOsOptions
+ * @property {any} [name]
+ * @property {any} [argv]
+ * @property {any} [pid]
+ * @property {any} [tty]
+ * @property {any} [cwd]
+ * @property {any} [env]
+ * @property {any} [permissions]
+ * @property {any} [writes]
+ * @property {boolean} [useTemplate]
+ * @property {any} [protectFile]
+ * @property {string} [procs]
+ * @property {string} [domain]
+ * @property {string} [operationId]
+ * @property {boolean} [attest]
+ */
+/**
  * `useTemplate: true` requests a clean fork for eligible interactive jobs. A
  * changed profile or drive still boots normally. See procs.describe.templatePrograms.
  * Start `argv` as a foreground job of `os/<name>` on a terminal of `tty` ({ cols, rows }). Returns
@@ -347,7 +372,7 @@ export async function imageJobs(cas, { index, readFile, maxFuel = JOB_MAX_FUEL, 
  * (`owner` by default; a shared terminal passes `writers`). `writes` are the topics it may write
  * (`["db"]` for `chronolog.execute`); a step that stages a write must apply that topic in its fact.
  */
-export async function execOnOs(app, {
+export async function execOnOs(app, /** @type {ExecOnOsOptions} */ {
   name, argv, pid, tty, cwd = null, env = null, permissions, writes = null, useTemplate = false, protectFile, procs = 'procs', domain = 'os',
   operationId = `os.exec.${globalThis.crypto.randomUUID()}`, attest = true,
 }) {

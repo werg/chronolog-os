@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const sorted = value => Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted(value[key])])) : value
-const semanticKernel = ({ hostCompilerVersion, makeVersion, ...record }) => {
+const semanticKernel = (/** @type {{ hostCompilerVersion?: any, makeVersion?: any, [key: string]: any }} */ { hostCompilerVersion, makeVersion, ...record }) => {
   assert.equal(typeof hostCompilerVersion, 'string'); assert.equal(typeof makeVersion, 'string')
   return record
 }

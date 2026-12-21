@@ -51,7 +51,7 @@ const OPTION_WITH_VALUE = ['-target', '--target', '-isystem', '-I', '-include', 
  * `lib<name>.a` in the `-L` directories that are not under `sdk`; the rest (libc, libm, libc++,
  * the emulation libraries) are left to the interpreter link.
  */
-export function linkPlan(args, { sdk, exists = existsSync, cwd = process.cwd() } = {}) {
+export function linkPlan(args, /** @type {{ sdk?: any, exists?: any, cwd?: any }} */ { sdk, exists = existsSync, cwd = process.cwd() } = {}) {
   const dirs = []
   const libs = []
   const inputs = []

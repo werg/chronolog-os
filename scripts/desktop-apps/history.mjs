@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Used by standalone puzzles. Desktop-connected puzzles register their
 // Wasm checkpoint adapter directly and leave history to the Desktop.
-export function mountHistory({ container, save, restore, identity, ready }) {
+/**
+ * @typedef {object} MountHistoryOptions
+ * @property {any} [container]
+ * @property {any} [save]
+ * @property {any} [restore]
+ * @property {any} [identity]
+ * @property {any} [ready]
+ */
+export function mountHistory(/** @type {MountHistoryOptions} */ { container, save, restore, identity, ready }) {
   const bar = document.createElement('div')
   bar.style.cssText = 'display:flex;align-items:center;gap:.65em;padding:.35em;max-width:38em;margin:auto'
   const output = document.createElement('output')

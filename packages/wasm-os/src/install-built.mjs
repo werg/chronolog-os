@@ -13,6 +13,15 @@ export const POSIX_WASI_EXT_IMPORTS = Object.freeze(
   ['dup2', 'pipe', 'posix_spawn', 'proc_ids', 'fd_stat', 'path_stat', 'sig_next', 'tty_get', 'tty_set', 'waitpid'])
 
 /**
+ * @typedef {object} InstallOsPackageFromVfsOptions
+ * @property {string} [name]
+ * @property {any} [pkgName]
+ * @property {any} [path]
+ * @property {any} [sha256]
+ * @property {string} [version]
+ * @property {any} [exceptions]
+ */
+/**
  * Install a digest-approved WASI command from a /mnt file in one fact.
  * Package DAGs are public. Refuse private drives before reading any bytes.
  * The file is read from one snapshot of this replica's fold after a sync, not
@@ -20,7 +29,7 @@ export const POSIX_WASI_EXT_IMPORTS = Object.freeze(
  * provisional read can at worst fail the digest check, never install other
  * bytes. The install is this device's own write and reports its own outcome.
  */
-export async function installOsPackageFromVfs(app, {
+export async function installOsPackageFromVfs(app, /** @type {InstallOsPackageFromVfsOptions} */ {
   name = 'dev', pkgName, path, sha256, version = '1.0.0', exceptions,
 } = {}) {
   const topic = osTopic(name)
@@ -70,7 +79,7 @@ export async function installOsPackageFromVfs(app, {
 }
 
 /** The file's bytes, from one read view; a change between chunks is refused. */
-async function readApproved(view, { topic, domain, file, session, app }) {
+async function readApproved(view, /** @type {{ topic?: any, domain?: any, file?: any, session?: any, app?: any }} */ { topic, domain, file, session, app }) {
   const query = (target, input) => view.query(target, input)
   const { drive } = await query(topic, { query: 'environment' })
   if (session.domainOfTopic(drive) !== domain) throw new Error('OS_BUILD_DOMAIN_MISMATCH')

@@ -135,7 +135,7 @@ function copyTree(from, to) {
 
 // A partial rebuild may replace only one target. Derive each recipe from
 // the output actually copied, and claim one overlay only for a uniform set.
-export function preinstalledIndex(dir, { bytes, packages, skipped }) {
+export function preinstalledIndex(dir, /** @type {{ bytes?: any, packages?: any, skipped?: any }} */ { bytes, packages, skipped }) {
   const overlays = new Set()
   let nixpkgsRev
   const indexed = packages.map(entry => {

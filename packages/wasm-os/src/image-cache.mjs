@@ -117,11 +117,19 @@ function hashFileIfExists(hash, label, path) {
 }
 
 /**
+ * @typedef {object} ComputeImageCacheKeyOptions
+ * @property {any} [dir]
+ * @property {any} [exceptions]
+ * @property {any} [shellWasmPath]
+ * @property {any} [osTopicPath]
+ * @property {any} [accountsPath]
+ */
+/**
  * Deterministic cache key covering every input to `osImageRoot(cas, { exceptions, dir })`:
  * the image manifests (`preinstalled.json`, `python.json`, `tool-builds.json`, `jobs.json`, `clang.json`), job file
  * stats, `chronolog-shell.wasm`, `os-topic.mjs`, `accounts.mjs`, and the exceptions profile.
  */
-export function computeImageCacheKey({ dir, exceptions, shellWasmPath, osTopicPath, accountsPath }) {
+export function computeImageCacheKey(/** @type {ComputeImageCacheKeyOptions} */ { dir, exceptions, shellWasmPath, osTopicPath, accountsPath }) {
   const hash = createHash('sha256')
   hash.update(IMAGE_CAS_PACK_FORMAT + '\0')
   hash.update(exceptions === 'wasm-eh-v1' ? 'wasm-eh-v1\0' : 'base\0')

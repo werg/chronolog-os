@@ -91,7 +91,7 @@ async function fetchSdk(destination) {
   return sdk
 }
 
-function compile(sdk, { verifyOnly }) {
+function compile(sdk, /** @type {{ verifyOnly?: any }} */ { verifyOnly }) {
   const clang = join(sdk, toolchain.compiler)
   if (!existsSync(clang)) throw new Error(`WASI SDK compiler missing: ${clang}`)
   const version = spawnSync(clang, ['--version'], { encoding: 'utf8' })

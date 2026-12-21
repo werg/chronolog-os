@@ -29,10 +29,10 @@ test('a live driver arms only the earliest deadline and skips HTTP waits', async
       notify = fn
       return () => { notify = undefined }
     },
-    async query(topic, { query, arguments: { pid } }) {
+    async query(topic, /** @type {{ query?: any, arguments?: any }} */ { query, arguments: { pid } }) {
       return query === 'list' ? { procs } : procs[pid]
     },
-    async submit({ updates: [{ input }] }) {
+    async submit(/** @type {{ updates?: any }} */ { updates: [{ input }] }) {
       steps.push(input.arguments)
       bot.nextDeadlineMs = null
       bot.inbox = []
@@ -112,7 +112,7 @@ test('a reopened watch cursor retains a missed change and a lost reply enqueues 
       if (input.query === 'watchCursor') return cursor
       return { procs: { indexer: proc } }
     },
-    async submit({ operationId, updates: [{ input }] }) {
+    async submit(/** @type {{ operationId?: any, updates?: any }} */ { operationId, updates: [{ input }] }) {
       assert.equal(input.command, 'watch')
       assert.match(operationId, /^watch\.[a-f0-9]{64}$/u)
       const a = input.arguments
@@ -154,7 +154,7 @@ test('a watch wakes on provisional state, without a final read', async () => {
       if (input.query === 'watchCursor') return null
       return { procs: { indexer: proc } }
     },
-    async submit({ updates: [{ input }] }) {
+    async submit(/** @type {{ updates?: any }} */ { updates: [{ input }] }) {
       wakes.push(input.arguments.digest)
       return { materialized: async () => ({ outcome: 'accepted' }) }
     },
@@ -174,8 +174,8 @@ test('a step whose pipe wakes run out of chained quanta leaves the rest yielded,
   const driver = createProcTreeDriver({
     async caughtUp() {},
     onChange() { return () => {} },
-    async query(topic, { query, arguments: { pid } }) { return query === 'list' ? { procs } : procs[pid] },
-    async submit({ updates: [{ input }] }) {
+    async query(topic, /** @type {{ query?: any, arguments?: any }} */ { query, arguments: { pid } }) { return query === 'list' ? { procs } : procs[pid] },
+    async submit(/** @type {{ updates?: any }} */ { updates: [{ input }] }) {
       const { pid } = input.arguments
       steps.push(pid)
       if (pid === 'writer') {

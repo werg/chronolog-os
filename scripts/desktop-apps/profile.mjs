@@ -26,7 +26,7 @@ export function profileBuild(doc) {
 
 // The portable ABI's inputs: a tap at a pixel and each declared button.
 // Taps try the centre and edges first, then seeded pixels.
-export function portableVocabulary({ width, height, buttons }) {
+export function portableVocabulary(/** @type {{ width?: any, height?: any, buttons?: any }} */ { width, height, buttons }) {
   const classes = [{ name:'Tap', when:[-1, null, null], args:['x', 'y'] },
     ...buttons.map((name, i) => ({ name, when:[i + 1, 0, 0] }))]
   const edges = [[width >> 1, height >> 1], [0, 0], [width - 1, height - 1], [width >> 1, 0], [0, height >> 1]]

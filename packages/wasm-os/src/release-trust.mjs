@@ -22,7 +22,7 @@ export function attestationMessage(payload) {
 }
 
 /** A build attestation: `builder` rebuilt the recipe `drvRef` and produced package `outputRef`. */
-export function buildAttestationPayload({ outputRef, drvRef, runtime, narHash = null }) {
+export function buildAttestationPayload(/** @type {{ outputRef?: any, drvRef?: any, runtime?: any, narHash?: any }} */ { outputRef, drvRef, runtime, narHash = null }) {
   return { format: ATTESTATION_FORMAT, kind: 'build', outputRef, drvRef, runtime, ...(narHash ? { narHash } : {}) }
 }
 

@@ -44,6 +44,24 @@ export async function createPackageRegistry(app, {
 }
 
 /**
+ * @typedef {object} PublishRegistryPackageOptions
+ * @property {string} [topic]
+ * @property {string} [domain]
+ * @property {any} [name]
+ * @property {string} [version]
+ * @property {any} [wasmBytes]
+ * @property {any} [pkgRef]
+ * @property {any} [binName]
+ * @property {any} [libFiles]
+ * @property {any} [libRoot]
+ * @property {any} [env]
+ * @property {any} [drvRef]
+ * @property {string} [description]
+ * @property {any} [schema]
+ * @property {string} [runtime]
+ * @property {any} [onSettled]
+ */
+/**
  * Publish a `wasi-proc-v3` Wasm tool package (`chronolog-pkg/v1`, with optional `libFiles` / `libRoot`
  * and `env`) into a signed `chronolog/registry` channel log in ONE fact, without waiting for finality.
  *
@@ -56,7 +74,7 @@ export async function createPackageRegistry(app, {
  * publisher's claim came first (offer a rename), `{ status: 'refused', code }`, or
  * `{ status: 'unsettled', error }` when the log could not report it.
  */
-export async function publishRegistryPackage(app, {
+export async function publishRegistryPackage(app, /** @type {PublishRegistryPackageOptions} */ {
   topic = 'packages',
   domain = 'registry',
   name,
@@ -121,10 +139,18 @@ const releaseOf = entry => entry ? { ...entry, ref: entry.pkgRef, publisherKey: 
 const TAKEN_CODES = new Set(['version_already_exists', 'package_owner_mismatch'])
 
 /**
+ * @typedef {object} PendingPublicationOptions
+ * @property {any} [topic]
+ * @property {any} [name]
+ * @property {any} [version]
+ * @property {any} [pkgRef]
+ * @property {any} [onSettled]
+ */
+/**
  * This device's claim as folded here: refused now if this replica refuses it, else the pending
  * release with its settlement. Nothing here waits for finality.
  */
-async function pendingPublication(app, op, { topic, name, version, pkgRef, onSettled }) {
+async function pendingPublication(app, op, /** @type {PendingPublicationOptions} */ { topic, name, version, pkgRef, onSettled }) {
   const local = await observeOperation(op)
   if (local.outcome !== 'accepted') throw new Error(`REGISTRY_PUBLISH_REFUSED:${local.rejectionCode ?? 'refused'}`)
   const release = await observeOperation(op, 'readback', () => localRelease(app, { topic, name, version }))
@@ -137,7 +163,7 @@ async function pendingPublication(app, op, { topic, name, version, pkgRef, onSet
 }
 
 /** How the log settles a publish: the same on every replica, since the registry folds in log order. */
-async function settlePublication(app, op, { topic, name, version }) {
+async function settlePublication(app, op, /** @type {{ topic?: any, name?: any, version?: any }} */ { topic, name, version }) {
   let done
   try { done = await op.finalized() } catch (error) { return { status: 'unsettled', error } }
   const read = args => app.query(topic, { query: 'resolve', arguments: args }).catch(() => null)
@@ -149,23 +175,31 @@ async function settlePublication(app, op, { topic, name, version }) {
 }
 
 /** The stable operation id of this device's publish of one release (`app.operations.get`). */
-export function publishOperationId({ topic, name, version, pkgRef }) {
+export function publishOperationId(/** @type {{ topic?: any, name?: any, version?: any, pkgRef?: any }} */ { topic, name, version, pkgRef }) {
   return 'registry-publish:' + createHash('sha256').update(JSON.stringify([topic, name, version, pkgRef])).digest('hex').slice(0, 48)
 }
 
+/**
+ * @typedef {object} OwnPublicationOptions
+ * @property {any} [topic]
+ * @property {any} [name]
+ * @property {any} [version]
+ * @property {any} [pkgRef]
+ * @property {any} [onSettled]
+ */
 /**
  * A release this replica already holds may be this device's own earlier publish (an interrupted
  * run): its pending publication, as a new publish would return. A release published from elsewhere
  * has no local operation; that gives null.
  */
-export async function ownPublication(app, { topic, name, version, pkgRef, onSettled = null }) {
+export async function ownPublication(app, /** @type {OwnPublicationOptions} */ { topic, name, version, pkgRef, onSettled = null }) {
   const op = await app.operations?.get(publishOperationId({ topic, name, version, pkgRef }))
   if (!op) return null
   return pendingPublication(app, op, { topic, name, version, pkgRef, onSettled })
 }
 
 /** This replica's release of name@version after a sync: settled and provisional writes alike. */
-async function localRelease(app, { topic, name, version }) {
+async function localRelease(app, /** @type {{ topic?: any, name?: any, version?: any }} */ { topic, name, version }) {
   const entry = await app.query(topic, { query: 'resolve', arguments: { name, version } })
   if (releaseRevoked(entry)) {
     throw new Error('REGISTRY_PACKAGE_REVOKED:' + name + '@' + version)
@@ -174,7 +208,7 @@ async function localRelease(app, { topic, name, version }) {
 }
 
 /** Publish a checked-in starter only if its locally reconstructed graph matches the reviewed lock. */
-export async function publishLockedStarter(app, { lock, name, topic = 'packages', onSettled = null }) {
+export async function publishLockedStarter(app, /** @type {{ lock?: any, name?: any, topic?: string, onSettled?: any }} */ { lock, name, topic = 'packages', onSettled = null }) {
   const item = lock?.packages && Object.hasOwn(lock.packages, name) && lock.packages[name]
   if (typeof name !== 'string' || lock?.format !== 'chronolog-env-lock/v1' || lock.runtime !== 'wasm-os' ||
       typeof item?.source !== 'string' || !item.source.startsWith('starter:')) {
@@ -216,10 +250,22 @@ export async function searchRegistry(registryApp, { topic = 'packages', query = 
 }
 
 /**
+ * @typedef {object} InstallFromRegistryOptions
+ * @property {any} [registryApp]
+ * @property {string} [registryTopic]
+ * @property {any} [osName]
+ * @property {any} [pkgName]
+ * @property {any} [version]
+ * @property {any} [targetPkgName]
+ * @property {string} [domain]
+ * @property {any} [verifyPublisher]
+ * @property {any} [trust]
+ */
+/**
  * Install a signed Wasm tool package (`chronolog-pkg/v1`, including any lazy CAS `tool.libRoot`
  * tree!) from `registryApp` directly into `targetApp`'s `os/<osName>` in ONE fact.
  */
-export async function installFromRegistry(targetApp, {
+export async function installFromRegistry(targetApp, /** @type {InstallFromRegistryOptions} */ {
   registryApp,
   registryTopic = 'packages',
   osName,
@@ -270,11 +316,23 @@ export async function installFromRegistry(targetApp, {
 }
 
 /**
+ * @typedef {object} AttestBuildOptions
+ * @property {any} [operationId]
+ * @property {any} [identity]
+ * @property {any} [outputRef]
+ * @property {any} [drvRef]
+ * @property {any} [runtime]
+ * @property {any} [narHash]
+ * @property {string} [topic]
+ * @property {string} [domain]
+ * @property {any} [onSettled]
+ */
+/**
  * Record, in the registry log, that `identity` rebuilt recipe `drvRef` and produced package
  * `outputRef` (a signed `chronolog-attestation/v1` build statement the reducer verifies). Only
  * attest after an independent rebuild matched; verifyRelease counts these toward a quorum.
  */
-export async function attestBuild(registryApp, { operationId, identity, outputRef, drvRef, runtime, narHash = null, topic = 'packages', domain = 'registry', onSettled = null }) {
+export async function attestBuild(registryApp, /** @type {AttestBuildOptions} */ { operationId, identity, outputRef, drvRef, runtime, narHash = null, topic = 'packages', domain = 'registry', onSettled = null }) {
   const { signMLDSA65Sync } = await import('@chronolog/peer-session')
   const payload = buildAttestationPayload({ outputRef, drvRef, runtime, narHash })
   const signature = Buffer.from(signMLDSA65Sync(identity.signingSeed, attestationMessage(payload))).toString('hex')
@@ -295,11 +353,19 @@ export async function attestBuild(registryApp, { operationId, identity, outputRe
 }
 
 /**
+ * @typedef {object} RootInstallRequestOptions
+ * @property {any} [registryApp]
+ * @property {string} [registryTopic]
+ * @property {any} [pkgName]
+ * @property {any} [version]
+ * @property {any} [targetPkgName]
+ */
+/**
  * The argv a member asks the room to approve (`sudo ...`) to install a WASI release on `os/<name>`
  * by root consensus, after copying the package DAG into the target's CAS. Pages show this request;
  * a passed vote lets the requester run it once as root (see os-topic.mjs).
  */
-export async function rootInstallRequest(targetApp, { registryApp, registryTopic = 'packages', pkgName, version = null, targetPkgName = null }) {
+export async function rootInstallRequest(targetApp, /** @type {RootInstallRequestOptions} */ { registryApp, registryTopic = 'packages', pkgName, version = null, targetPkgName = null }) {
   await registryApp.caughtUp()
   const entry = await registryApp.query(registryTopic, { query: 'resolve', arguments: { name: pkgName, ...(version !== null ? { version } : {}) } })
   if (!entry) throw new Error(`REGISTRY_PACKAGE_NOT_FOUND:${pkgName}`)
@@ -340,7 +406,7 @@ export async function readTreePackage(cas, ref) {
  * `lib/...` 0644), one signed drive fact per 30 KB part. A machine sees it at `/mnt/pkg/<name>/`.
  * Drive files are ordinary member writes, not a change to the OS image.
  */
-export async function installMachineCommand(app, { name, ref, drive = 'vfs', domain = 'os' }) {
+export async function installMachineCommand(app, /** @type {{ name?: any, ref?: any, drive?: string, domain?: string }} */ { name, ref, drive = 'vfs', domain = 'os' }) {
   assertMount(name)
   const entries = await readTreePackage(app.cas, ref)
   const bin = `bin/${name}`
@@ -367,12 +433,13 @@ export async function installMachineCommand(app, { name, ref, drive = 'vfs', dom
   return { name, ref, path: `${root}/${bin}` }
 }
 
+/** @typedef {{ machine?: any; name?: any; args?: any[]; runOnMachine?: any; drive?: string; domain?: string; [key: string]: any }} RunMachineCommandOptions */
 /**
  * Run an installed machine command on the shared machine `machine` (`vm/<machine>`), which must be
  * a static rv64 ELF, read from `drive`. The machine runs it from its own drive. Extra options go to
  * runOnMachine.
  */
-export async function runMachineCommand(app, { machine, name, args = [], runOnMachine, drive = 'vfs', domain = 'os', ...options }) {
+export async function runMachineCommand(app, /** @type {RunMachineCommandOptions} */ { machine, name, args = [], runOnMachine, drive = 'vfs', domain = 'os', ...options }) {
   assertMount(name)
   const path = `${MACHINE_PACKAGE_ROOT}/${name}/bin/${name}`
   const head = await readDriveRange(app, (topic, input) => app.query(topic, input), drive, { path, offset: 0, length: 258 })

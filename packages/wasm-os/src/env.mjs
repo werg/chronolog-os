@@ -185,7 +185,7 @@ export function extractZipEntries(zipBytes, { select = () => true, maxBytes = ZI
  * canonical `chronolog-tree/v1` + `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`, `tool.libRoot`),
  * mountable read-only at `/pkg/<name>/lib/` in ONE fact (zero `pip` runtime mutation!).
  */
-export async function importPyPiWheelToCas(cas, {
+export async function importPyPiWheelToCas(cas, /** @type {{ name?: any, version?: string, wheelBytes?: any, expectedSha256?: any }} */ {
   name,
   version = '0.0.0',
   wheelBytes,
@@ -216,10 +216,18 @@ function ociSource(registry, repository, ociMirrors, fetchFn) {
 }
 
 /**
+ * @typedef {object} ImportOciWasmToCasOptions
+ * @property {any} [imageRef]
+ * @property {any} [name]
+ * @property {any} [version]
+ * @property {any} [ociMirrors]
+ * @property {any} [fetchFn]
+ */
+/**
  * Ingest an OCI 1.1 WebAssembly artifact (`oci://ghcr.io/org/tool:tag`) into CAS as a
  * `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`), verifying the layer's exact SHA-256 digest.
  */
-export async function importOciWasmToCas(cas, {
+export async function importOciWasmToCas(cas, /** @type {ImportOciWasmToCasOptions} */ {
   imageRef,
   name = null,
   version = null,
@@ -286,7 +294,7 @@ export async function importOciWasmToCas(cas, {
  * Package pure-JS/TS library files (e.g. from npm/JSR or `@tendriller/runtime-bundle`) into CAS as
  * a read-only `chronolog-pkg/v1` mounted at `/pkg/<name>/lib/`.
  */
-export async function importLibraryTreeToCas(cas, {
+export async function importLibraryTreeToCas(cas, /** @type {{ name?: any, version?: string, files?: any, description?: any }} */ {
   name,
   version = '1.0.0',
   files,
@@ -327,6 +335,16 @@ export async function pythonLibraryDirs(cas, packages) {
 }
 
 /**
+ * @typedef {object} LockEnvOptions
+ * @property {any} [cas]
+ * @property {Record<string, any>} [channels]
+ * @property {Record<string, any>} [verifyPublishers]
+ * @property {boolean} [precompile]
+ * @property {any} [ociMirrors]
+ * @property {any} [fetchFn]
+ * @property {any} [onProgress]
+ */
+/**
  * Resolve a declarative `chronolog.env.json` manifest into a deterministic `chronolog.lock.json`.
  * Supports specs:
  * - `starter:<name>` -> built-in `@chronolog/wasm-os` core package
@@ -338,7 +356,7 @@ export async function pythonLibraryDirs(cas, packages) {
  *   one too) for the image's Python to put on its path; `precompile` adds its bytecode (needs
  *   python3.13 on the host)
  */
-export async function lockEnv(manifest, {
+export async function lockEnv(manifest, /** @type {LockEnvOptions} */ {
   cas,
   channels = {},
   verifyPublishers = {},

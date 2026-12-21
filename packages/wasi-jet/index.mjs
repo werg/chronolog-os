@@ -61,7 +61,7 @@ export function registerJets(registry, {
       // A reducer pool worker registers the same jet (napi-rs: context-aware, one engine per process)
       worker: { module: import.meta.url, export: 'registerJets', args: [{ programHashes: [programHash] }], workerSafe: true },
       stats: () => ({ ...stats }),
-      async invoke({ runWithEngine }) {
+      async invoke(/** @type {{ runWithEngine?: any }} */ { runWithEngine }) {
         if (!runWithEngine) throw unsupported()
         return { value: await runWithEngine(instantiate) }
       },

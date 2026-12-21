@@ -246,7 +246,7 @@ test('createSandbox integrates with the default OS and sandbox.kernel supports m
   const procs = new Map()
   const sharedTransport = {
     async get(pid) { return procs.has(pid) ? { ...procs.get(pid) } : null },
-    async apply(updates, { check }) {
+    async apply(updates, /** @type {{ check?: any }} */ { check }) {
       for (const u of updates) {
         const args = u.input.arguments
         if (u.command === 'spawn') {
@@ -429,7 +429,7 @@ test('uncertain sandbox writes expose the same retry id at every stage', async (
     const fault = at => { if (fail && at === phase) throw Error('lost response') }
     const sb = await openSandbox({
       sync() {},
-      async submit({ operationId }) {
+      async submit(/** @type {{ operationId?: any }} */ { operationId }) {
         ids.push(operationId)
         fault('submit')
         return { async materialized() { fault('materialized'); return { outcome: 'accepted' } } }
