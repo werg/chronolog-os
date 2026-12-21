@@ -78,7 +78,8 @@ test('cold and reopened warm reactors agree on output, globals, growth and every
   compare()
   assert.deepEqual(log, [-1, 123463])
   // Reopen with an empty module cache as well as an empty CAS read cache.
-  const fresh = await import('./wizer-snapshot-fixture.mjs?reopened')
+  const reopened = './wizer-snapshot-fixture.mjs?reopened'
+  const fresh = await import(reopened)
   for (const run of [fresh.runWarmWasiSnapshot, runWarmWasiSnapshot]) {
     const output = []
     const result = await run(open(store), snapshot.snapshotRef, { imports: host(output) })

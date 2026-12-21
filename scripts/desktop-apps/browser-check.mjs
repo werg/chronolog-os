@@ -112,12 +112,13 @@ export async function checkPuzzleCollection(browser) {
       assert.ok(before.machine.equals(after.machine), new URL(link).pathname + ' machine state')
       assert.ok(before.pixels.equals(after.pixels), new URL(link).pathname + ' drawing state')
       assert.equal(before.meta.display.desc, after.meta.display.desc)
-      assert.equal(await retained.evaluate(() => testHooks.observe()),await fresh.evaluate(() => testHooks.observe()),link)
+      assert.equal(await retained.evaluate(() => globalThis.testHooks.observe()),await fresh.evaluate(() => globalThis.testHooks.observe()),link)
       const action = await retained.evaluate(async () => {
-        const previous = testHooks.observe()
-        testHooks.perform(['menu','new'])
+        const hooks = globalThis.testHooks
+        const previous = hooks.observe()
+        hooks.perform(['menu','new'])
         await Promise.resolve()
-        return {changed:previous !== testHooks.observe(), count:globalThis.changes, ...testHooks.describe()}
+        return {changed:previous !== hooks.observe(), count:globalThis.changes, ...hooks.describe()}
       })
       assert.equal(action.changed,true,link)
       assert.equal(action.count,1,link)
