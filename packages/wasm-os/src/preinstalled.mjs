@@ -310,7 +310,7 @@ function zipMembers(bytes) {
 }
 
 /** A member's bytes, or null when they do not fit its sizes. */
-async function zipMemberBytes(bytes, /** @type {{ method?: any, compressed?: any, size?: any, offset?: any }} */ { method, compressed, size, offset }, inflateRaw = null) {
+async function zipMemberBytes(bytes, /** @type {{ method?: any, compressed?: any, size?: any, offset?: any }} */ { method, compressed, size, offset }, /** @type {any} */ inflateRaw = null) {
   if (offset + 30 > bytes.length) return null
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (view.getUint32(offset, true) !== 0x04034b50) return null

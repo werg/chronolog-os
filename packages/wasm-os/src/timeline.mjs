@@ -413,6 +413,7 @@ export async function diffMachines(left, right, /** @type {{ drive?: string, pro
   }
   for (const [pid, q] of before) if (!after.has(pid)) procs.push({ pid, before: q.status ?? null, after: null, step: null })
   procs.sort((x, y) => (x.pid < y.pid ? -1 : x.pid > y.pid ? 1 : 0))
+  /** @type {{ opened: string[], closed: string[], changed: string[] }} */
   const windows = { opened: [], closed: [], changed: [] }
   if (wmTopic) {
     const was = windowsOf(lWm)

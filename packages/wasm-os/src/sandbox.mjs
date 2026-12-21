@@ -666,7 +666,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
         if (oldP && (!st || st.kind !== 'file')) {
           throw sandboxError('SANDBOX_FILE_NOT_FOUND', `File not found: ${oldP}`)
         }
-        const before = st ? TEXT_DECODER.decode(await readDriveFile(rootApp, queryFn, drive, oldP, { expect: st })) : ''
+        const before = st && oldP ? TEXT_DECODER.decode(await readDriveFile(rootApp, queryFn, drive, oldP, { expect: st })) : ''
         const after = applyHunksToText(before, entry.hunks, targetPath)
         const parent = parentDir(targetPath)
         if (parent !== '/' && !ensuredDirs.has(parent)) {
@@ -816,6 +816,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
         if (m && !m[1].startsWith('.')) makeTargets.push(m[1])
       }
     }
+    /** @type {{ hasRepo: boolean, branch: string | null }} */
     let gitInfo = { hasRepo: false, branch: null }
     const gitMetaText = await fsApi.read('/.git/chronolog.json')
     if (gitMetaText) {
@@ -943,6 +944,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
    * Automatically discards the fork if `fn` throws so no speculative branch leaks.
    */
   async function trySpeculative(fn, opts = {}) {
+    /** @type {any} the forked sandbox, which has `diff`, `publish` and `discard` */
     const child = await fork(opts)
     try {
       const result = await fn(child)
@@ -1014,6 +1016,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
    * `checks`, returning structured pass/fail status, failed test names, and file:line diagnostics.
    */
   async function verify(/** @type {{ cwd?: any, checks?: any }} */ { cwd: dir = cwd, checks = null } = {}) {
+    /** @type {any[] | null} */
     let plan = Array.isArray(checks) && checks.length > 0 ? checks : null
     if (!plan) {
       plan = []
@@ -1125,6 +1128,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
     }
     const runs = await Promise.all(candidates.map(async (cand, idx) => {
       const cname = cand.name ?? `candidate-${idx + 1}`
+      /** @type {any} */
       const child = await fork()
       try {
         let result
@@ -1744,6 +1748,7 @@ function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?
       topic: procsTopic,
       ...(maxTemplates !== undefined ? { maxTemplates } : {}),
     })
+    /** @param {string} program @param {Record<string, any>} [overrides] @param {Record<string, any> | null} [jobs] */
     async function specFor(program, overrides = {}, jobs = null) {
       jobs ??= overrides.descriptorRef ? {} : await jobDescriptors()
       const jobKey = program === 'python-kernel' ? (jobs.python3 ? 'python3' : jobs.python ? 'python' : 'cpython') : program

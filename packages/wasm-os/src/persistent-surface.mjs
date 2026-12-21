@@ -131,6 +131,7 @@ function textTokenEdits(before, after, fallback = false) {
   return edits
 }
 
+/** @returns {{ start: number, end: number, text: string }[]} */
 function textEdits(before, after) {
   if (before === after) return []
   const a = Array.from(before)
@@ -140,9 +141,9 @@ function textEdits(before, after) {
   const lines = text => text.match(/[^\n]*\n|[^\n]+$/gu) ?? []
   const baseLines = lines(before)
   const byLine = textTokenEdits(baseLines, lines(after))
-  if (!byLine) return textTokenEdits(a, b, true)
+  if (!byLine) return /** @type {{ start: number, end: number, text: string }[]} */ (textTokenEdits(a, b, true)) // the fallback always answers
   const offsets = [0]
-  for (const line of baseLines) offsets.push(offsets.at(-1) + Array.from(line).length)
+  for (const line of baseLines) offsets.push(offsets[offsets.length - 1] + Array.from(line).length)
   return byLine.map(edit => ({ ...edit, start: offsets[edit.start], end: offsets[edit.end] }))
 }
 
@@ -176,7 +177,10 @@ function mergeText(base, mine, theirs, conflicts) {
 const rowSchema = (/** @type {{ columns?: any, key?: any }} */ { columns, key }) => ({ columns, key })
 const rowKey = (kind, key) => kind === 'rows' ? JSON.parse(key) : key
 
-/** Report entry changes, an explicit schema transition, or text splices in Unicode code-point offsets. */
+/**
+ * Report entry changes, an explicit schema transition, or text splices in Unicode code-point offsets.
+ * @returns {{ changes: any[], schema: any }}
+ */
 export function diffSurface(before, after) {
   const [a, b] = compatible(before, after)
   if (a.kind === 'text') return { changes: textEdits(a.text, b.text), schema: null }

@@ -96,6 +96,9 @@ export function kernelBasis(proc, pid = proc?.pid) {
   }
 }
 
+/** The basis of a process the caller has read as a record and names by a string pid. */
+const basisOf = (proc, pid) => /** @type {NonNullable<ReturnType<typeof kernelBasis>>} */ (kernelBasis(proc, pid))
+
 export const sameKernelState = (a, b) => !!a && !!b && a.pid === b.pid &&
   a.step === b.step && a.checkpointRoot === b.checkpointRoot && (a.incarnation ?? null) === (b.incarnation ?? null)
 
@@ -134,6 +137,7 @@ export function kernelReady(proc) {
  * waiting for input at its initial `ready` frame, matching `descriptorRef`, and never having
  * executed or refused any user cell.
  */
+/** @param {any} proc @param {string | null} [descriptorRef] */
 export function isCleanKernelTemplate(proc, descriptorRef = null) {
   if (!record(proc) || !waitingForInput(proc)) return false
   if (typeof descriptorRef === 'string' && typeof proc.descriptorRef === 'string' && proc.descriptorRef !== descriptorRef) return false
@@ -491,6 +495,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
     profile: kernelTemplateProfile(env),
   })
 
+  /** @param {string} pid @param {any[]} updates @param {AbortSignal | null} [signal] */
   async function start(pid, updates, signal = null) {
     if (signal?.aborted) throw interrupted()
     let procs = await transport.apply(updates, { check: () => {}, signal })
@@ -509,7 +514,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
    * Ensure a clean pre-booted `ready` template kernel exists at `pid` so new notebooks can O(1)
    * CoW-fork from its checkpoint instead of booting CPython from `_start`.
    */
-  async function warmTemplate(pid = resolveTemplatePid() || KERNEL_TEMPLATE_PID, signal = null) {
+  async function warmTemplate(pid = resolveTemplatePid() || KERNEL_TEMPLATE_PID, /** @type {AbortSignal | null} */ signal = null) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     const existing = await transport.get(pid)
     if (isCleanKernelTpl(existing)) {
@@ -528,6 +533,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
 
   /**
    * Start a kernel (forked off the shared template when there is a clean one, else cold) and name it.
+   * @param {AbortSignal | null} [signal]
    * @returns {Promise<{ pid: string, window?: any, count: number, forkedFromTemplate?: boolean, templatePid?: string, reseed?: string, [key: string]: any }>}
    */
   async function spawn(signal = null) {
@@ -559,9 +565,10 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
     const proc = await start(pid, kernelUpdates.spawn({ topic, pid, descriptorRef, cellFuel, quantumFuel, env, ...(permissions && { permissions }) }), signal)
     const ready = kernelReady(proc)
     if (!ready) throw refusal('start', 'The kernel did not start. ' + String(proc?.stderr ?? '').trim().split('\n').at(-1))
-    return { ...kernelBasis(proc, pid), window, ...ready, count: 0 }
+    return { ...basisOf(proc, pid), window, ...ready, count: 0 }
   }
 
+  /** @param {any} from @param {boolean} [fromTemplate] @param {AbortSignal | null} [signal] */
   async function fork(from, fromTemplate = false, signal = null) {
     if (signal?.aborted) throw interrupted()
     const childPid = pidFor()
@@ -586,7 +593,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
     // A historical fork resumes at the same read, so it waits again at once.
     const resumed = waitingForInput(proc) ? proc : await start(childPid, kernelUpdates.step({ topic, pid: childPid }), signal)
     return {
-      ...kernelBasis(resumed, childPid), window,
+      ...basisOf(resumed, childPid), window,
       implementation: from.implementation, python: from.python, count: from.count ?? 0, forkedFrom: { pid: from.pid, step: from.step },
     }
   }
@@ -745,7 +752,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
         if (isCleanKernelTpl(tpl)) {
           if (signal?.aborted) throw interrupted()
           const ready = kernelReady(tpl)
-          const tplBasis = kernelBasis(tpl, activeTplPid)
+          const tplBasis = basisOf(tpl, activeTplPid)
           const childPid = pidFor()
           const reseed = deterministicForkSeed(childPid, tplBasis.checkpointRoot ?? '')
           const wireLine = encodeKernelRequest({ id: requestId, cell, source, stream: Boolean(stream), reseed })

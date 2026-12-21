@@ -423,7 +423,8 @@ export async function installMachineCommand(app, /** @type {{ name?: any, ref?: 
   }
   const root = `${MACHINE_PACKAGE_ROOT}/${name}`
   for (const path of paths.sort()) {
-    const bytes = await readBlobDag(app.cas, parseCasRef(entries[path]))
+    // A package's blobs are in the store: it was read from it above
+    const bytes = /** @type {Uint8Array} */ (await readBlobDag(app.cas, parseCasRef(entries[path])))
     if (path === bin) assertRv64Elf(bytes, path)
     const target = `${root}/${path}`
     for (let offset = 0; offset === 0 || offset < bytes.length; offset += DRIVE_PART_BYTES) {

@@ -115,7 +115,7 @@ export function shouldUseTemplate(program, /** @type {{ policy?: boolean | 'auto
   if (policy === 'never' || policy === false) return false
   if (policy === 'always' || policy === true) return true
   if (policy !== 'auto') throw templateError('invalid_policy', `Unknown template policy: ${String(policy)}`)
-  const base = String(program ?? '').split('/').at(-1)
+  const base = String(program ?? '').split('/').at(-1) ?? ''
   return programs instanceof Set ? programs.has(base) : Array.isArray(programs) && programs.includes(base)
 }
 
@@ -161,6 +161,7 @@ export function isCleanTemplateProcess(proc, /** @type {{ descriptorRef?: any, r
 
 /** Enforce write-protection on shared template permissions (normal writers can never deliver stdin). */
 export function normalizeTemplatePermissions(permissions = null) {
+  /** @type {Record<string, any>} */
   const base = { ...TEMPLATE_PERMISSIONS, ...(record(permissions) ? permissions : {}) }
   if (base.deliver === 'writers' || base.deliver === 'anyone' || base.deliver === 'members') {
     base.deliver = 'admins'
@@ -179,10 +180,11 @@ export function sameTemplatePermissions(left, right) {
 }
 
 /** The argv and env of the interactive CPython REPL template for an OS's `python3` job. */
+/** @param {Record<string, any> | null} [pyJob] */
 export function pythonReplProfile(pyJob = null) {
   return {
     argv: Array.isArray(pyJob?.argv) && pyJob.argv.length > 0 ? [...pyJob.argv] : [PYTHON_EXECUTABLE],
-    env: { ...pythonEnv(), ...(record(pyJob?.env) ? pyJob.env : {}) },
+    env: { ...pythonEnv(), ...(record(pyJob?.env) ? pyJob?.env : {}) },
   }
 }
 
@@ -362,6 +364,7 @@ export function collectJobContentHashes(jobSpec) {
   return [...hashes]
 }
 
+/** @param {any} proc @param {{ role?: string, key?: string } | null} [member] */
 function memberCanForkTemplate(proc, member = null) {
   if (!member) return true
   const forkRule = proc?.permissions?.fork ?? 'owner'

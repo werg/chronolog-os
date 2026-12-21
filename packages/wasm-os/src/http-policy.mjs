@@ -65,7 +65,7 @@ function projectFields(raw, paths) {
     if (value !== null && typeof value === 'object') throw new Error('HTTP_PROJECTION_INVALID')
     let dest = out
     for (const key of parts.slice(0, -1)) dest = dest[key] ??= Object.create(null)
-    dest[parts.at(-1)] = value
+    dest[/** @type {string} */ (parts.at(-1))] = value
   }
   return encoder.encode(canonicalJson(out))
 }

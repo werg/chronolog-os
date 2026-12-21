@@ -231,6 +231,7 @@ export async function installOsHostFromBytes(cas, /** @type {InstallOsHostFromBy
   if (typeof accountsSource !== 'string' && typeof osTopicSource === 'string' && osTopicSource.includes('./accounts.mjs')) {
     throw new Error('OS_ACCOUNTS_SOURCE_REQUIRED')
   }
+  /** @type {Record<string, string>} */
   const files = typeof accountsSource === 'string'
     ? { 'index.mjs': osTopicSource, 'accounts.mjs': accountsSource }
     : { 'index.mjs': osTopicSource }
@@ -285,7 +286,7 @@ function validOsImageRoot(value) {
   }
   return value
 }
-const rootLinks = root => [...new Set([root.image, root.shell, root.descriptor, ...jobRefs(root.jobs)].map(r => CAS_REF.exec(r)[1]))].sort()
+const rootLinks = root => [...new Set([root.image, root.shell, root.descriptor, ...jobRefs(root.jobs)].map(r => /** @type {RegExpExecArray} */ (CAS_REF.exec(r))[1]))].sort()
 
 /**
  * @typedef {object} PutOsImageRootOptions
@@ -699,9 +700,10 @@ const hasCommittedAccount = (app, topic) => COMMITTED_ACCOUNTS.get(app)?.has(top
  * substitution. Conservative: anything it does not know is not read-only. It never decides what a
  * run may write; `runOnOs` only runs a read-only command as a simulation first.
  */
+/** @param {string | null} [cmd] @param {readonly any[] | null} [argv] @param {typeof READ_ONLY_COMMANDS} [commands] */
 export function likelyReadOnlyShellCommand(cmd = null, argv = null, commands = READ_ONLY_COMMANDS) {
   const readOnly = tokens => {
-    const bin = String(tokens[0] ?? '').split('/').at(-1)
+    const bin = String(tokens[0] ?? '').split('/').at(-1) ?? ''
     if (commands.programs.includes(bin)) return true
     if (bin === 'find') return !tokens.some(t => commands.findWrites.includes(t))
     if (bin === 'sqlite3') return tokens.some(t => t === '-readonly' || t === '--readonly' || t === '--version')
@@ -750,6 +752,7 @@ const STANDARD_WRITES = new RegExp(READ_ONLY_COMMANDS.standardWrites, 'u')
  * would refuse the run's apply to it, `UNAUTHORIZED_WRITE`). A guest's standing depends on the
  * credential its write carries, so the fold alone decides it.
  */
+/** @param {any} app @param {string} topic @param {string} [domain] @param {readonly string[] | null} [writes] */
 export async function osWriteCapability(app, topic, domain = 'os', writes = null) {
   const authority = app.session?.authority
   const me = app.publicKeyHex ?? app.session?.identity?.publicKeyHex
@@ -792,6 +795,7 @@ export async function claimOsAccount(app, /** @type {ClaimOsAccountOptions} */ {
  * Return `true` iff a simulated `os/<name>` run actually mutated VFS, staged writes, or accounts,
  * or ran as root.
  */
+/** @param {any} simState @param {any} [beforeState] */
 export function isOsRunModifying(simState, beforeState = null) {
   if (!simState || typeof simState !== 'object') return false
   // What the run staged names its write (`opId`): an earlier command's stays in the state

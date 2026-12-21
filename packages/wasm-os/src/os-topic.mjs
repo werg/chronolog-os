@@ -395,7 +395,8 @@ function execCommand(state, input, tx, ctx) {
 
   const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
   if (!resolved.ok) return { ok: false, code: resolved.code }
-  const { principal, accounts, nextUid, account } = resolved
+  // ok: the fields are set
+  const { principal, accounts, nextUid, account } = /** @type {Required<typeof resolved>} */ (resolved)
   const cwd = command.cwd && command.cwd.startsWith('/') ? command.cwd : '/mnt'
   const pkgRefs = packageRefs(state)
   // The program's own environment (a launcher's PYTHONHOME, say), under the account's.
@@ -449,7 +450,8 @@ function runCommand(state, input, tx, ctx) {
 
   const resolved = resolveAccountForRun(state, tx, ctx, command.name, { systemNames: SYSTEM_NAMES, codePrefix: 'os', sha256 })
   if (!resolved.ok) return { ok: false, code: resolved.code }
-  const { principal, accounts, nextUid, account } = resolved
+  // ok: the fields are set
+  const { principal, accounts, nextUid, account } = /** @type {Required<typeof resolved>} */ (resolved)
 
   // Root by consensus: decided from the prior sudo state before anything runs.
   const sudo = sudoExecution(tx, ctx.config?.sudo)
