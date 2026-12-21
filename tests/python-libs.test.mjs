@@ -29,15 +29,6 @@ const pic = compile(`(module
   (elem (global.get $table) $answer)
   (func (export "PyInit_demo") (result i32) (global.get $base))
   (func (export "stack") (result i32) (global.get $sp)))`, [12, 4, 1, 0])
-const dependent = compile(`(module
-  (import "env" "answer" (func $answer (result i32)))
-  (func (export "call") (result i32) (call $answer)))`)
-function linker() {
-  const vfs = createPageVfs({ 'demo.so': pic, 'other.wasm': pic, 'consumer.so': dependent })
-  const memory = new WebAssembly.Memory({ initial: 1 })
-  const table = new WebAssembly.Table({ initial: 1, element: 'anyfunc' })
-  return { table, memory, ld: createDynamicLinker({ vfs, memory, table }) }
-}
 
 function wheel(path, bytes) {
   const files = [[path, bytes], ['demo-1.dist-info/WHEEL', Buffer.from('Root-Is-Purelib: false\n')]]
@@ -76,7 +67,7 @@ test('putPythonLibrary locks loadable Wasm PIC members and rejects native wheels
   const cas = new ContentAddressedStore({ store })
   const path = 'demo/demo.cpython-313-wasm32-wasi.so'
   const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-  const pin = { name: 'demo', version: '1', url: 'https://example.test/demo.whl' }
+  const pin = /** @type {(typeof pins)[number]} */ ({ name: 'demo', version: '1', url: 'https://example.test/demo.whl' }) // `install` sets its sha256
   const spec = 'python-lib:1'
   const install = async (archive, precompile = false) => {
     pin.sha256 = digest(archive)
@@ -94,7 +85,7 @@ test('putPythonLibrary locks loadable Wasm PIC members and rejects native wheels
     const tree = decodeTreeNode((await cold.get(parseCasRef(pkg.tool.libRoot))).bytes)
     assert.deepEqual(installed.wasmExtensions, [{ path, ref: tree.entries[path], sha256: digest(pic) }])
     const metadata = await readBlobDag(cold, parseCasRef(pkg.files['manifest.json']), 'public')
-    assert.deepEqual(JSON.parse(Buffer.from(metadata)).wasmExtensions, installed.wasmExtensions)
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(metadata)).wasmExtensions, installed.wasmExtensions)
     for (const [member, data] of [[path, elf(243)], [path, Buffer.from('feedfacf', 'hex')],
       [path, Buffer.from('MZ')], [path, pic.slice(0, 5)], ['demo.pyd', Buffer.from('MZ')], ['demo.dll', pic]]) {
       await assert.rejects(install(wheel(member, data)), /PYPI_NATIVE_EXTENSION/, 'invalid wheel binary must be refused')

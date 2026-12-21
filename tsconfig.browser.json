@@ -8,6 +8,6 @@
   "include": [
     "scripts/desktop-apps/*-view.mjs", "scripts/desktop-apps/emport/page.mjs",
     "scripts/desktop-apps/bridge.mjs", "scripts/desktop-apps/history.mjs", "scripts/desktop-apps/puzzle-theme.mjs",
-    "types/browser"
+    "types/browser", "types/es-next-bytes.d.ts"
   ]
 }
