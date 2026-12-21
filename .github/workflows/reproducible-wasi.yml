@@ -144,6 +144,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - name: Import a C extension in a CPython job on the dynamic interpreter, run the wheelhouse's numpy, pandas, scipy and matplotlib, and %pip install numpy onto the drive
@@ -170,6 +173,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
       - name: Build a C extension from its sdist with pip in the OS (the dynamic interpreter, its wheelhouse and the image's Clang)
