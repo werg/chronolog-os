@@ -284,7 +284,7 @@ test('a published page shows the cells and their outputs and runs nothing', () =
     cells: [
       { id: 'a', cell_type: 'markdown', source: '# Sales <script>x</script>' },
       { id: 'b', cell_type: 'code', source: 'print("<b>")', execution_count: 3,
-        run: { by: 'Ana', at: Date.UTC(2026, 11, 14, 9, 30) },
+        run: { by: 'Mallory', pid: 'nb-w-1', request: 'r1', at: Date.UTC(2026, 11, 14, 9, 30) },
         outputs: [
           { output_type: 'stream', name: 'stdout', text: '\x1b[31m<b>\x1b[0m\n' },
           { output_type: 'display_data', data: { 'image/png': 'aGk=', 'text/plain': '<Figure 1>' }, metadata: {} },
@@ -293,14 +293,15 @@ test('a published page shows the cells and their outputs and runs nothing', () =
         ] },
     ],
   }
-  const page = notebookPageHtml(doc, { title: 'Sales', publishedAt: Date.UTC(2026, 11, 14, 10, 0), by: 'Ana',
+  const page = notebookPageHtml(doc, { title: 'Sales', publishedAt: Date.UTC(2026, 11, 14, 10, 0), by: 'Ana', signers: { b: 'Ana' },
     markdown: text => '<p>' + text + '</p>', sanitize: html => html.replace(/<script>.*?<\/script>/gu, '').replace(/ on\w+="[^"]*"/gu, '') })
   assert.ok(page.includes(`content="${PUBLISHED_POLICY}"`))
   assert.match(PUBLISHED_POLICY, /^default-src 'none';/u)
   assert.doesNotMatch(page, /<script/u, 'nothing on the page runs')
   assert.ok(page.includes('A snapshot published 2026-12-14 10:00 UTC by Ana.'))
   assert.ok(page.includes('kernel process nb-w-1 at state 7'))
-  assert.ok(page.includes('[3] · ran by Ana at 2026-12-14 09:30 UTC'), 'the cell\'s run record names who ran it')
+  assert.ok(page.includes('[3] · ran by Ana at 2026-12-14 09:30 UTC'), 'the signer the Desktop read from the run\'s record names who ran it')
+  assert.doesNotMatch(page, /Mallory/u, 'a name the document claims is not shown')
   assert.ok(page.includes('print(&quot;&lt;b&gt;&quot;)'), 'sources are escaped')
   assert.ok(page.includes('<pre class="stdout">&lt;b&gt;\n</pre>'), 'terminal colors are dropped and text is escaped')
   assert.ok(page.includes('src="data:image/png;base64,aGk="'))

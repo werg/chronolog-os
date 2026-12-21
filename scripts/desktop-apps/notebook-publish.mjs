@@ -41,6 +41,7 @@ function output(item, /** @type {{ sanitize?: any }} */ { sanitize }) {
  * @property {string} [title]
  * @property {any} [publishedAt]
  * @property {any} [by]
+ * @property {Record<string, string>} [signers] who signed each cell's run, by cell id: the names the Desktop read from the runs' records
  * @property {any} [markdown]
  * @property {any} [sanitize]
  */
@@ -48,15 +49,17 @@ function output(item, /** @type {{ sanitize?: any }} */ { sanitize }) {
  * The page for `doc` ({ cells, kernel }). Stored plots must be read back into the outputs first
  * (notebook-outputs inlineOutputs). `markdown(text)` renders a text cell and `sanitize(html)`
  * cleans any HTML, both as the notebook itself does; `title`, `publishedAt` (ms) and `by` (a
- * display name) go in the header.
+ * display name) go in the header. A cell names who ran it only from `signers`, never from the
+ * document's own word.
  */
-export function notebookPageHtml(doc, /** @type {NotebookPageHtmlOptions} */ { title = 'Notebook', publishedAt, by = null, markdown, sanitize }) {
+export function notebookPageHtml(doc, /** @type {NotebookPageHtmlOptions} */ { title = 'Notebook', publishedAt, by = null, signers = {}, markdown, sanitize }) {
   const cells = (doc.cells ?? []).map(cell => {
     if (cell.cell_type === 'markdown') return `<section class="cell text">${sanitize(markdown(lines(cell.source)))}</section>`
     if (cell.cell_type !== 'code') return `<section class="cell"><pre class="source">${plain(lines(cell.source))}</pre></section>`
     const count = cell.execution_count ?? ' '
     const run = cell.run
-    const ran = run?.by ? ` · ran by ${escape(run.by)}${Number.isFinite(run.at) ? ' at ' + escape(new Date(run.at).toISOString().slice(0, 16).replace('T', ' ')) + ' UTC' : ''}` : ''
+    const signer = Object.hasOwn(signers, cell.id) && typeof signers[cell.id] === 'string' ? signers[cell.id] : null
+    const ran = signer ? ` · ran by ${escape(signer)}${Number.isFinite(run?.at) ? ' at ' + escape(new Date(run.at).toISOString().slice(0, 16).replace('T', ' ')) + ' UTC' : ''}` : ''
     return `<section class="cell code"><div class="prompt">[${escape(count)}]${ran}</div><pre class="source">${escape(lines(cell.source))}</pre>` +
       (cell.outputs ?? []).map(item => output(item, { sanitize })).join('') + '</section>'
   }).join('\n')
