@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { cellLabel, outputsLabel, peerActivityText } from '../scripts/desktop-apps/notebook-status.mjs'
+import { cellLabel, kernelLine, outputsLabel, peerActivityText, trustMark } from '../scripts/desktop-apps/notebook-status.mjs'
 
 test('a cell is named by its kind, number, run count and state', () => {
   const code = { cell_type: 'code', execution_count: 4, outputs: [] }
@@ -35,4 +35,51 @@ test('the cell view labels cells and outputs, and hides the visual [n]: prompt',
   assert.match(view, /view\.el\.setAttribute\('aria-label', cellLabel\(cell, number, \{ running: isRunning, queued: isQueued \}\)\)/)
   assert.match(view, /view\.outputs\.setAttribute\('aria-label', outputsLabel\(number, /)
   assert.match(view, /view\.prompt\.setAttribute\('aria-hidden', 'true'\)/)
+})
+
+test('the kernel line is a few words; process, state and fork source move to its details', () => {
+  const kernel = { implementation: 'ipython', python: '3.13.18', pid: 'nb-gui-8cbf', step: 6, forkedFrom: { pid: 'tpl-python-kernel-bda58', step: 2 } }
+  const idle = kernelLine(kernel, { viewers: ['Ada', '', null, 'Bob'] })
+  assert.deepEqual(idle, {
+    summary: 'Python 3.13 · idle',
+    details: 'IPython 3.13.18 · process nb-gui-8cbf · state 6 · forked from tpl-python-kernel-bda58 at state 2 · with Ada, Bob',
+    state: 'idle',
+  })
+  assert.doesNotMatch(idle.summary, /process|state|forked/)
+  assert.deepEqual(kernelLine(kernel, { running: true, cellNumber: 3, elapsed: ' (12s)' }),
+    { summary: 'Python 3.13 · running cell 3… (12s)', details: 'IPython 3.13.18 · process nb-gui-8cbf · state 6 · forked from tpl-python-kernel-bda58 at state 2', state: 'running' })
+  assert.deepEqual(kernelLine(null), { summary: 'No kernel yet · the first run starts one', details: '', state: 'none' })
+  assert.equal(kernelLine(null, { running: true, elapsed: ' (2s)' }).summary, 'Starting Python… (2s)')
+  // A peer's run replaces "idle"; an earlier point says the next run restores it
+  assert.equal(kernelLine({ python: '3.13.1', pid: 'p', step: 1 }, { activity: 'Ada is running cell 2…' }).summary, 'Python 3.13 · Ada is running cell 2…')
+  const earlier = kernelLine({ python: '3.13.1', pid: 'p', step: 1 }, { rewound: true })
+  assert.deepEqual([earlier.summary, earlier.state], ['Python 3.13 · an earlier point: the next run restores it', 'earlier'])
+  assert.equal(kernelLine({ pid: 'p', step: 1 }, { viewers: ['A', 'B', 'C', 'D', 'E'] }).details, 'Python · process p · state 1 · with A, B, C +2')
+})
+
+test('ordinary provenance is a quiet mark; not checked, overturned and warnings keep their words', () => {
+  assert.equal(trustMark({ state: 'ran-here', tone: 'ok' }), '✓')
+  assert.equal(trustMark({ state: 'checked', tone: 'ok' }), '✓')
+  assert.equal(trustMark({ state: 'proved', tone: 'violet' }), '✓')
+  assert.equal(trustMark({ state: 'checking' }), '…')
+  for (const state of ['signed', 'unknown', 'overturned', 'preview', 'refused']) assert.equal(trustMark({ state }), null, state)
+  // A normally quiet state with a warning tone is shown in words
+  assert.equal(trustMark({ state: 'checked', tone: 'warn' }), null)
+  assert.equal(trustMark({ state: 'ran-here', tone: 'danger' }), null)
+  // The quiet badge keeps its words for screen readers and as its tooltip
+  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
+  assert.match(view, /badge\.title = detail \? label \+ ' · ' \+ detail : label/)
+  assert.match(view, /words\.className = 'sr'\s+words\.textContent = label/)
+})
+
+test("each cell's own actions have names, and the touch layout keeps them on the selected cell", async () => {
+  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
+  for (const name of ['Move cell up', 'Move cell down', 'Delete cell', 'Copy link to this cell']) assert.match(view, new RegExp(`aria-label="${name}"`), name)
+  assert.match(view, /<select data-cell="type" aria-label="Cell type"/)
+  const { notebookPage } = await import('../scripts/desktop-apps/notebook.mjs')
+  const page = notebookPage({ script: '', notices: '' })
+  assert.ok(page.includes('.cell:hover>.cell-tools,.cell.selected>.cell-tools,.cell-tools:focus-within{opacity:1}'))
+  const coarse = page.slice(page.indexOf('@media (pointer:coarse)'))
+  assert.ok(coarse.indexOf('.cell.selected>.cell-tools{opacity:1;pointer-events:auto}') > 0, 'touch keeps the selected cell\'s actions visible')
+  assert.ok(coarse.indexOf('.cell-tools{opacity:0;pointer-events:none') > 0, 'touch hides the other cells\' actions')
 })
