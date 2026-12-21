@@ -159,7 +159,8 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   const opened = async (...args) => { const s = await open(...args); sessions.push(s); await s.caughtUp(); return s }
 
   // Peer A: an OS whose terminal job and notebook kernel are the stub kernel.
-  const a = await opened(alice)
+  const aliceStore = new MemoryBytesStore()
+  const a = await opened(alice, { store: aliceStore })
   await bindOsTopic(a, 'vfs', { accountsTopic: 'os/dev' })
   const kernelRef = await putJobProgram(a.cas, await buildJobProgram(stubKernelWasm()))
   await createOs(a, { name: 'dev', packages: {}, jobs: { kern: kernelRef } })
@@ -244,6 +245,8 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   assert.equal(counted.fetched.nodes.size, beforeOpen, 'a stale run fetches nothing')
 
   // B runs a cell: only now does it fetch the kernel program and the memory pages the run touches.
+  // Close A first so its process-wide warm continuation instances are cleared (B is a separate device).
+  await a.close()
   const acted = await countInstances(() => kernelOf(b).execute({ named, cell: 'next', source: 'next' }))
   assert.equal(acted.value.reply.executionCount, 5, 'B continues the kernel A left')
   assert.ok(guests(acted.made).length > 0, 'running a cell instantiates the kernel')
@@ -257,8 +260,8 @@ test('a replica with no window open folds notebook runs, a terminal command and 
 
   // Every replica ends in one state: the author, the visitor, a replica that executes everything,
   // and the visitor restored from its own store.
-  await a.sync()
-  const final = await a.query('procs', { query: 'get', arguments: { pid: named.pid } })
+  const a2 = await opened(alice, { store: aliceStore })
+  const final = await a2.query('procs', { query: 'get', arguments: { pid: named.pid } })
   assert.equal((await b.query('procs', { query: 'get', arguments: { pid: named.pid } })).stateRoot, final.stateRoot)
   const executing = await opened(createLogIdentity({ accountId: 'carol' }), { derive: { policy: { mode: 'execute' } } })
   const replayed = await executing.query('procs', { query: 'get', arguments: { pid: named.pid } })

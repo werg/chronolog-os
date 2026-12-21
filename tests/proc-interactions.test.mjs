@@ -182,6 +182,7 @@ test('ensureWarmNotebookKernel skips missing program, reuses clean ready templat
 
   const ref = 'cas:sha256-' + '1'.repeat(64)
   const cleanProc = {
+    ...kernelTemplate,
     status: 'waiting',
     waitReason: 'stdin',
     descriptorRef: ref,
@@ -378,7 +379,7 @@ test('ensureWarmProcessTemplate pre-warms any slow runtime job with write-protec
 test('only a refused template fork can trigger a cold notebook launch', async () => {
   const descriptorRef = 'cas:sha256-' + 'a'.repeat(64)
   const templatePid = 'tpl-python-kernel-aaaaaaaaaaaa'
-  const ready = { status: 'waiting', waitReason: 'stdin', descriptorRef, step: 1,
+  const ready = { ...kernelTemplate, status: 'waiting', waitReason: 'stdin', descriptorRef, step: 1,
     stdout: `\x1e${KERNEL_PROTOCOL} {"type":"ready"}\n` }
   for (const stage of ['preview', 'submit', 'resume', 'interrupted', 'readback']) {
     const commands = []

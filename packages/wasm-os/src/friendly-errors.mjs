@@ -93,6 +93,7 @@ export const ERROR_MESSAGES = Object.freeze({
   'os:admin_only': denied('Only an admin of this page can do that.'),
   'os:not_owner': denied('Only the person who started this can change it.', 'Ask them, or open your own copy.'),
   'os:write_denied': denied('You cannot change files here.', 'Open a private terminal to work on your own copy, or ask the owner or an admin of this page.'),
+  UNAUTHORIZED_WRITE: denied('You cannot change that part of the page.', 'Open a private terminal to work on your own copy, or ask the owner or an admin of this page.'),
   'os:undeclared_write': denied('This command tried to change something it did not ask for.', 'Run it in a private terminal.'),
   'os:refused': denied('The OS refused this command.'),
   'os:sudo_exec_unsupported': denied('A terminal program cannot run as root.', 'Run it without sudo.'),
@@ -142,6 +143,9 @@ export const ERROR_MESSAGES = Object.freeze({
   WASM_CONTINUATION_UNSUPPORTED: denied('This program uses something the OS cannot pause and resume, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   WASM_CONTINUATION_TRANSFORM_INVALID: internal('The OS could not prepare this program to run, so it was not started.'),
   WASM_CONTINUATION_POLLS_INVALID: internal('The OS asked for a way of pausing this program that does not exist, so it was not started.'),
+  TOOL_BUILDS_INDEX_INVALID: internal('The prebuilt tool index for this OS image is not valid.'),
+  TOOL_BUILD_FILE_MISSING: internal('A prebuilt tool file for this OS image is missing.'),
+  TOOL_BUILD_MISMATCH: internal('A prebuilt tool file did not match its expected checksum.'),
   WASM_MODULE_REJECTED: denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   'wasi:module_rejected': denied('This program uses something the OS cannot run safely, so it was not started.', 'Rebuild it for wasm32-wasi without that feature, or use another program.'),
   // Chronolog's compile budget: one function's locals times its blocks would take the engine too long to compile.

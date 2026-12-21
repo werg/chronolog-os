@@ -114,13 +114,16 @@ test('runOnOs by default runs a mutating command once, and a claims-only replica
   // The default path: a mutating command is a deferred intent queued at once (submit-first), and
   // this device's fold of it is its one run
   await app.sync()
-  // Hold every upload path: small declared content rides inline on submitEntries and skips
-  // putContent, so gating putContent alone no longer delays the claim's upload.
+  // Hold every claim-upload path (putContent and claim-bearing submitEntries), while letting the
+  // deferred command intent itself sequence first.
   const release = Promise.withResolvers()
   const uploads = ['putContent', 'submitEntries'].map(method => [method, host[method]])
   for (const [method, upload] of uploads) {
     host[method] = async (...args) => {
-      await release.promise
+      if (method === 'putContent' || args[1]?.content !== undefined ||
+          args[1]?.items?.some(i => i.publicFact?.parts?.some(p => p.kind === 'assertion'))) {
+        await release.promise
+      }
       return upload.apply(host, args)
     }
   }
@@ -431,6 +434,7 @@ test('only an administrator boots a shared tpl-* template, from its own start, a
   assert.equal((await spawn(app, 'tpl-seeded', { initialStdout: '>>> ' })).rejectionCode, 'proc:template_seeded',
     'a template must boot from its program, not from supplied output or state')
   assert.equal((await spawn(app, 'tpl-canvas')).outcome, 'accepted')
+  await member.sync()
   await app.sync()
   assert.equal((await get('tpl-canvas')).sharedTemplate, true, 'an administrator\'s template spawn is marked')
   assert.equal((await get('own-shell')).sharedTemplate, undefined)

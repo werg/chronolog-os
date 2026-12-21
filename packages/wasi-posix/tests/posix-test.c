@@ -343,7 +343,12 @@ int main(int argc, char **argv) {
     check(tmpnam(t1) && tmpnam(t2), "tmpnam");
 #pragma clang diagnostic pop
     printf("tmpnam: %s %s (L_tmpnam=%d)\n", t1, t2, L_tmpnam);
-    /* A full child table refuses the next spawn before it runs; every spawned child is reaped. */
+    return 0;
+  }
+  if (!strcmp(c, "children")) {
+    /* A full child table refuses the next spawn before it runs; every spawned child is reaped.
+     * Kept in its own invocation so earlier spawns do not share the host's per-run spawn budget. */
+    int status;
     char *exit0[] = {"child", "exit", "0", NULL};
     int spawned = 0, rc = 0;
     pid_t pid;

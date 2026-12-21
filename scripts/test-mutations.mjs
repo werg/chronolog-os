@@ -79,7 +79,7 @@ const sites = [
     ['if (profile && !templateProfileMatches(proc, profile)) return false', '', 'a template that is not the one booted for this launch must not be forked (argv)'],
   ]],
   ['tests/proc-interactions.test.mjs', 'template warm-up never approves a process it did not boot, and a refused seed launches cold', notebook, [
-    ["if (error?.reason !== 'proc:template_admin_required') throw error", 'throw error', 'a refused template seed must launch the kernel cold'],
+    ["          // Only an administrator boots a shared template: anyone else starts a kernel cold.\n          if (error?.reason !== 'proc:template_admin_required') throw error", '          throw error', 'a refused template seed must launch the kernel cold'],
   ]],
   ['tests/proc-interactions.test.mjs', 'prewarm reports only the process observed after permission reconciliation', 'packages/wasm-os/src/proc-templates.mjs', [
     ['return isClean(proc) && sameTemplatePermissions(proc.permissions, permissions)', 'return true', 'a stale template must not be reported as reused'],

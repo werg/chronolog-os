@@ -567,25 +567,37 @@ export function likelyReadOnlyShellCommand(cmd = null, argv = null, commands = R
     const bin = String(tokens[0] ?? '').split('/').at(-1)
     if (commands.programs.includes(bin)) return true
     if (bin === 'find') return !tokens.some(t => commands.findWrites.includes(t))
+    if (bin === 'sqlite3') return tokens.some(t => t === '-readonly' || t === '--readonly' || t === '--version')
     const sub = Object.hasOwn(commands.subcommands, bin) ? commands.subcommands[bin] : undefined
     return sub !== undefined && tokens.length > 1 && sub.includes(String(tokens[1]))
   }
-  if (Array.isArray(argv) && argv.length > 0) return readOnly(argv.map(String))
-  const text = String(cmd ?? '').trim()
-  if (!text || /`|\$\(|<\(|>\(/u.test(text)) return false
-  // Output redirection (`>`, `>>`, `2>`, `&>`, `>|`) anywhere but to /dev/null or another descriptor
-  if (/(?:^|[^<>])(?:[0-9&]?>[>|]?)\s*(?!\/dev\/null\b|&[0-9]\b)\S/u.test(text)) return false
-  for (const segment of text.split(/&&|\|\||[;|\n]/u)) {
-    const tokens = segment.trim().split(/\s+/u).filter(Boolean)
-    let i = 0
-    while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[i])) i++
-    if (i >= tokens.length) {
-      if (tokens.length > 0) return false
-      continue
+  const checkCmd = raw => {
+    const text = String(raw ?? '').trim()
+    if (!text || /`|\$\(|<\(|>\(/u.test(text)) return false
+    // Output redirection (`>`, `>>`, `2>`, `&>`, `>|`) anywhere but to /dev/null or another descriptor
+    if (/(?:^|[^<>])(?:[0-9&]?>[>|]?)\s*(?!\/dev\/null\b|&[0-9]\b)\S/u.test(text)) return false
+    for (const segment of text.split(/&&|\|\||[;|\n]/u)) {
+      const tokens = segment.trim().split(/\s+/u).filter(Boolean)
+      let i = 0
+      while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[i])) i++
+      if (i >= tokens.length) {
+        if (tokens.length > 0) return false
+        continue
+      }
+      if (!readOnly(tokens.slice(i))) return false
     }
-    if (!readOnly(tokens.slice(i))) return false
+    return true
   }
-  return true
+  if (Array.isArray(argv) && argv.length > 0) {
+    const tokens = argv.map(String)
+    const bin = tokens[0].split('/').at(-1)
+    if (bin === 'sh' && tokens[1] === '-c' && tokens.length >= 3) {
+      if (tokens.length >= 5 && tokens[2].includes('eval "$1"')) return checkCmd(tokens[4])
+      if (tokens.length === 3) return checkCmd(tokens[2])
+    }
+    return readOnly(tokens)
+  }
+  return checkCmd(cmd)
 }
 
 const STANDARD_WRITES = new RegExp(READ_ONLY_COMMANDS.standardWrites, 'u')
@@ -639,7 +651,7 @@ export function isOsRunModifying(simState, beforeState = null) {
   if (!simState || typeof simState !== 'object') return false
   // What the run staged names its write (`opId`): an earlier command's stays in the state
   const opId = simState.results?.at?.(-1)?.opId
-  const own = staged => staged?.opId === opId
+  const own = staged => Boolean(staged) && staged.opId === opId
   if (own(simState.driveOutput) && Array.isArray(simState.driveOutput.commands) && simState.driveOutput.commands.length > 0) return true
   if (own(simState.staged) && simState.staged.topics && typeof simState.staged.topics === 'object' && Object.keys(simState.staged.topics).length > 0) return true
   // A root run always commits: it consumes its sudo approval even when it changes nothing else.
