@@ -52,8 +52,29 @@ jobs:
             fi
           done
 
-  wasi:
+  # Fast 30s preflight gate before launching Nix/WASI runners: catches broken JS,
+  # apps manifests, conflict markers, or Chronolog asset mismatches immediately.
+  preflight:
     needs: release-plan
+    if: needs.release-plan.outputs.verify == 'true' || needs.release-plan.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node scripts/check-conflict-markers.mjs
+      - run: npm run chronolog:check
+      - run: npm run check:wasm-apps
+      - run: npm run verify:inventory
+
+  wasi:
+    needs: [release-plan, preflight]
     if: needs.release-plan.outputs.verify == 'true' || needs.release-plan.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
