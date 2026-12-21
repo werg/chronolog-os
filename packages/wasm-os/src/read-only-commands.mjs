@@ -8,7 +8,7 @@
 export default Object.freeze({
   /** Programs that only read whatever their arguments. */
   programs: Object.freeze([
-    'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'stat', 'file', 'du', 'df', 'tree', 'pwd', 'whoami', 'id',
+    'cd', 'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'stat', 'file', 'du', 'df', 'tree', 'pwd', 'whoami', 'id',
     'uname', 'date', 'echo', 'printf', 'true', 'false', 'test', '[', 'diff', 'cmp', 'comm', 'cut', 'tr', 'jq',
     'sha256sum', 'sha1sum', 'md5sum', 'base64', 'realpath', 'readlink', 'basename', 'dirname', 'printenv', 'which',
     'type', 'nl', 'od', 'hexdump', 'xxd', 'zcat', 'zstdcat', 'column', 'fold', 'expand', 'rev', 'seq', 'less', 'more',

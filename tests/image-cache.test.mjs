@@ -124,6 +124,13 @@ test('saving a pack reads each node of the image once, with its links, and no se
   const counted = new Proxy(cas, {
     get(target, prop) {
       if (prop === 'reachable') return (...args) => { walks++; return target.reachable(...args) }
+      if (prop === 'exportOwnBodies') {
+        return async (roots, ...rest) => {
+          const out = await target.exportOwnBodies(roots, ...rest)
+          if (out) for (const item of out) reads.set(item.hash, (reads.get(item.hash) ?? 0) + 1)
+          return out
+        }
+      }
       if (prop === 'getTransferBodies') {
         return (hashes, ...rest) => {
           for (const hash of hashes) reads.set(hash, (reads.get(hash) ?? 0) + 1)

@@ -15,6 +15,9 @@ char *ctermid(char *);
 #ifndef P_tmpdir
 #define P_tmpdir "/tmp"
 #endif
+#ifndef L_tmpnam
+#define L_tmpnam 20
+#endif
 #ifdef __cplusplus
 }
 #endif

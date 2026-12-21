@@ -1,6 +1,6 @@
 {
   "name": "@chronolog/wasm-os-apps",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "type": "module",
   "license": "MIT",
   "description": "Optional Asyncify continuation apps for @chronolog/wasm-os",

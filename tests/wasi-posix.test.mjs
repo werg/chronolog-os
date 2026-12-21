@@ -68,9 +68,9 @@ const expected = {
   // L_tmpnam; a full child table refuses with EAGAIN and loses no child.
   regress: new RegExp('^' + [
     'FROM FILE', 'fd \\d+ open', 'fd 0 closed', 'popen with stdout closed: through slot one status=0',
-    'VIA THE STDIN SLOT', 'pclose with stdin closed: 0', 'tmpnam: /tmp/t1\\.0 /tmp/t1\\.1 \\(L_tmpnam=20\\)',
-    'children: 128 spawned, then EAGAIN; reaped 128', '',
+    'VIA THE STDIN SLOT', 'pclose with stdin closed: 0', 'tmpnam: /tmp/t1\\.0 /tmp/t1\\.1 \\(L_tmpnam=20\\)', '',
   ].join('\n') + '$', 'u'),
+  children: 'children: 128 spawned, then EAGAIN; reaped 128\n',
 }
 
 test('pipes, dup2, posix_spawn with file actions, popen, system and signals give exact results', async () => {

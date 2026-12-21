@@ -16,8 +16,8 @@ globalThis.__vmTopicStubs = {
 }
 const accountsHref = pathToFileURL(resolve(import.meta.dirname, '../packages/wasm-os/src/accounts.mjs')).href
 const stubbed = source
-  .replace("import { derive } from 'chronolog:derive'", 'const { derive } = globalThis.__vmTopicStubs')
-  .replace("import { sha256 } from 'chronolog:crypto'", 'const { sha256 } = globalThis.__vmTopicStubs')
+  .replace("import { derive } from 'chronolog:derive'", 'const derive = (...args) => globalThis.__vmTopicStubs.derive(...args)')
+  .replace("import { sha256 } from 'chronolog:crypto'", 'const sha256 = (...args) => globalThis.__vmTopicStubs.sha256(...args)')
   .replace("from './accounts.mjs'", `from '${accountsHref}'`)
 const { default: vm, signerPrincipal } = await import(`data:text/javascript,${encodeURIComponent(stubbed)}`)
 
