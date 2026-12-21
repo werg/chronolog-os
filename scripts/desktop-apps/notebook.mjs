@@ -87,12 +87,14 @@ body{display:flex;flex-direction:column}
 .cell:hover>.cell-tools,.cell.selected>.cell-tools,.cell-tools:focus-within{opacity:1}
 .cell.revealed{outline:3px solid #e0a800;outline-offset:2px}@media (prefers-reduced-motion:no-preference){.cell.revealed{transition:outline-color .4s}}
 .compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:4px}.compare:empty{display:none}
+.conflict{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:2px 0 4px;padding:4px 8px;border:1px solid var(--warn);border-radius:4px;font-size:12px;color:var(--warn)}.conflict[hidden]{display:none}
+.conflict span{flex:1 1 220px}.conflict button{font:inherit;font-size:12px;min-height:24px;padding:1px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
 .compare>div{border:1px solid var(--line);border-radius:4px;padding:4px 8px;min-width:0}.compare h4{margin:2px 0 4px;font-size:12px;color:var(--muted)}
 .compare>button{grid-column:1/-1;justify-self:start;font:inherit;font-size:12px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:inherit}
 /* Phones (UX8a): one column, room for the on-screen keyboard and the home bar, and touch-sized controls */
 @media (max-width:600px){.cell{flex-direction:column;gap:2px}.prompt{flex:none;text-align:left;padding-top:0}#cells{padding:14px 6px calc(80px + env(safe-area-inset-bottom))}.compare{grid-template-columns:1fr}}
 /* Touch: no hover, so the selected cell keeps its actions in view and the others hide theirs */
-@media (pointer:coarse){#toolbar button,#banner button,.compare>button,.menu [role=menuitem]{min-height:40px;padding:6px 12px}.cm-content,select,input,textarea{font-size:16px}
+@media (pointer:coarse){#toolbar button,#banner button,.compare>button,.conflict button,.menu [role=menuitem]{min-height:40px;padding:6px 12px}.cm-content,select,input,textarea{font-size:16px}
 .cell-tools{opacity:0;pointer-events:none;top:-18px}.cell.selected>.cell-tools{opacity:1;pointer-events:auto}.cell-tools button,.cell-tools select{min-height:34px;min-width:34px}}
 @media (prefers-reduced-motion:reduce){.cell-tools{transition:none}}
 `

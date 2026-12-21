@@ -55,7 +55,7 @@ export function notebookPageHtml(doc, /** @type {NotebookPageHtmlOptions} */ { t
     if (cell.cell_type === 'markdown') return `<section class="cell text">${sanitize(markdown(lines(cell.source)))}</section>`
     if (cell.cell_type !== 'code') return `<section class="cell"><pre class="source">${plain(lines(cell.source))}</pre></section>`
     const count = cell.execution_count ?? ' '
-    const run = cell.metadata?.chronolog?.run
+    const run = cell.run
     const ran = run?.by ? ` · ran by ${escape(run.by)}${Number.isFinite(run.at) ? ' at ' + escape(new Date(run.at).toISOString().slice(0, 16).replace('T', ' ')) + ' UTC' : ''}` : ''
     return `<section class="cell code"><div class="prompt">[${escape(count)}]${ran}</div><pre class="source">${escape(lines(cell.source))}</pre>` +
       (cell.outputs ?? []).map(item => output(item, { sanitize })).join('') + '</section>'

@@ -49,14 +49,12 @@ async function measure(name, engine, iterations) {
   const cas = new k.ContentAddressedStore({ store: new k.MemoryBytesStore() })
   const { hash } = await k.putBlobDag(cas, bytes, 'public')
   const descriptor = {
-    format: k.WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: /** @type {const} */ ('wasi-proc-v3'), program: k.casRef(hash),
+    format: k.WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: k.casRef(hash),
     maxMemoryBytes: 128 * 1024 * 1024, maxFuel: 500_000_000,
   }
   // The parent compares complete results outside the timer. No drvHash memoization.
   const jetRegistry = new k.JetRegistry({ auditSampleRate: 0 })
-  /** @type {any} the jet module's registration, whose profileId is a plain string */
-  let jet
-  let completed = 0
+  let jet, completed = 0
   if (engine === 'native') {
     jet = registerJets(jetRegistry, { programHashes: [hash] })[0]
     // Registry hits count dispatch attempts, even when an unsupported module
@@ -70,12 +68,12 @@ async function measure(name, engine, iterations) {
       },
     })
   }
-  const options = { cas, descriptor, inputs, context: {}, partition: /** @type {const} */ ('public'), jetRegistry }
+  const options = { cas, descriptor, inputs, context: {}, partition: 'public', jetRegistry }
   const times = []
   let reference
   for (let i = 0; i <= iterations; i++) {
     const start = performance.now()
-    const result = /** @type {{ output: any }} */ (await k.executeWasiProcV3(options))
+    const result = await k.executeWasiProcV3(options)
     times.push(performance.now() - start)
     if (jet) assert.equal(completed, i + 1, name + ': native execution fell back to portable')
     assert.equal(result.output.exitCode, 0, result.output.rejected ?? result.output.stderr)

@@ -121,7 +121,7 @@ export function buildJobProgramIsolated(path, { stackMemoryBytes = JOB_STACK_BYT
 }
 
 /** The child of `buildJobProgramIsolated`: builds one program and writes `<out>.wasm` and `<out>.json`. */
-async function buildOne(/** @type {string[]} */ [path, stack, out]) {
+async function buildOne([path, stack, out]) {
   const source = new Uint8Array(readFileSync(path))
   assertCompileBudget(source, 'JOBS_PROGRAM_TOO_COMPLEX', path)
   const { bytes, ...manifest } = await buildJobProgram(source, { stackMemoryBytes: Number(stack) })

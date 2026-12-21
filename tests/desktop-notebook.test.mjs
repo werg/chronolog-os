@@ -55,7 +55,7 @@ test('the Notebook inputs are pinned and carry no Pyodide or Jupyter runtime', (
 test('nextCellAfterFreshRun advances cursor past freshly run cells without pulling a further-down cursor backward', () => {
   const mk = (id, cell_type = 'code', execution_count = null, run = null) => ({
     id, cell_type, execution_count,
-    metadata: run ? { chronolog: { run } } : {},
+    metadata: {}, ...(run && { run }),
   })
   const base = [mk('intro', 'markdown'), mk('c1'), mk('c2'), mk('c3')]
   const afterC1 = [mk('intro', 'markdown'), mk('c1', 'code', 1, { operationId: 'op1', at: 100 }), mk('c2'), mk('c3')]
@@ -72,4 +72,8 @@ test('nextCellAfterFreshRun advances cursor past freshly run cells without pulli
   // Fresh run of the final cell stays on that cell (does not invent an id)
   const afterC3 = [mk('intro', 'markdown'), mk('c1', 'code', 1, { operationId: 'op1', at: 100 }), mk('c2', 'code', 2, { operationId: 'op2', at: 200 }), mk('c3', 'code', 3, { operationId: 'op3', at: 300 })]
   assert.equal(nextCellAfterFreshRun(afterC2, afterC3, 'c3'), 'c3')
+  // A run on a forked kernel can count lower: the cell's run record (cell.run) has a new operation id
+  const ranOn = [mk('intro', 'markdown'), mk('c1', 'code', 3, { operationId: 'op1', at: 100 }), mk('c2'), mk('c3')]
+  const forked = [mk('intro', 'markdown'), mk('c1', 'code', 1, { operationId: 'op9', at: 400 }), mk('c2'), mk('c3')]
+  assert.equal(nextCellAfterFreshRun(ranOn, forked, 'c1'), 'c2', 'a run with a new operation id is fresh whatever its count')
 })

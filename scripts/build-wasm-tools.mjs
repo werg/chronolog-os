@@ -51,8 +51,7 @@ function recipeId() {
 }
 
 async function shrinkWasm(raw) {
-  // binaryen's typings lack BulkMemoryOpt and setTrapsNeverHappen, which its runtime has
-  const { default: binaryen } = /** @type {{ default: any }} */ (await import('binaryen'))
+  const { default: binaryen } = await import('binaryen')
   const SAFE_FEATURES = binaryen.Features.MVP
     | binaryen.Features.MutableGlobals
     | binaryen.Features.SignExt

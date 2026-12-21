@@ -452,7 +452,6 @@ export function emscriptenCapture(config = {}) {
 
   function instantiateWasm(imports, receiveInstance) {
     WebAssembly.compile(binary).then(async module => {
-      /** @type {Record<string, Record<string, any>>} */
       const linked = {}
       for (const entry of WebAssembly.Module.imports(module)) {
         if (entry.kind !== 'function') fail(`${entry.module}.${entry.name} must be a function import`)

@@ -29,7 +29,7 @@ async function main(argv) {
   }
   const dir = privateTmpdir(RUN_PREFIX)
   const child = spawn(command[0], command.slice(1), { stdio: 'inherit' })
-  for (const signal of /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])) process.on(signal, () => child.kill(signal))
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
   const code = await new Promise(resolve => {
     child.once('error', error => { console.error(error.message); resolve(127) })
     child.once('exit', (status, signal) => resolve(status ?? (signal ? 128 : 1)))
