@@ -13,10 +13,15 @@ const mutations = [
   ['jitInstructions: () => addon.jitInstructions(handle)', 'jitInstructions: () => 0n', 'the Cranelift JIT retired the hot loop'],
 ]
 
-await verifyMutations({
-  inputs: ['tests/riscv-snapshot-fields.mjs', 'packages/riscv-core/src/snapshot.rs',
-    'packages/riscv-core/ts', 'packages/wasm-os/src/bytes.mjs',
-    relative(root, REACTOR_WASM_PATH), relative(root, RISCV_JET_NODE_PATH)],
-  sites: [[file, name, 'packages/riscv-core/ts/riscv-jet.mjs', mutations]],
-  expected: 3,
-})
+export const sites = [[file, name, 'packages/riscv-core/ts/riscv-jet.mjs', mutations]]
+export const inventory = 'scripts/test-riscv-mutations.inventory.json'
+
+if (import.meta.main ?? process.argv[1] === import.meta.filename) {
+  await verifyMutations({
+    inputs: ['tests/riscv-snapshot-fields.mjs', 'packages/riscv-core/src/snapshot.rs',
+      'packages/riscv-core/ts', 'packages/wasm-os/src/bytes.mjs',
+      relative(root, REACTOR_WASM_PATH), relative(root, RISCV_JET_NODE_PATH)],
+    sites,
+    inventory,
+  })
+}

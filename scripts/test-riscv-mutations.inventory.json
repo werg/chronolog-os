@@ -1,0 +1,3 @@
+{
+  "tests/riscv-checkpoint-parity.test.mjs › RV64 native jet and Wasm exchange checkpoints mid-loop and charge the same after cold resume › packages/riscv-core/ts/riscv-jet.mjs": 3
+}
