@@ -134,12 +134,23 @@ export function trustMark({ state, tone = null } = {}) {
 const pythonName = kernel => ['Python', typeof kernel?.python === 'string' ? kernel.python.split('.').slice(0, 2).join('.') : '']
   .filter(Boolean).join(' ')
 
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+/** Where a kernel came from, in plain words: the shared Python template, or another kernel it forked. */
+function kernelOrigin(kernel) {
+  const from = kernel?.forkedFrom
+  if (!from && !kernel?.forkedFromTemplate) return ''
+  return kernel.forkedFromTemplate || String(from?.pid ?? '').startsWith('tpl-') ? 'started from the Python template' : 'forked from another kernel'
+}
+
 /**
- * The kernel line: a compact `summary` ("Python 3.13 · idle"), the `details` its ⓘ popover shows
- * (implementation and full version, process id, state, fork source, who else has the notebook open),
- * and its `state` (none, idle, running, earlier).
+ * The kernel line: a compact `summary` ("Python 3.13 · idle"), the plain `details` its ⓘ shows
+ * (implementation and full version, how many runs, where it came from, who else has it open), the
+ * raw `debug` facts (process id, state, fork source) kept for its tooltip and the copy action, and
+ * its `state` (none, idle, running, earlier). A `notice` (what the last run did to the kernel, such as
+ * "forked for this notebook") stands in for "idle" for a moment, so cell outputs keep only what code produced.
  */
-export function kernelLine(kernel, { running = false, cellNumber = 0, elapsed = '', rewound = false, activity = '', viewers = [] } = {}) {
+export function kernelLine(kernel, { running = false, cellNumber = 0, elapsed = '', rewound = false, activity = '', viewers = [], notice = '' } = {}) {
   const name = pythonName(kernel)
   let summary, state
   if (running) {
@@ -150,16 +161,19 @@ export function kernelLine(kernel, { running = false, cellNumber = 0, elapsed = 
     summary = 'No kernel yet · the first run starts one'
   } else {
     state = rewound ? 'earlier' : 'idle'
-    summary = name + ' · ' + (rewound ? 'an earlier point: the next run restores it' : activity || 'idle')
+    summary = name + ' · ' + (rewound ? 'an earlier point: the next run restores it' : activity || notice || 'idle')
   }
   if ((running || !kernel || rewound) && activity) summary += ' · ' + activity
-  const details = []
+  const details = [], debug = []
   if (kernel) {
-    details.push([kernel.implementation === 'ipython' ? 'IPython' : 'Python', kernel.python].filter(Boolean).join(' '),
-      'process ' + kernel.pid, 'state ' + kernel.step)
-    if (kernel.forkedFrom) details.push('forked from ' + kernel.forkedFrom.pid + ' at state ' + kernel.forkedFrom.step)
+    details.push([kernel.implementation === 'ipython' ? 'IPython' : 'Python', kernel.python].filter(Boolean).join(' '))
+    if (Number.isSafeInteger(kernel.count) && kernel.count >= 0) details.push(kernel.count ? plural(kernel.count, 'run') : 'no runs yet')
+    const origin = kernelOrigin(kernel)
+    if (origin) details.push(origin)
+    debug.push('process ' + kernel.pid, 'state ' + kernel.step)
+    if (kernel.forkedFrom) debug.push('forked from ' + kernel.forkedFrom.pid + ' at state ' + kernel.forkedFrom.step)
   }
   const names = (Array.isArray(viewers) ? viewers : []).filter(name => typeof name === 'string' && name)
-  if (names.length) details.push('with ' + names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : ''))
-  return { summary, details: details.join(' · '), state }
+  if (names.length) details.push('shared with ' + names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : ''))
+  return { summary, details: details.join(' · '), debug: debug.join(' · '), state }
 }

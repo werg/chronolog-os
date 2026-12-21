@@ -48,7 +48,8 @@ body{display:flex;flex-direction:column}
 #kernel.running{color:var(--accent)}#kernel .dot{color:#2f7d5b;font-size:10px}
 #kernel-info{font:inherit;font-size:12px;line-height:1;padding:2px 5px;border:0;border-radius:9px;background:none;color:var(--muted);cursor:pointer}
 #kernel-info[aria-expanded=true]{background:var(--panel);color:var(--fg)}
-#kernel-more{padding:2px 10px 4px;font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);border-bottom:1px solid var(--line);overflow-wrap:anywhere}#kernel-more[hidden]{display:none}
+#kernel-more{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;padding:2px 10px 4px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line);overflow-wrap:anywhere}#kernel-more[hidden]{display:none}
+#kernel-copy{font:inherit;font-size:11.5px;padding:1px 6px;border:1px solid var(--line);border-radius:4px;background:none;color:var(--muted);cursor:pointer}#kernel-copy[hidden]{display:none}
 #banner{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;background:light-dark(#fff4d6,#3a2f12);border-bottom:1px solid var(--line)}
 #banner[hidden]{display:none}#banner span{flex:1 1 280px}
 #cells{flex:1;overflow:auto;padding:16px 12px 80px}
@@ -116,7 +117,7 @@ const markup = `<div id="toolbar" role="toolbar" aria-label="Notebook">
 </div>
 </div>
 <div id="kernel-bar"><div id="kernel" role="status"></div><button type="button" id="kernel-info" aria-label="Kernel details" title="Kernel details" aria-expanded="false" aria-controls="kernel-more">ⓘ</button></div>
-<div id="kernel-more" hidden></div>
+<div id="kernel-more" hidden><span id="kernel-facts"></span><button type="button" id="kernel-copy" hidden>Copy process id</button></div>
 <div id="banner" role="alert" hidden></div>
 <main id="cells" aria-label="Cells"></main>`
 

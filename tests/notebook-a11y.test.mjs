@@ -37,24 +37,42 @@ test('the cell view labels cells and outputs, and hides the visual [n]: prompt',
   assert.match(view, /view\.prompt\.setAttribute\('aria-hidden', 'true'\)/)
 })
 
-test('the kernel line is a few words; process, state and fork source move to its details', () => {
-  const kernel = { implementation: 'ipython', python: '3.13.18', pid: 'nb-gui-8cbf', step: 6, forkedFrom: { pid: 'tpl-python-kernel-bda58', step: 2 } }
+test('the kernel line is a few words; its details are plain words and the raw ids only debug facts', () => {
+  const kernel = { implementation: 'ipython', python: '3.13.18', pid: 'nb-gui-8cbf', step: 6, count: 2, forkedFrom: { pid: 'tpl-python-kernel-bda58', step: 2 } }
+  const debug = 'process nb-gui-8cbf · state 6 · forked from tpl-python-kernel-bda58 at state 2'
   const idle = kernelLine(kernel, { viewers: ['Ada', '', null, 'Bob'] })
   assert.deepEqual(idle, {
     summary: 'Python 3.13 · idle',
-    details: 'IPython 3.13.18 · process nb-gui-8cbf · state 6 · forked from tpl-python-kernel-bda58 at state 2 · with Ada, Bob',
+    details: 'IPython 3.13.18 · 2 runs · started from the Python template · shared with Ada, Bob',
+    debug,
     state: 'idle',
   })
-  assert.doesNotMatch(idle.summary, /process|state|forked/)
+  assert.doesNotMatch(idle.summary + idle.details, /process|state|nb-gui|tpl-/)
   assert.deepEqual(kernelLine(kernel, { running: true, cellNumber: 3, elapsed: ' (12s)' }),
-    { summary: 'Python 3.13 · running cell 3… (12s)', details: 'IPython 3.13.18 · process nb-gui-8cbf · state 6 · forked from tpl-python-kernel-bda58 at state 2', state: 'running' })
-  assert.deepEqual(kernelLine(null), { summary: 'No kernel yet · the first run starts one', details: '', state: 'none' })
+    { summary: 'Python 3.13 · running cell 3… (12s)', details: 'IPython 3.13.18 · 2 runs · started from the Python template', debug, state: 'running' })
+  assert.deepEqual(kernelLine(null), { summary: 'No kernel yet · the first run starts one', details: '', debug: '', state: 'none' })
   assert.equal(kernelLine(null, { running: true, elapsed: ' (2s)' }).summary, 'Starting Python… (2s)')
+  // A fork of a notebook's kernel, one run, and a fresh kernel that has not run yet
+  const forked = kernelLine({ python: '3.13.1', pid: 'nb-b', step: 9, count: 1, forkedFrom: { pid: 'nb-a', step: 8 } })
+  assert.deepEqual([forked.details, forked.debug], ['Python 3.13.1 · 1 run · forked from another kernel', 'process nb-b · state 9 · forked from nb-a at state 8'])
+  assert.equal(kernelLine({ python: '3.13.1', pid: 'nb-c', step: 1, count: 0 }).details, 'Python 3.13.1 · no runs yet')
   // A peer's run replaces "idle"; an earlier point says the next run restores it
   assert.equal(kernelLine({ python: '3.13.1', pid: 'p', step: 1 }, { activity: 'Ada is running cell 2…' }).summary, 'Python 3.13 · Ada is running cell 2…')
   const earlier = kernelLine({ python: '3.13.1', pid: 'p', step: 1 }, { rewound: true })
   assert.deepEqual([earlier.summary, earlier.state], ['Python 3.13 · an earlier point: the next run restores it', 'earlier'])
-  assert.equal(kernelLine({ pid: 'p', step: 1 }, { viewers: ['A', 'B', 'C', 'D', 'E'] }).details, 'Python · process p · state 1 · with A, B, C +2')
+  assert.equal(kernelLine({ pid: 'p', step: 1 }, { viewers: ['A', 'B', 'C', 'D', 'E'] }).details, 'Python · shared with A, B, C +2')
+  // What the last run did to the kernel stands in for "idle" (a peer's activity still wins)
+  assert.equal(kernelLine(kernel, { notice: 'forked for this notebook' }).summary, 'Python 3.13 · forked for this notebook')
+  assert.equal(kernelLine(kernel, { notice: 'forked for this notebook', activity: 'Ada is running cell 2…' }).summary, 'Python 3.13 · Ada is running cell 2…')
+})
+
+test('kernel lifecycle news goes to the kernel line, never into a cell\'s outputs; the process id stays copyable', () => {
+  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
+  assert.doesNotMatch(view, /Forked the kernel for this notebook|Started a kernel for this notebook|Restored the kernel to this point/)
+  assert.match(view, /setKernelNotice\(decision === 'spawn' \? 'started for this notebook'/)
+  assert.match(view, /\$\('#kernel-copy'\)\.addEventListener\('click', \(\) => void copyProcessId\(\)\)/)
+  const page = readFileSync(new URL('../scripts/desktop-apps/notebook.mjs', import.meta.url), 'utf8')
+  assert.match(page, /<div id="kernel-more" hidden><span id="kernel-facts"><\/span><button type="button" id="kernel-copy" hidden>Copy process id<\/button><\/div>/)
 })
 
 test('ordinary provenance is a quiet mark; not checked, overturned and warnings keep their words', () => {
