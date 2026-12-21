@@ -43,6 +43,7 @@ async function resolve(app, manifest, topic, cas, mirror) {
   // it needs no service-final view: a release this replica has not seen fails
   // the comparison, and a revocation it has seen (settled or not) refuses.
   // A metadata-only adapter that exposes just `session` reads the session's fold directly.
+  /** @type {any} */
   let view = null
   const snapshot = async () => typeof app.readView === 'function' ? app.readView() : null
   const source = {

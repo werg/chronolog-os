@@ -111,7 +111,7 @@ export function templatePidFor(spec = {}) {
 }
 
 /** Decide whether a program should automatically reuse a pre-booted template under `policy`. */
-export function shouldUseTemplate(program, { policy = 'auto', programs = DEFAULT_SET } = {}) {
+export function shouldUseTemplate(program, /** @type {{ policy?: boolean | 'auto' | 'always' | 'never', programs?: Set<string> | readonly string[] }} */ { policy = 'auto', programs = DEFAULT_SET } = {}) {
   if (policy === 'never' || policy === false) return false
   if (policy === 'always' || policy === true) return true
   if (policy !== 'auto') throw templateError('invalid_policy', `Unknown template policy: ${String(policy)}`)
@@ -580,7 +580,7 @@ export function createProcessTemplatePool(/** @type {CreateProcessTemplatePoolOp
    * `autoSeed: true`), bundling `fork` + `setPermissions` + `resize` in one atomic fact.
    * Falls back cleanly to a direct cold spawn when `policy: 'never'` or template seeding is unavailable.
    */
-  async function forkOrSpawn(spec, /** @type {{ childPid?: any, policy?: string, autoSeed?: boolean, tty?: any, permissions?: any, signal?: any }} */ {
+  async function forkOrSpawn(spec, /** @type {{ childPid?: any, policy?: boolean | 'auto' | 'always' | 'never', autoSeed?: boolean, tty?: any, permissions?: any, signal?: any }} */ {
     childPid,
     policy = 'auto',
     autoSeed = true,
@@ -875,7 +875,7 @@ export async function ensureWarmPythonRepl(app, {
  * Sequentially pre-boot (or reconcile permissions on) a list of configured OS runtime templates
  * with independent error isolation per program. Hydrates all referenced job/package CAS trees first.
  */
-export async function ensureWarmProgramTemplates(app, {
+export async function ensureWarmProgramTemplates(app, /** @type {{ jobs?: (string | { jobName?: string })[], domain?: string, osTopic?: string, cwd?: string, permissions?: any, onError?: any, [key: string]: any }} */ {
   jobs = ['python3'],
   domain = 'os',
   osTopic = 'os/desktop',

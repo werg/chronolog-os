@@ -116,9 +116,14 @@ export function addAccount(state, principal, name, systemNames, codePrefix, { al
 }
 
 /**
+ * A claimed account or the refusal's code: `ok` says which fields are set.
+ * @typedef {{ ok: boolean, code?: string, user?: string, accounts?: Record<string, any>, nextUid?: number }} Claimed
+ */
+/**
  * Claim an account via the explicit `account` command.
  * Anonymous guests are restricted to generated friendly `anon-<adj>-<noun>` names by default
  * unless the topic binding sets `anonymousNames: 'allow'` (e.g. a public free-for-all OS demo).
+ * @returns {Claimed}
  */
 export function claimAccount(state, tx, ctx, requestedName, /** @type {{ systemNames?: any, codePrefix?: any, sha256?: any }} */ { systemNames, codePrefix, sha256 }) {
   const principal = signerPrincipal(tx, sha256)
@@ -141,6 +146,7 @@ export function claimAccount(state, tx, ctx, requestedName, /** @type {{ systemN
  * Resolve (or lazily allocate) the Unix account for a `run` command.
  * Anonymous guests ignore `suggestedName` and receive a deterministic `anon-<adj>-<noun>` name
  * unless the topic binding opts in with `anonymousNames: 'allow'`.
+ * @returns {{ ok: boolean, code?: string, principal?: string, accounts?: Record<string, any>, nextUid?: number, account?: { user: string, uid: number } }} `ok` says which fields are set
  */
 export function resolveAccountForRun(state, tx, ctx, suggestedName, /** @type {{ systemNames?: any, codePrefix?: any, sha256?: any, shared?: any }} */ { systemNames, codePrefix, sha256, shared = null }) {
   const principal = signerPrincipal(tx, sha256)

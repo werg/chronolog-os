@@ -134,6 +134,7 @@ export async function proveProcess(/** @type {ProveProcessOptions} */ {
   const dir = resolve(workDir)
   await mkdir(dir, { recursive: true })
   // Run once with Chronolog's runtime: the statement the proof must commit and the guest witness.
+  /** @type {any} each vendored package declares its own ContentAddressedStore class */
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const program = casRef((await putBlobDag(cas, wasmBytes, 'public')).hash)
   const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel, maxMemoryBytes }
@@ -167,6 +168,7 @@ export async function proveProcess(/** @type {ProveProcessOptions} */ {
 async function loadBundle(bundle) {
   const parsed = typeof bundle === 'string' ? JSON.parse(bundle) : bundle
   if (parsed?.certificate?.format !== ZK_PROOF_FORMAT || typeof parsed.blobs !== 'object' || parsed.blobs === null) throw new Error('ZK_PROOF_FORMAT')
+  /** @type {any} each vendored package declares its own ContentAddressedStore class */
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   for (const [ref, base64] of Object.entries(parsed.blobs)) {
     const { hash } = await putBlobDag(cas, new Uint8Array(Buffer.from(base64, 'base64')), 'public')
@@ -182,6 +184,7 @@ async function loadBundle(bundle) {
  */
 export async function verifyProcessProof(bundle, /** @type {{ trustedJetImage?: any, expect?: Record<string, any> }} */ { trustedJetImage, expect = {} } = {}) {
   const { cas, certificate } = await loadBundle(bundle)
+  /** @type {any} */
   let verdict
   try {
     verdict = await verifyWasiProcessProof(cas, certificate, {
@@ -202,8 +205,10 @@ export async function verifyProcessProof(bundle, /** @type {{ trustedJetImage?: 
  */
 export async function verifyProcessProofInProcess(bundle, /** @type {{ trustedJetImage?: any, maxFuel?: any }} */ { trustedJetImage, maxFuel = ZK_VERIFY_FUEL } = {}) {
   const text = typeof bundle === 'string' ? bundle : JSON.stringify(bundle)
+  /** @type {any} each vendored package declares its own ContentAddressedStore class */
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const program = casRef((await putBlobDag(cas, zkWasm(), 'public')).hash)
+  /** @type {{ output: any }} the run's output is plain JSON the command wrote */
   const { output } = await executeWasiProcV3({
     cas, partition: 'public', context: {}, zkVerifier: { verifierWasm: zkVerifierWasm() },
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, maxFuel, maxMemoryBytes: ZK_VERIFY_MEMORY },

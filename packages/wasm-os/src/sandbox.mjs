@@ -436,7 +436,7 @@ function buildSandbox(target, {
 
   /** Execute a command (`cmd` string or `argv` array) with telemetry, optional output spillover, repro handle, and recovery hints. */
   const exec = timed('exec', executeCommand)
-  async function executeCommand(cmdOrArgv, opts = {}) {
+  async function executeCommand(cmdOrArgv, /** @type {{ operationId?: string, maxOutputLines?: number, spillover?: boolean, cwd?: string, accountName?: string, ephemeral?: string, maxFuel?: number, [key: string]: any }} */ opts = {}) {
     const isArgv = Array.isArray(cmdOrArgv)
     const operationId = opts.operationId ?? `sandbox.exec.${globalThis.crypto.randomUUID()}`
     const { maxOutputLines = 0, spillover = true, ...runOpts } = opts
@@ -1788,6 +1788,7 @@ function buildSandbox(target, {
       async warmDefaults({ programs = DEFAULT_TEMPLATE_PROGRAMS, signal = null } = {}) {
         if (!programs.length) return []
         const jobs = await jobDescriptors()
+        /** @type {{ ok: boolean, program: string, code?: string, reason?: string, message?: string, [key: string]: any }[]} */
         const results = []
         for (const program of programs) {
           try {

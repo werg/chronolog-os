@@ -8,6 +8,7 @@ const projections = ['exact', 'persistent', 'structural', 'visual']
 
 export function observe(input) {
   if (!digest(input?.exact)) throw Error('interaction: missing exact digest')
+  /** @type {{ exact?: string, persistent?: string, structural?: string, visual?: string }} */
   const result = {}
   for (const key of projections) {
     if (input[key] === undefined) continue
@@ -308,7 +309,7 @@ function learnCondition(row, classes, minSamples) {
   const spots = n => [...Array.from({ length:n }, (_, i) => i), ...(n > 1 ? [Array.from({ length:n }, (_, i) => i)] : [])]
   const all = [...row.same, ...row.differ]
   for (const i of spots(na)) for (const j of spots(nb)) {
-    if (Array.isArray(i) !== Array.isArray(j) || (Array.isArray(i) && i.length !== j.length)) continue
+    if (Array.isArray(i) !== Array.isArray(j) || (Array.isArray(i) && Array.isArray(j) && i.length !== j.length)) continue
     add(['same', i, j])
     add(['differ', i, j])
     if (all.every(([x, y]) => Array.isArray(pick(x, i)) && Array.isArray(pick(y, j)))) add(['disjoint', i, j])
@@ -318,6 +319,7 @@ function learnCondition(row, classes, minSamples) {
     for (const j of spots(nb)) add(['is', 1, j, pick(y, j)])
   }
   const list = [...atoms.values()]
+  /** @type {null | { when: any[], cover: number }} */
   let best = null
   const consider = when => {
     if (row.differ.some(([x, y]) => rowHolds(when, same, x, y))) return
@@ -333,6 +335,18 @@ function learnCondition(row, classes, minSamples) {
   return best?.when ?? null
 }
 
+/**
+ * One class pair's verdict, as `profileCommutation` reports it: `when` is the learned condition of a
+ * 'conditional' pair, `counterexample` the shortest distinguishing follow-up (when one was seen).
+ * @typedef {object} CommutationVerdict
+ * @property {number} a
+ * @property {number} b
+ * @property {{ same: number, different: number, identical: number, skipped: number }} samples
+ * @property {string} outcome `always`, `never`, `conditional` or `unknown`
+ * @property {any[]} [when]
+ * @property {any} [counterexample]
+ */
+/** @returns {CommutationVerdict} */
 function verdict(row, classes, minSamples) {
   const samples = { same:row.same.length, different:row.differ.length, identical:row.identical, skipped:row.skipped }
   const base = { a:row.a, b:row.b, samples }

@@ -17,7 +17,7 @@ async function sha256Hex(bytes) {
  * when a lowering cannot be built; returns `null` only for no bytes, bytes under `minBytes` or no
  * lowerings.
  */
-export async function prebuildWasiToolBuilds(cas, wasmBytes, {
+export async function prebuildWasiToolBuilds(cas, wasmBytes, /** @type {{ maxMemoryBytes?: number, lowerings?: ('none' | 'static' | 'main' | 'side')[], minBytes?: number }} */ {
   maxMemoryBytes = 64 * 1024 * 1024,
   lowerings = ['none'],
   minBytes = 0,

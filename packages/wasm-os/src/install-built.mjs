@@ -58,7 +58,7 @@ export async function installOsPackageFromVfs(app, /** @type {InstallOsPackageFr
   const exports = WebAssembly.Module.exports(mod)
   if (!exports.some(e => e.name === '_start' && e.kind === 'function') ||
       !exports.some(e => e.name === 'memory' && e.kind === 'memory') ||
-      exports.some(e => e.kind === 'tag') ||
+      exports.some(e => /** @type {string} */ (e.kind) === 'tag') ||
       WebAssembly.Module.imports(mod).some(i => i.kind !== 'function' || (i.module !== 'wasi_snapshot_preview1' &&
         !(i.module === 'wasi_ext' && POSIX_WASI_EXT_IMPORTS.includes(i.name))))) {
     throw new Error('OS_BUILD_ABI_INVALID')

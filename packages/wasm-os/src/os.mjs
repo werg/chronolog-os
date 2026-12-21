@@ -792,7 +792,7 @@ export function jobDescriptors(config) {
 }
 
 /** `upgradeOsServicesFromBytes` with the installed reducer sources: bring bound mail and sudo to them and to these rules. */
-export function upgradeOsServices(app, { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
+export function upgradeOsServices(app, /** @type {{ name?: string } & import('./os-browser.mjs').UpgradeOsServicesFromBytesOptions} */ { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
   return upgradeOsServicesFromBytes(app, { ...options, accountsTopic,
     servicesSource: readFileSync(new URL('./os-services-topic.mjs', import.meta.url), 'utf8'),
     accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
@@ -801,7 +801,7 @@ export function upgradeOsServices(app, { name = 'dev', accountsTopic = osTopic(n
 }
 
 /** Bind the signed mail ledger and sudo vote using the installed reducer sources. */
-export function bindOsServices(app, { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
+export function bindOsServices(app, /** @type {{ name?: string } & import('./os-browser.mjs').PrepareOsServiceBindingsFromBytesOptions} */ { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
   return bindOsServicesFromBytes(app, { ...options, accountsTopic,
     servicesSource: readFileSync(new URL('./os-services-topic.mjs', import.meta.url), 'utf8'),
     accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
@@ -810,7 +810,7 @@ export function bindOsServices(app, { name = 'dev', accountsTopic = osTopic(name
 }
 
 /** Prepare mail and sudo bindings to provide through `createOs({ alsoBind })`. */
-export function prepareOsServiceBindings(app, { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
+export function prepareOsServiceBindings(app, /** @type {{ name?: string } & import('./os-browser.mjs').PrepareOsServiceBindingsFromBytesOptions} */ { name = 'dev', accountsTopic = osTopic(name), ...options } = {}) {
   return prepareOsServiceBindingsFromBytes(app, { ...options, accountsTopic,
     servicesSource: readFileSync(new URL('./os-services-topic.mjs', import.meta.url), 'utf8'),
     accountsSource: readFileSync(ACCOUNTS_PATH, 'utf8'),
@@ -883,9 +883,10 @@ export async function describeOs(app, /** @type {{ name?: any }} */ { name }) {
 /**
  * One-call Node bootstrap for an agentic P2P coding sandbox: ensures the default OS (`os/<name>`)
  * is created and bound if not already present, optionally converges an environment preset (such as
- * `'coding'` or `'data-science'`), and returns an opened `openSandbox()` handle.
+ * `'coding'` or `'data-science'`), and returns an opened `openSandbox()` handle. The options it
+ * does not read itself go to `createOs`.
  */
-export async function createSandbox(app, {
+export async function createSandbox(app, /** @type {CreateOsOptions & { preset?: any, envOptions?: any, latency?: boolean, caughtUp?: boolean }} */ {
   name = 'dev',
   domain = 'os',
   drive = 'vfs',

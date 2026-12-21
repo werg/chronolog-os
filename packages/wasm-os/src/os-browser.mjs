@@ -86,14 +86,17 @@ export const WASI_PROC_V3_EXCEPTIONS_V1 = 'wasm-eh-v1'
  */
 export const OS_SETTLEMENT_WINDOW_MS = 120_000
 
+/** @typedef {Exclude<import('@chronolog/peer-session').SettlementPolicy, 'none'>} OsSettlementPolicy a policy with signers (never `'none'`) */
+
 /**
  * Self-hosted or serverless settlement: the log's owner and admin devices anchor it (majority),
  * so no service is trusted. Nothing becomes final while too few of them are online, which only
  * delays transactions that opt into finality (registry claims). `osSettlement`
  * falls back to it only when the host offers no anchor key.
+ * @type {OsSettlementPolicy}
  */
 export const OWNER_SETTLEMENT = Object.freeze({
-  signers: Object.freeze({ roles: Object.freeze(['owner', 'admin']) }),
+  signers: Object.freeze({ roles: Object.freeze(/** @type {const} */ (['owner', 'admin'])) }),
   quorum: 'majority',
   slackMs: OS_SETTLEMENT_WINDOW_MS,
   intervalMs: 10_000,
@@ -108,11 +111,14 @@ export const OWNER_SETTLEMENT = Object.freeze({
  * so finality never depends on the owner being online. The log does not depend on it: its order
  * is authored, and with no host key this returns `OWNER_SETTLEMENT`. `overrides` adjusts the
  * window (tests use a short one).
+ * @param {{ anchorKeyHex?: string } | null} [info]
+ * @param {Record<string, any>} [overrides]
+ * @returns {OsSettlementPolicy}
  */
 export function osSettlement(info, overrides = {}) {
   const key = info?.anchorKeyHex
   if (typeof key !== 'string' || !key) return Object.keys(overrides).length ? { ...OWNER_SETTLEMENT, ...overrides } : OWNER_SETTLEMENT
-  return notaryPolicy(key, { slackMs: OS_SETTLEMENT_WINDOW_MS, intervalMs: 10_000, ...overrides })
+  return /** @type {OsSettlementPolicy} */ (notaryPolicy(key, { slackMs: OS_SETTLEMENT_WINDOW_MS, intervalMs: 10_000, ...overrides }))
 }
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/u
@@ -529,6 +535,7 @@ async function putOsServices(app, /** @type {{ servicesSource?: any, accountsSou
  * descriptors for a process tree), in one authority fact.
  */
 export async function bindInstalledOs(app, /** @type {BindInstalledOsOptions} */ { topic, drive, domain, drivePolicy, descriptor, module, imports, shellRef, config, alsoBind = null }) {
+  /** @type {{ code: string, params: any }[]} */
   const binds = [{ code: 'OS_BIND_REFUSED', params: { domain, topic, module, imports, config, initialState: osTopicState({ drive }) } }]
   // A page can supply its own drive program and policy in the same fact.
   // Never synthesize a second binding or silently discard a requested policy.
@@ -851,7 +858,7 @@ async function withStreams(app, run) {
  * @property {any} [operationId]
  * @property {any} [authorTimeMs]
  * @property {string} [ephemeral]
- * @property {string} [attest]
+ * @property {boolean | 'deferred'} [attest]
  * @property {boolean} [wait]
  */
 async function runCommand(app, /** @type {RunCommandOptions} */ {
@@ -1030,10 +1037,11 @@ export function prefetchOsProcess(app, /** @type {PrefetchOsProcessOptions} */ {
  * `/pkg/*` root manifests alone without unused package bodies, mounted VFS Prolly index + key
  * directory dentries, and optionally the nested WASI compute Worker via `app.warmCompute()`).
  */
-export async function prefetchOsShell(app, { warmCompute = false, ...options } = {}) {
+export async function prefetchOsShell(app, /** @type {{ warmCompute?: boolean, signal?: AbortSignal, [key: string]: any }} */ { warmCompute = false, ...options } = {}) {
   options.signal?.throwIfAborted()
   const warm = async () => warmCompute && typeof app?.warmCompute === 'function' && Boolean(await app.warmCompute())
-  const [worker, content] = await Promise.allSettled([warm(), prefetchShellContent(app, options)])
+  // Each is read for its value only after the rejections above are thrown
+  const [worker, content] = /** @type {any[]} */ (await Promise.allSettled([warm(), prefetchShellContent(app, options)]))
   options.signal?.throwIfAborted()
   const errors = [worker, content].filter(result => result.status === 'rejected').map(result => result.reason)
   if (errors.length > 1) throw new AggregateError(errors, 'Shell prefetch failed')

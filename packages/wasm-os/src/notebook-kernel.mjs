@@ -153,7 +153,7 @@ export function kernelTemplateProfile(env = {}) {
  * that did not finish within its budget, ended the process or produced no
  * reply is refused; its operation must not be committed.
  */
-export function kernelReply(proc, requestId, { cellFuel = KERNEL_BUDGET.cellFuel, cell = '' } = {}) {
+export function kernelReply(proc, requestId, /** @type {{ cellFuel?: number, cell?: string }} */ { cellFuel = KERNEL_BUDGET.cellFuel, cell = '' } = {}) {
   const which = cell ? 'This cell' : 'The cell'
   if (!record(proc)) throw refusal('missing', 'The kernel process is gone.')
   if (proc.status === 'exited' || proc.status === 'killed')
@@ -251,11 +251,26 @@ export function summarizeProgress(events) {
 }
 
 /**
+ * @typedef {object} KernelLiveStatus
+ * @property {string} state
+ * @property {string | null} pid
+ * @property {any} step
+ * @property {any} checkpointRoot
+ * @property {any} incarnation
+ * @property {any} ownerKey
+ * @property {boolean} canContinue
+ * @property {boolean} waitingForOtherOwner
+ * @property {any} waiting
+ * @property {any[]} [streams] what the running cell wrote so far, per stream (only while it runs)
+ * @property {string} [activeCell] the cell that wrote them
+ */
+/**
  * Zero-execution live status of a shared kernel process, folded purely from `proc`.
  * Tells peers whether the kernel is idle, paused mid-computation (`canContinue: true`, any peer
  * with `compute` permission can step it forward), waiting on child pipes, or waiting on another
  * owner's browser for an HTTP receipt (`waitingForOtherOwner: true`, so an offline-owner peer can
  * fork onto a kernel they own).
+ * @returns {KernelLiveStatus}
  */
 export function kernelLiveStatus(proc, { deviceKey = null, pid = proc?.pid } = {}) {
   if (!record(proc)) {
@@ -418,6 +433,17 @@ export const kernelUpdates = {
 }
 
 /**
+ * @typedef {object} KernelRun What `execute` answers (the fields a path does not produce are absent).
+ * @property {string} decision `spawn`, `run` or `fork`
+ * @property {boolean} requeued
+ * @property {any} kernel the kernel to name for the next cell
+ * @property {any} reply the cell's reply (nbformat outputs); null when the run yielded after its first quantum
+ * @property {boolean} [yielded] true when the run stopped after its first quantum (`yieldAfterFirst`)
+ * @property {any} [requestId] the request to hand to `continueRun` when the run yielded
+ * @property {number} [steps] the quanta a multi-quantum run took
+ * @property {any} [fetches] the requests the cell made, and what they brought
+ */
+/**
  * @typedef {object} CreateKernelSessionOptions
  * @property {any} [transport]
  * @property {any} [window]
@@ -500,6 +526,10 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
     return { ...kernelBasis(proc, pid), ...ready, count: 0, reused: false }
   }
 
+  /**
+   * Start a kernel (forked off the shared template when there is a clean one, else cold) and name it.
+   * @returns {Promise<{ pid: string, window?: any, count: number, forkedFromTemplate?: boolean, templatePid?: string, reseed?: string, [key: string]: any }>}
+   */
   async function spawn(signal = null) {
     if (signal?.aborted) throw interrupted()
     const activeTplPid = resolveTemplatePid()
@@ -578,7 +608,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
    * Advance a yielded kernel process by one committed quantum. Any peer with `compute`
    * permission on the kernel can call this to cooperatively step a long-running cell.
    */
-  async function stepOnce(pid, { signal = null, [observedCheckpoint]: observed } = {}) {
+  async function stepOnce(pid, /** @type {{ signal?: any, [observedCheckpoint]?: any }} */ { signal = null, [observedCheckpoint]: observed } = {}) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     if (signal?.aborted) throw interrupted()
     const current = observed ?? await transport.get(pid)
@@ -600,7 +630,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
    * `maxQuanta` steps. If another peer advances the kernel concurrently (`kernel:stale`), re-reads
    * the newer shared checkpoint and continues from there.
    */
-  async function continueRun({ pid, requestId, [observedCheckpoint]: observed, cell = '', maxQuanta = 16, signal = null, onProgress = null }) {
+  async function continueRun(/** @type {{ pid: any, requestId?: any, [observedCheckpoint]?: any, cell?: string, maxQuanta?: number, signal?: any, onProgress?: any }} */ { pid, requestId, [observedCheckpoint]: observed, cell = '', maxQuanta = 16, signal = null, onProgress = null }) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     if (!Number.isSafeInteger(maxQuanta) || maxQuanta < 1) throw refusal('invalid_budget', 'maxQuanta must be a positive integer.')
     let proc = observed ?? await transport.get(pid)
@@ -672,6 +702,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
    * or any other peer with `compute` permission can collaboratively step it to completion.
    * Pass `yieldAfterFirst: true` with `maxQuanta > 1` to return immediately after committing
    * the initial yielded checkpoint (so another peer can call `continueRun()`).
+   * @returns {Promise<KernelRun>}
    */
   async function execute(/** @type {{ named?: any, cell?: any, source?: any, intent?: string, requestId?: any, signal?: any, onProgress?: any, maxQuanta?: number, yieldAfterFirst?: boolean, stream?: any }} */ { named = null, cell, source, intent = 'run', requestId = newId(), signal = null, onProgress = null, maxQuanta = 1, yieldAfterFirst = false, stream = maxQuanta > 1 } = {}) {
     if (!Number.isSafeInteger(maxQuanta) || maxQuanta < 1) throw refusal('invalid_budget', 'maxQuanta must be a positive integer.')
@@ -852,6 +883,7 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
     async apply(updates, /** @type {{ check?: any, expected?: any, signal?: any }} */ { check, expected = null, signal = null }) {
       if (expected && !sameKernelState(kernelBasis(await query(expected.pid), expected.pid), expected))
         throw refusal('stale', 'The kernel moved on before this run was sent.')
+      /** @type {{ operationId?: string, authorTimeMs?: number } | undefined} */
       let identity
       if (simulate) {
         const preview = await simulate({ updates, ...(signal && { signal }) })

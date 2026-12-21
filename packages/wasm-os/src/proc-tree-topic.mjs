@@ -1,9 +1,18 @@
-import { procTreeComponent } from 'chronolog/proc-tree'
+import { procTreeComponent as component } from 'chronolog/proc-tree'
 import { componentProgram } from 'chronolog/reducer'
 import { applyStagedTopic, fieldsMatch } from './staged-topic.mjs'
+import { noteKernelRuns } from './kernel-runs.mjs'
 import { get as prollyGet } from 'chronolog:prolly'
 import { canonicalJson, sha256 } from 'chronolog:crypto'
 
+/**
+ * The component's reducer as this file uses it: its state, transactions and results are plain JSON
+ * (the declaration types them `unknown`).
+ * @type {{ reduce(state: any, tx: any, ctx: any): any, query(state: any, query: any, ctx: any): any, describe(): any }}
+ */
+const procTreeComponent = component
+/** @typedef {{ ok: false, code: string }} Refusal */
+/** @param {string} action @returns {Refusal} */
 const denied = action => ({ ok: false, code: `proc:${action}_denied` })
 const signalNames = new Set(['SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGKILL', 'SIGUSR1', 'SIGUSR2', 'SIGTERM', 'SIGWINCH'])
 const hex = /^[a-f0-9]{64}$/u
@@ -11,6 +20,7 @@ const anyObj = { type: 'object', properties: {}, additionalProperties: true }
 const own = (map, key) => map && Object.hasOwn(map, key) ? map[key] : null
 const procOf = (state, pid) => typeof pid === 'string' ? own(state?.procs, pid) : null
 const liveProc = proc => proc && proc.status !== 'killed' && proc.status !== 'exited'
+/** @param {string} code @returns {Refusal} */
 const refuse = code => ({ ok: false, code: 'proc:' + code })
 const SPAWN_FIELDS = ['pid', 'descriptorRef', 'lifecycle', 'entry', 'wasi', 'argv', 'env', 'cwd', 'tty', 'halt', 'permissions', 'runFirstQuantum', 'packages']
 // An exec with `writes` also narrows the process's capabilities (topicWrites).
@@ -155,6 +165,10 @@ function reduceProc(state, tx, ctx, virtualReceipt = false) {
   if (templateSpawn && procOf(result.state, pid)) {
     procs = { ...procs, [pid]: { ...procs[pid], sharedTemplate: true } }
   }
+  // A notebook cell run's fact, author and reply digest (kernel-runs.mjs): its provenance is read here
+  const target = typeof pid === 'string' ? procOf({ procs }, pid) : null
+  const noted = target ? noteKernelRuns(target, tx, tx.payload, sha256) : target
+  if (noted !== target) procs = { ...procs, [pid]: noted }
   if (action === 'fork') {
     const childPid = result.events?.find(event => event.type === 'proc.forked')?.payload?.childPid
     const inherited = virtualEffect(procOf(result.state, childPid))
@@ -345,7 +359,8 @@ function slimProcHistory(proc) {
 }
 
 export default componentProgram({
-  ...procTreeComponent,
+  ...component,
+  /** @param {any} state @param {any} tx @param {any} ctx */
   reduce(state, tx, ctx) {
     if (tx.payload.action === 'interact') return interact(state, tx, ctx)
     if (tx.payload.action === 'watch') return watch(state, tx, ctx)
@@ -367,6 +382,7 @@ export default componentProgram({
       return { ok: false, code: 'proc:invalid_staged_write' }
     } })
   },
+  /** @param {any} state @param {any} query @param {any} ctx */
   query(state, query, ctx) {
     if (query?.query === 'watchCursor') return own(state?.watchCursors, watchKey(query))
     if (query?.query === 'virtualHttp') return own(state?.virtualHttp, query.pid)

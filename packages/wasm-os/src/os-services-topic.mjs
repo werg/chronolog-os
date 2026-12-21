@@ -128,6 +128,7 @@ function signedTopic(kind, version, initialFields, /** @type {SignedTopicOptions
   const initial = { format: `chronolog-${kind}/${version}`, ...initialFields }
   const stagedCommands = new Set(staged)
   return componentProgram({
+    /** @param {any} state @param {any} tx @param {any} ctx */
     reduce(state, tx, ctx) {
       state ??= initial
       const { action, ...args } = tx.payload

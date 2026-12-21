@@ -13,6 +13,11 @@ const name = value => typeof value === 'string' && value.length > 0 && value.len
 const item = (map, key) => own(map, key) ? { present: true, value: map[key] } : abs
 const fail = (message) => { throw TypeError('persistent surface: ' + message) }
 
+/**
+ * @param {string} scope
+ * @param {unknown} value
+ * @returns {any} the value as plain immutable JSON (its shape is the caller's to know)
+ */
 function freeze(scope, value) {
   // Use the same plain immutable JSON contract that will carry a prepared change.
   return operation({ id: FORMAT, scope, basis: null, intent: value }).intent
