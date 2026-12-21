@@ -85,7 +85,7 @@ export async function checkPuzzleCollection(browser) {
     const offset = packed.indexOf(10) + 1
     const raw = inflateSync(packed.subarray(offset))
     const length = raw.readUInt32LE()
-    const meta = JSON.parse(raw.subarray(4, 4 + length))
+    const meta = JSON.parse(raw.subarray(4, 4 + length).toString('utf8'))
     const machine = raw.subarray(4 + length, 4 + length + meta.memory + meta.globals)
     const pixels = raw.subarray(4 + length + meta.memory + meta.globals)
     return {meta, machine, pixels}
@@ -178,8 +178,8 @@ export async function checkActionHistory(page, screenshot) {
 
 // Exercise the actual template modules from the adjacent Tendriller checkout.
 export async function checkProjectEdits(directory = new URL('../../../tendriller/docs/tutorial/templates/desktop/',import.meta.url)) {
-  const {planAction,reconstruct,tilePath} = await import(new URL('app-actions.mjs',directory))
-  const {fingerprint} = await import(new URL('app-saves.mjs',directory))
+  const {planAction,reconstruct,tilePath} = await import(new URL('app-actions.mjs',directory).href)
+  const {fingerprint} = await import(new URL('app-saves.mjs',directory).href)
   const encode = obj => new TextEncoder().encode(JSON.stringify(obj))
   const base = {active:0,version:1,documents:[{text:'A'.repeat(500),cursor:500,anchor:500,modified:true}]}
   const typed = structuredClone(base)

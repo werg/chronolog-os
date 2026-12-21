@@ -60,7 +60,9 @@ const AS_OF_MINUTES = 5
 const palette = ['#000', '#c4302b', '#2f7d32', '#a6750b', '#2f6fd0', '#9c3fb0', '#11808a', '#888',
   '#555', '#e5534b', '#57ab5a', '#c69026', '#539bf5', '#b083f0', '#39c5cf', '#bbb']
 export function ansiToHtml(text) {
-  let out = '', style = {}
+  let out = ''
+  /** @type {{ bold?: boolean, italic?: boolean, underline?: boolean, color?: string, background?: string }} */
+  let style = {}
   const open = () => {
     const css = [style.color && 'color:' + style.color, style.background && 'background:' + style.background,
       style.bold && 'font-weight:bold', style.italic && 'font-style:italic', style.underline && 'text-decoration:underline'].filter(Boolean)
@@ -432,7 +434,7 @@ function cellView(cell) {
   // The cell's own actions act on it; pressing one does not move focus into its editor
   tools.addEventListener('mousedown', event => event.stopPropagation())
   tools.addEventListener('click', event => {
-    const act = event.target.closest?.('button[data-cell]')?.dataset.cell
+    const act = /** @type {Element} */ (event.target).closest?.('button[data-cell]')?.getAttribute('data-cell')
     if (!act) return
     if (act === 'link') {
       // The Desktop builds the cell's link, copies it and says so.
@@ -450,7 +452,7 @@ function cellView(cell) {
       if (selected) views.get(selected)?.el.focus()
     }
   })
-  view.tool('type').addEventListener('change', event => { select(cell.id, false); changeType(event.target.value) })
+  view.tool('type').addEventListener('change', event => { select(cell.id, false); changeType(/** @type {HTMLSelectElement} */ (event.target).value) })
   el.addEventListener('mousedown', () => select(cell.id, false))
   view.rendered.addEventListener('dblclick', () => { view.editing = true; markdownView(find(cell.id), view) })
   return view
@@ -1230,10 +1232,10 @@ function openMenu(trigger) {
   const box = trigger.getBoundingClientRect()
   menu.style.top = Math.round(box.bottom + 4) + 'px'
   menu.style.left = Math.round(Math.max(4, Math.min(box.left, document.documentElement.clientWidth - menu.offsetWidth - 4))) + 'px'
-  const items = [...menu.querySelectorAll('[role=menuitem]')]
+  const items = /** @type {HTMLElement[]} */ ([...menu.querySelectorAll('[role=menuitem]')])
   items[0]?.focus()
   menu.onkeydown = event => {
-    const at = items.indexOf(document.activeElement)
+    const at = items.indexOf(/** @type {HTMLElement} */ (document.activeElement))
     if (event.key === 'Escape') { event.preventDefault(); closeMenu() }
     else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
@@ -1259,11 +1261,11 @@ function bind() {
     notices: () => download('Notebook-LICENSES.txt', notices, 'text/plain'),
   }
   for (const button of document.querySelectorAll('[data-act]')) {
-    if (button.tagName === 'BUTTON') button.addEventListener('click', () => { closeMenu(); void actions[button.dataset.act]?.() })
+    if (button.tagName === 'BUTTON') button.addEventListener('click', () => { closeMenu(); void actions[button.getAttribute('data-act')]?.() })
   }
   for (const trigger of document.querySelectorAll('[data-menu]')) {
     trigger.addEventListener('click', event => { event.stopPropagation(); openMenu(trigger) })
-    trigger.addEventListener('keydown', event => {
+    trigger.addEventListener('keydown', (/** @type {KeyboardEvent} */ event) => {
       if (event.key === 'ArrowDown' && openedMenu?.trigger !== trigger) { event.preventDefault(); openMenu(trigger) }
     })
   }
@@ -1281,8 +1283,9 @@ function bind() {
   addEventListener('pointerdown', event => { if (openedMenu && !openedMenu.menu.contains(event.target) && event.target !== openedMenu.trigger) closeMenu(false) }, true)
   addEventListener('keydown', event => {
     // Editors, menus and the cell type keep their own keys, and Enter or Space presses a focused button
-    if (event.target.closest?.('.cm-editor, select, input, [role=menu]')) return
-    if (event.target.closest?.('button') && (event.key === 'Enter' || event.key === ' ')) return
+    const target = /** @type {Element} */ (event.target)
+    if (target.closest?.('.cm-editor, select, input, [role=menu]')) return
+    if (target.closest?.('button') && (event.key === 'Enter' || event.key === ' ')) return
     const cell = selected && find(selected)
     if (!cell) return
     const index = position(selected)
