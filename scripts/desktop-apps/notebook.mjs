@@ -31,14 +31,27 @@ const style = `
 --line:light-dark(#dfe3e6,#2c3438);--panel:light-dark(#f3f5f6,#1b2226);--accent:#2f6fd0;--warn:light-dark(#8a5a00,#e3b45a);--error:light-dark(#b3261e,#f28b82)}
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
 body{display:flex;flex-direction:column}
-#toolbar{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--panel)}
-#toolbar button,#toolbar select,#banner button{font:inherit;font-size:13px;padding:3px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:inherit;cursor:pointer}
-#toolbar button:disabled{opacity:.45;cursor:default}#toolbar .gap{flex:1}#toolbar .sep{width:1px;align-self:stretch;background:var(--line);margin:0 4px}
-#kernel{padding:3px 10px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px}
-#kernel.running{color:var(--accent)}
+#toolbar{display:flex;gap:4px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--panel)}
+#toolbar button,#banner button,.cell-tools button,.cell-tools select{font:inherit;font-size:13px;padding:3px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:inherit;cursor:pointer}
+#toolbar button:hover:not(:disabled),.cell-tools button:hover:not(:disabled){background:var(--panel)}
+#toolbar button:disabled,.cell-tools :disabled{opacity:.45;cursor:default}#toolbar .gap{flex:1}
+#toolbar [hidden],.menu[hidden]{display:none}
+#toolbar .primary{background:var(--accent);border-color:var(--accent);color:#fff}#toolbar .primary:hover:not(:disabled){background:#285fb3}
+.split{display:inline-flex}.split>button:first-child,.split>button:nth-child(2){border-radius:6px 0 0 6px}
+.split>.caret{border-radius:0 6px 6px 0;padding:3px 6px;border-left-color:color-mix(in srgb,#fff 35%,var(--accent))}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.menu{position:fixed;z-index:20;min-width:12rem;display:grid;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--bg);box-shadow:0 8px 28px rgba(0,0,0,.2)}
+.menu [role=menuitem]{all:unset;box-sizing:border-box;padding:6px 10px;border-radius:5px;cursor:pointer;font-size:13px}
+.menu [role=menuitem]:hover,.menu [role=menuitem]:focus-visible{background:var(--panel);outline:2px solid var(--accent);outline-offset:-2px}
+#kernel-bar{display:flex;align-items:center;gap:4px;padding:2px 10px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+#kernel{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px}
+#kernel.running{color:var(--accent)}#kernel .dot{color:#2f7d5b;font-size:10px}
+#kernel-info{font:inherit;font-size:12px;line-height:1;padding:2px 5px;border:0;border-radius:9px;background:none;color:var(--muted);cursor:pointer}
+#kernel-info[aria-expanded=true]{background:var(--panel);color:var(--fg)}
+#kernel-more{padding:2px 10px 4px;font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);border-bottom:1px solid var(--line);overflow-wrap:anywhere}#kernel-more[hidden]{display:none}
 #banner{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;background:light-dark(#fff4d6,#3a2f12);border-bottom:1px solid var(--line)}
 #banner[hidden]{display:none}#banner span{flex:1 1 280px}
-#cells{flex:1;overflow:auto;padding:10px 12px 80px}
+#cells{flex:1;overflow:auto;padding:16px 12px 80px}
 .cell{display:flex;gap:6px;padding:4px 6px;border:1px solid transparent;border-left:3px solid transparent;border-radius:4px;margin-bottom:6px;outline:none}
 .cell.selected{border-left-color:var(--accent);background:light-dark(#f6f9fd,#182029)}
 .cell.running{border-left-color:var(--accent);background:light-dark(#eef5ff,#162333)}
@@ -57,39 +70,53 @@ body{display:flex;flex-direction:column}
 .outputs img{max-width:100%;background:#fff;border-radius:4px}.outputs .rich{margin:4px 0;overflow-x:auto}
 .outputs table{border-collapse:collapse;font-size:12.5px}.outputs th,.outputs td{border:1px solid var(--line);padding:2px 8px;text-align:right}
 .note{font-size:12px;color:var(--muted)}.note:empty{display:none}.note.running{color:var(--accent);display:flex;align-items:center;gap:6px;padding:4px 0}.note.warn{color:var(--warn)}.note.error{color:var(--error)}
-.ran{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--muted);margin:2px 0}.ran:empty{display:none}
+.ran{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:11.5px;color:var(--muted);opacity:.85;margin:2px 0}.ran:empty{display:none}
 .trust{padding:0 6px;border:1px solid var(--line);border-radius:9px;font-size:11px}.trust[data-tone=ok]{border-color:#2f7d5b;color:#2f7d5b}
+.trust.quiet{padding:0;border:0;font-size:12px;cursor:help}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .trust[data-tone=info]{border-color:#2f6db3;color:#2f6db3}.trust[data-tone=violet]{border-color:#7a4fb3;color:#7a4fb3}
 .trust[data-tone=warn]{border-color:var(--warn);color:var(--warn)}.trust[data-tone=danger]{border-color:var(--error);color:var(--error)}
 .stored{padding:10px;border:1px dashed var(--line);border-radius:4px;font-size:12px;color:var(--muted)}.stored img{display:block}
-.cell{position:relative}.cell-link{position:absolute;top:2px;right:2px;opacity:0;font:inherit;font-size:11px;padding:0 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--muted)}
-.cell:hover>.cell-link,.cell.selected>.cell-link,.cell-link:focus-visible{opacity:1}
+/* A cell's own actions float on its top edge while it is hovered, selected or focused */
+.cell{position:relative}.cell-tools{position:absolute;z-index:2;top:-11px;right:8px;display:flex;gap:2px;padding:1px;border:1px solid var(--line);border-radius:7px;background:var(--bg);opacity:0;transition:opacity .12s}
+.cell-tools button,.cell-tools select{font-size:11.5px;padding:0 6px;min-height:22px;border-color:transparent;color:var(--muted)}
+.cell-tools button:hover:not(:disabled),.cell-tools select:hover{color:var(--fg)}.cell-tools [hidden]{display:none}
+.cell:hover>.cell-tools,.cell.selected>.cell-tools,.cell-tools:focus-within{opacity:1}
 .cell.revealed{outline:3px solid #e0a800;outline-offset:2px}@media (prefers-reduced-motion:no-preference){.cell.revealed{transition:outline-color .4s}}
 .compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:4px}.compare:empty{display:none}
 .compare>div{border:1px solid var(--line);border-radius:4px;padding:4px 8px;min-width:0}.compare h4{margin:2px 0 4px;font-size:12px;color:var(--muted)}
 .compare>button{grid-column:1/-1;justify-self:start;font:inherit;font-size:12px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:inherit}
 /* Phones (UX8a): one column, room for the on-screen keyboard and the home bar, and touch-sized controls */
-@media (max-width:600px){.cell{flex-direction:column;gap:2px}.prompt{flex:none;text-align:left;padding-top:0}#cells{padding:8px 6px calc(80px + env(safe-area-inset-bottom))}.compare{grid-template-columns:1fr}#toolbar .sep,#toolbar .gap{display:none}}
-@media (pointer:coarse){#toolbar button,#toolbar select,#banner button,.compare>button{min-height:40px;padding:6px 12px}.cm-content,select,input,textarea{font-size:16px}.cell-link{opacity:1}}
+@media (max-width:600px){.cell{flex-direction:column;gap:2px}.prompt{flex:none;text-align:left;padding-top:0}#cells{padding:14px 6px calc(80px + env(safe-area-inset-bottom))}.compare{grid-template-columns:1fr}}
+/* Touch: no hover, so the selected cell keeps its actions in view and the others hide theirs */
+@media (pointer:coarse){#toolbar button,#banner button,.compare>button,.menu [role=menuitem]{min-height:40px;padding:6px 12px}.cm-content,select,input,textarea{font-size:16px}
+.cell-tools{opacity:0;pointer-events:none;top:-18px}.cell.selected>.cell-tools{opacity:1;pointer-events:auto}.cell-tools button,.cell-tools select{min-height:34px;min-width:34px}}
+@media (prefers-reduced-motion:reduce){.cell-tools{transition:none}}
 `
 
+// One row: Run (a split button whose menu has Run all; ■ Stop while this window runs a cell), + Code,
+// + Text, and ⋯ for the rest. Moving, retyping and deleting a cell are on the cell (.cell-tools).
 const markup = `<div id="toolbar" role="toolbar" aria-label="Notebook">
-<button data-act="run" title="Run the cell and select the next (Shift+Enter)">▶ Run</button>
-<button data-act="run-all" title="Run every code cell from the top">Run all</button>
-<button data-act="interrupt" title="Abandon the run in progress; the kernel keeps its state from before it">■ Interrupt</button>
-<span class="sep"></span>
+<span class="split" role="group" aria-label="Run">
+<button data-act="run" class="primary" title="Run the cell and select the next (Shift+Enter)" aria-keyshortcuts="Shift+Enter">▶ Run</button>
+<button data-act="interrupt" class="primary" hidden title="Stop the run in progress; the kernel keeps its state from before it">■ Stop</button>
+<button data-menu="run-menu" class="primary caret" aria-label="More ways to run" title="More ways to run" aria-haspopup="menu" aria-expanded="false" aria-controls="run-menu">▾</button>
+</span>
+<div class="menu" id="run-menu" role="menu" aria-label="Run" hidden>
+<button role="menuitem" tabindex="-1" data-act="run-all" title="Run every code cell from the top">Run all</button>
+</div>
 <button data-act="add-code" title="Add a code cell below (B)">+ Code</button>
 <button data-act="add-markdown" title="Add a text cell below">+ Text</button>
-<button data-act="up" title="Move the cell up">↑</button><button data-act="down" title="Move the cell down">↓</button>
-<button data-act="delete" title="Delete the cell">Delete</button>
-<select id="cell-type" aria-label="Cell type"><option value="code">Code</option><option value="markdown">Text</option><option value="raw">Raw</option></select>
 <span class="gap"></span>
-<button data-act="as-of" title="Run the selected cell on a fork of the kernel as it was 5 minutes ago, beside the present one">As of 5 min ago</button>
-<button data-act="export" title="Download this notebook as an .ipynb file, plots included">Export .ipynb</button>
-<button data-act="publish" title="Download a page of the cells and their outputs, which anyone can open; nothing on it runs">Publish page</button>
-<button data-act="notices" title="Licenses of the bundled software">Licenses</button>
+<button data-menu="more-menu" aria-label="More notebook actions" title="Compare, export, publish and licenses" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu">⋯</button>
+<div class="menu" id="more-menu" role="menu" aria-label="Notebook actions" hidden>
+<button role="menuitem" tabindex="-1" data-act="as-of" title="Run the selected cell on a fork of the kernel as it was 5 minutes ago, beside the present one">Run as of 5 min ago</button>
+<button role="menuitem" tabindex="-1" data-act="export" title="Download this notebook as an .ipynb file, plots included">Export .ipynb</button>
+<button role="menuitem" tabindex="-1" data-act="publish" title="Download a page of the cells and their outputs, which anyone can open; nothing on it runs">Publish page</button>
+<button role="menuitem" tabindex="-1" data-act="notices" title="Licenses of the bundled software">Licenses</button>
 </div>
-<div id="kernel" role="status"></div>
+</div>
+<div id="kernel-bar"><div id="kernel" role="status"></div><button type="button" id="kernel-info" aria-label="Kernel details" title="Kernel details" aria-expanded="false" aria-controls="kernel-more">ⓘ</button></div>
+<div id="kernel-more" hidden></div>
 <div id="banner" role="alert" hidden></div>
 <main id="cells" aria-label="Cells"></main>`
 

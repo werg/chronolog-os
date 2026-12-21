@@ -16,7 +16,8 @@ import { connectNotebook, fromIpynb, ipynbLens, ipynbText } from 'chronolog-ipyn
 import { EXPLORE_NOTEBOOK } from 'chronolog-notebook-seed'
 import { inlineOutputs, outputFiles } from '../../packages/wasm-os/src/notebook-outputs.mjs'
 import { notebookPageHtml } from './notebook-publish.mjs'
-import { cellLabel, installResult, linkedCell, nextCellAfterFreshRun, outputsLabel, peerActivityText, progressText, size } from './notebook-status.mjs'
+import { PREVIEW_HEIGHT, PREVIEW_WIDTH, drawPreview, plotUrl, previewModel } from './notebook-preview.mjs'
+import { cellLabel, installResult, kernelLine, linkedCell, nextCellAfterFreshRun, outputsLabel, peerActivityText, progressText, size, trustMark } from './notebook-status.mjs'
 
 const notices = globalThis.chronologNotebookNotices ?? ''
 const $ = selector => document.querySelector(selector)
@@ -178,6 +179,23 @@ function recordTrust(run, trust) {
   })
 }
 
+// A quiet badge (trustMark) shows a mark; its tooltip and accessible name keep the same words.
+function paintTrust(badge, { state, label, tone = null, detail = null }) {
+  badge.dataset.state = state
+  if (tone) badge.dataset.tone = tone
+  badge.title = detail ? label + ' · ' + detail : label
+  const symbol = trustMark({ state, tone })
+  if (!symbol) { badge.textContent = label; return }
+  badge.classList.add('quiet')
+  const mark = document.createElement('span')
+  mark.setAttribute('aria-hidden', 'true')
+  mark.textContent = symbol
+  const words = document.createElement('span')
+  words.className = 'sr'
+  words.textContent = label
+  badge.replaceChildren(mark, words)
+}
+
 // The Desktop's trust badge for the run (UX2's trustBadge, answered by the host): who signed it,
 // whether this window ran it, and what this browser checked. Nothing is claimed until it answers.
 function trustBadge(run) {
@@ -185,13 +203,9 @@ function trustBadge(run) {
   badge.className = 'trust'
   const known = trusted.get(run.operationId)
   if (known) {
-    badge.dataset.state = known.state
-    if (known.tone) badge.dataset.tone = known.tone
-    badge.textContent = known.label
-    if (known.detail) badge.title = known.detail
+    paintTrust(badge, known)
   } else if (connection && typeof run.operationId === 'string') {
-    badge.dataset.state = 'checking'
-    badge.textContent = 'Checking…'
+    paintTrust(badge, { state: 'checking', label: 'Checking…' })
     trusted.set(run.operationId, { state: 'checking', label: 'Checking…' })
     connection.kernel({ op: 'trust', operationId: run.operationId, by: run.by }).then(
       answer => { trusted.set(run.operationId, { state: String(answer?.state ?? 'unknown'), label: String(answer?.label ?? 'Not checked'),
@@ -199,8 +213,7 @@ function trustBadge(run) {
       () => { trusted.set(run.operationId, { state: 'unknown', label: 'Not checked' }) },
     ).finally(render)
   } else {
-    badge.dataset.state = 'unknown'
-    badge.textContent = 'Not checked'
+    paintTrust(badge, { state: 'unknown', label: 'Not checked' })
   }
   return badge
 }
@@ -306,7 +319,6 @@ function select(id, focus = true) {
   if (!find(id)) return
   selected = id
   for (const [cellId, view] of views) view.el.classList.toggle('selected', cellId === id)
-  $('#cell-type').value = find(id).cell_type
   if (focus) views.get(id)?.el.focus({ preventScroll: false })
 }
 
@@ -333,18 +345,40 @@ function cellView(cell) {
   el.dataset.id = cell.id
   el.innerHTML = '<div class="prompt"></div><div class="body"><div class="editor"></div><div class="rendered"></div>' +
     '<div class="ran"></div><div class="outputs"></div><div class="note" role="status"></div><div class="compare"></div></div>' +
-    '<button type="button" class="cell-link" title="Copy link to this cell" aria-label="Copy link to this cell">Link</button>'
+    '<div class="cell-tools" role="toolbar" aria-label="Cell actions">' +
+    '<button type="button" data-cell="up" title="Move cell up" aria-label="Move cell up">↑</button>' +
+    '<button type="button" data-cell="down" title="Move cell down" aria-label="Move cell down">↓</button>' +
+    '<select data-cell="type" aria-label="Cell type" title="Cell type (M: text, Y: code)"><option value="code">Code</option><option value="markdown">Text</option><option value="raw">Raw</option></select>' +
+    '<button type="button" data-cell="link" class="cell-link" title="Copy link to this cell" aria-label="Copy link to this cell">Link</button>' +
+    '<button type="button" data-cell="delete" title="Delete cell" aria-label="Delete cell">✕</button></div>'
+  const tools = el.querySelector('.cell-tools')
   const view = { el, prompt: el.querySelector('.prompt'), editor: el.querySelector('.editor'),
     rendered: el.querySelector('.rendered'), outputs: el.querySelector('.outputs'), note: el.querySelector('.note'),
     ran: el.querySelector('.ran'), compare: el.querySelector('.compare'),
+    tool: name => tools.querySelector(`[data-cell="${name}"]`),
     editing: false, editorView: null, type: cell.cell_type }
-  const link = el.querySelector('.cell-link')
-  link.hidden = typeof connection?.link !== 'function'
-  link.addEventListener('mousedown', event => event.stopPropagation())
-  // The Desktop builds the cell's link, copies it and says so.
-  link.addEventListener('click', () => {
-    try { connection.link(cell.id) } catch (error) { note(cell.id, 'No link: ' + (error?.message ?? error), 'warn') }
+  // The cell's own actions act on it; pressing one does not move focus into its editor
+  tools.addEventListener('mousedown', event => event.stopPropagation())
+  tools.addEventListener('click', event => {
+    const act = event.target.closest?.('button[data-cell]')?.dataset.cell
+    if (!act) return
+    if (act === 'link') {
+      // The Desktop builds the cell's link, copies it and says so.
+      try { connection.link(cell.id) } catch (error) { note(cell.id, 'No link: ' + (error?.message ?? error), 'warn') }
+      return
+    }
+    select(cell.id, false)
+    if (act === 'up' || act === 'down') {
+      move(act === 'up' ? -1 : 1)
+      // The cell moved in the page; keep focus on the same control while it still applies
+      const again = views.get(cell.id)?.tool(act)
+      if (again && !again.disabled) again.focus(); else views.get(cell.id)?.el.focus()
+    } else if (act === 'delete') {
+      remove()
+      if (selected) views.get(selected)?.el.focus()
+    }
   })
+  view.tool('type').addEventListener('change', event => { select(cell.id, false); changeType(event.target.value) })
   el.addEventListener('mousedown', () => select(cell.id, false))
   view.rendered.addEventListener('dblclick', () => { view.editing = true; markdownView(find(cell.id), view) })
   return view
@@ -412,6 +446,12 @@ function updateView(cell, view) {
   view.el.dataset.cellNumber = String(position(cell.id) + 1)
   // Named for screen readers; the [n]: prompt is visual only
   const number = position(cell.id) + 1
+  view.tool('up').disabled = number <= 1
+  view.tool('down').disabled = number >= doc.cells.length
+  view.tool('delete').disabled = isLocalRunning
+  view.tool('type').disabled = isLocalRunning
+  if (view.tool('type').value !== cell.cell_type) view.tool('type').value = cell.cell_type
+  view.tool('link').hidden = typeof connection?.link !== 'function'
   view.el.setAttribute('aria-label', cellLabel(cell, number, { running: isRunning, queued: isQueued }))
   view.el.setAttribute('aria-busy', String(isRunning))
   view.prompt.setAttribute('aria-hidden', 'true')
@@ -488,7 +528,6 @@ function render() {
     updateView(cell, view)
   })
   if (!find(selected)) selected = doc.cells[0]?.id ?? null
-  if (selected) $('#cell-type').value = find(selected).cell_type
   renderKernel()
 }
 
@@ -497,41 +536,40 @@ function formatElapsed(startedAt) {
   return secs > 0 ? ` (${secs}s)` : ''
 }
 
+// The kernel line says what the kernel is doing in a few words; its ⓘ opens the details (process,
+// state, fork source, who else is here), which are also its tooltip and its data-pid/-step attributes.
 function renderKernel() {
   const kernel = doc.kernel
   const line = $('#kernel')
   const activity = peerActivityText(peerStatus, doc.cells)
-  const viewerNames = peers.map(p => p?.label).filter(Boolean)
-  const viewerText = viewerNames.length ? ' · with ' + viewerNames.slice(0, 3).join(', ') + (viewerNames.length > 3 ? ` +${viewerNames.length - 3}` : '') : ''
   const remoteBusy = Boolean(remoteRunner() || peerStatus?.coprocessing)
   const isBusy = Boolean(running || continuing || remoteBusy)
   line.classList.toggle('running', isBusy)
-  let text = ''
-  if (running) {
-    const num = position(running.id) + 1
-    const elapsed = formatElapsed(running.startedAt)
-    const detail = running.progressMsg ? ' · ' + running.progressMsg : ''
-    if (!kernel) {
-      text = 'Kernel: starting Python…' + detail + elapsed + viewerText
-    } else {
-      const what = [kernel.implementation === 'ipython' ? 'IPython' : 'Python', kernel.python].filter(Boolean).join(' ')
-      text = 'Kernel: ' + what + ' · running cell ' + (num > 0 ? num : '') + '…' + detail + elapsed + viewerText
-    }
-  } else if (!kernel) {
-    text = 'Kernel: none yet. The first run starts one in this window.' + (activity ? ' · ' + activity : '') + viewerText
-  } else {
-    const what = [kernel.implementation === 'ipython' ? 'IPython' : 'Python', kernel.python].filter(Boolean).join(' ')
-    text = 'Kernel: ' + what + ' · process ' + kernel.pid + ' · state ' + kernel.step +
-      (kernel.forkedFrom ? ' · forked from ' + kernel.forkedFrom.pid + ' at state ' + kernel.forkedFrom.step : '') +
-      (rewound ? ' · this is an earlier point: the next run restores its kernel' : '') +
-      (activity ? ' · ' + activity : '') + viewerText
+  const { summary, details, state } = kernelLine(kernel, {
+    running: Boolean(running), cellNumber: running ? position(running.id) + 1 : 0,
+    elapsed: running ? formatElapsed(running.startedAt) : '', rewound, activity,
+    viewers: peers.map(p => p?.label),
+  })
+  line.dataset.state = isBusy ? 'running' : state
+  for (const [key, value] of [['pid', kernel?.pid], ['step', kernel?.step], ['forkedFrom', kernel?.forkedFrom?.pid]]) {
+    if (value != null && value !== '') line.dataset[key] = String(value); else delete line.dataset[key]
   }
-  if (isBusy) {
-    line.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>' + escape(text) + '</span>'
-  } else {
-    line.textContent = text
+  line.title = details || summary
+  line.innerHTML = (isBusy ? '<span class="spinner" aria-hidden="true"></span>' : '') + '<span>' + escape(summary) + '</span>' +
+    (!isBusy && kernel ? '<span class="dot" aria-hidden="true">●</span>' : '')
+  const info = $('#kernel-info'), more = $('#kernel-more')
+  info.hidden = !details
+  if (more.textContent !== details) more.textContent = details
+  if (!details && !more.hidden) { more.hidden = true; info.setAttribute('aria-expanded', 'false') }
+  // ▶ Run becomes ■ Stop while this window runs a cell or has cells waiting to run
+  const busyHere = Boolean(running || queue.length > 0)
+  const run = $('[data-act="run"]'), stop = $('[data-act="interrupt"]')
+  if (run.hidden !== busyHere) {
+    const hadFocus = document.activeElement === (busyHere ? run : stop)
+    run.hidden = busyHere
+    stop.hidden = !busyHere
+    if (hadFocus) (busyHere ? stop : run).focus()
   }
-  $('[data-act="interrupt"]').disabled = !(running || queue.length > 0)
 }
 
 function banner(text, actions = []) {
@@ -1050,6 +1088,41 @@ function load(next) {
   if (kernelMoved) drainQueueIfIdle()
 }
 
+// The toolbar's two menus (Run's ▾ and ⋯): arrow keys move, Enter runs, Escape or a click outside
+// closes, and focus returns to the button that opened it.
+let openedMenu = null
+function closeMenu(refocus = true) {
+  if (!openedMenu) return
+  const { menu, trigger } = openedMenu
+  openedMenu = null
+  menu.hidden = true
+  trigger.setAttribute('aria-expanded', 'false')
+  if (refocus) trigger.focus()
+}
+function openMenu(trigger) {
+  const wasOpen = openedMenu?.trigger === trigger
+  closeMenu(false)
+  if (wasOpen) return
+  const menu = document.getElementById(trigger.dataset.menu)
+  openedMenu = { menu, trigger }
+  menu.hidden = false
+  trigger.setAttribute('aria-expanded', 'true')
+  const box = trigger.getBoundingClientRect()
+  menu.style.top = Math.round(box.bottom + 4) + 'px'
+  menu.style.left = Math.round(Math.max(4, Math.min(box.left, document.documentElement.clientWidth - menu.offsetWidth - 4))) + 'px'
+  const items = [...menu.querySelectorAll('[role=menuitem]')]
+  items[0]?.focus()
+  menu.onkeydown = event => {
+    const at = items.indexOf(document.activeElement)
+    if (event.key === 'Escape') { event.preventDefault(); closeMenu() }
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      items[(at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus()
+    } else if (event.key === 'Home' || event.key === 'End') { event.preventDefault(); items[event.key === 'Home' ? 0 : items.length - 1]?.focus() }
+    else if (event.key === 'Tab') closeMenu(false)
+  }
+}
+
 function bind() {
   const actions = {
     run: () => selected && runAndAdvance(selected),
@@ -1066,16 +1139,29 @@ function bind() {
     notices: () => download('Notebook-LICENSES.txt', notices, 'text/plain'),
   }
   for (const button of document.querySelectorAll('[data-act]')) {
-    if (button.tagName === 'BUTTON') button.addEventListener('click', () => void actions[button.dataset.act]?.())
+    if (button.tagName === 'BUTTON') button.addEventListener('click', () => { closeMenu(); void actions[button.dataset.act]?.() })
   }
-  $('#cell-type').addEventListener('change', event => changeType(event.target.value))
+  for (const trigger of document.querySelectorAll('[data-menu]')) {
+    trigger.addEventListener('click', event => { event.stopPropagation(); openMenu(trigger) })
+    trigger.addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown' && openedMenu?.trigger !== trigger) { event.preventDefault(); openMenu(trigger) }
+    })
+  }
+  $('#kernel-info').addEventListener('click', () => {
+    const more = $('#kernel-more')
+    more.hidden = !more.hidden
+    $('#kernel-info').setAttribute('aria-expanded', String(!more.hidden))
+  })
   // Links in rendered Markdown would replace the notebook in this frame.
   $('#cells').addEventListener('click', event => {
     const link = event.target.closest?.('a[href]')
     if (link && !link.getAttribute('href').startsWith('#')) event.preventDefault()
   })
+  addEventListener('pointerdown', event => { if (openedMenu && !openedMenu.menu.contains(event.target) && event.target !== openedMenu.trigger) closeMenu(false) }, true)
   addEventListener('keydown', event => {
-    if (event.target.closest?.('.cm-editor') || event.target.tagName === 'SELECT') return
+    // Editors, menus and the cell type keep their own keys, and Enter or Space presses a focused button
+    if (event.target.closest?.('.cm-editor, select, input, [role=menu]')) return
+    if (event.target.closest?.('button') && (event.key === 'Enter' || event.key === ' ')) return
     const cell = selected && find(selected)
     if (!cell) return
     const index = position(selected)

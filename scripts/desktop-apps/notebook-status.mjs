@@ -122,3 +122,44 @@ export function nextCellAfterFreshRun(prevCells, nextCells, currentSelected) {
   const next = nextCells[latestIndex + 1]
   return next ? next.id : latest.id
 }
+
+// Ordinary provenance is quiet: a small mark whose tooltip and accessible name carry the badge's words.
+// What deserves a look (not checked, overturned, refused, any warning tone) keeps its words on screen.
+const QUIET_TRUST = { 'ran-here': '✓', checked: '✓', proved: '✓', checking: '…', pending: '◌' }
+/** The mark a run's trust badge shows instead of its words, or null when the words stay visible. */
+export function trustMark({ state, tone = null } = {}) {
+  return Object.hasOwn(QUIET_TRUST, state) && tone !== 'warn' && tone !== 'danger' ? QUIET_TRUST[state] : null
+}
+
+const pythonName = kernel => ['Python', typeof kernel?.python === 'string' ? kernel.python.split('.').slice(0, 2).join('.') : '']
+  .filter(Boolean).join(' ')
+
+/**
+ * The kernel line: a compact `summary` ("Python 3.13 · idle"), the `details` its ⓘ popover shows
+ * (implementation and full version, process id, state, fork source, who else has the notebook open),
+ * and its `state` (none, idle, running, earlier).
+ */
+export function kernelLine(kernel, { running = false, cellNumber = 0, elapsed = '', rewound = false, activity = '', viewers = [] } = {}) {
+  const name = pythonName(kernel)
+  let summary, state
+  if (running) {
+    state = 'running'
+    summary = kernel ? `${name} · running ${cellNumber > 0 ? 'cell ' + cellNumber : 'a cell'}…${elapsed}` : `Starting Python…${elapsed}`
+  } else if (!kernel) {
+    state = 'none'
+    summary = 'No kernel yet · the first run starts one'
+  } else {
+    state = rewound ? 'earlier' : 'idle'
+    summary = name + ' · ' + (rewound ? 'an earlier point: the next run restores it' : activity || 'idle')
+  }
+  if ((running || !kernel || rewound) && activity) summary += ' · ' + activity
+  const details = []
+  if (kernel) {
+    details.push([kernel.implementation === 'ipython' ? 'IPython' : 'Python', kernel.python].filter(Boolean).join(' '),
+      'process ' + kernel.pid, 'state ' + kernel.step)
+    if (kernel.forkedFrom) details.push('forked from ' + kernel.forkedFrom.pid + ' at state ' + kernel.forkedFrom.step)
+  }
+  const names = (Array.isArray(viewers) ? viewers : []).filter(name => typeof name === 'string' && name)
+  if (names.length) details.push('with ' + names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : ''))
+  return { summary, details: details.join(' · '), state }
+}

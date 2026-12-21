@@ -19,6 +19,25 @@ test('the Notebook page is offline: no network origin, bridge first, licenses in
   for (const act of ['run', 'run-all', 'interrupt', 'export', 'as-of', 'publish']) assert.match(page, new RegExp(`data-act="${act}"`))
 })
 
+test('the Notebook toolbar is one row: Run with its menu, + Code, + Text and ⋯; cell actions live on the cell', () => {
+  const page = notebookPage({ script: '', notices: '' })
+  const toolbar = page.slice(page.indexOf('<div id="toolbar"'), page.indexOf('<div id="kernel-bar"'))
+  // Visible in the row: the Run split button, + Code, + Text and ⋯ (Stop replaces Run while running)
+  const row = toolbar.replace(/<div class="menu"[\s\S]*?<\/div>/gu, '')
+  assert.deepEqual([...row.matchAll(/<button ([^>]*)>([^<]*)</gu)].filter(([, attrs]) => !/\bhidden\b/u.test(attrs)).map(([, , text]) => text),
+    ['▶ Run', '▾', '+ Code', '+ Text', '⋯'])
+  assert.match(row, /data-act="interrupt" class="primary" hidden[^>]*>■ Stop</u)
+  assert.equal((row.match(/class="primary/gu) ?? []).length, 3, 'only the Run split button is accented')
+  // Run all is in Run's menu; compare, export, publish and licenses are in ⋯
+  const menu = id => toolbar.slice(toolbar.indexOf(`id="${id}"`), toolbar.indexOf('</div>', toolbar.indexOf(`id="${id}"`)))
+  assert.deepEqual([...menu('run-menu').matchAll(/data-act="([^"]+)"/gu)].map(m => m[1]), ['run-all'])
+  assert.deepEqual([...menu('more-menu').matchAll(/data-act="([^"]+)"/gu)].map(m => m[1]), ['as-of', 'export', 'publish', 'notices'])
+  assert.match(toolbar, /data-menu="more-menu" aria-label="More notebook actions"[^>]*aria-haspopup="menu"/u)
+  assert.doesNotMatch(toolbar, /data-act="(?:up|down|delete)"|id="cell-type"/u, 'cell actions are not in the toolbar')
+  // The kernel line keeps its details behind ⓘ
+  assert.match(page, /<button type="button" id="kernel-info" aria-label="Kernel details"[^>]*aria-controls="kernel-more">/u)
+})
+
 test('the Notebook inputs are pinned and carry no Pyodide or Jupyter runtime', () => {
   const manifest = JSON.parse(read('../scripts/desktop-apps/notebook/package.json'))
   const lock = JSON.parse(read('../scripts/desktop-apps/notebook/package-lock.json'))
