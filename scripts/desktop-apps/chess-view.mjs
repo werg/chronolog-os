@@ -139,7 +139,7 @@ function local(action, { trigger = true } = {}) {
 async function think({ auto = false } = {}) {
   if (thinking) return
   // In a window with seats only a seated player asks the engine (the Desktop refuses others)
-  if (!chess.seatGate(seats, chess.view(state).turn).act) return say('Take a seat to ask the engine.')
+  if (!chess.seatGate(seats, chess.view(state).turn).act) return say('Play White or Black to ask the engine.')
   const token = generation, from = chess.view(state).position, nodes = state.engineNodes
   const request = { start: state.start, moves: state.moves.map(move => move.uci), nodes, hash: chess.ENGINE.hash }
   const waitFor = revision
@@ -281,10 +281,10 @@ function render(animate = false) {
   $('#nodes').value = String(state.engineNodes)
   const gate = chess.seatGate(seats, game.turn())
   $('#engine-move').disabled = thinking || game.isGameOver() || !gate.act
-  $('#engine-move').title = gate.act ? '' : 'Take a seat to ask the engine'
+  $('#engine-move').title = gate.act ? '' : 'Play White or Black to ask the engine'
   for (const control of ['#white-player', '#black-player', '#nodes', '#new-game']) {
     $(control).disabled = !gate.act
-    $(control).title = gate.act ? '' : 'Take a seat to change the game'
+    $(control).title = gate.act ? '' : 'Play White or Black to change the game'
   }
   $('#engine-move').textContent = thinking ? 'Thinking…' : 'Engine move'
 
@@ -385,8 +385,11 @@ function renderPlayers(authors) {
   node.textContent = parts.join(' · ')
 }
 
-// White and Black as seats: who holds each, Sit here for a free one, Leave for yours, Take for
-// one whose holder saved nothing for ten minutes (the Desktop frees it then; turn-seats.mjs)
+// White and Black as seats (the mechanism; people only play a side): who plays each, Play for a
+// free one, Take over for one whose player saved nothing for ten minutes (the Desktop frees it
+// then; turn-seats.mjs). A writer already plays a free side when the board opens (the Desktop
+// seats it), so Play shows only to someone who watches; whoever plays a side sees no Play or
+// Take over, only one Stop playing.
 let idleTimer = null
 function renderSeats(node, watching) {
   node.hidden = false
@@ -394,6 +397,7 @@ function renderSeats(node, watching) {
   clearTimeout(idleTimer)
   const next = Math.min(...seats.map(seat => seat?.idleAt > now ? seat.idleAt : Infinity))
   if (next < Infinity) idleTimer = setTimeout(render, Math.min(next - now + 50, 2 ** 31 - 1))
+  const playing = seats.some(seat => seat?.mine)
   node.replaceChildren(...seats.slice(0, 2).map((seat, slot) => {
     const name = slot ? 'Black' : 'White'
     const idle = !!seat?.held && !seat.mine && seat.idleAt <= now
@@ -402,18 +406,16 @@ function renderSeats(node, watching) {
     row.dataset.slot = String(slot)
     row.dataset.state = seat?.mine ? 'mine' : idle ? 'idle' : seat?.held ? 'taken' : 'free'
     row.append(name + ': ' + (seat?.mine ? `${seat.by} (you)` : idle ? `${seat.by} (away)` : seat?.held ? seat.by : 'free') + ' ')
-    if (seat?.mine || !seat?.held || idle) {
+    if (seat?.mine || (!playing && (!seat?.held || idle))) {
       const take = !seat?.mine
-      const b = button(idle ? 'Take' : take ? `Sit as ${name}` : 'Leave', { variant: take ? 'primary' : 'ghost', size: 'sm',
+      const b = button(idle ? `Take over ${name}` : take ? `Play ${name}` : 'Stop playing', { variant: take ? 'primary' : 'ghost', size: 'sm',
         title: idle ? `${seat.by} saved nothing for ten minutes: play ${name} instead`
-          : take ? `Play ${name}: only you move its pieces until you leave` : `Leave the ${name} seat`,
+          : take ? `Play ${name}: only you move its pieces until you stop playing` : `Stop playing ${name}`,
         onClick: async () => {
           b.disabled = true
           try { await globalThis.chronologDesktop?.seat(slot, take) } catch (error) { say(error.message) } finally { b.disabled = false }
         } })
       b.dataset.seat = String(slot)
-      b.disabled = take && seats.some(other => other?.mine)
-      if (b.disabled) b.title = 'Leave your seat first'
       row.append(b)
     }
     return row

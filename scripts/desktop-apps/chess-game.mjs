@@ -567,11 +567,16 @@ export function engineEvidence(move, status) {
 // `act` (ask the engine, change the settings, start a new game) from either seat. The Desktop's
 // reducer refuses the same writes (turn-seats.mjs); this only says so before trying.
 // Without seats (a window outside the Desktop, or a local one) anyone does anything.
+// The reason is what the window says: people play a side, they never "sit" (the mechanism's name
+// stays seats). Someone who plays the other side has no Play button, so it names Stop playing.
 export function seatGate(seats, turn) {
   if (!Array.isArray(seats)) return { move: true, act: true, reason: '' }
-  const name = turn === 'w' ? 'White' : 'Black', holder = seats[turn === 'w' ? 0 : 1]
+  const name = turn === 'w' ? 'White' : 'Black', other = turn === 'w' ? 'Black' : 'White'
+  const holder = seats[turn === 'w' ? 0 : 1]
   const move = !!holder?.mine, act = seats.some(seat => seat?.mine)
-  return { move, act, reason: move ? '' : holder?.held ? `${holder.by || 'Someone'} plays ${name}.` : `Sit as ${name} to move its pieces.` }
+  const reason = move ? '' : holder?.held ? `${holder.by || 'Someone'} plays ${name}.`
+    : act ? `Stop playing ${other} to play ${name}.` : `Play ${name} to move its pieces.`
+  return { move, act, reason }
 }
 
 // What this browser's re-run of a recorded engine move found: 'reproduced' when the same search
