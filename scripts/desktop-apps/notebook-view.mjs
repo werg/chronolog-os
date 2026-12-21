@@ -536,8 +536,19 @@ function formatElapsed(startedAt) {
   return secs > 0 ? ` (${secs}s)` : ''
 }
 
-// The kernel line says what the kernel is doing in a few words; its ⓘ opens the details (process,
-// state, fork source, who else is here), which are also its tooltip and its data-pid/-step attributes.
+// What the last run did to the kernel ("forked for this notebook"): said on the kernel line for a
+// moment instead of in the cell's outputs, which hold only what the code produced.
+let kernelNotice = ''
+let kernelNoticeTimer = null
+function setKernelNotice(text) {
+  clearTimeout(kernelNoticeTimer)
+  kernelNotice = text
+  if (text) kernelNoticeTimer = setTimeout(() => { kernelNotice = ''; renderKernel() }, 8000)
+}
+
+// The kernel line says what the kernel is doing in a few words; its ⓘ opens the details in plain
+// words (runs, where it came from, who else is here). The raw process id, state and fork source stay
+// out of the text: they are the tooltip, the data-pid/-step attributes and the "Copy process id" action.
 function renderKernel() {
   const kernel = doc.kernel
   const line = $('#kernel')
@@ -545,21 +556,24 @@ function renderKernel() {
   const remoteBusy = Boolean(remoteRunner() || peerStatus?.coprocessing)
   const isBusy = Boolean(running || continuing || remoteBusy)
   line.classList.toggle('running', isBusy)
-  const { summary, details, state } = kernelLine(kernel, {
+  const { summary, details, debug, state } = kernelLine(kernel, {
     running: Boolean(running), cellNumber: running ? position(running.id) + 1 : 0,
     elapsed: running ? formatElapsed(running.startedAt) : '', rewound, activity,
-    viewers: peers.map(p => p?.label),
+    viewers: peers.map(p => p?.label), notice: kernelNotice,
   })
   line.dataset.state = isBusy ? 'running' : state
   for (const [key, value] of [['pid', kernel?.pid], ['step', kernel?.step], ['forkedFrom', kernel?.forkedFrom?.pid]]) {
     if (value != null && value !== '') line.dataset[key] = String(value); else delete line.dataset[key]
   }
-  line.title = details || summary
+  line.title = [details || summary, debug].filter(Boolean).join('\n')
   line.innerHTML = (isBusy ? '<span class="spinner" aria-hidden="true"></span>' : '') + '<span>' + escape(summary) + '</span>' +
     (!isBusy && kernel ? '<span class="dot" aria-hidden="true">●</span>' : '')
-  const info = $('#kernel-info'), more = $('#kernel-more')
+  const info = $('#kernel-info'), more = $('#kernel-more'), facts = $('#kernel-facts'), copy = $('#kernel-copy')
   info.hidden = !details
-  if (more.textContent !== details) more.textContent = details
+  if (facts.textContent !== details) facts.textContent = details
+  facts.title = debug
+  copy.hidden = !kernel?.pid
+  copy.title = debug ? 'Copy the kernel\'s process id for debugging: ' + debug : ''
   if (!details && !more.hidden) { more.hidden = true; info.setAttribute('aria-expanded', 'false') }
   // ▶ Run becomes ■ Stop while this window runs a cell or has cells waiting to run
   const busyHere = Boolean(running || queue.length > 0)
@@ -570,6 +584,26 @@ function renderKernel() {
     stop.hidden = !busyHere
     if (hadFocus) (busyHere ? stop : run).focus()
   }
+}
+
+// Copy the kernel's raw process id (for debugging); a frame without clipboard access falls back to a selection copy.
+async function copyProcessId() {
+  const pid = doc.kernel?.pid
+  const button = $('#kernel-copy')
+  if (!pid) return
+  let copied = false
+  try { await navigator.clipboard.writeText(pid); copied = true } catch {
+    const field = document.createElement('textarea')
+    field.value = pid
+    field.setAttribute('readonly', '')
+    field.style.cssText = 'position:fixed;opacity:0'
+    document.body.append(field)
+    field.select()
+    try { copied = document.execCommand('copy') } catch {}
+    field.remove()
+  }
+  button.textContent = copied ? 'Copied' : 'Could not copy'
+  setTimeout(() => { button.textContent = 'Copy process id' }, 1500)
 }
 
 function banner(text, actions = []) {
@@ -773,6 +807,7 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
   clearTimeout(peerDrainTimer)
   peerDrainTimer = null
   peerQueuedNotes.delete(id)
+  setKernelNotice('')
   running = { id, stop, startedAt: Date.now(), stage: baseStage, progressMsg: '' }
   peerStatus = null
   syncPeerElapsedTimer()
@@ -847,10 +882,11 @@ async function execute(id, intent, { maxQuanta = 1, unsavedEdits = false, autoRe
       running = null
       const installed = installResult(reply.outputs, fetches)
       let finalNote = ''
+      // Starting, forking or restoring the kernel is news about the kernel, not output of this cell
+      setKernelNotice(decision === 'spawn' ? 'started for this notebook'
+        : decision === 'fork' ? (intent === 'restore' ? 'restored to this point' : 'forked for this notebook') : '')
       if (stop.signal.aborted) finalNote = 'The cell finished before the interrupt reached the kernel.'
       else if (installed) finalNote = installed
-      else if (decision === 'spawn') finalNote = 'Started a kernel for this notebook.'
-      else if (decision === 'fork') finalNote = intent === 'restore' ? 'Restored the kernel to this point.' : 'Forked the kernel for this notebook.'
       else if (requeued) finalNote = 'Ran on the current kernel, after the runs accepted before it.'
       if (finalNote) notes.set(id, { text: finalNote, kind: '' }); else notes.delete(id)
       setDoc({ ...doc, kernel, cells: doc.cells.map(item => item.id === id
@@ -1152,6 +1188,7 @@ function bind() {
     more.hidden = !more.hidden
     $('#kernel-info').setAttribute('aria-expanded', String(!more.hidden))
   })
+  $('#kernel-copy').addEventListener('click', () => void copyProcessId())
   // Links in rendered Markdown would replace the notebook in this frame.
   $('#cells').addEventListener('click', event => {
     const link = event.target.closest?.('a[href]')
