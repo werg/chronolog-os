@@ -183,9 +183,12 @@ export async function buildChess(tendriller, files) {
   return { page, packages: view.packages }
 }
 
-const style = `
-:root{color-scheme:light;--bg:#f4f1ea;--panel:#fffdf8;--ink:#1f2a24;--muted:#5d6b62;--line:#d9d2c3;--accent:#2f6f4f;--light:#eeeed2;--dark:#769656}
-[data-desktop-theme=dark]{color-scheme:dark;--bg:#161b19;--panel:#1e2522;--ink:#e3ebe6;--muted:#9aaba2;--line:#34403b;--accent:#6cc296}
+// The window's colours. Text on each surface keeps 4.5:1 in both themes (tests/desktop-chess.test.mjs):
+// --on-accent is the Desktop's own (white on its light accent, #071911 on its dark one), and the
+// notice, ok and bad colours are lighter in the dark theme, where the light ones were 2.2 to 3.2:1.
+export const style = `
+:root{color-scheme:light;--bg:#f4f1ea;--panel:#fffdf8;--ink:#1f2a24;--muted:#5d6b62;--line:#d9d2c3;--accent:#2f6f4f;--on-accent:#fff;--notice:#b5562c;--ok:#18703f;--bad:#b3261e;--light:#eeeed2;--dark:#769656}
+[data-desktop-theme=dark]{color-scheme:dark;--bg:#161b19;--panel:#1e2522;--ink:#e3ebe6;--muted:#9aaba2;--line:#34403b;--accent:#6cc296;--on-accent:#071911;--notice:#f2b866;--ok:#6cc296;--bad:#fb7185}
 *{box-sizing:border-box}[hidden]{display:none!important}html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--ink);font:13.5px/1.45 system-ui,sans-serif;overflow:hidden}
 main{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,300px);height:100dvh}
@@ -200,7 +203,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,300px);height
 aside{display:flex;flex-direction:column;gap:8px;padding:12px 12px 10px 4px;min-height:0;overflow-y:auto}
 header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}h1{font-size:16px;margin:0}
 #status{color:var(--ink);font-weight:650;font-size:12.5px;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:2px 9px}
-.move-entry{display:flex;align-items:center;gap:.5rem;font-weight:600;font-size:12.5px}.move-entry input{flex:1;min-width:0;font:inherit;padding:.28rem .5rem;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}#status.notice{color:#b5562c;border-color:#b5562c66}
+.move-entry{display:flex;align-items:center;gap:.5rem;font-weight:600;font-size:12.5px}.move-entry input{flex:1;min-width:0;font:inherit;padding:.28rem .5rem;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}#status.notice{color:var(--notice);border-color:#b5562c66}
 .prompt{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;padding:6px 9px;display:grid;gap:2px;font-size:12.5px}
 .prompt strong{font-size:13px}.prompt span{color:var(--muted)}
 .players{display:grid;gap:6px;font-size:12.5px}.players label{display:flex;align-items:center;gap:7px}
@@ -210,12 +213,12 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px;fle
 .actions select{flex:1;min-width:96px}
 button,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:5px 9px;cursor:pointer}
 button:hover:not(:disabled),select:hover{border-color:var(--accent)}button:disabled{opacity:.55;cursor:default}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
 #moves{flex:1;min-height:96px;overflow:auto;margin:0;padding:6px;list-style:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;font:13px/1.7 ui-monospace,monospace}
 #moves li{display:grid;grid-template-columns:3em 1fr 1fr}#moves .n{color:var(--muted)}
 #moves .m{padding:0 4px;border-radius:4px}#moves .m.last{background:#f6e05e55;font-weight:700}
 .sf{font:600 10px system-ui;margin-left:5px;padding:1px 4px;border-radius:4px;background:#8883;vertical-align:1px;cursor:help}
-.sf.ok,.proof.ok b{color:#1d7a46}.sf.ok{background:#2f9e5c26}.sf.bad,.proof.bad b{color:#b3261e}.sf.bad{background:#b3261e22}
+.sf.ok,.proof.ok b{color:var(--ok)}.sf.ok{background:#2f9e5c26}.sf.bad,.proof.bad b{color:var(--bad)}.sf.bad{background:#b3261e22}
 .proof{display:grid;gap:3px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:12px}
 .proof .detail,#verify-progress{color:var(--muted)}.proof-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .analysis{margin:0;font-variant-numeric:tabular-nums}.analysis #pv{font-family:ui-monospace,monospace}#verify-progress{margin:0}

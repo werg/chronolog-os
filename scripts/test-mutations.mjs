@@ -503,6 +503,35 @@ const sites = [
       ['  return JSON.stringify([id, move.uci, build, nodes, hash, depth ?? null, score ?? null, pv ?? null])',
         '  return JSON.stringify([id, move.uci, build, nodes, hash])', 'a check of one analysis vouches for another'],
     ]],
+  // axe-core's serious findings on Chess and the Notebook (DESKTOP_A11Y): color-contrast, aria-input-field-name,
+  // scrollable-region-focusable and target-size
+  ['tests/desktop-chess.test.mjs', "the Chess window's text keeps 4.5:1 on its surfaces in the light and dark themes",
+    'scripts/desktop-apps/chess.mjs', [
+      ['color:var(--on-accent);font-weight:600}', 'color:#fff;font-weight:600}', 'the Engine move button text keeps 4.5:1 on its accent'],
+      ['.sf.ok,.proof.ok b{color:var(--ok)}', '.sf.ok,.proof.ok b{color:#1d7a46}', 'an engine move\'s "ok" badge keeps 4.5:1 on its tint'],
+    ]],
+  ['tests/notebook-a11y.test.mjs', "the editor's text and code colours keep 4.5:1 on both editor backgrounds in the light and dark schemes",
+    'scripts/desktop-apps/notebook-theme.mjs', [
+      ["keyword: ['#7a4fb3', '#c4b5fd'],", "keyword: ['#7a4fb3', '#4b2f8a'],", 'a code colour keeps 4.5:1: --syn-keyword on --panel, dark'],
+    ]],
+  ['tests/notebook-a11y.test.mjs', "the editors paint code with those variables, never with CodeMirror's light-only default style",
+    'scripts/desktop-apps/notebook-view.mjs', [
+      ['syntaxHighlighting(codeColours),', 'syntaxHighlighting(defaultHighlightStyle, { fallback: true }),', "the editors highlight with the Notebook's colours"],
+    ]],
+  ['tests/notebook-a11y.test.mjs', "each editor is a named text box a keyboard can reach, and an overflowing output can be scrolled from the keyboard",
+    'scripts/desktop-apps/notebook-view.mjs', [
+      ["EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' })", "EditorView.contentAttributes.of({ 'aria-label': label })", 'the editor is named and focusable'],
+      ['view.editorView.dispatch({ effects: view.naming.reconfigure(editorNaming(label)) })', 'void label', 'a cell that moves is renamed with its number'],
+    ]],
+  ['tests/notebook-a11y.test.mjs', "each editor is a named text box a keyboard can reach, and an overflowing output can be scrolled from the keyboard",
+    'scripts/desktop-apps/notebook-status.mjs', [
+      ["cell.cell_type === 'code' ? ' code'", "cell.cell_type === 'code' ? ' text'", "a code cell's editor is named by its number and kind"],
+      ['  if (scrolls) {', '  if (false) {', 'an overflowing box takes focus and a name'],
+    ]],
+  ['tests/notebook-a11y.test.mjs', "each cell action is at least 24px square, also on a touch screen",
+    'scripts/desktop-apps/notebook.mjs', [
+      ['min-height:24px;min-width:24px;border-color:transparent', 'min-height:22px;min-width:24px;border-color:transparent', 'a cell action is at least 24px square'],
+    ]],
   ['tests/emport.test.mjs', 'rejected checkpoints, events and traps leave a recoverable instance', emport, [
     ["if (meta?.build !== build) fail('the checkpoint belongs to a different build')", '', 'a checkpoint from another build is refused'],
     ['if (broken && !recovering) fail(', 'if (false) fail(', 'a failed frame stops the instance'],
@@ -993,7 +1022,7 @@ await verifyMutations({
     'packages/wasm-apps/artifacts', 'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck, 'scripts/check-npm-release.mjs',
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs', 'tests/wizer-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/notebook-theme.mjs', 'scripts/desktop-apps/notebook.mjs', 'scripts/desktop-apps/notebook-view.mjs', 'scripts/desktop-apps/notebook/package.json', 'scripts/desktop-apps/chess.mjs', 'tests/contrast.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 354,
+  expected: 376,
 })

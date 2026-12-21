@@ -4,7 +4,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { cellLabel, kernelLine, outputsLabel, peerActivityText, trustMark } from '../scripts/desktop-apps/notebook-status.mjs'
+import { cellLabel, editorLabel, kernelLine, keyboardScroll, outputsLabel, peerActivityText, trustMark } from '../scripts/desktop-apps/notebook-status.mjs'
+import { notebookPage } from '../scripts/desktop-apps/notebook.mjs'
+import { SYNTAX, SYNTAX_TAGS, highlightSpecs } from '../scripts/desktop-apps/notebook-theme.mjs'
+import { contrast, declarations } from './contrast.mjs'
 
 test('a cell is named by its kind, number, run count and state', () => {
   const code = { cell_type: 'code', execution_count: 4, outputs: [] }
@@ -100,4 +103,91 @@ test("each cell's own actions have names, and the touch layout keeps them on the
   const coarse = page.slice(page.indexOf('@media (pointer:coarse)'))
   assert.ok(coarse.indexOf('.cell.selected>.cell-tools{opacity:1;pointer-events:auto}') > 0, 'touch keeps the selected cell\'s actions visible')
   assert.ok(coarse.indexOf('.cell-tools{opacity:0;pointer-events:none') > 0, 'touch hides the other cells\' actions')
+})
+
+// axe-core's serious findings on the Notebook (DESKTOP_A11Y): 92 color-contrast on the code colours,
+// 6 aria-input-field-name and 3 scrollable-region-focusable on the editors, 3 target-size on the cell actions.
+const page = notebookPage({ script: '', notices: '' })
+// The body of the rule whose whole selector list is `selector` (it starts a line or follows another rule)
+const cssRule = selector => {
+  const found = page.match(new RegExp('(?:^|[\\n}])' + selector.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&') + '\\{([^}]*)\\}', 'u'))
+  assert.ok(found, 'a rule for ' + selector)
+  return found[1]
+}
+
+test('the editor\'s text and code colours keep 4.5:1 on both editor backgrounds in the light and dark schemes', () => {
+  const root = declarations(page.match(/:root\{([^}]*)\}/u)[1])
+  const pair = name => root[name].match(/^light-dark\((#[0-9a-f]+),(#[0-9a-f]+)\)$/iu)?.slice(1)
+  // The editor sits on --panel (a code cell) or --bg (a text cell)
+  assert.match(cssRule('.editor'), /background:var\(--panel\)/u)
+  assert.match(cssRule('.markdown .editor'), /background:var\(--bg\)/u)
+  const names = Object.keys(root).filter(name => name.startsWith('--syn-'))
+  assert.deepEqual(names.sort(), Object.keys(SYNTAX).map(role => '--syn-' + role).sort(), 'the page defines each role, and only those')
+  for (const name of ['--fg', '--muted', ...names]) {
+    assert.ok(pair(name), name + ' has a light and a dark value')
+    for (const surface of ['--panel', '--bg']) {
+      pair(name).forEach((colour, scheme) => {
+        const ratio = contrast(colour, pair(surface)[scheme])
+        assert.ok(ratio >= 4.5, `a code colour keeps 4.5:1: ${name} on ${surface}, ${['light', 'dark'][scheme]}: ${ratio.toFixed(2)}:1`)
+      })
+    }
+  }
+  // The page's variables are the module's palette
+  for (const [role, [light, dark]] of Object.entries(SYNTAX)) assert.deepEqual(pair('--syn-' + role), [light, dark], role)
+})
+
+test('the editors paint code with those variables, never with CodeMirror\'s light-only default style', () => {
+  const fake = new Proxy({}, { get: (_, name) => typeof name !== 'string' ? undefined
+    : ['definition', 'local', 'special'].includes(name) ? tag => `${name}(${tag})` : name })
+  const specs = highlightSpecs(fake)
+  assert.deepEqual(specs.flatMap(spec => spec.color ? [spec.color] : []).filter(color => !/^var\(--syn-[A-Za-z]+\)$/u.test(color)), [],
+    'every colour is a --syn-* variable')
+  for (const [role, names] of Object.entries(SYNTAX_TAGS)) {
+    const spec = specs.find(item => item.color === `var(--syn-${role})`)
+    assert.deepEqual(spec?.tag, names, role + ' paints its tags')
+  }
+  assert.ok(specs.some(spec => spec.tag === 'special(string)' || spec.tag?.includes?.('special(string)')))
+  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
+  assert.match(view, /const codeColours = HighlightStyle\.define\(highlightSpecs\(tags\)\)/, 'the Notebook defines its code colours from its palette')
+  assert.match(view, /syntaxHighlighting\(codeColours\)/, 'the editors highlight with the Notebook\'s colours')
+  assert.doesNotMatch(view, /defaultHighlightStyle/, 'the default style has no dark colours')
+  // The lock pins the Lezer tags the style is written in
+  assert.equal(JSON.parse(readFileSync(new URL('../scripts/desktop-apps/notebook/package.json', import.meta.url), 'utf8')).dependencies['@lezer/highlight'], '1.2.5')
+})
+
+test('each editor is a named text box a keyboard can reach, and an overflowing output can be scrolled from the keyboard', () => {
+  assert.equal(editorLabel({ cell_type: 'code' }, 3), 'Cell 3 code', 'a code cell\'s editor is named by its number and kind')
+  assert.equal(editorLabel({ cell_type: 'markdown' }, 1), 'Cell 1 text', 'a text cell\'s editor is named by its number and kind')
+  assert.equal(editorLabel({ cell_type: 'raw' }, 12), 'Cell 12 raw text', 'a raw cell\'s editor is named by its number and kind')
+  const view = readFileSync(new URL('../scripts/desktop-apps/notebook-view.mjs', import.meta.url), 'utf8')
+  assert.match(view, /EditorView\.contentAttributes\.of\(\{ 'aria-label': label, tabindex: '0' \}\)/, 'the editor is named and focusable')
+  assert.match(view, /view\.naming\.reconfigure\(editorNaming\(label\)\)/, 'a cell that moves is renamed with its number')
+  assert.match(view, /nameEditor\(cell, view, number\)/, 'a cell\'s editor is named when the cell is drawn')
+  // A box that fits adds no tab stop; one that overflows takes focus and a name, and loses both when it fits again
+  const box = (scrollWidth, clientWidth) => {
+    const attributes = new Map()
+    return { scrollWidth, clientWidth, scrollHeight: 20, clientHeight: 20, attributes,
+      setAttribute: (name, value) => attributes.set(name, value), removeAttribute: name => attributes.delete(name) }
+  }
+  const fits = box(300, 300)
+  assert.equal(keyboardScroll(fits, 'Output of cell 2, scrollable'), false)
+  assert.deepEqual([...fits.attributes], [])
+  const wide = box(900, 300)
+  assert.equal(keyboardScroll(wide, 'Output of cell 2, scrollable'), true, 'an overflowing box takes focus and a name')
+  assert.deepEqual([...wide.attributes], [['tabindex', '0'], ['role', 'group'], ['aria-label', 'Output of cell 2, scrollable']],
+    'an overflowing box takes focus and a name')
+  wide.scrollWidth = 300
+  assert.equal(keyboardScroll(wide, 'Output of cell 2, scrollable'), false)
+  assert.deepEqual([...wide.attributes], [], 'it fits again: no tab stop')
+  assert.match(view, /keyboardScroll\(box, outputsLabel\(position\(id\) \+ 1, 1\) \+ ', scrollable'\)/)
+  assert.match(view, /new ResizeObserver\(\(\) => scrollableOutputs\(\)\)\.observe\(\$\('#cells'\)\)/, 'a resize can make an output scroll')
+})
+
+test('each cell action is at least 24px square, also on a touch screen', () => {
+  const px = (rule, property) => Number(rule.match(new RegExp(property + ':(\\d+)px'))?.[1])
+  const actions = cssRule('.cell-tools button,.cell-tools select')
+  assert.ok(px(actions, 'min-height') >= 24, `a cell action is at least 24px square: min-height ${px(actions, 'min-height')}px`)
+  assert.ok(px(actions, 'min-width') >= 24, `a cell action is at least 24px square: min-width ${px(actions, 'min-width')}px`)
+  const coarse = page.slice(page.indexOf('@media (pointer:coarse)'))
+  assert.match(coarse, /\.cell-tools button,\.cell-tools select\{min-height:34px;min-width:34px\}/)
 })
