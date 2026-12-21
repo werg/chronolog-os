@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 const names = ['nethack', 'puzzles']
 
-export function buildSelection([action, ...args]) {
+export function buildSelection(/** @type {string[]} */ [action, ...args]) {
   if (action !== 'build' || args.some(id => !names.includes(id)))
     throw Error('Use build [nethack puzzles] or embed [destination]')
   return args.length ? [...new Set(args)] : [...names]

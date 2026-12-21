@@ -7,7 +7,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
-import binaryen from 'binaryen'
+// binaryen's typings lack Features.BulkMemoryOpt, which its runtime has
+import binaryenModule from 'binaryen'
+
+const binaryen = /** @type {any} */ (binaryenModule)
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 

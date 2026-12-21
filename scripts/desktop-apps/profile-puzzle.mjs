@@ -42,7 +42,7 @@ export async function driver([asset, tendriller = resolve(import.meta.dirname, '
       .then(text => JSON.parse(text).data)))
   const html = gunzipSync(Buffer.from(pack.parts ? parts.join('') : pack.data, 'base64'))
   if (sha256(html) !== pack.digest) throw Error('The packed document failed its integrity check.')
-  const { chromium } = await import(pathToFileURL(join(tendriller, 'node_modules/playwright/index.mjs')))
+  const { chromium } = await import(pathToFileURL(join(tendriller, 'node_modules/playwright/index.mjs')).href)
   const browser = await chromium.launch()
   const build = pack.digest
   const origin = 'https://profile.invalid/'
