@@ -28,6 +28,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: npm run typecheck
       - uses: ./.github/actions/os-image
       - run: npm run verify:inventory
       - run: npm run check:docs
