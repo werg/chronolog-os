@@ -29,6 +29,7 @@ in pkgs.runCommand "chronolog-dot" {
   export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global"
   export ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
   cp ${../../scripts/build-dot.mjs} scripts/build-dot.mjs
+  cp ${../../scripts/owned-temp-dir.mjs} scripts/owned-temp-dir.mjs
   cp ${../../scripts/package_notices.py} scripts/package_notices.py
   cp ${./graphviz.py} packages/specialty/graphviz.py
   cp ${./notices/dot.txt} packages/specialty/notices/dot.txt
