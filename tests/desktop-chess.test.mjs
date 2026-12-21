@@ -5,6 +5,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import * as chess from '../scripts/desktop-apps/chess-game.mjs'
 
 const play = (state, ...moves) => moves.reduce((s, uci) => chess.playMove(s, uci), state)
@@ -283,9 +284,26 @@ test('in a window with seats only the side to move\'s holder moves; either seat 
   assert.deepEqual(chess.seatGate([ada, bo], 'w'), { move: true, act: true, reason: '' })
   assert.deepEqual(chess.seatGate([ada, bo], 'b'), { move: false, act: true, reason: 'Witty Moose ee plays Black.' },
     'White\'s holder may not move Black\'s pieces')
-  assert.deepEqual(chess.seatGate([free, bo], 'w'), { move: false, act: false, reason: 'Sit as White to move its pieces.' },
+  assert.deepEqual(chess.seatGate([free, bo], 'w'), { move: false, act: false, reason: 'Play White to move its pieces.' },
     'a watcher moves nothing and asks no engine')
+  assert.deepEqual(chess.seatGate([free, ada], 'w'), { move: false, act: true, reason: 'Stop playing Black to play White.' },
+    'someone who plays Black has no Play button, so the reason names the way to White')
   assert.deepEqual(chess.seatGate(null, 'b'), { move: true, act: true, reason: '' }, 'without seats anyone plays')
+})
+
+// What a person reads in the Chess window speaks of sides and playing: seats are the mechanism's
+// name (comments, identifiers, the #seats element and its class), never a label, title or notice.
+test('Chess says sides and playing, never seats, in any text a person reads', () => {
+  const words = /\b(seats?|sit|sits|sitting|sat|seated|leave)\b/i, hooks = /^[#.]?seats?$/
+  const found = []
+  for (const file of ['chess-view.mjs', 'chess-game.mjs']) {
+    const source = readFileSync(new URL('../scripts/desktop-apps/' + file, import.meta.url), 'utf8').replace(/(^|\s)\/\/.*$/gm, '$1')
+    for (const [, , literal] of source.matchAll(/(['"`])((?:\\.|(?!\1)[^\\\n])*)\1/g)) {
+      const text = literal.replace(/\$\{[^}]*\}/g, '') // an interpolation is code, not what is read
+      if (words.test(text) && !hooks.test(text)) found.push(`${file}: ${literal}`)
+    }
+  }
+  assert.deepEqual(found, [])
 })
 
 test('move identities are SHA-256 chains over the whole line', () => {
