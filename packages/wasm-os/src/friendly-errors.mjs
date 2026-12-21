@@ -634,7 +634,7 @@ function resolveCommandHint(command, installed) {
  * command) has it. `canInstall: false` says who can install instead. Returns
  * `{ command, title, suggestions: [{ kind, text, run? }], fallback }`, or null for any other line.
  */
-export function explainMissingCommand(stderr, { commands = [], wheels = [], installable = {}, canInstall = true } = {}) {
+export function explainMissingCommand(stderr, /** @type {{ commands?: any[], wheels?: any[], installable?: Record<string, any>, canInstall?: boolean }} */ { commands = [], wheels = [], installable = {}, canInstall = true } = {}) {
   const command = missingCommand(stderr)
   if (!command) return null
   const installed = new Set(commands)
@@ -666,7 +666,7 @@ export function explainMissingCommand(stderr, { commands = [], wheels = [], inst
  * Suggestions for a Python `ModuleNotFoundError: No module named 'x'`: `pip install <dist>` (or
  * `%pip install` in a notebook) when the wheelhouse has it. Null when nothing installable matches.
  */
-export function explainMissingModule(text, { wheels = [], notebook = false } = {}) {
+export function explainMissingModule(text, /** @type {{ wheels?: any[], notebook?: boolean }} */ { wheels = [], notebook = false } = {}) {
   const module = /ModuleNotFoundError: No module named '([^'.]+)/u.exec(String(text ?? ''))?.[1]
   if (!module) return null
   const have = new Set(wheels.map(normalizeDist))
@@ -689,7 +689,7 @@ export const HTTP_EGRESS_PRESETS = Object.freeze({
  * Machine-readable self-healing recovery hint for coding agents based on a failure/code/stderr.
  * Always returns `{ code, retryable, action, suggestedFix, ... }` or `null` when unknown.
  */
-export function suggestRecovery(failure, { stderr = '', code = null, missingCommand: missing = null } = {}) {
+export function suggestRecovery(failure, /** @type {{ stderr?: string, code?: any, missingCommand?: any }} */ { stderr = '', code = null, missingCommand: missing = null } = {}) {
   const errCode = String(code ?? failure?.code ?? '')
   const text = String(stderr ?? '')
   if (missing && Array.isArray(missing.suggestions) && missing.suggestions.length > 0) {

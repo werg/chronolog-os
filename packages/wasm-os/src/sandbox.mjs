@@ -283,7 +283,7 @@ export function findClosestMatch(sourceText, oldText) {
  * Truncate noisy stdout/stderr to head + tail lines, preserving stack traces and pointing
  * agents to a spillover log path when full output was persisted.
  */
-export function truncateOutput(text, { maxLines = 120, headLines = 40, tailLines = 80, logPath = null } = {}) {
+export function truncateOutput(text, /** @type {{ maxLines?: number, headLines?: number, tailLines?: number, logPath?: any }} */ { maxLines = 120, headLines = 40, tailLines = 80, logPath = null } = {}) {
   const raw = String(text ?? '')
   const lines = raw.split('\n')
   if (!Number.isInteger(maxLines) || maxLines <= 0 || lines.length <= maxLines) {
@@ -343,7 +343,7 @@ const EXT_TO_LANG = Object.freeze({
   '.rs': 'rust', '.go': 'go', '.sh': 'shell', '.sql': 'sql', '.wat': 'wasm', '.lua': 'lua',
 })
 
-function buildSandbox(target, {
+function buildSandbox(target, /** @type {{ rootApp?: any, name?: string, domain?: string, drive?: string, dbTopic?: string, sourceTopic?: string, procTopic?: string, cwd?: string, accountName?: any, isFork?: boolean, forkHandle?: any, recentErrors?: any[], latency?: boolean, timings?: any }} */ {
   rootApp = target,
   name = 'dev',
   domain = 'os',
@@ -742,7 +742,7 @@ function buildSandbox(target, {
      * Fast regex code search over the drive using `rg` (ephemeral, zero log writes).
      * Returns `{ ok, matches: [{ path, line, text }], raw, exitCode }`.
      */
-    async search(pattern, { path = '/mnt', glob = null, ignoreCase = false, maxResults = 200 } = {}) {
+    async search(pattern, /** @type {{ path?: string, glob?: any, ignoreCase?: boolean, maxResults?: number }} */ { path = '/mnt', glob = null, ignoreCase = false, maxResults = 200 } = {}) {
       const argv = ['rg', '-n']
       if (ignoreCase) argv.push('-i')
       if (glob) argv.push('-g', String(glob))
@@ -762,7 +762,7 @@ function buildSandbox(target, {
     /**
      * Find files under `path` by extension or name substring using the drive index (zero Wasm cost).
      */
-    async find({ path = '/', ext = null, name = null, kind = null, maxResults = 500 } = {}) {
+    async find(/** @type {{ path?: string, ext?: any, name?: any, kind?: any, maxResults?: number }} */ { path = '/', ext = null, name = null, kind = null, maxResults = 500 } = {}) {
       const entries = await fsApi.tree(path)
       const suffix = ext ? (ext.startsWith('.') ? ext : '.' + ext) : null
       const out = []
@@ -965,7 +965,7 @@ function buildSandbox(target, {
    * with a structured diff and unified patch text. Call `saveProposal()` to write the reviewable
    * JSON artifact to `/shared/proposals/`, `publish()` to merge atomically, or `discard()`.
    */
-  async function propose(fn, { title = 'Agent proposal', author = null, ...forkOpts } = {}) {
+  async function propose(fn, /** @type {{ title?: string, author?: any, [key: string]: any }} */ { title = 'Agent proposal', author = null, ...forkOpts } = {}) {
     const spec = await trySpeculative(fn, forkOpts)
     const patches = []
     const vfsDiff = spec.diff?.vfs ?? {}
@@ -1013,7 +1013,7 @@ function buildSandbox(target, {
    * Auto-detect project verifiers (npm test, node --test, pytest, make test) or run caller-provided
    * `checks`, returning structured pass/fail status, failed test names, and file:line diagnostics.
    */
-  async function verify({ cwd: dir = cwd, checks = null } = {}) {
+  async function verify(/** @type {{ cwd?: any, checks?: any }} */ { cwd: dir = cwd, checks = null } = {}) {
     let plan = Array.isArray(checks) && checks.length > 0 ? checks : null
     if (!plan) {
       plan = []
@@ -1165,7 +1165,7 @@ function buildSandbox(target, {
   /**
    * Stateful shell session that persists `cwd` and exported `env` deterministically across turns.
    */
-  function shell({ cwd: initialCwd = cwd, env: initialEnv = {} } = {}) {
+  function shell(/** @type {{ cwd?: any, env?: Record<string, any> }} */ { cwd: initialCwd = cwd, env: initialEnv = {} } = {}) {
     let curCwd = initialCwd
     let curEnv = { ...initialEnv }
     return {
@@ -1218,7 +1218,7 @@ function buildSandbox(target, {
       }
       return out.sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
     },
-    async checkConflicts(paths, { agent = null, now = Date.now() } = {}) {
+    async checkConflicts(paths, /** @type {{ agent?: any, now?: any }} */ { agent = null, now = Date.now() } = {}) {
       const want = new Set((Array.isArray(paths) ? paths : [paths]).map(normalizeDrivePath))
       const active = await leases.list({ includeExpired: false, now })
       const conflicts = []
@@ -1255,7 +1255,7 @@ function buildSandbox(target, {
    * the same fork, and packages diff + unified patch + verification receipt + previewUrl into
    * one `chronolog-pr-bundle/v1` record.
    */
-  async function proposeBundle(fn, { title = 'Agent PR bundle', author = null, verifyCmd = null, previewUrl = null, ...forkOpts } = {}) {
+  async function proposeBundle(fn, /** @type {{ title?: string, author?: any, verifyCmd?: any, previewUrl?: any, [key: string]: any }} */ { title = 'Agent PR bundle', author = null, verifyCmd = null, previewUrl = null, ...forkOpts } = {}) {
     let verified = null
     const prop = await propose(async f => {
       const res = await fn(f)
@@ -1381,7 +1381,7 @@ function buildSandbox(target, {
           },
           additionalProperties: false,
         },
-        execute: ({ path = '/', ext = null } = {}) => fsApi.find({ path, ext }),
+        execute: (/** @type {{ path?: string, ext?: any }} */ { path = '/', ext = null } = {}) => fsApi.find({ path, ext }),
       },
       {
         name: 'sandbox_search_code',
@@ -1667,7 +1667,7 @@ function buildSandbox(target, {
         attachedPid = result.kernel.pid
         return result
       },
-      async stepOnce({ signal = null } = {}) {
+      async stepOnce(/** @type {{ signal?: any }} */ { signal = null } = {}) {
         const pid = current?.pid ?? attachedPid
         if (!pid) throw sandboxError('SANDBOX_NO_KERNEL_PROGRAM', 'No kernel process attached to step.')
         const session = await makeSession(win, false)
@@ -1675,7 +1675,7 @@ function buildSandbox(target, {
         if (res.basis) current = { ...(current ?? {}), ...res.basis, window: current?.window ?? win }
         return res
       },
-      async continueRun(requestId, { cell = '', maxQuanta = 16, signal = null, onProgress = null } = {}) {
+      async continueRun(requestId, /** @type {{ cell?: string, maxQuanta?: number, signal?: any, onProgress?: any }} */ { cell = '', maxQuanta = 16, signal = null, onProgress = null } = {}) {
         const pid = current?.pid ?? attachedPid
         if (!pid) throw sandboxError('SANDBOX_NO_KERNEL_PROGRAM', 'No kernel process attached to continue.')
         const session = await makeSession(win, false)
@@ -1683,7 +1683,7 @@ function buildSandbox(target, {
         current = { ...(current ?? {}), ...res.kernel, window: current?.window ?? win }
         return res
       },
-      async fork({ window: forkWindow = `${win}-fork-${globalThis.crypto.randomUUID().slice(0, 6)}`, fromStep = null, fromCheckpointRoot = null } = {}) {
+      async fork(/** @type {{ window?: string, fromStep?: any, fromCheckpointRoot?: any }} */ { window: forkWindow = `${win}-fork-${globalThis.crypto.randomUUID().slice(0, 6)}`, fromStep = null, fromCheckpointRoot = null } = {}) {
         const basis = await resolveNamed()
         if (!basis?.pid) throw sandboxError('SANDBOX_NO_KERNEL_PROGRAM', 'No live kernel process to fork.')
         const from = {
@@ -1785,7 +1785,7 @@ function buildSandbox(target, {
       async warm(program = 'python-kernel', overrides = {}) {
         return pool.warm(await specFor(program, overrides), { signal: overrides.signal ?? null })
       },
-      async warmDefaults({ programs = DEFAULT_TEMPLATE_PROGRAMS, signal = null } = {}) {
+      async warmDefaults(/** @type {{ programs?: any, signal?: any }} */ { programs = DEFAULT_TEMPLATE_PROGRAMS, signal = null } = {}) {
         if (!programs.length) return []
         const jobs = await jobDescriptors()
         /** @type {{ ok: boolean, program: string, code?: string, reason?: string, message?: string, [key: string]: any }[]} */

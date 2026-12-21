@@ -931,7 +931,7 @@ const PREVIEW_MIME = Object.freeze({
  * to also execute dynamic API routes deterministically inside the guest WASI runtime (zero TCP
  * sockets required inside WASI).
  */
-export async function serveOsPreview(app, {
+export async function serveOsPreview(app, /** @type {{ name?: string, drive?: string, dir?: string, host?: string, port?: number, handler?: any }} */ {
   name = 'dev',
   drive = 'vfs',
   dir = '/mnt',

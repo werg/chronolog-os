@@ -291,7 +291,7 @@ export function foregroundArgv(line) {
  * stays one small node and a run fetches only the packages it reads. A job may query the log, as a
  * one-shot run may; what it may write is the exec's `writes`.
  */
-export async function putJobProgram(cas, program, { maxFuel = JOB_MAX_FUEL, packages = {}, image = null } = {}) {
+export async function putJobProgram(cas, program, /** @type {{ maxFuel?: any, packages?: Record<string, any>, image?: any }} */ { maxFuel = JOB_MAX_FUEL, packages = {}, image = null } = {}) {
   const { putWasiProcV3Descriptor, putWasmContinuationProgram, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE } = await kernel()
   const programRef = await putWasmContinuationProgram(cas, program, 'public')
   return putWasiProcV3Descriptor(cas, {

@@ -6,6 +6,8 @@ import { operation } from './operation.mjs'
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 const projections = ['exact', 'persistent', 'structural', 'visual']
 
+/** @typedef {Readonly<{ exact?: string, persistent?: string, structural?: string, visual?: string }>} Observation */
+/** @returns {Observation} */
 export function observe(input) {
   if (!digest(input?.exact)) throw Error('interaction: missing exact digest')
   /** @type {{ exact?: string, persistent?: string, structural?: string, visual?: string }} */

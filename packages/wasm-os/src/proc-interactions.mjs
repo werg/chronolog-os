@@ -342,7 +342,7 @@ export function shouldCommitSharedResize(proc, { isLocal = false } = {}) {
  * - Any line submission (`\r`/`\n`) acts as a barrier AND enables automatic VFS flush so ANY
  *   POSIX program writing to `/mnt/shared` commits its staged `driveOutput` atomically.
  */
-export function posixTerminalInputPolicy({ data = '', tty = null, prompt = '', stagedEditor = false } = {}) {
+export function posixTerminalInputPolicy(/** @type {{ data?: string, tty?: any, prompt?: string, stagedEditor?: boolean }} */ { data = '', tty = null, prompt = '', stagedEditor = false } = {}) {
   if (stagedEditor) {
     const save = ['\r', '\n', '\r\n'].includes(data) && /^(?:File Name to Write|Write to File):[^\r\n]*$/u.test(prompt)
     const discard = (data === 'n' || data === 'N') && /^Save modified buffer\?[ \t]*$/u.test(prompt)

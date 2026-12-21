@@ -37,7 +37,7 @@ export async function readDriveRange(app, query, drive, args, blobs = new Map())
  * gives null. A part that disagrees (the file changed between reads) throws `changed`. The first
  * part is read alone, so a file stored by reference fetches its blob once.
  */
-export async function readDriveFile(app, query, drive, path, { expect = null, blobs = new Map(), changed = 'OS_DRIVE_FILE_CHANGED', partBytes = 65536 } = {}) {
+export async function readDriveFile(app, query, drive, path, /** @type {{ expect?: any, blobs?: any, changed?: string, partBytes?: number }} */ { expect = null, blobs = new Map(), changed = 'OS_DRIVE_FILE_CHANGED', partBytes = 65536 } = {}) {
   let want = expect
   if (want === null) {
     want = await query(drive, { query: 'stat', arguments: { path } })

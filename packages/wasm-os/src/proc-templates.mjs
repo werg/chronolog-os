@@ -135,7 +135,7 @@ function canonicalEnv(env) {
 }
 
 /** Whether `proc` was started with exactly `argv`, `env` and `cwd`. */
-export function templateProfileMatches(proc, { argv = [], env = {}, cwd = '/mnt' } = {}) {
+export function templateProfileMatches(proc, /** @type {{ argv?: any[], env?: Record<string, any>, cwd?: string }} */ { argv = [], env = {}, cwd = '/mnt' } = {}) {
   return record(proc) && Array.isArray(proc.argv) &&
     JSON.stringify(proc.argv.map(String)) === JSON.stringify((Array.isArray(argv) ? argv : []).map(String)) &&
     canonicalEnv(proc.env) === canonicalEnv(env) && proc.cwd === String(cwd ?? '/mnt')
@@ -148,7 +148,7 @@ export function templateProfileMatches(proc, { argv = [], env = {}, cwd = '/mnt'
  * also have started with exactly that `argv`, `env` and `cwd`. Any writer can create other
  * processes, so a fork from an unmarked one could run someone else's startup code.
  */
-export function isCleanTemplateProcess(proc, { descriptorRef = null, readyCheck = null, profile = null, shared = true } = {}) {
+export function isCleanTemplateProcess(proc, /** @type {{ descriptorRef?: any, readyCheck?: any, profile?: any, shared?: boolean }} */ { descriptorRef = null, readyCheck = null, profile = null, shared = true } = {}) {
   if (!record(proc) || !waitingForInput(proc)) return false
   if (shared && proc.sharedTemplate !== true) return false
   if (profile && !templateProfileMatches(proc, profile)) return false
@@ -514,7 +514,7 @@ export function createProcessTemplatePool(/** @type {CreateProcessTemplatePoolOp
       }))
   }
 
-  async function runToReady(pid, updates, { readyCheck = null, signal = null } = {}) {
+  async function runToReady(pid, updates, /** @type {{ readyCheck?: any, signal?: any }} */ { readyCheck = null, signal = null } = {}) {
     let procs = await transport.apply(updates, { check: () => {}, signal })
     let proc = procs?.[pid] ?? await transport.get(pid)
     const ready = p => waitingForInput(p) && (typeof readyCheck !== 'function' || readyCheck(p))
@@ -530,7 +530,7 @@ export function createProcessTemplatePool(/** @type {CreateProcessTemplatePoolOp
   /** Ensure a clean booted template exists for `spec`, returning its PID and checkpoint basis. */
   const profileOf = spec => ({ argv: spec.argv ?? [], env: spec.env ?? {}, cwd: spec.cwd ?? '/mnt' })
 
-  async function warm(spec, { signal = null } = {}) {
+  async function warm(spec, /** @type {{ signal?: any }} */ { signal = null } = {}) {
     const pid = spec.templatePid ?? templatePidFor(spec)
     const existing = await transport.get(pid)
     if (isCleanTemplateProcess(existing, { descriptorRef: spec.descriptorRef, readyCheck: spec.readyCheck, profile: profileOf(spec) })) {
@@ -659,7 +659,7 @@ export function createProcessTemplatePool(/** @type {CreateProcessTemplatePoolOp
   }
 
   /** Pre-warm several program templates sequentially, collecting results without aborting on one miss. */
-  async function warmMany(specs, { signal = null } = {}) {
+  async function warmMany(specs, /** @type {{ signal?: any }} */ { signal = null } = {}) {
     const results = []
     for (const spec of specs) {
       try {
@@ -672,7 +672,7 @@ export function createProcessTemplatePool(/** @type {CreateProcessTemplatePoolOp
   }
 
   /** Kill superseded or dirty template processes whose descriptorRef is not in `keepDescriptors`. */
-  async function evictStale({ keepDescriptors = [], keepPids = [] } = {}) {
+  async function evictStale(/** @type {{ keepDescriptors?: any[], keepPids?: any[] }} */ { keepDescriptors = [], keepPids = [] } = {}) {
     const keepDescSet = new Set(keepDescriptors)
     const keepPidSet = new Set(keepPids)
     const evicted = []
@@ -722,13 +722,25 @@ export function reconciledTemplate(proc, isClean, permissions) {
 }
 
 /**
+ * What pre-booting a warm template answers; the fields a path does not produce are absent.
+ * @typedef {object} WarmTemplate
+ * @property {string | null} pid null when there is nothing to boot (`skipped` says why)
+ * @property {string} [topic]
+ * @property {any} [step]
+ * @property {boolean} [reused]
+ * @property {boolean} [ready]
+ * @property {boolean} [permissionsUpdated]
+ * @property {string} [skipped]
+ */
+/**
  * Pre-boot (or reconcile permissions on) a shared warm process template on its own
  * `proc-tree/<templatePid>` topic so every interactive launch (`python3`, `python-kernel`,
  * `sqlite3`, `js`, etc.) gets an instant O(1) CoW fork instead of cold-booting Wasm from scratch.
  * Idempotent: reconciles `setPermissions` when room policy widens (e.g. `write-anonymous`)
  * without disturbing the clean checkpoint.
+ * @returns {Promise<WarmTemplate>}
  */
-export async function ensureWarmProcessTemplate(app, {
+export async function ensureWarmProcessTemplate(app, /** @type {{ domain?: string, osTopic?: string, jobName?: any, descriptorRef?: any, templatePid?: any, argv?: any, env?: any, cwd?: string, tty?: any, maxFuel?: any, quantumFuel?: any, permissions?: any, packages?: any, readyCheck?: any, includeHistory?: any, startQuanta?: any, operationPrefix?: string, prefetchContent?: boolean }} */ {
   domain = 'os',
   osTopic = 'os/desktop',
   jobName = null,
@@ -835,8 +847,9 @@ export async function ensureWarmProcessTemplate(app, {
 /**
  * Pre-boot (or reconcile permissions on) the shared interactive CPython REPL template
  * (`tpl-python-repl-<hash>`) via `ensureWarmProcessTemplate`.
+ * @returns {Promise<WarmTemplate>}
  */
-export async function ensureWarmPythonRepl(app, {
+export async function ensureWarmPythonRepl(app, /** @type {{ domain?: string, osTopic?: string, descriptorRef?: any, cwd?: string, permissions?: any, prefetchContent?: boolean }} */ {
   domain = 'os',
   osTopic = 'os/desktop',
   descriptorRef = null,
