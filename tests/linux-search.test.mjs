@@ -8,9 +8,9 @@ import { quickSettlement } from './helpers.mjs'
 
 test('rg.wasm, fd.wasm (.gitignore, --json, context, globs) and in-shell chronolog pkg|env|proc CLI', async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const alice = createLogIdentity({ accountId: 'alice' })
+  const alice = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: alice,
+    creator: alice, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/search', 'procs'] }],
   })
   const app = await LogApplicationSession.open({

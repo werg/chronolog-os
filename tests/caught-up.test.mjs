@@ -14,8 +14,8 @@ const domain = 'registry'
 /** A registry page with one release and a checkpoint past it, and a new device of its publisher. */
 async function checkpointedRegistry(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const publisher = createLogIdentity({ accountId: 'publisher' })
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: publisher,
+  const publisher = createLogIdentity()
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: publisher, creatorAccountId: 'publisher',
     domains: [{ domain, isDefaultDomain: true, topics: ['packages'] }] })
   const open = () => LogApplicationSession.open({ genesis, identity: publisher, host, store: new MemoryBytesStore(), syncIntervalMs: 0 })
   const app = await open()

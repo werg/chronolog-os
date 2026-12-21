@@ -90,10 +90,10 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
   timeout: 60_000,
 }, async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), sharedContent })
-  const alice = createLogIdentity({ accountId: 'alice' })
-  const bob = createLogIdentity({ accountId: 'bob' })
+  const alice = createLogIdentity()
+  const bob = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: alice,
+    creator: alice, creatorAccountId: 'alice',
     domains: [{
       domain: 'os',
       isDefaultDomain: true,

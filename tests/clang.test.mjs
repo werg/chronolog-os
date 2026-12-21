@@ -45,8 +45,8 @@ test.before(async () => {
 
 async function openOs(t) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(), sharedContent })
-  const identity = createLogIdentity({ accountId: 'builder' })
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
+  const identity = createLogIdentity()
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity, creatorAccountId: 'builder',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }] })
   const open = async () => {
     const store = new MemoryBytesStore()

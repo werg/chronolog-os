@@ -15,9 +15,9 @@ import { neverAnchors, promptly } from './helpers.mjs'
 
 test('installs, deferred commands, SQL writes and process steps complete on a log that never settles', { timeout: 600_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'alice' })
+  const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: neverAnchors(),
-    creator: identity,
+    creator: identity, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'db', 'procs'] }],
   })
   const app = await LogApplicationSession.open({

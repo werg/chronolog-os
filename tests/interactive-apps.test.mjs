@@ -37,10 +37,10 @@ test('interactive Asyncify WASI TUI (pi) and a Canvas2D program suspend, resume,
   const canvasProg = await canvasFixtureProgram()
   assert.ok(tuiProg, 'pi pre-compiled continuation artifact must exist')
 
-  const alice = createLogIdentity({ accountId: 'alice-wm' })
+  const alice = createLogIdentity()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: alice,
+    creator: alice, creatorAccountId: 'alice-wm',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
   const app = await LogApplicationSession.open({
@@ -146,10 +146,10 @@ test('interactive Asyncify WASI TUI (pi) and a Canvas2D program suspend, resume,
 })
 
 async function openGuests(t, programs) {
-  const identity = createLogIdentity({ accountId: 'interactive-guests' })
+  const identity = createLogIdentity()
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: identity,
+    creator: identity, creatorAccountId: 'interactive-guests',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'procs'] }],
   })
   const app = await LogApplicationSession.open({

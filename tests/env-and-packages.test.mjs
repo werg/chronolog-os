@@ -92,9 +92,9 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
 }, async () => {
   // 1. Signed `chronolog/registry` channel log (SQLite + FTS5)
   const regHost = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const publisher = createLogIdentity({ accountId: 'core-publisher' })
+  const publisher = createLogIdentity()
   const regGenesis = await createLog(regHost, { finality: quickSettlement(regHost),
-    creator: publisher,
+    creator: publisher, creatorAccountId: 'core-publisher',
     domains: [{ domain: 'registry', isDefaultDomain: true, topics: ['packages'] }],
   })
   const regApp = await LogApplicationSession.open({
@@ -107,9 +107,9 @@ test('P0 Wasm-native packages core: QuickJS-NG, jaq, Oxc tendril-build (page/ast
 
   // 2. User workspace log
   const wsHost = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const dev = createLogIdentity({ accountId: 'dev' })
+  const dev = createLogIdentity()
   const wsGenesis = await createLog(wsHost, { finality: quickSettlement(wsHost),
-    creator: dev,
+    creator: dev, creatorAccountId: 'dev',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'db', 'source', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({
@@ -390,9 +390,9 @@ EOF
 
 test('QuickJS loads relative, Node builtin and CAS-backed ESM modules in a real guest', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const identity = createLogIdentity({ accountId: 'developer' })
+  const identity = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: identity,
+    creator: identity, creatorAccountId: 'developer',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev'] }],
   })
   const app = await LogApplicationSession.open({

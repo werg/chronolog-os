@@ -24,10 +24,10 @@ test('vm/<name> + chronolog/source: git commit, push, and clone run inside a der
   timeout: 180_000,
 }, async () => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const alice = createLogIdentity({ accountId: 'alice' })
-  const bob = createLogIdentity({ accountId: 'bob' })
+  const alice = createLogIdentity()
+  const bob = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host),
-    creator: alice,
+    creator: alice, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'source', 'vm/dev'] }],
   })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })

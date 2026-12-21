@@ -61,7 +61,7 @@ async function runChaos(seed, t) {
   const names = ['alice', 'bob', 'carol']
   const ids = { alice: aliceId }
   for (const name of names.slice(1)) {
-    ids[name] = createLogIdentity({ accountId: name })
+    ids[name] = createLogIdentity()
     await setupApp.admitMember({ principalHex: ids[name].publicKeyHex, role: 'writer', accountId: name })
   }
   await setupApp.sync()
@@ -364,7 +364,7 @@ test('vfs strict-cas: a write settled by its own submit response is not final un
   // his pull fails; alice's earlier claim on the same path is not folded yet. `finalized()` used to
   // resolve 'accepted' and later the same write became 'rejected'. A 9P strict flush relies on it.
   const { host, genesis, app: alice } = await createOsTestSession()
-  const bobId = createLogIdentity({ accountId: 'bob' })
+  const bobId = createLogIdentity()
   await alice.admitMember({ principalHex: bobId.publicKeyHex, role: 'writer', accountId: 'bob' })
   await alice.sync()
   let dropPulls = false
@@ -413,7 +413,7 @@ test('chaos settings require distinct uint32 seeds and a nonempty workload', () 
 
 test('vfs replay after a lost submit reply and restart applies only the winning batch once', { timeout: 60_000 }, async t => {
   const { host, genesis, app, identity: aliceId } = await createOsTestSession()
-  const bobId = createLogIdentity({ accountId: 'bob' })
+  const bobId = createLogIdentity()
   try {
     await app.admitMember({ principalHex: bobId.publicKeyHex, role: 'writer', accountId: 'bob' })
     const seed = await app.submit({ updates: [vfsUpdate('writeFile', { path: '/journal', text: 'start' })] })

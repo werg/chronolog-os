@@ -147,9 +147,9 @@ function countingHost(host) {
 
 test('a replica with no window open folds notebook runs, a terminal command and a job without running or fetching them, and runs a cell only when it acts', { timeout: 110_000 }, async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-  const alice = createLogIdentity({ accountId: 'alice' })
-  const bob = createLogIdentity({ accountId: 'bob' })
-  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice,
+  const alice = createLogIdentity()
+  const bob = createLogIdentity()
+  const genesis = await createLog(host, { finality: quickSettlement(host), creator: alice, creatorAccountId: 'alice',
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', 'os/dev', 'procs'] }] })
   await admitPrincipal(host, genesis.logId, { admitter: alice, principalHex: bob.publicKeyHex, role: 'writer', accountId: 'bob' })
   const open = (identity, { via = host, store = new MemoryBytesStore(), derive = DESKTOP } = {}) => LogApplicationSession.open({
@@ -264,7 +264,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   const a2 = await opened(alice, { store: aliceStore })
   const final = await a2.query('procs', { query: 'get', arguments: { pid: named.pid } })
   assert.equal((await b.query('procs', { query: 'get', arguments: { pid: named.pid } })).stateRoot, final.stateRoot)
-  const executing = await opened(createLogIdentity({ accountId: 'carol' }), { derive: { policy: { mode: 'execute' } } })
+  const executing = await opened(createLogIdentity(), { derive: { policy: { mode: 'execute' } } })
   const replayed = await executing.query('procs', { query: 'get', arguments: { pid: named.pid } })
   assert.equal(replayed.stateRoot, final.stateRoot, 'an executing replica agrees with the claims it never took')
   assert.equal(replayed.stdout, final.stdout)

@@ -14,10 +14,10 @@ const programs = { current: SHELL_WASM_PATH }
 if (process.argv[2]) programs.baseline = process.argv[2]
 const names = Object.keys(programs)
 const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
-const identity = createLogIdentity({ accountId: 'bench' })
+const identity = createLogIdentity()
 const genesis = await createLog(host, {
   finality: osSettlement(host.info()),
-  creator: identity,
+  creator: identity, creatorAccountId: 'bench',
   domains: [{ domain: 'os', isDefaultDomain: true, topics: ['vfs', ...names.map(n => 'os/' + n)] }],
 })
 const app = await LogApplicationSession.open({
