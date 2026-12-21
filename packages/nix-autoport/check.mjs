@@ -4,10 +4,10 @@
 // Inputs are eval-only facts (`autoport.info.<target>.<attr>`, see default.nix) and a scan of the
 // package's own C/C++ sources. The verdict is a prediction; `convert` measures the real outcome.
 import { execFile } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { extname, join, relative } from 'node:path'
 import { promisify } from 'node:util'
+import { ownedTempDir } from '../../scripts/owned-temp-dir.mjs'
 
 const run = promisify(execFile)
 export const CHECK_FORMAT = 'chronolog-autoport-check/v1'
@@ -76,7 +76,7 @@ export async function scanSource(src, { timeoutMs = 120_000 } = {}) {
   let st
   try { st = statSync(src) } catch { return null }
   if (st.isDirectory()) return scanSourceTree(src)
-  const dir = mkdtempSync(join(tmpdir(), 'autoport-src-'))
+  const dir = ownedTempDir('autoport-src-')
   try {
     if (src.endsWith('.zip')) {
       await run('unzip', ['-q', '-o', src, '-d', dir], { timeout: timeoutMs, maxBuffer: 1 << 24 })

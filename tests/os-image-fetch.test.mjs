@@ -4,16 +4,15 @@
 // synthetic image stands for the real one (packed by scripts/pack-os-image.mjs).
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { zstdCompressSync } from 'node:zlib'
 import { fetchOsImage, OS_IMAGE_FILES_FORMAT } from '../scripts/fetch-os-image.mjs'
 import { requireImageFiles } from '../packages/wasm-os/src/os.mjs'
+import { tempDir } from './temp-dir.mjs'
 
-const root = mkdtempSync(join(tmpdir(), 'os-image-fetch-'))
-test.after(() => rmSync(root, { recursive: true, force: true }))
+const root = tempDir(test, 'os-image-fetch-')
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const utf8 = text => new TextEncoder().encode(text)
 

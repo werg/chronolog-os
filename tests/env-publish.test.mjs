@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity, settlementPolicyProblem } from '@chronolog/peer-session'
@@ -11,6 +10,7 @@ import { lockEnv, ENV_MANIFEST_FORMAT as format } from '../packages/wasm-os/src/
 import { createPackageRegistry, publishLockedStarter, publishOperationId } from '../packages/wasm-os/src/registry.mjs'
 import { OS_SETTLEMENT_WINDOW_MS, OWNER_SETTLEMENT, osSettlement } from '../packages/wasm-os/src/os-browser.mjs'
 import { quickSettlement, TEST_SLACK_MS } from './helpers.mjs'
+import { ownedTempDir } from './temp-dir.mjs'
 
 test('publish reproduces a reviewed starter in a signed channel and refuses drift, conflicts and revocations', async t => {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -25,7 +25,7 @@ test('publish reproduces a reviewed starter in a signed channel and refuses drif
   t.after(() => app.close())
   await app.sync()
   await createPackageRegistry(app, { domain, topic })
-  const dir = await mkdtemp(join(tmpdir(), 'chronolog-channel-'))
+  const dir = ownedTempDir('chronolog-channel-')
   t.after(() => rm(dir, { force: true, recursive: true }))
   const file = join(dir, 'reviewed.lock.json')
   const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() })

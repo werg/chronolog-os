@@ -6,14 +6,14 @@
 // package manifests and the command's content.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, symlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { createLogIdentity, LogService } from '@chronolog/peer-session'
 import { ContentAddressedStore, MemoryBytesStore, readWasiImage } from '@chronolog/peer-session/kernel'
 import { createOs, osImageRoot, PREINSTALLED_DIR, putOsImageRoot, readOsImageRoot, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { createOsTestSession } from './helpers.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 const hashOf = ref => ref.slice('cas:sha256-'.length)
 const json = node => JSON.parse(new TextDecoder().decode(node.bytes))
@@ -41,8 +41,7 @@ test('an image root names the packages\' image, the shell, the OS descriptor and
 
   // The files npm packs (the image tarball) give the same root as the checkout
   const packed = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: PREINSTALLED_DIR, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }))[0].files.map(f => f.path)
-  const copy = mkdtempSync(join(tmpdir(), 'os-image-root-'))
-  t.after(() => rmSync(copy, { recursive: true, force: true }))
+  const copy = tempDir(t, 'os-image-root-')
   for (const path of packed) {
     mkdirSync(dirname(join(copy, path)), { recursive: true })
     symlinkSync(resolve(PREINSTALLED_DIR, path), join(copy, path))

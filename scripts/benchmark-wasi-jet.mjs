@@ -5,16 +5,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import * as k from '@chronolog/peer-session/kernel'
 import { registerJets } from '../packages/wasi-jet/index.mjs'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 import { readStarterPackageBytes } from '../packages/wasm-os/src/packages.mjs'
+import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const addon = new URL('../packages/wasi-jet/wasmtime-' + process.platform + '-' + process.arch + '.node', import.meta.url)
 const workloads = {
@@ -131,7 +130,7 @@ function main() {
     results[name] = { ...reference, portable }
     if (portableOnly) continue
     // Always start from a private empty directory, independent of operator settings.
-    const dir = persistentCache && mkdtempSync(join(tmpdir(), 'chronolog-bench-'))
+    const dir = persistentCache && ownedTempDir('chronolog-bench-')
     try {
       if (dir) env.CHRONOLOG_WASI_CACHE_DIR = dir
       const { timing: native, ...candidate } = run(name, 'native')

@@ -3,12 +3,12 @@
 //! and stay off when the operator opts out. Portable: an operator-configured jet module
 //! (`CHRONOLOG_JET_MODULES`) stands in for a native addon.
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { getDefaultJetRegistry, JetRegistry, setDefaultJetRegistry } from '@chronolog/peer-session/kernel'
 import { createDefaultJetRegistry, ensureDefaultJets } from '../packages/wasm-os/src/jets.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 function withEnv(t, values) {
   const prior = Object.fromEntries(Object.keys(values).map(k => [k, process.env[k]]))
@@ -24,8 +24,7 @@ test('default WASI jet registry respects explicit and environment opt-outs', asy
 })
 
 test('jets are the process default unless CHRONOLOG_JETS=0', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'chronolog-jets-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'chronolog-jets-')
   const module = join(dir, 'probe-jet.mjs')
   writeFileSync(module, "export function registerJets(registry) { return [{ jetId: 'probe', version: '1.0.0' }] }\n")
   withEnv(t, { CHRONOLOG_JET_MODULES: module, CHRONOLOG_JETS: '0', CHRONOLOG_WASI_JET: '0', XDG_CACHE_HOME: dir })

@@ -3,14 +3,14 @@
 // Build in a fresh directory so a stale ELF cannot stand in for a lost test.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { closeSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { closeSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { WASI } from 'node:wasi'
+import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const revision = '61d7d4863db26c864aeeb84c8381b614b762085e'
 const target = resolve(import.meta.dirname, '../packages/riscv-core/target')
-const dir = mkdtempSync(join(tmpdir(), 'rv64-isa-'))
+const dir = ownedTempDir('rv64-isa-')
 const run = (command, ...args) => execFileSync(command, args, { cwd: dir, stdio: 'inherit' })
 
 try {

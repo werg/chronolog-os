@@ -9,14 +9,13 @@
 // (tests/wasi-posix.test.mjs, `cloexec`).
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { tempDir } from './temp-dir.mjs'
 
 const POSIX = new URL('../packages/wasi-posix/', import.meta.url).pathname
-const dir = mkdtempSync(join(tmpdir(), 'posix-cloexec-'))
-test.after(() => rmSync(dir, { recursive: true, force: true }))
+const dir = tempDir(test, 'posix-cloexec-')
 
 // The WASI calls process.c and spawn.c make, answered from a table of open descriptors.
 mkdirSync(join(dir, 'wasi'))

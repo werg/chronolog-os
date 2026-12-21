@@ -4,12 +4,12 @@
 //! another key, or one whose pages are gone makes the machine boot again.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { BOOT_IMAGE_FORMAT, bootImageKey, findBootImage, rememberBootImage } from '../packages/vm/src/machines.mjs'
+import { ownedTempDir } from './temp-dir.mjs'
 
 const hex = s => createHash('sha256').update(s).digest('hex')
 const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
@@ -22,7 +22,7 @@ async function machineIn(cas, seed) {
 }
 
 function privateIndex(t) {
-  const root = mkdtempSync(join(tmpdir(), 'vm-images-'))
+  const root = ownedTempDir('vm-images-')
   const dir = join(root, 'index')
   const prior = process.env.CHRONOLOG_VM_IMAGE_INDEX
   process.env.CHRONOLOG_VM_IMAGE_INDEX = dir

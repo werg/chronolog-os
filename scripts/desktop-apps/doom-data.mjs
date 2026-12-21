@@ -2,10 +2,10 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { gzipSync } from 'node:zlib'
+import { ownedTempDir } from '../owned-temp-dir.mjs'
 
 const run = promisify(execFile)
 const version = '0.13.0'
@@ -69,7 +69,7 @@ function inspectWad(wad) {
 }
 
 export async function build(out) {
-  const scratch = await mkdtemp(join(tmpdir(), 'chronolog-freedoom-'))
+  const scratch = ownedTempDir('chronolog-freedoom-')
   const destination = resolve(out, 'doom-data')
   try {
     const cached = process.env.CHRONOLOG_FREEDOOM_ARCHIVE

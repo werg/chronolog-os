@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Content-keyed local CAS image pack cache & warm-shell fast-path guards.
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
@@ -19,10 +18,10 @@ import {
   saveImageCasPack,
 } from '../packages/wasm-os/src/image-cache.mjs'
 import { createOs, likelyReadOnlyShellCommand, PREINSTALLED_DIR, runOnOs, SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 test('local CAS image pack round-trips multi-node DAGs and rejects tampering, bad framing, and shared dirs', async t => {
-  const base = mkdtempSync(join(tmpdir(), 'chronolog-img-cache-'))
-  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const base = tempDir(t, 'chronolog-img-cache-')
   const cacheDir = join(base, 'private-cache')
 
   // Build a multi-node DAG with both a large compressible leaf and a linked root
@@ -112,8 +111,7 @@ test('local CAS image pack round-trips multi-node DAGs and rejects tampering, ba
 })
 
 test('saving a pack reads each node of the image once, with its links, and no second walk', async t => {
-  const base = mkdtempSync(join(tmpdir(), 'chronolog-img-cache-once-'))
-  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const base = tempDir(t, 'chronolog-img-cache-once-')
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const utf8 = text => new TextEncoder().encode(text)
   // A diamond: two branches share a leaf, which must be read (and packed) once
@@ -154,8 +152,7 @@ test('saving a pack reads each node of the image once, with its links, and no se
 })
 
 test('the cache keeps the most recently used packs within its budget; a hit or a repeat save marks a pack as used', async t => {
-  const base = mkdtempSync(join(tmpdir(), 'chronolog-img-cache-lru-'))
-  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const base = tempDir(t, 'chronolog-img-cache-lru-')
   const dir = privateImageCacheDir(join(base, 'cache'))
   const at = minutesAgo => new Date(Date.now() - minutesAgo * 60_000)
   const pack = (key, size, minutesAgo) => {

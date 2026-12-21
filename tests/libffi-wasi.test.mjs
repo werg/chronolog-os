@@ -11,11 +11,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore, casRef, executeWasiProcV3, WASI_PROC_V3_DESCRIPTOR_FORMAT, WASI_PROC_V3_PROFILE } from '@chronolog/peer-session/kernel'
+import { ownedTempDir } from './temp-dir.mjs'
 
 const root = new URL('..', import.meta.url).pathname
 const fixtures = new URL('./fixtures/ffi-test/', import.meta.url)
@@ -59,7 +59,7 @@ test('each call through ffi_call equals the direct call, and what the port canno
 test('built from the sources with the pinned wasi-sdk, the program passes every check and has the committed bytes', async () => {
   const sdk = process.env.WASI_SDK ?? execFileSync('nix', ['eval', '--raw', `${root}#autoport.python.sdk.outPath`], { encoding: 'utf8' }).trim()
   assert.ok(existsSync(join(sdk, 'bin/clang')), `wasi-sdk at ${sdk}: nix build .#autoport.python.sdk, or set WASI_SDK`)
-  const work = mkdtempSync(join(tmpdir(), 'libffi-'))
+  const work = ownedTempDir('libffi-')
   try {
     // The commands of packages/nix-autoport/python/libffi.nix.
     const src = join(work, 'src'), lib = join(work, 'lib'), include = join(work, 'include')

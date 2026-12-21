@@ -8,15 +8,14 @@
 // python-build) builds a real sdist with pip inside the OS.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { guestCompiler } from '../packages/nix-autoport/python/image.mjs'
+import { tempDir } from './temp-dir.mjs'
 
 const SOURCE = readFileSync(new URL('../packages/wasm-os/src/chronolog_pip.py', import.meta.url), 'utf8')
-const dir = mkdtempSync(join(tmpdir(), 'pip-builds-'))
-test.after(() => rmSync(dir, { recursive: true, force: true }))
+const dir = tempDir(test, 'pip-builds-')
 const compiler = join(dir, 'cc')
 writeFileSync(compiler, '')
 writeFileSync(join(dir, 'chronolog_pip.py'), SOURCE)

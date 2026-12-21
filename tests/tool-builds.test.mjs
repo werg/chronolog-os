@@ -7,8 +7,7 @@
 // for Clang and Chronolog's `wasiProcV3Build`.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
@@ -19,9 +18,9 @@ import { imageToolBuildSources, preinstalledPackages, storeImageToolBuilds } fro
 import { loadImageCasPack, saveImageCasPack } from '../packages/wasm-os/src/image-cache.mjs'
 import { CLANG_IMAGE_FORMAT, CLANG_LIMITS } from '../packages/wasm-os/src/clang-image.mjs'
 import { pinnedWasiToolBuilds, TOOL_BUILDS_FORMAT, toolBuildsIndex } from '../packages/wasm-os/src/wasi-package.mjs'
+import { tempDir } from './temp-dir.mjs'
 
-const base = mkdtempSync(join(tmpdir(), 'tool-builds-'))
-test.after(() => rmSync(base, { recursive: true, force: true }))
+const base = tempDir(test, 'tool-builds-')
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const utf8 = text => new TextEncoder().encode(text)
 const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() })

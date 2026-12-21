@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { buildSelection, buildApp } from '../scripts/desktop-apps/build.mjs'
+import { ownedTempDir, tempDir } from './temp-dir.mjs'
 
 test('desktop selects only declared packages without a visitor server', () => {
   assert.deepEqual(buildSelection(['build','puzzles','nethack','puzzles']), ['puzzles','nethack'])
@@ -14,8 +14,7 @@ test('desktop selects only declared packages without a visitor server', () => {
 })
 
 test('a completed build publishes its packaged entry', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'desktop-test-'))
-  t.after(() => rm(root, {recursive:true, force:true}))
+  const root = tempDir(t, 'desktop-test-')
   await buildApp(root, 'puzzles', async staging => {
     await mkdir(join(staging,'puzzles'))
     await writeFile(join(staging,'puzzles/index.html'),'embedded')
@@ -24,8 +23,7 @@ test('a completed build publishes its packaged entry', async t => {
 })
 
 test('an incomplete app build preserves the previous entry', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'desktop-test-'))
-  t.after(() => rm(root, {recursive:true, force:true}))
+  const root = tempDir(t, 'desktop-test-')
   await mkdir(join(root,'puzzles'))
   await writeFile(join(root,'puzzles/index.html'),'original')
   await assert.rejects(buildApp(root,'puzzles',async staging=>{
@@ -37,7 +35,7 @@ test('an incomplete app build preserves the previous entry', async t => {
 
 test('corrupt local puzzle source cannot replace an existing installation', async t => {
   const { build } = await import('../scripts/desktop-apps/puzzles.mjs')
-  const root = await mkdtemp(join(tmpdir(), 'puzzles-test-'))
+  const root = ownedTempDir('puzzles-test-')
   const saved = process.env.CHRONOLOG_PUZZLES_ARCHIVE
   t.after(async () => {
     if (saved === undefined) delete process.env.CHRONOLOG_PUZZLES_ARCHIVE

@@ -15,10 +15,11 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { ownedTempDir } from './owned-temp-dir.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const CORE = join(ROOT, 'packages', 'riscv-core')
@@ -263,7 +264,7 @@ for (const name of ['count', 'len', 'seed']) {
   const value = Number(opt[name])
   if (!Number.isSafeInteger(value) || value <= 0 || value > 0xffffffff) throw new Error(`invalid ${name}: ${opt[name]}`)
 }
-const work = opt.keep ? resolve(opt.keep) : mkdtempSync(join(tmpdir(), 'arm64-difftest-'))
+const work = opt.keep ? resolve(opt.keep) : ownedTempDir('arm64-difftest-')
 const count = Number(opt.count)
 for (let i = 0; i < count; i++) {
   const dir = join(work, `case${String(i).padStart(3, '0')}`)

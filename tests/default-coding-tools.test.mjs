@@ -7,8 +7,7 @@
 // - serveOsPreview (live localhost HTTP preview directly from guest /mnt VFS)
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { admitPrincipal, createLog, createLogIdentity, LogApplicationSession, LogService } from '@chronolog/peer-session'
@@ -16,6 +15,7 @@ import { seedStandardModules } from '@chronolog/materializer'
 import { ContentAddressedStore, MemoryBytesStore } from '@chronolog/records'
 import { createOs, preinstalledJobs, preinstalledPackages, runOnOs, serveOsPreview } from '../packages/wasm-os/src/os.mjs'
 import { installStarterPackages } from '../packages/wasm-os/src/packages.mjs'
+import { tempDir } from './temp-dir.mjs';
 
 function runPy(code, input = '') {
   const srcDir = join(import.meta.dirname, '..', 'packages', 'wasm-os', 'src')
@@ -40,8 +40,7 @@ test('default OS image ships directly-compiled WASI coding tools and pytest job 
 })
 
 test('in-guest chronolog_pytest discovers tests, supports raises/parametrize/skip/fixtures, and fails on unmet raises', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'chronolog-pytest-test-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const dir = tempDir(t, 'chronolog-pytest-test-')
   writeFileSync(join(dir, 'test_sample.py'), [
     'import pytest',
     '@pytest.fixture',

@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { conflictMarkers, trackedConflictMarkers } from '../scripts/check-conflict-markers.mjs'
+import { ownedTempDir } from './temp-dir.mjs'
 
 const HUNK = 'const a = 1\n<<<<<<< HEAD\nconst b = 2\n=======\nconst b = 3\n>>>>>>> 1234abc (other)\nconst c = 4\n'
 
@@ -23,7 +23,7 @@ test('a Markdown heading underlined with =======, lookalikes, vendored trees and
 })
 
 test('the tracked text files of a checkout are searched, binary files skipped, and this checkout has none', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'conflict-markers-'))
+  const dir = ownedTempDir('conflict-markers-')
   try {
     const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' })
     git('init', '-q')

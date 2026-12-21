@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 import { execFile as execFileCallback } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { captureModule } from './emport/embed.mjs'
+import { ownedTempDir } from '../owned-temp-dir.mjs'
 
 const execFile = promisify(execFileCallback)
 const revision = 'e257a09527062bfb986b6e5e0780839b6cbd5b71'
@@ -115,7 +115,7 @@ uint64_t chronolog_digest(void)
 
 export async function buildDoomEngine(out, template) {
   const output = resolve(out)
-  const work = await mkdtemp(join(tmpdir(), 'chronolog-doom-engine-'))
+  const work = ownedTempDir('chronolog-doom-engine-')
   try {
     const { stdout } = await execFile('emcc', ['--version'])
     if (!stdout.split('\n')[0].endsWith(sdk)) throw Error(`Activate Emscripten ${sdk}`)
