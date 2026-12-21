@@ -498,6 +498,11 @@ const sites = [
       ["      if (action.as && view(state).turn !== action.as) throw Error('This move was made for the other side.')", '',
         'a move claimed for the side not to move is refused'],
     ]],
+  ['tests/desktop-chess.test.mjs', "a browser's check of an engine move is kept for the search it ran, and for no other",
+    'scripts/desktop-apps/chess-game.mjs', [
+      ['  return JSON.stringify([id, move.uci, build, nodes, hash, depth ?? null, score ?? null, pv ?? null])',
+        '  return JSON.stringify([id, move.uci, build, nodes, hash])', 'a check of one analysis vouches for another'],
+    ]],
   ['tests/emport.test.mjs', 'rejected checkpoints, events and traps leave a recoverable instance', emport, [
     ["if (meta?.build !== build) fail('the checkpoint belongs to a different build')", '', 'a checkpoint from another build is refused'],
     ['if (broken && !recovering) fail(', 'if (false) fail(', 'a failed frame stops the instance'],

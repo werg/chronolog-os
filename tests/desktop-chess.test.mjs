@@ -312,6 +312,36 @@ test('the window never assigns an element\'s read-only dataset (the throw kept a
   assert.match(source, /trust\.dataset\.trust = b\.state/u, 'the badge says its trust state')
 })
 
+// A browser's check of an engine move ("reproduced", "ran here") is local knowledge kept in a map.
+// It vouches for what was checked: the line (position and move), the engine build and settings, and
+// the analysis that was signed. The line's id alone is not that: the same line searched again with
+// other settings reports another analysis, and nothing here ran that search.
+test('a browser\'s check of an engine move is kept for the search it ran, and for no other', () => {
+  const position = chess.newGame('two-knights')
+  const analysis = { depth: 14, score: 'cp-34', pv: ['d7d5', 'e4d5', 'c6a5'] }
+  const made = (uci, settings) => chess.playMove(position, uci, { nodes: 20000, hash: 16, ...settings })
+  const [checked] = chess.engineMoves(made('d7d5', analysis))
+  assert.equal(chess.engineMoves(made('d7d5', analysis))[0].key, checked.key, 'the same search is the same check')
+  assert.equal(chess.checkKey(checked.id, made('d7d5', analysis).moves.at(-1)), checked.key)
+  for (const [name, settings] of [
+    ['another score', { ...analysis, score: 'cp-33' }],
+    ['another depth', { ...analysis, depth: 15 }],
+    ['another line', { ...analysis, pv: ['d7d5', 'e4d5', 'f6d5'] }],
+    ['another strength', { ...analysis, nodes: 100000 }],
+    ['another hash', { ...analysis, hash: 32 }],
+    ['another build', { ...analysis, build: 'stockfish-other-build' }],
+    ['no analysis', {}],
+  ]) {
+    const [other] = chess.engineMoves(made('d7d5', settings))
+    assert.equal(other.id, checked.id, name + ': the line is the same, so its id cannot tell the searches apart')
+    assert.notEqual(other.key, checked.key, name + ': a check of one search does not vouch for the other')
+  }
+  assert.notEqual(chess.engineMoves(made('f8c5', analysis))[0].key, checked.key, 'another move is another check')
+  // The window keeps and reads every check under that key, never under a bare line id
+  const view = readFileSync(new URL('../scripts/desktop-apps/chess-view.mjs', import.meta.url), 'utf8')
+  assert.doesNotMatch(view, /checks\.(?:get|set|has|delete)\((?:ids\[|item\.id|chess\.view\(state\)\.position[,)])/u)
+})
+
 test('move identities are SHA-256 chains over the whole line', () => {
   assert.equal(chess.sha256Hex('abc'), createHash('sha256').update('abc').digest('hex'))
   const long = 'x'.repeat(1000)
