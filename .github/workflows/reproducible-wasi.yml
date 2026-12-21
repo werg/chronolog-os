@@ -178,9 +178,36 @@ jobs:
           python-version: '3.13.5'
       - run: npm ci --ignore-scripts
       - uses: ./.github/actions/os-image
+      - id: python-image-key
+        run: |
+          set -euo pipefail
+          digest=$(
+            {
+              cat "$RUNNER_TEMP/wasi/autoport.python.image.dynamic/hash"
+              cat "$RUNNER_TEMP/wasi/autoport.python.wheelhouse/hash"
+              sha256sum scripts/build-python-image.mjs scripts/build-job-programs.mjs \
+                packages/wasm-os/src/python-libs.mjs packages/wasm-os/src/cpython.mjs \
+                packages/wasm-os/src/jobs.mjs packages/wasm-os/src/preinstalled.mjs \
+                packages/wasm-os/src/env.mjs package-lock.json
+              find vendor/chronolog -type f 2>/dev/null | sort | xargs sha256sum
+            } | sha256sum | cut -d' ' -f1
+          )
+          echo "key=python-image-v1-$digest" >> "$GITHUB_OUTPUT"
+      - id: python-image-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            packages/nix-autoport/python.json
+            packages/nix-autoport/artifacts/python3
+            packages/nix-autoport/artifacts/python-libs
+            packages/nix-autoport/artifacts/python-wheels
+            packages/nix-autoport/artifacts/python-builds
+          key: ${{ steps.python-image-key.outputs.key }}
+      - name: Build python.json and pre-lowered extension modules on cache miss
+        if: steps.python-image-cache.outputs.cache-hit != 'true'
+        run: node scripts/build-python-image.mjs --from "$PYTHON_DYNAMIC_IMAGE" --wheelhouse "$PYTHON_WHEELHOUSE"
       - name: Build a C extension from its sdist with pip in the OS (the dynamic interpreter, its wheelhouse and the image's Clang)
         run: |
-          node scripts/build-python-image.mjs --from "$PYTHON_DYNAMIC_IMAGE" --wheelhouse "$PYTHON_WHEELHOUSE"
           node scripts/fetch-clang-image.mjs
           node scripts/test-strict.mjs --group python-build
 
