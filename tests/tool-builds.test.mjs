@@ -23,7 +23,7 @@ import { tempDir } from './temp-dir.mjs'
 const base = tempDir(test, 'tool-builds-')
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const utf8 = text => new TextEncoder().encode(text)
-const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
+const newCas = () => /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore() })) // each vendored package declares its own copy of the class
 
 const FILES = { 'bin/cc.wasm': utf8('\0asm driver'), 'bin/llvm.wasm': utf8('\0asm clang'), 'lib/x.h': utf8('#pragma once\n') }
 const CLANG = { format: CLANG_IMAGE_FORMAT, llvm: '23.1.0', rev: '895aa2c896ad', wasiSdk: '34', dir: 'clang', limits: CLANG_LIMITS,

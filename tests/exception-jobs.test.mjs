@@ -17,7 +17,7 @@ import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { forkProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { buildJobProgram, terminalCommands } from '../scripts/build-job-programs.mjs'
-import { openJobOs, plain } from './job-helpers.mjs'
+import { openJobOs, osDevConfig, plain } from './job-helpers.mjs'
 
 const source = new Uint8Array(readFileSync(new URL('./fixtures/cxx-exceptions/main.wasm', import.meta.url)))
 const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' }
@@ -133,7 +133,7 @@ test('stopped every few hundred instructions, a C++ program resumes mid-unwind w
     cxx: await putJobProgram(cas, await compileWasmContinuation(source, { maxMemoryBytes: 16 << 20, allowWasi: true })),
   }))
   const descriptorRef = (await g.app.query('os/dev', { query: 'environment' }))?.jobs?.cxx ??
-    g.app.session.authority.latest().registers.bindings.get('os/dev').config.jobs.cxx
+    osDevConfig(g.app).jobs.cxx
   const run = async (pid, quantumFuel) => {
     let proc = await spawnProc(g.app, { pid, descriptorRef, argv: ['cxx'], stdin: 'go\nquantum\nok\n', permissions,
       halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 400_000_000, quantumFuel } })

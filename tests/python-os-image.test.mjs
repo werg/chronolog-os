@@ -106,7 +106,7 @@ test('every Chronolog module the slot adds is bytes, and a slot with a file that
   assert.match(String(PYTHON_DRIVERS['python3.13/chronolog.py']), /^class ChronologError\(RuntimeError\):$/mu)
   const dir = imageDir(t, await interpreter({ exported: true }))
   assert.equal(imageSlot(dir).files['lib/python3.13/chronolog.py'].length, PYTHON_DRIVERS['python3.13/chronolog.py'].length)
-  assert.throws(() => imageSlot(dir, { drivers: { ...PYTHON_DRIVERS, 'python3.13/chronolog.py': 'def link(source, target): pass\n' } }),
+  assert.throws(() => imageSlot(dir, { drivers: { ...PYTHON_DRIVERS, 'python3.13/chronolog.py': /** @type {any} */ ('def link(source, target): pass\n') } }), // deliberately not bytes
     /PYTHON_IMAGE_FILE_NOT_BYTES:lib\/python3\.13\/chronolog\.py/u, 'a slot file that is not bytes is refused')
 })
 

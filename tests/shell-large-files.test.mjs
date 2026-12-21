@@ -6,8 +6,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
 import { LogApplicationSession, LogService, createLog, createLogIdentity } from '@chronolog/peer-session'
-import { MemoryBytesStore, seedStandardModules } from '@chronolog/peer-session/kernel'
-import { casRef, putBlobDag } from '@chronolog/records'
+import { MemoryBytesStore, casRef, putBlobDag, seedStandardModules } from '@chronolog/peer-session/kernel'
 import { createOs, runOnOs } from '../packages/wasm-os/src/os.mjs'
 import { readDriveFile, readDriveRange } from '../packages/wasm-os/src/drive-read.mjs'
 import { quickSettlement } from './helpers.mjs'
@@ -95,7 +94,7 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
   const first = await open(createLogIdentity({ accountId: 'restored' }), { policy: { mode: 'execute' } }, store)
   await first.close()
   const restored = await open(createLogIdentity({ accountId: 'restored' }), { policy: { mode: 'execute' } }, store)
-  for (const [label, peer] of [['executing', executing], ['trusting', trusting], ['restored', restored]]) {
+  for (const [label, peer] of /** @type {[string, typeof app][]} */ ([['executing', executing], ['trusting', trusting], ['restored', restored]])) {
     assert.equal(peer.session.interruptedFolds.size, 0, `${label}: ${JSON.stringify([...peer.session.interruptedFolds.values()])}`)
     assert.deepEqual(await peer.query('os/dev', null), state, label)
     assert.deepEqual(await peer.query('vfs', { query: 'treeRoot', arguments: {} }), await app.query('vfs', { query: 'treeRoot', arguments: {} }), label)

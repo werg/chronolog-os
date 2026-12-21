@@ -12,6 +12,8 @@ import { PYTHON_FUEL, putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
+import { createHash } from 'node:crypto'
+import { kernelRunOf, replyText } from '../packages/wasm-os/src/kernel-runs.mjs'
 
 /** The CPython release the committed image was built from (its python.json). */
 const imagePythonVersion = () => JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version
@@ -38,14 +40,14 @@ const cells = [
 ]
 
 async function runKernel(cas, python3, stdin, intentId = 'a'.repeat(64), env = {}) {
-  const { output } = await executeWasiProcV3({
+  const { output } = /** @type {{ output: any }} */ (await executeWasiProcV3({
     cas, partition: 'public', context: {},
     inputs: { args: [...KERNEL_ARGS], stdin, intentId, timeMs: 1_765_720_000_000, env },
     descriptor: {
       format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: python3,
       packages: { python3 }, maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 1_500_000_000,
     },
-  })
+  }))
   return output
 }
 
@@ -99,7 +101,8 @@ test('the kernel driver runs cells on the image\'s CPython and answers with nbfo
 test('with the image\'s libraries mounted the kernel runs cells in an InteractiveShell', {
   timeout: 240000, skip: pythonImageMissing,
 }, async () => {
-  const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 })
+  // each vendored package declares its own copy of the store class
+  const cas = /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 }))
   const packages = await imagePythonPackages(cas)
   const requests = [
     ['a', 'x = 6*7\nx'],
@@ -107,7 +110,7 @@ test('with the image\'s libraries mounted the kernel runs cells in an Interactiv
     ['c', '%timeit -n2 -r1 sum(range(10))'],
     ['d', '1/0'],
   ]
-  const { output } = await executeWasiProcV3({
+  const { output } = /** @type {{ output: any }} */ (await executeWasiProcV3({
     cas, partition: 'public', context: {},
     inputs: { args: [...KERNEL_ARGS], intentId: 'a'.repeat(64), timeMs: 1_765_720_000_000, env: { HOME: '/tmp', NO_COLOR: '1' },
       stdin: requests.map(([cell, source], i) => encodeKernelRequest({ id: 'r' + i, cell, source })).join('') },
@@ -115,7 +118,7 @@ test('with the image\'s libraries mounted the kernel runs cells in an Interactiv
       format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: packages.python3,
       packages, maxMemoryBytes: 128 * 1024 * 1024, maxFuel: 12_000_000_000,
     },
-  })
+  }))
   assert.equal(output.exitCode, 0, JSON.stringify(output).slice(-2000))
   assert.equal(parseKernelFrames(output.stdout)[0].implementation, 'ipython')
   const reply = i => kernelReply({ status: 'waiting', waitReason: 'stdin', stdoutDelta: output.stdout }, 'r' + i)
@@ -137,7 +140,7 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
     return { python: { descriptor, maxFuel: PYTHON_FUEL } }
   }, { factFuel: 16_000_000 })
 
-  const descriptorRef = g.app.session.authority.latest().registers.bindings.get('os/dev').config.jobs.python.descriptor
+  const descriptorRef = /** @type {any} */ (g.app.session.authority.latest().registers.bindings.get('os/dev').config).jobs.python.descriptor // the config is a JSON value
   const makeKernel = (app, win) => createKernelSession({
     transport: procTreeKernelTransport(app, { simulate: input => app.simulate(input) }),
     window: win, descriptorRef, cellFuel: PYTHON_FUEL, quantumFuel: QUANTUM_FUEL,
@@ -146,8 +149,14 @@ test('two peers collaboratively share and continue a real CPython notebook kerne
 
   // Peer A spawns the shared CPython kernel and sets state
   const peerA = makeKernel(g.app, 'shared-nb')
-  const first = await peerA.execute({ cell: 'c1', source: 'x = 40\nx' })
+  const first = await peerA.execute({ cell: 'c1', source: 'x = 40\nx', requestId: 'run-c1' })
   assert.equal(text(first.reply), '40')
+  // The process tree records the run: its signer, and the digest of the reply the cell shows
+  const recorded = kernelRunOf(await g.app.query('procs', { query: 'get', arguments: { pid: first.kernel.pid } }), 'run-c1')
+  const sha = text => createHash('sha256').update(text).digest('hex')
+  assert.deepEqual([recorded?.cell, recorded?.source, recorded?.reply], ['c1', sha('x = 40\nx'), sha(replyText(first.reply.outputs))],
+    "the real process tree records the run's source and reply")
+  assert.equal(typeof recorded.fact, 'string', 'and the fact that delivered it')
 
   // Peer A kicks off a multi-quantum loop that yields after its first quantum
   const kicked = await peerA.execute({

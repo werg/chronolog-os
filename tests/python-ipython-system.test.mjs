@@ -27,7 +27,7 @@ test('!cmd in IPython runs through subprocess: its output joins the cell and _ex
     derive: { policy: { mode: 'execute' }, attest: true } })
   t.after(() => app.close())
   await app.sync()
-  const std = await seedStandardModules(app.cas)
+  const std = await seedStandardModules(/** @type {any} */ (app.cas)) // each vendored package declares its own copy of the class
   assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
   await app.sync()
   // IPython's start takes billions of instructions: the OS's ceiling is the Python budget.

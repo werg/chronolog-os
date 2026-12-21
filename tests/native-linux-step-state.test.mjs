@@ -11,7 +11,8 @@ import { extractClaimAssertions } from '@chronolog/derivations'
 import { createLog, createLogIdentity, LogService, LogSession } from '@chronolog/peer-session'
 import { quickSettlement } from './helpers.mjs'
 
-const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
+// Typed `any`: each vendored package declares its own copy of the store class
+const store = () => /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore() }))
 const encode = value => Buffer.from(JSON.stringify(value))
 const page = 65536
 
@@ -29,7 +30,7 @@ test('Linux snapshots keep binary pages aligned across trace growth and direct m
   const b = await putLinuxState(cas, machine, after)
   const pages = async ref => {
     const node = await cas.get(parseCasRef(ref), 'public')
-    const parts = JSON.parse(Buffer.from(node.bytes)).parts
+    const parts = JSON.parse(Buffer.from(node.bytes).toString('utf8')).parts
     const index = await blobDagIndex(cas, parts[1][2], 'public')
     return index.leaves.map(leaf => leaf.hash)
   }
@@ -45,7 +46,7 @@ test('Linux checkpoint admission rejects missing links, wrong machine, expanded 
   const machine = casRef(await cas.put(encode('machine'), [], 'public'))
   const ref = await putLinuxState(cas, machine, JSON.stringify({ stack: 'AAAA' }))
   const root = await cas.get(parseCasRef(ref), 'public')
-  const record = JSON.parse(Buffer.from(root.bytes))
+  const record = JSON.parse(Buffer.from(root.bytes).toString('utf8'))
   const reject = async (value, links, message) => {
     const forged = casRef(await cas.put(encode(value), links, 'public'))
     await assert.rejects(readLinuxState(cas, machine, forged), message)
@@ -69,7 +70,8 @@ test('signed Linux runTo prefixes replay independently from boot under the curre
       return { text: JSON.stringify({ step: sequence }), status: 'runnable' }
     } })
   const session = (cas, signer, continuationRunners) => {
-    const sandbox = new QuickJsSandbox()
+    // each vendored package declares its own copy of the sandbox types
+    const sandbox = /** @type {any} */ (new QuickJsSandbox())
     t.after(() => sandbox.dispose())
     return new LogSession({ logId, identity: signer, host, domains,
       modules: { cas, sandbox, derive: { policy: { mode: 'execute' }, continuationRunners } } })

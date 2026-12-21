@@ -27,7 +27,7 @@ async function openRoom(t) {
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator,
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs'] }] })
-  const open = async (identity, derive = { policy: { mode: 'execute' }, attest: true }, store = new MemoryBytesStore()) => {
+  const open = async (identity, /** @type {import('./helpers.mjs').DeriveOptions} */ derive = { policy: { mode: 'execute' }, attest: true }, store = new MemoryBytesStore()) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store, syncIntervalMs: 0, prefetch: false, derive })
     t.after(() => app.close())
     await app.sync()
@@ -58,7 +58,7 @@ test('a file written by a command resolves to that command, its author and time,
   assert.deepEqual(await ada.query('os/dev', { query: 'result', opId: row.opId }), row, 'the fact id finds the same run')
   // The run also names the signed fact that carried it, as history and a moment link name it
   const runs = (await ada.history({ topics: ['os/dev'] })).commands
-    .filter(c => c.parts.some(p => p.topic === 'os/dev' && (p.command ?? p.input?.command) === 'run' && p.outcome === 'accepted'))
+    .filter(c => c.parts.some(p => p.topic === 'os/dev' && (p.command ?? /** @type {any} */ (p.input)?.command) === 'run' && p.outcome === 'accepted'))
   assert.equal(row.factId, runs[0].factId, 'a run names the fact that ran it')
   assert.notEqual(row.factId, row.opId, "the fact's id is not the write's id")
 

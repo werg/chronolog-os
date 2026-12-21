@@ -25,7 +25,8 @@ const wasm = wat => {
   const module = binaryen.parseText(wat)
   const bytes = module.emitBinary()
   module.dispose()
-  return bytes
+  // binaryen copies the module out into a fresh array over a plain ArrayBuffer (BufferSource wants that)
+  return /** @type {Uint8Array<ArrayBuffer>} */ (bytes)
 }
 // Grows its memory to 96 MiB: exit 0 if it could, 1 if not.
 const GROW = wasm(`(module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))

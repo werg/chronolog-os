@@ -165,12 +165,13 @@ test('only the requester executes an approved request, once, with the voted argv
 
 const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
 
+/** @returns {Promise<{ admin: LogApplicationSession, bob: LogApplicationSession, cat: LogApplicationSession, open: () => Promise<LogApplicationSession>, stranger: () => Promise<LogApplicationSession>, trusting: () => Promise<LogApplicationSession> }>} */
 async function openRoom(t, { bindServices = admin => bindOsServices(admin, { name: 'dev', mail: null }) } = {}) {
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const creator = createLogIdentity()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator,
     domains: [{ domain: 'os', isDefaultDomain: true, topics: ['os/dev', 'vfs', 'sudo'] }] })
-  const open = async (identity, policy = { mode: 'execute' }) => {
+  const open = async (identity, /** @type {import('./helpers.mjs').DerivePolicy} */ policy = { mode: 'execute' }) => {
     const app = await LogApplicationSession.open({ genesis, host, identity, store: new MemoryBytesStore(),
       syncIntervalMs: 0, prefetch: false, derive: { policy } })
     t.after(() => app.close())
@@ -181,7 +182,7 @@ async function openRoom(t, { bindServices = admin => bindOsServices(admin, { nam
   await createOs(admin, { name: 'dev', sudoTopic: 'sudo', packages: {} })
   await bindServices(admin)
   await claimOsAccount(admin, { name: 'dev', accountName: 'ann' })
-  const peers = {}
+  const peers = /** @type {Record<string, any>} */ ({}) // bob and cat
   const keys = {}
   for (const name of ['bob', 'cat']) {
     const identity = createLogIdentity()
@@ -192,8 +193,8 @@ async function openRoom(t, { bindServices = admin => bindOsServices(admin, { nam
   }
   for (const app of [admin, ...Object.values(peers)]) await app.sync()
   // A replica that re-executes every command, and one that trusts bob's signed execution claims.
-  return { admin, ...peers, open: () => open(creator), stranger: () => open(createLogIdentity()),
-    trusting: () => open(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([keys.bob]), threshold: 1 }) }
+  return /** @type {any} */ ({ admin, ...peers, open: () => open(creator), stranger: () => open(createLogIdentity()),
+    trusting: () => open(createLogIdentity(), { mode: 'trust', trustedSigners: new Set([keys.bob]), threshold: 1 }) })
 }
 
 test('createOs binds the OS, its drive and what alsoBind names in one bindTopics call, and bindOsServices both services in another', async t => {
@@ -219,7 +220,7 @@ test('createOs binds the OS, its drive and what alsoBind names in one bindTopics
   assert.deepEqual(batches, [['os/dev', 'vfs', 'procs'], ['mail', 'sudo']])
   const bindings = admin.session.authority.latest().registers.bindings
   assert.deepEqual([...bindings.keys()].sort(), ['mail', 'os/dev', 'procs', 'sudo', 'vfs'])
-  assert.deepEqual(bindings.get('procs').config.derive.descriptors, jobDescriptors(bindings.get('os/dev').config))
+  assert.deepEqual(/** @type {any} */ (bindings.get('procs').config).derive.descriptors, jobDescriptors(bindings.get('os/dev').config))
   assert.deepEqual(jobDescriptors(seen), jobDescriptors(bindings.get('os/dev').config))
   assert.ok(jobDescriptors(seen).length > 0)
 })

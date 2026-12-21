@@ -31,6 +31,7 @@ async function checkpointedRegistry(t) {
   const device = await open()
   t.after(() => device.close())
   // The checkpoint's bundle comes through the device's content store: every read of it waits
+  /** @type {(value?: any) => void} */
   let release
   const held = new Promise(resolve => { release = resolve })
   const get = device.content.get.bind(device.content)

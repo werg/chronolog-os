@@ -244,6 +244,7 @@ test('createKernelSession falls back to cold spawn when template fork returns pr
   const seen = []
   const readyLine = `\x1e${KERNEL_PROTOCOL} ${JSON.stringify({ type: 'ready', implementation: 'cpython', python: '3.13' })}\n`
   const replyLine = id => `\x1e${KERNEL_PROTOCOL} ${JSON.stringify({ type: 'execute_reply', id, status: 'ok', execution_count: 1, outputs: [] })}\n`
+  /** @type {Map<string, any>} */
   const procs = new Map([[tplPid, {
     ...kernelTemplate, pid: tplPid, status: 'waiting', waitReason: 'stdin', descriptorRef: ref,
     step: 1, checkpointRoot: 'cas:sha256-' + 'a'.repeat(64), incarnation: 1, stdout: readyLine,
@@ -312,6 +313,7 @@ test('ensureWarmPythonRepl pre-warms and reconciles permissions on shared proc-t
   const expectedPid = pythonReplTemplatePid(ref)
   assert.equal(expectedPid, 'tpl-python-repl-' + '4'.repeat(12))
   const submitted = []
+  /** @type {any} */
   let state = null
   const app = {
     session: { authority: { latest: () => ({ registers: { bindings: new Map([['os/desktop', { config: { jobs: { python3: { descriptor: ref } } } }]]) } }) } },
@@ -348,6 +350,7 @@ test('ensureWarmPythonRepl pre-warms and reconciles permissions on shared proc-t
 
 test('ensureWarmProcessTemplate pre-warms any slow runtime job with write-protected permissions', async () => {
   const ref = 'cas:sha256-' + '5'.repeat(64)
+  /** @type {any} */
   let state = null
   const app = {
     session: { authority: { latest: () => ({ registers: { bindings: new Map([['os/desktop', { config: { jobs: { sqlite3: { descriptor: ref, argv: ['sqlite3', ':memory:'] } } } }]]) } }) } },
@@ -384,6 +387,8 @@ test('only a refused template fork can trigger a cold notebook launch', async ()
   for (const stage of ['preview', 'submit', 'resume', 'interrupted', 'readback']) {
     const commands = []
     const stop = new AbortController()
+    // a stand-in session; some stages swap its `query`
+    /** @type {any} */
     const app = {
       query: async (_, /** @type {{ arguments?: any }} */ { arguments: { pid } }) => ({ ...ready, pid }),
       async submit(/** @type {{ updates?: any }} */ { updates }) {
@@ -540,6 +545,8 @@ test('findWarmProcessTemplate discovers warm templates for any program on demand
   const tplTopic = processTreeTopic(tplPid)
   const queried = []
   const booted = { argv: ['sqlite3'], env: {}, cwd: '/mnt/shared', sharedTemplate: true }
+  // a squatter's look-alike is served in its place below
+  /** @type {any} */
   let served = booted
   const session = {
     async query(topic, req) {

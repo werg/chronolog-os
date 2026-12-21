@@ -105,7 +105,7 @@ test('python3, python and py are the image CPython, whose chronolog module write
   const app = await open({ policy: { mode: 'execute' }, attest: true })
   try {
     await app.sync()
-    const std = await seedStandardModules(app.cas)
+    const std = await seedStandardModules(/** @type {any} */ (app.cas)) // each vendored package declares its own copy of the class
     for (const [topic, name] of [['vfs', 'chronolog/vfs'], ['db', 'chronolog/sql']]) {
       assert.equal((await app.session.bindTopic({ domain: 'os', topic, module: std[name], imports: std })).ok, true)
     }

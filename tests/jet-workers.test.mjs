@@ -21,7 +21,13 @@ const POOLED_SLOTS = 32
 /** `value` as data (a result from a worker is a structured clone: plain prototypes). */
 const plain = value => JSON.parse(JSON.stringify(value))
 
-/** Run `task` in a worker thread; `onMessage` sees its messages before the last. */
+/**
+ * Run `task` in a worker thread; `onMessage` sees its messages before the last.
+ * @param {string} task
+ * @param {any} [data]
+ * @param {(message: any) => void} [onMessage]
+ * @returns {Promise<any>}
+ */
 function inWorker(task, data = {}, onMessage = () => {}) {
   const worker = new Worker(WORKER, { workerData: { task, ...data } })
   return new Promise((resolve, reject) => {

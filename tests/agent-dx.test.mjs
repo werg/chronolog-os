@@ -97,7 +97,7 @@ test('sandbox inspect repoMap, fuzzy edit recovery, stdout spillover, telemetry,
   // 2. Fuzzy-match error on edit mismatch
   await assert.rejects(
     () => sb.fs.edit('/mnt/math.mjs', { oldText: 'return a + c', newText: 'return a + b' }),
-    err => err.code === 'SANDBOX_EDIT_NOT_FOUND' && err.closestMatch?.startLine === 2 && /closest match at lines/u.test(err.message),
+    (/** @type {any} */ err) => err.code === 'SANDBOX_EDIT_NOT_FOUND' && err.closestMatch?.startLine === 2 && /closest match at lines/u.test(err.message),
   )
 
   // 3. Smart stdout spillover + telemetry receipt
@@ -148,7 +148,7 @@ test('checkpoints/rewind, parallel tryAll() hypothesis racing, stateful shell(),
   assert.deepEqual(rewound.deleted, ['/extra.txt'])
   assert.equal(await sb.fs.read('/mnt/app.mjs'), 'export const val = 10\n')
   assert.equal(await sb.fs.exists('/mnt/extra.txt'), false)
-  await assert.rejects(() => sb.rewind('no-such-cp'), err => err.code === 'SANDBOX_CHECKPOINT_NOT_FOUND', 'SANDBOX_CHECKPOINT_NOT_FOUND')
+  await assert.rejects(() => sb.rewind('no-such-cp'), (/** @type {any} */ err) => err.code === 'SANDBOX_CHECKPOINT_NOT_FOUND', 'SANDBOX_CHECKPOINT_NOT_FOUND')
 
   // 2. Parallel hypothesis racing with tryAll() — publishes winning branch atomically
   const race = await sb.tryAll([
@@ -187,7 +187,7 @@ test('checkpoints/rewind, parallel tryAll() hypothesis racing, stateful shell(),
   assert.equal(leaseA.agent, 'agent-a')
   await assert.rejects(
     () => sb.leases.claim(['/mnt/app.mjs'], { agent: 'agent-b', intent: 'parallel edit' }),
-    err => err.code === 'SANDBOX_LEASE_CONFLICT' && err.conflicts[0].agent === 'agent-a',
+    (/** @type {any} */ err) => err.code === 'SANDBOX_LEASE_CONFLICT' && err.conflicts[0].agent === 'agent-a',
     'SANDBOX_LEASE_CONFLICT',
   )
   assert.equal((await sb.leases.list()).length, 1)

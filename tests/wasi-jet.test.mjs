@@ -7,6 +7,9 @@ import * as k from '@chronolog/peer-session/kernel'
 import { SHELL_WASM_PATH } from '../packages/wasm-os/src/os.mjs'
 import { tempDir } from './temp-dir.mjs'
 
+/** @typedef {Parameters<typeof k.executeWasiProcV3>[0]} RunOptions */
+/** @typedef {import('./helpers.mjs').WasiRunOutput} WasiRunOutput */
+
 const native = new URL('../packages/wasi-jet/wasmtime-' + process.platform + '-' + process.arch + '.node', import.meta.url)
 test('Cranelift executes a real shell, reuses compiled code and agrees on output, reads and fuel', {
   skip: !existsSync(native) && 'Run npm run build --prefix packages/wasi-jet first',
@@ -15,13 +18,15 @@ test('Cranelift executes a real shell, reuses compiled code and agrees on output
   const { hash } = await k.putBlobDag(cas, readFileSync(SHELL_WASM_PATH), 'public')
   const jetRegistry = new k.JetRegistry({ auditSampleRate: 1 })
   const [jet] = registerJets(jetRegistry, { programHashes: [hash] })
+  /** @type {RunOptions['descriptor']} */
   const descriptor = {
     format: k.WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: k.casRef(hash),
     maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 50_000_000,
   }
   for (const s of ['abc', 'xyz']) {
+    /** @type {RunOptions} */
     const options = { cas, descriptor, inputs: { args: ['sh', '-c', 'echo ' + s] }, context: {}, partition: 'public' }
-    const oracle = await k.executeWasiProcV3(options)
+    const oracle = /** @type {{ output: WasiRunOutput }} */ (await k.executeWasiProcV3(options))
     assert.equal(oracle.output.stdout, s + '\n')
     assert.deepEqual(await k.executeWasiProcV3({ ...options, jetRegistry }), oracle)
   }
@@ -36,7 +41,7 @@ test('canonical audit catches a one-bit fuel divergence and quarantines the engi
   const jetRegistry = new k.JetRegistry({ auditSampleRate: 1 })
   let calls = 0
   const jetId = 'test-drift'
-  jetRegistry.register({
+  jetRegistry.register(/** @type {any} */ ({ // a wasi-proc-v3 jet answers `value` alone: the host meters the run itself
     jetId, programHash: hash, version: '1', profileId: 'wasi-proc-v3',
     async invoke(/** @type {{ runWithEngine?: any }} */ { runWithEngine }) {
       calls++
@@ -44,11 +49,13 @@ test('canonical audit catches a one-bit fuel divergence and quarantines the engi
       value.output.usage.wasmOps ^= 1
       return { value }
     },
-  })
+  }))
+  /** @type {RunOptions['descriptor']} */
   const descriptor = {
     format: k.WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: k.casRef(hash),
     maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 50_000_000,
   }
+  /** @type {RunOptions} */
   const options = { cas, descriptor, inputs: { args: ['sh', '-c', 'echo audit'] }, context: {}, partition: 'public' }
   const reference = await k.executeWasiProcV3(options)
   for (let i = 0; i < 2; i++) assert.deepEqual(await k.executeWasiProcV3({ ...options, jetRegistry }), reference)
@@ -85,7 +92,7 @@ test('a second Node process reuses a private Wasmtime artifact and rechecks cano
       jetRegistry.diagnostics().divergences.length, native.persistentCacheHits()]))
   `
   const run = () => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], {
-    cwd: new URL('../', import.meta.url), env: { ...process.env, CHRONOLOG_WASI_CACHE_DIR: dir }, timeout: 50000,
+    cwd: new URL('../', import.meta.url), env: { ...process.env, CHRONOLOG_WASI_CACHE_DIR: dir }, timeout: 50000, encoding: 'utf8',
   }))
   assert.deepEqual(run(), ['cache\n', 1, 0, 0])
   assert.deepEqual(run(), ['cache\n', 1, 0, 1])
@@ -100,6 +107,7 @@ test('default registry creates a private cache and reuses it across Node restart
   const dir = tempDir(t, 'chronolog-jet-default-')
   const cache = join(dir, 'chronolog-os', 'wasi-jet')
   // CHRONOLOG_JETS=0: this checks createDefaultJetRegistry alone, not the default the host API installs
+  /** @type {Record<string, string>} */
   const env = { ...process.env, XDG_CACHE_HOME: dir, CHRONOLOG_JETS: '0' }
   for (const key of ['CHRONOLOG_WASI_JET', 'CHRONOLOG_WASI_JET_CACHE', 'CHRONOLOG_WASI_CACHE_DIR', 'CHRONOLOG_WASI_PROGRAMS']) delete env[key]
   const code = `
@@ -209,12 +217,14 @@ test('Cranelift executes wasm-eh-v1 try_table/throw with exact fuel and depth pa
   const { hash } = await k.putBlobDag(cas, wasmEhGuest(), 'public')
   const jetRegistry = new k.JetRegistry({ auditSampleRate: 1 })
   const [jet] = registerJets(jetRegistry, { programHashes: [hash] })
+  /** @type {RunOptions['descriptor']} */
   const descriptor = {
     format: k.WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: k.casRef(hash),
     exceptions: 'wasm-eh-v1', maxMemoryBytes: 64 * 1024 * 1024, maxFuel: 50_000_000,
   }
+  /** @type {RunOptions} */
   const options = { cas, descriptor, inputs: { args: ['eh'] }, context: {}, partition: 'public' }
-  const oracle = await k.executeWasiProcV3(options)
+  const oracle = /** @type {{ output: WasiRunOutput }} */ (await k.executeWasiProcV3(options))
   assert.equal(oracle.output.stdout, 'EH\n')
   assert.ok(oracle.output.usage.wasmOps > 0)
   assert.deepEqual(await k.executeWasiProcV3({ ...options, jetRegistry }), oracle)

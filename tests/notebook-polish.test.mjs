@@ -47,7 +47,7 @@ test('a large plot moves to the drive by its sha256 and comes back only as it wa
   assert.equal(await outputValue(mime, ref, new Uint8Array(png)), png.toString('base64'))
   const tampered = Buffer.from(png)
   tampered[0] ^= 1
-  await assert.rejects(outputValue(mime, ref, new Uint8Array(tampered)), error => error.code === 'output:mismatch',
+  await assert.rejects(outputValue(mime, ref, new Uint8Array(tampered)), (/** @type {any} */ error) => error.code === 'output:mismatch',
     'a stored output that does not match its reference is refused')
   assert.deepEqual(outputFiles({ metadata: { [OUTPUT_FILES]: { 'image/png': { ...ref, path: '/shared/../x' } } } }), [], 'a path stays on the drive')
 
@@ -138,7 +138,7 @@ test('a cell whose processes wait on pipes is committed and answered by the step
   const { settled, ...without } = transport
   await assert.rejects(createKernelSession({ transport: without, window: 'w', descriptorRef: 'cas:sha256-' + 'a'.repeat(64), newId: () => id })
     .execute({ named: { pid: 'k', window: 'w', step: 2, checkpointRoot: root(2), incarnation: 1 }, cell: 'c', source: 'x', requestId: id }),
-  error => error.code === 'kernel:http', 'a transport that cannot wait says so')
+  (/** @type {any} */ error) => error.code === 'kernel:http', 'a transport that cannot wait says so')
 })
 
 test('as of a time names the last state between cells, never a cell waiting mid-way', () => {
@@ -175,7 +175,7 @@ test('ending a kernel signs a SIGKILL only when the tree shows it ended, and an 
   }
   const session = createKernelSession({ transport, window: 'w-asof', descriptorRef: null })
   kills = false
-  await assert.rejects(session.end('nb-w-asof-1'), error => error.code === 'kernel:end', 'a signal that does not end it is not signed')
+  await assert.rejects(session.end('nb-w-asof-1'), (/** @type {any} */ error) => error.code === 'kernel:end', 'a signal that does not end it is not signed')
   assert.deepEqual(applied, [])
   kills = true
   assert.equal(await session.end('nb-w-asof-1'), true)
@@ -213,7 +213,7 @@ test('the save picture is the last cell that ran with its output, or its plot', 
   // Drawn on any 2D context: here one that records its calls.
   const calls = []
   const context = new Proxy({}, { get: (target, name) => name in target ? target[name] : (...args) => calls.push([name, ...args]),
-    set: (target, name, value) => { calls.push([name + '=', value]); return true } })
+    set: (target, name, value) => { calls.push([String(name) + '=', value]); return true } })
   drawPreview(context, previewModel(doc))
   assert.deepEqual(calls[1], ['fillRect', 0, 0, PREVIEW_WIDTH, PREVIEW_HEIGHT])
   assert.deepEqual(calls.filter(call => call[0] === 'fillText').map(call => call[1]), ['[3]', 'plt.plot([1, 2])', "NameError: name 'plt' is not defined"])
@@ -229,6 +229,8 @@ function frameBridge(t) {
     setAttribute(k, v) { this.attrs[k] = String(v) }, append(...nodes) { this.children.push(...nodes) } })
   const document = { title: 'Notebook', readyState: 'complete', documentElement: element('HTML'), head: null, body: element('BODY'),
     querySelector: () => ({}), createElement: element }
+  // set when the bridge posts its end of the channel
+  /** @type {MessagePort} */
   let port
   const window = { name: JSON.stringify({ protocol: 'chronolog-desktop/1', token: 't', branch: 'b', origin: 'https://desk.example', title: 'Notebook' }),
     document, MessageChannel, JSON, String, Error, Map, Set, Uint8Array, Promise, Number, location: { pathname: '/' }, addEventListener() {}, setTimeout, clearTimeout,

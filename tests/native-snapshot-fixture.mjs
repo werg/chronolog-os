@@ -44,7 +44,8 @@ export function nativeSnapshotFixture({ maximumPages = 2, trapAt = null } = {}) 
     const exports = Array.from({ length: module.getNumExports() }, (_, index) => binaryen.getExportInfo(module.getExportByIndex(index)))
     const savedAlias = internal => globals.find(name => exports.some(item => item.name === name && item.value === internal))
     const getter = binaryen.getExportInfo(module.getExport('asyncify_get_state'))
-    const state = binaryen.getExpressionInfo(binaryen.getFunctionInfo(module.getFunction(getter.value)).body).name
+    // a `global.get` body: binaryen's ExpressionInfo declares no `name`, the global.get one has it
+    const state = /** @type {any} */ (binaryen.getExpressionInfo(binaryen.getFunctionInfo(module.getFunction(getter.value)).body)).name
     const program = {
       hash: hash(bytes), sourceHash: hash(bytes), bytes, module: new WebAssembly.Module(bytes),
       transform: 'test-native-continuation/v1', maxMemoryBytes: maximumPages * PAGE, maxFuelDebit: 1,

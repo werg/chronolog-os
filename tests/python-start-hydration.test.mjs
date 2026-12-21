@@ -32,7 +32,7 @@ for (const Store of new Set([kernel.ContentAddressedStore, records.ContentAddres
 async function imageOs(t) {
   // A host holding the image whole, and a device that fetches what it reads from it
   const shared = new MemoryBytesStore()
-  const hostCas = new ContentAddressedStore({ store: shared })
+  const hostCas = /** @type {any} */ (new ContentAddressedStore({ store: shared })) // each vendored package declares its own copy of the class
   const root = await osImageRoot(hostCas)
   const imageNodes = await hostCas.reachable([root.ref.slice('cas:sha256-'.length)])
   const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore(),
@@ -81,7 +81,7 @@ test('a Python job starts on the image\'s python3 and the library its lock names
   await applyEnv(app, { lock })
 
   const proc = pid => app.query('procs', { query: 'get', arguments: { pid } })
-  let p
+  /** @type {any} */ let p
   const touched = await packagesHydrated(names, async () => {
     p = await execOnOs(app, { name: 'dev', argv: ['python3', '-c', 'import demo, sys; print(demo.ANSWER, sys.path[-1])'], pid: 'py',
       tty: { cols: 80, rows: 24 }, cwd: '/mnt' })
@@ -105,7 +105,7 @@ test('a Python job starts on the image\'s python3 and the library its lock names
 
 test('a shell run of python3 touches only the shell and what is on its path', gate, async t => {
   const { app, names } = await imageOs(t)
-  let run
+  /** @type {any} */ let run
   const touched = await packagesHydrated(names, async () => {
     run = await runOnOs(app, { name: 'dev', cmd: 'python3 -c "import sys; print(sys.path[-1])"' })
   })

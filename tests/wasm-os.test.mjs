@@ -119,7 +119,7 @@ test('Phase 3: svelte Wasm OS (os/<name>) runs shell, VFS, SQL, native Git, /pkg
   const truster = await open(bob, { mode: 'trust', trustedSigners: new Set([alice.publicKeyHex]), threshold: 1 }, false)
 
   try {
-    const std = await seedStandardModules(submitter.cas)
+    const std = await seedStandardModules(/** @type {any} */ (submitter.cas)) // each vendored package declares its own copy of the class
     assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std })).ok, true)
     assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'db', module: std['chronolog/sql'], imports: std })).ok, true)
     assert.equal((await submitter.session.bindTopic({ domain: 'os', topic: 'source', module: std['chronolog/source'], exportName: 'sourceRepo', imports: std })).ok, true)
@@ -447,7 +447,7 @@ test('a reopened session reuses the shell its store already holds and stores onl
   class CountingStore extends MemoryBytesStore {
     shellWrites = 0
     note(key) { if (nodes.some(hash => key.endsWith('/' + hash))) this.shellWrites++ }
-    async put(key, bytes, options) { this.note(key); return super.put(key, bytes, options) }
+    async put(key, bytes) { this.note(key); return super.put(key, bytes) }
     async putMany(entries) { for (const entry of entries) this.note(entry.key); return super.putMany(entries) }
     async conditionalBatch(condition, changes, options) { for (const change of changes) if (change.value) this.note(change.key); return super.conditionalBatch(condition, changes, options) }
   }

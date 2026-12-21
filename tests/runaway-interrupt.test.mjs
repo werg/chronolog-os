@@ -15,7 +15,7 @@ import { compileWasmContinuation } from '@chronolog/peer-session/kernel'
 import { putJobProgram } from '../packages/wasm-os/src/jobs.mjs'
 import { signalProc, spawnProc, stepProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { buildJobProgram } from '../scripts/build-job-programs.mjs'
-import { openJobOs } from './job-helpers.mjs'
+import { openJobOs, osDevConfig } from './job-helpers.mjs'
 
 // Counts forever and never waits.
 const module = binaryen.parseText(`(module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
@@ -28,7 +28,7 @@ const QUANTUM = 2_000_000
 
 test('a runaway program compiled to stop at fuel checks runs in quanta, and SIGKILL ends it between two', { timeout: 120_000 }, async t => {
   const g = await openJobOs(t, async cas => ({ loop: await putJobProgram(cas, await compileWasmContinuation(LOOP, { maxMemoryBytes: 1 << 20, allowWasi: true })) }))
-  const descriptorRef = g.app.session.authority.latest().registers.bindings.get('os/dev').config.jobs.loop
+  const descriptorRef = osDevConfig(g.app).jobs.loop
   let proc = await spawnProc(g.app, { pid: 'loop', descriptorRef, argv: ['loop'], permissions,
     halt: { mode: 'quantum', fuelPolicy: 'per-transition', maxFuel: 40_000_000_000, quantumFuel: QUANTUM } })
   for (let i = 0; i < 3; i++) {
@@ -44,7 +44,7 @@ test('a runaway job is sliced by fuel, and Ctrl-C at its terminal ends it at the
   assert.equal(program.profile.polls, 'io+fuel', 'a job program also stops after its quantum of fuel')
   const g = await openJobOs(t, async cas => ({ loop: await putJobProgram(cas, program) }))
   const started = Date.now()
-  let proc
+  /** @type {any} */ let proc
   await assert.doesNotReject(async () => {
     proc = await g.exec(['loop'], 'loop', { permissions })
   }, 'a job step ends before its whole fuel')

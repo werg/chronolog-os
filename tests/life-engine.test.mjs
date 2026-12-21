@@ -99,7 +99,7 @@ function random(seed) {
 async function engineModule(t) {
   const directory = tempDir(t, 'chronolog-life-')
   const built = await buildLifeEngine(directory)
-  const life = await import(pathToFileURL(join(directory, 'life-engine.mjs')))
+  const life = await import(pathToFileURL(join(directory, 'life-engine.mjs')).href)
   const digest = JSON.parse(await readFile(join(directory, 'life-engine.json'), 'utf8')).digest
   return { life, built, digest, boardBytes: Buffer.from(JSON.stringify(board)) }
 }

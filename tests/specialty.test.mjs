@@ -34,7 +34,7 @@ for (const pkgName of ['resvg', 'ruff', 'dot', 'biome', 'wcc', 'typst']) {
     })
     t.after(() => app.close())
     await app.sync()
-    const imports = await seedStandardModules(app.cas)
+    const imports = await seedStandardModules(/** @type {any} */ (app.cas)) // each vendored package declares its own copy of the class
     assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
     await app.sync()
     const name = 'dev'

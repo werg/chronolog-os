@@ -35,9 +35,11 @@ const CHECKS = [
   'closures are refused: no closure memory, and preparing one fails',
 ]
 
+/** @returns {Promise<any>} the run's output, open JSON read by field */
 async function run(bytes = program) {
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const ref = casRef(await cas.put(bytes, [], 'public'))
+  /** @type {{ output: any }} */ // open JSON, read by field
   const { output } = await executeWasiProcV3({ cas, partition: 'public', context: {}, inputs: { args: ['ffi-test'], env: {}, cwd: '/tmp' },
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program: ref, packages: {},
       maxMemoryBytes: 16 << 20, maxFuel: 2_000_000_000 } })

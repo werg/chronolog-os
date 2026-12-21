@@ -37,6 +37,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   await createOs(app, { name: 'dev' })
 
   // Always submit a signed fact. A local simulation would stop at the first rejection.
+  /** @param {string} operationId @param {string} cmd @param {boolean | 'deferred'} [attest] */
   async function run(operationId, cmd, attest = true) {
     const { operation } = await runOnOs(app, { name: 'dev', writes: ['db'], operationId, cmd,
       ephemeral: 'never', wait: false, attest })
@@ -60,7 +61,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
     'chronolog sql "INSERT INTO jobs VALUES (2)"',
     'chronolog sql "INSERT INTO jobs VALUES (' + lastId + ')"',
   ].join(' && ')
-  for (const attest of [true, 'deferred']) {
+  for (const attest of /** @type {(boolean | 'deferred')[]} */ ([true, 'deferred'])) {
     const failure = await run('conflict-' + attest, command(1), attest)
     assert.equal(failure.outcome, 'rejected')
     assert.match(failure.rejectionCode, /^sql:constraint_unique/)

@@ -108,7 +108,7 @@ test('a device without the image creates an OS from the root alone, uploading no
     const created = await createOs(page.app, { name: 'dev', image: root.ref })
     session.fetchContent = fetchContent
     assert.equal(created.descriptor, root.descriptor, `${name}: the default limits give the root's own descriptor`)
-    const bound = page.app.session.authority.latest().registers.bindings.get('os/dev')
+    const bound = /** @type {any} */ (page.app.session.authority.latest().registers.bindings.get('os/dev')) // its config is a JSON value
     assert.equal(bound.config.osImage, root.ref, `${name}: the binding names the image root`)
     assert.deepEqual(JSON.parse(JSON.stringify(bound.config.jobs)), root.jobs)
     assert.deepEqual(seen.put.filter(hash => imageNodes.has(hash)), [], `${name}: the page uploads no node of the image`)

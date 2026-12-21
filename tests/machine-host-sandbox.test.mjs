@@ -22,14 +22,17 @@ test('machine host in the sandbox: one command on the canonical machine against 
   const { app } = await createOsTestSession()
   try {
     await app.submit({ updates: [{ topic: 'vfs', input: { command: 'writeFile', arguments: { path: '/input.txt', base64: Buffer.from('from the log\n').toString('base64') } } }] }).then(s => s.finalized())
-    const cas = app.cas
+    // Each vendored package declares its own copy of the store class
+    const cas = /** @type {any} */ (app.cas)
     const { emulator, host, hostImports: std } = await installMachineHost(cas)
     const snapshot = app.session.captureSnapshot()
-    const drive = snapshot.domains.get(snapshot.topicToDomain.get('vfs')).states.get('vfs')
+    // A topic's state is open JSON
+    const drive = /** @type {any} */ (snapshot.domains.get(snapshot.topicToDomain.get('vfs')).states.get('vfs'))
     const sandbox = new QuickJsSandbox()
     const linux = linuxBootBundle({ linuxDir: LINUX_DIR })
     const bundle = await putBootBundle(cas, linux.bytes)
     let machine = null
+    /** @type {(inputs: any, store?: any) => Promise<any>} */ // the result's `ok` unions are not narrowed without strictNullChecks; `value` is open JSON
     const derive = (inputs, store = cas) => sandbox.invoke({
       imports: { ...std, 'chronolog/machine-host': host },
       builtins: DEFAULT_RUNTIME_MANIFEST.builtins,

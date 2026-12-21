@@ -8,6 +8,11 @@ import vm from 'node:vm'
 import { installDesktopBridge } from '../scripts/desktop-apps/bridge.mjs'
 import { puzzleTrace } from '../scripts/desktop-apps/puzzle-trace.mjs'
 
+/**
+ * A stub DOM element: only what the bridge touches.
+ * @typedef {{ tagName: string, hidden: boolean, children: any[], attrs: Record<string, string>, style: Record<string, any>, textContent: string, getAttribute(k: string): string | null, setAttribute(k: string, v: any): void, append(child: any): void }} StubElement
+ */
+/** @param {string} tagName @param {Record<string, string>} [attrs] @param {any[]} [children] @returns {StubElement} */
 function element(tagName, attrs = {}, children = []) {
   return { tagName, hidden: false, children, attrs: { ...attrs },
     style: {}, textContent: '',
@@ -30,6 +35,7 @@ async function run(/** @type {RunOptions} */ { name, title = '', lang = null, bo
   const document = { title, readyState: 'complete', documentElement: root, head: null, body: element('BODY', {}, body),
     querySelector: () => main ? {} : null, createElement: tag => element(tag.toUpperCase()) }
   const said = []
+  /** @type {any} */ // the bridge's end of the MessageChannel, set when it posts to its parent
   let port
   const window = { name: JSON.stringify(name), document, MessageChannel, JSON, String, Error, Map, Set, Uint8Array, Promise,
     location: { pathname: '/' }, addEventListener() {}, setTimeout, clearTimeout,
@@ -76,6 +82,7 @@ test('outside a Desktop frame the bridge does nothing', async () => {
 })
 
 test('announce: a burst of calls is said once, as its last words, in a polite region made in advance', async () => {
+  /** @type {StubElement} */
   let region
   await run({ name: config, body: [element('DIV')], then: async window => {
     region = window.document.body.children.find(el => el.attrs.role === 'status')

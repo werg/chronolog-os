@@ -48,6 +48,7 @@ test('Tree-sitter syntax, outlines, exact capture ranges and structural source e
   assert.equal((await run('cat work/updated.py')).stdout, py.replace('before', 'after'))
   assert.equal((await run('cat work/example.py')).stdout, py)
   assert.match((await run('tree-sitter parse work/updated.py')).stdout, /function_definition/u)
+  /** @type {[lang: string, source: string, outline: string[]][]} */
   const examples = [
     ['rust', 'pub struct Point { x: u8 }\nimpl Point { pub fn value(&self) -> u8 { self.x } }', ['Point', 'value']],
     ['go', 'package main\ntype T int\nfunc sum() int { return 1 }\n', ['T', 'sum']],

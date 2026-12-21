@@ -119,6 +119,7 @@ function compile(bytes) {
   return module
 }
 
+/** @returns {WebAssembly.Instance & { exports: Record<string, any> }} the guest's own exports: functions, memories, tables, globals */
 function instantiate(module, imports) {
   const wasi = imports.wasi_snapshot_preview1
   if (wasi?.proc_exit) return new WebAssembly.Instance(module, imports)
@@ -206,7 +207,7 @@ async function restoreMemory(cas, memory, root, pageCount) {
  * @property {string} [memoryExport]
  * @property {Record<string, any>} [imports]
  * @property {number} [maxFuel]
- * @property {string} [partition]
+ * @property {'public' | 'private'} [partition]
  */
 /** maxFuel is in Chronolog fuel units (10,000 instrumented Wasm ops each). */
 export async function captureWarmWasiSnapshot(cas, /** @type {CaptureWarmWasiSnapshotOptions} */ {
@@ -297,7 +298,7 @@ export async function runWarmWasiSnapshot(cas, snapshotRef, /** @type {RunWarmWa
  * @property {string} [memoryExport]
  * @property {Record<string, any>} [imports]
  * @property {number} [maxFuel]
- * @property {string} [partition]
+ * @property {'public' | 'private'} [partition]
  */
 /**
  * Tier 2 automatic snapshot reuse: reuse a verified `snapshotRef` or per-CAS cached pre-initialized

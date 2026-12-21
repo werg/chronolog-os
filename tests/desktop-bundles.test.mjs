@@ -24,7 +24,7 @@ async function write(root, files) {
 const written = (dir, name, value) => writeFile(join(dir, name), JSON.stringify(value) + '\n')
 
 /** A tiny checkout pair and a registry of apps whose builders write where the test says. */
-async function world(t, { builders = {} } = {}) {
+async function world(t, /** @type {{ builders?: Record<string, any> }} */ { builders = {} } = {}) {
   const root = tempDir(t, 'desktop-bundles-')
   const repo = join(root, 'os')
   const tendriller = join(root, 'tendriller')
@@ -240,7 +240,7 @@ test('Emscripten is found on PATH or in ~/emsdk, and its absence or wrong versio
   assert.deepEqual(await activateEmscripten({ env: { PATH: bin }, home, pin, exec: version }), { via: 'PATH', version: `emcc (Emscripten gcc/clang-like replacement) ${pin}` })
   // Neither
   await assert.rejects(activateEmscripten({ env: { PATH: root }, home, pin, exec: version }),
-    error => error.message.includes('emcc is not on PATH') && error.message.includes(join(home, 'emsdk/emsdk_env.sh')) && error.message.includes('./emsdk install 4.0.20'))
+    (/** @type {any} */ error) => error.message.includes('emcc is not on PATH') && error.message.includes(join(home, 'emsdk/emsdk_env.sh')) && error.message.includes('./emsdk install 4.0.20'))
   // From emsdk_env.sh: its environment is merged
   await write(home, { 'emsdk/emsdk_env.sh': '# sourced\n' })
   const env = { PATH: root }

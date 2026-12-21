@@ -32,6 +32,8 @@ const instance = (paused = true) => {
 
 // A boot task has entered userspace, cloned a second task and suspended
 // inside its syscall. The child is new and has no instantiated control state.
+// Typed `any`: the tests rewrite its parts into every shape admission must refuse.
+/** @returns {any} */
 function fixture(mode = 2) {
   const kernel = Buffer.alloc(page)
   kernel.writeInt32LE(-1, 128 + 16)

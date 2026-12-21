@@ -216,6 +216,7 @@ async function runChaos(seed, t) {
     },
   }
   const disabled = new Set((process.env.CHAOS_DISABLE ?? '').split(',').filter(Boolean))
+  /** @type {[string, number][]} */
   const weighted = [
     ['write', 18], ['append', 8], ['remove', 5], ['move', 5], ['batch', 5],
     ['contested', 16], ['ledgerAppend', 10], ['sync', 22],
@@ -367,7 +368,7 @@ test('vfs strict-cas: a write settled by its own submit response is not final un
   await alice.admitMember({ principalHex: bobId.publicKeyHex, role: 'writer', accountId: 'bob' })
   await alice.sync()
   let dropPulls = false
-  const link = {}
+  const link = /** @type {any} */ ({}) // forwards every method of the host's service API
   for (const m of LOG_SERVICE_METHODS) {
     if (typeof host[m] !== 'function') continue
     link[m] = async (...args) => {
@@ -467,13 +468,13 @@ test('vfs replay after a lost submit reply and restart applies only the winning 
 
   await alice.crashAndRestart()
   await bob.crashAndRestart()
-  for (const [peer, original] of [[alice, winning], [bob, losing]]) {
+  for (const [peer, original] of /** @type {[typeof alice, typeof winning][]} */ ([[alice, winning], [bob, losing]])) {
     const retry = await peer.app.operations.retry(original.operationId)
     assert.equal(retry?.id, original.id)
     assert.equal((await peer.app.submit(batch(peer.name))).id, original.id)
   }
   const { snapshots } = await healAndConverge([alice, bob], net, rng)
-  for (const [peer, original, outcome] of [[alice, winning, 'accepted'], [bob, losing, 'rejected']]) {
+  for (const [peer, original, outcome] of /** @type {[typeof alice, typeof winning, string][]} */ ([[alice, winning, 'accepted'], [bob, losing, 'rejected']])) {
     const recovered = await peer.app.operations.get(original.operationId)
     assert.equal((await recovered.finalized({ signal: AbortSignal.timeout(10_000) })).outcome, outcome)
   }

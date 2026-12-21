@@ -13,7 +13,8 @@ import { proveSignedReentry } from '../experiments/linux-reentry/kernel-reentry-
 import { nativeSnapshotFixture } from './native-snapshot-fixture.mjs'
 import { quickSettlement } from './helpers.mjs'
 
-const casStore = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
+// Typed `any`: each vendored package declares its own copy of the store class
+const casStore = () => /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore() }))
 function fixture() {
   const config = nativeSnapshotFixture(), machine = createAutomaticUserMachine(config)
   const maxFuel = 1_000_000, quantumFuel = 17
@@ -109,7 +110,7 @@ test('the descriptor binds its horizon, the original seed and the exact log', as
     await assert.rejects(table.resolve(continuationRequest(local.definition, { ...alternate, ref: other })),
       /REENTRY_UNAUTHORIZED_CUT/)
     const last = await table.verifyRequest(second)
-    const third = continuationRequest(local.definition, { ...last.output, ref: last.continuationStepRef })
+    const third = continuationRequest(local.definition, { .../** @type {any} */ (last.output), ref: last.continuationStepRef })
     await assert.rejects(table.resolve(third), /REENTRY_UNAUTHORIZED_CUT/)
     assert.equal(table.known(third), undefined)
   } finally { sandbox.dispose() }
@@ -122,12 +123,12 @@ async function openPrefix() {
   const identity = createLogIdentity(), store = new MemoryBytesStore()
   const genesis = await createLog(host, { finality: quickSettlement(host), creator: identity,
     domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
-  const cas = new ContentAddressedStore({ store })
+  const cas = /** @type {any} */ (new ContentAddressedStore({ store })) // each vendored package declares its own copy of the class
   const installed = await installReentry(cas, config, { ...anchor, logId: genesis.logId,
     topic, maxTransitions: 3, notifyCompletion: true })
   const { fn, runner } = installed
   const sandbox = new QuickJsSandbox()
-  const derive = { policy: { mode: 'execute' }, continuationRunners: { [fn]: runner }, maxContinuationReplaySteps: 2 }
+  const derive = /** @type {any} */ ({ policy: { mode: 'execute' }, continuationRunners: { [fn]: runner }, maxContinuationReplaySteps: 2 }) // the literal mode, in each package's own types
   const plan = new DerivationTable({ cas, sandbox, logId: genesis.logId, allowed: new Set([fn]), ...derive })
   const binding = await planReentry(installed, plan).finally(() => sandbox.dispose())
   const open = (overrides = {}) => LogApplicationSession.open({ genesis, identity, host, store, syncIntervalMs: 0,
@@ -140,6 +141,13 @@ async function openPrefix() {
     await bindReentryReceipts(app, binding, { domain, destinations: [destination] })
     return { app, open, binding, derive, installed, at: index => binding.config.requests[index].predecessor }
   } catch (error) { await app.close(); throw error }
+}
+
+// The releases the log's final prefix holds (a page that is not final carries none)
+async function releasesOf(/** @type {LogApplicationSession} */ session) {
+  const page = await session.effects().releases()
+  assert.ok(page.kind === 'final', 'the effects page is not final: ' + JSON.stringify(page))
+  return page.releases
 }
 
 async function issue(app, operationId, command, input, outcome = 'accepted') {
@@ -162,7 +170,7 @@ test('a cancellation at the live cut fences stale workers and produces no comple
     assert.equal(cancelled.stateRef, first.stateRef)
     assert.deepEqual(await issue(app, 'late-work', 'resume', { predecessor: at(1), through: 3 }, 'rejected'), cancelled)
     assert.equal(cancelled.completion, undefined)
-    assert.deepEqual((await app.effects().releases()).releases, [])
+    assert.deepEqual(await releasesOf(app), [])
   } finally { await app.close() }
 })
 
@@ -170,7 +178,7 @@ test('a completed prefix has one settled receipt across retries, lost replies an
   const { app, open, at } = await openPrefix()
   const receiptStore = new MemoryBytesStore()
   const sink = session => createTransactionalEffectSink({ session, store: receiptStore, destination, initialState: 0,
-    transition: (count, payload) => ({ state: count + 1, result: { saved: payload.stateRef } }) })
+    transition: (/** @type {any} */ count, /** @type {any} */ payload) => ({ state: count + 1, result: { saved: payload.stateRef } }) })
   let current = app
   try {
     await issue(app, 'start', 'resume', { predecessor: at(0) })
@@ -188,7 +196,7 @@ test('a completed prefix has one settled receipt across retries, lost replies an
       const result = await op.finalized()
       assert.equal(result.outcome, 'accepted', JSON.stringify(result))
     }
-    assert.deepEqual((await app.effects().releases()).releases.map(item => item.record.effectId), [effectId])
+    assert.deepEqual((await releasesOf(app)).map(item => item.record.effectId), [effectId])
     const ledger = sink(app)
     const lost = { contract: ledger.contract, lookup: r => ledger.lookup(r),
       async dispatch(r) { await ledger.dispatch(r); throw new Error('Lost reply after committing receipt') } }
@@ -222,7 +230,7 @@ test('a checkpoint reader rebuilds only the requested prefix and its receipt sta
         },
       } } })
     await peer.caughtUp()
-    assert.equal(peer.session.checkpointBaseOf(domain)?.height, checkpoint.height)
+    assert.equal(peer.session.checkpointBaseOf(domain)?.throughMs, checkpoint.throughMs)
     assert.deepEqual([...peer.session.interruptedFolds], [])
     assert.deepEqual(await peer.query(topic, null), output)
     assert.deepEqual(executions, [1, 2, 3])
@@ -249,6 +257,6 @@ test('a checkpoint reader rebuilds only the requested prefix and its receipt sta
       payloadDigest: effectPayloadDigest(output.completion.payload) }, { operationId: 'copied-release' })
     await sibling.sync()
     assert.match((await release.finalized()).rejectionCode, /effect_intention_missing/)
-    assert.deepEqual((await sibling.effects().releases()).releases, [])
+    assert.deepEqual(await releasesOf(sibling), [])
   } finally { await Promise.all([app.close(), peer?.close(), sibling?.close()]) }
 })

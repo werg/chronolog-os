@@ -42,8 +42,9 @@ async function batch() {
   const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program,
     packages: { child: program, sh }, maxMemoryBytes: 64 << 20, maxFuel: 2_000_000_000 }
   return async (name, { shell = true } = {}) => {
-    const { output } = await executeWasiProcV3({ cas, descriptor: shell ? descriptor : { ...descriptor, packages: { child: program } },
+    const result = await executeWasiProcV3({ cas, descriptor: shell ? descriptor : { ...descriptor, packages: { child: program } },
       partition: 'public', context: {}, inputs: { args: ['posix-test', name], env: { PATH: '/pkg' }, cwd: '/tmp' } })
+    const output = /** @type {import('./helpers.mjs').WasiRunOutput} */ (result.output)
     assert.equal(output.rejected, undefined, `${name} ran`)
     return output
   }

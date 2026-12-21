@@ -20,6 +20,7 @@ test('a live driver arms only the earliest deadline and skips HTTP waits', async
     gateway: { pid: 'gateway', status: 'waiting', nextDeadlineMs: 1100, httpRequest: { id: 'x' }, inbox: ['message'] },
     idle: { pid: 'idle', status: 'waiting' },
   }
+  /** @type {(change?: { changedTopics?: string[] }) => void} */ // the driver's change listener, set by `onChange`
   let notify
   const steps = []
   const driver = createProcTreeDriver({
@@ -69,6 +70,7 @@ test('a live driver arms only the earliest deadline and skips HTTP waits', async
 
 test('a materialization racing an idle query is rechecked exactly once', async t => {
   const advance = clock(t)
+  /** @type {(change?: { changedTopics?: string[] }) => void} */ // the driver's change listener, set by `onChange`
   let notify
   const pending = Promise.withResolvers()
   const driver = createProcTreeDriver({

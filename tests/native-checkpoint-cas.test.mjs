@@ -107,10 +107,10 @@ test('chunked capture matches full-page hashes for a nonzero repeated image and 
     occurrences.push(computeCasHash(staging.subarray(start, start + PAGE)))
   const hashes = new Set(occurrences)
   let reads = 0
-  const traced = { get: (hash, ...args) => {
+  const traced = { get: (/** @type {string} */ hash, /** @type {[any?, any?]} */ ...args) => {
     if (hashes.has(hash)) reads++
     return cas.get(hash, ...args)
-  }, put: (...args) => cas.put(...args) }
+  }, put: (/** @type {Parameters<typeof cas.put>} */ ...args) => cas.put(...args) }
   const saved = await putNativeCheckpoint(traced, snapshot, env.admission)
   assert.equal(reads, hashes.size, 'one write probe per distinct staging page')
   const root = await metadata(cas, saved.ref), region = root.regions.find(item => item.path.at(-1) === 'staging')
@@ -205,7 +205,8 @@ test('strict root, descriptor, path and aggregate bounds are checked before imag
 test('admission precedes persistence and receiving policy is captured before asynchronous reads', async () => {
   const env = fixture(), cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   let writes = 0
-  const counted = { get: (...args) => cas.get(...args), put: (...args) => { writes++; return cas.put(...args) } }
+  const counted = { get: (/** @type {Parameters<typeof cas.get>} */ ...args) => cas.get(...args),
+    put: (/** @type {Parameters<typeof cas.put>} */ ...args) => { writes++; return cas.put(...args) } }
   await assert.rejects(putNativeCheckpoint(counted, JSON.stringify(parseUserProbe(env.snapshot),
     (_key, value) => typeof value === 'bigint' ? { bigint: String(value) } : value, 2), env.admission), /canonical-snapshot/u)
   assert.equal(writes, 0)
@@ -213,9 +214,10 @@ test('admission precedes persistence and receiving policy is captured before asy
   await assert.rejects(putNativeCheckpoint(counted, stringifyUserProbe(malformed), env.admission), /task-depth/u)
   assert.equal(writes, 0)
   const saved = await putNativeCheckpoint(cas, env.snapshot, env.admission)
+  /** @type {(value?: any) => void} */
   let release
   const barrier = new Promise(resolve => { release = resolve })
-  const delayed = { get: async (...args) => { await barrier; return cas.get(...args) } }
+  const delayed = { get: async (/** @type {Parameters<typeof cas.get>} */ ...args) => { await barrier; return cas.get(...args) } }
   const options = { ...env.admission, limits: { maximumMetadataBytes: 16 * 1024 * 1024 } }
   const pending = readNativeCheckpoint(delayed, saved.ref, options)
   options.binding = '0'.repeat(64); options.limits.maximumMetadataBytes = 1

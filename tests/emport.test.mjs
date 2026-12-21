@@ -71,6 +71,7 @@ async function fakeGlue(Module) {
     emscripten_resize_heap: () => 0,
     launch_missiles: () => {},
   }
+  /** @type {any} */ // the instance's exports, set by instantiateWasm below
   let exports
   Module.refreshes = 0
   await new Promise(resolve => Module.instantiateWasm({ env: nondeterministic, wasi_snapshot_preview1: nondeterministic },
@@ -251,9 +252,10 @@ test('a restored window shows its point and runs frames again only after local i
   const capture = { frameNumber: 0, exited: null, start: async () => {}, save: () => new Uint8Array([1]),
     frame(events) { capture.frameNumber++; frames.push(events.map(e => e.type)) },
     restore(bytes) { capture.frameNumber = 100 + bytes[0] } }
+  /** @type {any} */ // the page's host, set by register below
   let registered
   const saved = { document: globalThis.document, raf: globalThis.requestAnimationFrame, now: performance.now, desktop: globalThis.chronologDesktop }
-  globalThis.document = { createElement: () => ({ setAttribute() {}, textContent: '' }) }
+  globalThis.document = /** @type {any} */ ({ createElement: () => ({ setAttribute() {}, textContent: '' }) }) // a stub: only createElement
   globalThis.requestAnimationFrame = fn => callbacks.push(fn)
   performance.now = () => clock
   globalThis.chronologDesktop = { register: host => { registered = host }, changed() {} }

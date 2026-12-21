@@ -63,8 +63,8 @@ test('package, derivation and read-only library match the canonical CAS DAG and 
   const built = cli(path, '--emit', out, '--name', 'tool', '--version', '1.2.3', '--recipe', 'recipe-1', '--lib-root', lib)
   assert.equal(built.status, 0, built.stderr)
   const read = file => readFileSync(join(out, file))
-  const pkg = JSON.parse(read('pkg.json'))
-  const drv = JSON.parse(read('drv.json'))
+  const pkg = JSON.parse(read('pkg.json').toString('utf8'))
+  const drv = JSON.parse(read('drv.json').toString('utf8'))
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const { manifest } = await putWasiToolPackage(cas, {
     name: 'tool', version: '1.2.3', wasmBytes: valid, libFiles: { 'nested/data': data },

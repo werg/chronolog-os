@@ -42,7 +42,8 @@ const echo = (tag, prompt = false) => {
 test('an OS bound with an old image is upgraded in place: old processes keep running, new spawns get the new jobs', { timeout: 180_000 }, async t => {
   const [a1, a2, b] = await Promise.all([echo('a:'), echo('A:'), echo('b:')])
   const g = await openJobOs(t, async cas => ({ echo: await putJobProgram(cas, a1) }))
-  const binding = topic => g.app.session.authority.latest().registers.bindings.get(topic)
+  // a binding's config is a JSON value the tests read by field
+  const binding = topic => /** @type {any} */ (g.app.session.authority.latest().registers.bindings.get(topic))
   const before = binding('os/dev')
   assert.equal(await g.app.query('os/dev', { query: 'image' }), before.config.image)
   assert.equal(before.config.image, osImageDigest({ packages: {}, jobs: { ...before.config.jobs } }), 'createOs records the image it binds')
@@ -190,7 +191,7 @@ test('foreground exec routes to the root binding and rejects a different signed 
   assert.match((await get('one')).stdout, /a:hi/)
   assert.deepEqual(await get('two'), other)
   const jobs = { echo: await putJobProgram(g.app.cas, await echo('b:')) }
-  const bindings = () => g.app.session.authority.latest().registers.bindings
+  const bindings = () => /** @type {ReadonlyMap<string, any>} */ (g.app.session.authority.latest().registers.bindings) // configs are JSON values
   const before = bindings().get(processTreeTopic('one')).programHash
   await upgradeOs(g.app, { name: 'dev', packages: {}, jobs })
   assert.equal(bindings().get(processTreeTopic('one')).programHash, before)
@@ -229,7 +230,7 @@ test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bind
   const { processTreeTopic, PROCESS_TREE_PREFIX } = await import('../packages/wasm-os/src/jobs.mjs')
   const g = await openJobOs(t, async cas => ({ echo: await putJobProgram(cas, await echo('a:')) }),
     { os: { packages: {}, procs: PROCESS_TREE_PREFIX } })
-  const bindings = () => g.app.session.authority.latest().registers.bindings
+  const bindings = () => /** @type {ReadonlyMap<string, any>} */ (g.app.session.authority.latest().registers.bindings) // configs are JSON values
   const oldDesc = bindings().get('os/dev').config.jobs.echo
   const { seedStandardModules } = await import('@chronolog/peer-session/kernel')
   const module = await putProcTreeProgram(g.app.cas)
@@ -241,7 +242,7 @@ test('upgradeOs grants new job descriptors on prefix-bound proc-tree family bind
     imports: std,
     config: { instanceCommands: ['spawn', 'applyFrom'], derive: { descriptors: [oldDesc] } },
   })
-  assert.equal(bound.ok, true, bound.code)
+  assert.equal(bound.ok, true, bound.ok === false ? bound.code : undefined)
   await g.exec(['echo'], 'before-up', { procs: PROCESS_TREE_PREFIX })
   await deliverToProc(g.app, { topic: processTreeTopic('before-up'), pid: 'before-up', kind: 'stdin', data: 'hi\n', step: true })
   assert.match((await g.app.query(processTreeTopic('before-up'), { query: 'get', arguments: { pid: 'before-up' } })).stdout, /a:hi/)
@@ -267,7 +268,7 @@ test('upgradeOs grants job builds only to the process-tree reducer bound at the 
   const { PROCESS_TREE_PREFIX } = await import('../packages/wasm-os/src/jobs.mjs')
   const g = await openJobOs(t, async cas => ({ echo: await putJobProgram(cas, await echo('a:')) }),
     { os: { packages: {}, procs: PROCESS_TREE_PREFIX } })
-  const bindings = () => g.app.session.authority.latest().registers.bindings
+  const bindings = () => /** @type {ReadonlyMap<string, any>} */ (g.app.session.authority.latest().registers.bindings) // configs are JSON values
   const oldDesc = bindings().get('os/dev').config.jobs.echo
   // Some other program the owner bound at the template address: never granted the OS's job builds.
   const module = (await putPackageDag(g.app.cas, {
@@ -277,7 +278,7 @@ test('upgradeOs grants job builds only to the process-tree reducer bound at the 
   }, 'public')).ref
   const bound = await g.app.session.bindTopic({ domain: 'os', topic: 'proc-tree', module, imports: {},
     config: { derive: { descriptors: [oldDesc] } } })
-  assert.equal(bound.ok, true, bound.code)
+  assert.equal(bound.ok, true, bound.ok === false ? bound.code : undefined)
 
   const newDesc = await putJobProgram(g.app.cas, await echo('b:'))
   const up = await upgradeOs(g.app, { name: 'dev', packages: {}, jobs: { echo: newDesc } })

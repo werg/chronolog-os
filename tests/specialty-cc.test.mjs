@@ -40,8 +40,9 @@ test('cc uses guest Clang and LLD to build runnable WASI commands from C and C++
       },
       inputs: { args, env: { PWD: '/mnt' }, packageInodes: 'path-v1' },
     })
-    assert.equal(result.output.exitCode, 0, result.output.rejected ?? result.output.stderr)
-    return result.output
+    const output = /** @type {import('./helpers.mjs').WasiRunOutput} */ (result.output)
+    assert.equal(output.exitCode, 0, output.rejected ?? output.stderr)
+    return output
   }
   for (const [ext, header, call] of [['c', 'stdio.h', 'puts'], ['cpp', 'cstdio', 'std::puts']]) {
     const cmd = `printf '#include <${header}>\\nint main(){${call}("${ext}");}\\n' > main.${ext} && cc main.${ext} -o tool.wasm`

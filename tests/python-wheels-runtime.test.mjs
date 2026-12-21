@@ -64,6 +64,7 @@ function unzip(bytes) {
 
 /** site-packages with every wheel of the wheelhouse installed as pip lays it out. */
 function sitePackages(house) {
+  /** @type {Record<string, Uint8Array>} */
   const tree = {}
   for (const [file, bytes] of Object.entries(house.files)) {
     if (!file.endsWith('.whl')) continue
@@ -79,7 +80,7 @@ let setup = null
 /** The packages every run mounts: python3 (the dynamic image), pip, /pkg/wheels and /pkg/sci. */
 function packages() {
   setup ??= (async () => {
-    const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 1024 * 1024 * 1024 })
+    const cas = /** @type {any} */ (new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 1024 * 1024 * 1024 })) // each vendored package declares its own copy of the class
     const committed = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8'))
     const pip = committed.libraries.find(lib => lib.name === 'pip')
     assert.ok(pip, 'the committed image index lists pip')
@@ -120,7 +121,7 @@ async function python(source, env = {}, { maxFuel = PYTHON_FUEL } = {}) {
     descriptor: { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: 'wasi-proc-v3', program: map.python3, packages: map,
       exceptions: 'wasm-eh-v1', maxMemoryBytes: 512 * 1024 * 1024, maxFuel },
   })
-  const out = result.output ?? result
+  const out = /** @type {import('./helpers.mjs').WasiRunOutput} */ (result.output ?? result)
   assert.ok(!out.stdoutRef && !out.stderrRef, 'the output fits inline')
   assert.equal(out.rejected, undefined, ran(out, 'python'))
   return out

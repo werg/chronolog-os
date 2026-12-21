@@ -35,7 +35,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
   const { app } = await createOsTestSession()
   const sandbox = new QuickJsSandbox({ builtins: osBuiltins() })
   try {
-    const cas = app.cas
+    const cas = /** @type {any} */ (app.cas) // each vendored package declares its own copy of the class
     // The machine's boot: firmware, kernel and initrd, in the store
     const linux = linuxBootBundle({ linuxDir: LINUX_DIR })
     const bundle = await putBootBundle(cas, linux.bytes)
@@ -55,7 +55,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     const std = await seedStandardModules(cas)
     for (const [topic, module, imports, config, initialState] of [['vfs', std['chronolog/vfs'], std, { allowPublicWrite: true }], ['db', std['chronolog/sql'], std, { allowPublicWrite: true }], ['vm/dev', vmModule, std, vmTopicConfig(descriptor), vmTopicState(null)]]) {
       const r = await submitter.s.bindTopic({ domain: 'os', topic, module, imports, config, ...(initialState !== undefined ? { initialState } : {}) })
-      assert.equal(r.ok, true, `bind ${topic}: ${r.code}`)
+      assert.equal(r.ok, true, `bind ${topic}: ${/** @type {any} */ (r).code}`)
     }
     const write = async (s, path, text) => {
       const r = await s.authorCommand({ domain: 'os', topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path, base64: b64(text) } } })
@@ -67,7 +67,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     const booted = await submitter.s.authorCommand({ domain: 'os', topic: 'vm/dev', command: 'boot', input: { bundle, profile: linux.profile }, content: [bundle.slice('cas:sha256-'.length)], attest: true })
     console.log(`# boot in a derivation: ${Date.now() - t0} ms`)
     assert.equal(booted.provisionalOutcome?.status, 'accepted', JSON.stringify(booted.provisionalOutcome))
-    assert.match((await submitter.s.query('os', 'vm/dev', null)).results.at(-1).result.stdout, /CHRONOLOG_ALPINE_READY/u)
+    assert.match((/** @type {any} */ (await submitter.s.query('os', 'vm/dev', null))).results.at(-1).result.stdout, /CHRONOLOG_ALPINE_READY/u)
     submitter.counter.runs = 0
     await write(submitter.s, '/input.txt', 'first\n')
     await submitter.s.syncWithHost()
@@ -191,7 +191,7 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     //    wait, not decide; the attester's sync publishes the claim for the command as ordered
     const erin = createLogIdentity({ accountId: 'erin' })
     // An attestation is a fact of the log: its signer writes here
-    assert.equal((await submitter.s.submitAuthority([{ relation: 'admit', principalHex: Buffer.from(erin.publicKey).toString('hex'), role: 'writer', accountId: 'erin' }])).ok, true)
+    assert.equal((await submitter.s.submitAuthority([{ relation: 'admit', principalHex: Buffer.from(erin.publicKey).toString('hex'), accountId: 'erin' }])).ok, true)
     await submitter.s.syncWithHost()
     const attester = await session(erin, { mode: 'execute' }, true)
     await attester.s.syncWithHost() // what it ran for others while catching up, attested
@@ -224,8 +224,8 @@ test('vm/<name>: one fact carries the command and its attestation; trusting and 
     const bobId = createLogIdentity({ accountId: 'bob' })
     const laptopId = createLogIdentity({ accountId: 'alice' })
     assert.equal((await submitter.s.submitAuthority([
-      { relation: 'admit', principalHex: hexOf(bobId), role: 'writer', accountId: 'bob' },
-      { relation: 'admit', principalHex: hexOf(laptopId), role: 'writer', accountId: 'alice' },
+      { relation: 'admit', principalHex: hexOf(bobId), accountId: 'bob' },
+      { relation: 'admit', principalHex: hexOf(laptopId), accountId: 'alice' },
     ])).ok, true)
     await submitter.s.syncWithHost()
     const as = async (identity, cmd, name) => {
@@ -304,7 +304,7 @@ test('createMachine: a second machine with a boot key this device booted starts 
   const prior = process.env.CHRONOLOG_VM_IMAGE_INDEX
   process.env.CHRONOLOG_VM_IMAGE_INDEX = '0' // this process's index only
   t.after(() => { if (prior === undefined) delete process.env.CHRONOLOG_VM_IMAGE_INDEX; else process.env.CHRONOLOG_VM_IMAGE_INDEX = prior })
-  const sandbox = new QuickJsSandbox({ builtins: osBuiltins() })
+  const sandbox = /** @type {any} */ (new QuickJsSandbox({ builtins: osBuiltins() })) // each vendored package declares its own copy of the sandbox class
   const counter = { boots: 0, runs: 0 }
   const counted = new Proxy(sandbox, {
     get(target, key) {
@@ -319,7 +319,7 @@ test('createMachine: a second machine with a boot key this device booted starts 
   const app = await LogApplicationSession.open({ genesis, identity: alice, host, store: new MemoryBytesStore(), syncIntervalMs: 0, sandbox: counted, derive: { policy: { mode: 'execute' }, attest: true } })
   try {
     await app.sync()
-    const std = await seedStandardModules(app.cas)
+    const std = await seedStandardModules(/** @type {any} */ (app.cas)) // each vendored package declares its own copy of the class
     assert.equal((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: std['chronolog/vfs'], imports: std, config: { allowPublicWrite: true } })).ok, true)
     await app.sync()
     const linux = linuxBootBundle({ linuxDir: LINUX_DIR })

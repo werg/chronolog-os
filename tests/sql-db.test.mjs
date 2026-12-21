@@ -88,8 +88,8 @@ test('persistent VFS and SQLite observations reconcile changes from independent 
     planSurfaceChange({ id: 'persistent-surfaces-sql', before: theirs.rows, after: rows }),
   ])
   assert.equal(planOperations(planned).length, 2)
-  assert.equal(planned[0].basis.revision, theirs.paths.revision)
-  assert.deepEqual(Object.keys(planned[1].reads).map(JSON.parse).map(fields => fields[2]), ['entry', 'entry', 'schema'])
+  assert.equal(/** @type {any} */ (planned[0].basis).revision, theirs.paths.revision) // an operation's basis is kind-specific
+  assert.deepEqual(Object.keys(planned[1].reads).map(key => JSON.parse(key)).map(fields => fields[2]), ['entry', 'entry', 'schema'])
   await assert.rejects(planSurfaceChange({ id: 'stale-reconciliation', before: base.rows, after: rows }), /basis changed/u)
 
   const badKeys = await sqlQuery(app, { sql: 'SELECT id, summary FROM tasks UNION ALL SELECT id, summary FROM tasks' })
@@ -158,7 +158,7 @@ test('SQL retains the simulation identity after an uncertain submission', async 
     async query() { return { dbRoot: 'root' } },
   }
   const sql = 'INSERT INTO seen VALUES (2)'
-  await assert.rejects(sqlExec(app, { sql }), e => e.operationId === 'sim.db' && e.phase === 'submit')
+  await assert.rejects(sqlExec(app, { sql }), (/** @type {any} */ e) => e.operationId === 'sim.db' && e.phase === 'submit')
   assert.deepEqual(await sqlExec(app, { sql, operationId: 'sim.db' }), { opId: 'original', dbRoot: 'root' })
   assert.deepEqual(submitted, ['sim.db', 'sim.db'])
 })

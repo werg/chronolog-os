@@ -92,6 +92,8 @@ test('native command receipts use the binding scope while retries keep the local
 test('runOnOs signs the run alone with the OS\'s write capability, submits a writing command at once, and submits a read-only one that wrote under its simulation\'s id and time', async () => {
   const calls = []
   let wrote = false
+  // a stand-in session; the test swaps its `query` for another answer below
+  /** @type {any} */
   const app = {
     genesis: { domains: [{ domain: 'os', topics: ['os/dev', 'vfs', 'db', 'source/page', 'wm', 'notes'] }] },
     session: { nextAuthorTime: () => 1000 },

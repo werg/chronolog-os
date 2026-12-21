@@ -11,6 +11,7 @@ import {
 } from '../scripts/mutation-ledger.mjs'
 import { tempDir } from './temp-dir.mjs'
 
+/** @returns {[string, string, string, string[][]][]} */
 const sites = () => [
   ['tests/a.test.mjs', 'a guard refuses', 'src/a.mjs', [['x > 1', 'x > 2', 'the guard'], ['y', 'z', 'the other guard']]],
   ['tests/b.test.mjs', 'a charge is exact', 'src/b.mjs', [['fuel - 1', 'fuel', 'the charge']]],

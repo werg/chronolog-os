@@ -16,6 +16,7 @@ import { quickSettlement } from './helpers.mjs'
 
 const PYTHON_VERSION = JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version
 
+/** @type {() => any} each vendored package declares its own copy of the class */
 const newCas = () => new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 256 * 1024 * 1024 })
 
 test('the image\'s Python puts the libraries its environment names on its path, last, and a command package\'s lib is never named', async () => {
@@ -34,6 +35,7 @@ test('the image\'s Python puts the libraries its environment names on its path, 
     'print(chronolog.read_file("/tmp/data").decode())',
     'print(sys.path[-1], "/pkg/tool/lib" in sys.path)',
   ].join('\n')
+  /** @type {(env: any) => Promise<{ output: any }>} */ // `output` is open JSON, read by field
   const run = env => executeWasiProcV3({
     cas, partition: 'public', context: {}, inputs: { args: ['python3', '-c', code], env },
     descriptor: {
@@ -130,7 +132,10 @@ test('the python preset mounts its pinned libraries, and a command imports them 
   assert.match(run.result.stdout, /1 passed/u)
 })
 
-/** One-shot runs of the image's Python with its libraries (IPython's) mounted. */
+/**
+ * One-shot runs of the image's Python with its libraries (IPython's) mounted.
+ * @returns {Promise<(args: string[], stdin?: string, intentId?: string) => Promise<{ output: any }>>} `output` is open JSON, read by field
+ */
 async function imageIPython() {
   const cas = newCas()
   const { packages } = await preinstalledPython(cas)

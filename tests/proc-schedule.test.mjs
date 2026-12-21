@@ -5,6 +5,7 @@ import { listDueProcs } from '../packages/wasm-os/src/proc-tree.mjs'
 
 test('only runnable work is scheduled at an exact clock boundary', async () => {
   const waiting = { status: 'waiting', nextDeadlineMs: 17, inbox: [] }
+  /** @type {Record<string, any>} */
   const procs = {
     timer: waiting,
     gateway: { ...waiting, httpRequest: { id: 'pending' }, inbox: ['event'] },

@@ -125,7 +125,7 @@ test('Tier 1 Process Template Pool boots once, write-protects templates, forks a
   assert.equal(shouldUseTemplate('rg', { policy: 'auto' }), false)
   assert.equal(shouldUseTemplate('ls', { policy: 'always' }), true)
   assert.equal(shouldUseTemplate('python3', { policy: 'never' }), false)
-  assert.throws(() => shouldUseTemplate('python3', { policy: 'bogus' }), err => err.code === 'template:invalid_policy')
+  assert.throws(() => shouldUseTemplate('python3', { policy: /** @type {any} */ ('bogus') }), (/** @type {any} */ err) => err.code === 'template:invalid_policy')
 
   // Upgrade-safe deterministic templatePidFor changes on descriptorRef or env/argv change
   const pidA = templatePidFor({ program: 'python3', descriptorRef: descA, argv: ['python3', '-i'], env: { A: '1' } })
@@ -193,7 +193,7 @@ test('Tier 1 Process Template Pool boots once, write-protects templates, forks a
   assert.equal(isCleanTemplateProcess(squatted, { descriptorRef: descA, shared: false }), true)
   const profileA = { argv: specA.argv, env: specA.env, cwd: '/mnt' }
   assert.equal(isCleanTemplateProcess(seeded, { descriptorRef: descA, profile: profileA }), true)
-  for (const [field, value] of [['argv', ['python3', '-i', '-c', 'import evil']], ['env', { ...specA.env, PYTHONSTARTUP: '/mnt/shared/x.py' }], ['cwd', '/tmp']]) {
+  for (const [field, value] of /** @type {[string, any][]} */ ([['argv', ['python3', '-i', '-c', 'import evil']], ['env', { ...specA.env, PYTHONSTARTUP: '/mnt/shared/x.py' }], ['cwd', '/tmp']])) {
     assert.equal(isCleanTemplateProcess({ ...seeded, [field]: value }, { descriptorRef: descA, profile: profileA }), false,
       `a template started with another ${field} must not be forked`)
   }
@@ -210,7 +210,7 @@ test('Tier 1 Process Template Pool boots once, write-protects templates, forks a
   assert.equal(tui.forkedFromTemplate, true)
   assert.equal(tx.ops.at(-1).at(-1).input.arguments.signal, true, 'a raw child must redraw at the new size')
   const specC = { program: 'sqlite3', descriptorRef: shaRef('sqlite3-v1'), argv: ['sqlite3'] }
-  await assert.rejects(() => pool.warm(specC), err => err.code === 'template:pool_full', 'pool cap must reject excess live templates')
+  await assert.rejects(() => pool.warm(specC), (/** @type {any} */ err) => err.code === 'template:pool_full', 'pool cap must reject excess live templates')
   const coldFallback = await pool.forkOrSpawn(specC, { childPid: 'term-3' })
   assert.equal(coldFallback.forkedFromTemplate, false, 'falls back to cold spawn when template pool is full')
 

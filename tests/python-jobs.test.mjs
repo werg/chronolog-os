@@ -14,7 +14,7 @@ import { PREINSTALLED_DIR } from '../packages/wasm-os/src/os.mjs'
 import { forkProc } from '../packages/wasm-os/src/proc-tree.mjs'
 import { createKernelSession, procTreeKernelTransport } from '../packages/wasm-os/src/notebook-kernel.mjs'
 import { pythonJobs } from '../scripts/build-job-programs.mjs'
-import { imagePythonPackages, openJobOs, plain, pythonJobMissing, pythonJobProgram } from './job-helpers.mjs'
+import { imagePythonPackages, openJobOs, osDevConfig, plain, pythonJobMissing, pythonJobProgram } from './job-helpers.mjs'
 
 /** The banner names the CPython release the committed image was built from (its python.json). */
 const BANNER = new RegExp(`Python ${JSON.parse(readFileSync(join(PREINSTALLED_DIR, 'python.json'), 'utf8')).python.version.replaceAll('.', '\\.')}[\\s\\S]*>>> $`, 'u')
@@ -152,7 +152,7 @@ test('ipython runs cells on the terminal, input() waits inside a cell, and %time
 
 test('a notebook kernel runs on the same CPython process program, and a forked notebook forks it', gate, async t => {
   const g = await pythonOs(t)
-  const descriptorRef = g.app.session.authority.latest().registers.bindings.get('os/dev').config.jobs.python.descriptor
+  const descriptorRef = osDevConfig(g.app).jobs.python.descriptor
   const transport = procTreeKernelTransport(g.app, { simulate: input => g.app.simulate(input) })
   // The default cell budget (PYTHON_FUEL) runs the kernel with IPython mounted.
   const kernel = window => createKernelSession({ transport, window, descriptorRef })

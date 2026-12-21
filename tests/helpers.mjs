@@ -4,6 +4,19 @@ import { MemoryBytesStore } from '@chronolog/records'
 import { osBuiltins } from '../packages/vm/src/db.mjs'
 import { bindOsTopic } from '../packages/wasm-os/src/os-browser.mjs'
 
+/** The `derive` option of `LogApplicationSession.open`: how a replica treats derivation claims (`policy`, `attest`). */
+/** @typedef {NonNullable<Parameters<typeof LogApplicationSession.open>[0]['derive']>} DeriveOptions */
+/** A derivation policy: `{ mode: 'execute' }`, or trust/claims-only with `trustedSigners` and `threshold`. */
+/** @typedef {NonNullable<DeriveOptions['policy']>} DerivePolicy */
+
+/**
+ * What a `wasi-proc-v3` run records as its `output` (`executeWasiProcV3(...).output`, which the
+ * package types as plain JSON): its exit and streams, the drive writes as `commands`, its usage,
+ * or `rejected` where the run was refused.
+ * @typedef {{ exitCode?: number, stdout?: string, stderr?: string, stdoutRef?: string, stderrRef?: string, cwd?: string,
+ *   rejected?: string, commands?: { command: string, arguments: any }[], writes?: Record<string, any[]>, usage?: any }} WasiRunOutput
+ */
+
 /** The drive and a database, bound as an OS binds them; `os/dev` names the drive policy's accounts. */
 const TEST_TOPICS = ['vfs', 'db', 'os/dev']
 

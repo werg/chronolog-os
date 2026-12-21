@@ -192,13 +192,13 @@ test('a reply is accepted only from a kernel that finished the cell and waits ag
   const waiting = { status: 'waiting', waitReason: 'stdin', stdoutDelta: ok }
   assert.deepEqual(kernelReply(waiting, 'r').executionCount, 2)
   assert.throws(() => kernelReply({ ...waiting, status: 'yielded', waitReason: null }, 'r', { cellFuel: 1000, cell: 'c' }),
-    error => error.code === 'kernel:budget' && /did not finish within its budget of 1,000 fuel. The kernel keeps its state/u.test(error.message))
-  assert.throws(() => kernelReply({ ...waiting, status: 'exited', exitCode: 3 }, 'r'), error => error.code === 'kernel:exited' && /exit code 3/u.test(error.message))
-  assert.throws(() => kernelReply(waiting, 'other'), error => error.code === 'kernel:no_reply')
+    (/** @type {any} */ error) => error.code === 'kernel:budget' && /did not finish within its budget of 1,000 fuel. The kernel keeps its state/u.test(error.message))
+  assert.throws(() => kernelReply({ ...waiting, status: 'exited', exitCode: 3 }, 'r'), (/** @type {any} */ error) => error.code === 'kernel:exited' && /exit code 3/u.test(error.message))
+  assert.throws(() => kernelReply(waiting, 'other'), (/** @type {any} */ error) => error.code === 'kernel:no_reply')
   assert.throws(() => kernelReply({ ...waiting, stdoutDelta: frame({ type: 'refused', id: 'r', message: 'Unknown kernel operation.' }) }, 'r'),
-    error => error.code === 'kernel:kernel_refused')
+    (/** @type {any} */ error) => error.code === 'kernel:kernel_refused')
   const invalid = frame({ type: 'execute_reply', id: 'r', status: 'ok', execution_count: 1, outputs: [{ output_type: 'stream', name: 'tty', text: '' }] })
-  assert.throws(() => kernelReply({ ...waiting, stdoutDelta: invalid }, 'r'), error => error.code === 'kernel:invalid_reply')
+  assert.throws(() => kernelReply({ ...waiting, stdoutDelta: invalid }, 'r'), (/** @type {any} */ error) => error.code === 'kernel:invalid_reply')
 })
 
 test('run decisions: spawn, run at the named state, refuse stale runs unless the user chooses', () => {
@@ -294,7 +294,7 @@ test('restoring an earlier notebook point forks the kernel state it names', asyn
   const nb = session(tree, 'win-1')
   const a = await nb.execute({ cell: 'c1', source: 'n = 1' })
   const b = await nb.execute({ named: a.kernel, cell: 'c2', source: 'n = n + 100' })
-  await assert.rejects(nb.execute({ named: a.kernel, cell: 'c3', source: 'n' }), error => error.code === 'kernel:stale')
+  await assert.rejects(nb.execute({ named: a.kernel, cell: 'c3', source: 'n' }), (/** @type {any} */ error) => error.code === 'kernel:stale')
   const restored = await nb.execute({ named: a.kernel, cell: 'c3', source: 'n', intent: 'restore' })
   assert.equal(restored.decision, 'fork')
   assert.equal(text(restored.reply), '1', 'the rewound kernel has the variables of that point')
@@ -316,7 +316,7 @@ test('the process tree transport previews first and signs only an accepted run',
   assert.equal(submitted.length, 0, 'nothing is signed after a refused preview')
   assert.equal(outcome, refused)
   await assert.rejects(transport.apply(updates, { check() {}, expected: { pid: 'k', step: 1, checkpointRoot: root(1), incarnation: 1 } }),
-    error => error.code === 'kernel:stale')
+    (/** @type {any} */ error) => error.code === 'kernel:stale')
   const stop = new AbortController()
   stop.abort()
   const abandoned = await transport.apply(updates, { check() {}, signal: stop.signal }).then(() => null, error => error)
@@ -334,7 +334,7 @@ test('a cell that waits for its owner\'s HTTP receipt is committed, and the deli
     window: 'w-http', descriptorRef: 'cas:sha256-' + 'd'.repeat(64), newId: () => 'id' + ++ids,
   })
   const first = await kernel.execute({ cell: 'c1', source: 'n = 40' })
-  const fetched = await kernel.execute({ named: first.kernel, cell: 'c2', source: 'fetch:n = n + 2\nn' }).catch(error => ({ error }))
+  const fetched = await kernel.execute({ named: first.kernel, cell: 'c2', source: 'fetch:n = n + 2\nn' }).catch(error => /** @type {any} */ ({ error }))
   assert.deepEqual(waiting, ['http:r1'], 'the cell waits at its HTTP request, after it was committed')
   assert.equal(fetched.error, undefined)
   assert.equal(text(fetched.reply), '42', 'the reply comes from the step that delivered the receipt')
@@ -343,7 +343,7 @@ test('a cell that waits for its owner\'s HTTP receipt is committed, and the deli
   // A transport that cannot wait for the receipt says so; the committed cell waits for its delivery.
   const plain = session(stubTree(), 'w-plain')
   const ready = await plain.execute({ cell: 'c1', source: 'n = 1' })
-  await assert.rejects(plain.execute({ named: ready.kernel, cell: 'c2', source: 'fetch:n' }), error => error.code === 'kernel:http')
+  await assert.rejects(plain.execute({ named: ready.kernel, cell: 'c2', source: 'fetch:n' }), (/** @type {any} */ error) => error.code === 'kernel:http')
 })
 
 test('the process tree transport applies the files a cell writes in the cell\'s own fact', async () => {
@@ -405,7 +405,7 @@ test('a multi-quantum cell yields checkpointed steps that another peer cooperati
   // Reject invalid maxQuanta before touching the kernel
   await assert.rejects(
     peerA.execute({ cell: 'bad', source: 'x = 1', maxQuanta: 0 }),
-    error => error.code === 'kernel:invalid_budget',
+    (/** @type {any} */ error) => error.code === 'kernel:invalid_budget',
     'maxQuanta must be a positive integer',
   )
 
@@ -606,7 +606,7 @@ test('warm kernel ready-checkpoint template forks in O(1) and rejects mismatched
   })
   await assert.rejects(
     sUpgraded.warmTemplate(KERNEL_TEMPLATE_PID),
-    err => err.code === 'kernel:template_dirty',
+    (/** @type {any} */ err) => err.code === 'kernel:template_dirty',
     'warmTemplate refuses an existing mismatched template',
   )
   // spawn() falls back cleanly to a cold spawn on mismatch
@@ -680,10 +680,11 @@ test('kernel callers receive the failing update reason when earlier updates roll
     { outcome: 'rejected', reason: 'proc:compute_denied' },
   ] }) })
   await assert.rejects(transport.apply([{}, {}], { check() {} }),
-    error => error.code === 'kernel:refused' && error.reason === 'proc:compute_denied')
+    (/** @type {any} */ error) => error.code === 'kernel:refused' && error.reason === 'proc:compute_denied')
 })
 
 test('coprocessor reserves the read and stops before stepping a late checkpoint', async () => {
+  /** @type {(value?: any) => void} */
   let release
   const checkpoint = new Promise(resolve => { release = resolve })
   let reads = 0

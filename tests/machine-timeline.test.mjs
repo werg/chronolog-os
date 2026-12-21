@@ -117,7 +117,7 @@ test('a restore never overwrites what changed since unless asked, and a change i
     await run(app, vfs('delete', { path: '/project/src' }))
     await run(app, vfs('writeFile', { path: '/project/README.md', base64: b64('# Rewritten\n') }))
     // Refused: README.md holds something else now
-    await assert.rejects(restoreFromPast(app, past, '/project'), e => e.code === 'RESTORE_CONFLICT' && e.paths.join() === '/project/README.md',
+    await assert.rejects(restoreFromPast(app, past, '/project'), (/** @type {any} */ e) => e.code === 'RESTORE_CONFLICT' && e.paths.join() === '/project/README.md',
       'a path changed since then is not overwritten unless asked')
     assert.equal(await app.query('vfs', { query: 'stat', arguments: { path: '/project/src' } }), null, 'nothing restored')
     await assert.rejects(restoreFromPast(app, past, '/elsewhere'), { code: 'RESTORE_NOT_FOUND' })
