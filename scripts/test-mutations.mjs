@@ -1040,6 +1040,21 @@ export const sites = [
       "async function rewind(label, { operationId } = {}) {\n    const cp = savedCheckpoints.get(label)\n    if (!cp) return { label, restored: [], deleted: [] }",
       'SANDBOX_CHECKPOINT_NOT_FOUND'],
   ]],
+  // A run's badge waits for the Desktop without claiming a check, and is asked for again when the Desktop's trustEpoch moves
+  ['tests/notebook-a11y.test.mjs', "a run's badge says it waits for the Desktop, never that a check is under way, and is asked for again when the Desktop's epoch moves",
+    'scripts/desktop-apps/notebook-status.mjs', [
+      ["Object.freeze({ state: 'waiting', label: 'Waiting for the Desktop…' })", "Object.freeze({ state: 'checking', label: 'Checking…' })", 'the placeholder says what is happening'],
+      ["checking: '…', waiting: '…',", "checking: '…',", 'the wait is a quiet mark that keeps its words'],
+      ['Number.isSafeInteger(next) && next > epoch ?', 'Number.isSafeInteger(next) && next >= epoch ?', 'the same epoch is no news'],
+      ['Number.isSafeInteger(next) && next > epoch ?', 'Number.isSafeInteger(next) && next !== epoch ?', 'an epoch never goes back'],
+      ['Number.isSafeInteger(next) && next > epoch ?', 'next > epoch ?', 'a status that carries no epoch moves nothing'],
+    ]],
+  ['tests/notebook-a11y.test.mjs', "a run's badge says it waits for the Desktop, never that a check is under way, and is asked for again when the Desktop's epoch moves",
+    'scripts/desktop-apps/notebook-view.mjs', [
+      ["paintTrust(badge, TRUST_WAITING)\n    askTrust(cell, key)", "paintTrust(badge, { state: 'checking', label: 'Checking…' })\n    askTrust(cell, key)", 'the view claims no check of its own'],
+      ['if (epoch.moved && connection) for', 'if (false) for', 'a moved epoch asks again for the badges held'],
+      ['answer => { if (latest()) recordTrust(cell, answer) },', 'answer => { recordTrust(cell, answer) },', "an older ask's answer is dropped"],
+    ]],
   // The ledger that replaces a hand-kept mutation count (scripts/mutation-ledger.mjs)
   ['tests/mutation-ledger.test.mjs', 'a list that lost a mutation or a site fails its inventory; one that gained entries passes and says so', 'scripts/mutation-ledger.mjs', [
     ['.filter(([key, count]) => (have[key] ?? 0) < count)', '.filter(([key, count]) => (have[key] ?? 0) === 0 && count > 0)', 'a mutation dropped from a site is refused'],
@@ -1059,7 +1074,7 @@ export const inputs = ['scripts/desktop-apps/excalidraw-gesture.mjs', 'scripts/d
     'packages/wasm-apps/artifacts', 'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck, 'scripts/check-npm-release.mjs',
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs', 'tests/wizer-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/notebook-theme.mjs', 'scripts/desktop-apps/notebook.mjs', 'scripts/desktop-apps/notebook-view.mjs', 'scripts/desktop-apps/notebook/package.json', 'scripts/desktop-apps/chess.mjs', 'tests/contrast.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs',
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/notebook-theme.mjs', 'scripts/desktop-apps/notebook.mjs', 'scripts/desktop-apps/notebook-view.mjs', 'scripts/desktop-apps/notebook/package.json', 'scripts/desktop-apps/chess.mjs', 'tests/contrast.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/layout.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs',
   // What tests import for their temporary directories, and the ledger the mutation runner is itself tested through
   'tests/temp-dir.mjs', 'scripts/owned-temp-dir.mjs', 'scripts/mutation-ledger.mjs']
 // The committed counts the list above must still satisfy (scripts/mutation-ledger.mjs):
