@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { gzipSync } from 'node:zlib'
 import { ownedTempDir } from '../owned-temp-dir.mjs'
+import { defaultTendriller, templateDirs } from './layout.mjs'
 
 const run = promisify(execFile)
 const version = '0.13.0'
@@ -133,7 +134,7 @@ export async function embed(directory, destination) {
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const out = resolve(process.argv[2] ?? join(import.meta.dirname, '../../artifacts/desktop'))
-  const destination = resolve(process.argv[3] ?? join(import.meta.dirname, '../../../tendriller/docs/tutorial/templates/desktop'))
+  const destination = resolve(process.argv[3] ?? templateDirs(defaultTendriller).external)
   const directory = await build(out)
   await embed(directory, destination)
 }

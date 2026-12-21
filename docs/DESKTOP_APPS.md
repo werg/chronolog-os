@@ -332,21 +332,21 @@ An administrator installs a package under **Workspace apps** in the Apps drawer.
 
 ## Refresh packaged assets
 
-The desktop ships its app bundles. Maintainers can regenerate them from the Chronolog OS checkout beside Tendriller with Node 24, npm, curl, tar, unzip, Emscripten 4.0.20, CMake, Ninja and Perl.
+The desktop ships its app bundles. Maintainers regenerate them from the Chronolog OS checkout beside Tendriller with Node 24, npm, curl, tar, unzip, CMake, Ninja, Perl and, for the puzzles and the Doom engine, Emscripten 4.0.20 (`emcc` on `PATH`, or `~/emsdk/emsdk_env.sh`, which the command sources).
 
 ```sh
-node scripts/desktop-apps.mjs build
-node scripts/desktop-apps.mjs embed
-node scripts/desktop-apps/puzzle-pack.mjs
-node scripts/desktop-apps/embed-nethack.mjs artifacts/desktop/nethack ../tendriller/docs/tutorial/templates/desktop
-node scripts/desktop-apps/doom-data.mjs
-node scripts/desktop-apps/doom-engine-build.mjs artifacts/desktop/doom-engine ../tendriller/docs/tutorial/templates/desktop
-node scripts/desktop-apps/doom-engine-verify.mjs
-node scripts/desktop-apps/excalidraw.mjs ../tendriller
-node scripts/desktop-apps/chess.mjs build ../tendriller
+npm run desktop-apps:build -- [ids…] [--tendriller ../tendriller]
 ```
 
-Check the published part counts in `gui-catalog.mjs` after rebuilding. A changed build digest requires the matching application version for old saves. Review the upstream source, licenses and redistribution requirements before publication. Keep the staging tree in `artifacts/desktop` out of commits.
+With no ids it rebuilds every app: `life`, `notebook`, `excalidraw`, `chess`, `fifteen`, `puzzles`, `nethack`, `freedoom`, `doom` (`--list` shows where each goes). It runs the builders in `scripts/desktop-apps`, writes each bundle to the directory it belongs in, records what it was built from, and rewrites Tendriller's `docs/tutorial/templates/desktop/desktop-assets.mjs` from the files.
+
+- **Two directories.** Bundles shipped in the kit (`fifteen`, `notebook`, `life`, and the generated modules) go to `docs/tutorial/templates/desktop`; the large ones (`chess`, `excalidraw`, `nethack`, the puzzles, Freedoom, Doom) go to `docs/tutorial/templates/desktop-assets` and are pinned by sha256 in the manifest. A build fails when a bundle was not rewritten where it belongs or was written to the other directory.
+- **Provenance.** Each bundle JSON carries `source: { sha256, files, packages }` beside its `digest`: a hash of the app's modules (every relative import, with comments and layout ignored), the bridge, the Tendriller helpers and design CSS it inlines, and the locked package versions. `scripts/desktop-apps/registry.mjs` lists the inputs of each app; an import it does not classify stops the hash.
+- **Compile stages.** The puzzles, NetHack and Freedoom data are compiled or downloaded into `artifacts/desktop` once and reused while their own sources are unchanged, so a bridge or design change repacks in minutes. Pass `--force` to recompile. After the first run on an existing `artifacts/desktop`, `--adopt-artifacts` declares the old builds current (refused for any whose sources are newer than the artifact).
+- **`--check`** builds nothing and names the bundles that are stale. Tendriller's `scripts/test/desktop-bundle-sources.test.mjs` runs the same check against the sibling checkout, and `desktop-assets.test.mjs` compares the manifest with the files.
+- **`--manifest`** only rewrites the manifest.
+
+Do not run a builder directly (`node scripts/desktop-apps/chess.mjs`): its bundle then carries no record and the test names it. Review the upstream source, licenses and redistribution requirements before publication. Keep the staging tree in `artifacts/desktop` out of commits.
 
 | App | What runs |
 | --- | --- |

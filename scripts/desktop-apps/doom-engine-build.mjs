@@ -13,7 +13,7 @@ const execFile = promisify(execFileCallback)
 const revision = 'e257a09527062bfb986b6e5e0780839b6cbd5b71'
 const url = `https://codeload.github.com/ozkl/doomgeneric/tar.gz/${revision}`
 const expected = '26f8f60daa6c6e4d3c01e5eac9fb700d592dede803d13ac848154ff356b2a2e7'
-const sdk = '4.0.20 (6913738ec5371a88c4af5a80db0ab42bad3de681)'
+export const sdk = '4.0.20 (6913738ec5371a88c4af5a80db0ab42bad3de681)'
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 
 function once(text, fragment, replacement) {

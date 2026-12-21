@@ -11,7 +11,7 @@ const execFile = promisify(execFileCallback)
 const version = '20261129.8291b01'
 const archiveUrl = `https://www.chiark.greenend.org.uk/~sgtatham/puzzles/puzzles-${version}.tar.gz`
 const archiveDigest = '6692bd2f089c92a7fa912c5c6de32a595d20eafe422cc130f027c0349192b7e1'
-const emscripten = '4.0.20 (6913738ec5371a88c4af5a80db0ab42bad3de681)'
+export const emscripten = '4.0.20 (6913738ec5371a88c4af5a80db0ab42bad3de681)'
 const collection = 'Simon Tatham’s Portable Puzzle Collection'
 
 function escapeHtml(text) {
