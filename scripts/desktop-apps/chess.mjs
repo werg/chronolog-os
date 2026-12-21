@@ -6,7 +6,7 @@
 // the Wasm data segments on request (chess-game.mjs embeddedNetwork).
 //
 //   node scripts/desktop-apps/chess.mjs fetch                 verify the pinned upstream files
-//   node scripts/desktop-apps/chess.mjs build [tendriller]    write docs/tutorial/templates/desktop/chess.json
+//   node scripts/desktop-apps/chess.mjs build [tendriller]    write docs/tutorial/templates/desktop-assets/chess.json
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -239,7 +239,8 @@ pre{white-space:pre-wrap;font-size:11.5px}
 
 export async function writeChess(tendriller, files) {
   const { page, packages } = await buildChess(tendriller, files)
-  const destination = join(tendriller, 'docs/tutorial/templates/desktop')
+  // The page's external assets directory: build.mjs pins what is there by sha256 (desktop-assets.mjs)
+  const destination = join(tendriller, 'docs/tutorial/templates/desktop-assets')
   const digest = sha256(page)
   const data = gzipSync(page, { level: 9 }).toString('base64')
   const maximumAsset = 8 * 1024 * 1024, pieceLength = 3 * 1024 * 1024
