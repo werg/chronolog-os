@@ -101,7 +101,7 @@ test('exec refuses a program with no job build, a fact that does not apply the s
   await assert.rejects(g.exec(['nano'], 'bad/pid'), /OS_EXEC_REFUSED:os:invalid_pid/u)
   await assert.rejects(g.exec(['nano'], 'n', { permissions: { compute: 'admins' } }), /OS_EXEC_REFUSED:os:invalid_permissions/u)
   await assert.rejects(g.exec(['nano'], 'w', { writes: ['accounts'] }), /OS_EXEC_REFUSED:os:invalid_writes/u, 'a job writes only the topics a run may')
-  const alone = await (await g.app.submit({ domain: 'os', updates: [{ topic: 'os/dev', command: 'exec',
+  const alone = await (await g.app.submit({ updates: [{ topic: 'os/dev', command: 'exec',
     input: { command: { argv: ['nano'] }, pid: 'alone', tty: TTY } }] })).materialized()
   assert.equal(alone.rejectionCode, 'os:exec_unapplied', 'an exec whose spawn is not applied in its fact is refused')
   await g.app.sync()
@@ -120,7 +120,7 @@ test('exec refuses a program with no job build, a fact that does not apply the s
   assert.equal(again.stateRoot, once.stateRoot)
   assert.equal((await g.app.query('os/dev', null)).results.filter(r => r.operationId === 'exec.retry').length, records, 'a retried exec runs once')
   // The spawn of an exec is applied only from an OS topic's staged writes.
-  const direct = await (await g.app.submit({ domain: 'os', updates: [{ topic: 'procs', command: 'applyFrom',
+  const direct = await (await g.app.submit({ updates: [{ topic: 'procs', command: 'applyFrom',
     input: { command: 'applyFrom', arguments: { topic: 'vfs' } } }] })).materialized()
   assert.equal(direct.outcome, 'rejected')
 })
@@ -129,7 +129,7 @@ test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C di
   // The job's descriptor mounts the image's hello; tree is installed afterwards, and exec mounts it.
   const g = await openJobOs(t, { sqlite3: program('sqlite', 'sqlite3') }, async cas => ({ hello: (await preinstalledPackages(cas)).hello }))
   const tree = (await preinstalledPackages(g.app.cas)).tree
-  const installed = await (await g.app.submit({ domain: 'os', attest: true, updates: [{ topic: 'os/dev', command: 'installPackage', input: { name: 'tree', ref: tree } }] })).materialized()
+  const installed = await (await g.app.submit({ attest: true, updates: [{ topic: 'os/dev', command: 'installPackage', input: { name: 'tree', ref: tree } }] })).materialized()
   assert.equal(installed.outcome, 'accepted', installed.rejectionCode)
   await g.app.sync()
   const started = await g.exec(['sqlite3'], 'sql', { permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } })
@@ -168,7 +168,7 @@ test('sqlite3 keeps its state between inputs, forks at its prompt, and Ctrl-C di
 
 // A program that exports libc `raise` gets its signals where it waits: the read is interrupted
 // (EINTR), and `raise` ran first. This one prints the signal number it caught, and what it read.
-const signalProgram = async ({ raise }) => {
+const signalProgram = async (/** @type {{ raise?: any }} */ { raise }) => {
   const { default: binaryen } = await import('binaryen')
   const module = binaryen.parseText(`(module
   (import "wasi_snapshot_preview1" "fd_read" (func $fd_read (param i32 i32 i32 i32) (result i32)))

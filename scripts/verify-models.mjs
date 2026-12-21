@@ -129,7 +129,7 @@ const files = (await readdir(dir)).filter(f => /\.(tla|cfg)$/.test(f)).sort()
 assert.deepEqual(files, Object.keys(models).flatMap(name => [name + '.tla', name + '.cfg']).sort(),
   'Each model requires a matching configuration and negative controls')
 
-function verifyBudget({ distinctStates, depth }) {
+function verifyBudget(/** @type {{ distinctStates?: any, depth?: any }} */ { distinctStates, depth }) {
   assert.ok(distinctStates <= 10_000 && depth <= 64, 'TLA+ exploration exceeded its budget')
 }
 async function explore(source, config) {

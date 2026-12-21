@@ -12,7 +12,7 @@ const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padSt
  * (`ZK_VERIFIER_MISMATCH`). `sha256` is the pinned digest (zk.mjs `ZK_VERIFIER_SHA256` in Node,
  * the release's in a page). A failed load is not kept, so the next need tries again.
  */
-export function zkVerifierLoader({ url, sha256, fetch: get = globalThis.fetch } = {}) {
+export function zkVerifierLoader(/** @type {{ url?: any, sha256?: any, fetch?: any }} */ { url, sha256, fetch: get = globalThis.fetch } = {}) {
   if (typeof url !== 'string' && !(url instanceof URL)) throw new Error('ZK_VERIFIER_URL_REQUIRED')
   if (!/^[a-f0-9]{64}$/u.test(sha256 ?? '')) throw new Error('ZK_VERIFIER_SHA256_REQUIRED')
   let pending = null

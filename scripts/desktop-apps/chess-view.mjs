@@ -48,7 +48,7 @@ class Engine {
     const source = chess.engineWorkerSource(assets.glue)
     const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
     try { this.#worker = new Worker(url) } finally { URL.revokeObjectURL(url) }
-    this.#worker.onmessage = ({ data }) => { if (typeof data === 'string') this.#lines?.(data) }
+    this.#worker.onmessage = (/** @type {{ data?: any }} */ { data }) => { if (typeof data === 'string') this.#lines?.(data) }
     this.#worker.onerror = () => this.stop()
     const ready = this.#listen(/^uciok/, 20000)
     this.#worker.postMessage(this.#wasm.slice())

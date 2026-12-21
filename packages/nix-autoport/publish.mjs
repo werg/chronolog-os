@@ -49,10 +49,18 @@ export function matchRelease(release, manifest, rebuilt) {
 }
 
 /**
+ * @typedef {object} RebuildAndAttestOptions
+ * @property {any} [name]
+ * @property {any} [version]
+ * @property {string} [topic]
+ * @property {string} [domain]
+ * @property {any} [cwd]
+ */
+/**
  * Rebuild the recipe behind registry release `name` on this machine and, if the result matches,
  * attest it in the registry log as `identity` (a builder's signing identity).
  */
-export async function rebuildAndAttest(registryApp, identity, { name, version = null, topic = 'packages', domain = 'registry', cwd } = {}) {
+export async function rebuildAndAttest(registryApp, identity, /** @type {RebuildAndAttestOptions} */ { name, version = null, topic = 'packages', domain = 'registry', cwd } = {}) {
   const { attestBuild } = await import('../wasm-os/src/registry.mjs')
   const { build, packageOutput, validateOutput } = await import('./convert.mjs')
   const { ContentAddressedStore, MemoryBytesStore } = await import('@chronolog/peer-session/kernel')

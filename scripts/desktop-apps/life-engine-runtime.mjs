@@ -35,7 +35,7 @@ export function readBoard(bytes) {
   return { width, height, seed }
 }
 
-export async function createEngine({ board, seats = 1 } = {}) {
+export async function createEngine(/** @type {{ board?: any, seats?: number }} */ { board, seats = 1 } = {}) {
   const { width, height, seed } = readBoard(board)
   integer(seats, 16, 'seats')
   compiled ??= WebAssembly.compile(decode(lifeWasm))
@@ -52,7 +52,7 @@ export async function createEngine({ board, seats = 1 } = {}) {
   const op = (input, field, maximum) => integer(input[field] ?? 0, maximum, field)
   return {
     width, height,
-    tick({ inputs, render = true } = {}) {
+    tick(/** @type {{ inputs?: any, render?: boolean }} */ { inputs, render = true } = {}) {
       if (!Array.isArray(inputs) || inputs.length !== seats) throw new TypeError(`Each tick needs ${seats} inputs`)
       for (const input of inputs) {
         exports.apply(op(input, 'op', 11), op(input, 'x', width - 1), op(input, 'y', height - 1),

@@ -116,7 +116,15 @@ function querySudo(state, req) {
     .slice(0, limit).map(request => sudoView(request, req.nowMs))
 }
 
-function signedTopic(kind, version, initialFields, { commands, staged, queries, query, apply }) {
+/**
+ * @typedef {object} SignedTopicOptions
+ * @property {any} [commands]
+ * @property {any} [staged]
+ * @property {any} [queries]
+ * @property {any} [query]
+ * @property {any} [apply]
+ */
+function signedTopic(kind, version, initialFields, /** @type {SignedTopicOptions} */ { commands, staged, queries, query, apply }) {
   const initial = { format: `chronolog-${kind}/${version}`, ...initialFields }
   const stagedCommands = new Set(staged)
   return componentProgram({

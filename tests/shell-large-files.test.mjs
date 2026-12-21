@@ -59,7 +59,7 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
 
   // A file put in the drive by reference reads as its bytes, not as an empty file.
   const { hash } = await putBlobDag(app.cas, five, 'public')
-  const put = await (await app.submit({ domain: 'os', updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path: '/byref.txt', casRef: casRef(hash) } } }] })).materialized()
+  const put = await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: { path: '/byref.txt', casRef: casRef(hash) } } }] })).materialized()
   assert.equal(put.outcome, 'accepted', put.rejectionCode)
   assert.equal(await sh('wc -c < /mnt/byref.txt && sha256sum /mnt/byref.txt'), `${five.length}\n${sha256(five)}  /mnt/byref.txt\n`)
   assert.deepEqual(await hostRange(app, { path: '/byref.txt', offset: five.length - 300, length: 300, encoding: 'utf8' }),
@@ -67,7 +67,7 @@ test('shell commands write and read 300 KB and 5 MB files, the same on every rep
     'a file stored by reference reads on the host')
   // An entry that records another size than its blob is refused, not read short or long.
   const liar = { command: 'writeFile', arguments: { path: '/liar.txt', ref: casRef(hash), size: 5 } }
-  assert.equal((await (await app.submit({ domain: 'os', updates: [{ topic: 'vfs', command: 'writeFile', input: liar }] })).materialized()).outcome, 'accepted')
+  assert.equal((await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: liar }] })).materialized()).outcome, 'accepted')
   await assert.rejects(hostRange(app, { path: '/liar.txt' }), /OS_DRIVE_BLOB_SIZE_MISMATCH/u, 'a size that differs from the blob is refused')
 
   // Printing 300 KB works: the run records its stdout as a blob, read back for the caller, both
@@ -116,7 +116,7 @@ test('readDriveFile reads a paged or by-reference file whole and refuses one tha
   assert.ok((await app.session.bindTopic({ domain: 'os', topic: 'vfs', module: imports['chronolog/vfs'], imports })).ok)
   await app.sync()
   const write = async args => {
-    const done = await (await app.submit({ domain: 'os', updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: args } }] })).materialized()
+    const done = await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input: { command: 'writeFile', arguments: args } }] })).materialized()
     assert.equal(done.outcome, 'accepted', done.rejectionCode)
   }
   const paged = Buffer.from(big.subarray(0, 150_000))

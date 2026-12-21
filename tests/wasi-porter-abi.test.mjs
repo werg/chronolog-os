@@ -12,7 +12,7 @@ import { validateWasiAbi, wasiPackageFiles } from '../scripts/validate-wasi-abi.
 import { assertCleanWasm } from '../scripts/check-wasm-os-package.mjs'
 import { tempDir } from './temp-dir.mjs'
 
-function guest({ host, name, start = '_start', memory = 'memory' } = {}) {
+function guest(/** @type {{ host?: any, name?: any, start?: string, memory?: string }} */ { host, name, start = '_start', memory = 'memory' } = {}) {
   const mod = binaryen.parseText(`(module
     ${host ? `(import "${host}" "${name}" (func $import (param i32)))` : ''}
     (memory (export "${memory}") 1) (func (export "${start}")))`)

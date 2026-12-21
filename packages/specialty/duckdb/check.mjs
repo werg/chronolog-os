@@ -33,7 +33,7 @@ export async function checkQueries(dir, run) {
   await check([], '', 2, 'SELECT 1\0')
 }
 
-export async function checkWasi(bytes, { jetRegistry } = {}) {
+export async function checkWasi(bytes, /** @type {{ jetRegistry?: any }} */ { jetRegistry } = {}) {
   const { ContentAddressedStore, MemoryBytesStore, WASI_PROC_V3_DESCRIPTOR_FORMAT, casRef, putBlobDag,
     executeWasiProcV3, instrumentWasmModule, lowerWasmExceptions } = await import('@chronolog/peer-session/kernel')
   const { putWasiToolPackage } = await import('../../wasm-os/src/registry.mjs')

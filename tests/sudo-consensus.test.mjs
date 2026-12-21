@@ -35,7 +35,7 @@ const accounts = { ann: { user: 'ann', uid: 1001 }, bob: { user: 'bob', uid: 100
 const argv = ['chronolog', 'pkg', 'install', 'hello', `cas:sha256-${'1'.repeat(64)}`]
 
 // A unit harness: `os` is the OS topic state the sudo reducer reads in the same fact.
-function harness({ minQuorum, voters } = {}) {
+function harness(/** @type {{ minQuorum?: any, voters?: any }} */ { minQuorum, voters } = {}) {
   let state = null
   let os = { accounts }
   const config = { accountsTopic: 'os/dev', ...(minQuorum ? { minQuorum } : {}), ...(voters ? { voters } : {}) }
@@ -53,7 +53,7 @@ function harness({ minQuorum, voters } = {}) {
   }
   // The fact a requester's tab submits: [os/dev run, vfs applyFrom, sudo execute]. `row` is the
   // OS topic's result for that run, as the OS topic records it after a granted root run.
-  const execute = (account, id, { row = {}, at = T0 + 1000, opId = `exec-${account}`, updates, index } = {}) => {
+  const execute = (account, id, /** @type {{ row?: Record<string, any>, at?: any, opId?: string, updates?: any, index?: any }} */ { row = {}, at = T0 + 1000, opId = `exec-${account}`, updates, index } = {}) => {
     const runRow = { operationId: opId, principal: account, user: 'root', command: { argv, cwd: '/mnt' }, sudo: id, ...row }
     os = { accounts, driveOutput: { opId }, results: [runRow] }
     updates ??= [{ topic: 'os/dev', input: { command: runRow.command } }, { topic: 'vfs', input: { command: 'applyFrom' } },
@@ -278,7 +278,7 @@ test('a fresh OS and its pending account services share one binding batch and pr
 })
 
 async function settle(app, updates, operationId = `op.${globalThis.crypto.randomUUID()}`) {
-  const done = await (await app.submit({ domain: 'os', operationId, updates, attest: true })).materialized()
+  const done = await (await app.submit({ operationId, updates, attest: true })).materialized()
   await app.sync()
   return done.outcome === 'accepted' ? 'accepted' : done.rejectionCode
 }

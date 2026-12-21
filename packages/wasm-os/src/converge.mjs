@@ -69,7 +69,7 @@ async function migrationId(sql) {
 
 // Read only environment metadata, never retained command output. An old topic cannot
 // implement these semantics, so fail explicitly instead of silently doing N installs.
-export async function diffEnv(app, { lock, osName = 'dev', prune = false, operationId = 'env.' + crypto.randomUUID() } = {}) {
+export async function diffEnv(app, /** @type {{ lock?: any, osName?: string, prune?: boolean, operationId?: any }} */ { lock, osName = 'dev', prune = false, operationId = 'env.' + crypto.randomUUID() } = {}) {
   validateLock(lock)
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(osName)) throw new Error('OS_NAME_INVALID')
   const topic = 'os/' + osName

@@ -69,7 +69,7 @@ async function withCasBatch(cas, fn) {
  * exception profile are included only for an OS created with it. The first package in the index to
  * claim a command name keeps it.
  */
-export async function imagePackages(cas, { index, readFile, exceptions } = {}) {
+export async function imagePackages(cas, /** @type {{ index?: any, readFile?: any, exceptions?: any }} */ { index, readFile, exceptions } = {}) {
   if (index?.format !== PREINSTALLED_FORMAT || !Array.isArray(index.packages)) throw new Error('PREINSTALLED_INDEX_INVALID')
   const eh = exceptions === 'wasm-eh-v1'
   return withCasBatch(cas, async store => {
@@ -124,7 +124,7 @@ export const PYTHON_COMMANDS = Object.freeze(['python3', 'python', 'py'])
  * exception handling of a dynamic main program, and of its side modules, itself. A statically linked
  * one that needs the `wasm-eh-v1` profile is left out of an OS without it.
  */
-export async function pythonImagePackages(cas, { index, readFile, exceptions, inflateRaw = null } = {}) {
+export async function pythonImagePackages(cas, /** @type {{ index?: any, readFile?: any, exceptions?: any, inflateRaw?: any }} */ { index, readFile, exceptions, inflateRaw = null } = {}) {
   if (index?.format !== PYTHON_IMAGE_FORMAT || typeof index.python?.files !== 'object' || !Array.isArray(index.libraries)) {
     throw new Error('PYTHON_IMAGE_INDEX_INVALID')
   }
@@ -134,7 +134,7 @@ export async function pythonImagePackages(cas, { index, readFile, exceptions, in
     return bytes
   }
   return withCasBatch(cas, async store => {
-    const libTree = async ({ dir, files }) => {
+    const libTree = async (/** @type {{ dir?: any, files?: any }} */ { dir, files }) => {
       const paths = Object.keys(files).filter(path => path.startsWith('lib/')).sort()
       const loaded = await mapBounded(paths, PAGE_CONCURRENCY, async path => [path.slice(4), await read(dir, path)])
       return (await putTreeDag(store, Object.fromEntries(loaded), 'public')).ref
@@ -174,7 +174,7 @@ export async function pythonImagePackages(cas, { index, readFile, exceptions, in
  * at /pkg/<name>/lib and pythonEnv(). Core publishes the same files under its own `name` and
  * `version` (packages/core/python.mjs), so there is one Python whichever way it is installed.
  */
-export async function pythonInterpreterPackage(cas, { index, readFile, name = 'python3', version = index?.python?.version } = {}) {
+export async function pythonInterpreterPackage(cas, /** @type {{ index?: any, readFile?: any, name?: string, version?: any }} */ { index, readFile, name = 'python3', version = index?.python?.version } = {}) {
   const python = index?.python
   if (index?.format !== PYTHON_IMAGE_FORMAT || typeof python?.files !== 'object') throw new Error('PYTHON_IMAGE_INDEX_INVALID')
   const read = async path => {
@@ -214,7 +214,7 @@ export async function pythonInterpreterPackage(cas, { index, readFile, name = 'p
  * store holds already is not read again; one whose file is not the build the index names is
  * refused (PYTHON_IMAGE_BUILD_MISMATCH).
  */
-async function pythonImageBuilds(cas, { index, readFile, maxMemoryBytes }) {
+async function pythonImageBuilds(cas, /** @type {{ index?: any, readFile?: any, maxMemoryBytes?: any }} */ { index, readFile, maxMemoryBytes }) {
   const builds = index.builds
   if (builds === undefined) return null
   if (typeof builds?.programs !== 'object' || typeof builds.dir !== 'string') throw new Error('PYTHON_IMAGE_INDEX_INVALID')
@@ -308,7 +308,7 @@ function zipMembers(bytes) {
 }
 
 /** A member's bytes, or null when they do not fit its sizes. */
-async function zipMemberBytes(bytes, { method, compressed, size, offset }, inflateRaw = null) {
+async function zipMemberBytes(bytes, /** @type {{ method?: any, compressed?: any, size?: any, offset?: any }} */ { method, compressed, size, offset }, inflateRaw = null) {
   if (offset + 30 > bytes.length) return null
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (view.getUint32(offset, true) !== 0x04034b50) return null

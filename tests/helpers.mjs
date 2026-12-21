@@ -51,7 +51,7 @@ export async function promptly(promise, witness, ms = 60_000) {
   }
 }
 
-export async function createOsTestSession({ host: existingHost, identity: existingIdentity, genesis: existingGenesis } = {}) {
+export async function createOsTestSession(/** @type {{ host?: any, identity?: any, genesis?: any }} */ { host: existingHost, identity: existingIdentity, genesis: existingGenesis } = {}) {
   const host = existingHost ?? new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
   const identity = existingIdentity ?? createLogIdentity({ accountId: 'alice' })
   const genesis = existingGenesis ?? await createLog(host, { finality: quickSettlement(host),

@@ -182,7 +182,7 @@ function recordTrust(run, trust) {
 }
 
 // A quiet badge (trustMark) shows a mark; its tooltip and accessible name keep the same words.
-function paintTrust(badge, { state, label, tone = null, detail = null }) {
+function paintTrust(badge, /** @type {{ state?: any, label?: any, tone?: any, detail?: any }} */ { state, label, tone = null, detail = null }) {
   badge.dataset.state = state
   if (tone) badge.dataset.tone = tone
   badge.title = detail ? label + ' · ' + detail : label

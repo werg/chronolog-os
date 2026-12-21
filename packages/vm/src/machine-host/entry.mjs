@@ -60,7 +60,7 @@ const casPort = {
 }
 
 /** One machine command (see the module comment). */
-export function runMachine({ inputs, context, emulator }, ctx) {
+export function runMachine(/** @type {{ inputs?: any, context?: any, emulator?: any }} */ { inputs, context, emulator }, ctx) {
   if (inputs.boot) return bootImage({ inputs, context, emulator }, ctx)
   const from = inputs.machine
   const m = open({ emulator, snapshot: from.snapshot, ramRoot: from.ramRoot, ramSize: from.ramSize, profile: from.profile ?? 1 })
@@ -88,7 +88,7 @@ export function runMachine({ inputs, context, emulator }, ctx) {
 }
 
 /** A fresh machine booted from `inputs.boot` (see the module comment). */
-function bootImage({ inputs, context, emulator }, ctx) {
+function bootImage(/** @type {{ inputs?: any, context?: any, emulator?: any }} */ { inputs, context, emulator }, ctx) {
   const { bundle, ramSize = 256 * 1024 * 1024, profile = 1 } = inputs.boot
   const m = open({ emulator, boot: bundle, ramSize, profile })
   try {

@@ -9,7 +9,7 @@ const signingBytes = body => Buffer.from(prefix + encode(body))
 const format = 'chronolog-core-lock/v1'
 
 /** Sign the exact graph resolved from this replica's registry view after a sync. */
-export async function signCoreLock(app, { preset, versions, topic = 'packages' }) {
+export async function signCoreLock(app, /** @type {{ preset?: any, versions?: any, topic?: string }} */ { preset, versions, topic = 'packages' }) {
   if (!['web', 'python', 'data', 'systems'].includes(preset)) throw new Error('CORE_PRESET_INVALID')
   const publisher = app.publicKeyHex
   const logId = app.logId
@@ -64,7 +64,7 @@ async function resolve(app, manifest, topic, cas, mirror) {
   }
 }
 
-export function verifyCoreLock(signed, { publisher, logId, preset, topic = 'packages' }) {
+export function verifyCoreLock(signed, /** @type {{ publisher?: any, logId?: any, preset?: any, topic?: string }} */ { publisher, logId, preset, topic = 'packages' }) {
   const { signature, ...body } = signed ?? {}
   if (body.format !== format || !logId || body.logId !== logId || body.topic !== topic ||
       body.preset !== preset || body.publisher !== publisher || !/^[0-9a-f]{3904}$/u.test(publisher) ||
@@ -75,8 +75,18 @@ export function verifyCoreLock(signed, { publisher, logId, preset, topic = 'pack
   return body
 }
 
+/**
+ * @typedef {object} ResolveCoreLockOptions
+ * @property {any} [app]
+ * @property {any} [cas]
+ * @property {any} [mirror]
+ * @property {any} [publisher]
+ * @property {any} [logId]
+ * @property {any} [preset]
+ * @property {string} [topic]
+ */
 /** Recheck revocation and release refs at use time, even on local CAS hits. */
-export async function resolveCoreLock(signed, { app, cas, mirror, publisher, logId, preset, topic = 'packages' }) {
+export async function resolveCoreLock(signed, /** @type {ResolveCoreLockOptions} */ { app, cas, mirror, publisher, logId, preset, topic = 'packages' }) {
   const { manifest, lock } = verifyCoreLock(structuredClone(signed), { publisher, logId, preset, topic })
   if (app.logId !== logId) throw new Error('CORE_LOG_MISMATCH')
   const actual = { ...await resolve(app, manifest, topic, cas, mirror), corePreset: preset }

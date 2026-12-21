@@ -25,7 +25,7 @@ export function checkPageEvidence(recorded, current) {
 
 // The source-build gates run on POSIX. Keep the child, its provenance checker
 // and any running git invocations in one process group owned by this deadline.
-export async function runGate(args, timeout = 1_200_000, { preparedMessage } = {}) {
+export async function runGate(args, timeout = 1_200_000, /** @type {{ preparedMessage?: any }} */ { preparedMessage } = {}) {
   const grouped = process.platform !== 'win32'
   const stdio = preparedMessage ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit'
   const child = spawn(process.execPath, args, { detached: grouped, stdio })

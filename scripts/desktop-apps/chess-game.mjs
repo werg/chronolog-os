@@ -145,7 +145,7 @@ export function playMove(state, uci, engine) {
 }
 
 // The search's analysis of the position it moved from: a depth, a score and a legal line.
-function checkAnalysis(state, { depth, score, pv }) {
+function checkAnalysis(state, /** @type {{ depth?: any, score?: any, pv?: any }} */ { depth, score, pv }) {
   if (!Number.isSafeInteger(depth) || depth < 1 || depth > 245 || typeof score !== 'string' || !scorePattern.test(score) ||
       !Array.isArray(pv) || !pv.length || pv.length > PV_MAX || !pv.every(uci => typeof uci === 'string' && uciPattern.test(uci)))
     throw Error('Invalid engine analysis.')
@@ -423,7 +423,7 @@ export function scopeOf(before, actions) {
 
 // Applies a Desktop command. Engine steps re-run the pinned engine through
 // `search` and must find the recorded move; the caller observes the result.
-export async function performCommand(state, command, { search, build = engineBuild } = {}) {
+export async function performCommand(state, command, /** @type {{ search?: any, build?: any }} */ { search, build = engineBuild } = {}) {
   if (!Array.isArray(command) || command[0] !== 'chess' || command.length < 3) throw Error('Unknown chess command.')
   const [, position, ...steps] = command
   const actions = steps.map(parseStep)
@@ -434,7 +434,7 @@ export async function performCommand(state, command, { search, build = engineBui
   return next
 }
 
-export async function applyAction(state, action, { search, build = engineBuild } = {}) {
+export async function applyAction(state, action, /** @type {{ search?: any, build?: any }} */ { search, build = engineBuild } = {}) {
   switch (action.type) {
     case 'move': {
       // A move names the side it was made for; the Desktop checked that side's seat
@@ -469,7 +469,7 @@ export async function applyAction(state, action, { search, build = engineBuild }
 }
 
 // The UCI conversation for one deterministic search.
-export function engineCommands({ start, moves, nodes, hash }) {
+export function engineCommands(/** @type {{ start?: any, moves?: any, nodes?: any, hash?: any }} */ { start, moves, nodes, hash }) {
   if (!Number.isSafeInteger(nodes) || nodes < 1 || !Number.isSafeInteger(hash) || hash < 1)
     throw Error('Invalid engine settings.')
   const position = (start === STANDARD_START ? 'position startpos' : 'position fen ' + start) +

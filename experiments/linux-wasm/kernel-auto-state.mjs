@@ -207,7 +207,7 @@ function validateFrame(frame, taskId, user, active, execution, programs, kernelB
 // Reconstruct the references from host operations instead of accepting the
 // final aliases as self-authenticating. Clone modes 1 and 2 share and copy
 // respectively; neither can reuse another instance's executable generation.
-function verifyHistory(snapshot, { execution, boot, maxTasks, programs }, kernelBytes) {
+function verifyHistory(snapshot, /** @type {{ execution?: any, boot?: any, maxTasks?: any, programs?: any }} */ { execution, boot, maxTasks, programs }, kernelBytes) {
   const { host, tasks } = snapshot
   const replacementExec = execution?.replacementExec === true
   let nextEntry = null

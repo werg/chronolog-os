@@ -35,7 +35,7 @@ function requireSqlTopic(topic) {
 }
 
 /** Run one read-only statement at the current state: `{ columns, rows }` with rows as arrays. */
-export async function sqlQuery(app, { topic = DEFAULT_SQL_TOPIC, sql, params = [] }) {
+export async function sqlQuery(app, /** @type {{ topic?: any, sql?: any, params?: any[] }} */ { topic = DEFAULT_SQL_TOPIC, sql, params = [] }) {
   requireSqlTopic(topic)
   if (typeof sql !== 'string' || sql.trim() === '') throw new SqlError('sql:invalid', 'sql must be a non-empty string')
   try {
@@ -46,7 +46,7 @@ export async function sqlQuery(app, { topic = DEFAULT_SQL_TOPIC, sql, params = [
   }
 }
 
-function normalizeStatements({ statements, sql, params }) {
+function normalizeStatements(/** @type {{ statements?: any, sql?: any, params?: any }} */ { statements, sql, params }) {
   const list = statements ?? (sql === undefined ? [] : [{ sql, params }])
   if (!Array.isArray(list) || list.length === 0) throw new SqlError('sql:invalid', 'nothing to execute: give sql or statements')
   return list.map(s => {
@@ -57,11 +57,22 @@ function normalizeStatements({ statements, sql, params }) {
 }
 
 /**
+ * @typedef {object} SqlExecOptions
+ * @property {any} [topic]
+ * @property {any} [statements]
+ * @property {any} [sql]
+ * @property {any} [params]
+ * @property {any} [preconditions]
+ * @property {any} [postconditions]
+ * @property {any} [operationId]
+ * @property {boolean} [dryRun]
+ */
+/**
  * Execute statements as one atomic, signed transaction. Optional `preconditions` /
  * `postconditions` are `{ sql, params, code }` checks that must return a truthy first column.
  * `dryRun` only simulates. Resolves to `{ opId, dbRoot }` (`opId` is null for a dry run).
  */
-export async function sqlExec(app, { topic = DEFAULT_SQL_TOPIC, statements, sql, params, preconditions, postconditions, operationId, dryRun = false }) {
+export async function sqlExec(app, /** @type {SqlExecOptions} */ { topic = DEFAULT_SQL_TOPIC, statements, sql, params, preconditions, postconditions, operationId, dryRun = false }) {
   requireSqlTopic(topic)
   const args = { statements: normalizeStatements({ statements, sql, params }) }
   if (preconditions !== undefined) args.preconditions = preconditions

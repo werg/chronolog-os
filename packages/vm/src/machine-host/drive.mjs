@@ -38,7 +38,7 @@ export class Drive {
    * a string -> hex digest function (sha256). `author`, `timeMs`, `opId`: what the command's own
    * writes record as their author, time and operation while it runs.
    */
-  constructor({ vfs, state, digest, author, timeMs, opId }) {
+  constructor(/** @type {{ vfs?: any, state?: any, digest?: any, author?: any, timeMs?: any, opId?: any }} */ { vfs, state, digest, author, timeMs, opId }) {
     this.vfs = vfs
     this.state = state
     this.initialState = state ?? null

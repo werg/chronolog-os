@@ -23,7 +23,7 @@ const maxMemoryBytes = (64 + 160) * 1024 * 1024
 
 /** Install from a trusted local preparation; the descriptor commits to every
  * executable byte and to one quantum. The runner never selects a wildcard. */
-export async function installLinuxStep(cas, prepared, { logId, topic, quantumFuel, maxSteps }) {
+export async function installLinuxStep(cas, prepared, /** @type {{ logId?: any, topic?: any, quantumFuel?: any, maxSteps?: any }} */ { logId, topic, quantumFuel, maxSteps }) {
   // Detach all policy and boot data before the first await. Recompile the
   // registered instances from the pinned bytes, never a caller's module.
   const { createMeter, ...policy } = prepared.execution
@@ -51,7 +51,7 @@ export async function installLinuxStep(cas, prepared, { logId, topic, quantumFue
   for (const [name, data] of Object.entries(inputs)) {
     refs[name] = casRef((await putBlobDag(cas, data, 'public')).hash)
   }
-  const advance = ({ text, sha256 }, sequence) => {
+  const advance = (/** @type {{ text?: any, sha256?: any }} */ { text, sha256 }, sequence) => {
     const machine = createAutomaticUserMachine(configuration, text, sha256)
     const before = machine.summary()
     assert.equal(before.termination, null, 'Linux machine already halted')
@@ -67,7 +67,19 @@ export async function installLinuxStep(cas, prepared, { logId, topic, quantumFue
 // The source-built gate and the small CI fixture share the signed protocol.
 // Only locally installed code supplies advance. A writer chooses a prefix,
 // never the implementation, boot state, work budget or predecessor schedule.
-export async function bindLinuxPrefix(cas, { logId, topic, initial, epochNs, quantumFuel, maxSteps, limits, refs, advance }) {
+/**
+ * @typedef {object} BindLinuxPrefixOptions
+ * @property {any} [logId]
+ * @property {any} [topic]
+ * @property {any} [initial]
+ * @property {any} [epochNs]
+ * @property {any} [quantumFuel]
+ * @property {any} [maxSteps]
+ * @property {any} [limits]
+ * @property {any} [refs]
+ * @property {any} [advance]
+ */
+export async function bindLinuxPrefix(cas, /** @type {BindLinuxPrefixOptions} */ { logId, topic, initial, epochNs, quantumFuel, maxSteps, limits, refs, advance }) {
   assert.ok(Number.isSafeInteger(quantumFuel) && quantumFuel > 0 && quantumFuel <= limits.maxFuel)
   assert.ok(Number.isSafeInteger(maxSteps) && maxSteps >= 1 && maxSteps <= 64)
   const incarnation = sha(initial)

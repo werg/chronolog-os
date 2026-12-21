@@ -34,7 +34,7 @@ async function openSession(t, { topics = ['os/dev', 'vfs', 'db', 'source', 'proc
   return { app, host, genesis, creator, store }
 }
 
-async function openPeer(t, { host, genesis }, identity = createLogIdentity(), derive = { policy: { mode: 'execute' } }, store = new MemoryBytesStore()) {
+async function openPeer(t, /** @type {{ host?: any, genesis?: any }} */ { host, genesis }, identity = createLogIdentity(), derive = { policy: { mode: 'execute' } }, store = new MemoryBytesStore()) {
   const app = await LogApplicationSession.open({ genesis, host, identity, store,
     syncIntervalMs: 0, prefetch: false, derive })
   t.after(() => app.close())
@@ -44,7 +44,7 @@ async function openPeer(t, { host, genesis }, identity = createLogIdentity(), de
 
 const update = (topic, command, args) => ({ topic, command, input: { command, arguments: args } })
 async function submitUpdates(app, updates) {
-  return (await app.submit({ domain: 'os', updates })).materialized()
+  return (await app.submit({ updates })).materialized()
 }
 const writeFile = (path, text) => update('vfs', 'writeFile', { path, text })
 const readFile = (app, path) => app.query('vfs', { query: 'readRange', arguments: { path, encoding: 'utf8' } })

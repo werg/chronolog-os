@@ -25,7 +25,7 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
  * builds below `dir`/artifacts/tool-builds/ (removing builds no longer made) and their index to
  * `dir`/tool-builds.json; returns the index. `build` and `buildKey` are the kernel's.
  */
-export async function buildToolBuilds({ dir = IMAGE_DIR, sources, build = wasiProcV3Build, buildKey = wasiProcV3BuildKey, log = () => {} } = {}) {
+export async function buildToolBuilds(/** @type {{ dir?: any, sources?: any, build?: any, buildKey?: any, log?: any }} */ { dir = IMAGE_DIR, sources, build = wasiProcV3Build, buildKey = wasiProcV3BuildKey, log = () => {} } = {}) {
   sources ??= await imageToolBuildSources({ dir })
   const out = join(dir, 'artifacts', TOOL_BUILDS_DIR)
   mkdirSync(out, { recursive: true })

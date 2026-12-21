@@ -31,7 +31,7 @@ export function putWheelFiles(cas, wheel) {
   return storeWheel(cas, wheel, wheelExtensions(wheel.files))
 }
 
-async function storeWheel(cas, { name, version, files, sha256 }, paths) {
+async function storeWheel(cas, /** @type {{ name?: any, version?: any, files?: any, sha256?: any }} */ { name, version, files, sha256 }, paths) {
   const tree = await putTreeDag(cas, files, 'public')
   // Use the canonical blob references already linked from the wheel tree.
   const extensions = paths.length ? { wasmExtensions: paths.map(path => ({

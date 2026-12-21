@@ -15,7 +15,7 @@ export function emscriptenInstances(open, { maxFrames = 3600, observe = capture 
         capture.restore(state)
         return { rest: true, effects: [], cost: 0 }
       },
-      async apply(command, { signal, remaining = maxFrames } = {}) {
+      async apply(command, /** @type {{ signal?: any, remaining?: any }} */ { signal, remaining = maxFrames } = {}) {
         const frames = command?.frames ?? 1
         const events = command?.events ?? []
         if (!command || typeof command !== 'object' || !Number.isSafeInteger(frames) || frames < 1 || frames > maxFrames ||

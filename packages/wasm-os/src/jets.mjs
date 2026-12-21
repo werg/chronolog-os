@@ -158,7 +158,7 @@ function initWasiJetEngine(native, dir) {
 }
 
 /** Call before the first native execution: the addon initializes one engine per process. */
-export async function createDefaultJetRegistry({ cacheDir, enabled } = {}) {
+export async function createDefaultJetRegistry(/** @type {{ cacheDir?: any, enabled?: any }} */ { cacheDir, enabled } = {}) {
   if (enabled === false || process.env.CHRONOLOG_WASI_JET === '0' || !detectHostJetAbi()?.startsWith('napi-')) return null
   try {
     const require = createRequire(import.meta.url)
@@ -206,6 +206,18 @@ async function registerToolJets(registry) {
 }
 
 /**
+ * @typedef {object} CreateAutoJetRegistryOptions
+ * @property {any} [cacheDir]
+ * @property {any} [emulatorHash]
+ * @property {any} [wasiProgramHashes]
+ * @property {boolean} [autoWasiShell]
+ * @property {any} [autoWasiTools]
+ * @property {number} [auditSampleRate]
+ * @property {any} [onDivergence]
+ * @property {any} [extraModules]
+ * @property {boolean} [setDefault]
+ */
+/**
  * Create a `JetRegistry` pre-populated with any conforming native jets available on this host.
  * Safe to call anywhere: if no native `.node` jet is built for this platform, returns an empty
  * `JetRegistry` cleanly (falling back to canonical Wasm).
@@ -213,7 +225,7 @@ async function registerToolJets(registry) {
  * Pass `setDefault: true` (or call `enableAutoJets()`) to automatically attach this registry
  * to every `LogApplicationSession` opened in this process.
  */
-export async function createAutoJetRegistry({
+export async function createAutoJetRegistry(/** @type {CreateAutoJetRegistryOptions} */ {
   cacheDir = undefined,
   emulatorHash = null,
   wasiProgramHashes,

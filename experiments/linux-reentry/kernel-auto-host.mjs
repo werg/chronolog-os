@@ -32,7 +32,7 @@ export function reachedUserWorkFrontier(targets, next, userFuel) {
   return reached.length === 0 ? null : { ...reached[0], userFuel, reached }
 }
 
-export function createAutomaticUserMachine({ programs, boot, execution }, snapshotText) {
+export function createAutomaticUserMachine(/** @type {{ programs?: any, boot?: any, execution?: any }} */ { programs, boot, execution }, snapshotText) {
   const format = execution ? 'chronolog-native-scheduled-machine-probe/v1' : automaticFormat
   const workPolicy = execution ? clone(execution.policy) : null
   const preemptExport = execution?.preemptExport ?? null
@@ -939,7 +939,7 @@ export function createAutomaticUserMachine({ programs, boot, execution }, snapsh
         bytes: record.memory.buffer.byteLength, hash: hash(new Uint8Array(record.memory.buffer)) })),
         host, main: state(main), tasks: tasks.map(state) })
     },
-    advance({ maxFuel, quantumFuel }) {
+    advance(/** @type {{ maxFuel?: any, quantumFuel?: any }} */ { maxFuel, quantumFuel }) {
       assert.equal(poison, null, 'AUTOMATIC_MACHINE_FAILED_NO_SUCCESSOR')
       assert.equal(host.termination, null, 'Machine already terminated')
       assert.ok(Number.isSafeInteger(maxFuel) && maxFuel > 0 && maxFuel <= Number.MAX_SAFE_INTEGER)

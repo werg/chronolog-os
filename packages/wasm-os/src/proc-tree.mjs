@@ -102,7 +102,23 @@ export async function putProcTreeProgram(cas) {
 
 const DEFAULT_PROC_MEMORY_BYTES = 16 * 1024 * 1024
 
-export async function bindProcTree(app, {
+/**
+ * @typedef {object} BindProcTreeOptions
+ * @property {any} [rootPid]
+ * @property {any} [topic]
+ * @property {string} [domain]
+ * @property {any} [wasmBytes]
+ * @property {any} [compiledProgram]
+ * @property {any} [programs]
+ * @property {boolean} [asyncify]
+ * @property {boolean} [allowWasi]
+ * @property {any} [maxMemoryBytes]
+ * @property {number} [maxFuel]
+ * @property {boolean} [allowPublicWrite]
+ * @property {any} [capabilities]
+ * @property {any[]} [descriptors]
+ */
+export async function bindProcTree(app, /** @type {BindProcTreeOptions} */ {
   rootPid,
   topic = rootPid === undefined ? 'procs' : processTreeTopic(rootPid),
   domain = 'os',
@@ -183,7 +199,16 @@ function submissionError(refused, reason, operationId) {
   return Object.assign(new ErrorType(`PROC_TREE_REFUSED:${reason ?? 'refused'}`), { reason, operationId, phase: 'materialized', ...(refused && { outcome: 'rejected' }) })
 }
 
-async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = null, input, attest = true, operationId }) {
+/**
+ * @typedef {object} SubmitProcActionOptions
+ * @property {string} [topic]
+ * @property {string} [domain]
+ * @property {any} [drive]
+ * @property {any} [input]
+ * @property {boolean} [attest]
+ * @property {any} [operationId]
+ */
+async function submitProcAction(app, /** @type {SubmitProcActionOptions} */ { topic = 'procs', domain = 'os', drive = null, input, attest = true, operationId }) {
   const updates = [
     { topic, input },
     ...(drive ? [{ topic: drive, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic } } }] : []),
@@ -207,8 +232,32 @@ async function submitProcAction(app, { topic = 'procs', domain = 'os', drive = n
   return done
 }
 
+/**
+ * @typedef {object} SpawnProcOptions
+ * @property {string} [topic]
+ * @property {string} [domain]
+ * @property {any} [drive]
+ * @property {any} [pid]
+ * @property {any} [programRef]
+ * @property {any} [descriptorRef]
+ * @property {string} [lifecycle]
+ * @property {string} [entry]
+ * @property {any} [wasi]
+ * @property {any[]} [args]
+ * @property {any[]} [argv]
+ * @property {Record<string, any>} [env]
+ * @property {string} [cwd]
+ * @property {any} [tty]
+ * @property {string} [stdin]
+ * @property {Record<string, any>} [halt]
+ * @property {any} [capabilities]
+ * @property {Record<string, any>} [permissions]
+ * @property {boolean} [step]
+ * @property {any} [operationId]
+ * @property {boolean} [attest]
+ */
 /** Spawn a process inside `chronolog/proc-tree`. */
-export async function spawnProc(app, {
+export async function spawnProc(app, /** @type {SpawnProcOptions} */ {
   topic = 'procs',
   domain = 'os',
   drive = null,
@@ -262,8 +311,21 @@ export async function spawnProc(app, {
   return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
 }
 
+/**
+ * @typedef {object} DeliverToProcOptions
+ * @property {string} [topic]
+ * @property {string} [domain]
+ * @property {any} [drive]
+ * @property {any} [pid]
+ * @property {string} [kind]
+ * @property {any} [data]
+ * @property {boolean} [step]
+ * @property {any} [operationId]
+ * @property {boolean} [attest]
+ * @property {boolean} [returnProc]
+ */
 /** Deliver an inbox event (`message` or `stdin`) to a process in `chronolog/proc-tree`. */
-export async function deliverToProc(app, {
+export async function deliverToProc(app, /** @type {DeliverToProcOptions} */ {
   topic = 'procs',
   domain = 'os',
   drive = null,
@@ -288,8 +350,21 @@ export async function deliverToProc(app, {
   return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
 }
 
+/**
+ * @typedef {object} ResizeProcOptions
+ * @property {string} [topic]
+ * @property {string} [domain]
+ * @property {any} [drive]
+ * @property {any} [pid]
+ * @property {any} [cols]
+ * @property {any} [rows]
+ * @property {boolean} [signal]
+ * @property {boolean} [step]
+ * @property {any} [operationId]
+ * @property {boolean} [attest]
+ */
 /** Resize a process's virtual TTY dimensions (cols, rows) and optionally send SIGWINCH + step. */
-export async function resizeProc(app, {
+export async function resizeProc(app, /** @type {ResizeProcOptions} */ {
   topic = 'procs',
   domain = 'os',
   drive = null,
@@ -312,8 +387,19 @@ export async function resizeProc(app, {
   return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
 }
 
+/**
+ * @typedef {object} SignalProcOptions
+ * @property {string} [topic]
+ * @property {string} [domain]
+ * @property {any} [drive]
+ * @property {any} [pid]
+ * @property {any} [signal]
+ * @property {boolean} [step]
+ * @property {any} [operationId]
+ * @property {boolean} [attest]
+ */
 /** Send a POSIX-style signal (`SIGINT`, `SIGTERM`, `SIGUSR1`, `SIGKILL`, `SIGWINCH`, ...) to a process. */
-export async function signalProc(app, {
+export async function signalProc(app, /** @type {SignalProcOptions} */ {
   topic = 'procs',
   domain = 'os',
   drive = null,
@@ -334,8 +420,18 @@ export async function signalProc(app, {
   return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid } }))
 }
 
+/**
+ * @typedef {object} ForkProcOptions
+ * @property {string} [topic]
+ * @property {string} [domain]
+ * @property {any} [pid]
+ * @property {any} [childPid]
+ * @property {any} [capabilities]
+ * @property {any} [operationId]
+ * @property {boolean} [attest]
+ */
 /** O(1) CoW-fork a live suspended process inside `chronolog/proc-tree`. */
-export async function forkProc(app, {
+export async function forkProc(app, /** @type {ForkProcOptions} */ {
   topic = 'procs',
   domain = 'os',
   pid,
@@ -354,8 +450,20 @@ export async function forkProc(app, {
   return observeOperation({ operationId }, 'readback', () => app.query(topic, { query: 'get', arguments: { pid: childPid } }))
 }
 
+/**
+ * @typedef {object} StepProcOptions
+ * @property {string} [topic]
+ * @property {string} [domain]
+ * @property {any} [drive]
+ * @property {any} [pid]
+ * @property {any} [proc]
+ * @property {any} [quantumFuel]
+ * @property {any} [deadlineMs]
+ * @property {any} [operationId]
+ * @property {string} [attest]
+ */
 /** Step one fenced continuation quantum for `pid`. */
-export async function stepProc(app, {
+export async function stepProc(app, /** @type {StepProcOptions} */ {
   topic = 'procs',
   domain = 'os',
   drive = null,

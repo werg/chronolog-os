@@ -83,7 +83,7 @@ test('%pip install numpy puts the wheels in the shared venv on the drive; the ne
   }, { factFuel: 16_000_000 })
   // The Desktop starts with a shared directory. Without a drive root a
   // process has only its private overlay and cannot link files into a drive.
-  const seeded = await (await g.app.submit({ domain: 'os', updates: [{
+  const seeded = await (await g.app.submit({ updates: [{
     topic: 'vfs', command: 'mkdir', input: { command: 'mkdir', arguments: { path: '/shared' } },
   }] })).materialized()
   assert.equal(seeded.outcome, 'accepted')

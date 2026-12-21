@@ -97,17 +97,34 @@ export function loadZkVerifier() {
  * not at open. A replica without these options stops its fold at such a command (host fault) and
  * never folds a different verdict. (A page passes `zkVerifierLoader` from `zk-verifier.mjs`.)
  */
-export function zkDeriveOptions({ trustedJetImages } = {}) {
+export function zkDeriveOptions(/** @type {{ trustedJetImages?: any }} */ { trustedJetImages } = {}) {
   return { processProofs: { loadVerifier: loadZkVerifier, ...(trustedJetImages ? { trustedJetImages: new Set(trustedJetImages) } : {}) } }
 }
 
+/**
+ * @typedef {object} ProveProcessOptions
+ * @property {any} [wasmBytes]
+ * @property {any[]} [args]
+ * @property {Record<string, any>} [env]
+ * @property {string} [cwd]
+ * @property {any} [stdin]
+ * @property {number} [timeMs]
+ * @property {any} [intentId]
+ * @property {number} [maxFuel]
+ * @property {any} [maxMemoryBytes]
+ * @property {any} [salt]
+ * @property {boolean} [jet]
+ * @property {any} [prover]
+ * @property {any} [workDir]
+ * @property {any} [po2]
+ */
 /**
  * Prove one command run. Returns the `chronolog-wasi-process-proof/v2` bundle (certificate and
  * blobs, what `zk verify` reads) and the prover's statistics. `jet: true` translates the module
  * ahead of time (wasm2c + clang to RV32IM, cached per module in `workDir/jets`) and proves on that
  * image; a run that starts a child process needs the reference image.
  */
-export async function proveProcess({
+export async function proveProcess(/** @type {ProveProcessOptions} */ {
   wasmBytes, args = [], env = {}, cwd = '/mnt', stdin = new Uint8Array(0), timeMs = 0,
   intentId = '0'.repeat(64), maxFuel = 1_000_000_000, maxMemoryBytes = 16 * 1024 * 1024, salt,
   jet = false, prover, workDir, po2,
@@ -163,7 +180,7 @@ async function loadBundle(bundle) {
  * `trustedJetImage` the caller vouches for (it rebuilt the jet or trusts the build record). With
  * `expect`, also binds the statement to a module and the disclosed output to a stdout.
  */
-export async function verifyProcessProof(bundle, { trustedJetImage, expect = {} } = {}) {
+export async function verifyProcessProof(bundle, /** @type {{ trustedJetImage?: any, expect?: Record<string, any> }} */ { trustedJetImage, expect = {} } = {}) {
   const { cas, certificate } = await loadBundle(bundle)
   let verdict
   try {
@@ -183,7 +200,7 @@ export async function verifyProcessProof(bundle, { trustedJetImage, expect = {} 
  * `wasi-proc-v3` process with the pinned verifier behind `chronolog_proc.zk_verify`, on the
  * default fuel budget. Returns the statement the command printed and its resource usage.
  */
-export async function verifyProcessProofInProcess(bundle, { trustedJetImage, maxFuel = ZK_VERIFY_FUEL } = {}) {
+export async function verifyProcessProofInProcess(bundle, /** @type {{ trustedJetImage?: any, maxFuel?: any }} */ { trustedJetImage, maxFuel = ZK_VERIFY_FUEL } = {}) {
   const text = typeof bundle === 'string' ? bundle : JSON.stringify(bundle)
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore() })
   const program = casRef((await putBlobDag(cas, zkWasm(), 'public')).hash)

@@ -13,7 +13,18 @@ const BUF_ALLOC = 262_144
 const CHUNK = 16_384
 export const EXECD_PORT = 2000
 
-export function encodeVsock({ srcPort, dstPort, op, flags = 0, fwdCnt = 0, payload = new Uint8Array(0), srcCid = CID_HOST, dstCid = CID_GUEST }) {
+/**
+ * @typedef {object} EncodeVsockOptions
+ * @property {any} [srcPort]
+ * @property {any} [dstPort]
+ * @property {any} [op]
+ * @property {number} [flags]
+ * @property {number} [fwdCnt]
+ * @property {any} [payload]
+ * @property {any} [srcCid]
+ * @property {any} [dstCid]
+ */
+export function encodeVsock(/** @type {EncodeVsockOptions} */ { srcPort, dstPort, op, flags = 0, fwdCnt = 0, payload = new Uint8Array(0), srcCid = CID_HOST, dstCid = CID_GUEST }) {
   const out = new Uint8Array(HDR + payload.byteLength)
   const dv = new DataView(out.buffer)
   dv.setBigUint64(0, srcCid, true)
@@ -49,7 +60,7 @@ export function decodeVsock(b) {
 
 export class ExecCall {
   /** `send(pkt)` queues a packet for the guest. */
-  constructor({ localPort, request, send }) {
+  constructor(/** @type {{ localPort?: any, request?: any, send?: any }} */ { localPort, request, send }) {
     this.localPort = localPort
     this.send = send
     this.state = 'connecting'

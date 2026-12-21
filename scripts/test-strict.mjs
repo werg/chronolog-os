@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { resolve, relative } from 'node:path'
 import { groups } from './verification-inventory.mjs'
 
-export async function checkTests(paths, { testNamePatterns, cwd = process.cwd(), quiet = false } = {}) {
+export async function checkTests(paths, /** @type {{ testNamePatterns?: any, cwd?: any, quiet?: boolean }} */ { testNamePatterns, cwd = process.cwd(), quiet = false } = {}) {
   const files = paths.map(file => resolve(cwd, file))
   if (!files.length || new Set(files).size !== files.length) throw new Error('Expected distinct test files')
   const seen = new Set()

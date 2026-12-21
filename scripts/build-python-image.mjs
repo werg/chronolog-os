@@ -208,7 +208,7 @@ export function pythonBuilds(modules) {
   return { maxMemoryBytes, builder: WASI_PROC_V3_BUILDER, programs: sorted(programs), files }
 }
 
-export async function buildPythonImage({ from, libraryNames = PYTHON_IMAGE_LIBS, wheelhouse = null, builds = false } = {}) {
+export async function buildPythonImage(/** @type {{ from?: any, libraryNames?: any, wheelhouse?: any, builds?: boolean }} */ { from, libraryNames = PYTHON_IMAGE_LIBS, wheelhouse = null, builds = false } = {}) {
   const slot = imageSlot(from)
   wheelhouse ??= existsSync(join(from, 'wheels')) ? join(from, 'wheels') : null
   const house = wheelhouse ? readWheelhouse(wheelhouse) : null

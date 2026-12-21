@@ -15,7 +15,7 @@ const permissions = { compute: 'writers', deliver: 'writers', signal: 'writers',
  * drive after it started, load it, fork the process while it waits inside the library, and resume
  * both. Returns the OS and the two exited processes.
  */
-export async function runPromptJob(t, { main, lib }) {
+export async function runPromptJob(t, /** @type {{ main?: any, lib?: any }} */ { main, lib }) {
   const g = await openJobOs(t, async cas => ({ dl: await putJobProgram(cas, await buildJobProgram(main)) }))
   const started = await g.exec(['dl'], 'dl', { permissions })
   assert.equal(started.status, 'waiting', JSON.stringify(started).slice(-1500))
@@ -33,7 +33,7 @@ export async function runPromptJob(t, { main, lib }) {
   assert.match(plain(text.stdoutDelta), /dlopen failed: [^\n]*notes\.txt[\s\S]*library\? $/u)
 
   // The library is written after the process started: dlopen builds it from the bytes it reads.
-  const put = await (await g.app.submit({ domain: 'os', attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
+  const put = await (await g.app.submit({ attest: true, updates: [{ topic: 'vfs', command: 'writeFile',
     input: { command: 'writeFile', arguments: { path: '/libprompt.so', base64: Buffer.from(lib).toString('base64') } } }] })).materialized()
   assert.equal(put.outcome, 'accepted', put.rejectionCode)
   await g.app.sync()

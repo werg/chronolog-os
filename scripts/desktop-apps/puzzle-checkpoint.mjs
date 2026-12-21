@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Embedded in each game. Canvas surfaces are cached rendering resources. The
 // executable state is the full Wasm memory and typed mutable global values.
-export function puzzleCheckpoint({ build, wasm, ready, display, restoreDisplay, label, describe, observe, perform }) {
+/**
+ * @typedef {object} PuzzleCheckpointOptions
+ * @property {any} [build]
+ * @property {any} [wasm]
+ * @property {any} [ready]
+ * @property {any} [display]
+ * @property {any} [restoreDisplay]
+ * @property {any} [label]
+ * @property {any} [describe]
+ * @property {any} [observe]
+ * @property {any} [perform]
+ */
+export function puzzleCheckpoint(/** @type {PuzzleCheckpointOptions} */ { build, wasm, ready, display, restoreDisplay, label, describe, observe, perform }) {
   const encoder = new TextEncoder()
   const decoder = new TextDecoder('utf-8', { fatal: true })
   const header = encoder.encode(`chronolog-puzzle-v1:${build}\n`)

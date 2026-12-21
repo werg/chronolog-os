@@ -263,7 +263,7 @@ test('runOnOs submits a writing command at once and its write signs the run alon
   assert.equal(logged.result?.stdout, 'first-ok\n')
 
   // `applyDrive: false` leaves the drive as it was; the result still names what the run wrote
-  const kept = await (await app.submit({ domain: 'os', operationId: 'os.kept', updates: [{ topic: 'os/dev', command: 'run',
+  const kept = await (await app.submit({ operationId: 'os.kept', updates: [{ topic: 'os/dev', command: 'run',
     input: { command: { cmd: 'echo kept > /mnt/kept.txt' }, applyDrive: false } }] })).materialized()
   assert.equal(kept.outcome, 'accepted', kept.rejectionCode)
   const keptResult = await app.query('os/dev', { query: 'result', operationId: 'os.kept' })

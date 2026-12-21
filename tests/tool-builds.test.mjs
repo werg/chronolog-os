@@ -44,7 +44,7 @@ function image(name) {
 /** A stand-in for `wasiProcV3Build`: distinct bytes per program and lowering, and a count of calls. */
 function stand() {
   const calls = []
-  const build = (bytes, { maxMemoryBytes, lowering }) => {
+  const build = (bytes, /** @type {{ maxMemoryBytes?: any, lowering?: any }} */ { maxMemoryBytes, lowering }) => {
     calls.push(lowering)
     return utf8(`built:${lowering}:${maxMemoryBytes}:${sha256(bytes)}`.repeat(64))
   }

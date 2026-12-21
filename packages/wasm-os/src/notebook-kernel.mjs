@@ -48,7 +48,7 @@ function refusal(code, message, extra = {}) {
 export const interrupted = () => refusal('interrupted', 'Interrupted. The kernel keeps its state from before the cell.')
 
 /** The request line a run delivers to the kernel's stdin. */
-export function encodeKernelRequest({ id, cell, source, stream = false, reseed = null }) {
+export function encodeKernelRequest(/** @type {{ id?: any, cell?: any, source?: any, stream?: boolean, reseed?: any }} */ { id, cell, source, stream = false, reseed = null }) {
   if (typeof id !== 'string' || !id || id.length > 128) throw refusal('invalid_request', 'A kernel request needs an id.')
   if (typeof cell !== 'string' || !cell || cell.length > 64) throw refusal('invalid_request', 'A kernel request names one cell.')
   if (typeof source !== 'string') throw refusal('invalid_request', 'A cell source is text.')
@@ -344,7 +344,7 @@ export function kernelPointAt(proc, atMs, pid = proc?.pid) {
  *   run      the kernel is at the named state, or the user chose run anyway
  *   stale    the kernel moved on: the user decides, nothing is reordered
  */
-export function decideKernelRun({ named = null, head = null, window, intent = 'run' }) {
+export function decideKernelRun(/** @type {{ named?: any, head?: any, window?: any, intent?: string }} */ { named = null, head = null, window, intent = 'run' }) {
   if (!['run', 'run-anyway', 'restore', 'attach'].includes(intent)) throw refusal('invalid_intent', 'Unknown run intent.')
   if (!named?.pid) return { decision: 'spawn' }
   if (intent === 'attach' && head) return { decision: 'run', basis: head }
@@ -375,7 +375,7 @@ const procUpdate = (topic, command, args) => ({ topic, command, input: { command
 
 /** The `procs` updates for the three kernel operations. */
 export const kernelUpdates = {
-  spawn({ topic = 'procs', pid, descriptorRef, cellFuel = KERNEL_BUDGET.cellFuel, quantumFuel = cellFuel, env = {}, cwd = '/mnt',
+  spawn(/** @type {{ topic?: string, pid?: any, descriptorRef?: any, cellFuel?: any, quantumFuel?: any, env?: Record<string, any>, cwd?: string, permissions?: Record<string, any> }} */ { topic = 'procs', pid, descriptorRef, cellFuel = KERNEL_BUDGET.cellFuel, quantumFuel = cellFuel, env = {}, cwd = '/mnt',
     permissions = { ...kernelPermissions } }) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     if (typeof descriptorRef !== 'string' || !descriptorRef.startsWith('cas:sha256-'))
@@ -390,13 +390,13 @@ export const kernelUpdates = {
       permissions, runFirstQuantum: true,
     })]
   },
-  execute({ topic = 'procs', pid, line }) {
+  execute(/** @type {{ topic?: string, pid?: any, line?: any }} */ { topic = 'procs', pid, line }) {
     return [procUpdate(topic, 'deliver', { pid, kind: 'stdin', data: line, step: true })]
   },
-  step({ topic = 'procs', pid }) {
+  step(/** @type {{ topic?: string, pid?: any }} */ { topic = 'procs', pid }) {
     return [procUpdate(topic, 'step', { pid })]
   },
-  fork({ topic = 'procs', from, childPid }) {
+  fork(/** @type {{ topic?: string, from?: any, childPid?: any }} */ { topic = 'procs', from, childPid }) {
     if (!PID.test(childPid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     const args = { pid: from.pid, childPid }
     if (Number.isSafeInteger(from.step)) args.fromStep = from.step
@@ -404,19 +404,34 @@ export const kernelUpdates = {
     return [procUpdate(topic, 'fork', args)]
   },
   /** Atomic single-fact O(1) fork + optional permissions + initial cell delivery & step. */
-  forkAndExecute({ topic = 'procs', from, childPid, permissions = null, line }) {
+  forkAndExecute(/** @type {{ topic?: string, from?: any, childPid?: any, permissions?: any, line?: any }} */ { topic = 'procs', from, childPid, permissions = null, line }) {
     const updates = kernelUpdates.fork({ topic, from, childPid })
     if (record(permissions)) updates.push(procUpdate(topic, 'setPermissions', { pid: childPid, permissions }))
     updates.push(procUpdate(topic, 'deliver', { pid: childPid, kind: 'stdin', data: line, step: true }))
     return updates
   },
   // End a kernel for good: SIGKILL makes the process `killed`, and it runs no more cells.
-  end({ topic = 'procs', pid }) {
+  end(/** @type {{ topic?: string, pid?: any }} */ { topic = 'procs', pid }) {
     if (!PID.test(pid ?? '')) throw refusal('invalid_pid', 'Invalid kernel process id.')
     return [procUpdate(topic, 'signal', { pid, signal: 'SIGKILL' })]
   },
 }
 
+/**
+ * @typedef {object} CreateKernelSessionOptions
+ * @property {any} [transport]
+ * @property {any} [window]
+ * @property {any} [descriptorRef]
+ * @property {string} [topic]
+ * @property {any} [cellFuel]
+ * @property {any} [quantumFuel]
+ * @property {Record<string, any>} [env]
+ * @property {any} [permissions]
+ * @property {any} [templatePid]
+ * @property {any} [useTemplate]
+ * @property {boolean} [autoSeedTemplate]
+ * @property {any} [newId]
+ */
 /**
  * A notebook window's kernel. `transport` applies updates to the process tree:
  *   get(pid) -> proc | null
@@ -425,7 +440,7 @@ export const kernelUpdates = {
  * throws, the transport commits nothing. Nor does it once `signal` aborts. The Desktop's transport simulates
  * first, then submits the planned operation with its read assumptions.
  */
-export function createKernelSession({ transport, window, descriptorRef, topic = 'procs', cellFuel = KERNEL_BUDGET.cellFuel,
+export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { transport, window, descriptorRef, topic = 'procs', cellFuel = KERNEL_BUDGET.cellFuel,
   quantumFuel = cellFuel, env = {}, permissions, templatePid = null, useTemplate = null, autoSeedTemplate = false, newId = () => globalThis.crypto.randomUUID() }) {
   const pidFor = () => kernelPid(window, newId())
   const resolveTemplatePid = () => {
@@ -658,7 +673,7 @@ export function createKernelSession({ transport, window, descriptorRef, topic = 
    * Pass `yieldAfterFirst: true` with `maxQuanta > 1` to return immediately after committing
    * the initial yielded checkpoint (so another peer can call `continueRun()`).
    */
-  async function execute({ named = null, cell, source, intent = 'run', requestId = newId(), signal = null, onProgress = null, maxQuanta = 1, yieldAfterFirst = false, stream = maxQuanta > 1 } = {}) {
+  async function execute(/** @type {{ named?: any, cell?: any, source?: any, intent?: string, requestId?: any, signal?: any, onProgress?: any, maxQuanta?: number, yieldAfterFirst?: boolean, stream?: any }} */ { named = null, cell, source, intent = 'run', requestId = newId(), signal = null, onProgress = null, maxQuanta = 1, yieldAfterFirst = false, stream = maxQuanta > 1 } = {}) {
     if (!Number.isSafeInteger(maxQuanta) || maxQuanta < 1) throw refusal('invalid_budget', 'maxQuanta must be a positive integer.')
     const line = encodeKernelRequest({ id: requestId, cell, source, stream: Boolean(stream) })
     const head = named?.pid ? await transport.get(named.pid) : null
@@ -834,7 +849,7 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
   const query = pid => app.query(topic, { query: 'get', arguments: { pid } })
   return {
     get: query,
-    async apply(updates, { check, expected = null, signal = null }) {
+    async apply(updates, /** @type {{ check?: any, expected?: any, signal?: any }} */ { check, expected = null, signal = null }) {
       if (expected && !sameKernelState(kernelBasis(await query(expected.pid), expected.pid), expected))
         throw refusal('stale', 'The kernel moved on before this run was sent.')
       let identity
@@ -904,10 +919,26 @@ export const kernelActivityTopic = pid => `os-nb-activity:${pid}`
 export { coprocessBackupDelayMs }
 
 /**
+ * @typedef {object} CreateKernelCoprocessorOptions
+ * @property {any} [session]
+ * @property {any} [transport]
+ * @property {any} [pid]
+ * @property {any} [peerId]
+ * @property {string} [by]
+ * @property {any} [signals]
+ * @property {number} [maxQuanta]
+ * @property {number} [leaseMs]
+ * @property {string} [mode]
+ * @property {number} [relayHandOffMs]
+ * @property {any} [now]
+ * @property {any} [onStatus]
+ * @property {any} [onError]
+ */
+/**
  * Deterministic cross-peer coprocessor for a shared notebook kernel, delegating
  * baton-lease coordination and automatic failover to upstream `createProcessCoprocessor`.
  */
-export function createKernelCoprocessor({
+export function createKernelCoprocessor(/** @type {CreateKernelCoprocessorOptions} */ {
   session,
   transport,
   pid,

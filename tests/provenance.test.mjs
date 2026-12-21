@@ -105,7 +105,7 @@ test('a file written by a command resolves to that command, its author and time,
   assert.equal((await fileHistory(asks(ada), '/shared/notes.txt', OS)).length, 2, "a file's history lists only the runs that wrote it")
 
   // A write that is not a command names its author and time, and says it was direct.
-  const direct = await (await ada.submit({ domain: 'os', updates: [{ topic: 'vfs', command: 'writeFile',
+  const direct = await (await ada.submit({ updates: [{ topic: 'vfs', command: 'writeFile',
     input: { command: 'writeFile', arguments: { path: '/shared/direct.txt', text: 'saved\n' } } }] })).materialized()
   assert.equal(direct.outcome, 'accepted', direct.rejectionCode)
   const saved = await pathProvenance(asks(ada), '/shared/direct.txt', OS)

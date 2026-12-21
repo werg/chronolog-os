@@ -28,7 +28,7 @@ export function readStarterPackageBytes(pkgName) {
  * `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) packages.
  * Deduplicates identical binaries in CAS automatically.
  */
-export async function installStarterPackages(app, {
+export async function installStarterPackages(app, /** @type {{ name?: any, packages?: any[], domain?: string }} */ {
   name,
   packages = ['js', 'jq', 'tendril-build'],
   domain = 'os',

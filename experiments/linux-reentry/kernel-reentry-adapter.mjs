@@ -23,7 +23,18 @@ const source = file => readFileSync(new URL(file, import.meta.url))
 // one signed operation may require. A single interval remains the default.
 export const MAX_REENTRY_TRANSITIONS = 8
 
-export async function installReentry(cas, prepared, {
+/**
+ * @typedef {object} InstallReentryOptions
+ * @property {any} [logId]
+ * @property {any} [topic]
+ * @property {any} [checkpoint]
+ * @property {any} [acceptedSha256]
+ * @property {any} [maxFuel]
+ * @property {any} [quantumFuel]
+ * @property {number} [maxTransitions]
+ * @property {boolean} [notifyCompletion]
+ */
+export async function installReentry(cas, prepared, /** @type {InstallReentryOptions} */ {
   logId, topic, checkpoint, acceptedSha256, maxFuel, quantumFuel, maxTransitions = 1, notifyCompletion = false,
 }) {
   assert.equal(typeof notifyCompletion, 'boolean')
@@ -148,7 +159,7 @@ export async function planReentry(installed, table, signal) {
 }
 
 /** Opt in to an administrator-released receipt for one completed prefix. */
-export async function bindReentryReceipts(app, binding, { domain, destinations }) {
+export async function bindReentryReceipts(app, binding, /** @type {{ domain?: any, destinations?: any }} */ { domain, destinations }) {
   const { logId, topic, notifyCompletion, maxTransitions, requests } = binding.config
   assert.ok(notifyCompletion && logId === app.logId && requests.length >= 1 && requests.length <= maxTransitions,
     'Receipts require a locally enabled binding on the original log')

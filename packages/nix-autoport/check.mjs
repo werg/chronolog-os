@@ -139,10 +139,19 @@ function wasiTarget(wasi, scan, posix, goWasip1 = false) {
 }
 
 /**
+ * @typedef {object} ClassifyOptions
+ * @property {any} [attr]
+ * @property {any} [wasi]
+ * @property {any} [rv64]
+ * @property {any} [scan]
+ * @property {boolean} [posix]
+ * @property {boolean} [goWasip1]
+ */
+/**
  * The verdict for one attribute from its eval facts and source scan. `posix`: the overlay has the
  * libchronolog-posix target, which turns process and terminal use into needs instead of blockers.
  */
-export function classify({ attr, wasi, rv64, scan = null, posix = false, goWasip1 = false }) {
+export function classify(/** @type {ClassifyOptions} */ { attr, wasi, rv64, scan = null, posix = false, goWasip1 = false }) {
   const w = wasiTarget(wasi, scan, false, goWasip1)
   const p = posix ? wasiTarget(wasi, scan, true, goWasip1) : null
   const r = { ok: false, blockers: [], notes: [] }
@@ -166,7 +175,7 @@ export function nixErrorLine(text) {
     ?.replace(/^error:\s*/u, '').slice(0, 300) ?? lines.filter(Boolean).at(-1)?.slice(0, 300) ?? 'unknown error'
 }
 
-export async function nix(args, { cwd, timeoutMs = 600_000 } = {}) {
+export async function nix(args, /** @type {{ cwd?: any, timeoutMs?: number }} */ { cwd, timeoutMs = 600_000 } = {}) {
   try {
     // One derivation at a time by default: conversions share the machine with other work.
     const jobs = args[0] === 'build' ? ['--max-jobs', process.env.AUTOPORT_MAX_JOBS ?? '1'] : []
@@ -215,7 +224,7 @@ async function fetchAndScan(flake, attr, src, opts) {
 }
 
 /** `checkMany(attrs)` evaluates all attributes in a single `nix eval` call, then optionally scans sources. */
-export async function checkMany(attrs, { flake = '.', cwd, scan = true, timeoutMs } = {}) {
+export async function checkMany(attrs, /** @type {{ flake?: string, cwd?: any, scan?: boolean, timeoutMs?: any }} */ { flake = '.', cwd, scan = true, timeoutMs } = {}) {
   for (const attr of attrs) assertAttr(attr)
   if (attrs.length === 0) return []
   const opts = { cwd, timeoutMs }
@@ -253,7 +262,7 @@ export async function checkMany(attrs, { flake = '.', cwd, scan = true, timeoutM
 }
 
 /** `check <attr>` for a flake checkout (default: this repository). */
-export async function check(attr, { flake = '.', cwd, scan = true, timeoutMs } = {}) {
+export async function check(attr, /** @type {{ flake?: string, cwd?: any, scan?: boolean, timeoutMs?: any }} */ { flake = '.', cwd, scan = true, timeoutMs } = {}) {
   assertAttr(attr)
   const [one] = await checkMany([attr], { flake, cwd, scan, timeoutMs })
   return one

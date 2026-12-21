@@ -71,7 +71,7 @@ test('native command receipts use the binding scope while retries keep the local
   const app = {
     sync() {}, async caughtUp() {},
     scopeOperationId: id => 'bound.' + id,
-    async submit({ operationId }) {
+    async submit(/** @type {{ operationId?: any }} */ { operationId }) {
       assert.equal(operationId, 'run1')
       return { operationId: 'bound.run1', materialized: async () => ({ outcome: 'accepted' }) }
     },

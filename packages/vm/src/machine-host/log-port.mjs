@@ -54,7 +54,7 @@ export class LogPort {
    * `query(topic, input)`: the log as the command's fact sees it (null: this run has no log).
    * `writes`: the topics the command declared it writes. `digest`: string -> hex.
    */
-  constructor({ query = null, writes = [], digest, cas = null }) {
+  constructor(/** @type {{ query?: any, writes?: any[], digest?: any, cas?: any }} */ { query = null, writes = [], digest, cas = null }) {
     this.query = query
     this.writes = new Set(writes)
     this.digest = digest
@@ -184,7 +184,7 @@ export class LogPort {
   }
 }
 
-function statementsOf({ statements, sql, params }) {
+function statementsOf(/** @type {{ statements?: any, sql?: any, params?: any }} */ { statements, sql, params }) {
   const list = statements ?? (sql === undefined ? [] : [{ sql, params }])
   if (!Array.isArray(list) || list.length === 0) throw new SqlError('sql:invalid', 'nothing to execute: give sql or statements')
   return list.map(s => {

@@ -124,7 +124,7 @@ const markup = `<div id="toolbar" role="toolbar" aria-label="Notebook">
 <div id="banner" role="alert" hidden></div>
 <main id="cells" aria-label="Cells"></main>`
 
-export function notebookPage({ script, notices }) {
+export function notebookPage(/** @type {{ script?: any, notices?: any }} */ { script, notices }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${notebookPolicy}">
 <meta name="viewport" content="width=device-width,initial-scale=1">

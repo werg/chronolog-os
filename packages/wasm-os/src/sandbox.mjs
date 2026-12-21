@@ -220,7 +220,7 @@ export function extractSymbols(source, path = '') {
 }
 
 /** Submit one or more topic updates cleanly on either a live `app` or a forked `branch`. */
-async function submitVfs(target, { domain, updates, operationId }) {
+async function submitVfs(target, /** @type {{ domain?: any, updates?: any, operationId?: any }} */ { domain, updates, operationId }) {
   const id = operationId ?? `sandbox.${globalThis.crypto.randomUUID()}`
   if (typeof target.sync !== 'function') {
     const preview = await submitOperation(target, { operationId: id, updates })
@@ -560,7 +560,7 @@ function buildSandbox(target, {
     },
 
     /** Create a directory (`parents: true` by default). */
-    async mkdir(path, { parents = true, operationId } = {}) {
+    async mkdir(path, /** @type {{ parents?: boolean, operationId?: any }} */ { parents = true, operationId } = {}) {
       const p = normalizeDrivePath(path)
       if (p === '/') return { path: '/', created: false }
       const res = await writeDrive(target, {
@@ -575,7 +575,7 @@ function buildSandbox(target, {
      * Write a UTF-8 string or Uint8Array directly to `vfs` (zero shell escaping).
      * Creates missing parent directories automatically when `mkdirp` is true (default).
      */
-    async write(path, content, { mkdirp = true, expectedVersion, operationId } = {}) {
+    async write(path, content, /** @type {{ mkdirp?: boolean, expectedVersion?: any, operationId?: any }} */ { mkdirp = true, expectedVersion, operationId } = {}) {
       const p = normalizeDrivePath(path)
       if (p === '/') throw sandboxError('SANDBOX_INVALID_PATH', 'Cannot write to drive root /')
       const bytes = content instanceof Uint8Array ? content : TEXT_ENCODER.encode(String(content))
@@ -599,7 +599,7 @@ function buildSandbox(target, {
      * Refuses with `SANDBOX_FILE_NOT_FOUND` if missing, `SANDBOX_EDIT_NOT_FOUND` if `oldText`
      * does not match, or `SANDBOX_EDIT_AMBIGUOUS` if it matches more than once without `replaceAll`.
      */
-    async edit(path, { oldText, newText, replaceAll = false, operationId } = {}) {
+    async edit(path, /** @type {{ oldText?: any, newText?: any, replaceAll?: boolean, operationId?: any }} */ { oldText, newText, replaceAll = false, operationId } = {}) {
       if (typeof oldText !== 'string' || oldText.length === 0 || typeof newText !== 'string') {
         throw sandboxError('SANDBOX_EDIT_NOT_FOUND', 'oldText must be a non-empty string and newText a string')
       }
@@ -644,7 +644,7 @@ function buildSandbox(target, {
      * Atomically apply a unified diff patch across one or more files on the shared drive.
      * Validates all hunks and file versions in memory before submitting one atomic VFS batch.
      */
-    async applyPatch(patchText, { operationId } = {}) {
+    async applyPatch(patchText, /** @type {{ operationId?: any }} */ { operationId } = {}) {
       const parsed = parseUnifiedPatch(patchText)
       const updates = []
       const planned = []
@@ -694,7 +694,7 @@ function buildSandbox(target, {
     },
 
     /** Delete a file or directory (`recursive` for non-empty directories). */
-    async rm(path, { recursive = false, operationId } = {}) {
+    async rm(path, /** @type {{ recursive?: boolean, operationId?: any }} */ { recursive = false, operationId } = {}) {
       const p = normalizeDrivePath(path)
       if (p === '/') throw sandboxError('SANDBOX_INVALID_PATH', 'Cannot delete drive root /')
       const res = await writeDrive(target, {
@@ -706,7 +706,7 @@ function buildSandbox(target, {
     },
 
     /** Move or rename a file or directory. */
-    async mv(from, to, { operationId } = {}) {
+    async mv(from, to, /** @type {{ operationId?: any }} */ { operationId } = {}) {
       const src = normalizeDrivePath(from)
       const dst = normalizeDrivePath(to)
       const res = await writeDrive(target, {
@@ -893,7 +893,7 @@ function buildSandbox(target, {
   }
 
   /** Execute a read-only SQL query against the bound `db` topic, or stage a write when `write: true`. */
-  async function sql(statement, params = [], { write = false, operationId } = {}) {
+  async function sql(statement, params = [], /** @type {{ write?: boolean, operationId?: any }} */ { write = false, operationId } = {}) {
     if (!await topicBound(dbTopic)) throw sandboxError('SANDBOX_SQL_UNBOUND', `SQL topic ${dbTopic} is not bound`)
     if (!write) {
       return target.query(dbTopic, { query: 'sql', arguments: { sql: statement, params } })
@@ -994,7 +994,7 @@ function buildSandbox(target, {
       fork: spec.fork,
       publish: publishOpts => spec.publish(publishOpts),
       discard: () => spec.discard(),
-      async saveProposal(path = `/shared/proposals/proposal-${id}.json`, { operationId } = {}) {
+      async saveProposal(path = `/shared/proposals/proposal-${id}.json`, /** @type {{ operationId?: any }} */ { operationId } = {}) {
         const record = {
           format: 'chronolog-proposal/v1',
           id,
@@ -1092,7 +1092,7 @@ function buildSandbox(target, {
     return { label, added: added.sort(), modified: modified.sort(), deleted: deleted.sort() }
   }
 
-  async function rewind(label, { operationId } = {}) {
+  async function rewind(label, /** @type {{ operationId?: any }} */ { operationId } = {}) {
     const cp = savedCheckpoints.get(label)
     if (!cp) throw sandboxError('SANDBOX_CHECKPOINT_NOT_FOUND', `Unknown checkpoint: ${String(label)}`)
     const delta = await diffSince(label)
@@ -1229,7 +1229,7 @@ function buildSandbox(target, {
       }
       return conflicts
     },
-    async claim(paths, { agent = 'agent', ttlMs = 300_000, intent = null, force = false, operationId } = {}) {
+    async claim(paths, /** @type {{ agent?: string, ttlMs?: number, intent?: any, force?: boolean, operationId?: any }} */ { agent = 'agent', ttlMs = 300_000, intent = null, force = false, operationId } = {}) {
       const norm = [...new Set((Array.isArray(paths) ? paths : [paths]).map(normalizeDrivePath))].sort()
       if (norm.length === 0) throw sandboxError('SANDBOX_INVALID_PATH', 'At least one path is required to claim a lease')
       const now = Date.now()
@@ -1242,7 +1242,7 @@ function buildSandbox(target, {
       await fsApi.write(`/shared/.leases/${id}.json`, JSON.stringify(record, null, 2) + '\n', { operationId })
       return record
     },
-    async release(leaseId, { operationId } = {}) {
+    async release(leaseId, /** @type {{ operationId?: any }} */ { operationId } = {}) {
       const p = `/shared/.leases/${String(leaseId).replace(/[^A-Za-z0-9_-]/gu, '')}.json`
       if (!(await fsApi.exists(p))) return { released: false, id: leaseId }
       await fsApi.rm(p, { operationId })
@@ -1270,7 +1270,7 @@ function buildSandbox(target, {
       ...prop,
       verified,
       previewUrl,
-      async saveBundle(path = `/shared/proposals/bundle-${prop.id}.json`, { operationId } = {}) {
+      async saveBundle(path = `/shared/proposals/bundle-${prop.id}.json`, /** @type {{ operationId?: any }} */ { operationId } = {}) {
         const record = {
           format: 'chronolog-pr-bundle/v1',
           id: prop.id,
@@ -1297,7 +1297,7 @@ function buildSandbox(target, {
         name: 'sandbox_operation',
         description: 'Inspect a live session write by its original operation ID before retrying. Null means this device has no record yet.',
         inputSchema: { type: 'object', properties: { operationId: { type: 'string', minLength: 1 } }, required: ['operationId'], additionalProperties: false },
-        execute: ({ operationId }) => operation(operationId),
+        execute: (/** @type {{ operationId?: any }} */ { operationId }) => operation(operationId),
       },
       {
         name: 'sandbox_diagnostics',
@@ -1325,7 +1325,7 @@ function buildSandbox(target, {
           required: ['cmd'],
           additionalProperties: false,
         },
-        execute: ({ cmd, cwd: dir, stdin, operationId }) => exec(cmd, { maxOutputLines: 120, ...(dir ? { cwd: dir } : {}), ...(stdin !== undefined ? { stdin } : {}), ...(operationId ? { operationId } : {}) }),
+        execute: (/** @type {{ cmd?: any, cwd?: any, stdin?: any, operationId?: any }} */ { cmd, cwd: dir, stdin, operationId }) => exec(cmd, { maxOutputLines: 120, ...(dir ? { cwd: dir } : {}), ...(stdin !== undefined ? { stdin } : {}), ...(operationId ? { operationId } : {}) }),
       },
       {
         name: 'sandbox_read_file',
@@ -1336,7 +1336,7 @@ function buildSandbox(target, {
           required: ['path'],
           additionalProperties: false,
         },
-        execute: async ({ path }) => ({ path: normalizeDrivePath(path), content: await fsApi.read(path) }),
+        execute: async (/** @type {{ path?: any }} */ { path }) => ({ path: normalizeDrivePath(path), content: await fsApi.read(path) }),
       },
       {
         name: 'sandbox_write_file',
@@ -1351,7 +1351,7 @@ function buildSandbox(target, {
           required: ['path', 'content'],
           additionalProperties: false,
         },
-        execute: ({ path, content, operationId }) => fsApi.write(path, content, { ...(operationId ? { operationId } : {}) }),
+        execute: (/** @type {{ path?: any, content?: any, operationId?: any }} */ { path, content, operationId }) => fsApi.write(path, content, { ...(operationId ? { operationId } : {}) }),
       },
       {
         name: 'sandbox_edit_file',
@@ -1368,7 +1368,7 @@ function buildSandbox(target, {
           required: ['path', 'oldText', 'newText'],
           additionalProperties: false,
         },
-        execute: ({ path, oldText, newText, replaceAll, operationId }) => fsApi.edit(path, { oldText, newText, replaceAll, ...(operationId ? { operationId } : {}) }),
+        execute: (/** @type {{ path?: any, oldText?: any, newText?: any, replaceAll?: any, operationId?: any }} */ { path, oldText, newText, replaceAll, operationId }) => fsApi.edit(path, { oldText, newText, replaceAll, ...(operationId ? { operationId } : {}) }),
       },
       {
         name: 'sandbox_list_files',
@@ -1397,7 +1397,7 @@ function buildSandbox(target, {
           required: ['pattern'],
           additionalProperties: false,
         },
-        execute: ({ pattern, path, glob, ignoreCase }) => fsApi.search(pattern, { ...(path ? { path } : {}), ...(glob ? { glob } : {}), ignoreCase: ignoreCase === true }),
+        execute: (/** @type {{ pattern?: any, path?: any, glob?: any, ignoreCase?: any }} */ { pattern, path, glob, ignoreCase }) => fsApi.search(pattern, { ...(path ? { path } : {}), ...(glob ? { glob } : {}), ignoreCase: ignoreCase === true }),
       },
       {
         name: 'sandbox_apply_patch',
@@ -1411,7 +1411,7 @@ function buildSandbox(target, {
           required: ['patch'],
           additionalProperties: false,
         },
-        execute: ({ patch, operationId }) => fsApi.applyPatch(patch, { ...(operationId ? { operationId } : {}) }),
+        execute: (/** @type {{ patch?: any, operationId?: any }} */ { patch, operationId }) => fsApi.applyPatch(patch, { ...(operationId ? { operationId } : {}) }),
       },
       {
         name: 'sandbox_symbols',
@@ -1422,7 +1422,7 @@ function buildSandbox(target, {
           required: ['path'],
           additionalProperties: false,
         },
-        execute: ({ path }) => fsApi.symbols(path),
+        execute: (/** @type {{ path?: any }} */ { path }) => fsApi.symbols(path),
       },
       {
         name: 'sandbox_propose',
@@ -1438,7 +1438,7 @@ function buildSandbox(target, {
           required: ['title'],
           additionalProperties: false,
         },
-        execute: async ({ title, cmd, patch, savePath }) => {
+        execute: async (/** @type {{ title?: any, cmd?: any, patch?: any, savePath?: any }} */ { title, cmd, patch, savePath }) => {
           const prop = await propose(async f => {
             if (typeof patch === 'string' && patch.trim()) await f.fs.applyPatch(patch)
             return typeof cmd === 'string' && cmd.trim() ? f.exec(cmd) : { ok: true, exitCode: 0, stdout: '', stderr: '' }
@@ -1463,7 +1463,7 @@ function buildSandbox(target, {
           required: ['cmd'],
           additionalProperties: false,
         },
-        execute: async ({ cmd, publishOnPass = false }) => {
+        execute: async (/** @type {{ cmd?: any, publishOnPass?: boolean }} */ { cmd, publishOnPass = false }) => {
           const spec = await trySpeculative(f => f.exec(cmd))
           let published = false
           if (publishOnPass && spec.result.ok) {
@@ -1486,19 +1486,19 @@ function buildSandbox(target, {
           },
           additionalProperties: false,
         },
-        execute: ({ cwd: dir, checks } = {}) => verify({ ...(dir ? { cwd: dir } : {}), ...(checks ? { checks } : {}) }),
+        execute: (/** @type {{ cwd?: any, checks?: any }} */ { cwd: dir, checks } = {}) => verify({ ...(dir ? { cwd: dir } : {}), ...(checks ? { checks } : {}) }),
       },
       {
         name: 'sandbox_checkpoint',
         description: 'Create a named O(1) VFS checkpoint before a refactor (zero Git history pollution).',
         inputSchema: { type: 'object', properties: { label: { type: 'string' } }, additionalProperties: false },
-        execute: ({ label } = {}) => checkpoint(label),
+        execute: (/** @type {{ label?: any }} */ { label } = {}) => checkpoint(label),
       },
       {
         name: 'sandbox_rewind',
         description: 'Atomically rewind the drive to a previously saved named checkpoint.',
         inputSchema: { type: 'object', properties: { label: { type: 'string' } }, required: ['label'], additionalProperties: false },
-        execute: ({ label }) => rewind(label),
+        execute: (/** @type {{ label?: any }} */ { label }) => rewind(label),
       },
       {
         name: 'sandbox_try_all',
@@ -1512,7 +1512,7 @@ function buildSandbox(target, {
           required: ['candidates'],
           additionalProperties: false,
         },
-        execute: ({ candidates, publishWinner = false }) => tryAll(candidates, { publishWinner }),
+        execute: (/** @type {{ candidates?: any, publishWinner?: boolean }} */ { candidates, publishWinner = false }) => tryAll(candidates, { publishWinner }),
       },
       {
         name: 'sandbox_lease_claim',
@@ -1528,13 +1528,13 @@ function buildSandbox(target, {
           required: ['paths'],
           additionalProperties: false,
         },
-        execute: ({ paths, agent, intent, ttlMs }) => leases.claim(paths, { agent, intent, ttlMs }),
+        execute: (/** @type {{ paths?: any, agent?: any, intent?: any, ttlMs?: any }} */ { paths, agent, intent, ttlMs }) => leases.claim(paths, { agent, intent, ttlMs }),
       },
       {
         name: 'sandbox_lease_release',
         description: 'Release an advisory edit lease by ID.',
         inputSchema: { type: 'object', properties: { leaseId: { type: 'string' } }, required: ['leaseId'], additionalProperties: false },
-        execute: ({ leaseId }) => leases.release(leaseId),
+        execute: (/** @type {{ leaseId?: any }} */ { leaseId }) => leases.release(leaseId),
       },
       {
         name: 'sandbox_lease_list',
@@ -1564,7 +1564,7 @@ function buildSandbox(target, {
    * long-running multi-quantum cell (`maxQuanta > 1` + `continueRun()`), or inspect outputs
    * lazily without executing (`outputs()`).
    */
-  function kernel({
+  function kernel(/** @type {{ pid?: any, named?: any, window?: string, descriptorRef?: any, procsTopic?: string, cellFuel?: any, env?: any, permissions?: Record<string, any>, simulate?: any, transport?: any, attest?: boolean, maxQuanta?: number, templatePid?: any, useTemplate?: string, autoSeedTemplate?: boolean }} */ {
     pid: initialPid = null,
     named: initialNamed = null,
     window: win = 'sandbox',
@@ -1654,7 +1654,7 @@ function buildSandbox(target, {
         const proc = await transport.get(pid)
         return kernelOutputs(proc)
       },
-      async run(source, { cell = `c${++cellCounter}`, intent = 'run', named = null, requestId, signal = null, onProgress = null, maxQuanta = defaultMaxQuanta, yieldAfterFirst = false } = {}) {
+      async run(source, /** @type {{ cell?: string, intent?: string, named?: any, requestId?: any, signal?: any, onProgress?: any, maxQuanta?: any, yieldAfterFirst?: boolean }} */ { cell = `c${++cellCounter}`, intent = 'run', named = null, requestId, signal = null, onProgress = null, maxQuanta = defaultMaxQuanta, yieldAfterFirst = false } = {}) {
         const basis = await resolveNamed(named)
         const needsDescriptor = !basis?.pid
         const session = await makeSession(basis?.window ?? win, needsDescriptor)
@@ -1717,7 +1717,7 @@ function buildSandbox(target, {
         const session = await makeSession(win, true)
         return session.warmTemplate(pid)
       },
-      async coprocess({ signals = rootApp?.signals ?? null, peerId, by = 'peer', maxQuanta = 32, leaseMs = 2500, mode = 'auto', relayHandOffMs = 120, onStatus = null, onError = null } = {}) {
+      async coprocess(/** @type {{ signals?: any, peerId?: any, by?: string, maxQuanta?: number, leaseMs?: number, mode?: string, relayHandOffMs?: number, onStatus?: any, onError?: any }} */ { signals = rootApp?.signals ?? null, peerId, by = 'peer', maxQuanta = 32, leaseMs = 2500, mode = 'auto', relayHandOffMs = 120, onStatus = null, onError = null } = {}) {
         const pid = current?.pid ?? attachedPid
         if (!pid) throw sandboxError('SANDBOX_NO_KERNEL_PROGRAM', 'No kernel process attached to coprocess.')
         const session = await makeSession(win, false)
@@ -1737,7 +1737,7 @@ function buildSandbox(target, {
    * Pre-boots heavy resident programs (`python-kernel`, `python3`, `ipython`, `pi`, `sqlite3`, `js`)
    * once into write-protected clean templates so every subsequent launch O(1) CoW forks in one fact.
    */
-  function templates({ procsTopic = 'procs', maxTemplates, transport: customTransport = null, attest = true } = {}) {
+  function templates(/** @type {{ procsTopic?: string, maxTemplates?: any, transport?: any, attest?: boolean }} */ { procsTopic = 'procs', maxTemplates, transport: customTransport = null, attest = true } = {}) {
     const tx = customTransport ?? procTreeTemplateTransport(target, { topic: procsTopic, domain, attest })
     const pool = createProcessTemplatePool({
       transport: tx,

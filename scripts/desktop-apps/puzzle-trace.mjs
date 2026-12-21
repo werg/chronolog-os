@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Serialized into the upstream frontend. Native save and text-format readers
 // supply the state. This adapter does not implement puzzle move rules.
-export function puzzleTrace({ name, ready, read, click, menu, key }) {
+/**
+ * @typedef {object} PuzzleTraceOptions
+ * @property {any} [name]
+ * @property {any} [ready]
+ * @property {any} [read]
+ * @property {any} [click]
+ * @property {any} [menu]
+ * @property {any} [key]
+ */
+export function puzzleTrace(/** @type {PuzzleTraceOptions} */ { name, ready, read, click, menu, key }) {
   const menus = {
     new: 'Start a new game', restart: 'Restart the game', undo: 'Undo the last move',
     redo: 'Redo the next move', solve: 'Solve the puzzle',

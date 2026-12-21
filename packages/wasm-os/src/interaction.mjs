@@ -17,7 +17,7 @@ export function observe(input) {
   return Object.freeze(result)
 }
 
-export function interaction({ id, scope, build, basis, intent }) {
+export function interaction(/** @type {{ id?: any, scope?: any, build?: any, basis?: any, intent?: any }} */ { id, scope, build, basis, intent }) {
   if (!digest(basis) || typeof build !== 'string' || !build || build.length > 4096)
     throw Error('interaction: invalid build or basis')
   const task = operation({ id, scope, basis:{ build, digest:basis }, intent, reads:{ state:basis }, writes:['state'] })
@@ -27,7 +27,18 @@ export function interaction({ id, scope, build, basis, intent }) {
 // step must be a sandbox that cannot issue external effects. Its state is
 // the complete continuation at rest. Reads from immutable inputs must be
 // pinned by the build. Observation digests are computed by the host.
-export async function reconcileInteractions({
+/**
+ * @typedef {object} ReconcileInteractionsOptions
+ * @property {any} [initial]
+ * @property {any} [observer]
+ * @property {any} [left]
+ * @property {any} [right]
+ * @property {any} [step]
+ * @property {any[]} [successors]
+ * @property {any} [signal]
+ * @property {number} [maxFuel]
+ */
+export async function reconcileInteractions(/** @type {ReconcileInteractionsOptions} */ {
   initial, observer, left, right, step, successors = [], signal, maxFuel = 1_000_000_000,
 }) {
   const a = interaction(left), b = interaction(right)
@@ -80,7 +91,18 @@ export async function reconcileInteractions({
 
 // Move one proposal across a contiguous history, proving each adjacent swap.
 // load reads immutable checkpoints. Never let a later reset conceal a conflict.
-export async function reconcileHistory({
+/**
+ * @typedef {object} ReconcileHistoryOptions
+ * @property {any} [proposal]
+ * @property {any} [history]
+ * @property {any} [load]
+ * @property {any} [observer]
+ * @property {any} [step]
+ * @property {any} [probes]
+ * @property {any} [signal]
+ * @property {number} [maxFuel]
+ */
+export async function reconcileHistory(/** @type {ReconcileHistoryOptions} */ {
   proposal, history, load, observer, step, probes = () => [], signal, maxFuel = 1_000_000_000,
 }) {
   if (!Array.isArray(history) || !history.length) throw Error('interaction: empty history')
@@ -108,10 +130,18 @@ export async function reconcileHistory({
 // A runtime must supply disposable instances with no external dispatch.
 // Equality is scoped to the adapter's named observation. Even a matching
 // projection after every probe cannot authorize a signed state transition.
-export function replayableProcess({ build, surface, open, discover = () => [], maxCost = 1_000_000_000 }) {
+/**
+ * @typedef {object} ReplayableProcessOptions
+ * @property {any} [build]
+ * @property {any} [surface]
+ * @property {any} [open]
+ * @property {any} [discover]
+ * @property {number} [maxCost]
+ */
+export function replayableProcess(/** @type {ReplayableProcessOptions} */ { build, surface, open, discover = () => [], maxCost = 1_000_000_000 }) {
   if (!build || !surface || typeof open !== 'function' || typeof discover !== 'function' ||
       !Number.isSafeInteger(maxCost) || maxCost < 1) throw Error('replay: invalid process')
-  async function experiment({ checkpoint, actions, expected = [], swap = false, signal, capture = false }) {
+  async function experiment(/** @type {{ checkpoint?: any, actions?: any, expected?: any[], swap?: boolean, signal?: any, capture?: boolean }} */ { checkpoint, actions, expected = [], swap = false, signal, capture = false }) {
     if (checkpoint?.build !== build || !Array.isArray(actions) || !actions.length || actions.length > 64 ||
         (swap && actions.length !== 2) || !Array.isArray(expected) || expected.length > actions.length + 1)
       throw Error('replay: incompatible checkpoint or actions')
@@ -323,7 +353,20 @@ function verdict(row, classes, minSamples) {
 // the driver's follow-up probes and isolation checks. generate(index, draw, t)
 // returns a command of class index. A refused command is an application
 // error. A driver error ('replay: ...') or cancellation stops the profile.
-export async function profileCommutation({
+/**
+ * @typedef {object} ProfileCommutationOptions
+ * @property {any} [process]
+ * @property {any} [build]
+ * @property {any} [classes]
+ * @property {any} [generate]
+ * @property {any} [start]
+ * @property {any[]} [seeds]
+ * @property {number} [walk]
+ * @property {number} [samples]
+ * @property {number} [minSamples]
+ * @property {any} [signal]
+ */
+export async function profileCommutation(/** @type {ProfileCommutationOptions} */ {
   process, build, classes, generate, start, seeds = [1, 2, 3], walk = 4, samples = 8, minSamples = 3, signal,
 }) {
   if (typeof process?.experiment !== 'function' || !digest(build) || !validClasses(classes) ||
@@ -397,7 +440,16 @@ export function describeCondition(when, a, b) {
 
 // "What this app can do here", derived from the package's capabilities and
 // its profile for this build. A profile for another build contributes nothing.
-export function reportCard({ build, profile, rewind = false, fork = false, merge = false, verify = false }) {
+/**
+ * @typedef {object} ReportCardOptions
+ * @property {any} [build]
+ * @property {any} [profile]
+ * @property {boolean} [rewind]
+ * @property {boolean} [fork]
+ * @property {boolean} [merge]
+ * @property {boolean} [verify]
+ */
+export function reportCard(/** @type {ReportCardOptions} */ { build, profile, rewind = false, fork = false, merge = false, verify = false }) {
   const usable = profile?.format === commutationFormat && profile.build === build &&
     validClasses(profile.classes) && Array.isArray(profile.pairs)
   const name = i => profile.classes[i].name

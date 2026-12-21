@@ -18,7 +18,7 @@ function freeze(scope, value) {
   return operation({ id: FORMAT, scope, basis: null, intent: value }).intent
 }
 
-function surface(kind, { scope, resource = kind, revision = null }, fields) {
+function surface(kind, /** @type {{ scope?: any, resource?: any, revision?: any }} */ { scope, resource = kind, revision = null }, fields) {
   if (!name(scope) || !name(resource) || (revision !== null && !name(revision))) fail('invalid surface identity or revision')
   return freeze(scope, { format: FORMAT, kind, scope, resource, revision, ...fields })
 }
@@ -29,7 +29,7 @@ function canonicalPath(path) {
 }
 
 /** A complete or explicitly scoped path projection. Accepts VFS tree/readdir entries or a path map. */
-export function observePaths({ entries, ...identity }) {
+export function observePaths(/** @type {{ entries?: any, [key: string]: any }} */ { entries, ...identity }) {
   const data = freeze(identity.scope, entries)
   if (!record(data) && !Array.isArray(data)) fail('expected a path map or VFS entries')
   const pairs = Array.isArray(data) ? data.map(entry => [entry?.path, entry]) : Object.entries(data)
@@ -44,7 +44,7 @@ export function observePaths({ entries, ...identity }) {
 }
 
 /** Rows from a single SQLite SELECT, keyed by named columns. A key component must be a non-null SQLite scalar. */
-export function observeRows({ columns, rows, key, ...identity }) {
+export function observeRows(/** @type {{ columns?: any, rows?: any, key?: any, [key: string]: any }} */ { columns, rows, key, ...identity }) {
   if (key === undefined) fail('missing explicit row key')
   const data = freeze(identity.scope, { columns, rows, key: typeof key === 'string' ? [key] : key })
   const labels = fields => Array.isArray(fields) && fields.length > 0 && fields.every(name) && new Set(fields).size === fields.length
@@ -64,7 +64,7 @@ export function observeRows({ columns, rows, key, ...identity }) {
   return surface('rows', identity, { columns: data.columns, key: data.key, entries: Object.fromEntries(entries) })
 }
 
-export function observeText({ text, ...identity }) {
+export function observeText(/** @type {{ text?: any, [key: string]: any }} */ { text, ...identity }) {
   if (typeof text !== 'string') fail('expected text')
   return surface('text', identity, { text })
 }
@@ -168,7 +168,7 @@ function mergeText(base, mine, theirs, conflicts) {
   return parts.join('')
 }
 
-const rowSchema = ({ columns, key }) => ({ columns, key })
+const rowSchema = (/** @type {{ columns?: any, key?: any }} */ { columns, key }) => ({ columns, key })
 const rowKey = (kind, key) => kind === 'rows' ? JSON.parse(key) : key
 
 /** Report entry changes, an explicit schema transition, or text splices in Unicode code-point offsets. */
@@ -253,7 +253,7 @@ async function version(value) {
 }
 
 /** Prepare an Operation from a live observation and an edit or conflict-free reconciliation. It authorizes no writes or effects. */
-export async function planSurfaceChange({ id, before, after, dependsOn = [] }) {
+export async function planSurfaceChange(/** @type {{ id?: any, before?: any, after?: any, dependsOn?: any[] }} */ { id, before, after, dependsOn = [] }) {
   const current = restoreSurface(before)
   let target = after
   if (after?.format === RECONCILIATION) {

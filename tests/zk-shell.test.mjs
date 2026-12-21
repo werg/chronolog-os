@@ -37,7 +37,7 @@ test('zk verify in the shell answers on every replica holding the verifier and o
   // The 300 KB bundle goes into the drive by reference, in one write.
   const { hash } = await putBlobDag(app.cas, new TextEncoder().encode(bundle), 'public')
   const input = { command: 'writeFile', arguments: { path: '/proof.json', casRef: casRef(hash) } }
-  const put = await (await app.submit({ domain: 'os', updates: [{ topic: 'vfs', command: 'writeFile', input }] })).materialized()
+  const put = await (await app.submit({ updates: [{ topic: 'vfs', command: 'writeFile', input }] })).materialized()
   assert.equal(put.outcome, 'accepted', put.rejectionCode)
   // The verdict is written to the drive, so the run is a fact every replica folds.
   const verified = await runOnOs(app, { name, cmd: 'zk verify /mnt/proof.json --print > /mnt/verdict.txt && cat /mnt/verdict.txt' })

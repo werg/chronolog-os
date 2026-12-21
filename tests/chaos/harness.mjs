@@ -132,7 +132,7 @@ function fencedStore(base) {
 }
 
 export class ChaosPeer {
-  constructor({ name, identity, genesis, net, store, syncIntervalMs = 0 }) {
+  constructor(/** @type {{ name?: any, identity?: any, genesis?: any, net?: any, store?: any, syncIntervalMs?: number }} */ { name, identity, genesis, net, store, syncIntervalMs = 0 }) {
     this.name = name
     this.syncIntervalMs = syncIntervalMs
     this.identity = identity

@@ -86,7 +86,7 @@ test('a late SQL constraint rolls back an entire shell fact, including staged wr
   // The successful command still holds its staged outputs. A subsequent
   // operation must never be able to apply either one a second time.
   for (const [topic, expected] of [['vfs', 'vfs:nothing_to_apply'], ['db', 'sql:nothing_to_apply']]) {
-    const stale = await app.submit({ domain: 'os', operationId: 'reapply-' + topic, updates: [
+    const stale = await app.submit({ operationId: 'reapply-' + topic, updates: [
       { topic, command: 'applyFrom', input: { command: 'applyFrom', arguments: { topic: 'os/dev' } } },
     ] })
     await app.sync()

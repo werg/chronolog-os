@@ -69,7 +69,7 @@ export function toolBuildsIndex(index) {
  * no one serves, is built on the device as before. A key names the source's SHA-256, its memory
  * and its lowering, so an index made for other bytes or limits pins nothing.
  */
-export async function pinnedWasiToolBuilds(index, wasmBytes, { maxMemoryBytes, lowerings }) {
+export async function pinnedWasiToolBuilds(index, wasmBytes, /** @type {{ maxMemoryBytes?: any, lowerings?: any }} */ { maxMemoryBytes, lowerings }) {
   if (toolBuildsIndex(index) === null) return null
   const sourceHash = await sha256Hex(wasmBytes)
   const out = {}
@@ -138,11 +138,28 @@ export function wasmImportNames(bytes) {
 }
 
 /**
+ * @typedef {object} PutWasiToolPackageOptions
+ * @property {any} [name]
+ * @property {string} [version]
+ * @property {any} [wasmBytes]
+ * @property {any} [wasmRef]
+ * @property {any} [binName]
+ * @property {any} [libFiles]
+ * @property {any} [libRoot]
+ * @property {any} [env]
+ * @property {any} [description]
+ * @property {any} [schema]
+ * @property {any} [limits]
+ * @property {any} [builds]
+ * @property {boolean} [prebuild]
+ * @property {any} [prebuildLowerings]
+ */
+/**
  * Package a `wasm32-wasip1` tool binary (and optional read-only library tree `libFiles` / `libRoot`)
  * as a canonical `chronolog-pkg/v1` (`runtime: 'wasi-proc-v3'`) DAG in `cas`, with `limits`
  * (`toolLimits`) for every run of it, if given.
  */
-export async function putWasiToolPackage(cas, {
+export async function putWasiToolPackage(cas, /** @type {PutWasiToolPackageOptions} */ {
   name,
   version = '1.0.0',
   wasmBytes = null,

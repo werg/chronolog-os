@@ -82,7 +82,7 @@ export function describeMoment(command) {
  * label, kind, paths, accepted }`; `id` is the command's fact id, which `openPast` and a link take.
  * Refused and withdrawn commands changed nothing and are left out.
  */
-export async function machineMoments(app, { topics = MACHINE_TOPICS, cursor, limit = 200 } = {}) {
+export async function machineMoments(app, /** @type {{ topics?: any, cursor?: any, limit?: number }} */ { topics = MACHINE_TOPICS, cursor, limit = 200 } = {}) {
   const page = await app.history({ topics: [...topics], ...(cursor ? { cursor } : {}), limit })
   const moments = []
   for (const command of page?.commands ?? []) {
@@ -196,6 +196,16 @@ export function restoredName(path, label) {
 const command = (topic, name, args) => ({ topic, command: name, input: { command: name, arguments: args } })
 
 /**
+ * @typedef {object} RestoreFromPastOptions
+ * @property {string} [drive]
+ * @property {any} [domain]
+ * @property {string} [onConflict]
+ * @property {string} [label]
+ * @property {any} [operationId]
+ * @property {any} [maxBytes]
+ * @property {any} [byReference]
+ */
+/**
  * Bring `root` back from `past` (a target from `openPast`, or any read-only machine) into the
  * present `app`, as one operation with a stable `operationId`, so a retry never restores twice.
  * Each write is guarded by what this device saw now: a path missing now must still be missing
@@ -212,7 +222,7 @@ const command = (topic, name, args) => ({ topic, command: name, input: { command
  * writing), or when the write is refused with `vfs:page_size_mismatch` (then sent again with the
  * bytes, under `operationId + '.bytes'`). `result.form` says which was sent: 'pages' or 'bytes'.
  */
-export async function restoreFromPast(app, past, root, {
+export async function restoreFromPast(app, past, root, /** @type {RestoreFromPastOptions} */ {
   drive = 'vfs', domain, onConflict = 'refuse', label = 'earlier', operationId, maxBytes = 4 * 1024 * 1024,
   byReference = Boolean(past?.at),
 } = {}) {
@@ -319,7 +329,7 @@ export async function restoreFromPast(app, past, root, {
  * older one ignores `pageRoot`, takes the bytes, and would write an empty file for `pageRoot`
  * alone. Anything else (no `simulate`, another refusal) answers no, and the bytes go.
  */
-export async function supportsPageRoot(app, drive, domain, { to, entry, guard }) {
+export async function supportsPageRoot(app, drive, domain, /** @type {{ to?: any, entry?: any, guard?: any }} */ { to, entry, guard }) {
   if (typeof app?.simulate !== 'function') return false
   try {
     const probe = await app.simulate({ ...(domain ? { domain } : {}),

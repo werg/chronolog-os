@@ -385,8 +385,8 @@ test('only a refused template fork can trigger a cold notebook launch', async ()
     const commands = []
     const stop = new AbortController()
     const app = {
-      query: async (_, { arguments: { pid } }) => ({ ...ready, pid }),
-      async submit({ updates }) {
+      query: async (_, /** @type {{ arguments?: any }} */ { arguments: { pid } }) => ({ ...ready, pid }),
+      async submit(/** @type {{ updates?: any }} */ { updates }) {
         const command = updates[0].command
         commands.push(command)
         if (command === 'fork' && stage === 'interrupted') stop.abort()
@@ -395,15 +395,15 @@ test('only a refused template fork can trigger a cold notebook launch', async ()
         return { materialized: async () => rejectionCode ? { outcome: 'rejected', rejectionCode } : { outcome: 'accepted' } }
       },
     }
-    const simulate = stage === 'preview' ? async ({ updates }) => ({
+    const simulate = stage === 'preview' ? async (/** @type {{ updates?: any }} */ { updates }) => ({
       outcomes: updates.map(u => u.command === 'fork' ? { outcome: 'rejected', reason: 'proc:fork_denied' } : { outcome: 'accepted' }),
     }) : null
     const lost = Object.assign(Error('child read unavailable'), { code: 'proc:unknown_pid' })
-    if (stage === 'readback') app.query = async (_, { arguments: { pid } }) => {
+    if (stage === 'readback') app.query = async (_, /** @type {{ arguments?: any }} */ { arguments: { pid } }) => {
       if (pid !== templatePid) throw lost
       return { ...ready, pid }
     }
-    if (stage === 'resume') app.query = async (_, { arguments: { pid } }) =>
+    if (stage === 'resume') app.query = async (_, /** @type {{ arguments?: any }} */ { arguments: { pid } }) =>
       pid === templatePid ? { ...ready, pid } : { pid, status: 'yielded' }
     const session = createKernelSession({ transport: procTreeKernelTransport(app, { simulate }),
       descriptorRef, templatePid, window: 'nb-test', newId: () => 'child' })

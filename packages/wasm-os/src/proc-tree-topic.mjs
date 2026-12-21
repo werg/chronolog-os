@@ -16,7 +16,7 @@ const SPAWN_FIELDS = ['pid', 'descriptorRef', 'lifecycle', 'entry', 'wasi', 'arg
 // An exec with `writes` also narrows the process's capabilities (topicWrites).
 const SPAWN_WITH_CAPABILITIES = [...SPAWN_FIELDS, 'capabilities']
 
-function watchKey({ pid, subject, prefix }) {
+function watchKey(/** @type {{ pid?: any, subject?: any, prefix?: any }} */ { pid, subject, prefix }) {
   if ([pid, subject, prefix].some(value => typeof value !== 'string' || value.length === 0 || value.length > 512)) return null
   return sha256(JSON.stringify([pid, subject, prefix]))
 }

@@ -74,7 +74,7 @@ async function runZk(args) {
   }
 }
 
-export async function runCli(args, { openSession } = {}) {
+export async function runCli(args, /** @type {{ openSession?: any }} */ { openSession } = {}) {
   if (args[0] === 'zk') return runZk(args.slice(1))
   const { values, positionals } = parseArgs({
     args, allowPositionals: true,

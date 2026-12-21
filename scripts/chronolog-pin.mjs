@@ -81,7 +81,7 @@ function run(cmd, args, opts = {}) {
   return execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', ...opts })
 }
 
-function buildFromLocal(chronologDir, { rev, allowDirty }) {
+function buildFromLocal(chronologDir, /** @type {{ rev?: any, allowDirty?: any }} */ { rev, allowDirty }) {
   const repo = resolve(chronologDir)
   if (allowDirty) {
     for (const [script, extra] of [['tools/package-standalone.mjs', ['--all', '--output', 'artifacts/standalone']], ['tools/package-peer-session.mjs', []]]) {

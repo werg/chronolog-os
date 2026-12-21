@@ -16,7 +16,16 @@ function element(tagName, attrs = {}, children = []) {
 }
 
 // Runs the bridge exactly as the apps embed it (its source text) against a stub document.
-async function run({ name, title = '', lang = null, body = [], main = false, then = async () => {} }) {
+/**
+ * @typedef {object} RunOptions
+ * @property {any} [name]
+ * @property {string} [title]
+ * @property {any} [lang]
+ * @property {any[]} [body]
+ * @property {boolean} [main]
+ * @property {any} [then]
+ */
+async function run(/** @type {RunOptions} */ { name, title = '', lang = null, body = [], main = false, then = async () => {} }) {
   const root = element('HTML', lang ? { lang } : {})
   const document = { title, readyState: 'complete', documentElement: root, head: null, body: element('BODY', {}, body),
     querySelector: () => main ? {} : null, createElement: tag => element(tag.toUpperCase()) }
@@ -29,7 +38,7 @@ async function run({ name, title = '', lang = null, body = [], main = false, the
   vm.runInNewContext(`(${installDesktopBridge})()`, window)
   await then(window, port)
   if (!port) return { said, root, document }
-  port.onmessage = ({ data }) => said.push(data)
+  port.onmessage = (/** @type {{ data?: any }} */ { data }) => said.push(data)
   await new Promise(resolve => setTimeout(resolve, 20))
   port.close()
   return { said, root, document }

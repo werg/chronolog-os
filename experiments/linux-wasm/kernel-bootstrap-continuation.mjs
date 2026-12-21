@@ -223,8 +223,8 @@ function run(code, schedule, { omitPendingResult = false } = {}) {
   throw new Error('Bootstrap exceeded the experimental transition bound')
 }
 
-const observation = ({ quanta: _quanta, checkpointHashes: _hashes, ...result }) => result
-const withoutGlobals = ({ globals: _globals, ...result }) => result
+const observation = (/** @type {{ quanta?: any, checkpointHashes?: any, [key: string]: any }} */ { quanta: _quanta, checkpointHashes: _hashes, ...result }) => result
+const withoutGlobals = (/** @type {{ globals?: any, [key: string]: any }} */ { globals: _globals, ...result }) => result
 const rawReference = run(original, [1_000_000])
 const reference = run(baseline, [1_000_000])
 assert.deepEqual(withoutGlobals(observation(reference)), withoutGlobals(observation(rawReference)),

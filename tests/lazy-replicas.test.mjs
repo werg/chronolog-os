@@ -172,7 +172,7 @@ test('a replica with no window open folds notebook runs, a terminal command and 
   const ran = await runOnOs(a, { name: 'dev', cmd: 'echo from-alice > /mnt/note.txt && echo ran', attest: true })
   assert.equal(ran.result?.exitCode, 0, ran.result?.stderr ?? ran.code)
   await execOnOs(a, { name: 'dev', argv: ['kern'], pid: 'job-1', tty: TTY, permissions: { compute: 'writers', deliver: 'writers', signal: 'writers', fork: 'writers' } })
-  const typed = await (await a.submit({ domain: 'os', attest: true, updates: [{ topic: 'procs', command: 'deliver',
+  const typed = await (await a.submit({ attest: true, updates: [{ topic: 'procs', command: 'deliver',
     input: { command: 'deliver', arguments: { pid: 'job-1', kind: 'stdin', data: '{"id":"j1","op":"execute","cell":"term","source":"x"}\r', step: true } } }] })).materialized()
   assert.equal(typed.outcome, 'accepted', typed.rejectionCode)
 

@@ -62,8 +62,20 @@ function fnv32Hex(text) {
   return h.toString(16).padStart(8, '0')
 }
 
+/**
+ * @typedef {object} TemplateProfileKeyOptions
+ * @property {string} [program]
+ * @property {string} [descriptorRef]
+ * @property {any[]} [argv]
+ * @property {Record<string, any>} [env]
+ * @property {string} [cwd]
+ * @property {any} [tty]
+ * @property {any} [packages]
+ * @property {any} [maxFuel]
+ * @property {any} [quantumFuel]
+ */
 /** Canonical profile string determining whether two launches can safely share one booted template. */
-export function templateProfileKey({ program = 'proc', descriptorRef = '', argv = [], env = {}, cwd = '/mnt', tty = DEFAULT_TEMPLATE_TTY, packages, maxFuel, quantumFuel } = {}) {
+export function templateProfileKey(/** @type {TemplateProfileKeyOptions} */ { program = 'proc', descriptorRef = '', argv = [], env = {}, cwd = '/mnt', tty = DEFAULT_TEMPLATE_TTY, packages, maxFuel, quantumFuel } = {}) {
   const sortedEnv = Object.entries(record(env) ? env : {})
     .filter(([, v]) => v !== undefined && v !== null)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -180,8 +192,22 @@ export function pythonReplTemplatePid(descriptorRef) {
   return `tpl-python-repl-${descriptorRef.slice('cas:sha256-'.length, 'cas:sha256-'.length + 12)}`
 }
 
+/**
+ * @typedef {object} TemplateSpawnUpdatesOptions
+ * @property {string} [topic]
+ * @property {any} [pid]
+ * @property {any} [descriptorRef]
+ * @property {any[]} [argv]
+ * @property {Record<string, any>} [env]
+ * @property {string} [cwd]
+ * @property {any} [tty]
+ * @property {any} [maxFuel]
+ * @property {any} [quantumFuel]
+ * @property {any} [permissions]
+ * @property {any} [packages]
+ */
 /** Build the `procs` spawn update for a clean template process (neutral canonical 80x24 TTY). */
-export function templateSpawnUpdates({
+export function templateSpawnUpdates(/** @type {TemplateSpawnUpdatesOptions} */ {
   topic = 'procs',
   pid,
   descriptorRef,
@@ -223,11 +249,22 @@ export function templateSpawnUpdates({
 }
 
 /**
+ * @typedef {object} TemplateForkUpdatesOptions
+ * @property {string} [topic]
+ * @property {any} [templatePid]
+ * @property {any} [fromStep]
+ * @property {any} [fromCheckpointRoot]
+ * @property {any} [childPid]
+ * @property {any} [permissions]
+ * @property {any} [tty]
+ * @property {any} [initialInput]
+ */
+/**
  * Build an atomic single-fact O(1) CoW fork from a clean template with post-fork personalization:
  * `fork` -> optional `setPermissions` (restore interactive deliver rights for child) -> optional
  * `resize` (SIGWINCH) -> optional `initialInput` (`deliver` with `step: true` in the same fact).
  */
-export function templateForkUpdates({
+export function templateForkUpdates(/** @type {TemplateForkUpdatesOptions} */ {
   topic = 'procs',
   templatePid,
   fromStep = null,
@@ -268,10 +305,22 @@ export function templateForkUpdates({
 }
 
 /**
+ * @typedef {object} WarmTemplateForkUpdatesOptions
+ * @property {string} [topic]
+ * @property {any} [templatePid]
+ * @property {any} [fromStep]
+ * @property {any} [fromCheckpointRoot]
+ * @property {any} [childPid]
+ * @property {any} [permissions]
+ * @property {any} [tty]
+ * @property {any} [initialInput]
+ * @property {any[]} [extraUpdates]
+ */
+/**
  * Build an atomic single-fact O(1) CoW fork from a clean template with post-fork personalization
  * and optional co-committed updates (e.g. a window manager `openWindow` command).
  */
-export function warmTemplateForkUpdates({
+export function warmTemplateForkUpdates(/** @type {WarmTemplateForkUpdatesOptions} */ {
   topic = 'procs',
   templatePid,
   fromStep = null,
@@ -324,11 +373,29 @@ function memberCanForkTemplate(proc, member = null) {
 }
 
 /**
+ * @typedef {object} FindWarmProcessTemplateOptions
+ * @property {any} [program]
+ * @property {any} [descriptorRef]
+ * @property {any} [argv]
+ * @property {any} [env]
+ * @property {string} [cwd]
+ * @property {any} [tty]
+ * @property {any} [maxFuel]
+ * @property {any} [quantumFuel]
+ * @property {any} [packages]
+ * @property {any} [trees]
+ * @property {any} [session]
+ * @property {any} [member]
+ * @property {any} [readyCheck]
+ * @property {boolean} [queryOnDemand]
+ * @property {string} [osTopic]
+ */
+/**
  * Find a clean, fork-eligible warm template process for `program`, either from an already-read
  * `trees` map or lazily on demand via `session.query(processTreeTopic(pid), ...)` so cold boots
  * never have to materialize dormant `proc-tree/tpl-*` topics upfront.
  */
-export async function findWarmProcessTemplate({
+export async function findWarmProcessTemplate(/** @type {FindWarmProcessTemplateOptions} */ {
   program,
   descriptorRef = null,
   argv = null,
@@ -407,10 +474,18 @@ export function deterministicForkSeed(childPid, checkpointRoot = '') {
 }
 
 /**
+ * @typedef {object} CreateProcessTemplatePoolOptions
+ * @property {any} [transport]
+ * @property {string} [topic]
+ * @property {any} [maxTemplates]
+ * @property {any} [startQuanta]
+ * @property {any} [defaultPermissions]
+ */
+/**
  * Generalized semi-automatic Process Template Pool over any `procs` transport
  * (`{ get(pid), list?(), apply(updates, opts) }`).
  */
-export function createProcessTemplatePool({
+export function createProcessTemplatePool(/** @type {CreateProcessTemplatePoolOptions} */ {
   transport,
   topic = 'procs',
   maxTemplates = DEFAULT_TEMPLATE_MAX,
@@ -505,7 +580,7 @@ export function createProcessTemplatePool({
    * `autoSeed: true`), bundling `fork` + `setPermissions` + `resize` in one atomic fact.
    * Falls back cleanly to a direct cold spawn when `policy: 'never'` or template seeding is unavailable.
    */
-  async function forkOrSpawn(spec, {
+  async function forkOrSpawn(spec, /** @type {{ childPid?: any, policy?: string, autoSeed?: boolean, tty?: any, permissions?: any, signal?: any }} */ {
     childPid,
     policy = 'auto',
     autoSeed = true,
@@ -623,7 +698,7 @@ export function procTreeTemplateTransport(app, { topic = 'procs', domain = 'os',
       const state = await app.query(topic, { query: 'list', arguments: {} })
       return state?.procs ?? {}
     },
-    async apply(updates, { check, signal = null } = {}) {
+    async apply(updates, /** @type {{ check?: any, signal?: any }} */ { check, signal = null } = {}) {
       if (signal?.aborted) throw templateError('aborted', 'Template operation was cancelled.')
       const op = await submitOperation(app, { domain, attest, updates, ...(signal && { signal }) })
       const done = await observeOperation(op)

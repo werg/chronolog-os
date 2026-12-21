@@ -34,6 +34,18 @@ const IDLE_TICK = 50_000
 const FIRST_PORT = 40_000
 
 /**
+ * @typedef {object} RunCommandOptions
+ * @property {any} [machine]
+ * @property {any} [drive]
+ * @property {any[]} [users]
+ * @property {any} [log]
+ * @property {any} [device]
+ * @property {any} [command]
+ * @property {any} [timeMs]
+ * @property {any} [maxCycles]
+ * @property {boolean} [keep]
+ */
+/**
  * `machine`: an open `chronolog:machine` (step, read9p, complete9p, vsockPush, vsockDrain).
  * `device`: what the last command left (`{ ninep, nextPort }`) or null.
  * `users`: the machine's users (`[{ principal, user, uid }]`), which it looks up through the share.
@@ -43,7 +55,7 @@ const FIRST_PORT = 40_000
  * Returns `{ result, device, cycles, users }` or `{ rejected, cycles, users }` (`users`: the lookups
  * it made, `UserTable.reads`).
  */
-export function runCommand({ machine, drive, users = [], log = null, device = null, command, timeMs, maxCycles, keep = true }) {
+export function runCommand(/** @type {RunCommandOptions} */ { machine, drive, users = [], log = null, device = null, command, timeMs, maxCycles, keep = true }) {
   const server = new NinePServer({ drive, timeMs, state: device?.ninep ?? null, users, log })
   let nextPort = device?.nextPort ?? FIRST_PORT
   const rx = []
@@ -123,6 +135,15 @@ const EXECD_RETRY_CYCLES = 20_000_000
 const CONSOLE_KEPT = 8192
 
 /**
+ * @typedef {object} BootMachineOptions
+ * @property {any} [machine]
+ * @property {any} [drive]
+ * @property {any[]} [users]
+ * @property {any} [log]
+ * @property {any} [timeMs]
+ * @property {any} [maxCycles]
+ */
+/**
  * Boot a fresh machine (opened with `open({ boot })`) to the point every command starts from: Linux
  * up, the drive mounted, `chronolog-execd` answering. Steps it, serving 9P from the drive and
  * refusing vsock connections, until the console says `READY_MARKER`; then asks execd for a ping,
@@ -131,7 +152,7 @@ const CONSOLE_KEPT = 8192
  * Returns `{ result, device, cycles, users }` (`result.stdout`: the console's last bytes) or
  * `{ rejected, cycles, console }`.
  */
-export function bootMachine({ machine, drive, users = [], log = null, timeMs, maxCycles }) {
+export function bootMachine(/** @type {BootMachineOptions} */ { machine, drive, users = [], log = null, timeMs, maxCycles }) {
   const server = new NinePServer({ drive, timeMs, state: null, users, log })
   let nextPort = FIRST_PORT
   const rx = []

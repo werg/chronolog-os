@@ -476,7 +476,7 @@ function reasonText(failure) {
  * first code with a family. `details` is the code text to show small, or null.
  * Returns null when there is nothing to explain (no code, no limit, no known shell line).
  */
-export function explainFailure(failure, { stderr, status } = {}) {
+export function explainFailure(failure, /** @type {{ stderr?: any, status?: any }} */ { stderr, status } = {}) {
   const limit = explainLimit({ status: status ?? failure?.status ?? failure?.exitCode, stderr: stderr ?? failure?.stderr })
   if (limit) return limit
   const text = reasonText(failure)
@@ -496,7 +496,7 @@ export function explainFailure(failure, { stderr, status } = {}) {
  * A run's limit, from its exit status or its stderr line: SIGXCPU (status 152 and
  * `sh: <cmd>: CPU time limit exceeded`) or an out-of-memory line. Null otherwise.
  */
-export function explainLimit({ status, stderr } = {}) {
+export function explainLimit(/** @type {{ status?: any, stderr?: any }} */ { status, stderr } = {}) {
   const line = String(stderr ?? '')
   const cpu = /(?:^|\n)sh: ([^\n:]+): CPU time limit exceeded/u.exec(line)
   if (cpu || status === CPU_LIMIT_STATUS) {

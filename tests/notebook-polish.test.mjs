@@ -89,8 +89,8 @@ test('a cell\'s progress is the requests the kernel reported, and the reply is s
   const heard = []
   const transport = {
     get: async () => ({ status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1, stdout: '' }),
-    async apply(updates, { check }) { const after = { ...waiting, pid: 'k' }; check({ k: after }); return { k: after } },
-    async settled(pid, { onStep, fromStep }) {
+    async apply(updates, /** @type {{ check?: any }} */ { check }) { const after = { ...waiting, pid: 'k' }; check({ k: after }); return { k: after } },
+    async settled(pid, /** @type {{ onStep?: any, fromStep?: any }} */ { onStep, fromStep }) {
       assert.equal(fromStep, 3)
       onStep({ ...waiting, step: 4, stdout: waiting.stdout + fetched(wheel, 2048) })
       onStep({ ...done, step: 5 })
@@ -122,7 +122,7 @@ test('a cell whose processes wait on pipes is committed and answered by the step
   const settledCalls = []
   const transport = {
     get: async () => ({ pid: 'k', status: 'waiting', waitReason: 'stdin', step: 2, checkpointRoot: root(2), incarnation: 1, stdout: '' }),
-    async apply(updates, { check }) { check({ k: waiting }); return { k: waiting } },
+    async apply(updates, /** @type {{ check?: any }} */ { check }) { check({ k: waiting }); return { k: waiting } },
     async settled(pid, options) {
       settledCalls.push([pid, options.fromStep])
       return { pid: 'k', status: 'waiting', waitReason: 'stdin', step: 6, checkpointRoot: root(6), incarnation: 1, stdout: reply, stdoutDelta: reply }
@@ -165,7 +165,7 @@ test('ending a kernel signs a SIGKILL only when the tree shows it ended, and an 
   let kills = true
   const transport = {
     get: async pid => tree[pid] ?? null,
-    async apply(updates, { check }) {
+    async apply(updates, /** @type {{ check?: any }} */ { check }) {
       const pid = updates[0].input.arguments.pid
       check({ [pid]: { ...tree[pid], status: kills ? 'killed' : tree[pid].status } })
       applied.push(updates)
@@ -236,7 +236,7 @@ function frameBridge(t) {
   window.window = window
   vm.runInNewContext(`(${installDesktopBridge})()`, window)
   const said = []
-  port.onmessage = ({ data }) => said.push(data)
+  port.onmessage = (/** @type {{ data?: any }} */ { data }) => said.push(data)
   // An open port keeps the test process alive, so it closes however the test ends.
   t.after(() => port.close())
   const settle = () => new Promise(resolve => setTimeout(resolve, 20))

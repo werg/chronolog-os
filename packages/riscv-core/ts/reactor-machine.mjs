@@ -32,7 +32,7 @@ export class DevicePageMissing extends Error {
  * did: guest cycles, RAM pages faulted in and written back.
  */
 export class ReactorMachine {
-  constructor({ cas, ramRoot = null, snapshot = new Uint8Array(0), profile = 1, ramSize = 256 * 1024 * 1024, partition = 'public', module = null }) {
+  constructor(/** @type {{ cas?: any, ramRoot?: any, snapshot?: any, profile?: number, ramSize?: any, partition?: string, module?: any }} */ { cas, ramRoot = null, snapshot = new Uint8Array(0), profile = 1, ramSize = 256 * 1024 * 1024, partition = 'public', module = null }) {
     if (!module) throw new Error('REACTOR_MODULE_REQUIRED')
     const { module: mod } = module
     this.usage = { pageReads: 0, pageWrites: 0 }
@@ -119,7 +119,7 @@ export class ReactorMachine {
   }
 
   /** Run up to `maxCycles` guest cycles (after moving the timer to `advanceMtime`, when given). */
-  step({ maxCycles, advanceMtime = 0n }) {
+  step(/** @type {{ maxCycles?: any, advanceMtime?: any }} */ { maxCycles, advanceMtime = 0n }) {
     this.missingHash = null
     return this._stop(this.x.cm_step(BigInt(maxCycles), BigInt(advanceMtime)))
   }
@@ -128,7 +128,7 @@ export class ReactorMachine {
    * After a `pageMissing` stop (`stop.hash`: the CAS node to fetch into `cas`), continue the step for
    * the cycles it had left: the two halves are the one step an uninterrupted run would have made.
    */
-  resume({ maxCycles }) {
+  resume(/** @type {{ maxCycles?: any }} */ { maxCycles }) {
     this.missingHash = null
     return this._stop(this.x.cm_resume(BigInt(maxCycles)))
   }

@@ -22,7 +22,14 @@ async function chooseRelease(app, topic, name, range) {
   return { version, candidate: releases.get(version) }
 }
 
-export function channelResolver({ cas, declarations = [], channels, verifyPublishers }) {
+/**
+ * @typedef {object} ChannelResolverOptions
+ * @property {any} [cas]
+ * @property {any[]} [declarations]
+ * @property {any} [channels]
+ * @property {any} [verifyPublishers]
+ */
+export function channelResolver(/** @type {ChannelResolverOptions} */ { cas, declarations = [], channels, verifyPublishers }) {
   if (!Array.isArray(declarations)) throw new Error('ENV_CHANNELS_INVALID')
   const policies = new Map()
   for (const item of declarations) {

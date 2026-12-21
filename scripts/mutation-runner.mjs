@@ -12,7 +12,7 @@ const escapeRegex = RegExp.escape ?? (text => text.replace(/[.*+?^${}()|[\]\\]/g
 // `inventory` is the committed file of per-site counts the list must still satisfy, and the
 // ledger requires a detected verdict for every mutation the list declares (mutation-ledger.mjs).
 // With --update-inventory the run only rewrites the inventory from the list.
-export async function verifyMutations({ sites, inputs, inventory }) {
+export async function verifyMutations(/** @type {{ sites?: any, inputs?: any, inventory?: any }} */ { sites, inputs, inventory }) {
   const root = resolve(import.meta.dirname, '..')
   if (typeof inventory !== 'string') throw new Error('verifyMutations needs the path of its committed mutation inventory')
   if (useInventory(sites, resolve(root, inventory))) return 0
@@ -33,7 +33,7 @@ export async function verifyMutations({ sites, inputs, inventory }) {
           'Baseline failed ' + name + ' ' + clean.failures[0]?.reason)
         return { name, path, target, source, run }
       },
-      async mutation({ name, target, source, run }, { from, to, witness }) {
+      async mutation(/** @type {{ name?: any, target?: any, source?: any, run?: any }} */ { name, target, source, run }, /** @type {{ from?: any, to?: any, witness?: any }} */ { from, to, witness }) {
         assert.ok(from !== to && source.split(from).length === 2, 'Missing or ambiguous mutation ' + from)
         writeFileSync(target, source.replace(from, () => to))
         const result = await run()

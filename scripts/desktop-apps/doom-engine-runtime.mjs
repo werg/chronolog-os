@@ -50,7 +50,16 @@ function command(input) {
 
 // seats marines (2 to 4) play co-op from the map's player starts. seat picks
 // whose view frame() shows; the simulation is the same for every seat.
-export async function createEngine({ wad, seat = 0, seats = 2, episode = 1, map = 1, skill = 2 } = {}) {
+/**
+ * @typedef {object} CreateEngineOptions
+ * @property {any} [wad]
+ * @property {number} [seat]
+ * @property {number} [seats]
+ * @property {number} [episode]
+ * @property {number} [map]
+ * @property {number} [skill]
+ */
+export async function createEngine(/** @type {CreateEngineOptions} */ { wad, seat = 0, seats = 2, episode = 1, map = 1, skill = 2 } = {}) {
   validInteger(seats, 2, 4, 'seats')
   validInteger(seat, 0, seats - 1, 'seat')
   validInteger(episode, 1, 1, 'episode')
@@ -85,7 +94,7 @@ export async function createEngine({ wad, seat = 0, seats = 2, episode = 1, map 
   return {
     get tic() { return tic },
     width, height, ticRate,
-    tick({ inputs, render = true } = {}) {
+    tick(/** @type {{ inputs?: any, render?: boolean }} */ { inputs, render = true } = {}) {
       if (!Array.isArray(inputs) || inputs.length !== seats) throw new TypeError(`Each tic needs ${seats} inputs`)
       const commands = Array.from({ length: 4 }, (_, i) => i < seats ? command(inputs[i]) : [0, 0, 0, 0]).flat()
       tic = capture.frame([], () => runtime._chronolog_tick(...commands, render ? seat : -1))

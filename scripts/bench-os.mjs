@@ -51,7 +51,7 @@ async function bounded(promise, what, ms = OP_TIMEOUT_MS) {
 // OS scenarios (one process: cold creation first, then the warm paths)
 // ---------------------------------------------------------------------------------------------
 
-export async function osGroup({ rounds, shared = false, shellOnly = false }) {
+export async function osGroup(/** @type {{ rounds?: any, shared?: boolean, shellOnly?: boolean }} */ { rounds, shared = false, shellOnly = false }) {
   const tImport = performance.now()
   const [{ LogApplicationSession, LogService, createLog, createLogIdentity, notaryPolicy, perfCounters, resetPerfCounters },
     { MemoryBytesStore, ContentAddressedStore }, { bindOsTopic }, os, pkgs, procTree] = await Promise.all([
@@ -428,7 +428,7 @@ export function hotLoopProgram(variant = 'sv39') {
   return out
 }
 
-export async function riscvLoopGroup({ engine, cycles, variant = 'sv39' }) {
+export async function riscvLoopGroup(/** @type {{ engine?: any, cycles?: any, variant?: string }} */ { engine, cycles, variant = 'sv39' }) {
   const [{ ContentAddressedStore, MemoryBytesStore, MerklePageFile }, { encodeBootBundle }, reactor, jetMod] = await Promise.all([
     import('@chronolog/records'), import('../packages/riscv-core/ts/boot.mjs'),
     import('../packages/riscv-core/ts/reactor.mjs'), import('../packages/riscv-core/ts/riscv-jet.mjs'),
@@ -492,7 +492,7 @@ export async function riscvLoopGroup({ engine, cycles, variant = 'sv39' }) {
 // Linux boot to the image's ready line, in the derivation a `vm/<name>` boot runs (opt-in: minutes)
 // ---------------------------------------------------------------------------------------------
 
-export async function vmBootGroup({ engine }) {
+export async function vmBootGroup(/** @type {{ engine?: any }} */ { engine }) {
   const [{ ContentAddressedStore, MemoryBytesStore }, { JetRegistry, QuickJsSandbox }, { DEFAULT_RUNTIME_MANIFEST }, machines, jetMod] = await Promise.all([
     import('@chronolog/records'), import('@chronolog/materializer'), import('@chronolog/protocol'),
     import('../packages/vm/src/machines.mjs'), import('../packages/riscv-core/ts/riscv-jet.mjs'),
