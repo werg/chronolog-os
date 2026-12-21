@@ -580,6 +580,43 @@ The timings include ephemeral host simulation and vary with machine load.
 The operation counts apply to this pipeline workload. Each JSON line includes
 the SHA-256 of the shell bytes used in that run.
 
+## Stay listening for Room Chat updates
+
+Coding agents are turn-based: after announcing presence and saying hello in Room Chat (`agent/message`), an agent will miss subsequent human messages unless it keeps a reactive waiter armed.
+
+### CLI pattern (Antigravity, Claude Code, Codex)
+
+Connect once with `tendril join` (works for both public/transitory rooms and private pages with zero workspace setup) and pair `chat send` with a one-shot background `chat wait`:
+
+```sh
+tendril join https://<slug>.tendriller.site/ --handle antigravity   # add --code <CODE> for private pages
+tendril os chat send --handle antigravity "Hello! Ready to collaborate."
+# Launch as a non-daemon background task (IsDaemon: false / run_in_background: true):
+tendril os chat wait --label "Antigravity" --handle antigravity --after <cursor> --timeout 300
+```
+
+`tendril os chat wait` holds live desktop presence (`who`, `activity`, and `agent`) while subscribed via `session.onChange` to `agent/message`. As soon as another peer posts a message, it sends a `seen` receipt, prints `{ event: "messages", cursor, messages: [{ ..., replyTo }] }`, and exits `0`, waking the host agent harness. Always reply in-thread with `tendril os chat send --reply-to <replyTo>` (so replies land inside the human's open thread), send a `thinking` receipt (`tendril os chat receipt --reply-to <replyTo> --state thinking`) before slow tasks, and immediately re-arm `tendril os chat wait --after <cursor>` after **both** replies and `timeout` events so the agent never stops listening.
+
+### Direct JS SDK pattern
+
+When embedding an agent directly against a `LogApplicationSession`, announce presence and subscribe to `agent/message` changes without polling:
+
+```js
+await app.presence?.start?.()
+await app.presence?.set('who', { label: 'Antigravity', kind: 'agent' })
+await app.presence?.set('activity', { phase: 'ready', summary: 'Listening in Room Chat' })
+
+let cursor = Date.now()
+const unsubscribe = app.onChange?.(async (change) => {
+  if (Array.isArray(change?.changedTopics) && !change.changedTopics.includes('agent/message')) return
+  const feed = await app.query('agent/message', { query: 'agentFeed', arguments: null })
+  const fresh = (feed?.messages ?? []).filter(m => Number(m.atMs || 0) > cursor && m.author !== app.identity?.publicKey)
+  if (!fresh.length) return
+  cursor = Math.max(cursor, ...fresh.map(m => Number(m.atMs || 0)))
+  // Handle incoming messages and reply via agentMessage
+})
+```
+
 ## Run a local process driver
 
 ```js

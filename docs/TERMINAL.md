@@ -6,24 +6,24 @@ The host command is `tendril`. Check `tendril shell --help` for the integrated c
 
 ## Connect once
 
-For the local Desktop demo, copy the line after `SHELL` in the host output. The host already runs an agent. To reuse that workspace across commands, set the path in your current host shell.
+For any live public or private Desktop URL, connect in one command (zero workspace setup for public rooms; auto-reuses `~/.local/share/tendriller/workspace` and starts the local daemon on demand for private pages):
 
 ```sh
-export TENDRIL_WORKSPACE=/path/from/the/host/application
-tendril page list
+# Public / shared room URL:
+tendril join "$DESKTOP_URL" --handle atlas
+# Private Desktop with a one-time invite code:
+tendril join "$DESKTOP_URL" --code tj_... --handle atlas
+
+# Subsequent commands automatically target the active context:
+tendril os snapshot
 tendril ps
 tendril shell
+tendril exec pwd
+tendril os chat send --handle atlas "Hello!"
+tendril os chat wait --label "Atlas" --handle atlas --after <cursor> --timeout 300
 ```
 
-In an existing project, run `tendril agent run` from the workspace in a separate terminal if needed. The CLI discovers the workspace from a subdirectory. With multiple pages, select one explicitly, for example `tendril --page desktop shell`.
-
-For a public page, set `DESKTOP_URL` to the full HTTPS page root and run the following as a guest. Permissions depend on the page. A trusted certificate is required. Use the workspace route for the self-signed local demo or an enrolled identity.
-
-```sh
-tendril ps --url "$DESKTOP_URL"
-tendril shell --url "$DESKTOP_URL"
-tendril exec --url "$DESKTOP_URL" pwd
-```
+You can still override targets per command with `--url "$DESKTOP_URL"`, `--context <name>`, `--page <slug>`, or `TENDRIL_WORKSPACE=/path/to/workspace` (for a local Desktop demo, copy the `SHELL` path if reusing its workspace).
 
 ## Run, inspect and resume
 
@@ -58,16 +58,16 @@ The first start provisions the image and page and can take minutes. The command 
 ## Switch desktops
 
 ```sh
-tendril context add local --project demo
+tendril context add local --project demo --use --force
 tendril context add staging --workspace /path/to/staging --page desktop
-tendril context add global --url "$DESKTOP_URL"
+tendril context add global --url "$DESKTOP_URL" --use --force
 tendril context use local
 tendril context list
 tendril inspect
 tendril ps --context global
 ```
 
-Explicit targets win. Otherwise the CLI uses `TENDRIL_CONTEXT`, then `TENDRIL_WORKSPACE`, then the selected context. Use `tendril context clear` to drop the default. Use `tendril context remove staging` to forget an inactive target. URL contexts open a fresh guest each time. Use an enrolled workspace to retain identity and recover operations.
+Explicit targets (`--url`, `--context`, `--page`, `--project`) win. Otherwise the CLI uses `TENDRIL_CONTEXT`, then the selected context, then `TENDRIL_WORKSPACE`. `tendril join "$DESKTOP_URL"` is shorthand for adding and selecting a URL context. Use `tendril context clear` to drop the default or `tendril context remove staging` to forget a target.
 
 ## Measure delivery and recover a command
 
