@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { UPDATE_FLAG } from './mutation-ledger.mjs'
 import { verifyMutations } from './mutation-runner.mjs'
 
 const native = 'experiments/linux-reentry/kernel-'
@@ -45,7 +46,7 @@ const lazyTest = ['tests/lazy-replicas.test.mjs',
   'a replica with no window open folds notebook runs, a terminal command and a job without running or fetching them, and runs a cell only when it acts']
 const conflictTest = 'tests/conflict-markers.test.mjs'
 const conflictMarkers = 'scripts/check-conflict-markers.mjs'
-const sites = [
+export const sites = [
   ['tests/optimistic-os.test.mjs', 'native command receipts use the binding scope while retries keep the local ID', osBrowser, [
     ["&& receipt.operationId !== receiptId) {", "&& false) {", 'never attribute another binding’s output to a local command'],
   ]],
@@ -1009,20 +1010,38 @@ const sites = [
       "async function rewind(label, { operationId } = {}) {\n    const cp = savedCheckpoints.get(label)\n    if (!cp) return { label, restored: [], deleted: [] }",
       'SANDBOX_CHECKPOINT_NOT_FOUND'],
   ]],
+  // The ledger that replaces a hand-kept mutation count (scripts/mutation-ledger.mjs)
+  ['tests/mutation-ledger.test.mjs', 'a list that lost a mutation or a site fails its inventory; one that gained entries passes and says so', 'scripts/mutation-ledger.mjs', [
+    ['.filter(([key, count]) => (have[key] ?? 0) < count)', '.filter(([key, count]) => (have[key] ?? 0) === 0 && count > 0)', 'a mutation dropped from a site is refused'],
+  ]],
+  ['tests/mutation-ledger.test.mjs', 'every declared mutation owes one detected verdict: a skipped, repeated, reordered or undetected one, or an empty run, fails', 'scripts/mutation-ledger.mjs', [
+    ['    if (at(owed, i) !== at(verdicts, i)) {', '    if (false) {', 'a mutation that never ran has no verdict'],
+    ['  const other = verdicts.filter(v => v.outcome !== \'detected\')\n  if (other.length)', '  const other = []\n  if (other.length)', 'a survived mutation has no detected verdict'],
+  ]],
+  ['tests/mutation-ledger.test.mjs', 'runLedger gives each declared mutation its verdict, in order, and fails a check that skips, survives or answers nothing', 'scripts/mutation-ledger.mjs', [
+    ["      if (outcome !== 'detected') throw new Error('Mutation '", "      if (false) throw new Error('Mutation '", 'a check that gives no detected verdict'],
+    ['mutations.length === 0 ||', '', 'a site with no mutation runs only its baseline'],
+  ]],
 ]
 
-// Resolve the pinned SDK before the libffi test runs inside a copy without the flake.
-process.env.WASI_SDK ??= execFileSync('nix', ['eval', '--raw', '.#autoport.python.sdk.outPath'], {
-  cwd: resolve(import.meta.dirname, '..'), encoding: 'utf8',
-}).trim()
-
-await verifyMutations({
-  inputs: ['scripts/desktop-apps/excalidraw-gesture.mjs', 'scripts/desktop-apps/excalidraw.mjs',
+export const inputs = ['scripts/desktop-apps/excalidraw-gesture.mjs', 'scripts/desktop-apps/excalidraw.mjs',
     'scripts/desktop-apps/excalidraw-seed.mjs', notebookPreview, 'experiments/linux-reentry', 'packages/wasm-os/src', 'scripts/build-job-programs.mjs', 'scripts/build-python-image.mjs',
     'packages/wasm-apps/artifacts', 'packages/wasm-os/artifacts', 'packages/wasm-os/package.json',
     'packages/wasm-os-tools', 'packages/wasm-os-apps', packageCheck, 'scripts/check-npm-release.mjs',
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs', 'tests/wizer-snapshot-fixture.mjs',
-    'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/notebook-theme.mjs', 'scripts/desktop-apps/notebook.mjs', 'scripts/desktop-apps/notebook-view.mjs', 'scripts/desktop-apps/notebook/package.json', 'scripts/desktop-apps/chess.mjs', 'tests/contrast.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
-  sites,
-  expected: 376,
-})
+    'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/notebook-theme.mjs', 'scripts/desktop-apps/notebook.mjs', 'scripts/desktop-apps/notebook-view.mjs', 'scripts/desktop-apps/notebook/package.json', 'scripts/desktop-apps/chess.mjs', 'tests/contrast.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs',
+  // What tests import for their temporary directories, and the ledger the mutation runner is itself tested through
+  'tests/temp-dir.mjs', 'scripts/owned-temp-dir.mjs', 'scripts/mutation-ledger.mjs']
+// The committed counts the list above must still satisfy (scripts/mutation-ledger.mjs):
+// node scripts/test-mutations.mjs --update-inventory records the list's current counts
+export const inventory = 'scripts/test-mutations.inventory.json'
+
+if (import.meta.main ?? process.argv[1] === import.meta.filename) {
+  // Resolve the pinned SDK before the libffi test runs inside a copy without the flake.
+  if (!process.argv.includes(UPDATE_FLAG)) {
+    process.env.WASI_SDK ??= execFileSync('nix', ['eval', '--raw', '.#autoport.python.sdk.outPath'], {
+      cwd: resolve(import.meta.dirname, '..'), encoding: 'utf8',
+    }).trim()
+  }
+  await verifyMutations({ inputs, sites, inventory })
+}
