@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM"],
+    "types": ["node", "@chronolog/materializer/reducer-env"],
+    "tsBuildInfoFile": ".cache/typecheck/node.tsbuildinfo"
+  },
+  "include": ["scripts", "tests", "packages", "experiments", "verification", "types/*.d.ts"],
+  "exclude": [
+    "**/node_modules", "**/artifacts", "**/target", "**/build", "**/dist",
+    "scripts/desktop-apps/*-view.mjs", "scripts/desktop-apps/emport/page.mjs",
+    "packages/nix-autoport/jobs", "packages/wasm-os/crates",
+    "experiments/linux-reentry/compiler-provenance.mjs"
+  ]
+}
