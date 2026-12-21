@@ -344,7 +344,11 @@ function render(animate = false) {
     proof.className = 'proof ' + kind
     proof.dataset.trust = b.state
     proof.querySelector('b').textContent = 'Engine: ' + move.san
-    proof.querySelector('.trust').replaceChildren(Object.assign(badge(b.text, b.tone, { title: b.detail }), { dataset: { trust: b.state } }))
+    // An element's dataset is read-only: assigning it throws, and the throw stopped local() before
+    // it told the Desktop, so an engine move was never saved
+    const trust = badge(b.text, b.tone, { title: b.detail })
+    trust.dataset.trust = b.state
+    proof.querySelector('.trust').replaceChildren(trust)
     proof.querySelector('.detail').textContent = text
     // The search's own view of the position it moved from: the score, how deep, the line it expects
     const analysis = chess.analysisView(state, lastEngine)
