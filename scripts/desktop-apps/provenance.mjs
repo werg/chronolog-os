@@ -185,7 +185,7 @@ export function mergeInputs(...specs) {
  * Hashes every input of one app: `{ files, packages }`, both sorted by name.
  * `repo` is this checkout; `tendriller` the checkout whose helpers and design the bundler inlines.
  */
-export async function sourceInputs(spec, { repo, tendriller }) {
+export async function sourceInputs(spec, /** @type {{ repo: string, tendriller?: string }} */ { repo, tendriller }) {
   const { modules, files, aliases, packages, tendrillerPackages, locks } = mergeInputs(spec)
   const roots = [['chronolog-os', resolve(repo)], ['tendriller', tendriller ? resolve(tendriller) : null]]
   const keyOf = path => {

@@ -25,7 +25,7 @@ const INSTALL_EMSDK = 'Install the pinned SDK: git clone https://github.com/emsc
  * (its environment is merged into `env`). Stops with what to install when neither exists, or when the
  * compiler is not the version the builders pin (`pin`, as `emcc --version` prints it after its name).
  */
-export async function activateEmscripten(/** @type {{ env?: NodeJS.ProcessEnv, home?: string, pin?: string, exec?: typeof run }} */ { env = process.env, home = homedir(), pin, exec = run } = {}) {
+export async function activateEmscripten(/** @type {{ env?: NodeJS.ProcessEnv, home?: string, pin?: string, exec?: (file: string, args: string[], options?: any) => Promise<{ stdout: string, stderr?: string }> }} */ { env = process.env, home = homedir(), pin, exec = run } = {}) {
   let via = 'PATH'
   if (!which('emcc', env.PATH)) {
     const script = join(home, 'emsdk/emsdk_env.sh')

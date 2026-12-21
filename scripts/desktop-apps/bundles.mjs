@@ -24,7 +24,7 @@ const jsonFiles = async directory => (await readdir(directory).catch(() => [])).
 const exists = path => stat(path).then(() => true, () => false)
 
 /** The record an app's bundles should carry for the inputs on disk now. */
-export async function currentRecord(app, { repo = defaultRepo, tendriller, compiles = registry.compiles }) {
+export async function currentRecord(app, /** @type {{ repo?: string, tendriller?: string, compiles?: Record<string, any> }} */ { repo = defaultRepo, tendriller, compiles = registry.compiles }) {
   const inputs = mergeInputs(compiles[app.compile]?.inputs, app.inputs)
   return sourceRecord(await sourceInputs(inputs, { repo, tendriller }))
 }
@@ -43,7 +43,7 @@ export const rebuildCommand = (ids, { chronologOs = '../chronolog-os', tendrille
  * every bundle is where it belongs, records its inputs and was built from the inputs on disk now.
  * kinds: misplaced, missing, unreadable, no-source, inconsistent, stale, unregistered, cannot-compute.
  */
-export async function checkBundles({ tendriller, repo = defaultRepo, apps = registry.apps, compiles = registry.compiles, ids }) {
+export async function checkBundles(/** @type {{ tendriller: string, repo?: string, apps?: any[], compiles?: Record<string, any>, ids?: string[] }} */ { tendriller, repo = defaultRepo, apps = registry.apps, compiles = registry.compiles, ids }) {
   const dirs = templateDirs(tendriller)
   const listing = { inline: await jsonFiles(dirs.inline), external: await jsonFiles(dirs.external) }
   const findings = []
@@ -149,7 +149,7 @@ async function verifyWrote(app, dirs, startedAt) {
  * Resolves with `{ built, failed, manifest }`; each failure carries the app and its error, and the
  * manifest is rewritten from the files whatever failed, so the checkout never disagrees with itself.
  */
-export async function buildDesktopApps({
+export async function buildDesktopApps(/** @type {{ tendriller: string, ids?: string[], repo?: string, artifacts?: string, apps?: any[], compiles?: Record<string, any>, force?: boolean, adopt?: boolean, log?: (...args: any[]) => void, activate?: (...args: any[]) => any, missing?: (...args: any[]) => string[] }} */ {
   tendriller, ids = [], repo = defaultRepo, artifacts = join(repo, 'artifacts/desktop'),
   apps = registry.apps, compiles = registry.compiles, force = false, adopt = false,
   log = console.log, activate = activateEmscripten, missing = missingTools,
