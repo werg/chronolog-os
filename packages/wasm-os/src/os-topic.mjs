@@ -170,6 +170,10 @@ function descriptorOf(ctx) {
 const standardWriteTopic = t => WRITE_TOPIC_RE.test(t)
 const customWriteTopic = t => CUSTOM_WRITE_TOPIC_RE.test(t) && !FORBIDDEN_WRITE_TOPIC(t)
 
+/**
+ * @param {any} c
+ * @returns {null | { argv?: string[], cmd?: string, stdin?: string, stdinBase64?: string, cwd?: string, env?: Record<string, string>, name?: string }}
+ */
 function commandOf(c) {
   if (!c || typeof c !== 'object' || Object.keys(c).some(k => !COMMAND_FIELDS.has(k))) return null
   const argv = Array.isArray(c.argv) && c.argv.length > 0 && c.argv.every(a => typeof a === 'string') ? c.argv : null

@@ -94,6 +94,7 @@ export async function putProcTreeProgram(cas) {
     files: {
       'index.mjs': readFileSync(new URL('./proc-tree-topic.mjs', import.meta.url), 'utf8'),
       'staged-topic.mjs': readFileSync(new URL('./staged-topic.mjs', import.meta.url), 'utf8'),
+      'kernel-runs.mjs': readFileSync(new URL('./kernel-runs.mjs', import.meta.url), 'utf8'),
     },
     exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive', 'chronolog:crypto', 'chronolog:prolly'],
   }, 'public')
@@ -205,7 +206,7 @@ function submissionError(refused, reason, operationId) {
  * @property {string} [domain]
  * @property {any} [drive]
  * @property {any} [input]
- * @property {boolean} [attest]
+ * @property {boolean | 'deferred'} [attest]
  * @property {any} [operationId]
  */
 async function submitProcAction(app, /** @type {SubmitProcActionOptions} */ { topic = 'procs', domain = 'os', drive = null, input, attest = true, operationId }) {
@@ -460,7 +461,7 @@ export async function forkProc(app, /** @type {ForkProcOptions} */ {
  * @property {any} [quantumFuel]
  * @property {any} [deadlineMs]
  * @property {any} [operationId]
- * @property {string} [attest]
+ * @property {boolean | 'deferred'} [attest] `'deferred'` queues the intent first (the default); `true` signs the claim with it
  */
 /** Step one fenced continuation quantum for `pid`. */
 export async function stepProc(app, /** @type {StepProcOptions} */ {
@@ -538,7 +539,7 @@ async function inspectSchedule(app, topic, nowMs) {
   return { due, deadline }
 }
 
-async function runQuantum(app, {
+async function runQuantum(app, /** @type {{ topic?: string, domain?: string, drive?: any, nowMs?: number, attest?: boolean | 'deferred', maxSteps?: number, beforePublish?: any, [key: string]: any }} */ {
   topic = 'procs',
   domain = 'os',
   drive = null,
@@ -599,7 +600,7 @@ async function runQuantum(app, {
  * The driver wakes on `app.onChange` and on the earliest process deadline; it has no periodic
  * timer. Remote writes reach it through the session's own sync, which materializes them.
  */
-export function createProcTreeDriver(app, {
+export function createProcTreeDriver(app, /** @type {{ topic?: string, domain?: string, drive?: any, watches?: any[], attest?: boolean | 'deferred', now?: () => number, onStep?: any, onError?: any, [key: string]: any }} */ {
   topic = 'procs',
   domain = 'os',
   drive = null,

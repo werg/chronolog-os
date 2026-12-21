@@ -8,6 +8,7 @@ import { putPackageDag, putTreeDag } from '@chronolog/peer-session/kernel'
 const maxSize = 64 * 1024 * 1024
 const maxNpmPackages = 64
 const maxNpmAttempts = 128
+/** @param {string | Uint8Array} bytes @param {string} [algo] @param {'hex' | 'base64' | 'base64url'} [format] */
 const hash = (bytes, algo = 'sha256', format = 'hex') => createHash(algo).update(bytes).digest(format)
 
 export async function download(url, fetchFn, limit = maxSize, init = undefined) {
@@ -42,6 +43,7 @@ export async function importNpmTarballToCas(cas, /** @type {{ name?: any, versio
     const key = path.slice('package/'.length)
     if (++count > 16384 || type !== 'file' || !path.startsWith('package/') ||
         !validMember(key) || Object.hasOwn(files, key) || key.endsWith('.node')) throw new Error('NPM_INVALID_FILE:' + key)
+    /** @type {any[]} the tar entry's chunks are Buffers */
     const chunks = []
     for await (const chunk of entry) chunks.push(chunk)
     files[key] = Buffer.concat(chunks)
@@ -110,9 +112,9 @@ export async function resolveNpmGraph(cas, requests, fetchFn) {
       if (indexes.size >= maxNpmPackages) throw new Error('NPM_GRAPH_LIMIT')
       const url = 'https://registry.npmjs.org/' + encodeURIComponent(name)
       // Request npm's abbreviated install packument (typically 10-50x smaller than full metadata).
-      const { versions } = JSON.parse(await download(url, fetchFn, 16 * 1024 * 1024, {
+      const { versions } = JSON.parse((await download(url, fetchFn, 16 * 1024 * 1024, {
         headers: { Accept: 'application/vnd.npm.install-v1+json, application/json;q=0.9' },
-      }))
+      })).toString('utf8'))
       indexes.set(name, Object.fromEntries(Object.entries(versions).map(([v, data]) => [v, data.dist])))
     }
     const versions = indexes.get(name)
@@ -152,7 +154,7 @@ export async function resolveNpmGraph(cas, requests, fetchFn) {
 
 export async function resolveWheel(name, version, fetchFn) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(name) || !/^[0-9][A-Za-z0-9.+!-]*$/u.test(version)) throw new Error('PYPI_EXACT_VERSION_REQUIRED')
-  const metadata = JSON.parse(await download('https://pypi.org/pypi/' + name + '/' + version + '/json', fetchFn, 4194304))
+  const metadata = JSON.parse((await download('https://pypi.org/pypi/' + name + '/' + version + '/json', fetchFn, 4194304)).toString('utf8'))
   const wheel = metadata.urls.find(x => !x.yanked && /-(?:py2\.)?py3-none-any\.whl$/u.test(x.filename))
   if (!wheel || !/^[a-f0-9]{64}$/u.test(wheel.digests?.sha256)) throw new Error('PYPI_PURE_WHEEL_MISSING:' + name)
   const url = new URL(wheel.url)

@@ -264,6 +264,8 @@ export async function searchRegistry(registryApp, { topic = 'packages', query = 
 /**
  * Install a signed Wasm tool package (`chronolog-pkg/v1`, including any lazy CAS `tool.libRoot`
  * tree!) from `registryApp` directly into `targetApp`'s `os/<osName>` in ONE fact.
+ * A machine command (not a Wasm tool) is installed as a drive file: the result then carries its `path`.
+ * @returns {Promise<{ backend: string, entry: any, [key: string]: any }>}
  */
 export async function installFromRegistry(targetApp, /** @type {InstallFromRegistryOptions} */ {
   registryApp,

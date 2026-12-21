@@ -18,6 +18,7 @@
  * @property {readonly string[]} [writes]
  * @property {readonly string[]} [dependsOn]
  * @property {readonly string[]} [effects]
+ * @property {string} [format] an operation passed on again carries its format, which must be this one
  */
 /** @typedef {Required<OperationInput> & { readonly format: 'chronolog/operation/v1' }} Operation */
 
@@ -284,6 +285,7 @@ export async function queryOptionalTopic(app, topic, input) {
 
 /** Carry the retry identity through a failed write or observation, without replaying it. */
 export function operationError(error, operationId, phase) {
+  /** @type {Error & { operationId?: any, phase?: any, code?: any, reason?: any, outcome?: any }} */
   const cause = error instanceof Error ? error : new Error(String(error), { cause: error })
   const shared = operationId != null && cause.operationId != null && operationId !== cause.operationId
   const fields = { operationId: operationId ?? cause.operationId, phase: shared ? phase : cause.phase ?? phase }

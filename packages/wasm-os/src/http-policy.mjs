@@ -10,7 +10,7 @@ const fields = ['format', 'id', 'url', 'method', 'secret', 'body', 'bodyRef']
 export const casRefPattern = /^cas:sha256-[0-9a-f]{64}$/u
 const encoder = new TextEncoder()
 const withinBytes = (value, max) => {
-  try { return encoder.encode(canonicalJson(value, { maxBytes: max })).length <= max } catch { return false }
+  try { return encoder.encode(canonicalJson(value, max)).length <= max } catch { return false }
 }
 
 /**

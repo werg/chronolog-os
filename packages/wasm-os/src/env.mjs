@@ -131,7 +131,7 @@ export const ZIP_MAX_BYTES = 256 * 1024 * 1024
  * scientific wheel such as SciPy's holds over 80 MiB); more is `ZIP_TOO_LARGE`. An entry whose
  * local header disagrees with the central directory is `ZIP_INVALID_ENTRY`.
  */
-export function extractZipEntries(zipBytes, { select = () => true, maxBytes = ZIP_MAX_BYTES } = {}) {
+export function extractZipEntries(zipBytes, /** @type {{ select?: (path: string) => boolean, maxBytes?: number }} */ { select = () => true, maxBytes = ZIP_MAX_BYTES } = {}) {
   const buf = zipBytes instanceof Uint8Array ? Buffer.from(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength) : Buffer.from(zipBytes)
   // Locate End of Central Directory (EOCD, signature 0x06054b50)
   let eocd = -1
@@ -243,7 +243,7 @@ export async function importOciWasmToCas(cas, /** @type {ImportOciWasmToCasOptio
     request(url, { ...init, headers: { Accept: 'application/vnd.oci.image.manifest.v1+json' } }), 4 * 1024 * 1024)
   const manifestDigest = 'sha256:' + sha256Hex(bytes)
   if (pinned && manifestDigest !== pinned) throw new Error('OCI_MANIFEST_DIGEST_MISMATCH')
-  const manifest = JSON.parse(bytes)
+  const manifest = JSON.parse(bytes.toString('utf8'))
   const layers = Array.isArray(manifest.layers) ? manifest.layers.filter(l =>
     ['application/vnd.wasm.content.layer.v1+wasm', 'application/wasm', 'application/vnd.module.wasm.content.layer.v1+wasm'].includes(l.mediaType)) : []
   const [layer] = layers

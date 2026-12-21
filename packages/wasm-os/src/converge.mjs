@@ -42,6 +42,7 @@ export function mergeLocks(base, mine, theirs) {
       packages: Object.fromEntries(keys(packages).map(k => [k, normalize(packages[k])])),
     }
   }
+  /** @type {{ value: any, conflicts: string[] }} the projections are JSON strings, merged field by field */
   const { value, conflicts } = mergeFields(...[base, mine, theirs].map(project))
   return { conflicts, value: {
     ...JSON.parse(value.settings),
@@ -121,6 +122,7 @@ export async function diffEnv(app, /** @type {{ lock?: any, osName?: string, pru
     else if (stat.kind !== 'file') throw new Error('ENV_SEED_NOT_FILE:' + path)
   }
   if (keys(seeds).length) input.seeds = seeds
+  /** @type {any[]} */
   const updates = [{ topic, command: 'applyEnv', input }]
   const add = (topic, command, args) => updates.push({ topic, command, input: { command, arguments: args } })
   if (input.seeds) add(current.drive, 'applyFrom', { topic })
@@ -155,7 +157,7 @@ export async function diffEnv(app, /** @type {{ lock?: any, osName?: string, pru
     },
     writes: [...new Set(updates.map(update => update.topic))],
   }) : null
-  return { osName, changed, packages, remove, updates: task?.intent.updates ?? [], task }
+  return { osName, changed, packages, remove, updates: /** @type {any} */ (task?.intent)?.updates ?? [], task }
 }
 
 // Transfer shared subgraphs once. Check the closure even for an existing root, as a

@@ -44,7 +44,12 @@ export function ownedHttpWaits(procs, owner) {
 }
 
 class HttpFailure extends Error {
-  constructor(code, detail) { super(detail ?? code); this.code = code }
+  constructor(code, detail) {
+    super(detail ?? code)
+    this.code = code
+    /** The route the failure happened on once a relay was tried; absent for a direct request. */
+    this.via = undefined
+  }
 }
 
 /** Map a relay refusal to the receipt's error code. */
@@ -64,7 +69,7 @@ function relayError(status, code) {
  * strips the `X-Tendril-*` namespace from incoming requests); errors are
  * `{ error: { code, message } }`.
  */
-export function tendrillerRelay(endpoint, { fetchFn = globalThis.fetch, credentials = 'same-origin', headers = {} } = {}) {
+export function tendrillerRelay(endpoint, /** @type {{ fetchFn?: typeof fetch, credentials?: RequestCredentials, headers?: Record<string, string> }} */ { fetchFn = globalThis.fetch, credentials = 'same-origin', headers = {} } = {}) {
   return async ({ url, method, body, contentType, signal }) => {
     const response = await fetchFn(endpoint, {
       method: 'POST', credentials, signal, body: body ?? null,
@@ -179,6 +184,8 @@ async function perform(/** @type {PerformOptions} */ { url, method, request, bod
  * resolves to `'once'`, `'origin'` (remembered for that origin) or `'denied'`.
  * Always resolves to a receipt: a refusal or failed fetch is an error receipt
  * that ends the guest's wait instead of leaving it pending.
+ * @returns {Promise<Record<string, any> | null>} the receipt (its `error` set when it refused or failed); null for
+ *   an invalid request with no origin to name
  */
 export async function releaseHttpRequest(app, request, /** @type {ReleaseHttpRequestOptions} */ {
   approve, program = null, pid = null, fetchFn = globalThis.fetch, relay = null, credentials = new Map(),
@@ -214,6 +221,7 @@ export async function releaseHttpRequest(app, request, /** @type {ReleaseHttpReq
     }
     await onDispatch?.()
     const result = await perform({ url, method, request, body, auth, fetchFn, relay, maxBytes, signal })
+    /** @type {Record<string, any>} */
     const receipt = {
       ...base, approval, via: result.via, fetchedAtMs: now(), status: result.status, sha256: await sha256Hex(result.bytes),
       headers: result.contentType === null ? {} : { 'content-type': result.contentType.slice(0, 256) },
@@ -347,6 +355,7 @@ export function createEgressGateway(app, /** @type {CreateEgressGatewayOptions} 
       : releaseHttpRequest(app, request, { ...options, approve, pid: proc.pid, program: programOf(proc), signal: controller.signal,
         onDispatch: () => journal.set(key, { phase: 'dispatching' }) }))
     if (!receipt) return
+    /** @type {any[]} */
     const updates = [{ topic: procTopic, input: { command: 'deliver', arguments: {
       pid: proc.pid, kind: 'http', requestId: request.id, data: receipt, step: true,
       fence: { incarnation: c.incarnation, expectedCheckpointRoot: c.checkpointRoot, consumedStepId: c.stepId },

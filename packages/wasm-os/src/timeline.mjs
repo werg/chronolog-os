@@ -102,8 +102,12 @@ export async function machineMoments(app, /** @type {{ topics?: any, cursor?: an
   return { moments, next: page?.next ?? null, more: page?.more === true }
 }
 
-/** A query target (anything with `query(topic, input)`), read only: it has no `submit`. */
-const readOnly = (query, extra = {}) => Object.freeze({ query, ...extra })
+/**
+ * A query target (anything with `query(topic, input)`), read only: it has no `submit`.
+ * @param {(topic: string, input?: any) => Promise<any>} query
+ * @param {Record<string, any>} extra
+ */
+const readOnly = (query, extra) => Object.freeze({ query, ...extra })
 
 /**
  * The machine as it was right after moment `target` (`{ factId }` or `{ atMs }`), read only.

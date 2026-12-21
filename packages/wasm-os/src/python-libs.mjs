@@ -63,6 +63,7 @@ async function pureSource(bytes, pin) {
     }
     const key = name.startsWith(prefix) ? name.slice(prefix.length - pin.source.split('/').at(-1).length - 1) : name.slice(base.length)
     if (!validMember(key) || Object.hasOwn(files, key)) throw new Error('PYTHON_SOURCE_PATH')
+    /** @type {any[]} the tar entry's chunks are Buffers */
     const parts = []
     for await (const part of entry) parts.push(part)
     files[key] = Buffer.concat(parts)
@@ -136,6 +137,7 @@ export async function putPythonLibrary(cas, name, spec, fetchFn, precompile) {
   const { pin, files, paths, compiler } = await pythonLibraryFiles(name, spec, fetchFn, precompile)
   const { version, url, sha256 } = pin
   const processed = pin.source || precompile || name === 'sympy'
+  /** @type {{ ref: string, wasmExtensions?: any }} */
   const { ref, wasmExtensions } = processed && !paths.length
     ? await importLibraryTreeToCas(cas, { name, version, files })
     : await storeWheel(cas, { name, version, files, sha256 }, paths)

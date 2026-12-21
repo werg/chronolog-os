@@ -219,6 +219,7 @@ async function pythonImageBuilds(cas, /** @type {{ index?: any, readFile?: any, 
   if (builds === undefined) return null
   if (typeof builds?.programs !== 'object' || typeof builds.dir !== 'string') throw new Error('PYTHON_IMAGE_INDEX_INVALID')
   if (builds.maxMemoryBytes !== maxMemoryBytes) return null
+  /** @type {Record<string, string>} */
   const pinned = {}
   for (const [key, program] of Object.entries(builds.programs)) {
     if (!/^[0-9a-f]{64}$/u.test(key) || !/^[0-9a-f]{64}$/u.test(program?.root ?? '')) throw new Error('PYTHON_IMAGE_INDEX_INVALID')
@@ -242,7 +243,8 @@ async function pythonImageBuilds(cas, /** @type {{ index?: any, readFile?: any, 
  * a path outside the wheel), is left out whole: pip writes its files. Each blob is stored as it is
  * unpacked, so at most one file is held. Null when no wheel is in it.
  */
-export async function wheelFilesTree(cas, wheels, { inflateRaw = null } = {}) {
+export async function wheelFilesTree(cas, wheels, /** @type {{ inflateRaw?: any }} */ { inflateRaw = null } = {}) {
+  /** @type {Record<string, string>} */
   const entries = {}
   for (const [file, bytes] of Object.entries(wheels).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (file.includes('/') || !file.endsWith('.whl')) continue
