@@ -94,7 +94,7 @@ Thanks to the [Unkernel project](https://github.com/pithings/unkernel), which sh
 ## Build your own
 
 - **Pages and apps:** [Tendriller](https://tendriller.dev/) ([source](https://github.com/werg/tendriller)) turns a Chronolog log into a shareable web page, and every Tendriller page includes a Chronolog OS sandbox by default. Start with [Build your first Tendriller application](https://github.com/werg/tendriller/blob/main/docs/BUILD_AN_APP.md).
-- **The runtime:** [Chronolog](https://github.com/werg/chronolog) ([docs](https://werg.github.io/chronolog/)) provides the log, reducers and derivations that Chronolog OS runs on.
+- **The runtime:** [Chronolog](https://github.com/werg/chronolog) ([docs](https://www.gabrielpickard.com/chronolog/)) provides the log, reducers and derivations that Chronolog OS runs on.
 - **Portable Wasm apps:** [install an app into a running Desktop](docs/PORTABLE_APPS.md).
 - **Commands and packages:** [content-addressed builds](docs/NIX_DERIVATION_ARCHITECTURE.md) cover the Nix port catalog, nixpkgs conversion, and compiling C (`/pkg/wcc`) or WebAssembly text (`/pkg/wasm-tools`) inside a Desktop and installing the result as an app.
 
@@ -186,3 +186,7 @@ For ARM64, run `npm run build:linux:arm64 && npm run build:alpine:arm64`, then b
 - [Wasm sandbox guide](docs/AGENTIC_SANDBOX_GUIDE.md), [verification guide](docs/VERIFICATION.md) and [performance harness](docs/PERFORMANCE.md).
 
 Project icon: [`docs/images/chronolog-icon.png`](docs/images/chronolog-icon.png).
+
+## License
+
+Chronolog OS's own code is available under the [MIT license](LICENSE). Bundled third-party programs, ports and images keep their own licenses; packaged commands carry their notices in `THIRD_PARTY_NOTICES.txt`.
