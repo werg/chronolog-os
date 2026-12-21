@@ -140,7 +140,7 @@ export function osTopic(name) {
   return `os/${name}`
 }
 
-export function osTopicState({ drive = 'vfs', packages = {} } = {}) {
+export function osTopicState(/** @type {{ drive?: string, packages?: Record<string, any> }} */ { drive = 'vfs', packages = {} } = {}) {
   return {
     format: 'chronolog-os/v1',
     drive,
@@ -153,7 +153,7 @@ export function osTopicState({ drive = 'vfs', packages = {} } = {}) {
   }
 }
 
-export function osTopicConfig(descriptor, {
+export function osTopicConfig(descriptor, /** @type {{ owners?: any, claimedAccounts?: boolean, anonymousNames?: string, maxFuel?: any, sudoTopic?: any, jobs?: Record<string, any>, procs?: string }} */ {
   owners = null,
   claimedAccounts = false,
   anonymousNames = 'generated',
@@ -305,7 +305,7 @@ export async function putOsImageRoot(cas, /** @type {PutOsImageRootOptions} */ {
  * Read an OS image root. A store without the node asks `fetchNode(hash)` for it (the node alone,
  * never what it links). Its bytes and links must be exactly what `putOsImageRoot` writes.
  */
-export async function readOsImageRoot(cas, ref, { fetchNode = null } = {}) {
+export async function readOsImageRoot(cas, ref, /** @type {{ fetchNode?: any }} */ { fetchNode = null } = {}) {
   const hash = typeof ref === 'string' ? CAS_REF.exec(ref)?.[1] : undefined
   if (hash === undefined) throw new Error('OS_IMAGE_ROOT_INVALID')
   let node = await cas.ensureLoaded(hash, 'public') ? await cas.get(hash, 'public') : null

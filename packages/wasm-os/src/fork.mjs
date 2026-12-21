@@ -74,7 +74,7 @@ async function walkVfsEntries(target, drive) {
  * that moment; it needs a session with `readViewAt` whose `branch` takes `at` (Chronolog U-TT), and refuses with
  * `TIME_TRAVEL_UNAVAILABLE` otherwise, rather than forking the present.
  */
-export async function forkComputer(app, {
+export async function forkComputer(app, /** @type {{ domain?: string, osName?: string, drive?: string, procTopic?: string, shared?: boolean, follow?: boolean, at?: any }} */ {
   domain = 'os',
   osName = 'dev',
   drive = 'vfs',

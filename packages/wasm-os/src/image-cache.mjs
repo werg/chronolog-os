@@ -38,7 +38,7 @@ export function imageCacheMaxBytes(env = process.env) {
  * pack just written), and remove temporary files a killed save left over an hour ago. Returns the
  * names removed.
  */
-export function pruneImageCache(dir, { maxBytes = imageCacheMaxBytes(), keep = null, now = Date.now() } = {}) {
+export function pruneImageCache(dir, /** @type {{ maxBytes?: any, keep?: any, now?: any }} */ { maxBytes = imageCacheMaxBytes(), keep = null, now = Date.now() } = {}) {
   const removed = []
   const packs = []
   for (const name of readdirSync(dir)) {

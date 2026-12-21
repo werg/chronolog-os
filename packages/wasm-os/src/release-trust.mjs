@@ -41,7 +41,7 @@ export function releaseRevoked(entry) {
  * `builders` attested a rebuild of the same recipe (`drvRef`) producing the same package.
  * Returns `{ ok, reason, builders }`.
  */
-export function verifyRelease(release, { publishers = [], builders = [], quorum = 0 } = {}) {
+export function verifyRelease(release, /** @type {{ publishers?: any[], builders?: any[], quorum?: number }} */ { publishers = [], builders = [], quorum = 0 } = {}) {
   const reject = reason => ({ ok: false, reason, builders: [] })
   if (!release || typeof release.pkgRef !== 'string') return reject('release-missing')
   if (!Number.isSafeInteger(quorum) || quorum < 0) throw new Error('RELEASE_QUORUM_INVALID')

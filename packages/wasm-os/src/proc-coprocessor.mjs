@@ -38,7 +38,7 @@ export function coprocessBackupDelayMs(peerId, step) {
  * whether it is cooperatively yielded (`yielded`), waiting on virtual HTTP (including whether
  * another peer owns the pending HTTP fetch), waiting on stdin/input, or terminated.
  */
-export function processLiveStatus(proc, { deviceKey = null } = {}) {
+export function processLiveStatus(proc, /** @type {{ deviceKey?: any }} */ { deviceKey = null } = {}) {
   if (!record(proc)) return { state: 'missing', cooperative: false, waitingForOtherOwner: false, owner: null, httpRequest: null }
   const waitReason = String(proc.waitReason ?? '')
   const isHttp = proc.status === 'waiting' && (waitReason === 'http' || waitReason.startsWith('http:') || Boolean(proc.httpRequest || proc.frame?.request))

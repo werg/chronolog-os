@@ -103,9 +103,23 @@ export async function machineMoments(app, /** @type {{ topics?: any, cursor?: an
 }
 
 /**
+ * What `openPast` answers: a read-only machine (`query`, `readFile`) and what it could not show.
+ * @typedef {object} PastView
+ * @property {(topic: string, input?: any) => Promise<any>} query
+ * @property {Readonly<{ factId: any, atMs: any, final: boolean, pending: readonly Readonly<{ domain: any, factId: any, reason: any }>[], withheld: readonly Readonly<{ domain: any, access: any }>[] }>} at
+ * @property {Readonly<{ reused: number, folded: number }>} cost
+ * @property {string} drive
+ * @property {string} procTopic
+ * @property {string} wmTopic
+ * @property {(path: string) => Promise<any>} readFile
+ * @property {() => any} release
+ */
+
+/**
  * A query target (anything with `query(topic, input)`), read only: it has no `submit`.
- * @param {(topic: string, input?: any) => Promise<any>} query
- * @param {Record<string, any>} extra
+ * @param {PastView['query']} query
+ * @param {Omit<PastView, 'query'>} extra
+ * @returns {PastView}
  */
 const readOnly = (query, extra) => Object.freeze({ query, ...extra })
 
@@ -115,6 +129,7 @@ const readOnly = (query, extra) => Object.freeze({ query, ...extra })
  * runs a step again. Throws `TIME_TRAVEL_UNAVAILABLE` on a session without it, and passes on the
  * session's `TIME_TRAVEL_*` refusals (unknown moment, before the history this device can reach,
  * no access). `release()` lets the session drop what it pinned.
+ * @returns {Promise<PastView>}
  */
 export async function openPast(app, target, { drive = 'vfs', procTopic = 'procs', wmTopic = 'wm' } = {}) {
   if (!target || (typeof target.factId !== 'string' && !Number.isFinite(target.atMs))) {
@@ -363,7 +378,7 @@ const procsOf = value => (Array.isArray(value) ? value : value && typeof value =
  * compared with one `treeRoot` query per side, and walked with one `tree` query per side only when
  * the roots differ. Windows are compared when `wmTopic` is given.
  */
-export async function diffMachines(left, right, { drive = 'vfs', procTopic = 'procs', wmTopic = null, snapshot = driveEntries } = {}) {
+export async function diffMachines(left, right, /** @type {{ drive?: string, procTopic?: string, wmTopic?: any, snapshot?: any }} */ { drive = 'vfs', procTopic = 'procs', wmTopic = null, snapshot = driveEntries } = {}) {
   const rootOf = v => (typeof v === 'string' ? v : typeof v?.treeRoot === 'string' ? v.treeRoot : null)
   const [lRoot, rRoot, lProcs, rProcs, lWm, rWm] = await Promise.all([
     left.query(drive, { query: 'treeRoot', arguments: {} }).catch(() => null),

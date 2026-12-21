@@ -237,6 +237,7 @@ export function mergeFields(base, mine, theirs) {
  *   effects?: unknown, fuel?: number, receipts?: unknown }>} observe
  */
 export async function compareSuccessors(steps, initial, observe) {
+  /** @param {unknown} s @returns {s is string} */
   const digest = s => typeof s === 'string' && /^[a-f0-9]{64}$/u.test(s)
   if (!steps.length || !digest(initial)) throw Error('operation: probe needs initial digest and steps')
   const checks = []
@@ -311,6 +312,11 @@ export async function submitOperation(app, submission) {
   }
 }
 
+/**
+ * @param {any} op
+ * @param {string} [phase]
+ * @param {(() => any) | null} [read] what to observe instead of `op[phase]()`
+ */
 export async function observeOperation(op, phase = 'materialized', read = null) {
   try { return await (read ? read() : op[phase]()) }
   catch (error) { throw operationError(error, submittedIds.get(op) ?? op?.operationId, phase) }

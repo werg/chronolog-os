@@ -272,7 +272,7 @@ export function summarizeProgress(events) {
  * fork onto a kernel they own).
  * @returns {KernelLiveStatus}
  */
-export function kernelLiveStatus(proc, { deviceKey = null, pid = proc?.pid } = {}) {
+export function kernelLiveStatus(proc, /** @type {{ deviceKey?: any, pid?: any }} */ { deviceKey = null, pid = proc?.pid } = {}) {
   if (!record(proc)) {
     return { state: 'missing', pid: typeof pid === 'string' ? pid : null, step: null, checkpointRoot: null,
       incarnation: null, ownerKey: null, canContinue: false, waitingForOtherOwner: false, waiting: null }
@@ -876,7 +876,7 @@ export function createKernelSession(/** @type {CreateKernelSessionOptions} */ { 
  * the run commits first; a refused cell then leaves the kernel past the state
  * the document names, and the next run is stale until the user restores it.
  */
-export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', attest = true, simulate = null, drive = 'vfs' } = {}) {
+export function procTreeKernelTransport(app, /** @type {{ topic?: string, domain?: string, attest?: boolean, simulate?: any, drive?: string }} */ { topic = 'procs', domain = 'os', attest = true, simulate = null, drive = 'vfs' } = {}) {
   const query = pid => app.query(topic, { query: 'get', arguments: { pid } })
   return {
     get: query,
@@ -921,7 +921,7 @@ export function procTreeKernelTransport(app, { topic = 'procs', domain = 'os', a
       return procs
     },
     /** The process once it no longer waits for an HTTP receipt or its processes (kernelPending). */
-    async settled(pid, { signal = null, onStep = null, fromStep = null } = {}) {
+    async settled(pid, /** @type {{ signal?: any, onStep?: any, fromStep?: any }} */ { signal = null, onStep = null, fromStep = null } = {}) {
       let seen = fromStep
       for (;;) {
         // Subscribe before reading so a receipt arriving during the query
@@ -1012,8 +1012,9 @@ export function createKernelCoprocessor(/** @type {CreateKernelCoprocessorOption
  * owner/admin session so the very first visitor who runs a Notebook cell gets an instant O(1)
  * CoW fork instead of a cold CPython boot.
  * Idempotent: returns `{ pid, reused: true }` immediately when a clean `ready` template exists.
+ * @returns {Promise<import('./proc-templates.mjs').WarmTemplate>}
  */
-export async function ensureWarmNotebookKernel(app, {
+export async function ensureWarmNotebookKernel(app, /** @type {{ domain?: string, wmTopic?: string, osTopic?: string, descriptorRef?: any, permissions?: any }} */ {
   domain = 'os',
   wmTopic = 'wm',
   osTopic = 'os/desktop',
