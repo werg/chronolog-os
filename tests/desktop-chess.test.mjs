@@ -344,6 +344,18 @@ test('a browser\'s check of an engine move is kept for the search it ran, and fo
   assert.doesNotMatch(view, /checks\.(?:get|set|has|delete)\((?:ids\[|item\.id|chess\.view\(state\)\.position[,)])/u)
 })
 
+// "Verified in this browser" says what the check compared: the analysis only when one was signed.
+test('a reproduced engine move claims its analysis only when one was signed and compared', () => {
+  const position = chess.newGame('two-knights')
+  const bare = chess.playMove(position, 'd7d5', { nodes: 20000, hash: 16 }).moves.at(-1)
+  const analysed = chess.playMove(position, 'd7d5', { nodes: 20000, hash: 16, depth: 14, score: 'cp-34', pv: ['d7d5', 'e4d5'] }).moves.at(-1)
+  assert.equal(chess.compareSearch(bare, { uci: 'd7d5', analysis: { depth: 9, score: 'cp0', pv: ['d7d5'] } }), 'reproduced', 'a bare move compares the move alone')
+  assert.doesNotMatch(chess.reproducedText(bare), /analysis/u, 'a move signed without analysis is not said to have reproduced one')
+  assert.match(chess.reproducedText(analysed), /same move and analysis/u)
+  const view = readFileSync(new URL('../scripts/desktop-apps/chess-view.mjs', import.meta.url), 'utf8')
+  assert.match(view, /Verified in this browser: \$\{chess\.reproducedText\(move\)\}/u, 'the badge uses those words')
+})
+
 test('move identities are SHA-256 chains over the whole line', () => {
   assert.equal(chess.sha256Hex('abc'), createHash('sha256').update('abc').digest('hex'))
   const long = 'x'.repeat(1000)

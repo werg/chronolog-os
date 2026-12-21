@@ -504,6 +504,11 @@ export const sites = [
       ['  return JSON.stringify([id, move.uci, build, nodes, hash, depth ?? null, score ?? null, pv ?? null])',
         '  return JSON.stringify([id, move.uci, build, nodes, hash])', 'a check of one analysis vouches for another'],
     ]],
+  ['tests/desktop-chess.test.mjs', 'a reproduced engine move claims its analysis only when one was signed and compared',
+    'scripts/desktop-apps/chess-game.mjs', [
+      ["  return move.engine?.depth === undefined ? 'the same search found the same move' :", "  return false ? 'the same search found the same move' :",
+        'a move signed without analysis is not said to have reproduced one'],
+    ]],
   // axe-core's serious findings on Chess and the Notebook (DESKTOP_A11Y): color-contrast, aria-input-field-name,
   // scrollable-region-focusable and target-size
   ['tests/desktop-chess.test.mjs', "the Chess window's text keeps 4.5:1 on its surfaces in the light and dark themes",
@@ -582,6 +587,13 @@ export const sites = [
   ]],
   ['tests/notebook-polish.test.mjs', 'the save picture is the last cell that ran with its output, or its plot', notebookPreview, [
     ['item.execution_count > last.execution_count ? item : last', 'item', 'the highest execution count, not the last cell in the page'],
+  ]],
+  // A cell's run record is top-level in the ipynb lens document (cell.run), merged with its outputs as one group
+  ['tests/notebook-polish.test.mjs', 'a published page shows the cells and their outputs and runs nothing', 'scripts/desktop-apps/notebook-publish.mjs', [
+    ['    const run = cell.run\n', '    const run = cell.metadata?.chronolog?.run\n', "the cell's run record names who ran it"],
+  ]],
+  ['tests/desktop-notebook.test.mjs', 'nextCellAfterFreshRun advances cursor past freshly run cells without pulling a further-down cursor backward', 'scripts/desktop-apps/notebook-status.mjs', [
+    ['    const nextOp = cell.run?.operationId ?? null', '    const nextOp = cell.metadata?.chronolog?.run?.operationId ?? null', 'a run with a new operation id is fresh whatever its count'],
   ]],
   ['tests/notebook-polish.test.mjs', 'a cell link opens at its cell, and a cell asks the Desktop for its link', 'scripts/desktop-apps/bridge.mjs', [
     ["(await adapter.reveal(cell)) === true", 'true', 'the Desktop hears whether the cell exists'],

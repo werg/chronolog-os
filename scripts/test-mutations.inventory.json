@@ -18,6 +18,7 @@
   "tests/default-coding-tools.test.mjs › in-guest chronolog_pytest discovers tests, supports raises/parametrize/skip/fixtures, and fails on unmet raises › packages/wasm-os/src/chronolog_pytest.py": 1,
   "tests/desktop-chess.test.mjs › a browser's check of an engine move is kept for the search it ran, and for no other › scripts/desktop-apps/chess-game.mjs": 1,
   "tests/desktop-chess.test.mjs › a hand move names the side to move; replaying it for the other side is refused › scripts/desktop-apps/chess-game.mjs": 1,
+  "tests/desktop-chess.test.mjs › a reproduced engine move claims its analysis only when one was signed and compared › scripts/desktop-apps/chess-game.mjs": 1,
   "tests/desktop-chess.test.mjs › an engine move carries the search's depth, score and line, and replays only when the search reports them again › scripts/desktop-apps/chess-game.mjs": 3,
   "tests/desktop-chess.test.mjs › an engine move replays only when the same search finds the same move › scripts/desktop-apps/chess-game.mjs": 1,
   "tests/desktop-chess.test.mjs › of two moves made on one position exactly one joins the game; the other is kept for a fork › scripts/desktop-apps/chess-game.mjs": 1,
