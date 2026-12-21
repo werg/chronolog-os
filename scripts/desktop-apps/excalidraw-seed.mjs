@@ -9,6 +9,7 @@ const arrow = (id, x, y, from, to, text, width = 120, height = 0) =>
     start: { id: from }, end: { id: to }, ...(text && { label: { text, fontSize: 16 } }) })
 
 export const seedBackground = '#fbfaf6'
+/** @type {Record<string, any>[]} Excalidraw skeleton elements: each kind has its own fields */
 export const seedScene = [
   { type: 'text', id: 'title', x: 40, y: -86, text: 'One drawing, many browsers', fontSize: 28, strokeColor: '#1e1e1e' },
   { type: 'text', id: 'hint', x: 40, y: -44, fontSize: 16, strokeColor: '#495057',

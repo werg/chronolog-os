@@ -16,6 +16,7 @@ import { seedBackground, seedScene } from './excalidraw-seed.mjs'
 const notices = globalThis.chronologExcalidrawNotices ?? ''
 const desktopTheme = () => document.documentElement.dataset.desktopTheme === 'dark' ? 'dark' : 'light'
 const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()))
+/** @type {(elements: readonly any[], appState: any, files?: any) => void} */
 let sceneListener = () => {}
 
 function downloadNotices() {

@@ -441,7 +441,7 @@ export async function riscvLoopGroup(/** @type {{ engine?: any, cycles?: any, va
   if (engine === 'wasm') {
     const m = new reactor.ReactorMachine({ cas, profile: 1, ramSize })
     machine = {
-      boot: b => m.boot(b), step: n => m.step({ maxCycles: n }).stop.kind, cycles: () => m.x.cm_cycles(),
+      boot: b => m.boot(b), step: n => m.step({ maxCycles: n }).stop.kind, cycles: () => /** @type {any} */ (m.x).cm_cycles(),
       snapshot: () => m.snapshot(), close() {}, usage: () => m.usage,
     }
   } else {
@@ -497,6 +497,7 @@ export async function vmBootGroup(/** @type {{ engine?: any }} */ { engine }) {
     import('@chronolog/records'), import('@chronolog/materializer'), import('@chronolog/protocol'),
     import('../packages/vm/src/machines.mjs'), import('../packages/riscv-core/ts/riscv-jet.mjs'),
   ])
+  /** @type {any} each vendored package declares its own ContentAddressedStore class */
   const cas = new ContentAddressedStore({ store: new MemoryBytesStore(), maxCacheBytes: 512 * 1024 * 1024 })
   const { emulator, host, hostImports: std } = await machines.installMachineHost(cas)
   const { bytes, profile } = machines.linuxBootBundle()
@@ -511,6 +512,7 @@ export async function vmBootGroup(/** @type {{ engine?: any }} */ { engine }) {
   }
   const sandbox = new QuickJsSandbox({ jetRegistry: registry, auditMode: engine === 'wasm' })
   const users = [{ principal: 'alice', user: 'alice', uid: 1001 }]
+  /** @param {any} inputs @returns {Promise<any>} the invocation's result: `{ ok, value }` or `{ ok: false, code, detail }` */
   const derive = inputs => sandbox.invoke({
     imports: { ...std, 'chronolog/machine-host': host }, builtins: DEFAULT_RUNTIME_MANIFEST.builtins,
     machine: { emulators: [emulator], maxRamBytes: 1 << 30 }, moduleSpecifier: 'chronolog/machine-host', exportName: 'default',
@@ -557,6 +559,7 @@ export async function vmCreateGroup() {
     import('@chronolog/peer-session'), import('@chronolog/records'), import('@chronolog/materializer'),
     import('../packages/vm/src/machines.mjs'), import('../packages/vm/src/db.mjs'),
   ])
+  /** @type {any} peer-session and materializer each declare their own ReducerSandbox */
   const sandbox = new QuickJsSandbox({ builtins: osBuiltins() })
   const counter = { boots: 0 }
   const counted = new Proxy(sandbox, {

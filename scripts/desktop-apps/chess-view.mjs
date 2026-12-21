@@ -27,6 +27,7 @@ class Engine {
   #worker = null
   #lines = null
   #heard = []
+  /** @type {Promise<unknown>} */
   #queue = Promise.resolve()
   #wasm = null
   #listen(pattern, ms) {
@@ -232,6 +233,7 @@ function engineBadge(entry, move, signer) {
   return trustBadge({ signer, ...chess.engineEvidence(move, entry?.status) })
 }
 
+/** @returns {[kind: string, text: string, badge: ReturnType<typeof engineBadge>]} */
 function verificationText(entry, move, signer) {
   const params = `${chess.ENGINE.name} · ${number(move.engine.nodes)} nodes · ${move.engine.hash} MB hash · 1 thread`
   const b = engineBadge(entry, move, signer)
@@ -444,6 +446,7 @@ async function verifyRecent() {
   const signer = [...new Set(todo.map(item => authors[item.index]).filter(Boolean))].join(' and ') || null
   verifyButton.disabled = true
   verifyProgress.hidden = false
+  /** @type {{ move: string, found: string, same: boolean } | null} */
   let differs = null
   const run = await runVerify({
     onProgress: p => { verifyProgress.textContent = `Running the search again · ${(p.elapsedMs / 1000).toFixed(1)} s` },

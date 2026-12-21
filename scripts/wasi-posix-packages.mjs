@@ -62,9 +62,9 @@ for (const c of cases) {
   if (!c.needs.every(name => packages[name])) { console.log(`SKIP ${c.name}: not built`); continue }
   const program = packages[c.run.argv[0]]
   const descriptor = { format: WASI_PROC_V3_DESCRIPTOR_FORMAT, profile: WASI_PROC_V3_PROFILE, program, packages,
-    maxMemoryBytes: 256 << 20, maxFuel: 20_000_000_000, exceptions: 'wasm-eh-v1' }
-  const { output } = await executeWasiProcV3({ cas, descriptor, partition: 'public', context: {},
-    inputs: { args: c.run.argv, stdin: c.run.stdin ?? '', env: { PATH: '/pkg', HOME: '/tmp' }, cwd: '/tmp' } })
+    maxMemoryBytes: 256 << 20, maxFuel: 20_000_000_000, exceptions: /** @type {const} */ ('wasm-eh-v1') }
+  const { output } = /** @type {{ output: any }} */ (await executeWasiProcV3({ cas, descriptor, partition: 'public', context: {},
+    inputs: { args: c.run.argv, stdin: c.run.stdin ?? '', env: { PATH: '/pkg', HOME: '/tmp' }, cwd: '/tmp' } }))
   const ok = output.rejected === undefined && (c.stdout === undefined ? output.exitCode === 0 : output.stdout === c.stdout) &&
     (c.stderr === undefined || output.stderr === c.stderr)
   console.log(`${ok ? 'PASS' : 'FAIL'} ${c.name}: exit=${output.exitCode ?? output.rejected} stdout=${JSON.stringify(output.stdout)}` +

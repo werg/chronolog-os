@@ -7,6 +7,7 @@ export const ops = Object.freeze({
   none: 0, draw: 1, erase: 2, glider: 3, pulsar: 4, pause: 5, resume: 6, step: 7, clear: 8, soup: 9, speed: 10, gun: 11,
 })
 const MAGIC = 0x3146494c
+/** @type {Promise<WebAssembly.Module> | undefined} */
 let compiled
 
 const decode = text => Uint8Array.fromBase64
@@ -39,6 +40,7 @@ export async function createEngine(/** @type {{ board?: any, seats?: number }} *
   const { width, height, seed } = readBoard(board)
   integer(seats, 16, 'seats')
   compiled ??= WebAssembly.compile(decode(lifeWasm))
+  /** @type {any} the engine's exports, whose shape life-engine.wat fixes */
   const exports = (await WebAssembly.instantiate(await compiled)).exports
   if (!exports.init(width, height)) throw new Error('Unsupported Life board')
   for (const op of seed) exports.apply(...op)
