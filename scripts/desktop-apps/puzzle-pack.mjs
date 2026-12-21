@@ -93,7 +93,8 @@ export async function bundlePuzzles(directory, destination) {
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const [source = fileURLToPath(new URL('../../artifacts/desktop/puzzles', import.meta.url)),
-    output = fileURLToPath(new URL('../../../tendriller/docs/tutorial/templates/desktop', import.meta.url))] = process.argv.slice(2)
+    // The page's external assets directory: Tendriller's build pins what is there by sha256
+    output = fileURLToPath(new URL('../../../tendriller/docs/tutorial/templates/desktop-assets', import.meta.url))] = process.argv.slice(2)
   const apps = await bundlePuzzles(source, output)
   console.log(`Packed ${apps.length} puzzles`)
 }
