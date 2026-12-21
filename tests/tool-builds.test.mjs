@@ -136,7 +136,7 @@ test('an image cache pack is kept when the root pins a build the store does not 
   assert.equal(existsSync(join(cacheDir, `${'2'.repeat(64)}.cimg`)), true)
 })
 
-test('a pack save takes the store\'s own bodies when it exports them, reads nothing else, and the load still verifies each', async t => {
+test('a pack save takes the store\'s own bodies, reads nothing else, and the load still verifies each', async t => {
   const cacheDir = join(base, 'own-cache')
   t.after(() => rmSync(cacheDir, { recursive: true, force: true }))
   const cas = newCas()

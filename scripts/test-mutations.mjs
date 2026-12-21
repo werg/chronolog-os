@@ -911,10 +911,17 @@ const sites = [
       'group/world-readable cache directory must be refused'],
   ]],
   ['tests/image-cache.test.mjs', 'saving a pack reads each node of the image once, with its links, and no second walk', 'packages/wasm-os/src/image-cache.mjs', [
-    ['if (!seen.has(link)) { seen.add(link); next.push(link) }', 'next.push(link)', 'every node of the image is read once'],
+    ['const own = await cas.exportOwnBodies(roots)', 'const own = (await cas.exportOwnBodies(roots), await cas.exportOwnBodies(roots))',
+      'every node of the image is read once'],
   ]],
-  ['tests/tool-builds.test.mjs', 'a pack save takes the store\'s own bodies when it exports them, reads nothing else, and the load still verifies each', 'packages/wasm-os/src/image-cache.mjs', [
-    ["if (typeof cas.exportOwnBodies === 'function') {", 'if (false) {', 'the save reads the store only through its own-bodies export'],
+  ['tests/image-cache.test.mjs', 'the cache keeps the most recently used packs within its budget; a hit or a repeat save marks a pack as used', 'packages/wasm-os/src/image-cache.mjs', [
+    ['packs.sort((a, b) => b.used - a.used)', 'packs.sort((a, b) => a.used - b.used)', 'the least recently used packs go first'],
+    ['    if (pack.path === keep) continue\n    // Strictly', '    // Strictly', 'the pack just written is never evicted'],
+    ["    markUsed(file)\n    return meta.root", '    return meta.root', 'a hit marks its pack as used'],
+  ]],
+  ['tests/tool-builds.test.mjs', 'a pack save takes the store\'s own bodies, reads nothing else, and the load still verifies each', 'packages/wasm-os/src/image-cache.mjs', [
+    ["const nodes = own.map(({ hash, body }) => ({ hash, bytes: body }))", "const nodes = await Promise.all(own.map(async ({ hash }) => ({ hash, bytes: await cas.getRaw(hash, 'public') })))",
+      'the save reads the store only through its own-bodies export'],
   ]],
   ['tests/tool-builds.test.mjs', 'an image cache pack is kept when the root pins a build the store does not hold', 'packages/wasm-os/src/image-cache.mjs', [
     ["if (HEX64.test(h) && await cas.get(h, 'public') !== null) builds.push(h)", 'if (HEX64.test(h)) builds.push(h)',
@@ -983,5 +990,5 @@ await verifyMutations({
     'scripts/validate-wasi-abi.mjs', conflictMarkers, 'tests/chaos/harness.mjs', 'tests/native-snapshot-fixture.mjs', 'tests/wizer-snapshot-fixture.mjs',
     'tests/helpers.mjs', 'tests/job-helpers.mjs', 'tests/fixtures/cxx-exceptions/main.wasm', 'tests/fixtures/ffi-test', 'tests/canvas-fixture.mjs', peerSession, 'scripts/desktop-apps/profile.mjs', 'scripts/desktop-apps/notebook-publish.mjs', 'scripts/desktop-apps/notebook-status.mjs', 'scripts/desktop-apps/bridge.mjs', 'scripts/desktop-apps/emport', 'scripts/desktop-apps/chess-game.mjs', 'examples/portable/mandelbrot.json', 'packages/nix-autoport', 'packages/wasi-posix', 'scripts/fetch-clang-image.mjs', 'scripts/tar.mjs', 'scripts/fetch-os-image.mjs', 'scripts/build-tool-builds.mjs', 'tests/nix-autoport-fixtures', 'tests/wasm-eh-fixture.mjs', 'packages/vm/src', 'packages/linux-image/src', 'packages/riscv-core/ts', 'scripts/bench-os.mjs', 'scripts/verify-wasi-builds.mjs'],
   sites,
-  expected: 351,
+  expected: 354,
 })
