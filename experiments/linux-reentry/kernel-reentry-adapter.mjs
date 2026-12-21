@@ -82,20 +82,20 @@ export async function installReentry(cas, prepared, /** @type {InstallReentryOpt
   // machine must not overwrite one another's local implementation.
   const program = await put({ format: 'chronolog-native-reentry-program/v1', binding: admission.binding, refs,
     logId, topic, anchor: authorityRef, quantumFuel, maxTransitions, notifyCompletion })
-  const descriptor = { format: CONTINUATION_DESCRIPTOR_FORMAT, profile: CONTINUATION_PROFILE, program, maxMemoryBytes, maxFuel }
+  const descriptor = /** @satisfies {Parameters<typeof putContinuationDescriptor>[1]} */ ({ format: CONTINUATION_DESCRIPTOR_FORMAT, profile: CONTINUATION_PROFILE, program, maxMemoryBytes, maxFuel })
   const fn = await putContinuationDescriptor(cas, descriptor)
   const pkg = await putPackageDag(cas, { name: 'chronolog-os/native-reentry', version: '1.0.0', runtime: 'esm-quickjs',
     files: { 'index.mjs': topicSource }, exports: { '.': 'index.mjs' }, builtins: ['chronolog:derive'] }, 'public')
   // One new incarnation starts at this accepted cut. Its nominal scheduler
   // interval is separate from the guest clock already preserved in the image.
-  const definition = { format: CONTINUATION_DEFINITION_FORMAT, logId, topic, incarnation: acceptedSha256,
+  const definition = /** @satisfies {import('@chronolog/materializer').ContinuationDefinition} */ ({ format: CONTINUATION_DEFINITION_FORMAT, logId, topic, incarnation: acceptedSha256,
     revision: pkg.ref, fn, inputs: [{ name: 'anchor', ref: authorityRef }], quantumWork: quantumFuel,
-    clock: { epochNanoseconds: String(boot.clock.epochNs), nanosecondsPerWorkUnit: '1' } }
+    clock: { epochNanoseconds: String(boot.clock.epochNs), nanosecondsPerWorkUnit: '1' } })
   const definitionRef = await putContinuationDefinition(cas, definition)
-  const seed = { format: CONTINUATION_SEED_FORMAT, definition: definitionRef, sequence: 0,
-    stateRef, status: 'runnable', authorityRef }
+  const seed = /** @satisfies {import('@chronolog/materializer').ContinuationSeed} */ ({ format: CONTINUATION_SEED_FORMAT, definition: definitionRef, sequence: 0,
+    stateRef, status: 'runnable', authorityRef })
   const seedRef = await putContinuationSeed(cas, seed)
-  const request = continuationRequest(definition, { ...seed, ref: seedRef })
+  const request = /** @type {{ fn: string, inputs: any, context: any, reads?: boolean }} */ (continuationRequest(definition, { ...seed, ref: seedRef }))
   const acceptedInputs = canonicalJson(request.inputs)
   const runner = async (store, actual, inputs) => {
     assert.deepEqual(actual, descriptor, 'Unexpected native execution descriptor')

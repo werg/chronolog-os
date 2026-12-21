@@ -22,12 +22,12 @@ Object.freeze(flags)
 
 export function contextRecord(name, source, buildBytes, pins, layout, expected) {
   const contextBytes = sourceBytes('context-source-lock.json')
-  const lock = JSON.parse(contextBytes)
+  const lock = JSON.parse(contextBytes.toString('utf8'))
   const preemptionBytes = sourceBytes('preemption-source-lock.json')
-  const preemption = JSON.parse(preemptionBytes)
+  const preemption = JSON.parse(preemptionBytes.toString('utf8'))
   const baseBytes = sourceBytes('source-lock.json')
   const toolchainBytes = sourceBytes('../../packages/wasm-apps/toolchain.json')
-  const build = JSON.parse(buildBytes)
+  const build = JSON.parse(buildBytes.toString('utf8'))
   assert.equal(build.format, 'chronolog-linux-wasm-context-kernel/v1')
   // Only the observed host versions and JSON encoding are nonsemantic.
   const { hostCompilerVersion, makeVersion, ...semantic } = build
@@ -46,7 +46,7 @@ export function contextRecord(name, source, buildBytes, pins, layout, expected) 
   assert.equal(build.patchSha256, lock.patch.sha256)
   assert.equal(build.recipeSha256, hash(sourceBytes('kernel-context-build.mjs')))
   assert.equal(build.toolchainSha256, hash(toolchainBytes))
-  assert.equal(build.toolchainSha256, JSON.parse(baseBytes).probeCompiler.descriptorSha256)
+  assert.equal(build.toolchainSha256, JSON.parse(baseBytes.toString('utf8')).probeCompiler.descriptorSha256)
   assert.deepEqual(build.configuration.enabled, lock.requiredConfiguration)
   assert.equal(build.configuration.sha256, configurationSha256)
   assert.deepEqual(build.auditWords, lock.auditWords)
@@ -76,7 +76,7 @@ export function contextFixtureBinding(name, work, source, record) {
   const buildBytes = readFileSync(join(work, 'context-kernel-result.json'))
   const fixtureBytes = readFileSync(join(work, `${name}-fixture-result.json`))
   const result = record(source, buildBytes)
-  assert.deepEqual(JSON.parse(fixtureBytes), result, `${name} fixture provenance changed`)
+  assert.deepEqual(JSON.parse(fixtureBytes.toString('utf8')), result, `${name} fixture provenance changed`)
   return { name, ...result, buildResultSha256: hash(fixtureBytes),
     bindingSha256: hash(sourceBytes(`kernel-${name}-binding.mjs`)) }
 }
@@ -97,7 +97,7 @@ export async function buildContextFixture(name, record) {
   assert.equal(new Set([work, kernelWork, baseWork]).size, 3)
   const location = relative(root, work)
   assert.ok(location === '..' || location.startsWith(`..${sep}`), 'Generated fixtures belong outside the repository')
-  const toolchain = JSON.parse(readFileSync(join(root, 'packages/wasm-apps/toolchain.json')))
+  const toolchain = JSON.parse(readFileSync(join(root, 'packages/wasm-apps/toolchain.json'), 'utf8'))
   for (const name of ['compiler', 'linker']) {
     assert.equal(createHash('sha256').update(readFileSync(join(sdk, toolchain[name]))).digest('hex'), toolchain[`${name}Sha256`])
   }
@@ -129,7 +129,7 @@ export async function buildContextFixture(name, record) {
   ])
   const userMemory = new WebAssembly.Memory({ initial: 2, maximum: 256, shared: true })
   const app = new WebAssembly.Instance(userModule, { env: { memory: userMemory }, linux: { syscall: reject } })
-  assert.equal(app.exports.probe_state_address(), result.stateAddress)
+  assert.equal(/** @type {any} */ (app).exports.probe_state_address(), result.stateAddress)
   assert.equal(new DataView(userMemory.buffer).getUint32(result.userInitializerAddress, true), 2)
   const { read_wasm_memories } = await import(pathToFileURL(join(baseWork, 'runtime/kernel/dist/wasm_binary.js')).href)
   const initial = Number(read_wasm_memories(kernel).imports[0].type.minimum)
@@ -139,7 +139,7 @@ export async function buildContextFixture(name, record) {
     if (item.kind === 'function') (imports[item.module] ??= {})[item.name] = reject
   }
   // Never call an unrewound auxiliary export on a live or suspended instance.
-  assert.equal(new WebAssembly.Instance(module, imports).exports.context_audit_address(), result.auditAddress)
+  assert.equal(/** @type {any} */ (new WebAssembly.Instance(module, imports)).exports.context_audit_address(), result.auditAddress)
   mkdirSync(join(work, 'kernel-build'), { recursive: true })
   copyFileSync(join(kernelWork, 'context-kernel-build/vmlinux.wasm'), join(work, 'kernel-build/vmlinux.wasm'))
   cpSync(join(baseWork, 'runtime'), join(work, 'runtime'), { recursive: true })

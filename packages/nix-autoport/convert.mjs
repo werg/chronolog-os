@@ -105,7 +105,9 @@ export async function build(attr, target, /** @type {{ flake?: string, cwd?: any
   return { ok: true, installable, durationMs, drvPath, outPath: outputs.out, narHash: narHash ?? null }
 }
 
+/** @returns {Record<string, Uint8Array>} */
 function filesUnder(dir, prefix = '') {
+  /** @type {Record<string, Uint8Array>} */
   const out = {}
   for (const name of readdirSync(dir).sort()) {
     const path = join(dir, name)
@@ -198,6 +200,7 @@ export async function packageOutput(cas, dir, { build: built = null, validation 
       pkgRef = (await putWasiToolPackage(cas, { name: b.name, version: manifest.version, wasmRef: blobs.get(source.name),
         binName: b.name, libRoot, description })).ref
     } else {
+      /** @type {Record<string, Uint8Array>} */
       const files = { [`bin/${b.name}`]: bytes }
       for (const [path, content] of Object.entries(data ?? {})) files[`lib/${path}`] = content
       pkgRef = (await putTreeDag(cas, files, 'public')).ref

@@ -32,7 +32,7 @@ export class DevicePageMissing extends Error {
  * did: guest cycles, RAM pages faulted in and written back.
  */
 export class ReactorMachine {
-  constructor(/** @type {{ cas?: any, ramRoot?: any, snapshot?: any, profile?: number, ramSize?: any, partition?: string, module?: any }} */ { cas, ramRoot = null, snapshot = new Uint8Array(0), profile = 1, ramSize = 256 * 1024 * 1024, partition = 'public', module = null }) {
+  constructor(/** @type {{ cas?: any, ramRoot?: any, snapshot?: any, profile?: number, ramSize?: any, partition?: 'public' | 'private', module?: any }} */ { cas, ramRoot = null, snapshot = new Uint8Array(0), profile = 1, ramSize = 256 * 1024 * 1024, partition = 'public', module = null }) {
     if (!module) throw new Error('REACTOR_MODULE_REQUIRED')
     const { module: mod } = module
     this.usage = { pageReads: 0, pageWrites: 0 }
@@ -80,6 +80,7 @@ export class ReactorMachine {
       close() { return 0 },
     }
     this.instance = new WebAssembly.Instance(mod, { chronolog_pages: pages })
+    /** @type {Record<string, any>} the module's exports: the `cm_*` functions and its memory */
     this.x = this.instance.exports
     this._memBuf = null
     this._memView = null

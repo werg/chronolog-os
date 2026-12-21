@@ -170,7 +170,7 @@ export function exceptionProfile(bytes) {
  * new ones. COMDAT groups are dropped once anything is localized: the module's copy of an inline
  * function is private to it, and the final link must not discard it for another module's copy.
  */
-export function rewriteObject(bytes, { localize = () => false, rename = new Map() } = {}) {
+export function rewriteObject(bytes, /** @type {{ localize?: (sym: any) => boolean, rename?: Map<string, string> }} */ { localize = () => false, rename = new Map() } = {}) {
   const { section, version, subsections } = readLinking(bytes)
   const symtab = subsections.find(s => s.type === SYMTAB)
   if (!symtab) throw new Error('PYEXT_NO_SYMTAB')

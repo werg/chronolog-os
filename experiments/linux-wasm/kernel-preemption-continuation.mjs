@@ -107,7 +107,7 @@ const guestProjection = (semantic, snapshot) => {
 
 try {
   const buildBytes = await readFile(join(work, 'preemption-fixture-result.json'))
-  const build = JSON.parse(buildBytes)
+  const build = JSON.parse(buildBytes.toString('utf8'))
   assert.equal(build.format, 'chronolog-linux-logical-preemption-fixture/v1')
   assert.equal(build.kernel.export, 'interrupt_user')
   assert.equal(build.kernel.signature, '() -> ()')

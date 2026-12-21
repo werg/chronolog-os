@@ -126,6 +126,7 @@ function run(code, schedule, { omitPendingResult = false } = {}) {
   const checkpointHashes = []
   for (let step = 0; step < 64; step++) {
     const memory = new WebAssembly.Memory({ initial: initialPages, maximum: maximumPages, shared: true })
+    /** @type {{ exports: Record<string, any> }} */
     let instance
     let suspended = false
     let remaining = schedule[step % schedule.length]

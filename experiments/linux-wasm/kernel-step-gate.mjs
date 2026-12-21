@@ -34,6 +34,7 @@ const execution = {
 }
 const config = await automaticUserConfiguration(prepared, work, execution,
   { bootTaskAddress: null, guestSliceFuel: execution.policy.taskSliceFuel })
+/** @returns {any} each vendored package declares its own copy of the class */
 const store = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 const cas = store()
 const host = new LogService({ identity: createLogIdentity(), store: new MemoryBytesStore() })
@@ -43,7 +44,8 @@ const genesis = await createLog(host, { creator: identity,
   domains: [{ domain, isDefaultDomain: true, topics: [topic] }] })
 const install = cas => installLinuxStep(cas, config, { logId: genesis.logId, topic, quantumFuel: 900_000_000, maxSteps: 3 })
 const machine = await install(cas)
-const sandbox = new QuickJsSandbox()
+// each vendored package declares its own copy of the sandbox class
+const sandbox = /** @type {any} */ (new QuickJsSandbox())
 const session = new LogSession({ logId: genesis.logId, identity, host, domains: genesis.domains,
   modules: { cas, sandbox, derive: { policy: { mode: 'execute' }, continuationRunners: machine.continuationRunners } } })
 try {
@@ -115,7 +117,7 @@ try {
   // A new replica has the audited implementation but no local content or
   // answer cache. The signed executions cannot stand in for its own fold.
   const calls = []
-  const coldSandbox = new QuickJsSandbox()
+  const coldSandbox = /** @type {any} */ (new QuickJsSandbox()) // as above
   try {
     const cold = new LogSession({ logId: genesis.logId, host, domains: genesis.domains,
       identity: createLogIdentity({ accountId: 'reader' }), modules: { cas: store(), sandbox: coldSandbox,

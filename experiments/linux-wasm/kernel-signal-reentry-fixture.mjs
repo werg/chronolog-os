@@ -27,10 +27,10 @@ assert.notEqual(work, kernelWork)
 mkdirSync(work, { recursive: true })
 
 const sourceLockBytes = readFileSync(join(here, 'entry-debug-source-lock.json'))
-const sourceLock = JSON.parse(sourceLockBytes)
-const baseLock = JSON.parse(readFileSync(join(here, 'source-lock.json')))
+const sourceLock = JSON.parse(sourceLockBytes.toString('utf8'))
+const baseLock = JSON.parse(readFileSync(join(here, 'source-lock.json'), 'utf8'))
 const kernelBuildBytes = readFileSync(join(kernelWork, 'entry-debug-kernel-result.json'))
-const kernelBuild = JSON.parse(kernelBuildBytes)
+const kernelBuild = JSON.parse(kernelBuildBytes.toString('utf8'))
 assert.equal(kernelBuild.format, 'chronolog-linux-wasm-entry-debug-kernel-build/v1')
 assert.equal(kernelBuild.sourceProvenance.sourceLockSha256, hash(sourceLockBytes))
 assert.equal(kernelBuild.sourceProvenance.recipeSha256, hash(readFileSync(join(here, 'kernel-entry-debug-build.mjs'))))
@@ -45,7 +45,7 @@ assert.equal(hash(kernelBytes), kernelBuild.artifact.sha256)
 assert.equal(kernelBytes.length, kernelBuild.artifact.size)
 
 const descriptor = readFileSync(join(root, 'packages/wasm-apps/toolchain.json'))
-const toolchain = JSON.parse(descriptor)
+const toolchain = JSON.parse(descriptor.toString('utf8'))
 assert.equal(hash(descriptor), kernelBuild.toolchain.descriptorSha256)
 for (const name of ['compiler', 'linker']) assert.equal(hash(readFileSync(join(sdk, toolchain[name]))), toolchain[`${name}Sha256`])
 const flags = ['--target=wasm32-unknown-unknown', '-std=c11', '-O2', '-g0', '-fno-ident',
@@ -66,9 +66,9 @@ assert.deepEqual(WebAssembly.Module.imports(userModule), [
   { module: 'env', name: 'memory', kind: 'memory' }, { module: 'linux', name: 'syscall', kind: 'function' },
 ])
 const userMemory = new WebAssembly.Memory({ initial: 2, maximum: 256, shared: true })
-const stateAddress = new WebAssembly.Instance(userModule, { env: { memory: userMemory },
+const stateAddress = /** @type {any} */ (new WebAssembly.Instance(userModule, { env: { memory: userMemory },
   linux: { syscall: () => { throw new Error('Probe initializer must not invoke a syscall') } },
-}).exports.probe_state_address()
+})).exports.probe_state_address()
 assert.equal(stateAddress, 1088)
 assert.equal(new DataView(userMemory.buffer).getUint32(1132, true), 2)
 
@@ -80,7 +80,7 @@ for (const item of WebAssembly.Module.imports(kernelModule)) {
   kernelImports[item.module] ??= {}
   kernelImports[item.module][item.name] = () => { throw new Error(`Debug address initializer called ${item.module}.${item.name}`) }
 }
-const debugStateAddress = new WebAssembly.Instance(kernelModule, kernelImports).exports.entry_debug_address()
+const debugStateAddress = /** @type {any} */ (new WebAssembly.Instance(kernelModule, kernelImports)).exports.entry_debug_address()
 assert.equal(debugStateAddress, 407824)
 
 const parts = []

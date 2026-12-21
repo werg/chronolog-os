@@ -24,7 +24,7 @@ const kernelBuildSemanticSha256 = "f1270f111d023647e663c03670ff7c32f5bac85ba0e8a
 
 export async function bindExecReentryFixture(work, source) {
   const bytes = await readFile(join(work, 'exec-reentry-fixture-result.json'))
-  const build = JSON.parse(bytes)
+  const build = JSON.parse(bytes.toString('utf8'))
   assert.equal(build.format, 'chronolog-linux-exec-reentry-fixture/v1')
   const semantic = { ...build, kernelBuild: semanticKernel(build.kernelBuild) }
   delete semantic.kernelBuildResultSha256
@@ -36,7 +36,7 @@ export async function bindExecReentryFixture(work, source) {
   }
   const recordBytes = await readFile(join(work, 'entry-exec-kernel-result.json'))
   assert.equal(hash(recordBytes), build.kernelBuildResultSha256)
-  const kernelBuild = JSON.parse(recordBytes)
+  const kernelBuild = JSON.parse(recordBytes.toString('utf8'))
   assert.deepEqual(kernelBuild, build.kernelBuild)
   assert.equal(hash(JSON.stringify(sorted(semanticKernel(kernelBuild)))), kernelBuildSemanticSha256)
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -50,19 +50,19 @@ export async function bindExecReentryFixture(work, source) {
   await readSource('experiments/linux-wasm/kernel-exec-reentry-fixture.mjs', build.recipeSha256)
   await readSource('experiments/linux-wasm/exec-reentry-probe.c', build.user.sourceSha256)
   await readSource('experiments/linux-wasm/exec-replacement-probe.c', build.replacement.sourceSha256)
-  const lock = JSON.parse(await readSource('experiments/linux-wasm/entry-exec-source-lock.json', build.sourceLockSha256))
+  const lock = JSON.parse((await readSource('experiments/linux-wasm/entry-exec-source-lock.json', build.sourceLockSha256)).toString('utf8'))
   await readSource('experiments/linux-wasm/source-lock.json', lock.baseSourceLockSha256)
   await readSource(`experiments/linux-wasm/${lock.patch.file}`, lock.patch.sha256)
   await readSource('experiments/linux-wasm/kernel-entry-exec-build.mjs', kernelBuild.sourceProvenance.recipeSha256)
   assert.equal(lock.kernel.patchedTree, kernelBuild.sourceProvenance.patchedTree)
   assert.deepEqual(kernelBuild.abi, lock.abi)
   assert.deepEqual(kernelBuild.configuration.required, lock.configuration.required)
-  const published = JSON.parse(await readSource('experiments/linux-wasm/entry-exec-kernel-observed-result.json'))
+  const published = JSON.parse((await readSource('experiments/linux-wasm/entry-exec-kernel-observed-result.json')).toString('utf8'))
   const { generatedWatAudit, ...publishedBuild } = published
   assert.deepEqual(semanticKernel(publishedBuild), semanticKernel(kernelBuild))
   assert.deepEqual(generatedWatAudit.kernelWaitInventory, { wait32: 26, wait64: 2, notify: 2331 })
   assert.equal(generatedWatAudit.debugStateAddress, build.kernel.debugStateAddress)
-  const tools = JSON.parse(await readSource('packages/wasm-apps/toolchain.json', kernelBuild.toolchain.descriptorSha256))
+  const tools = JSON.parse((await readSource('packages/wasm-apps/toolchain.json', kernelBuild.toolchain.descriptorSha256)).toString('utf8'))
   assert.equal(tools.compilerSha256, build.compilerSha256)
   assert.equal(tools.linkerSha256, build.linkerSha256)
   for (const file of build.runtime.files) {

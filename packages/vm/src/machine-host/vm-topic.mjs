@@ -103,12 +103,15 @@ export function signerPrincipal(tx) {
   return resolveSignerPrincipal(tx, sha256)
 }
 
-/** The command as the machine runs it: only the fields a member may choose. */
+/**
+ * The command as the machine runs it: only the fields a member may choose.
+ * @returns {{ argv?: string[], cmd?: string, stdin?: string, cwd?: string, env?: Record<string, string>, timeoutMs?: number } | null}
+ */
 function commandOf(c) {
   if (!c || typeof c !== 'object' || Object.keys(c).some(k => !COMMAND_FIELDS.has(k))) return null
   const argv = Array.isArray(c.argv) && c.argv.length > 0 && c.argv.every(a => typeof a === 'string') ? c.argv : null
   if (argv === null && typeof c.cmd !== 'string') return null
-  for (const [k, ok] of [['stdin', typeof c.stdin === 'string'], ['cwd', typeof c.cwd === 'string'], ['env', isStringMap(c.env)], ['timeoutMs', Number.isSafeInteger(c.timeoutMs) && c.timeoutMs > 0], ['name', typeof c.name === 'string']]) {
+  for (const [k, ok] of /** @type {[string, boolean][]} */ ([['stdin', typeof c.stdin === 'string'], ['cwd', typeof c.cwd === 'string'], ['env', isStringMap(c.env)], ['timeoutMs', Number.isSafeInteger(c.timeoutMs) && c.timeoutMs > 0], ['name', typeof c.name === 'string']])) {
     if (c[k] !== undefined && !ok) return null
   }
   return {

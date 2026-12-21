@@ -129,7 +129,7 @@ export function qualifyUserWorkFrontiers(binaryen, createMeter, implementationSh
     const candidate = parseUserProbe(snapshot)
     change(candidate)
     assert.throws(() => createAutomaticUserMachine(configuration, stringifyUserProbe(candidate)),
-      error => /^NATIVE_SNAPSHOT_INVALID(?::|$)/u.test(error.message))
+      (/** @type {any} */ error) => /^NATIVE_SNAPSHOT_INVALID(?::|$)/u.test(error.message))
   }
   // Strict admission and actual Asyncify rewind reconstruct this same paid poll.
   const cold = createAutomaticUserMachine(configuration, snapshot)

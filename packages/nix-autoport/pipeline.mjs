@@ -11,7 +11,11 @@ import { openScratchLog, smokeWasi } from './smoke.mjs'
 /** The repository whose flake.nix exposes `autoport`. */
 export const REPO = resolve(import.meta.dirname, '..', '..')
 
-/** Wait until the machine has `minBytes` of available memory (AUTOPORT_MIN_FREE_GB, default 6). */
+/**
+ * Wait until the machine has `minBytes` of available memory (AUTOPORT_MIN_FREE_GB, default 6).
+ * @param {number} [minBytes]
+ * @param {(message: string) => void} [log]
+ */
 export async function waitForMemory(minBytes = Number(process.env.AUTOPORT_MIN_FREE_GB ?? 6) * 2 ** 30, log = () => {}) {
   for (let waited = false; ; waited = true) {
     const kb = Number(/MemAvailable:\s+(\d+)/u.exec(readFileSync('/proc/meminfo', 'utf8'))?.[1] ?? Infinity)
@@ -34,7 +38,7 @@ export async function pool(items, jobs, fn) {
 }
 
 /** check -> build -> validate for one attribute and target. Smoke runs are batched by the caller. */
-export async function convertOne(attr, { cwd = REPO, target = null, rebuild = false, scan = true, log = () => {}, onProgress = null } = {}) {
+export async function convertOne(attr, /** @type {{ cwd?: string, target?: string | null, rebuild?: boolean, scan?: boolean, log?: (message: string) => void, onProgress?: ((event: any) => void) | null }} */ { cwd = REPO, target = null, rebuild = false, scan = true, log = () => {}, onProgress = null } = {}) {
   const emit = (phase, extra = {}) => { onProgress?.({ attr, phase, ...extra }) }
   let verdict = null
   let chosen = target

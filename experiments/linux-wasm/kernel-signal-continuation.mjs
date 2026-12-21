@@ -43,7 +43,7 @@ let machine
 const release = () => { machine = null; collect() }
 try {
   const buildBytes = await readFile(join(work, 'signal-fixture-result.json'))
-  const fixture = JSON.parse(buildBytes)
+  const fixture = JSON.parse(buildBytes.toString('utf8'))
   assert.equal(fixture.format, 'chronolog-linux-wasm-signal-fixture/v1')
   const { compilerProvenance, implementationSha256, module, verify } = await checkedCompiler(options, work)
   const prepared = await prepareAutomaticUserProbe(work, options['--binaryen'], options['--compiler'], { fixture: 'signal' })

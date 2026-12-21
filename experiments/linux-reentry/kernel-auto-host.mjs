@@ -364,6 +364,7 @@ export function createAutomaticUserMachine(/** @type {{ programs?: any, boot?: a
   }
   function ledgerImports(task, name) {
     const code = codeFor(name, task.user)
+    /** @type {Record<string, Record<string, any>>} */
     const imports = { [code.fuelImport.module]: { [code.fuelImport.name]: fuel } }
     imports[code.depthImport.module] ??= {}
     imports[code.depthImport.module][code.depthImport.name] = task.depthGlobal
@@ -393,7 +394,8 @@ export function createAutomaticUserMachine(/** @type {{ programs?: any, boot?: a
       assert.equal(instance.exports.__chronolog_depth, task.depthGlobal, 'A module did not share its task depth ledger')
       assert.equal(task.depthGlobal.value, restoring ? 0 : savedDepth, 'Constructor leaked call depth')
       assert.ok(fuel.value >= 0n, 'Constructor exceeded its bounded ledger')
-      instance.exports[code.pollEnabledExport].value = 1
+      const pollEnabled = /** @type {WebAssembly.Global} */ (instance.exports[code.pollEnabledExport])
+      pollEnabled.value = 1
       return instance
     } finally {
       settleInstructions(task, name)
@@ -939,6 +941,10 @@ export function createAutomaticUserMachine(/** @type {{ programs?: any, boot?: a
         bytes: record.memory.buffer.byteLength, hash: hash(new Uint8Array(record.memory.buffer)) })),
         host, main: state(main), tasks: tasks.map(state) })
     },
+    /**
+     * One transition: `suspended` or `terminated` with the fuel it used, or `failed` with the error (and no successor).
+     * @returns {{ status: string, fuelUsed?: number, stopped?: any, termination?: any, usage?: any, frontier?: any, error?: string, successor?: null }}
+     */
     advance(/** @type {{ maxFuel?: any, quantumFuel?: any }} */ { maxFuel, quantumFuel }) {
       assert.equal(poison, null, 'AUTOMATIC_MACHINE_FAILED_NO_SUCCESSOR')
       assert.equal(host.termination, null, 'Machine already terminated')

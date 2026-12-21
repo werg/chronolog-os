@@ -82,10 +82,10 @@ const cold = async (configuration, label, allowance) => {
   return resumed
 }
 try {
-  const buildBytes = await readFile(join(work, `${name}-fixture-result.json`)), build = JSON.parse(buildBytes)
+  const buildBytes = await readFile(join(work, `${name}-fixture-result.json`)), build = JSON.parse(buildBytes.toString('utf8'))
   assert.equal(build.format, `chronolog-linux-${name}-fixture/v1`)
   const provenancePath = join(work, 'kernel-auto-compiler-provenance-result.json')
-  const compilerProvenance = JSON.parse(await readFile(provenancePath))
+  const compilerProvenance = JSON.parse(await readFile(provenancePath, 'utf8'))
   assert.equal(compilerProvenance.cleanGitStatus, true)
   assert.equal(compilerProvenance.revision, compilerRevision, 'Unexpected compiler for the reviewed reentry fixture')
   assert.equal(resolve(options['--compiler']), join(compilerRoot, 'tools/prototypes/compile-native-wasm-continuation.ts'))

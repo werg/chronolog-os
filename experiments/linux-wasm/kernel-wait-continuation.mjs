@@ -171,6 +171,7 @@ try {
     }
     const host = restored ? clone(restored.host) : initialHost()
     const memory = new WebAssembly.Memory({ initial: initialPages, maximum: maximumPages, shared: true })
+    /** @type {{ exports: Record<string, any> }} */
     let instance
     let entry = restored?.entry
     let suspended = false

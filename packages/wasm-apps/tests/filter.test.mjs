@@ -5,7 +5,7 @@ import test from 'node:test'
 import { runWasiProcess } from '@chronolog/materializer'
 
 const apps = new URL('../', import.meta.url)
-const manifest = JSON.parse(readFileSync(new URL('manifest.json', apps)))
+const manifest = JSON.parse(readFileSync(new URL('manifest.json', apps), 'utf8'))
 const wasmBytes = new Uint8Array(readFileSync(new URL(manifest.module.path, apps)))
 const encode = value => new TextEncoder().encode(value)
 const decode = value => new TextDecoder().decode(value)

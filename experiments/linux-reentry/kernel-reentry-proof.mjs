@@ -6,6 +6,7 @@ import { ContentAddressedStore, MemoryBytesStore, parseCasRef } from '@chronolog
 import { createLog, createLogIdentity, LogService, LogSession } from '@chronolog/peer-session'
 import { installReentry, planReentry } from './kernel-reentry-adapter.mjs'
 
+/** @returns {any} each vendored package declares its own copy of the class */
 const emptyCas = () => new ContentAddressedStore({ store: new MemoryBytesStore() })
 
 // The same evidence check runs against a small Asyncify regression in normal
@@ -19,7 +20,8 @@ export async function proveSignedReentry(configuration, anchor, expectedRef, ret
   const install = cas => installReentry(cas, configuration, { ...anchor, logId, topic })
   const cas = emptyCas(), local = await install(cas)
   const { fn, seedRef, request } = local
-  const sandbox = new QuickJsSandbox(), coldSandbox = new QuickJsSandbox()
+  // each vendored package declares its own copy of the sandbox class
+  const sandbox = /** @type {any} */ (new QuickJsSandbox()), coldSandbox = /** @type {any} */ (new QuickJsSandbox())
   try {
     // Precompute an immutable schedule without giving the signing session the
     // planner's answer cache. Each replica must still check every interior edge.
@@ -84,7 +86,7 @@ export async function proveSignedReentry(configuration, anchor, expectedRef, ret
       if (retainedDigests.length) assert.equal(digest, retainedDigests[step.sequence - 1])
       const claim = claims.find(item => item.outputRoot === answer.outputRoot)
       assert.ok(claim, 'Missing signed claim for step ' + step.sequence)
-      assert.equal(answer.readsRoot, claim.context.reads)
+      assert.equal(answer.readsRoot, /** @type {any} */ (claim.context).reads) // the claim's context is declared `unknown`
       if (step.sequence === maxTransitions) assert.deepEqual(answer.output, output)
       steps.push({ sequence: step.sequence, status: step.status, successorRef: step.stateRef, successorSha256: digest,
         outputRef: answer.outputRoot, readsRef: answer.readsRoot, stepRef: step.ref })

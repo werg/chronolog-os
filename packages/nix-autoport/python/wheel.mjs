@@ -134,7 +134,7 @@ export function sideModuleInfo(bytes, { name = 'module', init = null } = {}) {
     if (HOST_NAME.test(imp.name)) throw new Error(`WHEEL_HOST_NAME:${name}:${imp.module}.${imp.name}`)
     // The dl calls are bound only as direct calls; no module exports one to take the address of.
     if (imp.module === 'GOT.func' && DL_IMPORTS.includes(imp.name)) throw new Error(`WHEEL_DL_ADDRESS:${name}:${imp.name}`)
-    if (imp.kind === 'tag') exceptions = 'wasm-eh-v1'
+    if (/** @type {string} */ (imp.kind) === 'tag') exceptions = 'wasm-eh-v1' // exception-handling tags: not in the DOM lib's ImportExportKind
     if (imp.module === 'env' && LOADER_PROVIDED.has(imp.name)) continue
     // A GOT entry for a symbol the module defines itself (a vtable, typeinfo, a function whose
     // address it takes) resolves to the module's own export when nothing loaded earlier exports it.
