@@ -223,6 +223,16 @@ test('ENV_PRESETS.coding, progress hooks, and abbreviated npm packument negotiat
   assert.match(headersSeen[0] ?? '', /application\/vnd\.npm\.install-v1\+json/u, 'requests abbreviated npm packument')
 })
 
+test('createSandbox converges its preset: the locked seeds are on the drive; a preset that locks to nothing is refused', async () => {
+  const { app } = await createOsTestSession()
+  const preset = { ...ENV_PRESETS.minimal, packages: {}, seeds: { '/mnt/work/first': 'from the preset\n' } }
+  const sb = await createSandbox(app, { name: 'dev', packages: {}, preset })
+  assert.equal(await sb.fs.read('/work/first'), 'from the preset\n')
+  // The same preset again changes nothing and still opens
+  assert.equal(await (await createSandbox(app, { name: 'dev', packages: {}, preset })).fs.read('/work/first'), 'from the preset\n')
+  await assert.rejects(createSandbox(app, { name: 'dev', packages: {}, preset: { format: 'chronolog-env/v0' } }), /ENV_/u)
+})
+
 test('createSandbox integrates with the default OS and sandbox.kernel supports multi-peer continuation', async () => {
   assert.equal(openSandboxFromOs, openSandbox, '@chronolog/wasm-os re-exports openSandbox')
   assert.equal(openSandboxFromBrowser, openSandbox, '@chronolog/wasm-os/browser re-exports openSandbox')

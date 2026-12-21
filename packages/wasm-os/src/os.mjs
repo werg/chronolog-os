@@ -907,7 +907,7 @@ export async function createSandbox(app, {
     if (!manifest) {
       throw Object.assign(new Error(`Unknown sandbox preset: ${String(preset)}`), { code: 'SANDBOX_UNKNOWN_PRESET' })
     }
-    const { lock } = await lockEnv(manifest, { cas: app.cas, ...envOptions })
+    const lock = await lockEnv(manifest, { cas: app.cas, ...envOptions })
     await applyEnv(app, { lock, osName: name, ...envOptions })
   }
   return openSandbox(app, { name, domain, drive, caughtUp, latency })
