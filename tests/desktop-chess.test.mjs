@@ -306,6 +306,12 @@ test('Chess says sides and playing, never seats, in any text a person reads', ()
   assert.deepEqual(found, [])
 })
 
+test('the window never assigns an element\'s read-only dataset (the throw kept an engine move from saving)', () => {
+  const source = readFileSync(new URL('../scripts/desktop-apps/chess-view.mjs', import.meta.url), 'utf8')
+  assert.doesNotMatch(source, /Object\.assign\([^;]*\{\s*dataset\s*:/u, 'Object.assign(element, { dataset }) throws: element.dataset has only a getter')
+  assert.match(source, /trust\.dataset\.trust = b\.state/u, 'the badge says its trust state')
+})
+
 test('move identities are SHA-256 chains over the whole line', () => {
   assert.equal(chess.sha256Hex('abc'), createHash('sha256').update('abc').digest('hex'))
   const long = 'x'.repeat(1000)
