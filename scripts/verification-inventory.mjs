@@ -16,7 +16,7 @@ export const groups = {
       'env-convergence', 'env-npm', 'env-proc-driver', 'env-publish', 'http-policy',
       'http', 'install-built', 'interaction', 'interactive-apps', 'life-engine', 'linux-search',
       'linux-shell', 'linux-sqlite', 'linux-tree-sitter', 'linux-wat', 'machine-drive-reads',
-      'native-auto-state', 'native-checkpoint-cas', 'native-frontiers', 'native-gate-evidence',
+      'native-auto-state', 'native-checkpoint-cas', 'native-frontiers', 'native-gate-evidence', 'native-recipe-identity',
       'native-lifetimes', 'native-linux-step-state', 'native-receipt', 'native-reentry-reducer',
       'native-replay', 'native-snapshot-admission', 'nix-autoport', 'nix-autoport-install', 'optimistic-os', 'os-hardening', 'proc-schedule', 'slow-derivation', 'reproducible-wasi', 'sql-db', 'sudo-consensus',
       'python-libs', 'python-image', 'wasi-posix', 'wcc-posix',

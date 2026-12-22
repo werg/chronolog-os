@@ -121,7 +121,7 @@ assertBase(sourceCache)
 const sourceProvenance = {
   commit: lock.kernel.commit, baseTree: lock.kernel.baseTree, patchedTree: lock.kernel.patchedTree,
   patchSha256: lock.patch.sha256, sourceLockSha256: sha256(lockBytes),
-  baseSourceLockSha256: sha256(baseLockBytes), recipeSha256: sha256(readFileSync(fileURLToPath(import.meta.url))),
+  baseSourceLockSha256: sha256(baseLockBytes),
   patchedFiles: lock.patch.files,
 }
 if (prepareOnly) {

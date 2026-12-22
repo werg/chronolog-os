@@ -81,11 +81,16 @@ directories are retained. The generated output includes an exact copy of the
 architecture's `sections.pl` helper to accommodate its relative path in an
 out-of-tree build. No kernel source patch is applied.
 
-`--built-kernel` validates the current recipe hash, fresh-output evidence, build
-record, and artifact hash, then runs the same two application probes. It writes `result-built.json` and
+`--built-kernel` validates the source and lock pins, toolchain, fresh-output
+evidence, build record and artifact hash, then runs the same two application probes. It writes `result-built.json` and
 `kernel-built-{raw,musl}-boot.log`. The source build can take several minutes;
 its output and logs remain outside the repository. Its `--jobs` option defaults
 to eight compile jobs.
+
+The native gates pin what a kernel or fixture is built from and what comes out:
+source revision, patches, configuration, toolchain, section and output digests,
+and fixture program bytes. They do not hash the JavaScript build and fixture
+scripts, so editing a script is checked by the output it produces.
 
 ## Restore the actual kernel bootstrap
 

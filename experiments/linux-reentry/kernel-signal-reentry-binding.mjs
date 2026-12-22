@@ -18,8 +18,8 @@ export const signalReentryPins = Object.freeze({
   user: '141b9b4faa4906d8126d436b30dd88c88b47307074469cbb374f878880b5aa4a',
   initcpio: '7781f584d6396f2fd460172c9adc1253923b0d71658920000abed201826c95c0',
 })
-const provenanceSha256 = "cb8b67ef4f0eae73da213eb5d0ece78521649ac3c5faff9d3330ca7f665d349d"
-const kernelBuildSemanticSha256 = "1ed4f1986f58231ca18ce3a698761d28cbcba99e9c57c2096ecb965e5df11e5a"
+const provenanceSha256 = "7005490a204372f74dd04ebd2061d384389a36f4600313391ecbfa52a9909410"
+const kernelBuildSemanticSha256 = "87f42d91579260f6c69e1409cbd46862c90b3aa1af2883e08b8fd179b11e4fcc"
 
 export async function bindSignalReentryFixture(work, source) {
   const bytes = await readFile(join(work, 'signal-reentry-fixture-result.json'))
@@ -46,12 +46,10 @@ export async function bindSignalReentryFixture(work, source) {
     sourceFiles.push({ path, sha256, size: data.length })
     return data
   }
-  await readSource('experiments/linux-wasm/kernel-signal-reentry-fixture.mjs', build.recipeSha256)
   await readSource('experiments/linux-wasm/signal-reentry-probe.c', build.user.sourceSha256)
   const lock = JSON.parse((await readSource('experiments/linux-wasm/entry-debug-source-lock.json', build.sourceLockSha256)).toString('utf8'))
   await readSource('experiments/linux-wasm/source-lock.json', lock.baseSourceLockSha256)
   await readSource(`experiments/linux-wasm/${lock.patch.file}`, lock.patch.sha256)
-  await readSource('experiments/linux-wasm/kernel-entry-debug-build.mjs', kernelBuild.sourceProvenance.recipeSha256)
   assert.equal(lock.kernel.patchedTree, kernelBuild.sourceProvenance.patchedTree)
   assert.deepEqual(kernelBuild.abi, lock.abi)
   assert.deepEqual(kernelBuild.configuration.required, lock.configuration.required)

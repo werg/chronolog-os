@@ -33,7 +33,6 @@ const kernelBuildBytes = readFileSync(join(kernelWork, 'entry-debug-kernel-resul
 const kernelBuild = JSON.parse(kernelBuildBytes.toString('utf8'))
 assert.equal(kernelBuild.format, 'chronolog-linux-wasm-entry-debug-kernel-build/v1')
 assert.equal(kernelBuild.sourceProvenance.sourceLockSha256, hash(sourceLockBytes))
-assert.equal(kernelBuild.sourceProvenance.recipeSha256, hash(readFileSync(join(here, 'kernel-entry-debug-build.mjs'))))
 assert.equal(kernelBuild.sourceProvenance.patchSha256, hash(readFileSync(join(here, sourceLock.patch.file))))
 assert.deepEqual(kernelBuild.abi, sourceLock.abi)
 assert.equal(kernelBuild.configuration.contextTrackingUser, true)
@@ -135,7 +134,7 @@ copyFileSync(join(kernelWork, 'entry-debug-kernel-build/vmlinux.wasm'), join(ker
 assertRuntimeSource()
 
 const result = {
-  format: 'chronolog-linux-signal-reentry-fixture/v1', recipeSha256: hash(readFileSync(fileURLToPath(import.meta.url))),
+  format: 'chronolog-linux-signal-reentry-fixture/v1',
   sourceLockSha256: hash(sourceLockBytes), kernelBuildResultSha256: hash(kernelBuildBytes), kernelBuild,
   kernel: { sha256: hash(kernelBytes), size: kernelBytes.length, debugStateAddress,
     debugStateFields: sourceLock.abi.debugState.fields, export: sourceLock.abi.interruptExport, signature: sourceLock.abi.signature },
